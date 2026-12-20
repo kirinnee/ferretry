@@ -20,8 +20,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
+import { PinRegistry } from '../../../../core/kernel/host/pins.ts';
 import { ensureInternalRootBases } from '../../../../core/kernel/host/roots.ts';
-import { kiroHomes } from '../../daemon/lib/home.ts';
+import { platformRootPinner } from '../../../../core/kernel/host/adapters/pinned/index.ts';
+import { sessionCarrier } from '../../daemon/adapters/session-carry.ts';
 
 const ferret = 'f1' as FerretId;
 const HASH = 'd99a65eea9039456';
@@ -46,7 +48,7 @@ async function world(
     { home, plugin: 'kiro', worktrees: join(parent, 'worktrees') },
     ['agent-homes'],
     () => undefined,
-    { hardLinkRoots: [] },
+    { hardLinkRoots: [], pins: new PinRegistry(() => platformRootPinner()) },
   );
   const roots = {
     ...real,
@@ -60,7 +62,7 @@ async function world(
   await writeFile(join(old, 'messages.jsonl'), 'the whole conversation\n');
   const carry = async () => {
     const handle = roots.root('agent-homes', { ferret, subfolder: ferret });
-    await kiroHomes({ roots }, limits).carryEarlierSessions(handle);
+    await sessionCarrier(limits)(handle);
   };
   const placed = join(ferretHome, 'kiro/sessions', HASH, 'sess_old');
   return { carry, placed, ferretHome };
@@ -74,11 +76,11 @@ describe('carrying earlier sessions', () => {
         new Proxy(handle, {
           get(target, property) {
             const value = Reflect.get(target, property) as unknown;
-            if (property !== 'writeBytes') return typeof value === 'function' ? value.bind(target) : value;
-            return async (...args: Parameters<RootHandle['writeBytes']>) => {
-              // The copy died after the folder and one file were written.
+            if (property !== 'publish') return typeof value === 'function' ? value.bind(target) : value;
+            return async (...args: Parameters<RootHandle['publish']>) => {
+              // The copy died after one file was written.
               if (++writes === 2) throw new Error('the copy was interrupted');
-              await target.writeBytes(...args);
+              return await target.publish(...args);
             };
           },
         }),
@@ -118,6 +120,54 @@ describe('carrying earlier sessions', () => {
     expect((await stat(join(w.placed, 'messages.jsonl'))).mode & 0o777).toBe(0o600);
   });
 
+  test('both old layouts are carried; names Kiro never uses, loose files and a session already carried are left alone', async () => {
+    const w = await world();
+    const honoured = join(w.ferretHome, 'sessions', HASH, 'sess_honoured');
+    await mkdir(honoured, { recursive: true });
+    await writeFile(join(honoured, 'messages.jsonl'), 'from the ferret folder\n');
+    const old = join(w.ferretHome, 'home/.kiro/sessions');
+    await mkdir(join(old, 'cli'), { recursive: true });
+    await writeFile(join(old, 'cli/sess_a.history'), 'x');
+    await mkdir(join(old, 'not a name/sess_x'), { recursive: true });
+    await writeFile(join(old, HASH, 'loose.txt'), 'x');
+    await mkdir(join(old, HASH, 'not a name'), { recursive: true });
+    // One was already carried (and changed since): it is never overwritten.
+    await mkdir(w.placed, { recursive: true });
+    await writeFile(join(w.placed, 'messages.jsonl'), 'newer\n');
+    await w.carry();
+    expect(await readFile(join(w.placed, 'messages.jsonl'), 'utf8')).toBe('newer\n');
+    expect(await readFile(join(w.ferretHome, 'kiro/sessions', HASH, 'sess_honoured/messages.jsonl'), 'utf8')).toBe(
+      'from the ferret folder\n',
+    );
+    expect(await readdir(join(w.ferretHome, 'kiro/sessions'))).toEqual([HASH]);
+    expect((await readdir(join(w.ferretHome, 'kiro/sessions', HASH))).sort()).toEqual(['sess_honoured', 'sess_old']);
+    // A second launch changes nothing, and the old folder stays where it was.
+    await w.carry();
+    expect(await readFile(join(honoured, 'messages.jsonl'), 'utf8')).toBe('from the ferret folder\n');
+  });
+
+  test('a staged copy left by a launch that died is discarded and the session is carried whole', async () => {
+    const w = await world();
+    const leftover = join(w.ferretHome, 'kiro/session-copies', `${HASH}.sess_old`);
+    await mkdir(leftover, { recursive: true });
+    await writeFile(join(leftover, 'session.json'), 'partial');
+    await writeFile(join(leftover, 'stale.txt'), 'stale');
+    await w.carry();
+    expect(await readFile(join(w.placed, 'session.json'), 'utf8')).toBe('{"id":"sess_old"}');
+    expect((await readdir(w.placed)).sort()).toEqual(['messages.jsonl', 'session.json']);
+    expect(await readdir(join(w.ferretHome, 'kiro/session-copies'))).toEqual([]);
+  });
+
+  test('a session that holds no regular file leaves nothing behind', async () => {
+    const w = await world();
+    const session = join(w.ferretHome, 'home/.kiro/sessions', HASH, 'sess_old');
+    await rm(join(session, 'session.json'));
+    await rm(join(session, 'messages.jsonl'));
+    await mkdir(join(session, 'empty'));
+    await w.carry();
+    await expect(stat(w.placed)).rejects.toThrow();
+  });
+
   test('a session too large to carry stops the carry and is never published', async () => {
     const w = await world();
     const session = join(w.ferretHome, 'home/.kiro/sessions', HASH, 'sess_old');
@@ -133,5 +183,145 @@ describe('carrying earlier sessions', () => {
     for (const name of ['a', 'b', 'c']) await writeFile(join(session, name), '');
     await expect(w.carry()).rejects.toThrow('too many');
     await expect(stat(w.placed)).rejects.toThrow();
+  });
+});
+
+/**
+ * A link planted at ANY level is never followed, at either end. What a link could reach is a folder INSIDE the ferret's own home
+ * (the case the generic root calls would follow): `outside/`, holding a session-shaped tree and a marker the carry must not read,
+ * write over or remove.
+ */
+describe('a planted link is never followed', () => {
+  async function planted() {
+    const w = await world();
+    const outside = join(w.ferretHome, 'outside');
+    await mkdir(join(outside, 'sess_old'), { recursive: true });
+    await writeFile(join(outside, 'sess_old/stolen.json'), 'not this ferret session');
+    await writeFile(join(outside, 'marker.txt'), 'marker');
+    const names = async (folder: string) => (await readdir(folder)).sort();
+    return { ...w, outside, names };
+  }
+
+  test('the old sessions folder is a link: nothing is carried through it', async () => {
+    const w = await planted();
+    await rm(join(w.ferretHome, 'home/.kiro/sessions'), { recursive: true });
+    await mkdir(join(w.outside, HASH), { recursive: true });
+    await mkdir(join(w.outside, HASH, 'sess_old'), { recursive: true });
+    await writeFile(join(w.outside, HASH, 'sess_old/stolen.json'), 'x');
+    await symlink(w.outside, join(w.ferretHome, 'home/.kiro/sessions'));
+    await w.carry();
+    await expect(stat(join(w.ferretHome, 'kiro/sessions'))).rejects.toThrow();
+  });
+
+  test('a workspace folder, a session folder or a folder inside a session is a link: that part is not carried', async () => {
+    const w = await planted();
+    const sessions = join(w.ferretHome, 'home/.kiro/sessions');
+    await mkdir(join(w.outside, 'ws'), { recursive: true });
+    await writeFile(join(w.outside, 'ws/stolen.json'), 'x');
+    await symlink(join(w.outside, 'ws'), join(sessions, 'linkedws'));
+    await symlink(join(w.outside, 'sess_old'), join(sessions, HASH, 'sess_linked'));
+    await symlink(w.outside, join(sessions, HASH, 'sess_old/nested'));
+    await w.carry();
+    // Only the real session came across, and only its own files: nothing from `outside`.
+    expect(await w.names(join(w.ferretHome, 'kiro/sessions'))).toEqual([HASH]);
+    expect(await w.names(join(w.ferretHome, 'kiro/sessions', HASH))).toEqual(['sess_old']);
+    expect(await w.names(w.placed)).toEqual(['messages.jsonl', 'session.json']);
+  });
+
+  test('the session folder named by the listing is swapped for a link before it is read: it is left uncopied', async () => {
+    const w = await planted();
+    const session = join(w.ferretHome, 'home/.kiro/sessions', HASH, 'sess_old');
+    await rm(session, { recursive: true });
+    await symlink(join(w.outside, 'sess_old'), session);
+    await w.carry();
+    await expect(stat(join(w.ferretHome, 'kiro/sessions'))).rejects.toThrow();
+  });
+
+  test('the destination sessions folder or its workspace folder is a link: nothing is written through it', async () => {
+    const w = await planted();
+    await symlink(w.outside, join(w.ferretHome, 'kiro/sessions'));
+    await w.carry();
+    expect(await w.names(w.outside)).toEqual(['marker.txt', 'sess_old']);
+    expect(await w.names(join(w.outside, 'sess_old'))).toEqual(['stolen.json']);
+    await rm(join(w.ferretHome, 'kiro/sessions'));
+    await mkdir(join(w.ferretHome, 'kiro/sessions'));
+    await symlink(w.outside, join(w.ferretHome, 'kiro/sessions', HASH));
+    await w.carry();
+    expect(await w.names(w.outside)).toEqual(['marker.txt', 'sess_old']);
+    expect(await w.names(join(w.outside, 'sess_old'))).toEqual(['stolen.json']);
+  });
+
+  test('the staging folder is a link: nothing is written through it and nothing in it is removed', async () => {
+    const w = await planted();
+    await symlink(w.outside, join(w.ferretHome, 'kiro/session-copies'));
+    await w.carry();
+    expect(await w.names(w.outside)).toEqual(['marker.txt', 'sess_old']);
+    // Even with a leftover under the same stage name behind the link, nothing there is removed.
+    await mkdir(join(w.outside, `${HASH}.sess_old`));
+    await writeFile(join(w.outside, `${HASH}.sess_old/keep.txt`), 'kept');
+    await w.carry();
+    expect(await readFile(join(w.outside, `${HASH}.sess_old/keep.txt`), 'utf8')).toBe('kept');
+    await expect(stat(w.placed)).rejects.toThrow();
+  });
+
+  test('a link left at the staging name is removed as a link; what it points at is untouched, and the session is carried', async () => {
+    const w = await planted();
+    await mkdir(join(w.ferretHome, 'kiro/session-copies'), { recursive: true });
+    await symlink(join(w.outside, 'sess_old'), join(w.ferretHome, 'kiro/session-copies', `${HASH}.sess_old`));
+    await w.carry();
+    expect(await readFile(join(w.outside, 'sess_old/stolen.json'), 'utf8')).toBe('not this ferret session');
+    expect(await w.names(w.placed)).toEqual(['messages.jsonl', 'session.json']);
+  });
+});
+
+describe('a host that cannot hold a folder open, or a read that fails', () => {
+  const withPin = (pin: RootHandle['pin']) => (handle: RootHandle) =>
+    new Proxy(handle, {
+      get(target, property) {
+        if (property === 'pin') return pin;
+        const value = Reflect.get(target, property) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+  test('a refusal to hold the home open carries nothing (never a walk by name)', async () => {
+    const refusal = Object.assign(new Error('no descriptor reach'), { name: 'FsError' });
+    const w = await world(
+      withPin(async () => {
+        throw refusal;
+      }),
+    );
+    await w.carry();
+    await expect(stat(join(w.ferretHome, 'kiro/sessions'))).rejects.toThrow();
+  });
+
+  test('any other failure to hold the home open is raised', async () => {
+    const w = await world(
+      withPin(async () => {
+        throw new Error('the disk failed');
+      }),
+    );
+    await expect(w.carry()).rejects.toThrow('the disk failed');
+  });
+
+  test('a read that fails for any other reason is raised, and the held home is still closed', async () => {
+    let closed = false;
+    const w = await world(handle =>
+      withPin(async path => {
+        const held = await handle.pin(path);
+        return {
+          ...held,
+          open: async () => {
+            throw new Error('the read failed');
+          },
+          close: async () => {
+            closed = true;
+            await held.close();
+          },
+        };
+      })(handle),
+    );
+    await expect(w.carry()).rejects.toThrow('the read failed');
+    expect(closed).toBe(true);
   });
 });

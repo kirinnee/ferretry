@@ -50,20 +50,13 @@ function mcpServer(value: JsonValue): JsonValue {
 }
 
 /**
- * Where a ferret's saved conversations were kept before `KIRO_HOME` became the `kiro` folder: Kiro ignored the old
- * `KIRO_HOME=<ferret>` (it contains HOME) and fell back to `$HOME/.kiro`, i.e. `<ferret>/home/.kiro`; a Kiro that did honour it
- * wrote `<ferret>/sessions`. Both are read ONLY to carry those sessions across.
+ * `carryEarlierSessions` is handed in (the harness passes the kernel-backed adapter), so this file stays pure of the walk that carries a
+ * saved session across the layout move.
  */
-const EARLIER_SESSION_FOLDERS = ['home/.kiro/sessions', 'sessions'] as const;
-const SESSIONS = `${KIRO_CONFIG_FOLDER}/sessions`;
-/** Where a session is copied to before it is published: beside `sessions`, never inside it, so Kiro never lists a half copy. */
-const STAGING = `${KIRO_CONFIG_FOLDER}/session-copies`;
-const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
-/** The most names one carried session may hold, and the longest file it may carry: past either the carry stops and throws. */
-const SESSION_MAX_ENTRIES = 10_000;
-const SESSION_MAX_FILE_BYTES = 256 * 1024 * 1024;
-
-export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>, limits: { readonly maxSessionEntries?: number } = {}) {
+export function kiroHomes(
+  kernel: Pick<KernelPorts, 'roots'>,
+  carryEarlierSessions: (home: RootHandle) => Promise<void>,
+) {
   const root = (ferret: FerretId): RootHandle => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret)) throw new LaunchRefusal('Kiro needs a plain ferret ID');
     return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
@@ -74,62 +67,8 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>, limits: { readonly
     return at.value;
   };
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
-  const kind = async (home: RootHandle, relative: string) => (await home.lstat(resolve(home, relative)))?.kind;
-  /**
-   * Copies ONE session folder inside the ferret's own private home: regular files and folders only, each file written fresh (`0600`)
-   * and each folder `0700`. It is deliberately not the kernel's generic `copyTree`: it can only walk down from the folder it is given
-   * on this one handle, a link or any other leaf is skipped (never followed, never recreated), and a file with more than one hard link
-   * (maybe a file from anywhere) is never read, so nothing outside the session can enter the copy.
-   */
-  const copySession = async (home: RootHandle, from: string, to: string): Promise<void> => {
-    let walked = 0;
-    const walk = async (source: string, target: string): Promise<void> => {
-      await home.makeDirectory(resolve(home, target), { mode: 0o700 });
-      for (const entry of await home.entries(resolve(home, source))) {
-        if (++walked > (limits.maxSessionEntries ?? SESSION_MAX_ENTRIES))
-          throw new LaunchRefusal('A saved Kiro session holds too many files to carry');
-        if (entry.kind === 'directory') await walk(`${source}/${entry.name}`, `${target}/${entry.name}`);
-        else if (entry.kind === 'file' && entry.links === 1) {
-          if (entry.size > SESSION_MAX_FILE_BYTES)
-            throw new LaunchRefusal('A saved Kiro session file is too large to carry');
-          const bytes = await home.readBytes(resolve(home, `${source}/${entry.name}`), Math.max(entry.size, 1));
-          await home.writeBytes(resolve(home, `${target}/${entry.name}`), bytes, { mode: 0o600 });
-        }
-      }
-    };
-    await walk(from, to);
-  };
-  /**
-   * Carries the sessions a ferret saved under the OLD layout into the `kiro` home, so a recorded session still resumes (no fresh
-   * replacement chat) after the layout moved. A COPY, never a move: the old folder stays until a person removes it, and a session
-   * already at its new place is never touched, so it is safe on every launch and after a launch that died half way (the next one
-   * copies only what is still missing).
-   */
-  const carryEarlierSessions = async (home: RootHandle): Promise<void> => {
-    for (const earlier of EARLIER_SESSION_FOLDERS) {
-      if ((await kind(home, earlier)) !== 'directory') continue;
-      for (const workspace of await home.list(resolve(home, earlier))) {
-        if (!PLAIN_NAME.test(workspace) || (await kind(home, `${earlier}/${workspace}`)) !== 'directory') continue;
-        for (const session of await home.list(resolve(home, `${earlier}/${workspace}`))) {
-          const from = `${earlier}/${workspace}/${session}`;
-          const to = `${SESSIONS}/${workspace}/${session}`;
-          if (!PLAIN_NAME.test(session) || (await kind(home, from)) !== 'directory') continue;
-          if ((await kind(home, to)) !== undefined) continue;
-          // Copied whole into a staging folder and only then renamed into place, so a name at `to` always means a COMPLETE session:
-          // a copy that died half way leaves its staging folder, which the next launch discards and copies again.
-          const stage = `${STAGING}/${workspace}.${session}`;
-          if ((await kind(home, stage)) !== undefined) await home.remove(resolve(home, stage));
-          await home.makeDirectory(resolve(home, STAGING), { mode: 0o700 });
-          await copySession(home, from, stage);
-          await home.makeDirectory(resolve(home, `${SESSIONS}/${workspace}`), { mode: 0o700 });
-          await home.rename(resolve(home, stage), resolve(home, to));
-        }
-      }
-    }
-  };
   return {
     homeFor,
-    carryEarlierSessions,
     /** `acp`: the ferret runs `kiro-cli acp`, which reads its engine from the `acp.agentEngine` setting (the docs' alternative to `--agent-engine`). */
     async prepareHome(spec: LaunchSpec, options: { readonly acp?: boolean } = {}) {
       if (spec.home !== (await homeFor(spec.ferret)))
