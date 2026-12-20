@@ -243,4 +243,5 @@ test('disabling restarts and stops leaves one word to the lead', async () => {
   await run(undefined, config);
   expect(w.acts).toEqual([]);
   expect(w.told).toHaveLength(1);
+  expect(w.told[0]).toBe(`unanswered:${AT}`);
 });

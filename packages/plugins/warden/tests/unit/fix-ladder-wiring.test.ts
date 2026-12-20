@@ -26,6 +26,7 @@ test('Conversation owns nudge deduplication across an ambiguous retry', async ()
 test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
   'the conditional final stop sees %s inside Ferrets queue',
   async kind => {
+    let handles = 0;
     let held = false,
       changed = false,
       inside = false,
@@ -48,7 +49,10 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
       ferrets: {
         get: async () => ({ state: 'working', mode: 'auto' }),
         prompt: async () => ({ turnState: 'working' }),
-        handle: async () => (kind === 'unknown' ? undefined : '%1'),
+        handle: async () => {
+          handles++;
+          return kind === 'unknown' ? undefined : '%1';
+        },
       },
       remedies: {
         stop: async () => {
@@ -86,6 +90,7 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
       },
     );
     expect(stops).toBe(kind === 'clear' ? 1 : 0);
+    expect(handles).toBe(1);
     expect(pass.acts[0]?.outcome).toBe(kind === 'clear' ? 'done' : 'failed');
     expect(told.length).toBe(kind === 'clear' ? 1 : 0);
   },
