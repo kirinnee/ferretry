@@ -10,6 +10,7 @@
  * Inlined foreign pieces (so no contract imports another plugin's): `SecretNameSchema` (Vault), the harness key
  * (`claude` → `claude-code`, the plugin id), the env grammar and the secure-URL rule of the fleet's component schema.
  */
+import { installOrigin } from '@ferretry/std';
 import { z } from 'zod';
 import { HarnessKeySchema, RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
@@ -521,8 +522,8 @@ export const McpOAuthClientSchema = z.strictObject({
 export const InstalledFromSchema = z.strictObject({
   publisher: NonEmptyString,
   publisherName: NonEmptyString,
-  catalogId: NonEmptyString,
-  catalogName: NonEmptyString,
+  registryId: NonEmptyString,
+  registryName: NonEmptyString,
   itemId: NonEmptyString,
   kind: z.enum(['skill', 'mcp']),
   name: NonEmptyString,
@@ -553,7 +554,7 @@ export const McpItemSchema = z
     clonedFrom: NonEmptyString.optional(),
     clonedFromDaemon: NonEmptyString.optional(),
     clonedFromKey: NonEmptyString.optional(),
-    installedFrom: InstalledFromSchema.optional(),
+    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
   })
   .check(ctx => {
     const server = ctx.value;

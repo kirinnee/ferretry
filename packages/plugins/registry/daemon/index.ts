@@ -207,6 +207,10 @@ export default implementDaemon(manifest, {
       documents: registryDocuments,
       blobs: blobStore(kernel.state, file('blobs')),
       skillTree: providers.tree,
+      parts: kind => {
+        const provider = ctx.hooks.provider(RegistryParts, kind);
+        return provider === 'unavailable' ? undefined : provider;
+      },
       skills: providers.skills,
       mcp: providers.mcp,
       identity,

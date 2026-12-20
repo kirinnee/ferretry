@@ -138,6 +138,14 @@ export default definePlugin({
         audit: READ,
         guard: TEXT,
       }),
+      route('GET /v1/tools/:tool/package', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
       route('GET /v1/tools/:tool', {
         minimum: 'operator',
         caller: 'any',
@@ -285,6 +293,10 @@ export default definePlugin({
         summary: 'one tool: its flake, sign-in, secrets, expiry and installs',
         args: [{ name: 'tool', help: 'the tool’s name' }],
         options: [
+          {
+            flag: '--files',
+            help: 'print the complete portable manifest and skill files as JSON, without install mappings',
+          },
           { flag: '--project <project>', help: 'only this project’s installs' },
           { flag: '--json', help: 'print the answer as JSON' },
         ],
