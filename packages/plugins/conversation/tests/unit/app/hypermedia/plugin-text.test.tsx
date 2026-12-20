@@ -142,7 +142,7 @@ describe('withPluginText', () => {
     expect(JSON.stringify(doc.blocks)).toBe(before);
     for (const never of ['const secret = 1;', '"A heading"', 'inline code', 'https://example.com/page', '<svg/>'])
       expect(after.includes(`"${PLUGIN_TEXT_INLINE_DEF.name}","text":"${never}`)).toBe(false);
-    expect(after).toContain(PLUGIN_TEXT_INLINE);
+    expect(after).toContain(PLUGIN_TEXT_INLINE_DEF.name);
   });
 });
 
