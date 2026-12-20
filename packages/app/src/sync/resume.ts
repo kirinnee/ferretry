@@ -36,8 +36,12 @@ export interface LinkKeeperDeps {
   readonly random: () => number;
   /** The stream opened: say what is wanted (the store sends its subscribe). */
   readonly onOpen: () => void;
-  /** Anything arrived; the keeper has already counted it as proof the link is alive. */
-  readonly onFrame: (frame: string | Uint8Array) => void;
+  /**
+   * Anything arrived; the keeper has already counted it as proof the link is alive. Answers whether the frame was one it
+   * could read: only a readable frame ends the backoff (a daemon that keeps sending what this page cannot read is waited
+   * on longer each time, never redialled in a loop).
+   */
+  readonly onFrame: (frame: string | Uint8Array) => boolean;
   /**
    * Whether a stream's structured refusal means "this machine wants its unlock first" (the shell's passkey handler reads
    * it: this module parses no code). Such a link is not retried by the clock, since every retry would be refused the same
@@ -117,6 +121,14 @@ export class LinkKeeper {
     return true;
   }
 
+  /**
+   * The daemon sent what this page cannot read, so the two ends no longer speak the same thing: the link is treated as lost
+   * and dialled again on the backoff (never at once, never in a loop). What the store holds stays, as stale.
+   */
+  fail(reason: string): void {
+    if (this.#state === 'open') this.#lost(reason, false);
+  }
+
   #woke(): void {
     if (this.#state === 'waiting' || this.#state === 'refused' || this.#state === 'locked') {
       this.#attempt = 0;
@@ -147,10 +159,9 @@ export class LinkKeeper {
       },
       onFrame: frame => {
         if (!current()) return;
-        this.#attempt = 0;
         this.#cancelProbe?.();
         this.#cancelProbe = undefined;
-        this.deps.onFrame(frame);
+        if (this.deps.onFrame(frame)) this.#attempt = 0;
       },
       onClose: (reason, code, refusal) => {
         if (!current()) return;

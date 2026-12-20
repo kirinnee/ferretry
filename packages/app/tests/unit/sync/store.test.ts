@@ -221,16 +221,44 @@ test('re-following a copy that is held but no longer followed counts against the
   expect(() => store.follow('a:kept')).toThrow(RangeError);
 });
 
-test('a frame the store cannot read asks every followed object again; a link drop makes pending echoes unknown', async () => {
-  const { store, transport } = await rig();
+test('a frame the store cannot read loses the link: copies stay as stale, the redial waits, and pending echoes become unknown', async () => {
+  const { store, transport, timers } = await rig();
   await store.start();
   store.follow('a:1');
   transport.last.open();
+  transport.last.frame({ t: 'sync-reset', object: 'a:1', version: v(1), snapshot: 'x', more: false });
   store.echo.begin('r1', 'send', 'a:1', 'hi');
   transport.last.frame('garbage');
-  expect(sent(transport.last)).toHaveLength(2);
-  transport.last.drop('lost');
+  expect(store.connection()).toBe('offline');
+  expect(store.get('a:1')).toMatchObject({ status: 'stale', value: 'x' });
   expect(store.echo.entries()[0]?.state).toBe('unknown');
+  expect(transport.links).toHaveLength(1);
+  timers.advance(999);
+  expect(transport.links).toHaveLength(1);
+  timers.advance(1);
+  expect(transport.links).toHaveLength(2);
+});
+
+test('a daemon that keeps sending what cannot be read is waited on longer each time, and a good frame ends the wait', async () => {
+  const { store, transport, timers } = await rig();
+  await store.start();
+  store.follow('a:1');
+  const redials: number[] = [];
+  for (const waited of [1000, 2000, 4000]) {
+    transport.last.open();
+    transport.last.frame('garbage');
+    const before = transport.links.length;
+    timers.advance(waited - 1);
+    expect(transport.links).toHaveLength(before);
+    timers.advance(1);
+    redials.push(transport.links.length);
+  }
+  expect(redials).toEqual([2, 3, 4]);
+  transport.last.open();
+  transport.last.frame({ t: 'sync-idle', object: 'a:1', version: v(1) });
+  transport.last.frame('garbage');
+  timers.advance(1000);
+  expect(transport.links).toHaveLength(5);
 });
 
 test('connection: connecting, live on open, offline on a drop; a wake with something followed probes the link', async () => {
