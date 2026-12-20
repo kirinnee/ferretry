@@ -10,7 +10,7 @@ import {
   type PlainApiResponse,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
-import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import type { RuntimesApi, RuntimesHostMcpApi } from '@ferretry/plugin-runtimes/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   MCP_CONFIG,
@@ -25,7 +25,15 @@ import { StateMcpCatalogStore } from '../../adapters/catalog-store.ts';
 import { gitRepoFacts } from '../../adapters/git-repo-facts.ts';
 import { FetchMcpOAuthHttp } from '../../adapters/oauth-http.ts';
 import { ConfigTrustOrgs } from '../../adapters/trust-orgs.ts';
-import { type AdoptFound, type AdoptSecrets, declarationOfItem, McpAdoptService } from '../../lib/adopt/service.ts';
+import {
+  type AdoptFound,
+  type AdoptSecrets,
+  declarationOfItem,
+  itemDigest,
+  McpAdoptService,
+} from '../../lib/adopt/service.ts';
+import { canonical } from '../../lib/catalog/digest.ts';
+import { claudeServers, codexServers } from '../../lib/inventory/declarations.ts';
 import { parseBody } from '../../lib/body.ts';
 import { repoIdentity } from '../../lib/catalog/repo-identity.ts';
 import { readRepoServers } from '../../lib/catalog/repo-servers.ts';
@@ -45,8 +53,13 @@ const rowKey = randomBytes(32);
 export interface AdoptFeatureDeps {
   /** The catalog's own judgement, so a server is trusted here exactly when a launch would trust it. */
   readonly catalog: Pick<McpCatalog, 'placeOnly'>;
-  readonly kernel: Pick<KernelPorts, 'config' | 'state' | 'spawn' | 'redaction' | 'clock' | 'fetch' | 'events'>;
-  readonly vault: Pick<VaultApi, 'putNew' | 'filedSame' | 'remove'>;
+  readonly kernel: Pick<
+    KernelPorts,
+    'config' | 'state' | 'spawn' | 'redaction' | 'clock' | 'fetch' | 'events' | 'paths'
+  >;
+  readonly vault: Pick<VaultApi, 'putNew' | 'filedSame' | 'takeBackNew'>;
+  /** The host's own server tables, read per request. Absent (Runtimes off): none is offered. */
+  readonly hostMcp: { current(): RuntimesHostMcpApi | undefined };
   readonly runtimes: { current(): Pick<RuntimesApi, 'profiles' | 'changeProfileLayers'> | undefined };
   readonly reach: { permit(url: string): () => void };
   readonly inventory: { servers(): Promise<readonly ResolvedMcpServer[]> };
@@ -74,24 +87,55 @@ function secretsOf(vault: AdoptFeatureDeps['vault']): AdoptSecrets {
     },
     filedSame: async (name, value) => (await vault.filedSame?.(name as SecretName, value)) === true,
     remove: async name => {
-      await vault.remove(name as SecretName);
+      await vault.takeBackNew?.(name as SecretName);
     },
   };
 }
 
+/** How each file format's server table is read: the same parsers the inventory and repository files go through. */
+const READ_TABLE = {
+  json: (servers: unknown) => claudeServers({ mcpServers: servers }),
+  toml: (servers: unknown) => codexServers({ mcp_servers: servers }),
+} as const;
+
+/** The servers of the host's own files, read now. A switched-off entry is not offered. */
+async function hostServers(
+  api: RuntimesHostMcpApi | undefined,
+): Promise<{ servers: AdoptFound[]; problems: string[] }> {
+  const servers: AdoptFound[] = [];
+  const problems: string[] = [];
+  for (const table of (await api?.read()) ?? []) {
+    if (table.problem !== undefined) problems.push(table.problem);
+    if (table.servers === undefined) continue;
+    const read = READ_TABLE[table.format](table.servers);
+    problems.push(...read.problems.map(problem => `${table.file}: ${problem}`));
+    for (const declaration of read.servers)
+      if (declaration.disabled !== true)
+        servers.push({ from: 'host', name: declaration.name, file: table.file, declaration });
+  }
+  return { servers, problems };
+}
+
+/** One definition, however many places write it. */
+const written = (declaration: AdoptFound['declaration']): string => canonical(declaration);
+
 /**
- * The inventory a check reads, plus every ADDED server by name (`checkIdOfItem`): a server on for every ferret is written
- * into no runtime until a launch, so the machine's inventory does not list it.
+ * The inventory a check reads, plus every ADDED server by the digest it was shown under (`checkIdOfItem`): a server on
+ * for every ferret is written into no runtime until a launch, so the machine's inventory does not list it. A server
+ * changed since it was shown matches no digest and is not started.
  */
 export function withAddedServers(
   inventory: { resolve(id: string, ferretId?: string): Promise<ResolvedMcpServer> },
   items: () => ReadonlyMap<string, McpItem>,
+  key: Uint8Array = rowKey,
 ): { resolve(id: string, ferretId?: string): Promise<ResolvedMcpServer> } {
   return {
     resolve: async (id, ferretId) => {
-      const name = itemOfCheckId(id);
-      const item = name === undefined ? undefined : items().get(name);
-      if (name === undefined || item === undefined) return await inventory.resolve(id, ferretId);
+      const digest = itemOfCheckId(id);
+      if (digest === undefined) return await inventory.resolve(id, ferretId);
+      const [name, item] = [...items()].find(([name, item]) => itemDigest(key, name, item) === digest) ?? [];
+      if (name === undefined || item === undefined)
+        throw new ApiError(409, 'This changed since you looked. Read the list again.', 'mcp_adopt_changed');
       return {
         id,
         scope: 'component',
@@ -148,8 +192,14 @@ export function adoptRoutes(deps: AdoptFeatureDeps): {
         });
       }
     }
+    const host = await hostServers(deps.hostMcp.current());
+    servers.push(...host.servers);
+    problems.push(...host.problems);
+    // A runtime that carries the host's own entry is the same row, not a second one.
+    const held = new Set(host.servers.map(server => written(server.declaration)));
     for (const server of await deps.inventory.servers()) {
       if ((server.scope !== 'user' && server.scope !== 'local') || server.declaration === null) continue;
+      if (held.has(written(server.declaration))) continue;
       servers.push({
         from: 'ferret',
         name: server.declaration.name,
@@ -181,6 +231,10 @@ export function adoptRoutes(deps: AdoptFeatureDeps): {
     waiting,
     remove: async (name, etag) => (await kernel.config.remove(MCP_CONFIG, name, { ifMatch: etag })).kind === 'written',
     secrets: secretsOf(deps.vault),
+    exists: async path => {
+      const at = await kernel.paths.checkDirectory(path);
+      return at.ok || at.error.present === true;
+    },
     probe: new HttpChallengeProbe({
       http: new FetchMcpOAuthHttp(kernel.fetch),
       permit: url => deps.reach.permit(url),

@@ -22,7 +22,8 @@ const server = (over: Record<string, unknown> = {}) => ({
   file: '/work/app/.mcp.json',
   command: 'npx',
   args: ['acme', '--verbose'],
-  env: [{ name: 'ACME_TOKEN', key: true }],
+  env: [{ name: 'ACME_TOKEN' }],
+  headers: [],
   everywhere: false,
   profiles: [],
   ...over,
@@ -51,40 +52,6 @@ const runtimes = (...harnesses: string[]) => ({
   })),
 });
 
-const toolScan = (...mcpServers: string[]) => ({
-  machine: 'studio',
-  format: 'present',
-  tools: [],
-  harnesses: [
-    {
-      harness: 'claude-code',
-      installed: true,
-      account: { state: 'signed-in' },
-      mcpServers,
-      skills: [],
-      secretKeys: [],
-      missingCommands: [],
-      problems: [],
-    },
-  ],
-  runtimes: [],
-  updates: [],
-  duplicates: [],
-  notes: [],
-  importing: { available: true },
-});
-
-const proposal = {
-  id: 'fy_fprop_AAAAAAAAAAAAAAAAAAAAAA',
-  revision: 'r1',
-  change: { kind: 'setup.import' },
-  summary: 'Import',
-  consequences: [],
-  expiresAt: '2026-11-16T00:10:00.000Z',
-  state: 'pending',
-  preview: { kind: 'apply', operations: [], documents: [], runtimes: [] },
-};
-
 const connection = (component: string, state: string) => ({
   component,
   state,
@@ -105,7 +72,6 @@ const done = (over: Record<string, unknown> = {}) => ({
 
 const LIST = 'GET /v1/mcp/servers/adopt';
 const ADOPT = 'POST /v1/mcp/servers/adopt';
-const SCAN = 'GET /v1/runtimes/setup/scan';
 const RUNTIMES = 'GET /v1/runtimes';
 const AUTH = 'GET /v1/mcp/auth';
 const CHECK = 'POST /v1/mcp/check';
@@ -167,7 +133,7 @@ const press = async (harness: ReturnType<typeof stepHarness>): Promise<void> => 
 
 describe('Your MCP servers: picking', () => {
   it('skips itself when nothing is declared and nothing is added', async () => {
-    const { harness } = await open({ [LIST]: list([]), [RUNTIMES]: runtimes('claude-code'), [SCAN]: toolScan() });
+    const { harness } = await open({ [LIST]: list([]), [RUNTIMES]: runtimes('claude-code') });
 
     expect(harness.skippedWhy).toBe('not-needed');
     expect(text()).toContain('Looking for MCP servers');
@@ -177,7 +143,6 @@ describe('Your MCP servers: picking', () => {
     const { harness } = await open({
       [LIST]: list([server(), server({ id: ID('b'), name: 'untrusted', blocked: 'Trust it first.' })], [], ['bad']),
       [RUNTIMES]: runtimes('claude-code'),
-      [SCAN]: toolScan(),
     });
 
     expect(outcome()).toBe('pick');
@@ -189,7 +154,7 @@ describe('Your MCP servers: picking', () => {
     await click(`input[value="${ID('a')}"]`);
 
     expect(text()).toContain('npx acme --verbose');
-    expect(text()).toContain('ACME_TOKEN (a key)');
+    expect(text()).toContain('ACME_TOKEN (kept secret)');
     expect(text()).toContain('Every ferret gets it.');
     expect(act(harness)?.label).toBe('Add 1 server');
     expect(act(harness)?.quiet?.label).toBe('Skip');
@@ -201,7 +166,6 @@ describe('Your MCP servers: picking', () => {
     const { daemon, harness } = await open({
       [LIST]: [list([server()]), list([added('acme')])],
       [RUNTIMES]: runtimes('claude-code'),
-      [SCAN]: new Error('not allowed'),
       [ADOPT]: done(),
       [AUTH]: { connections: [] },
     });
@@ -211,14 +175,15 @@ describe('Your MCP servers: picking', () => {
 
     expect(daemon.bodies(ADOPT)).toEqual([{ id: ID('a'), layer: 'global' }]);
     expect(outcome()).toBe('check');
-    expect(text()).toContain('acme is added for every ferret. Its key is also still in /work/app/.mcp.json.');
+    expect(text()).toContain(
+      'acme is added for every ferret. What is kept secret is also still in /work/app/.mcp.json.',
+    );
   });
 
   it('adds for picked profiles, and asks for one before it lets the person add', async () => {
     const { daemon, harness } = await open({
       [LIST]: [list([server()], ['default', 'work']), list([added('acme')])],
       [RUNTIMES]: runtimes('claude-code'),
-      [SCAN]: toolScan(),
       [ADOPT]: done({ layer: 'personal', profiles: ['work'] }),
       [AUTH]: { connections: [] },
     });
@@ -245,7 +210,6 @@ describe('Your MCP servers: picking', () => {
     const { daemon, harness } = await open({
       [LIST]: list([server()]),
       [RUNTIMES]: runtimes(),
-      [SCAN]: toolScan(),
       [ADOPT]: [taken, done({ name: 'acme-two', held: ['It waits.'] })],
       [AUTH]: { connections: [] },
     });
@@ -263,67 +227,56 @@ describe('Your MCP servers: picking', () => {
     expect(text()).toContain('acme-two waits for you to confirm: It waits.');
   });
 
-  it('brings a tool’s own server in through the setup import first', async () => {
+  it('adds a tool’s own server into the picked profile alone, by one request', async () => {
+    const hosted = server({ id: ID('c'), name: 'gh', from: 'host', file: '~/.claude.json', env: [] });
     const { daemon, harness } = await open({
-      [LIST]: [list([]), list([added('gh', { everywhere: false, profiles: ['claude'] })]), list([added('gh')])],
+      [LIST]: [list([hosted], ['claude', 'work']), list([added('gh', { everywhere: false, profiles: ['work'] })])],
       [RUNTIMES]: runtimes('claude-code'),
-      [SCAN]: toolScan('gh', 'other'),
-      'POST /v1/runtimes/proposals': proposal,
-      'POST /v1/runtimes/proposals/:proposalId/apply': { outcome: 'executed', executor: 'setup', summary: 'Done.' },
-      [ADOPT]: done({ name: 'gh' }),
+      [ADOPT]: done({ name: 'gh', layer: 'personal', profiles: ['work'] }),
       [AUTH]: { connections: [] },
     });
-    await click('input[value="claude-code:gh"]');
+
+    await click(`input[value="${ID('c')}"]`);
+    expect(text()).toContain('npx acme --verbose');
+    await click('[role="radio"][aria-checked="false"]');
+    await interact(() =>
+      [...(view?.container.querySelectorAll<HTMLLabelElement>('.fy-mcp-profile') ?? [])]
+        .find(label => label.textContent === 'work')
+        ?.querySelector('input')
+        ?.click(),
+    );
     await press(harness);
 
-    expect(daemon.bodies('POST /v1/runtimes/proposals')[0]).toMatchObject({
-      change: { include: ['claude-code'], skip: expect.arrayContaining(['claude-code:mcp:other']) },
-    });
-    expect(daemon.bodies(ADOPT)).toEqual([{ id: ID('f'), layer: 'global' }]);
+    expect(daemon.calls.filter(entry => entry.route.startsWith('POST'))).toEqual([
+      { route: ADOPT, body: { id: ID('c'), layer: 'personal', profiles: ['work'] } },
+    ]);
+    expect(text()).toContain('gh is added for work.');
   });
 
-  it('still says a refusal when the server’s row has left the list', async () => {
-    const { harness } = await open({
-      [LIST]: [list([]), list([added('gh', { everywhere: false })])],
+  it('shows a server that changed since it was looked at, as it reads now, for another yes', async () => {
+    const changed = Object.assign(new Error('This changed since you looked.'), { code: 'mcp_adopt_changed' });
+    const now = server({ id: ID('e'), args: ['acme', '--new'] });
+    const { daemon, harness } = await open({
+      [LIST]: [list([server()]), list([now])],
       [RUNTIMES]: runtimes('claude-code'),
-      [SCAN]: toolScan('gh'),
-      'POST /v1/runtimes/proposals': proposal,
-      'POST /v1/runtimes/proposals/:proposalId/apply': { outcome: 'executed', executor: 'setup', summary: 'Done.' },
-      [ADOPT]: new Error('it waits for a passkey'),
-      [AUTH]: { connections: [] },
+      [ADOPT]: changed,
     });
-    await click('input[value="claude-code:gh"]');
+
+    await click(`input[value="${ID('a')}"]`);
     await press(harness);
 
-    expect(outcome()).toBe('check');
-    expect(find('[role="alert"]').textContent).toBe('gh: it waits for a passkey');
-  });
-
-  it.each([
-    [{ outcome: 'login-changed', result: 'applied' }, 'gh: The change did not apply as a setup import.'],
-    [
-      { outcome: 'executed', executor: 'setup', summary: 'Done.' },
-      'gh: the import did not bring it in under this name.',
-    ],
-  ])('says why a tool’s server is not in after %o', async (applied, words) => {
-    const { harness } = await open({
-      [LIST]: list([]),
-      [RUNTIMES]: runtimes('claude-code'),
-      [SCAN]: toolScan('gh'),
-      'POST /v1/runtimes/proposals': proposal,
-      'POST /v1/runtimes/proposals/:proposalId/apply': applied,
-    });
-    await click('input[value="claude-code:gh"]');
-    await press(harness);
-
-    expect(text()).toContain(words);
+    expect(outcome()).toBe('pick');
+    expect(text()).toContain('acme changed since you looked. Check it again, then add it.');
+    expect(act(harness)).toBeNull();
+    await click(`input[value="${ID('e')}"]`);
+    expect(text()).toContain('npx acme --new');
+    expect(daemon.bodies(ADOPT)).toHaveLength(1);
   });
 
   it('says a failed read and tries again, and says a failed add', async () => {
     const { harness } = await open({
       [LIST]: [new Error(''), list([server()]), new Error('gone')],
       [RUNTIMES]: runtimes('claude-code'),
-      [SCAN]: toolScan(),
       [ADOPT]: done(),
     });
     expect(outcome()).toBe('failed');
@@ -361,9 +314,12 @@ describe('Your MCP servers: sign in and test', () => {
 
   it('signs in by pasting the address, then tests every server and says each in one sentence', async () => {
     const { daemon, harness } = await open({
-      [LIST]: list([added('web'), added('bad'), added('new')]),
+      [LIST]: list([
+        added('web', { id: ID('1'), args: ['web-server'] }),
+        added('bad', { id: ID('2') }),
+        added('new', { id: ID('3') }),
+      ]),
       [RUNTIMES]: runtimes('claude-code'),
-      [SCAN]: toolScan(),
       [AUTH]: { connections: [connection('web', 'needs-sign-in'), connection('bad', 'signed-in')] },
       [START]: flow,
       [FINISH]: [
@@ -380,6 +336,8 @@ describe('Your MCP servers: sign in and test', () => {
     expect(text()).toContain('Needs a sign-in.');
     expect(text()).toContain('Signed in. Not tested yet.');
     expect(act(harness)?.label).toBe('Test 3 servers');
+    expect(text()).toContain('npx web-server');
+    expect(text()).toContain('Testing runs or calls what is shown under each server.');
 
     await click('[data-mcp-signin="web"]');
     expect(find<HTMLAnchorElement>('.fy-mcp-paste a').getAttribute('href')).toBe(flow.authorizeUrl);
@@ -401,8 +359,36 @@ describe('Your MCP servers: sign in and test', () => {
     expect(text()).toContain('web works: 3 tools.');
     expect(text()).toContain('bad does not work: no command');
     expect(text()).toContain('new needs a sign-in first.');
-    expect(daemon.bodies(CHECK)).toEqual([{ id: 'item:web' }, { id: 'item:bad' }, { id: 'item:new' }]);
+    expect(daemon.bodies(CHECK)).toEqual([
+      { id: `item:${ID('1')}` },
+      { id: `item:${ID('2')}` },
+      { id: `item:${ID('3')}` },
+    ]);
     expect(act(harness)).toBeNull();
+  });
+
+  it('does not test one that changed: shows it as it reads now and waits for another yes', async () => {
+    const changed = Object.assign(new Error('This changed since you looked.'), { code: 'mcp_adopt_changed' });
+    const { daemon, harness } = await open({
+      [LIST]: [
+        list([added('web', { id: ID('1') })]),
+        list([added('web', { id: ID('1') })]),
+        list([added('web', { id: ID('2'), args: ['other'] })]),
+      ],
+      [RUNTIMES]: runtimes('claude-code'),
+      [AUTH]: { connections: [] },
+      [CHECK]: [changed, result('web', { outcome: 'connected', toolCount: 1 })],
+    });
+
+    await press(harness);
+
+    expect(text()).toContain('It changed since you looked. Check it, then test again.');
+    expect(text()).toContain('npx other');
+    expect(daemon.bodies(CHECK)).toEqual([{ id: `item:${ID('1')}` }]);
+    await press(harness);
+    expect(daemon.bodies(CHECK).at(-1)).toEqual({ id: `item:${ID('2')}` });
+    expect(text()).toContain('web works: 1 tool.');
+    expect(text()).not.toContain('It changed since you looked.');
   });
 });
 
@@ -412,7 +398,7 @@ describe('the panel', () => {
     const client = {
       async call(route: string, init?: unknown) {
         calls.push(init);
-        return route === LIST ? list([]) : route === RUNTIMES ? runtimes() : toolScan();
+        return route === LIST ? list([]) : runtimes();
       },
     } as unknown as PluginClient;
     const Panel = createMcpPanel(client);

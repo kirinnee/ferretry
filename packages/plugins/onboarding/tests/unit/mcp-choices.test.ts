@@ -1,20 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { McpAdoptCandidate, McpCheckResult } from '@ferretry/plugin-mcp/contract';
-import {
-  type HarnessScan,
-  harnessName,
-  ImportItemIdSchema,
-  importItemId,
-  importNamedItemId,
-} from '@ferretry/plugin-runtimes/contract';
-import { hostImportChange, type McpImportWords, mcpChoices, testSentence } from '../../contract/index.ts';
-
-const words: McpImportWords<HarnessScan['harness']> = {
-  toolName: harnessName,
-  partId: importItemId,
-  namedId: importNamedItemId,
-  isPartId: id => ImportItemIdSchema.safeParse(id).success,
-};
+import { mcpChoices, testSentence } from '../../contract/index.ts';
 
 const candidate = (over: Partial<McpAdoptCandidate>): McpAdoptCandidate => ({
   id: 'a'.repeat(64),
@@ -22,75 +8,62 @@ const candidate = (over: Partial<McpAdoptCandidate>): McpAdoptCandidate => ({
   from: 'repo',
   url: 'https://mcp.example.test/mcp',
   env: [],
+  headers: [],
   everywhere: false,
   profiles: [],
   ...over,
 });
 
-const harness = (over: Partial<HarnessScan> = {}): HarnessScan =>
-  ({ harness: 'codex', mcpServers: [], skills: [], ...over }) as HarnessScan;
-
 describe('what can still be picked', () => {
-  test('leaves out what is placed, offers one server once, and lists tools’ own servers not added yet', () => {
+  test('leaves out what is placed; one server written into several runtimes is one choice', () => {
     const list = {
       profiles: ['default'],
       problems: ['p'],
       candidates: [
         candidate({ from: 'ferret', file: '/home/a' }),
         candidate({ id: 'b'.repeat(64), from: 'ferret', file: '/home/b' }),
+        candidate({ id: 'c'.repeat(64), name: 'gh', from: 'host', file: '~/.claude.json', env: [{ name: 'T' }] }),
+        candidate({ id: 'd'.repeat(64), name: 'gh', from: 'host', file: '~/.codex/config.toml', env: [{ name: 'T' }] }),
         candidate({ name: 'done', everywhere: true }),
         candidate({ name: 'carried', profiles: ['default'] }),
         candidate({ name: 'mine', from: 'added' }),
-        candidate({ name: 'codex-both', from: 'added' }),
       ],
     };
-    const tools = [harness({ mcpServers: ['mine', 'both', 'new'] })];
 
-    const actual = mcpChoices(list, tools, [], words);
+    const actual = mcpChoices(list);
 
-    expect(actual.choices.map(choice => [choice.name, choice.from, choice.blocked])).toEqual([
-      ['web', 'ferret', undefined],
-      ['new', 'host', 'Set up Codex first: it has no runtime here yet.'],
+    expect(actual.choices.map(choice => [choice.name, choice.from, choice.where])).toEqual([
+      ['web', 'ferret', '/home/a'],
+      ['gh', 'host', '~/.claude.json'],
+      ['gh', 'host', '~/.codex/config.toml'],
     ]);
-    expect(actual.added).toEqual(['mine', 'codex-both']);
+    expect(actual.added).toEqual(['mine']);
     expect(actual.profiles).toEqual(['default']);
+    expect(actual.problems).toEqual(['p']);
   });
 
-  test('a choice with no file says the name it came from; with no setup scan only files are offered', () => {
-    const actual = mcpChoices(
-      {
-        profiles: [],
-        problems: [],
-        candidates: [candidate({ repo: 'app' }), candidate({ name: 'bare', url: undefined })],
-      },
-      undefined,
-      [],
-      words,
-    );
+  test('says each variable and header: its plain value, or that it is kept secret', () => {
+    const actual = mcpChoices({
+      profiles: [],
+      problems: [],
+      candidates: [
+        candidate({ repo: 'app', env: [{ name: 'MODE', value: 'debug' }, { name: 'T' }], headers: ['X-A'] }),
+        candidate({ name: 'bare', url: undefined, blocked: 'No.' }),
+      ],
+    });
 
-    expect(actual.choices.map(choice => [choice.where, choice.runs, choice.hasKey])).toEqual([
-      ['app', 'https://mcp.example.test/mcp', false],
-      ['bare', '', false],
+    expect(
+      actual.choices.map(choice => [choice.where, choice.runs, choice.variables, choice.hasKey, choice.blocked]),
+    ).toEqual([
+      [
+        'app',
+        'https://mcp.example.test/mcp',
+        ['MODE=debug', 'T (kept secret)', 'header X-A (kept secret)'],
+        true,
+        undefined,
+      ],
+      ['bare', '', [], false, 'No.'],
     ]);
-  });
-});
-
-describe('the import of one tool’s picked servers', () => {
-  test('names everything else as left out, its Codex profiles included', () => {
-    const actual = hostImportChange(
-      harness({ mcpServers: ['a', 'b'], codexProfiles: [{ name: 'fast' }] }),
-      ['a'],
-      words,
-    );
-
-    expect(actual).toMatchObject({ kind: 'setup.import', include: ['codex'] });
-    expect((actual as { skip: string[] }).skip).toContain('codex:profile:fast');
-    expect((actual as { skip: string[] }).skip).toContain('codex:mcp:b');
-    expect((actual as { skip: string[] }).skip).not.toContain('codex:mcp:a');
-  });
-
-  test('imports nothing when something cannot be named as left out', () => {
-    expect(() => hostImportChange(harness({ skills: ['a:b'] }), [], words)).toThrow('cannot be left out');
   });
 });
 

@@ -1,7 +1,8 @@
 /**
  * "YOUR MCP SERVERS": one page, two stages. PICK lists what this machine declares and nothing is ticked: ticking a row
  * shows the whole command or address and where it goes (every ferret, or picked profiles), and the footer's one act adds
- * the ticked ones. CHECK lists what is added: sign in where a server asks for it, then the footer's act tests them all.
+ * the ticked ones. CHECK lists what is added and what each runs: sign in where a server asks for it, then the footer's
+ * act tests the untested ones, which is the yes to starting them.
  * With nothing to pick and nothing added the page skips itself. The shell owns the frame (title, progress, Back, Later);
  * Skip leaves the step without adding anything.
  */
@@ -213,7 +214,7 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
     if (stage.kind !== 'pick') return;
     setBusy(true);
     try {
-      const done = await addPicked(call, stage.data, picks);
+      const done = await addPicked(call, picks);
       setResults(done);
       // What went in leaves the ticked rows; what was refused stays, with its sentence, to try again.
       setTicked(done.filter(result => !result.ok).map(result => result.key));
@@ -231,23 +232,33 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
   const testAll = async (): Promise<void> => {
     if (stage.kind !== 'check') return;
     setBusy(true);
-    const tested: McpServerState[] = [];
-    for (const server of stage.servers) {
-      tested.push(await testServer(call, server));
-      setStage({ ...stage, servers: [...tested, ...stage.servers.slice(tested.length)] });
+    const servers = [...stage.servers];
+    try {
+      for (const [index, server] of servers.entries()) {
+        if (server.test !== undefined) continue;
+        servers[index] = await testServer(call, server);
+        setStage({ ...stage, servers: [...servers] });
+      }
+    } catch (cause) {
+      setStage({ kind: 'failed', words: sentenceOf(cause) });
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const signedIn = (name: string): void => {
     if (stage.kind !== 'check') return;
     setStage({
       ...stage,
-      servers: stage.servers.map(server =>
-        server.name === name ? { name: server.name, signIn: 'done' as const } : server,
-      ),
+      servers: stage.servers.map(server => {
+        if (server.name !== name) return server;
+        const { test: _test, ...untested } = server;
+        return { ...untested, signIn: 'done' as const };
+      }),
     });
   };
+
+  const untested = stage.kind === 'check' ? stage.servers.filter(server => server.test === undefined).length : 0;
 
   // The footer's one act. Its handler is read through a ref, so the act is set only when what it SAYS changes.
   const handler = useRef<() => void>(() => undefined);
@@ -257,8 +268,8 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
           label: needsProfile ? 'Pick a profile' : `Add ${plural(picks.length, 'server')}`,
           disabled: needsProfile,
         }
-      : stage.kind === 'check' && stage.servers.some(server => server.test === undefined)
-        ? { label: `Test ${plural(stage.servers.length, 'server')}`, disabled: false }
+      : untested > 0
+        ? { label: `Test ${plural(untested, 'server')}`, disabled: false }
         : null;
   handler.current = () => void (stage.kind === 'pick' ? add() : testAll());
   const label = act?.label;
@@ -318,10 +329,22 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
     return (
       <div className="fy-mcp" data-testid="mcp-step" data-outcome="check">
         {notes}
+        {untested > 0 ? <p className="fy-mcp-quiet">Testing runs or calls what is shown under each server.</p> : null}
         <ul className="fy-mcp-list">
           {stage.servers.map(server => (
             <li key={server.name} className="fy-mcp-row" data-server={server.name} data-ok={server.test?.ok}>
               <p className="fy-mcp-name">{server.name}</p>
+              <code className="fy-mcp-runs">{server.runs}</code>
+              {server.variables.map(variable => (
+                <code key={variable} className="fy-mcp-runs">
+                  {variable}
+                </code>
+              ))}
+              {server.note === undefined ? null : (
+                <p role="alert" className="fy-mcp-problem">
+                  {server.note}
+                </p>
+              )}
               <p className="fy-mcp-quiet">
                 {server.test?.words ??
                   (server.signIn === 'needed'
@@ -348,7 +371,7 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
       ...(choice.blocked === undefined ? {} : { status: 'unavailable' as const, reason: choice.blocked }),
       detail: (
         <div className="fy-mcp-detail">
-          {choice.runs === undefined ? null : <code className="fy-mcp-runs">{choice.runs}</code>}
+          <code className="fy-mcp-runs">{choice.runs}</code>
           {choice.variables.map(variable => (
             <code key={variable} className="fy-mcp-runs">
               {variable}

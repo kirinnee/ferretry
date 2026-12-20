@@ -15,6 +15,7 @@ import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { z } from 'zod';
 import {
   ChildEnvironmentPort,
+  mintedValueOf,
   type CredentialPlacement,
   type OutboundHttpRequest,
   type PutNewOutcome,
@@ -796,6 +797,49 @@ describe('a plugin that declares createSecrets may create a secret and never rep
     const name = 'FIRST_PLUGINS_KEY' as SecretName;
     await of('runtimes').putNew?.(name, 'first-plugin-0123456789');
     expect(await of('other').filedSame?.(name, 'first-plugin-0123456789')).toBe(false);
+  });
+
+  test('takeBackNew removes the plugin’s own create by name, records it, and nothing else', async () => {
+    const { core, of, gate } = await world({ runtimes: IMPORTING, other: IMPORTING });
+    const api = of('runtimes');
+    const mine = 'MY_IMPORTED_KEY' as SecretName;
+    await api.putNew?.(mine, 'imported-0123456789');
+    await core.put(GITHUB, 'ghp-original');
+    expect(await of('other').takeBackNew?.(mine)).toBe(false);
+    expect(await api.takeBackNew?.(GITHUB)).toBe(false);
+    expect(await api.takeBackNew?.('NEVER_HELD' as SecretName)).toBe(false);
+    expect(await core.has(mine)).toBe(true);
+    expect(await core.has(GITHUB)).toBe(true);
+
+    expect(await api.takeBackNew?.(mine)).toBe(true);
+    expect(await core.has(mine)).toBe(false);
+    expect(gate.audits.map(entry => entry.detail)).toContainEqual({ action: 'import-take-back', plugin: 'runtimes' });
+  });
+
+  test('takeBackNew leaves a value the owner wrote over the plugin’s create', async () => {
+    const { core, of } = await world({ runtimes: IMPORTING });
+    const api = of('runtimes');
+    const name = 'REPLACED_KEY' as SecretName;
+    await api.putNew?.(name, 'imported-0123456789');
+    await core.put(name, 'the-owners-0123456789');
+
+    expect(await api.takeBackNew?.(name)).toBe(false);
+    expect(await core.has(name)).toBe(true);
+  });
+
+  test('a name filed create-only is never read back: rolling back is not reading', async () => {
+    const { of } = await world({ mcp: { ...MINTING, createSecrets: true, revealMinted: true } });
+    const api = of('mcp');
+    const name = 'MCPKEY_SERVER_TOKEN' as SecretName;
+    await api.putNew?.(name, 'created-0123456789');
+
+    expect(await mintedValueOf(api)?.mintedValue(name)).toBeUndefined();
+    expect(await api.takeBackNew?.(name)).toBe(true);
+  });
+
+  test('takeBackNew is not handed to a plugin that does not declare createSecrets', async () => {
+    const { of } = await world({ plain: {}, mcp: MINTING });
+    for (const id of ['plain', 'mcp']) expect(of(id).takeBackNew).toBeUndefined();
   });
 
   test('filedSame is not handed to a plugin that does not declare createSecrets', async () => {

@@ -12,36 +12,11 @@ const candidate = (over: Partial<McpAdoptCandidate>): McpAdoptCandidate => ({
   file: '/work/app/.mcp.json',
   command: 'npx',
   args: ['acme'],
-  env: [
-    { name: 'ACME_TOKEN', key: true },
-    { name: 'MODE', key: false, value: 'x' },
-  ],
+  env: [{ name: 'ACME_TOKEN' }, { name: 'MODE', value: 'debug' }],
+  headers: [],
   everywhere: false,
   profiles: [],
   ...over,
-});
-
-const harness = (mcpServers: string[] = []) => ({
-  harness: 'claude-code',
-  installed: true,
-  account: { state: 'signed-in' },
-  mcpServers,
-  skills: ['review'],
-  secretKeys: [],
-  missingCommands: [],
-  problems: [],
-});
-
-const scan = (mcpServers: string[] = []) => ({
-  machine: 'studio',
-  format: 'present',
-  tools: [],
-  harnesses: [harness(mcpServers)],
-  runtimes: [],
-  updates: [],
-  duplicates: [],
-  notes: [],
-  importing: { available: true },
 });
 
 const catalog = (harnesses: readonly string[]) => ({
@@ -117,10 +92,7 @@ function world(routes: Record<string, Answer>, answers: readonly string[] | unde
 
 const LIST = 'GET /v1/mcp/servers/adopt';
 const ADOPT = 'POST /v1/mcp/servers/adopt';
-const SCAN = 'GET /v1/runtimes/setup/scan';
 const RUNTIMES = 'GET /v1/runtimes';
-const PROPOSE = 'POST /v1/runtimes/proposals';
-const APPLY = 'POST /v1/runtimes/proposals/:proposalId/apply';
 
 const list = (candidates: McpAdoptCandidate[], profiles: string[] = [], problems: string[] = []) => ({
   candidates,
@@ -130,17 +102,6 @@ const list = (candidates: McpAdoptCandidate[], profiles: string[] = [], problems
 
 const refusal = (code: string, message: string): Error => Object.assign(new Error(message), { code });
 
-const view = {
-  id: 'fy_fprop_AAAAAAAAAAAAAAAAAAAAAA',
-  revision: 'r1',
-  change: { kind: 'setup.import' },
-  summary: 'Import',
-  consequences: [],
-  expiresAt: '2026-11-16T00:10:00.000Z',
-  state: 'pending',
-  preview: { kind: 'apply', operations: [], documents: [], runtimes: [] },
-};
-
 describe('fy onboard mcp import', () => {
   test('shows each server in full, adds what was picked and says where the key still is', async () => {
     // Arrange
@@ -148,7 +109,6 @@ describe('fy onboard mcp import', () => {
       {
         [LIST]: list([candidate({}), candidate({ id: ID('b'), name: 'left' })], [], ['x.toml: not read']),
         [RUNTIMES]: catalog(['claude-code']),
-        [SCAN]: scan(),
         [ADOPT]: adopted({ secrets: ['MCPKEY_ACME_ACME_TOKEN'] }),
       },
       ['g', ''],
@@ -159,8 +119,8 @@ describe('fy onboard mcp import', () => {
 
     // Assert
     expect(actual).toBe(0);
-    expect(subject.text()).toContain('acme — /work/app/.mcp.json\n  runs: npx acme\n  with: ACME_TOKEN (a key)');
-    expect(subject.text()).toContain('  with: MODE=x');
+    expect(subject.text()).toContain('acme — /work/app/.mcp.json\n  runs: npx acme\n  with: ACME_TOKEN (kept secret)');
+    expect(subject.text()).toContain('  with: MODE=debug');
     expect(subject.text()).toContain('acme is added for every ferret.');
     expect(subject.text()).toContain('MCPKEY_ACME_ACME_TOKEN');
     expect(subject.text()).toContain('still in /work/app/.mcp.json: Ferretry did not change that file.');
@@ -171,12 +131,61 @@ describe('fy onboard mcp import', () => {
     expect(subject.questions[0]).toBe('Add acme? g for every ferret, Enter to leave it:');
   });
 
+  test('a tool’s own server is added into the picked profile alone, by one request', async () => {
+    const hosted = candidate({ id: ID('c'), name: 'gh', from: 'host', file: '~/.claude.json', env: [] });
+    const subject = world(
+      {
+        [LIST]: list([hosted], ['claude', 'work']),
+        [RUNTIMES]: catalog(['claude-code']),
+        [ADOPT]: adopted({ name: 'gh', layer: 'personal', profiles: ['work'] }),
+      },
+      ['p', 'work'],
+    );
+
+    const actual = await runMcpImport(subject.deps);
+
+    expect(actual).toBe(0);
+    expect(subject.calls.map(call => call.route)).toEqual([LIST, RUNTIMES, ADOPT]);
+    expect(subject.calls.at(-1)?.body).toEqual({ id: ID('c'), layer: 'personal', profiles: ['work'] });
+    expect(subject.text()).toContain('gh is added for work.');
+    expect(subject.text()).not.toContain('claude,');
+  });
+
+  test('a server changed since it was shown is shown and asked about again', async () => {
+    const changed = refusal('mcp_adopt_changed', 'This changed since you looked.');
+    const now = candidate({ id: ID('e'), args: ['acme', '--new'] });
+    const answered = world(
+      {
+        [LIST]: [list([candidate({})]), list([now])],
+        [RUNTIMES]: catalog(['claude-code']),
+        [ADOPT]: [changed, adopted()],
+      },
+      ['g', 'g'],
+    );
+    const gone = world({ [LIST]: [list([candidate({})]), list([])], [RUNTIMES]: catalog([]), [ADOPT]: changed }, ['g']);
+    const blocked = world(
+      {
+        [LIST]: [list([candidate({})]), list([candidate({ blocked: 'Now it has a key.' })])],
+        [RUNTIMES]: catalog([]),
+        [ADOPT]: changed,
+      },
+      ['g'],
+    );
+
+    const codes = [await runMcpImport(answered.deps), await runMcpImport(gone.deps), await runMcpImport(blocked.deps)];
+
+    expect(codes).toEqual([0, 1, 1]);
+    expect(answered.text()).toContain('runs: npx acme --new');
+    expect(answered.questions).toHaveLength(2);
+    expect(answered.calls.at(-1)?.body).toEqual({ id: ID('e'), layer: 'global' });
+    expect(blocked.text()).toContain('Cannot add it: Now it has a key.');
+  });
+
   test('offers profiles when there are some, and adds only the ones typed that exist', async () => {
     const subject = world(
       {
         [LIST]: list([candidate({}), candidate({ id: ID('b'), name: 'two', args: ['two'] })], ['default', 'work']),
         [RUNTIMES]: catalog(['claude-code']),
-        [SCAN]: scan(),
         [ADOPT]: adopted({ layer: 'personal', profiles: ['work'], unchanged: true }),
       },
       ['p', 'work, nope', 'p', 'nope'],
@@ -197,21 +206,16 @@ describe('fy onboard mcp import', () => {
       {
         [LIST]: list([candidate({})]),
         [RUNTIMES]: catalog(['claude-code']),
-        [SCAN]: scan(),
         [ADOPT]: [taken, adopted({ held: ['It waits.'] })],
       },
       ['g', 'acme-two'],
     );
-    const dropped = world({ [LIST]: list([candidate({})]), [RUNTIMES]: catalog([]), [SCAN]: scan(), [ADOPT]: taken }, [
-      'g',
-      '',
-    ]);
+    const dropped = world({ [LIST]: list([candidate({})]), [RUNTIMES]: catalog([]), [ADOPT]: taken }, ['g', '']);
     const refused = world(
       {
         [LIST]: list([candidate({})]),
         [RUNTIMES]: catalog(['claude-code']),
-        [SCAN]: scan(),
-        [ADOPT]: refusal('mcp_adopt_changed', 'This changed since you looked.'),
+        [ADOPT]: refusal('mcp_adopt_blocked', 'It was not allowed.'),
       },
       ['g'],
     );
@@ -226,105 +230,13 @@ describe('fy onboard mcp import', () => {
     expect(renamed.calls.at(-1)?.body).toEqual({ id: ID('a'), layer: 'global', name: 'acme-two' });
     expect(renamed.text()).toContain('acme waits for you to confirm: It waits.');
     expect(dropped.text()).toContain('No runtime is set up here yet');
-    expect(refused.warned()).toContain('acme: This changed since you looked.');
-  });
-
-  test('brings a tool’s own server in through the setup import, then places it', async () => {
-    const added = candidate({ id: ID('c'), name: 'gh', from: 'added', env: [] });
-    const subject = world(
-      {
-        [LIST]: [list([]), list([added])],
-        [RUNTIMES]: catalog(['claude-code']),
-        [SCAN]: scan(['gh', 'other', 'lost']),
-        [PROPOSE]: view,
-        [APPLY]: { outcome: 'executed', executor: 'setup', summary: 'Imported gh.' },
-        [ADOPT]: adopted({ name: 'gh' }),
-      },
-      ['g', '', 'g'],
-    );
-
-    const actual = await runMcpImport(subject.deps);
-
-    expect(subject.calls.find(call => call.route === PROPOSE)?.body).toEqual({
-      change: {
-        kind: 'setup.import',
-        include: ['claude-code'],
-        skip: [
-          'claude-code:instructions',
-          'claude-code:settings',
-          'claude-code:env',
-          'claude-code:model-set',
-          'claude-code:skill:review',
-          'claude-code:mcp:other',
-        ],
-      },
-    });
-    expect(subject.text()).toContain('Imported gh.');
-    expect(subject.calls.find(call => call.route === ADOPT)?.body).toEqual({ id: ID('c'), layer: 'global' });
-    expect(subject.warned()).toContain('lost: the import did not bring it in under this name.');
-    expect(actual).toBe(1);
-  });
-
-  test('says every profile an imported server is in, under the tool’s name when two tools shared it', async () => {
-    const added = candidate({ id: ID('d'), name: 'claude-gh', from: 'added', env: [], profiles: ['claude'] });
-    const subject = world(
-      {
-        [LIST]: [list([], ['claude', 'work']), list([added], ['claude', 'work'])],
-        [RUNTIMES]: catalog(['claude-code']),
-        [SCAN]: scan(['gh']),
-        [PROPOSE]: view,
-        [APPLY]: { outcome: 'executed', executor: 'setup', summary: 'Imported.' },
-        [ADOPT]: adopted({ name: 'claude-gh', layer: 'personal', profiles: ['work'], unchanged: true }),
-      },
-      ['p', 'work'],
-    );
-
-    const actual = await runMcpImport(subject.deps);
-
-    expect(actual).toBe(0);
-    expect(subject.text()).toContain('claude-gh is added for claude, work.');
-  });
-
-  test('an import that did not apply is said', async () => {
-    const subject = world(
-      {
-        [LIST]: list([]),
-        [RUNTIMES]: catalog(['claude-code']),
-        [SCAN]: scan(['gh']),
-        [PROPOSE]: view,
-        [APPLY]: { outcome: 'login-changed', result: 'applied' },
-      },
-      ['g'],
-    );
-
-    await runMcpImport(subject.deps);
-
-    expect(subject.warned()).toContain('gh: The change did not apply as a setup import.');
-  });
-
-  test('an import that is refused is said, and nothing is placed', async () => {
-    const subject = world(
-      {
-        [LIST]: list([]),
-        [RUNTIMES]: catalog(['claude-code']),
-        [SCAN]: scan(['gh']),
-        [PROPOSE]: new Error('nothing was changed'),
-      },
-      ['g'],
-    );
-
-    const actual = await runMcpImport(subject.deps);
-
-    expect(actual).toBe(1);
-    expect(subject.warned()).toContain('gh: nothing was changed');
-    expect(subject.calls.some(call => call.route === ADOPT)).toBe(false);
+    expect(refused.warned()).toContain('acme: It was not allowed.');
   });
 
   test('a blocked server is shown with its reason and never asked about', async () => {
     const subject = world({
       [LIST]: list([candidate({ blocked: 'Trust it first.' })]),
       [RUNTIMES]: catalog(['claude-code']),
-      [SCAN]: new Error('not allowed'),
     });
 
     const actual = await runMcpImport(subject.deps);
@@ -333,15 +245,13 @@ describe('fy onboard mcp import', () => {
     expect(subject.questions).toEqual([]);
     expect(subject.text()).toContain('Cannot add it: Trust it first.');
     expect(subject.text()).toContain('Nothing was added.');
-    expect(subject.warned()).toContain('Your tools’ own setups were not read: not allowed');
   });
 
   test('says when there is nothing to add, and needs a terminal', async () => {
-    const none = world({ [LIST]: list([]), [RUNTIMES]: catalog(['claude-code']), [SCAN]: scan() });
+    const none = world({ [LIST]: list([]), [RUNTIMES]: catalog(['claude-code']) });
     const done = world({
       [LIST]: list([candidate({ from: 'added', everywhere: true })]),
       [RUNTIMES]: catalog(['claude-code']),
-      [SCAN]: scan(),
     });
     const noTerminal = world({}, undefined);
     Object.assign(noTerminal.deps, { prompt: undefined });
@@ -450,31 +360,76 @@ const result = (name: string, over: Record<string, unknown>) => ({
 });
 
 describe('fy onboard mcp test', () => {
-  test('tests every added server and says each in one sentence', async () => {
-    const subject = world({
-      [LIST]: list([candidate({ from: 'added', name: 'web' }), candidate({ from: 'added', name: 'bad' })]),
-      [CHECK]: [result('web', { outcome: 'connected', toolCount: 2 }), new Error('no command')],
-    });
+  const added = (letter: string, name: string, over: Partial<McpAdoptCandidate> = {}) =>
+    candidate({ id: ID(letter), name, from: 'added', ...over });
+
+  test('shows each added server, starts it only after a yes, bound to what was shown', async () => {
+    const subject = world(
+      {
+        [LIST]: list([added('a', 'web'), added('b', 'bad'), added('c', 'skipped')]),
+        [CHECK]: [result('web', { outcome: 'connected', toolCount: 2 }), new Error('no command')],
+      },
+      ['y', 'Y', ''],
+    );
 
     const actual = await runMcpTest(subject.deps, undefined);
 
     expect(actual).toBe(1);
-    expect(subject.text()).toBe('web works: 2 tools.');
+    expect(subject.text()).toContain('web — added here\n  runs: npx acme');
+    expect(subject.text()).toContain('web works: 2 tools.');
     expect(subject.warned()).toBe('bad does not work: no command');
+    expect(subject.questions[0]).toBe('Test web? It runs or calls what is shown. y to test, Enter to skip:');
     expect(subject.calls.filter(call => call.route === CHECK).map(call => call.body)).toEqual([
-      { id: 'item:web' },
-      { id: 'item:bad' },
+      { id: `item:${ID('a')}` },
+      { id: `item:${ID('b')}` },
     ]);
   });
 
-  test('one named server that does not connect fails; with none added it says the next step', async () => {
-    const one = world({ [CHECK]: result('web', { outcome: 'needs-sign-in' }) });
+  test('one changed since it was shown is shown again and needs a new yes', async () => {
+    const changed = refusal('mcp_adopt_changed', 'This changed since you looked.');
+    const yes = world(
+      {
+        [LIST]: [list([added('a', 'web')]), list([added('b', 'web', { args: ['other'] })])],
+        [CHECK]: [changed, result('web', { outcome: 'connected', toolCount: 1 })],
+      },
+      ['y', 'y'],
+    );
+    const gone = world({ [LIST]: [list([added('a', 'web')]), list([])], [CHECK]: changed }, ['y']);
+
+    const codes = [await runMcpTest(yes.deps, 'web'), await runMcpTest(gone.deps, 'web')];
+
+    expect(codes).toEqual([0, 1]);
+    expect(yes.text()).toContain('runs: npx other');
+    expect(yes.calls.at(-1)?.body).toEqual({ id: `item:${ID('b')}` });
+  });
+
+  test('a server that does not connect fails; an unknown name and none added are said', async () => {
+    const one = world({ [LIST]: list([added('a', 'web')]), [CHECK]: result('web', { outcome: 'needs-sign-in' }) }, [
+      'y',
+    ]);
+    const unknown = world({ [LIST]: list([added('a', 'web')]) });
     const none = world({ [LIST]: list([]) });
 
-    const codes = [await runMcpTest(one.deps, 'web'), await runMcpTest(none.deps, undefined)];
+    const codes = [
+      await runMcpTest(one.deps, 'web'),
+      await runMcpTest(unknown.deps, 'other'),
+      await runMcpTest(none.deps, undefined),
+    ];
 
-    expect(codes).toEqual([1, 0]);
-    expect(one.text()).toBe('web needs a sign-in first.');
+    expect(codes).toEqual([1, 1, 0]);
+    expect(one.text()).toContain('web needs a sign-in first.');
+    expect(unknown.text()).toBe('No added server is named other.');
     expect(none.text()).toContain('Next: `fy onboard mcp import`.');
+  });
+
+  test('with nobody to ask, nothing is started', async () => {
+    const subject = world({}, undefined);
+    Object.assign(subject.deps, { prompt: undefined });
+
+    const actual = await runMcpTest(subject.deps, undefined);
+
+    expect(actual).toBe(1);
+    expect(subject.warned()).toContain('needs a terminal');
+    expect(subject.calls).toEqual([]);
   });
 });

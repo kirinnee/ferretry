@@ -22,6 +22,7 @@ const id = (letter: string): string => letter.repeat(64);
 const row = (over: Record<string, unknown> & { id: string; name: string }) => ({
   from: 'repo',
   env: [],
+  headers: [],
   everywhere: false,
   profiles: [],
   ...over,
@@ -33,16 +34,13 @@ const found = [
     file: '/home/you/work/storefront/.mcp.json',
     command: 'npx',
     args: ['-y', '@example/issue-tracker-mcp', '--project', 'storefront', '--read-only', '--log-level', 'warn'],
-    env: [
-      { name: 'TRACKER_TOKEN', key: true },
-      { name: 'TRACKER_HOST', key: false, value: 'https://tracker.example.test' },
-    ],
+    env: [{ name: 'TRACKER_TOKEN' }, { name: 'TRACKER_HOST', value: 'https://tracker.example.test' }],
   }),
   row({
     id: id('b'),
     name: 'docs',
-    from: 'ferret',
-    file: '/home/you/.claude.json',
+    from: 'host',
+    file: '~/.claude.json',
     url: 'https://docs.example.test/mcp',
   }),
   row({
@@ -53,15 +51,23 @@ const found = [
     blocked: 'This repository is not trusted yet. Approve “build-scripts” from a ferret in tools first.',
   }),
 ];
-const added = (name: string) =>
-  row({ id: id(name.slice(0, 1) === 'd' ? 'd' : 'e'), name, from: 'added', everywhere: true });
+const added = (name: string, over: Record<string, unknown>) =>
+  row({ id: id(name.slice(0, 1) === 'd' ? 'd' : 'e'), name, from: 'added', everywhere: true, ...over });
+const ADDED = [
+  added('docs', { url: 'https://docs.example.test/mcp' }),
+  added('issue-tracker', {
+    command: 'npx',
+    args: ['-y', '@example/issue-tracker-mcp', '--project', 'storefront', '--read-only', '--log-level', 'warn'],
+    env: [{ name: 'TRACKER_TOKEN' }, { name: 'TRACKER_HOST', value: 'https://tracker.example.test' }],
+  }),
+];
 let adopted = false;
 
 const client = {
   call: async (route: string, init?: { body?: { id?: string; layer?: string; profiles?: string[] } }) => {
     if (route === 'GET /v1/mcp/servers/adopt')
       return {
-        candidates: adopted ? [added('docs'), added('issue-tracker')] : found,
+        candidates: adopted ? ADDED : found,
         profiles: ['default', 'work'],
         problems: [],
       };
@@ -90,7 +96,6 @@ const client = {
           },
         ],
       };
-    if (route === 'GET /v1/runtimes/setup/scan') throw new Error('not allowed');
     if (route === 'POST /v1/mcp/servers/adopt') {
       adopted = true;
       const name = found.find(candidate => candidate.id === init?.body?.id);
@@ -120,9 +125,10 @@ const client = {
         expiresAt: '2030-01-01T00:00:00.000Z',
       };
     if (route === 'POST /v1/mcp/check') {
-      const tested = (init?.body?.id ?? '').replace('item:', '');
+      const asked = (init?.body?.id ?? '').replace('item:', '');
+      const tested = ADDED.find(candidate => candidate.id === asked)?.name ?? asked;
       return {
-        id: `item:${tested}`,
+        id: `item:${asked}`,
         name: tested,
         transport: 'http',
         outcome: 'error',
