@@ -187,7 +187,13 @@ export function withdrawnSummary(
 }
 
 type RegistryBlock =
-  | { readonly kind: 'problem'; readonly registryId: string; readonly name: string; readonly sentence: string }
+  | {
+      readonly kind: 'problem';
+      readonly registryId: string;
+      readonly name: string;
+      readonly sentence: string;
+      readonly view?: SharedRegistryView;
+    }
   | {
       readonly kind: 'ok';
       readonly registryId: string;
@@ -206,6 +212,7 @@ export function registryBlock(view: SharedRegistryView): RegistryBlock {
       registryId: view.registryId,
       name,
       sentence: view.problem ?? '',
+      ...(view.saved === undefined ? {} : { view }),
     };
   return {
     kind: 'ok',
@@ -220,7 +227,7 @@ export function registryBlock(view: SharedRegistryView): RegistryBlock {
 /** What one publisher's card shows, from the answer to "what is shared with me". */
 export type CardState =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ok'; readonly blocks: readonly RegistryBlock[] }
+  | { readonly kind: 'ok'; readonly blocks: readonly RegistryBlock[]; readonly notice?: string }
   | { readonly kind: 'locked' }
   | { readonly kind: 'offline' }
   | { readonly kind: 'failed'; readonly sentence: string }
@@ -235,7 +242,37 @@ const problemState = (problem: Problem): CardState => {
 export function cardState(attempt: Attempt<SharedBrowse>): CardState {
   if (attempt.kind === 'refused') return { kind: 'refused' };
   if (attempt.kind === 'failed') return problemState(attempt.problem);
-  return { kind: 'ok', blocks: attempt.value.registries.map(registryBlock) };
+  return {
+    kind: 'ok',
+    blocks: attempt.value.registries.map(registryBlock),
+    ...(attempt.value.notice === undefined ? {} : { notice: attempt.value.notice }),
+  };
+}
+
+/** A stored copy's age is explicitly its last successful answer, never the last attempted refresh. */
+export function savedCopyAge(checkedAt: string, now: Date): string {
+  const minutes = Math.max(0, Math.floor((now.getTime() - Date.parse(checkedAt)) / 60_000));
+  if (minutes < 1) return 'just now';
+  const amount = minutes < 60 ? minutes : minutes < 1440 ? Math.floor(minutes / 60) : Math.floor(minutes / 1440);
+  const unit = minutes < 60 ? 'minute' : minutes < 1440 ? 'hour' : 'day';
+  return `${amount} ${unit}${amount === 1 ? '' : 's'} ago`;
+}
+
+export function savedCopySize(size: number): string {
+  if (size < 1024) return `${size} B`;
+  return size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Removal clears this browser's saved data immediately, including the list still visible in memory. */
+export function withoutSavedCopy(state: CardState, registryId: string): CardState {
+  if (state.kind !== 'ok') return state;
+  const blocks = state.blocks.flatMap(block => {
+    if (block.registryId !== registryId || block.view === undefined) return [block];
+    if (block.view.offline === true) return [];
+    const { saved: _saved, ...view } = block.view;
+    return [{ ...block, view }];
+  });
+  return blocks.length === 0 ? { kind: 'offline' } : { ...state, blocks };
 }
 
 /** Whether a subscription can be asked for anything: a refused one is shown as refused, and asked nothing. */

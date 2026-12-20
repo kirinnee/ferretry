@@ -195,9 +195,9 @@ describe('MCP sign-in secrets: the use path', () => {
 
     expect(sealed.opened.map(entry => entry.document)).toEqual([MCP_OAUTH_SECRETS]);
     expect(sealed.opened[0]?.own).toBe(own);
-    // Building opens no value; the provided port answers inventories, checks and connection facts only.
+    // Building opens no value; screen decisions also expose no stored credential.
     expect(sealed.reads).toEqual([]);
-    expect(Object.keys(half?.provides?.mcp ?? {}).sort()).toEqual(['check', 'connections', 'inventory']);
+    expect(Object.keys(half?.provides?.mcp ?? {}).sort()).toEqual(['allowScreen', 'check', 'connections', 'inventory']);
     expect(Object.keys(half?.routes ?? {}).some(key => /secret|sealed/u.test(key))).toBe(false);
     // The one named exception (docs/secrets.md): a running ferret's own renewed token, over its self-only route.
     expect(Object.keys(half?.routes ?? {}).filter(key => /token/u.test(key))).toEqual([

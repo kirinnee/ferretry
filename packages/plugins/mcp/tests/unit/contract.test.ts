@@ -17,10 +17,11 @@ describe('mcp contract', () => {
     expect((await mcpConformance(fakeMcp)).ok).toBe(true);
   });
 
-  test('the manifest declares 27 routes, 8 verbs and takes launch.parts and registry.items for the mcp kind', () => {
-    expect(manifest.actions.routes.length).toBe(27);
+  test('the manifest declares 31 routes, 8 verbs and the launch, cleanup and registry hooks for the mcp kind', () => {
+    expect(manifest.actions.routes.length).toBe(31);
     expect(manifest.actions.cli.length).toBe(8);
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
+      'ferret.changed',
       'launch.parts',
       'runtimes.components.mcp',
       'registry.items',

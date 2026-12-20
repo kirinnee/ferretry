@@ -1,3 +1,5 @@
+import { FerretChanged } from '@ferretry/core-ferrets/contract';
+import { screenRouteDescriptors } from './manifest/screens.ts';
 import { definePlugin, panel, renderer, route, settingsTab, refusedItemOptions, verb } from '@ferretry/kernel/manifest';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
@@ -6,7 +8,6 @@ import { ACTIONS_ROW_SLOT, FerretsChanged, FerretsPort, LaunchParts } from '@fer
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
 import { RegistryItems } from '@ferretry/plugin-registry/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
-import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { CHANNEL_LAUNCH_ENV } from '@ferretry/plugin-runtimes/contract';
@@ -34,6 +35,7 @@ import {
   McpPort,
   McpServerAdded,
   McpSignInChanged,
+  McpScreensChanged,
   SIGN_IN_SECRET_NAME,
 } from './contract/index.ts';
 /**
@@ -67,11 +69,10 @@ export default definePlugin({
   // that say which items a runtime carries, a launch's runtime, and a login add's runtime and profile (it also takes
   // the one `mcp/<name>` layer). Off = no accounts and no item on any launch. Logins answers the account (email or plan)
   // that tells two look-alike runtimes apart in "Seen by" (the app half reads `GET /v1/logins`; off = the profile words).
-  // Conversation supplies the "Show MCP apps in chat" switch (the app half edits its file and key); Usage supplies the live owner zone for the evening job.
+  // Usage supplies the live owner zone for the evening job. Screen approvals and switches belong to MCP's catalog state.
   // Kiro answers one fact (whether its chat launch trusts the folder) through MCP's own `mcp.harness-trust` hook, which Kiro takes: Kiro uses MCP (the required repository-files gate), so MCP never uses Kiro. None of these uses MCP, so the graph stays acyclic. With Usage off the evening job does nothing.
   uses: {
     claudeCode: ClaudeCodePort,
-    conversation: ConversationPort,
     logins: LoginsPort,
     projects: ProjectsPort,
     runtimes: RuntimesPort,
@@ -83,6 +84,7 @@ export default definePlugin({
 
   actions: {
     routes: [
+      ...screenRouteDescriptors,
       // ── inventory and check (docs/mcp-scopes.md) ────────────────────────────────────────────────────────────────
       route('GET /v1/mcp', {
         minimum: 'operator',
@@ -489,7 +491,7 @@ export default definePlugin({
     ],
     config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
-    publishes: [McpSignInChanged, McpServerAdded],
+    publishes: [McpSignInChanged, McpServerAdded, McpScreensChanged],
     // A ferret that ended no longer holds a wrapper credential.
     subscribes: [FerretsChanged],
   },
@@ -499,6 +501,7 @@ export default definePlugin({
     offers: [{ hook: McpHarnessTrust }],
     // Runtimes reads the `mcp` components a profile names through this plugin, which alone owns them (its `takers` list).
     takes: [
+      { hook: FerretChanged },
       { hook: LaunchParts },
       { hook: ProfileMcpSource, key: PROFILE_COMPONENTS_KEY },
       // Registry shares this plugin's servers and installs a catalog's servers through it (the kind it owns).

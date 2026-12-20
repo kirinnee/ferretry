@@ -8,6 +8,7 @@ import { defineConfig, defineEvent, definePort, defineState, neverLoosens } from
 import { defineSealedDocument } from '@ferretry/core-vault/contract';
 import { ITEM_NAME_PATTERN } from '@ferretry/std';
 import { z } from 'zod';
+import type { McpScreenUse, McpScreenDecision } from './screens.ts';
 import { configDef } from './config-def.ts';
 import { McpCatalogStateFileSchema } from './catalog-state.ts';
 import { McpOAuthStateFileSchema } from './oauth-state.ts';
@@ -28,6 +29,7 @@ export * from './oauth-state.ts';
 export * from './repo-files.ts';
 export * from './rules.ts';
 export * from './slots.ts';
+export * from './screens.ts';
 export * from './token.ts';
 export * from './trust.ts';
 export * from './trust-wire.ts';
@@ -42,6 +44,8 @@ export const MCP_WORDS: readonly Word[] = [{ word: 'MCP server', means: 'a progr
 
 /** What others and the app may read. The servers themselves reach a ferret through Ferrets' `launch.parts` hook. */
 export interface McpApi {
+  /** The harness must ask before serving exact bytes or running a screen's call. Missing means no screen. */
+  allowScreen?(use: McpScreenUse): Promise<McpScreenDecision>;
   /** Every server one ferret sees (with `ferret`), or the whole machine. */
   inventory(ferret?: string): Promise<McpInventory>;
   /** Connect to one server from an inventory and list its tools. Can start a command, so it is governed as running one. */
