@@ -79,6 +79,14 @@ export const RecordImageSchema = z
   .max(40)
   .regex(/^image\/[a-z0-9][a-z0-9.+-]*$/u);
 
+/** The send proof a stored row carries: the key of the send it proves and how it was seen. Set by the runtime alone, for the daemon's own readers; no chat and no device ever gets it. */
+export const MAX_SENT_KEY = 256;
+export const RecordSentSchema = z.strictObject({
+  key: z.string().min(1).max(MAX_SENT_KEY),
+  via: z.enum(['transcript', 'protocol-echo']),
+});
+export type RecordSent = z.infer<typeof RecordSentSchema>;
+
 /** The fields every record shape (unified, stored, wire, row) carries beside its id, kind, words, tool and time. */
 export interface RecordFields {
   readonly by?: NoteBy;
@@ -87,6 +95,8 @@ export interface RecordFields {
   readonly images?: readonly string[];
   readonly failed?: true;
   readonly app?: RecordApp;
+  /** The send this row proves (set by the runtime from the same batch's proofs; never from a translator). */
+  readonly sent?: RecordSent;
 }
 
 /** The fields as one shape: what a stored body, a wire record and a translator's record are each checked against. */
@@ -97,6 +107,7 @@ export const RecordFieldsSchema = z.object({
   images: z.array(RecordImageSchema).max(MAX_RECORD_IMAGES).optional(),
   failed: z.literal(true).optional(),
   app: RecordAppSchema.optional(),
+  sent: RecordSentSchema.optional(),
 });
 
 /**
@@ -118,6 +129,8 @@ export function recordFieldsOf(value: unknown): RecordFields {
   if (failed.success && failed.data !== undefined) fields.failed = failed.data;
   const app = RecordFieldsSchema.shape.app.safeParse(held.app);
   if (app.success && app.data !== undefined) fields.app = app.data;
+  const sent = RecordFieldsSchema.shape.sent.safeParse(held.sent);
+  if (sent.success && sent.data !== undefined) fields.sent = sent.data;
   return fields;
 }
 

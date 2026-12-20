@@ -22,7 +22,7 @@ import type {
   TranslatorOutput,
   UnifiedRecord,
 } from '../../../contract/index.ts';
-import { RECORD_IDENTITY, RecordSourceSchema, recordFieldsOf } from '../../../contract/index.ts';
+import { RECORD_IDENTITY, RecordSentSchema, RecordSourceSchema, recordFieldsOf } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
@@ -383,7 +383,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
    */
   const withPlace = (record: UnifiedRecord, identity: string | undefined, fromFile: boolean): UnifiedRecord => {
     // The other fields are checked as the contract spells them (an app's csp over its cap is left off): one that does not fit is left out.
-    const { source: given, by, clipped, images, failed, app, ...words } = record;
+    const { source: given, by, clipped, images, failed, app, sent: _forged, ...words } = record;
     const rest: UnifiedRecord = { ...words, ...recordFieldsOf({ by, clipped, images, failed, app }) };
     if (!fromFile || given === undefined) return rest;
     const parsed = RecordSourceSchema.safeParse({
@@ -393,6 +393,15 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       length: given.length,
     });
     return parsed.success ? { ...rest, source: parsed.data } : rest;
+  };
+  /**
+   * The send proof on the stored row: the runtime alone sets it, from the proof of the same batch for this record. The key goes through
+   * the masks, and a key they CHANGE leaves the field off (a changed key must never match anything); so does one that does not fit.
+   */
+  const withSent = (record: UnifiedRecord, proof: SendProof | undefined): UnifiedRecord => {
+    if (proof === undefined || deps.masker.mask(proof.key) !== proof.key) return record;
+    const sent = RecordSentSchema.safeParse({ key: proof.key, via: proof.via });
+    return sent.success ? { ...record, sent: sent.data } : record;
   };
   const shorten = (record: UnifiedRecord, cutFrom?: number): UnifiedRecord => {
     const text = record.text;
@@ -531,6 +540,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const anchor = JSON.stringify(
       source.source === 'transcript' ? [key, identity ?? null, start] : [key, input.cursor ?? start],
     );
+    // The send proof of this batch, by the record it shows: one record has at most one proof.
+    const proofOf = new Map(out.proofs.map(proof => [proof.recordId, proof]));
     const masked = [
       ...out.gaps.map((gap, index) => {
         const record = gapRecord(gap, anchor, index);
@@ -541,7 +552,10 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       ...out.records,
     ].map(record =>
       shorten(
-        maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript')),
+        withSent(
+          maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript')),
+          proofOf.get(record.recordId),
+        ),
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
       ),
     );
