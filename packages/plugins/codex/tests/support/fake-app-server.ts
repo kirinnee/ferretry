@@ -67,6 +67,8 @@ export class FakeAppServer {
   readonly overrides = new Map<string, unknown>();
   /** Written in the SAME socket write as the reply to the method, so a client reads both in one chunk. */
   readonly followUps = new Map<string, () => void>();
+  /** Notifications written before the method's snapshot reply, in the same socket write. */
+  readonly beforeReplies = new Map<string, () => void>();
   /** Pongs clients sent back to our pings. */
   pongs = 0;
   /** Pings clients sent us. */
@@ -250,7 +252,9 @@ export class FakeAppServer {
         ? this.#answer(client, method, (message.params ?? {}) as Record<string, unknown>)
         : { error: refused };
     const followUp = this.followUps.get(method);
-    this.#batch = followUp === undefined ? undefined : [];
+    const beforeReply = this.beforeReplies.get(method);
+    this.#batch = followUp === undefined && beforeReply === undefined ? undefined : [];
+    beforeReply?.();
     if ('error' in outcome) this.#send(client, { id, error: outcome.error });
     else this.#send(client, { id, result: this.overrides.has(method) ? this.overrides.get(method) : outcome.result });
     followUp?.();

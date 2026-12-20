@@ -5,18 +5,21 @@ interface Call {
   readonly route: string;
   readonly body?: unknown;
   readonly query?: unknown;
+  readonly params?: { readonly name: string };
 }
-type Reply = (route: string, init: { body?: unknown; query?: unknown } | undefined) => unknown;
+type Init = { body?: unknown; query?: unknown; params?: { name: string } };
+type Reply = (route: string, init: Init | undefined) => unknown;
 
 /** A shell client with no daemon behind it: every call is recorded and answered from a script; an `Error` reply is thrown. */
 export function recordingClient(reply: Reply) {
   const calls: Call[] = [];
   const client = {
-    call: async (route: string, init?: { body?: unknown; query?: unknown }) => {
+    call: async (route: string, init?: Init) => {
       calls.push({
         route,
         ...(init?.body === undefined ? {} : { body: init.body }),
         ...(init?.query === undefined ? {} : { query: init.query }),
+        ...(init?.params === undefined ? {} : { params: init.params }),
       });
       const answer = await reply(route, init);
       if (answer instanceof Error) throw answer;

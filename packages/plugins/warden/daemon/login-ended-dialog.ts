@@ -1,6 +1,6 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
-import { ferretDialogs } from './dialogs.ts';
-import type { WardenFleetSession, WatchedDialog } from './lib/index.ts';
+import { ferretInventory } from './dialogs.ts';
+import type { DialogInventory, WardenFleetSession } from './lib/index.ts';
 
 /**
  * The harness screen that says a login ended (Claude's "time limit" line, Codex's sign-in prompt). It is the login's
@@ -15,8 +15,12 @@ const LOGIN_ENDED_DIALOG = 'login-ended';
 export async function watchableDialogs(
   ferrets: Pick<FerretsApi, 'prompt'>,
   fleet: () => Promise<readonly WardenFleetSession[]>,
-): Promise<readonly WatchedDialog[]> {
-  return (await ferretDialogs(ferrets, fleet)).filter(watched => watched.dialog.kind !== LOGIN_ENDED_DIALOG);
+): Promise<DialogInventory> {
+  const inventory = await ferretInventory(ferrets, fleet);
+  return {
+    dialogs: inventory.dialogs.filter(watched => watched.dialog.kind !== LOGIN_ENDED_DIALOG),
+    unreadable: inventory.unreadable,
+  };
 }
 
 /** The dialog the owner-hold read sees: a dead-login screen is not something of the owner's, so it is not a hold. */

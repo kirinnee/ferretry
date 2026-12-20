@@ -77,7 +77,7 @@ describe('effect lanes', () => {
 
     expect(await slow).toEqual({ ok: false, error: { kind: 'timeout', lane: 'send' } });
     expect(seen?.aborted).toBe(true);
-    expect(await next).toEqual({ ok: false, error: { kind: 'timeout', lane: 'send' } });
+    expect(await next).toEqual({ ok: false, error: { kind: 'timeout', lane: 'send', queued: true } });
     expect(lanes.depth('send')).toEqual({ running: 1, waiting: 0 });
     hung.release(0); // a late answer is ignored
     await new Promise<void>(resolve => setImmediate(resolve));

@@ -48,6 +48,7 @@ import {
   CardMoved,
   CardMoving,
   RoundRoles,
+  WorkDispatch,
   cap,
   formerPath,
   GithubFileSchema,
@@ -77,6 +78,8 @@ const ANSWERS = defineState({
   schema: AnswersFileSchema,
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
+/** `state/board/planning-skill/ferretry-planning/SKILL.md`: the planning skill's folder, written from the text in the binary and shared with every launch. Opaque to the kernel. */
+const PLANNING_SKILL = defineState({ name: 'planning-skill', path: 'planning-skill/*', store: 'opaque', format: 1 });
 
 const BOARD_CONFIG = defineConfig({
   file: 'board.yaml',
@@ -970,7 +973,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -1000,8 +1003,9 @@ export default definePlugin({
       // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
       { hook: LaunchParts },
     ],
-    // The live ferrets of a task's rounds, for the planner's capacity: Board DECLARES the source and Loops contributes it.
-    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }],
+    // The live ferrets of a task's rounds, for the planner's capacity, and the takers of the scheduler's orders for work no single
+    // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
+    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }, { hook: WorkDispatch }],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
@@ -1013,5 +1017,6 @@ export default definePlugin({
   doctor: ['board-store'],
   // The cards' database runs on this thread: `fyd --check` starts and stops it.
   workers: ['board-db'],
-  permissions: { roots: [], network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
+  // `shareTrees`: the planning skill's folder is shared with every launch (`roots.share`).
+  permissions: { roots: [], shareTrees: true, network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
 });

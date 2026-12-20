@@ -9,11 +9,8 @@ export interface LinkAdmissionDeps extends LinkAdmissionOptions {
 export function linkAdmission(deps: LinkAdmissionDeps): LinkAdmission {
   const { registry } = deps;
   return {
-    admit: async open => {
-      if (!(await registry.isLive(open.holder))) return false;
-      await registry.linked(open.holder);
-      return true;
-    },
+    // Opening a session records nothing: a host whose hello is refused opens one at every try.
+    admit: async open => await registry.isLive(open.holder),
     hello: async (open, hello) => {
       const hostId = open.holder as string;
       if (hello.protocol !== BUS_PROTOCOL) return await refuse(registry, hostId, 'protocol-mismatch');
@@ -21,6 +18,7 @@ export function linkAdmission(deps: LinkAdmissionDeps): LinkAdmission {
       if (!(await registry.isLive(hostId)) || hello.identity.instance !== hostId)
         return await refuse(registry, hostId, 'unknown-host');
       if (hello.build !== deps.build()) return await refuse(registry, hostId, 'host-build-mismatch');
+      await registry.linked(hostId);
       return { ok: true, welcome: deps.welcome(hostId), principal: { kind: 'host', hostId } };
     },
     forwardName: open => registry.forwardName(String(open.session)),

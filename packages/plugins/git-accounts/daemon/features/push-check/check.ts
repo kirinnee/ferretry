@@ -4,7 +4,7 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { AccountKit } from '../launch/environment.ts';
-import { defaultBranchRefs } from './default-branch.ts';
+import { type DefaultBranchRead, defaultBranchRefs } from './default-branch.ts';
 import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
@@ -20,8 +20,8 @@ export interface GitSshCheckDeps {
    * this session, in this project. A helper, a lead without a grant, or any doubt is `false`.
    */
   readonly mayPushDefault: (ferret: string, project: ProjectInfo['id']) => Promise<boolean>;
-  /** The repository's default branch as GitHub says it (`owner/name`, as this account); `undefined` when it cannot be read. */
-  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<string | undefined>;
+  /** The repository's default branch as GitHub says it (`owner/name`, as this account), or that it could not be read. */
+  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<DefaultBranchRead>;
   /** `PullsPort.poke`: look at a repository now. Absent when the PR tool is off. Best effort: a failure here never reaches the push. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
@@ -35,6 +35,12 @@ interface Resolved {
 /** A push is `git-receive-pack` (an LFS upload is only the token step; its transfer is not SSH). */
 const isPush = (invocation: GitSshInvocation): boolean =>
   invocation.argv.at(-1)?.startsWith('git-receive-pack ') === true;
+
+/** What the helper says when a push would change an existing branch while the default branch is unknown. */
+const unreadDefaultSentence = (repository: string, forGood: boolean): string =>
+  forGood
+    ? `Refused: GitHub would not tell Ferretry which branch is ${repository}’s default (this account’s token has expired or cannot see the repository), so a push may only create new branches. Reconnect the Git account, or check that its token can see the repository.`
+    : `Refused: Ferretry could not read which branch is ${repository}’s default, so a push may only create new branches, not change one. Try again in a moment.`;
 
 /** The daemon chooses the project from the caller's credential, never a path/account claimed by the client. */
 export class GitSshCheck {
@@ -80,14 +86,13 @@ export class GitSshCheck {
     const guarded = isPush(invocation)
       ? await defaultBranchRefs(this.deps, ferret as string, project.id, account.id, invocation.command.repository)
       : ({ kind: 'free' } as const);
-    // GitHub could not say which branch is the default: a ferret's push is refused rather than guessed at.
-    if (guarded.kind === 'unknown')
-      return {
-        refused: `Refused: Ferretry could not read which branch is ${invocation.command.repository}’s default, so it cannot tell whether this push changes it. Try again in a moment.`,
-      };
+    // GitHub could not say which branch is the default: nothing is guessed at, so the push may only create new branches.
     return {
       ...(isPush(invocation) ? { pushed: true as const } : {}),
       ...(guarded.kind === 'protect' ? { protect: [...guarded.refs] } : {}),
+      ...(guarded.kind === 'unknown'
+        ? { createOnly: unreadDefaultSentence(invocation.command.repository, guarded.forGood) }
+        : {}),
       program: await this.deps.ssh(),
       argv: [
         '-F',

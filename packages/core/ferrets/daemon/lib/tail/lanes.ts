@@ -25,7 +25,8 @@ export const LANE_LIMITS: LaneLimits = {
 
 export type LaneFailure =
   | { readonly kind: 'busy'; readonly lane: LaneName }
-  | { readonly kind: 'timeout'; readonly lane: LaneName }
+  /** `queued`: the deadline fell while the task still WAITED for a slot, so it never began (S-3: provably nothing left). */
+  | { readonly kind: 'timeout'; readonly lane: LaneName; readonly queued?: true }
   | { readonly kind: 'failed'; readonly lane: LaneName; readonly message: string };
 
 export interface Lanes {
@@ -100,7 +101,7 @@ export function createLanes(deps: LanesDeps): Lanes {
         };
         const cancel = deps.clock.after(milliseconds(limits[lane].deadlineMs), () => {
           state.queue.splice(state.queue.indexOf(waiting), 1);
-          settle(err({ kind: 'timeout', lane }));
+          settle(err({ kind: 'timeout', lane, queued: true }));
         });
         state.queue.push(waiting);
       }),
