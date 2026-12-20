@@ -43,9 +43,9 @@ export async function pluginRemoval(
       if (files !== undefined || approved !== undefined)
         await deps.host.remove(id, async () => {
           if (!(await owns())) return false;
-          await deps.folders.replace(id, hash, undefined);
-          sourceTaken = files !== undefined;
           touched = true;
+          sourceTaken = files !== undefined;
+          await deps.folders.replace(id, hash, undefined);
         });
       else {
         touched = true;
@@ -55,10 +55,10 @@ export async function pluginRemoval(
     async rollback() {
       if (!touched) return;
       const current = await deps.folders.read(id);
-      if (current === undefined && files !== undefined) await deps.folders.replace(id, undefined, files);
-      else if (current !== undefined && (sourceTaken || (await contentHash(current, deps.sha256)) !== hash))
+      if (current !== undefined && (sourceTaken || (await contentHash(current, deps.sha256)) !== hash))
         throw new Error(`${id}: changed during removal; your changes were kept.`);
       if (origin !== undefined) await deps.origins.set(origin);
+      if (current === undefined && files !== undefined) await deps.folders.replace(id, undefined, files);
       for (const [hash, copy] of copies) {
         await deps.copies.write(id, hash, copy.files);
         if (copy.client !== undefined) await deps.copies.writeBuilt(id, hash, 'client', copy.client);

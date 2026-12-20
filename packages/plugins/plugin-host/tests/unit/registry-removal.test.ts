@@ -3,6 +3,20 @@ import { pluginRemoval } from '../../daemon/lib/registry/removal.ts';
 import { registryRig } from './registry-support.ts';
 import { files } from './support.ts';
 
+test('removal rollback restores foreign origin before its source folder becomes visible', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  const operation = await rig.provider.prepareRemove(receipt);
+  await operation.apply();
+  const replace = rig.folders.replace.bind(rig.folders);
+  rig.folders.replace = async (...args) => {
+    if (args[2] !== undefined) expect((await rig.origins.all()).standup).toBeDefined();
+    await replace(...args);
+  };
+  await operation.rollback();
+  await rig.host.stop();
+});
+
 test('failed removal restores an approved binary client and refuses to erase changes made during rollback', async () => {
   const rig = registryRig();
   const receipt = await rig.install();
