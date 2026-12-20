@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { KICK_WINDOW_MS } from '../../../daemon/lib/work/kick-gate.ts';
 import { as, boot, makeTask } from '../../integration/daemon/harness.ts';
 
 /**
@@ -56,8 +57,8 @@ describe('D2 #12 Board talks to ferrets through Conversation', () => {
   });
 });
 
-describe('a ferret that started, changed or STOPPED wakes the planner at once (a freed slot)', () => {
-  const kicks = async (hook: string, payload: unknown): Promise<number> => {
+describe('a ferret that started, changed or STOPPED wakes the planner soon (a freed slot), one run for a burst', () => {
+  const kicks = async (hook: string, payload: unknown, times = 1): Promise<number> => {
     const world = await boot();
     const job = world.jobs.get('board-work-plan') as { run: (signal: AbortSignal) => Promise<void> };
     let ran = 0;
@@ -66,7 +67,11 @@ describe('a ferret that started, changed or STOPPED wakes the planner at once (a
       ran += 1;
       await real(signal);
     };
-    await world.observe(hook, payload);
+    for (let each = 0; each < times; each += 1) await world.observe(hook, payload);
+    await world.host.settle();
+    // gathered, not run back to back: the run comes when the window closes
+    expect(ran).toBe(0);
+    await world.host.clock.advance(KICK_WINDOW_MS);
     await world.host.settle();
     return ran;
   };
@@ -76,6 +81,10 @@ describe('a ferret that started, changed or STOPPED wakes the planner at once (a
     expect(
       await kicks('ferret.started', { ferret: 'f1', name: 'f1', role: 'lead', folder: '/work', by: 'owner' }),
     ).toBe(1);
+  });
+
+  test('a burst of them is ONE run, never one each back to back', async () => {
+    expect(await kicks('ferret.changed', { ferret: 'f1', state: 'stopped', change: 'stopped' }, 5)).toBe(1);
   });
 });
 
