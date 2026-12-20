@@ -160,5 +160,40 @@ describe('the Context view in a browser', () => {
           await partial.context.close();
         }
       });
+
+      it(`a pack of 340 ferrets: one searchable picker, six curves, a page of turns, nothing clipped (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('big', viewport, theme);
+        try {
+          expect(await problems(tab)).toEqual([]);
+          const scope = await tab.evaluate(() => ({
+            buttons: [...document.querySelectorAll('[data-context-scope] > button')].map(b => b.textContent),
+            picker: document.querySelectorAll('[data-context-pick] [role="combobox"]').length,
+            chips: document.querySelectorAll('[data-context-scope] button').length,
+            rows: document.querySelectorAll('[data-context-turns] tbody tr').length,
+            curves: document.querySelectorAll('[data-context-chart] svg path[stroke]').length,
+          }));
+          expect(scope.buttons).toEqual(['Pack', 'This ferret']);
+          expect(scope.picker).toBe(1);
+          expect(scope.chips).toBeLessThan(6);
+          expect(scope.rows).toBe(50);
+          expect(scope.curves).toBe(6);
+          const text = (await tab.textContent('[data-context-panel]')) ?? '';
+          expect(text).toContain('334 more ferrets have a curve that is not drawn');
+          expect(text).toContain('The newest 50 of 12000 turns are shown');
+          await shoot(tab, viewport.name, theme, 'big');
+
+          // Search the picker and choose one ferret: the phone gets a centred dialog, a desktop a popover.
+          await tab.click('[data-context-pick] [role="combobox"]');
+          await tab.waitForSelector('[role="option"]');
+          await tab.keyboard.type('old-77');
+          await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+          await shoot(tab, viewport.name, theme, 'big-picker');
+          await tab.keyboard.press('Enter');
+          await tab.waitForSelector('[data-context-pick][data-chosen]');
+          expect(await problems(tab)).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      });
     }
 });

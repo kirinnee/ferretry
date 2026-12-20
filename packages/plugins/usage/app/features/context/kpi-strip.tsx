@@ -61,7 +61,7 @@ export function KpiStrip({ analysis }: { readonly analysis: ContextAnalysis }) {
       <Kpi
         label="Wall time"
         value={kpis.wallMs === null ? '—' : durationText(kpis.wallMs)}
-        sub={`${String(kpis.calls)} calls · ${String(kpis.ferrets)} ${kpis.ferrets === 1 ? 'ferret' : 'ferrets'}`}
+        sub={`${String(kpis.calls)} calls`}
       />
     </div>
   );

@@ -14,7 +14,7 @@ import {
   usdText,
 } from '../../../app/features/context/format.ts';
 import { DaemonCallError } from '../../../app/shell.ts';
-import { contextAnalysis, IDS } from './support/context-analysis.ts';
+import { bigPackAnalysis, contextAnalysis, IDS } from './support/context-analysis.ts';
 import { fakeClient, type RecordedCall, refusingClient } from './support/client.ts';
 
 const ROUTE = 'GET /v1/ferrets/:ferretId/context';
@@ -80,7 +80,7 @@ describe('usage#0 Context panel (ferret.side)', () => {
     const { client, view } = await open(call => contextAnalysis(call.query?.scope === 'self' ? 'self' : 'pack'));
     try {
       const chips = view.container.querySelectorAll<HTMLButtonElement>('[data-context-scope] button');
-      expect([...chips].map(chip => text(chip))).toEqual(['Pack', 'mara', 'tobi', 'ines']);
+      expect([...chips].map(chip => text(chip))).toEqual(['Pack', 'This ferret', 'tobi', 'ines']);
       await interact(() => chips[2]?.click());
       expect(client.calls.at(-1)).toMatchObject({ params: { ferretId: IDS.tobi }, query: { scope: 'self' } });
       await interact(() => chips[0]?.click());
@@ -140,7 +140,7 @@ describe('usage#0 Context panel (ferret.side)', () => {
         wallMs: null,
         cost: { usdMicros: 0, unpricedCalls: 0 },
       },
-      growth: { window: null, series: [], misses: [] },
+      growth: { window: null, series: [], omittedSeries: 0, misses: [] },
       compactions: [],
       turns: [],
       turnsTotal: 0,
@@ -167,7 +167,7 @@ describe('usage#0 Context panel (ferret.side)', () => {
             cost: { usdMicros: 0, unpricedCalls: 34, why: 'No price is known for gpt-5-codex.' },
             peak: { tokens: 58_000, window: null, ferret: IDS.ines, turn: 1 },
           },
-          growth: { window: null, series: [], misses: [] },
+          growth: { window: null, series: [], omittedSeries: 0, misses: [] },
           tools: [],
           inputSources: [],
           turns: [],
@@ -192,7 +192,7 @@ describe('usage#0 Context panel (ferret.side)', () => {
   it('shows a truncated list of turns with its count', async () => {
     const { view } = await open(() => contextAnalysis('pack', { turnsTotal: 900 }));
     try {
-      expect(text(view.container)).toContain('The newest 6 of 900 turns.');
+      expect(text(view.container)).toContain('The newest 6 of 900 turns are shown; 894 older turns are left out.');
     } finally {
       view.unmount();
     }
@@ -234,6 +234,81 @@ describe('usage#0 Context panel (ferret.side)', () => {
     const { view } = await open(() => ({ v: 2 }), 'self');
     try {
       expect(view.container.querySelector('[role=alert]')?.textContent).toContain('could not be read');
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · a pack of 340 ferrets', () => {
+  const openBig = async () => {
+    const big = bigPackAnalysis();
+    const client = fakeClient({
+      [ROUTE]: (call: RecordedCall) =>
+        call.query?.scope === 'self' ? contextAnalysis('self', { ferret: call.params?.ferretId as never }) : big,
+    });
+    const view = await mount(<ContextPanel client={client} subject={big.ferret} now={() => NOW} />);
+    return { big, client, view };
+  };
+
+  it('keeps Pack and This ferret and puts the other 339 behind one searchable picker, not 340 chips', async () => {
+    const { view } = await openBig();
+    try {
+      const scope = view.container.querySelector('[data-context-scope]') as HTMLElement;
+      expect([...scope.querySelectorAll('button')].filter(b => !b.getAttribute('role')).map(b => text(b))).toEqual([
+        'Pack',
+        'This ferret',
+      ]);
+      expect(text(scope.querySelector('[role="combobox"]') as HTMLElement)).toContain('Another ferret (339)');
+      expect(scope.querySelectorAll('button').length).toBeLessThan(6);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('chooses another ferret from the picker and reads that ferret alone', async () => {
+    const { client, view } = await openBig();
+    try {
+      const box = view.container.querySelector('[data-context-pick] [role="combobox"]') as HTMLElement;
+      await interact(() => box.click());
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
+        (item.textContent ?? '').includes('old-77'),
+      );
+      expect(option).toBeDefined();
+      await interact(() => option?.click());
+      expect(client.calls.at(-1)).toMatchObject({ params: { ferretId: 'f-big-77' }, query: { scope: 'self' } });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says how many curves, compactions and turns are left out, and draws the newest 50 turns a page at a time', async () => {
+    const { view } = await openBig();
+    try {
+      const shown = text(view.container);
+      expect(shown).toContain('6 curves drawn: the ferrets with the largest context.');
+      expect(shown).toContain('334 more ferrets have a curve that is not drawn');
+      expect(shown).toContain('The newest 6 of 90 compactions are marked; the older ones are left out.');
+      expect(shown).toContain('The newest 50 of 12000 turns are shown; 11950 older turns are left out.');
+      const rows = () => view.container.querySelectorAll('[data-context-turns] tbody tr').length;
+      expect(rows()).toBe(50);
+      const more = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(b =>
+        text(b).startsWith('Show 50 older turns'),
+      ) as HTMLButtonElement;
+      await interact(() => more.click());
+      expect(rows()).toBe(100);
+      expect(text(view.container)).toContain(
+        'The newest 100 of 12000 turns are shown; 11900 older turns are left out.',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('gives a pack of a few ferrets a chip for each, and a ferret alone no scope switch', async () => {
+    const { view } = await open(() => contextAnalysis('pack'));
+    try {
+      expect(view.container.querySelector('[data-context-pick]')).toBeNull();
     } finally {
       view.unmount();
     }

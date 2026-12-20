@@ -13,6 +13,12 @@ const SERIES = [
 ] as const;
 export const swatchOf = (index: number): string => SERIES[index % SERIES.length] as string;
 
+/** The colour a ferret's curve is drawn in (the order of the drawn series), or a neutral one for a ferret with no curve. */
+export const colourOfFerret = (analysis: ContextAnalysis, ferret: string): string => {
+  const at = analysis.growth.series.findIndex(series => series.ferret === ferret);
+  return at < 0 ? 'var(--border-strong)' : swatchOf(at);
+};
+
 const HEIGHT = 190;
 const PAD = { left: 38, right: 8, top: 14, bottom: 20 } as const;
 /** The width a chart is drawn at before it has been measured (and where nothing can measure it). */
@@ -90,7 +96,7 @@ export function GrowthChart({
   const order = [...growth.series].sort((a, b) => Number(a.ferret === selected) - Number(b.ferret === selected));
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map(share => t0 + share * (t1 - t0));
   const nameOf = (id: string): string => members.find(member => member.id === id)?.name ?? id;
-  const colourOf = (id: string): string => swatchOf(members.findIndex(member => member.id === id));
+  const colourOf = (id: string): string => colourOfFerret(analysis, id);
   return (
     <div ref={ref} className="ctx-chart" data-context-chart="">
       <svg
@@ -169,6 +175,13 @@ export function GrowthChart({
           cache miss
         </li>
       </ul>
+      {growth.omittedSeries === 0 ? null : (
+        <p className="ctx-cap" data-context-omitted="">
+          {String(growth.series.length)} curves drawn: the ferrets with the largest context.{' '}
+          {String(growth.omittedSeries)} more {growth.omittedSeries === 1 ? 'ferret has' : 'ferrets have'} a curve that
+          is not drawn; choose one above to see it alone.
+        </p>
+      )}
       {compactions.length === 0 ? null : (
         <p className="ctx-cap">
           {compactions.map((compaction, index) => (
@@ -179,6 +192,12 @@ export function GrowthChart({
           ))}
         </p>
       )}
+      {analysis.compactionsTotal > compactions.length ? (
+        <p className="ctx-cap">
+          The newest {String(compactions.length)} of {String(analysis.compactionsTotal)} compactions are marked; the
+          older ones are left out.
+        </p>
+      ) : null}
     </div>
   );
 }

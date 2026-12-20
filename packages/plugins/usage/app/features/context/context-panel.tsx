@@ -54,7 +54,7 @@ function Header({
   return (
     <div className="ctx-vt">
       <span>
-        {kpis.turns} turns · {kpis.calls} calls
+        {kpis.turns} turns · {kpis.calls} calls · {kpis.ferrets} {kpis.ferrets === 1 ? 'ferret' : 'ferrets'}
       </span>
       <span className="ctx-mut ctx-hint">
         ~ = estimated · the rest measured ·{' '}
@@ -114,7 +114,7 @@ export function ContextPanel({
   if (subject === undefined) return <p className="ctx-cap">Open a ferret to see where its tokens went.</p>;
   return (
     <div className="ctx" data-context-panel="">
-      <ScopeSwitch members={members} selected={chosen} onChoose={setChosen} />
+      <ScopeSwitch members={members} subject={subject} selected={chosen} onChoose={setChosen} />
       {read.kind === 'refused' ? (
         <div className="ctx-refused" role="alert">
           <p>{read.why}</p>

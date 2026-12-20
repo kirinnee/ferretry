@@ -62,6 +62,19 @@
   padding: var(--gap-md) 0 2px;
   scrollbar-width: none;
 }
+.ctx-pick {
+  flex: 0 0 auto;
+  min-width: 190px;
+  max-width: 260px;
+}
+.ctx-pick-box {
+  height: 28px;
+  min-height: 28px;
+  font-size: var(--text-base);
+}
+.ctx-more {
+  margin-top: var(--gap-sm);
+}
 .ctx-scope button {
   display: inline-flex;
   align-items: center;

@@ -16,6 +16,12 @@ import { estimatedTokens, serverOf } from './tool-kind.ts';
 
 /** The most turn rows one answer carries (the newest); `turnsTotal` counts them all. */
 export const TURNS_SHOWN = 400;
+/** The curves a chart draws: the ferrets with the largest context, one chart colour each (the theme has six). */
+export const GROWTH_SERIES_SHOWN = 6;
+/** The newest compactions an answer marks and names (a chart with more is unreadable); `compactionsTotal` counts them all. */
+export const COMPACTIONS_SHOWN = 6;
+/** The cache misses one answer marks on the chart. */
+const MISSES_SHOWN = 200;
 /** The items a turn row names. */
 const ITEMS_SHOWN = 4;
 
@@ -181,6 +187,14 @@ export function assembleContext(input: {
   }
   rows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.n - b.n);
   compactions.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  // The curves worth drawing: the ferrets whose context grew largest, in the order of the pack (a tie keeps it).
+  const curves = folded.flatMap(({ member, fold }) =>
+    fold.growth.length === 0
+      ? []
+      : [{ ferret: member.id, points: fold.growth, peak: Math.max(...fold.growth.map(point => point[1])) }],
+  );
+  const drawn = [...curves].sort((a, b) => b.peak - a.peak).slice(0, GROWTH_SERIES_SHOWN);
+  const drawnIds = new Set<string>(drawn.map(curve => curve.ferret));
   const billed = totals.inCache + totals.inNew;
   const members = folded.map(entry => entry.member);
   return {
@@ -205,12 +219,17 @@ export function assembleContext(input: {
     },
     growth: {
       window,
-      series: folded.flatMap(({ member, fold }) =>
-        fold.growth.length === 0 ? [] : [{ ferret: member.id, points: fold.growth }],
-      ),
-      misses: folded.flatMap(({ member, fold }) => fold.misses.map(miss => ({ ferret: member.id, ...miss }))),
+      series: drawn.map(({ ferret, points }) => ({ ferret, points })),
+      omittedSeries: curves.length - drawn.length,
+      misses: folded
+        .flatMap(({ member, fold }) =>
+          drawnIds.has(member.id) ? fold.misses.map(miss => ({ ferret: member.id, ...miss })) : [],
+        )
+        .sort((a, b) => a.t - b.t)
+        .slice(-MISSES_SHOWN),
     },
-    compactions,
+    compactions: compactions.slice(-COMPACTIONS_SHOWN),
+    compactionsTotal: compactions.length,
     turns: rows.slice(-TURNS_SHOWN),
     turnsTotal: totals.turns,
     tools: toolsOf(folded),

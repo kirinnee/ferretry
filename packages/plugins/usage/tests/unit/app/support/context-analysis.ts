@@ -96,9 +96,11 @@ export const contextAnalysis = (
         },
         { ferret: IDS.ines, points: [[START + 58 * 60_000, 58_000]] },
       ],
+      omittedSeries: 0,
       misses: [{ ferret: IDS.ines, t: START + 58 * 60_000, tokens: 58_000 }],
     },
     compactions: [{ ferret: IDS.tobi, at: at(62), turn: 2, trigger: 'auto', before: 168_000, after: 61_000 }],
+    compactionsTotal: 1,
     turns: [
       turn(IDS.mara, 1, 0, {
         hitPercent: 80,
@@ -142,3 +144,45 @@ export const contextAnalysis = (
     estimatedFields: ['turns[].items[].tokens', 'tools[].returned', 'inputSources[].tokens'],
     ...patch,
   });
+
+/**
+ * A pack of 340 ferrets (40 live, 300 ended): the answer the daemon gives is bounded, so only 6 curves, the newest 6 of 90
+ * compactions and the newest 400 of 12 000 turns arrive, with every count of what was left out.
+ */
+export const bigPackAnalysis = (): ContextAnalysis => {
+  const ids = Array.from({ length: 340 }, (_, n) => FerretIdSchema.parse(`f-big-${String(n)}`));
+  const members = ids.map((id, n) => ({
+    id,
+    name: n === 0 ? 'lead' : `${n < 41 ? 'live' : 'old'}-${String(n)}`,
+    harness: n % 3 === 0 ? 'codex' : 'claude-code',
+    status: 'read' as const,
+    turns: 35,
+    calls: 210,
+  }));
+  const base = contextAnalysis('pack');
+  const series = ids.slice(0, 6).map((ferret, n) => ({
+    ferret,
+    points: [
+      [START, 20_000 + n * 3_000],
+      [START + 40 * 60_000, 60_000 + n * 20_000],
+      [START + 100 * 60_000, 90_000 + n * 15_000],
+    ] as [number, number][],
+  }));
+  return contextAnalysis('pack', {
+    ferret: ids[0] as FerretId,
+    members,
+    kpis: { ...base.kpis, ferrets: 340, turns: 12_000, calls: 71_400 },
+    growth: { window: 200_000, series, omittedSeries: 334, misses: [] },
+    compactions: Array.from({ length: 6 }, (_, n) => ({
+      ferret: ids[n % 6] as FerretId,
+      at: at(5 + n * 4),
+      turn: 3 + n,
+      trigger: 'auto' as const,
+      before: 168_000,
+      after: 61_000,
+    })),
+    compactionsTotal: 90,
+    turns: Array.from({ length: 400 }, (_, n) => turn(ids[n % 40] as FerretId, 1 + Math.floor(n / 40), n)),
+    turnsTotal: 12_000,
+  });
+};

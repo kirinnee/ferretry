@@ -159,6 +159,11 @@ export const ContextGrowthSchema = z.strictObject({
       }),
     )
     .readonly(),
+  /**
+   * Ferrets with a curve that are NOT in `series`: a pack of 300 draws only the few with the largest context, one colour each,
+   * and says how many it left out.
+   */
+  omittedSeries: Count,
   /** Requests whose cache was missed: where the chart marks a cache miss. */
   misses: z
     .array(z.strictObject({ ferret: FerretIdSchema, t: z.number().int().nonnegative(), tokens: Count }))
@@ -206,7 +211,9 @@ export const ContextAnalysisSchema = z.strictObject({
   members: z.array(ContextMemberSchema).readonly(),
   kpis: ContextKpisSchema,
   growth: ContextGrowthSchema,
+  /** The newest compactions (at most 6); `compactionsTotal` counts them all. */
   compactions: z.array(ContextCompactionSchema).readonly(),
+  compactionsTotal: Count,
   /** The newest turns, newest last; `turnsTotal` counts them all. */
   turns: z.array(ContextTurnSchema).readonly(),
   turnsTotal: Count,

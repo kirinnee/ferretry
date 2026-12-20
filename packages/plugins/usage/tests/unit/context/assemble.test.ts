@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
 import { ContextAnalysisSchema, type ContextMember } from '../../../contract/index.ts';
-import { assembleContext, type Folded, TURNS_SHOWN } from '../../../daemon/lib/context/assemble.ts';
+import {
+  assembleContext,
+  COMPACTIONS_SHOWN,
+  type Folded,
+  GROWTH_SERIES_SHOWN,
+  TURNS_SHOWN,
+} from '../../../daemon/lib/context/assemble.ts';
 import { emptyFold, KEPT_TURNS } from '../../../daemon/lib/context/fold-state.ts';
 import { foldEvents } from '../../../daemon/lib/context/turn-fold.ts';
 import { call, CATALOG, compaction, message, result, T0, turn, usage } from '../../support/context-fixtures.ts';
@@ -141,6 +147,8 @@ describe('assembling the Context answer', () => {
       },
     ]);
     expect<unknown>(answer.growth.misses).toEqual([{ ferret: 'lead', t: T0 + 1_000, tokens: 9_100 }]);
+    expect(answer.growth.omittedSeries).toBe(0);
+    expect(answer.compactionsTotal).toBe(answer.compactions.length);
   });
 });
 
@@ -225,5 +233,80 @@ describe('what is missing is said, not zeroed', () => {
     ]);
     expect(answer.turns).toEqual([]);
     expect(answer.compactions[0]).toMatchObject({ trigger: null, before: null, after: null });
+  });
+});
+
+describe('a pack of hundreds of ferrets', () => {
+  /** A ferret whose context grew to `peak`, with a cache miss on its first request and one compaction. */
+  const ferret = (name: string, peak: number, at: number): Folded =>
+    folded(name, [
+      message(at, 'user', 10),
+      usage(at + 1, {
+        cacheRead: 0,
+        cacheWrite: 9_000,
+        cacheWrite5m: 9_000,
+        contextTokens: 9_000,
+        messageId: `${name}-a`,
+      }),
+      usage(at + 2, { contextTokens: peak, messageId: `${name}-b` }),
+      compaction(at + 3, { trigger: 'auto', tokensBefore: peak, tokensAfter: 3_000 }),
+      turn(at + 4, 'completed'),
+    ]);
+
+  const pack = Array.from({ length: 340 }, (_, n) => ferret(`f${String(n)}`, 10_000 + n * 100, n * 10));
+  const answer = assemble(pack);
+
+  test('draws only the curves with the largest context, one chart colour each, and counts the rest', () => {
+    expect(answer.growth.series.length).toBe(GROWTH_SERIES_SHOWN);
+    expect<unknown>(answer.growth.series.map(series => series.ferret)).toEqual([
+      'f339',
+      'f338',
+      'f337',
+      'f336',
+      'f335',
+      'f334',
+    ]);
+    expect(answer.growth.omittedSeries).toBe(340 - GROWTH_SERIES_SHOWN);
+    // Only the curves that are drawn carry their cache-miss marks.
+    expect(new Set(answer.growth.misses.map(miss => miss.ferret))).toEqual(
+      new Set(answer.growth.series.map(series => series.ferret)),
+    );
+  });
+
+  test('lists the newest compactions and counts them all', () => {
+    expect(answer.compactions.length).toBe(COMPACTIONS_SHOWN);
+    expect(answer.compactionsTotal).toBe(340);
+    expect(Date.parse(answer.compactions.at(-1)?.at ?? '')).toBeGreaterThan(
+      Date.parse(answer.compactions[0]?.at ?? ''),
+    );
+  });
+
+  test('carries the newest turns and every ferret as a member, whatever is left out of the picture', () => {
+    expect(answer.turns.length).toBe(340);
+    expect(answer.turnsTotal).toBe(340);
+    expect(answer.members.length).toBe(340);
+    expect(() => ContextAnalysisSchema.parse(answer)).not.toThrow();
+  });
+
+  test('keeps at most 200 cache misses, the newest', () => {
+    const many = assemble(
+      Array.from({ length: 6 }, (_, n) =>
+        folded(
+          `m${String(n)}`,
+          Array.from({ length: 60 }, (_, call) => [
+            message(n * 1_000 + call * 10, 'user', 10),
+            usage(n * 1_000 + call * 10 + 1, {
+              cacheRead: 0,
+              cacheWrite: 9_000,
+              cacheWrite5m: 9_000,
+              contextTokens: 9_000 + call,
+              messageId: `m${String(n)}-${String(call)}`,
+            }),
+            turn(n * 1_000 + call * 10 + 2, 'completed'),
+          ]).flat(),
+        ),
+      ),
+    );
+    expect(many.growth.misses.length).toBe(200);
   });
 });

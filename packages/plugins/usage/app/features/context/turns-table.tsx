@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import type { ContextAnalysis, ContextTurn } from '../../../contract/index.ts';
 import { clockText, durationText, estimate, MISS_WORDS, percentText, tokensText, usdText } from './format.ts';
-import { swatchOf } from './growth-chart.tsx';
+import { colourOfFerret } from './growth-chart.tsx';
+
+/** The newest turns the table draws, and how many more a press adds. */
+export const TURNS_PAGE = 50;
 
 const turnKey = (turn: ContextTurn): string => `${turn.ferret}#${String(turn.n)}`;
 
@@ -73,12 +76,15 @@ function Detail({ turn }: { readonly turn: ContextTurn }) {
  */
 export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis }) {
   const [open, setOpen] = useState<string | undefined>(undefined);
-  const { turns, members, turnsTotal } = analysis;
+  const [shown, setShown] = useState(TURNS_PAGE);
+  const { turns: all, members, turnsTotal } = analysis;
+  // The newest turns: a pack's table is long, and a phone draws a page of it at a time.
+  const turns = all.slice(-shown);
   if (turns.length === 0)
     return (
       <p className="ctx-cap">No model request was found in the transcripts read, so there are no turns to list.</p>
     );
-  const started = Date.parse(turns[0]?.at ?? '');
+  const started = Date.parse(all[0]?.at ?? '');
   const scale = Math.max(...turns.map(turn => turn.contextAfter ?? 0), 1);
   return (
     <div data-context-turns="">
@@ -103,8 +109,7 @@ export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis })
         <tbody>
           {turns.map(turn => {
             const key = turnKey(turn);
-            const index = members.findIndex(member => member.id === turn.ferret);
-            const name = members[index]?.name ?? turn.ferret;
+            const name = members.find(member => member.id === turn.ferret)?.name ?? turn.ferret;
             const first = turn.items[0];
             return (
               <TurnRows key={key} open={open === key} detail={<Detail turn={turn} />}>
@@ -115,7 +120,7 @@ export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis })
                     aria-expanded={open === key}
                     onClick={() => setOpen(open === key ? undefined : key)}
                   >
-                    <i className="ctx-sw" style={{ background: swatchOf(index) }} />
+                    <i className="ctx-sw" style={{ background: colourOfFerret(analysis, turn.ferret) }} />
                     <b>{name}</b> {turn.n}
                   </button>
                 </td>
@@ -155,10 +160,17 @@ export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis })
           })}
         </tbody>
       </table>
-      <p className="ctx-note">
-        {turnsTotal > turns.length ? `The newest ${String(turns.length)} of ${String(turnsTotal)} turns. ` : ''}
+      <p className="ctx-note" data-context-turns-note="">
+        {turns.length < turnsTotal
+          ? `The newest ${String(turns.length)} of ${String(turnsTotal)} turns are shown; ${String(turnsTotal - turns.length)} older ${turnsTotal - turns.length === 1 ? 'turn is' : 'turns are'} left out. `
+          : ''}
         Tap a turn for what it added and why its cache missed.
       </p>
+      {shown < all.length ? (
+        <button type="button" className="ctx-btn ctx-more" onClick={() => setShown(shown + TURNS_PAGE)}>
+          Show {String(Math.min(TURNS_PAGE, all.length - shown))} older turns
+        </button>
+      ) : null}
     </div>
   );
 }
