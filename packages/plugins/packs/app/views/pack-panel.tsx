@@ -27,6 +27,7 @@ import {
   visibleMembers,
 } from '../lib/pack-model.ts';
 import { chatTarget } from '../lib/chat-link.ts';
+import { oneAtATime } from '../lib/one-at-a-time.ts';
 import { daemonOfClient, Loading, useDocumentVisible, useOptionalRouter, useScreenHref, useShellClock } from '../ui.ts';
 
 /** How long after one read finishes the next starts, while the panel is on screen, in milliseconds. */
@@ -83,21 +84,23 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
     const onScreen = useShown(root);
     const pageVisible = useDocumentVisible();
     const live = onScreen && pageVisible && subject !== undefined;
+    const oneRequest = useRef(oneAtATime()).current;
     useEffect(() => {
       if (!live || subject === undefined) return undefined;
       let stopped = false;
       let cancel: () => void = () => {};
       const refresh = async (): Promise<void> => {
-        const table = await readPackTable(client, subject).then(
-          value => ({ ok: true as const, value }),
-          (reason: unknown) => ({ ok: false as const, reason }),
+        // A request sent before a hide cannot be taken back: this run waits for it to settle before it sends its own.
+        const table = await oneRequest(
+          () => readPackTable(client, subject),
+          () => stopped,
         );
-        if (stopped) return;
-        const log = await readPackEvents(client, subject).then(
-          value => ({ ok: true as const, value }),
-          (reason: unknown) => ({ ok: false as const, reason }),
+        if (stopped || table === undefined) return;
+        const log = await oneRequest(
+          () => readPackEvents(client, subject),
+          () => stopped,
         );
-        if (stopped) return;
+        if (stopped || log === undefined) return;
         setNowMs(clock.now());
         setRead(previous =>
           table.ok
@@ -120,7 +123,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
         stopped = true;
         cancel();
       };
-    }, [live, subject, clock]);
+    }, [live, subject, clock, oneRequest]);
 
     const table = read.kind === 'ready' ? read.table : undefined;
     const members = useMemo(() => (table === undefined ? [] : membersOf(table)), [table]);

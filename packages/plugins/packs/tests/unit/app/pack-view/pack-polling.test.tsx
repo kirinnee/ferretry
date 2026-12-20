@@ -146,6 +146,62 @@ describe('the Pack panel reads only while it is looked at', () => {
   });
 });
 
+describe('hiding and showing the panel never puts two requests out at once', () => {
+  it('waits for a table read still out before it reads again, however quickly it was shown again', async () => {
+    const fake = held();
+    const Panel = draw(fake);
+    view = await mount(<Panel subject="f-mara" />);
+    await settle();
+    expect(fake.calls).toEqual(['GET /v1/ferrets/:ferretId/pack']);
+    await act(async () => setOnScreen(false));
+    await act(async () => setOnScreen(true));
+    await settle();
+    // Shown again, and the answer still held: nothing new was sent.
+    expect(fake.calls).toEqual(['GET /v1/ferrets/:ferretId/pack']);
+    await fake.release();
+    // The held answer arrived and was dropped (its panel run had stopped); only now does the new run read.
+    expect(fake.calls).toEqual(['GET /v1/ferrets/:ferretId/pack', 'GET /v1/ferrets/:ferretId/pack']);
+    await fake.release();
+    expect(fake.calls).toEqual([
+      'GET /v1/ferrets/:ferretId/pack',
+      'GET /v1/ferrets/:ferretId/pack',
+      'GET /v1/ferrets/:ferretId/pack/events',
+    ]);
+    expect(fake.mostInFlight).toBe(1);
+  });
+  it('does the same when the request still out was the log', async () => {
+    const fake = held();
+    const Panel = draw(fake);
+    view = await mount(<Panel subject="f-mara" />);
+    await settle();
+    await fake.release();
+    expect(fake.calls).toEqual(['GET /v1/ferrets/:ferretId/pack', 'GET /v1/ferrets/:ferretId/pack/events']);
+    await act(async () => setOnScreen(false));
+    await act(async () => setOnScreen(true));
+    await settle();
+    expect(fake.calls).toHaveLength(2);
+    await fake.release();
+    expect(fake.calls).toHaveLength(3);
+    expect(fake.calls[2]).toBe('GET /v1/ferrets/:ferretId/pack');
+    expect(fake.mostInFlight).toBe(1);
+  });
+  it('lets only the last of several quick hides and shows read', async () => {
+    const fake = held();
+    const Panel = draw(fake);
+    view = await mount(<Panel subject="f-mara" />);
+    await settle();
+    for (let round = 0; round < 3; round += 1) {
+      await act(async () => setOnScreen(false));
+      await act(async () => setOnScreen(true));
+    }
+    await settle();
+    expect(fake.calls).toHaveLength(1);
+    await fake.release();
+    expect(fake.calls).toHaveLength(2);
+    expect(fake.mostInFlight).toBe(1);
+  });
+});
+
 describe('a browser with no way to ask', () => {
   it('takes the panel to be shown and reads', async () => {
     const globals = globalThis as { IntersectionObserver?: unknown };
