@@ -64,8 +64,10 @@ export interface WardenLivenessLedger {
   readonly lastMeaningfulPaneAt?: string;
   /** The pane showed the harness's working indicator ("esc to interrupt", a spinner clock): it was working when last looked at. */
   readonly lastActiveWorkAt?: string;
-  /** The pane footer said background terminals run (Codex): shells kept for the session, not a command awaited. */
-  readonly lastBackgroundFooterAt?: string;
+  /** The only evidence of a live child was the harness's background-terminal footer (no concrete command): shells at rest. */
+  readonly lastFooterOnlyAt?: string;
+  /** A concrete tool command (a pid Terminals named) was running under the pane. */
+  readonly lastRealChildAt?: string;
   /** Start of the current continuous subprocess episode. */
   readonly subprocessSince?: string;
   /** Which tool command the current episode is — a different one is a different episode. */
@@ -135,8 +137,10 @@ export interface WardenSessionState {
   readonly lastMeaningfulPaneAt?: string;
   /** The pane showed the harness's working indicator when the monitor last looked. */
   readonly lastActiveWorkAt?: string;
-  /** The pane footer said background terminals run when the monitor last looked. */
-  readonly lastBackgroundFooterAt?: string;
+  /** The monitor's last look saw only the background-terminal footer as a live child. */
+  readonly lastFooterOnlyAt?: string;
+  /** The monitor's last look saw a concrete tool command. */
+  readonly lastRealChildAt?: string;
   /**
    * Since when the pane's frame has not changed (B187): the monitor's last meaningful screen change. Read with
    * `turnState: 'working'` it says a turn that never ends; absent when no monitor has looked.
@@ -168,7 +172,8 @@ export function livenessLedgerOf(state: WardenSessionState): WardenLivenessLedge
     lastPaneChangeAt: state.lastPaneAt,
     lastMeaningfulPaneAt: state.lastMeaningfulPaneAt,
     lastActiveWorkAt: state.lastActiveWorkAt,
-    lastBackgroundFooterAt: state.lastBackgroundFooterAt,
+    lastFooterOnlyAt: state.lastFooterOnlyAt,
+    lastRealChildAt: state.lastRealChildAt,
     subprocessSince: state.subprocessSince,
     subprocessKey: state.subprocessKey,
   };

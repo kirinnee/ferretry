@@ -16,7 +16,9 @@ const layers = enabled({ layers: { jev: true, llm: false } });
 const stuck = (
   extra: {
     readonly lastActiveWorkAt?: string;
-    readonly lastBackgroundFooterAt?: string;
+    readonly lastFooterOnlyAt?: string;
+    readonly lastRealChildAt?: string;
+    readonly subprocessKey?: string | undefined;
     readonly turnState?: 'working' | 'your-turn';
   } = {},
   minutes = 20,
@@ -191,13 +193,20 @@ describe('a stuck-command flag and the owner’s agenda', () => {
     should(subject.raises.length).be.above(0);
   });
 
-  it('should tell nobody of idle background terminals in the Codex footer after the turn, hours long', async () => {
+  /** A ferret at its prompt, its only live child the harness's background-terminal footer: no concrete command. */
+  const footerOnly = (hours = 4) =>
+    stuck({ lastFooterOnlyAt: iso(NOW - 5_000), turnState: 'your-turn', subprocessKey: undefined }, hours * 60);
+
+  /** The same ferret, but the command is a real one (pid 40) that was seen on its own on the last look. */
+  const realBesideFooter = (hours = 4) =>
+    stuck(
+      { lastFooterOnlyAt: iso(NOW - 40_000), lastRealChildAt: iso(NOW - 5_000), turnState: 'your-turn' },
+      hours * 60,
+    );
+
+  it('should tell nobody of a footer-only child after the turn, hours long', async () => {
     // Arrange
-    const subject = harness({
-      config: layers,
-      fleet: [stuck({ lastBackgroundFooterAt: iso(NOW - 5_000), turnState: 'your-turn' }, 240)],
-      guard: unsure,
-    });
+    const subject = harness({ config: layers, fleet: [footerOnly()], guard: unsure });
 
     // Act
     await subject.service.run({ force: false });
@@ -206,5 +215,60 @@ describe('a stuck-command flag and the owner’s agenda', () => {
     // Assert
     should(subject.raises).be.empty();
     should(subject.state().susSeen ?? []).eql([]);
+  });
+
+  it('should still tell the owner of a real command beside a footer, on the second sweep', async () => {
+    // Arrange
+    const subject = harness({ config: layers, fleet: [realBesideFooter()], guard: unsure });
+
+    // Act
+    await subject.service.run({ force: false });
+    const first = subject.raises.length;
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(first).equal(0);
+    should(subject.state().susSeen).eql(['s1|sus_subprocess|cmd:pid:40']);
+    should(subject.raises.length).be.above(0);
+  });
+
+  it('should tell the owner of it with every model layer off, and not twice', async () => {
+    // Arrange
+    const subject = harness({ config: enabled({ layers: { jev: false, llm: false } }), fleet: [realBesideFooter()] });
+
+    // Act
+    await subject.service.run({ force: false });
+    await subject.service.run({ force: false });
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(subject.raises.length).be.above(0);
+    should(new Set(subject.raises.map(raise => raise.request.subjectKey)).size).equal(1);
+  });
+
+  it('should still raise an explicit NEEDS_HUMAN verdict for a footer-only ferret: the second look guards only the detector', async () => {
+    // Arrange
+    const verdict = {
+      at: iso(NOW - 60_000),
+      targetSession: 's1',
+      anomalyKind: 'sus_subprocess' as const,
+      verdict: 'needs_human' as const,
+      explicitNeedsHuman: true,
+      reason: 'It needs a person.',
+      reportPath: '/state/warden/reports/r1.md',
+    };
+    const subject = harness({
+      config: layers,
+      fleet: [realBesideFooter()],
+      guard: unsure,
+      verdicts: async () => [verdict],
+      state: { susSeen: ['s1|sus_subprocess|cmd:pid:40'] },
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(subject.raises.length).be.above(0);
   });
 });

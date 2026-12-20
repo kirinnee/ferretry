@@ -21,7 +21,7 @@
  */
 
 import type { LivenessSample as PaneLivenessSample } from '@ferretry/plugin-terminals/contract';
-import { paneShowsActiveWork, paneShowsBackgroundTerminals } from './pane-text.ts';
+import { paneShowsActiveWork } from './pane-text.ts';
 import { ledgerAges } from './sus.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import type { WardenLivenessLedger, WardenSessionState } from './types.ts';
@@ -187,12 +187,17 @@ export function foldLivenessSample(
     before?.tokens !== undefined && counters?.tokens !== undefined && counters.tokens > before.tokens;
   const meaningfulPaneKey = sample.pane === undefined ? undefined : textFingerprint(meaningfulPaneText(sample.pane));
   const { subprocessSince: _episode, subprocessKey: _key, ...closed } = base.ledger;
+  // What Terminals says a live child IS: a concrete command carries its key; the harness's background-terminal footer alone does not.
+  const realChild = sample.subprocessAlive === true && sample.subprocessKey !== undefined;
+  const footerOnly = sample.subprocessAlive === true && sample.subprocessKey === undefined;
   const otherCommand =
+    realChild && base.ledger.subprocessKey !== undefined && sample.subprocessKey !== base.ledger.subprocessKey;
+  // An episode is of ONE kind of evidence: a footer that turns into a real command (or the other way) is a new episode, never the old one's age.
+  const otherKind =
     sample.subprocessAlive === true &&
-    sample.subprocessKey !== undefined &&
-    base.ledger.subprocessKey !== undefined &&
-    sample.subprocessKey !== base.ledger.subprocessKey;
-  const episodeOpen = sample.subprocessAlive !== false && !otherCommand;
+    base.ledger.subprocessSince !== undefined &&
+    (sample.subprocessKey === undefined) !== (base.ledger.subprocessKey === undefined);
+  const episodeOpen = sample.subprocessAlive !== false && !otherCommand && !otherKind;
   const commandKey = sample.subprocessKey ?? (episodeOpen ? base.ledger.subprocessKey : undefined);
   const ledger: WardenLivenessLedger = {
     ...(episodeOpen ? base.ledger : closed),
@@ -200,7 +205,8 @@ export function foldLivenessSample(
     ...(changed(base.paneHash, sample.paneHash) ? { lastPaneChangeAt: at } : {}),
     ...(changed(base.meaningfulPaneKey, meaningfulPaneKey) ? { lastMeaningfulPaneAt: at } : {}),
     ...(sample.pane !== undefined && paneShowsActiveWork(sample.pane) ? { lastActiveWorkAt: at } : {}),
-    ...(sample.pane !== undefined && paneShowsBackgroundTerminals(sample.pane) ? { lastBackgroundFooterAt: at } : {}),
+    ...(footerOnly ? { lastFooterOnlyAt: at } : {}),
+    ...(realChild ? { lastRealChildAt: at } : {}),
     ...(elapsedAdvanced || tokensAdvanced ? { lastCounterAdvanceAt: at } : {}),
     ...(tokensAdvanced ? { lastTokenAdvanceAt: at } : {}),
     ...(sample.subprocessAlive === true
@@ -385,7 +391,8 @@ export function withLivenessLedger(
     lastPaneAt: later(state.lastPaneAt, ledger.lastPaneChangeAt),
     lastMeaningfulPaneAt: ledger.lastMeaningfulPaneAt,
     lastActiveWorkAt: later(state.lastActiveWorkAt, ledger.lastActiveWorkAt),
-    lastBackgroundFooterAt: later(state.lastBackgroundFooterAt, ledger.lastBackgroundFooterAt),
+    lastFooterOnlyAt: later(state.lastFooterOnlyAt, ledger.lastFooterOnlyAt),
+    lastRealChildAt: later(state.lastRealChildAt, ledger.lastRealChildAt),
     frameQuietSince: ledger.lastMeaningfulPaneAt,
     subprocessSince: ledger.subprocessSince,
     subprocessKey: ledger.subprocessKey,

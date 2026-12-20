@@ -20,11 +20,6 @@ function paneShowsCompacting(pane: string): boolean {
   return COMPACTING_LINE.test(rows.join('\n'));
 }
 
-/** Codex's footer line "N background terminal(s) running": shells it keeps for the session, not a command being awaited. */
-export function paneShowsBackgroundTerminals(pane: string): boolean {
-  return /(\d+)\s+background\s+terminals?\s+running/u.test(pane.toLowerCase());
-}
-
 export function paneShowsActiveWork(pane: string): boolean {
   return paneActiveWork(pane) !== undefined;
 }

@@ -97,9 +97,9 @@ describe('folding a look into the ledger', () => {
     const gone = foldLivenessSample(unknown, { subprocessAlive: false }, 1, NOW + 90_000);
 
     // Assert
-    should(still.ledger).deepEqual({ lastSubprocessAt: at(30), subprocessSince: at(0) });
+    should(still.ledger).deepEqual({ lastSubprocessAt: at(30), subprocessSince: at(0), lastFooterOnlyAt: at(30) });
     should(unknown.ledger).deepEqual(still.ledger);
-    should(gone.ledger).deepEqual({ lastSubprocessAt: at(30) });
+    should(gone.ledger).deepEqual({ lastSubprocessAt: at(30), lastFooterOnlyAt: at(30) });
   });
 
   it('should start every clock again on a new turn', () => {
@@ -284,25 +284,67 @@ describe('laying the ledger over a ferret’s state', () => {
   });
 });
 
-describe('the pane footer naming background terminals', () => {
-  it('should stamp a look whose footer says background terminals run, and carry the later stamp over the state', () => {
-    // Arrange
-    const footer = '❯ \n  gpt-5 · 2 background terminals running';
-
+describe('what Terminals says a live child is', () => {
+  it('should stamp a footer-only child and a concrete command apart, and drop neither when the other is seen', () => {
     // Act
-    const seen = foldLivenessSample(undefined, { pane: footer }, 1, NOW);
-    const none = foldLivenessSample(seen, { pane: 'Done.\n❯ ' }, 1, NOW + 30_000);
+    const footer = foldLivenessSample(undefined, { subprocessAlive: true }, 1, NOW);
+    const real = foldLivenessSample(footer, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW + 30_000);
 
     // Assert
-    should(seen.ledger.lastBackgroundFooterAt).equal(at(0));
-    should(none.ledger.lastBackgroundFooterAt).equal(at(0));
-    should(withLivenessLedger({ status: 'running' }, { lastBackgroundFooterAt: at(-1) }).lastBackgroundFooterAt).equal(
-      at(-1),
+    should(footer.ledger.lastFooterOnlyAt).equal(at(0));
+    should(footer.ledger.lastRealChildAt).be.undefined();
+    should(real.ledger.lastRealChildAt).equal(at(30));
+    should(real.ledger.lastFooterOnlyAt).equal(at(0));
+  });
+
+  it('should stamp neither for a look with no live child, even where the screen says zero background terminals', () => {
+    // Act
+    const none = foldLivenessSample(
+      undefined,
+      { subprocessAlive: false, pane: '❯ \n  gpt-5 · 0 background terminals running' },
+      1,
+      NOW,
     );
+    const unread = foldLivenessSample(none, {}, 1, NOW + 30_000);
+
+    // Assert
+    should(none.ledger.lastFooterOnlyAt).be.undefined();
+    should(none.ledger.lastRealChildAt).be.undefined();
+    should(unread.ledger.lastFooterOnlyAt).be.undefined();
+  });
+
+  it('should end the episode when a real command becomes a footer, and when a footer becomes a real command', () => {
+    // Arrange
+    const real = foldLivenessSample(undefined, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW);
+    const still = foldLivenessSample(real, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW + 30_000);
+
+    // Act
+    const toFooter = foldLivenessSample(still, { subprocessAlive: true }, 1, NOW + 60_000);
+    const stillFooter = foldLivenessSample(toFooter, { subprocessAlive: true }, 1, NOW + 90_000);
+    const backToReal = foldLivenessSample(
+      stillFooter,
+      { subprocessAlive: true, subprocessKey: 'pid:9' },
+      1,
+      NOW + 120_000,
+    );
+
+    // Assert
+    should(still.ledger.subprocessSince).equal(at(0));
+    should(toFooter.ledger.subprocessSince).equal(at(60));
+    should(toFooter.ledger.subprocessKey).be.undefined();
+    should(stillFooter.ledger.subprocessSince).equal(at(60));
+    should(backToReal.ledger.subprocessSince).equal(at(120));
+    should(backToReal.ledger.subprocessKey).equal('pid:9');
+  });
+
+  it('should carry the later stamps over the state', () => {
+    // Act / Assert
+    should(withLivenessLedger({ status: 'running' }, { lastFooterOnlyAt: at(-1) }).lastFooterOnlyAt).equal(at(-1));
     should(
-      withLivenessLedger({ status: 'running', lastBackgroundFooterAt: at(-1) }, { lastBackgroundFooterAt: at(-9) })
-        .lastBackgroundFooterAt,
+      withLivenessLedger({ status: 'running', lastFooterOnlyAt: at(-1) }, { lastFooterOnlyAt: at(-9) })
+        .lastFooterOnlyAt,
     ).equal(at(-1));
+    should(withLivenessLedger({ status: 'running' }, { lastRealChildAt: at(-2) }).lastRealChildAt).equal(at(-2));
   });
 });
 

@@ -385,11 +385,11 @@ describe('a ferret that is plainly working is not stuck in a command', () => {
     should(susFindings(frozenSpinner(4_000), NOW, { ...stuck, susSubprocessSeconds: 5_000 })).be.empty();
   });
 
-  it('should not flag idle background terminals in the Codex footer after the turn ended, however long they run', () => {
+  it('should not flag a footer-only child (no concrete command) after the turn ended, however long it runs', () => {
     // Arrange
     const idle: WardenLivenessLedger = {
       lastSubprocessAt: ago(5),
-      lastBackgroundFooterAt: ago(5),
+      lastFooterOnlyAt: ago(5),
       subprocessSince: ago(7_200),
       lastTranscriptAt: ago(7_300),
       lastMeaningfulPaneAt: ago(7_300),
@@ -403,10 +403,47 @@ describe('a ferret that is plainly working is not stuck in a command', () => {
     ]);
     // A footer last seen long ago says nothing about now
     should(
-      susFindings({ ...idle, lastBackgroundFooterAt: ago(500) }, NOW, { ...stuck, turnState: 'your-turn' }).map(
+      susFindings({ ...idle, lastFooterOnlyAt: ago(500) }, NOW, { ...stuck, turnState: 'your-turn' }).map(
         finding => finding.kind,
       ),
     ).eql(['sus_subprocess']);
+  });
+
+  it('should keep the normal rule, with the capped limit, for a real command beside a footer', () => {
+    // Arrange: the command was seen on its own on the last look, the footer a look before
+    const real = (quietSeconds: number): WardenLivenessLedger => ({
+      lastSubprocessAt: ago(5),
+      lastRealChildAt: ago(5),
+      lastFooterOnlyAt: ago(40),
+      subprocessKey: 'pid:40',
+      subprocessSince: ago(quietSeconds),
+      lastTranscriptAt: ago(quietSeconds + 100),
+      lastMeaningfulPaneAt: ago(quietSeconds + 100),
+    });
+    const left = { ...stuck, turnState: 'your-turn' as const };
+
+    // Act / Assert
+    should(susFindings(real(1_000), NOW, left)).be.empty();
+    should(susFindings(real(1_300), NOW, left).map(finding => finding.kind)).eql(['sus_subprocess']);
+    should(susFindings(real(7_200), NOW, left).map(finding => finding.kind)).eql(['sus_subprocess']);
+  });
+
+  it('should read a footer that was seen later than the last real command as at rest again', () => {
+    // Act / Assert
+    should(
+      susFindings(
+        {
+          lastSubprocessAt: ago(5),
+          lastRealChildAt: ago(50),
+          lastFooterOnlyAt: ago(5),
+          subprocessSince: ago(7_200),
+          lastTranscriptAt: ago(7_300),
+          lastMeaningfulPaneAt: ago(7_300),
+        },
+        NOW,
+        { ...stuck, turnState: 'your-turn' },
+      ),
+    ).be.empty();
   });
 
   it('should wait longer on a command left running after the turn ended than on one the turn awaits', () => {

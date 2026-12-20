@@ -127,7 +127,8 @@ const LedgerSchema = z.object({
   lastPaneChangeAt: Instant.optional(),
   lastMeaningfulPaneAt: Instant.optional(),
   lastActiveWorkAt: Instant.optional(),
-  lastBackgroundFooterAt: Instant.optional(),
+  lastFooterOnlyAt: Instant.optional(),
+  lastRealChildAt: Instant.optional(),
   subprocessSince: Instant.optional(),
   subprocessKey: z.string().min(1).optional(),
 });
