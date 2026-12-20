@@ -73,5 +73,7 @@ describe('cause inspection through the real kernel state port', () => {
     const before = f.disk.snapshot().get(path);
     expect(await f.ledger.inspect(id)).toEqual({ kind: 'unavailable' });
     expect(f.disk.snapshot().get(path)).toBe(before);
+    // Only a look: a long log never marks the cause files damaged, which would take Ferrets out of serving
+    expect(f.port.damaged()).toEqual([]);
   });
 });

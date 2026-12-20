@@ -169,8 +169,9 @@ export interface ReadsApi {
   /**
    * Why a ferret was started, stopped and revived, newest last: the latest few lines of its cause record (additive, read
    * only; what `GET /v1/ferrets/:ferretId/causes` answers). Each line carries the machine's boot id from when it was written,
-   * so the Warden can tell a reboot from a crash (`bootId`). Empty for an unknown ferret or one with no cause on disk; rejects
-   * when the record cannot be read, so a reader never mistakes "unreadable" for "no stop".
+   * so the Warden can tell a reboot from a crash (`bootId`). Four answers, so a reader never mistakes "unreadable" for "no
+   * stop": `read` (every line checked), `damaged` (some did not; one of them may be a stop), `absent` (no record on disk, or no
+   * such ferret) and `unavailable` (it could not be read whole). It does not reject for any of them.
    */
   causes?(ferret: FerretId): Promise<FerretCausesRead>;
   /**

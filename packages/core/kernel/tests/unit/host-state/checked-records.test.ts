@@ -55,6 +55,46 @@ for (const kind of ['host', 'test'] as const) {
   });
 }
 
+const Critical = defineState({ name: 'critical', path: '*/critical.jsonl', store: 'jsonl', format: 1 });
+
+test('U a checked read is only a look: over its limit, or on a fault, it marks nothing damaged', async () => {
+  const disk = createMemoryHostFs();
+  let broken = false;
+  const fs = {
+    ...disk,
+    readTail: async (...args: Parameters<typeof disk.readTail>) => {
+      if (broken) throw new Error('disk failure');
+      return await disk.readTail(...args);
+    },
+  };
+  const port = createStatePort({ home: '/fixture', pluginId: 'demo', files: [Critical], fs });
+  disk.seed('/fixture/state/demo/a/critical.jsonl', '{"format":1}\n'.repeat(10));
+  expect((await port.checkedRecords(Critical, { name: 'a', maxBytes: 20 })).ok).toBe(false);
+  broken = true;
+  expect((await port.checkedRecords(Critical, { name: 'a', maxBytes: 1024 })).ok).toBe(false);
+  expect(port.damaged()).toEqual([]);
+  broken = false;
+  expect((await port.checkedRecords(Critical, { name: 'a', maxBytes: 1024 })).ok).toBe(true);
+  expect((await port.records(Critical, 'a')).records).toHaveLength(10);
+});
+
+test('U a link or a folder where the log should be is a fault, never an absent log', async () => {
+  const fs = createMemoryHostFs();
+  fs.seed('/fixture/state/demo/a/log.jsonl/inside', 'x');
+  const host = createStatePort({ home: '/fixture', pluginId: 'demo', files: [Log], fs });
+  expect((await host.checkedRecords(Log, { name: 'a', maxBytes: 1024 })).ok).toBe(false);
+  for (const plant of [
+    (folder: MemoryStateFolder) => folder.symlinks.set('a/log.jsonl', '/elsewhere'),
+    (folder: MemoryStateFolder) => folder.directories.set('a/log.jsonl', { mode: 0o700, modifiedMs: 0 }),
+  ]) {
+    const folder = new MemoryStateFolder();
+    plant(folder);
+    const read = await folder.port([Log]).checkedRecords(Log, { name: 'a', maxBytes: 1024 });
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.error.reason).toBe('io');
+  }
+});
+
 test('U a checked read bounds IO and never mistakes an IO failure for an absent file', async () => {
   const fs = createMemoryHostFs();
   const read = await readCheckedJsonl(

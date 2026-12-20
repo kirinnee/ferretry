@@ -44,7 +44,7 @@ export interface StateVersion {
 /** A JSONL file read line by line: every record that checked, and how many lines did not (never their text). */
 export interface JsonlRecords<Shape> {
   readonly records: readonly Shape[];
-  /** Lines that were not JSON, not UTF-8, too large, or failed the format check. A torn last line is not counted. */
+  /** Lines that were not JSON, not UTF-8, too large, or failed the format check. A torn last line is counted by `checkedRecords` alone. */
   readonly unreadable: number;
 }
 
@@ -134,7 +134,7 @@ export interface StatePort {
   /**
    * A whole JSONL log for a decision: absence is `ok(undefined)`, I/O and over-limit reads are errors, and every
    * malformed or torn record is counted. Checks the declared format without upgrading; never applies a narrower
-   * damage policy or silently drops a window prefix.
+   * damage policy or silently drops a window prefix. Purely a look: no answer of it marks the file damaged.
    * Reads at most `maxBytes + 1` bytes, with `maxBytes` from 1 to {@link MAX_STATE_TAIL_BYTES}.
    */
   checkedRecords<Shape>(
