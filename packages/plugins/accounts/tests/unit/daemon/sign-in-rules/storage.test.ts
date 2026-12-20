@@ -1,9 +1,5 @@
 import { describe, it } from 'bun:test';
-import {
-  type AccountKey,
-  SIGN_IN_SWITCH_LIFETIME_SECONDS,
-  type SignInRuleStageId,
-} from '../../../../contract/routes/index.ts';
+import { SIGN_IN_SWITCH_LIFETIME_SECONDS, type SignInRuleStageId } from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { MemoryDocument } from '../support/memory-document.ts';
 import { FileSignInRuleStore } from '../../../../daemon/adapters/sign-in-rules/index.ts';

@@ -18,7 +18,6 @@ import { click, settle } from '../../support/app/dom-form.ts';
 import { boxNamed } from '../../support/app/select-box.ts';
 import { codesSlot, savedPrimary, settledSlot } from '../../support/app/input-card-fixtures.ts';
 
-const SESSION = 'sess-1';
 const mounted: Mounted[] = [];
 afterEach(async () => {
   for (const each of mounted.splice(0)) await each.unmount();
