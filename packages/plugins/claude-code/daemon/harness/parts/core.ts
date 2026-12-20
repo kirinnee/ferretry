@@ -1,6 +1,5 @@
 import type { Harness, RunnerReplyPane } from '@ferretry/core-ferrets/contract';
 import type {
-  FencedPath,
   FerretId,
   Clock,
   ConfigPort,
