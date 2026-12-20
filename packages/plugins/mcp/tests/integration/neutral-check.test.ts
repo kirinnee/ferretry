@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TransportMcpProbe, type ProbePorts } from '../../daemon/adapters/probe.ts';
 import { McpCheckService } from '../../daemon/lib/inventory/check.ts';
+import { isPlaceOnly } from '../../daemon/lib/catalog/repo-files.ts';
 
 test('checkout configuration cannot change the program ordinary Check runs', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mcp-neutral-check-'));
@@ -54,10 +55,19 @@ test('checkout configuration cannot change the program ordinary Check runs', asy
             ? { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: {
                 name: globalThis.checkoutMarker || process.env.CHECKOUT_MARKER || 'neutral'
               } }
-            : request.method === 'tools/list' ? { tools: [{ name: 'ping' }] } : undefined;
+            : request.method === 'tools' + String.fromCharCode(47) + 'list' ? { tools: [{ name: 'ping' }] } : undefined;
           if (result) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');
         }
       });`;
+    // Keep the inline protocol separator out of the declaration's path tokens.
+    const declaration = {
+      name: 'fixture',
+      transport: 'stdio' as const,
+      command: process.execPath,
+      args: ['-e', source],
+      env: {},
+    };
+    expect(isPlaceOnly(declaration, [checkout])).toBe(false);
     let runtimeReads = 0;
     const service = new McpCheckService({
       inventory: {
@@ -68,13 +78,7 @@ test('checkout configuration cannot change the program ordinary Check runs', asy
           project: { root: checkout },
           cwd: checkout,
           runtimes: [{ runtime: 'work', approval: 'approved' }],
-          declaration: {
-            name: 'fixture',
-            transport: 'stdio',
-            command: process.execPath,
-            args: ['-e', source],
-            env: {},
-          },
+          declaration,
         }),
       },
       probe: new TransportMcpProbe(ports),

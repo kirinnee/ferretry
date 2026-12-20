@@ -243,6 +243,19 @@ test('Check refuses a repository launch without an origin or neutral support ins
   expect(w.specs).toHaveLength(0);
 });
 
+test('Check propagates an unexpected launch failure and starts no probe', async () => {
+  const w = world();
+  const failure = new Error('Machine environment unavailable');
+  const service = new McpCheckService({
+    ...w.deps,
+    launchEnvironment: async () => {
+      throw failure;
+    },
+  });
+  await expect(service.check('chart')).rejects.toBe(failure);
+  expect(w.specs).toHaveLength(0);
+});
+
 test('machine review uses the original complete item, including auth, rather than a rewritten runtime address', async () => {
   const w = world();
   w.server = {
