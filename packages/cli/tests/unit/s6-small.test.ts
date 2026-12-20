@@ -1,6 +1,6 @@
 /**
  * Sweep s6's small parity rows, each through the shell's REAL verb table and the REAL plugin halves over a fake daemon:
- * a bare `fy catalog` / `fy member` (V-0161, V-0321), `fy login budget nope` (V-0211, F6) and `fy lesson suggest` without
+ * a bare `fy registry` / `fy member` (V-0161, V-0321), `fy login budget nope` (V-0211, F6) and `fy lesson suggest` without
  * `--scope` (V-0308).
  */
 import { describe, it } from 'bun:test';
@@ -46,11 +46,11 @@ const world = (answers: Record<string, DaemonReply>, environment: Record<string,
   return { ...made, transport };
 };
 
-const CATALOGS = { 'GET /v1/registries': { status: 200, body: { publisher: PUBLISHER, catalogs: [] } } } as const;
+const CATALOGS = { 'GET /v1/registries': { status: 200, body: { publisher: PUBLISHER, registries: [] } } } as const;
 const MEMBERS = { 'GET /v1/registry-members': { status: 200, body: { members: [] } } } as const;
 
 describe('a bare group runs its default sub-verb (V-0161, V-0321)', () => {
-  it('V-0161 should list the catalogs for a bare `fy registry`, exactly as `fy registry ls` does', async () => {
+  it('V-0161 should list the registries for a bare `fy registry`, exactly as `fy registry ls` does', async () => {
     const bare = world({ ...CATALOGS });
     const named = world({ ...CATALOGS });
     const code = await runFy(['registry'], bare.world);
@@ -68,7 +68,7 @@ describe('a bare group runs its default sub-verb (V-0161, V-0321)', () => {
   it('V-0161 should pass `--json` through a bare `fy registry`', async () => {
     const { world: w, io } = world({ ...CATALOGS });
     should(await runFy(['registry', '--json'], w)).equal(0);
-    should(JSON.parse(io.stdout())).have.property('registry');
+    should(JSON.parse(io.stdout())).have.property('registries');
   });
 
   it('V-0321 should say who has joined for a bare `fy member` (v4: "Nobody has joined yet…")', async () => {

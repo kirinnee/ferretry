@@ -237,7 +237,8 @@ a mounted non-`GET` route or a socket is neither audited nor on the reviewed lis
 
 When a device is paired, every **other** enrolled device gets a Web Push notification titled
 "A new device was paired": "A device calling itself “‹name›” (‹short id›) was paired with ‹machine›
-over the relay / on the local network at ‹time›." That title, its `device-paired:` tag and event key
+over the relay / on the local network at ‹time›." A redeemed **host** code sends the same alert, titled "A new host was linked" and
+worded "A host calling itself …", ending "revoke it in Settings › Linked hosts"; its log row is Gate's `host.paired`, not a second one. That title, its `device-paired:` tag and event key
 are reserved: an agent's notification always opens with `Agent “‹session›”` and can carry neither.
 
 The app also shows an in-app notice for every device on the list **this browser has not seen**, with

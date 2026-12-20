@@ -129,6 +129,36 @@ const code: ${cap}RefusalCode = 'refused';`;
     expect(actual).toBe(input);
   });
 
+  test('keeps the MCP inventory entry type under its independent owner', () => {
+    // Arrange
+    const input = `export interface ${cap}Entry { readonly key: string }`;
+    // Act
+    const actual = renameCode(
+      `packages/plugins/mcp/daemon/lib/${word}/merge.ts`,
+      input,
+      false,
+      new Set([`${cap}Entry`]),
+    );
+    // Assert
+    expect(actual).toBe(input);
+  });
+
+  test('keeps an MCP inventory import while moving a shared registry import in the same consumer', () => {
+    // Arrange
+    const input = `import type { ${cap}Entry } from './lib/${word}/merge.ts';
+import type { ${cap}InstallSummary } from '${oldPackage}/contract';`;
+    // Act
+    const actual = renameCode(
+      'packages/plugins/mcp/daemon/index.ts',
+      input,
+      false,
+      new Set([`${cap}Entry`, `${cap}InstallSummary`]),
+    );
+    // Assert
+    expect(actual).toContain(`import type { ${cap}Entry } from './lib/${word}/merge.ts'`);
+    expect(actual).toContain("import type { RegistryInstallSummary } from '@ferretry/plugin-registry/contract'");
+  });
+
   test('uses the singular shell identity and keeps the plural inventory route', () => {
     // Arrange
     const input = `const join = handOffs.ref<string>('${plural}', 'join');

@@ -86,7 +86,7 @@ const world = (answers: Record<string, DaemonReply[]>, off: readonly string[] = 
   } as unknown as DaemonController;
   const wired = {
     ...made.world,
-    daemon: () => ({ controller, exitCode: () => after.code ?? 0 }),
+    daemon: async () => ({ controller, exitCode: () => after.code ?? 0 }),
     runningUnit: async () => after.unit,
   };
   return { ...made, world: wired, transport, restarts };
@@ -161,15 +161,15 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
 
   it('writes a plugin and what it needs, or what needs it, in ONE document write', async () => {
     const on = world(
-      { 'GET /v1/config/file': [FILE('plugins:\n  access: off\n  catalogs: off\n')], 'PUT /v1/config/file': [APPLIED] },
+      { 'GET /v1/config/file': [FILE('plugins:\n  access: off\n  registry: off\n')], 'PUT /v1/config/file': [APPLIED] },
       ['access', 'registry'],
     );
     should(await runFy(['plugin', 'on', 'registry', '--with-needs'], on.world)).equal(0);
     should(puts(on.transport)).have.length(1);
     const onText = putBody(on.transport).text;
-    should(onText).containEql('access: on').and.containEql('catalogs: on');
+    should(onText).containEql('access: on').and.containEql('registry: on');
     should(on.io.stdout()).equal(
-      'Turned Registry and Access on.\nRestarting the daemon so Registry and Access start.\nCatalogs and Access are now on.\n',
+      'Turned Registry and Access on.\nRestarting the daemon so Registry and Access start.\nRegistry and Access are now on.\n',
     );
     const off = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, [], {
       offAfter: ['access', 'registry'],
@@ -177,7 +177,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(await runFy(['plugin', 'off', 'access', '--with-dependents'], off.world)).equal(0);
     should(puts(off.transport)).have.length(1);
     const offText = putBody(off.transport).text;
-    should(offText).containEql('access: off').and.containEql('catalogs: off');
+    should(offText).containEql('access: off').and.containEql('registry: off');
   });
 
   it('with --no-restart only writes, and says the command that starts it', async () => {
@@ -370,7 +370,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     );
     should(same.restarts).deepEqual([]);
     // Two plugins behind the file: "them".
-    const both = world({ 'GET /v1/config/file': [FILE('plugins:\n  access: off\n  catalogs: off\n')] }, [], {
+    const both = world({ 'GET /v1/config/file': [FILE('plugins:\n  access: off\n  registry: off\n')] }, [], {
       offAfter: ['access', 'registry'],
     });
     should(await runFy(['plugin', 'off', 'access', '--with-dependents'], both.world)).equal(0);

@@ -264,8 +264,11 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
         domains.push({ start: node.start, end: node.end, text: save(raw) });
       if (node.type !== 'ImportDeclaration' || typeof (node.source as AstNode)?.value !== 'string') return;
       const from = (node.source as AstNode).value as string;
-      if (!from.startsWith('@') || /^@ferretry\/plugin-(?:catalogs|registry)(?:\/|$)/u.test(from)) return;
-      if (!owned && !/^@ferretry\/(?:plugin-(?:runtimes|logins)|core-ferrets)(?:\/|$)/u.test(from)) return;
+      if (/^@ferretry\/plugin-(?:catalogs|registry)(?:\/|$)/u.test(from)) return;
+      const inventoryImport =
+        /^@ferretry\/(?:plugin-(?:runtimes|logins)|core-ferrets)(?:\/|$)/u.test(from) ||
+        (file.startsWith('packages/plugins/mcp/') && /(?:^|\/)catalog\//u.test(from));
+      if (owned ? !from.startsWith('@') : !inventoryImport) return;
       for (const specifier of node.specifiers as AstNode[])
         for (const key of ['local', 'imported']) {
           const name = (specifier[key] as AstNode | undefined)?.name;
@@ -329,7 +332,10 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     if (file.endsWith('/package.json')) source = source.replace('"id": "registries"', '"id": "registry"');
   } else {
     source = source.replace(/\bCatalogs\b/gu, 'Registry');
-    const inventory = file.startsWith('packages/plugins/runtimes/') || file.startsWith('packages/plugins/logins/');
+    const inventory =
+      file.startsWith('packages/plugins/runtimes/') ||
+      file.startsWith('packages/plugins/logins/') ||
+      /^packages\/plugins\/mcp\/(?:daemon\/lib|tests\/(?:unit|integration))\/catalog\//u.test(file);
     source = source.replace(/\b[A-Za-z_$][\w$]*\b/gu, word =>
       names.has(word) && (!inventory || /^CatalogProvenance/u.test(word)) ? codeWord(word) : word,
     );
@@ -355,6 +361,16 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     source = source
       .replaceAll("catalogs: ['app']", "registry: ['app']")
       .replaceAll('pendingHalves catalogs app', 'pendingHalves registry app');
+  if (file === 'packages/cli/tests/unit/plugin-switch.test.ts')
+    source = renameWords(file, source.replace(/\bcatalogs\b/gu, 'registry').replaceAll('Catalogs', 'Registry'), true);
+  if (file === 'packages/cli/tests/unit/s6-small.test.ts')
+    source = renameWords(
+      file,
+      source
+        .replace(/\bcatalogs(?=\s*:)/gu, 'registries')
+        .replaceAll(".property('registry')", ".property('registries')"),
+      true,
+    );
   if (file === 'scripts/validate/ports-pending.ts')
     source = source.replace(
       'if (before.has(id)) continue;',
@@ -447,6 +463,8 @@ if (import.meta.main) {
       'scripts/validate/migration-isolated.sh',
       'scripts/validate/unwired-seams.ts',
       'scripts/gen/tests/checks.test.ts',
+      'packages/cli/tests/unit/plugin-switch.test.ts',
+      'packages/cli/tests/unit/s6-small.test.ts',
       'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts',
       ...git(['grep', '-Il', '-e', 'catalog', '-e', 'Catalog', '-e', 'CATALOG', '--', '.']).trim().split('\n'),
       ...git(['ls-files', '--', OLD_HOME, HOME]).trim().split('\n'),
@@ -521,6 +539,8 @@ if (import.meta.main) {
       file === 'scripts/validate/migration-isolated.sh' ||
       file === 'scripts/validate/unwired-seams.ts' ||
       file === 'scripts/gen/tests/checks.test.ts' ||
+      file === 'packages/cli/tests/unit/plugin-switch.test.ts' ||
+      file === 'packages/cli/tests/unit/s6-small.test.ts' ||
       file === 'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts' ||
       INFRASTRUCTURE.has(file) ||
       symbolic(before);

@@ -4,7 +4,7 @@ import { claudeServers, codexServers } from '../../../daemon/lib/inventory/decla
 import { definitionDigest } from '../../../daemon/lib/catalog/digest.ts';
 import {
   CODEX_MERGE_REASON,
-  type RegistryEntry,
+  type CatalogEntry,
   mergeCatalog,
   originLabel,
   sameServerKey,
@@ -35,9 +35,9 @@ export function repoServer(
 }
 
 const none = new Map<string, McpItem>();
-const merge = (input: Partial<Parameters<typeof mergeCatalog>[0]>): readonly RegistryEntry[] =>
+const merge = (input: Partial<Parameters<typeof mergeCatalog>[0]>): readonly CatalogEntry[] =>
   mergeCatalog({ global: none, personal: none, repo: [], approved: () => true, off: () => false, ...input });
-const byName = (entries: readonly RegistryEntry[], name: string, layer?: string): RegistryEntry => {
+const byName = (entries: readonly CatalogEntry[], name: string, layer?: string): CatalogEntry => {
   const found = entries.find(entry => entry.declared === name && (layer === undefined || entry.layer === layer));
   if (found === undefined) throw new Error(`no entry ${name}`);
   return found;
