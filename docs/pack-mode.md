@@ -35,16 +35,25 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   `spend` and a `spendWhy` sentence; `partial` gives the counts so far with `partial` (a floor); a read session with calls no
   rate covers gives `costUsd` as a floor with `unpricedCalls` and `costWhy`; with Usage off every row says so. The Pack view
   marks a cost `~` while its ferret is still at work (the cost so far) and `≥` for a floor, and a total is a floor when any
-  member's cost is missing or incomplete. `context` is how full the window is: `now` for a live ferret, `last` for an ended
+  member's cost is missing or incomplete, and there is NO total at all while no member has a reading ("No total yet" with the reason; a
+  `≥` is only ever beside a real reading, and a pack that really spent nothing is a plain $0.00). **A caller reads a member's spend only
+  where Usage's own per-ferret rule lets it** (`ferretReach`, the rule the Context view uses: a person reads every ferret's, a ferret its
+  own lineage's): a member it may not read is never sent to Usage, carries no number, says "Not shown to this device." with
+  `spendHidden: true`, and the total says it leaves those out; a table read in flight is shared only between callers of the same
+  identity. `context` is how full the window is: `now` for a live ferret, `last` for an ended
   one, not a peak; only the first 64 members are read for it, the rest say so in `contextWhy`.
-- The table's `self` is the asked ferret itself (depth 0), read like a row but outside `rows` and outside their 64-row bound,
-  so the Pack view can draw the tree's root and total the pack.
+- The table's `self` is the asked ferret itself (depth 0), read like a row but outside `rows` (and inside the 64-row bound),
+  so the Pack view can draw the tree's root and total the pack. It is bound like the rest: its report and its bytes
+  count against the same 64 rows and 8 MiB.
 - **The Pack view** (`ferret.side` panel `pack`, `packages/plugins/packs/app/views/pack-panel.tsx`) is an instance tab: it opens
   from "+" and the ferret menu's "Open Pack", never from a fixed tab. It makes the two reads above for the whole pack, never one per
   ferret. In a column of 560 px or more it draws a pannable, zoomable tree, a ledger, "Last reported" and "State changes"; in a
   narrower one an indented list whose rows open the ferret's chat on a tap and its last report (Open chat, Reply) on a long press.
   A pack of more than 12 members opens with its ended ferrets hidden and says how many; every long list is paged and says how many
-  it holds back. Nothing in it is estimated: a figure the daemon did not measure is a dash whose reason is on screen.
+  it holds back. The column is 400 px by default (the list) and at most 720 (the tree, the feed and log below); the shell's **Expand**
+  button in every side tab's row (wide screens, "Back to chat" / Esc to return, never remembered) gives the column the whole row, and
+  with it the 900 px desktop layout. Hiding and showing the panel never puts a second request out beside one still in flight.
+  Nothing in it is estimated: a figure the daemon did not measure is a dash whose reason is on screen.
 - `GET /v1/ferrets/:ferretId/pack/events?limit=` (`operator`, default 50, at most 200) is the Pack view's state-changes
   log, newest first, with `total` so the app can say how many a limit left out. It holds names, state words and PR
   numbers, never a ferret's own words. Every event is dated by ITS OWN source: a ferret's birth, end and prompt by the
@@ -437,7 +446,8 @@ cy       gpt-6.1-sol  ended 25m  &F768 Done       #320 merged      [25m] merged;
   per table, so a secret that straddles the 100-character cut is masked whole. If the redactor cannot run, every
   excerpt reads `[excerpt withheld]` — the raw text is never shown.
 - **Bounded work.** A large tree cannot make the daemon scan without limit: at most 4 outbox files are open at once,
-  at most 64 rows get an excerpt (live rows first; at most 8 of them recently ended), and at most 8 MiB of outbox is
+  at most 64 rows get an excerpt (the asked ferret's own first, and counted like any other; live rows first; at most 8 of them
+  recently ended), and at most 8 MiB of outbox is
   read for the table (1 MiB per row), live rows spending it before ended ones. A read that fails keeps its whole
   share of that budget, since it may already have read it. A row past a budget is still listed — state, task and PR intact — with no
   last line, so `-` in that column on a very large table means "not read", not "silent". A failed outbox read does
