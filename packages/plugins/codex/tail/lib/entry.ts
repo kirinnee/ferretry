@@ -20,7 +20,7 @@ type Json = Record<string, unknown>;
 /** The turn the reader is inside, carried from one line to the next (and one call to the next, in the cursor). */
 export interface TurnContext {
   readonly turn?: string;
-  /** Whether this turn's first user message has been given its send proof. */
+  /** Whether this turn has already given a proof, so a later bare message cannot prove the turn again. */
   readonly proved: boolean;
   /** Ids only: the other rollout form may describe this same message in the next read. */
   readonly user?: {
@@ -141,19 +141,17 @@ function userRecord(frame: Frame, text: string, id: string, source: 'event' | 'i
   // bounded pair state keeps only ids; it deliberately keeps no text or text fingerprint in the cursor.
   const copy = user !== undefined && !user.paired && user.source !== source;
   const recordId = copy ? user.recordId : id;
-  const proves = turn !== undefined && !proved;
+  // One record has one proof: a client id wins, and its opposite-form copy never supplies a second key.
+  const key = copy ? undefined : (clientId ?? (proved ? undefined : turn));
   return {
     records: copy
       ? []
       : [{ recordId, kind: 'user', text, ...(turn === undefined ? {} : { turnId: turn }), ...stamp(frame.at) }],
-    proofs: [
-      ...(proves ? [{ key: turn, recordId, via: 'transcript' as const }] : []),
-      ...(clientId === undefined || clientId === turn ? [] : [{ key: clientId, recordId, via: 'transcript' as const }]),
-    ],
+    proofs: key === undefined ? [] : [{ key, recordId, via: 'transcript' }],
     ...stamp(frame.at),
     context: {
       ...frame.context,
-      proved: proved || proves,
+      proved: proved || key !== undefined,
       user: {
         source: copy ? user.source : source,
         recordId,

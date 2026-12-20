@@ -13,7 +13,7 @@ import type { AttemptResult, AttemptSettled, ChannelKind, DeliverRequest, SendPr
  *   - event  `tails.proof`   { ferretId, key, recordId, via }             a record of the harness proved a send.
  *
  * Proof keys keep the lead's rules: a Claude CHANNEL send is proved by the wrapper's channel `send_id`, a TYPED send by the
- * Claude user-message uuid, Codex protocol by the client message id (typed and older transcript sends by the turn id).
+ * Claude user-message uuid, Codex by the client message id (the turn id only for a message without one).
  * Cursors are position only.
  */
 

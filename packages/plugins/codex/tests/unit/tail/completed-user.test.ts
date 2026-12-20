@@ -13,7 +13,7 @@ const completed = (id: string, text: string, clientId?: string) =>
     },
   });
 
-test('a current rollout gives the user item its own id and proves the client message and the turn', () => {
+test('a current rollout gives the user item its own id and proves only the client message', () => {
   const out = read(bytesOf(completed('user-demo', 'Invented greeting.', 'client-demo')));
   expect(out.records).toEqual([
     {
@@ -24,14 +24,11 @@ test('a current rollout gives the user item its own id and proves the client mes
       at: AT,
     },
   ]);
-  expect(out.proofs).toEqual([
-    { key: 'turn-demo', recordId: 'user-demo', via: 'transcript' },
-    { key: 'client-demo', recordId: 'user-demo', via: 'transcript' },
-  ]);
+  expect(out.proofs).toEqual([{ key: 'client-demo', recordId: 'user-demo', via: 'transcript' }]);
   expect(out.cursor).not.toContain('Invented');
 });
 
-test('every client message has its own proof while only the first user item proves the turn', () => {
+test('every client message has its own proof', () => {
   const first = bytesOf(completed('user-one', 'Invented first.', 'client-one'));
   const out = read(bytesOf(completed('user-two', 'Invented second.', 'client-two')), {
     from: first.length,
@@ -60,9 +57,8 @@ test('an old user event followed by its completed item remains one record across
   });
   expect(old.records.filter(record => record.kind === 'user')).toHaveLength(1);
   expect(out.records).toEqual([]);
-  const oldProof = old.proofs[0];
-  if (oldProof === undefined) throw new Error('the old user message must prove its turn');
-  expect(out.proofs).toEqual([{ key: 'client-demo', recordId: oldProof.recordId, via: 'transcript' }]);
+  expect(old.proofs.map(proof => proof.key)).toEqual(['turn-demo']);
+  expect(out.proofs).toEqual([]);
 });
 
 test('a completed item followed by an old user event remains one record and one turn proof across reads', () => {
@@ -144,4 +140,27 @@ test('starting another turn clears the bounded mixed-form pair state', () => {
   expect(out.records.map(record => record.kind)).toEqual(['turn', 'user']);
   expect(out.proofs.map(proof => proof.key)).toEqual(['turn-next']);
   expect(out.cursor).not.toContain('user-demo');
+});
+
+test('a client message marks the turn proved: a later bare message gives no turn-id alias', () => {
+  const first = bytesOf(completed('user-one', 'Invented first.', 'client-one'));
+  const one = read(first);
+  const two = read(bytesOf(completed('user-two', 'Invented second.')), { from: first.length, cursor: one.cursor });
+  expect(one.proofs.map(proof => proof.key)).toEqual(['client-one']);
+  expect(two.records.map(record => record.recordId)).toEqual(['user-two']);
+  expect(two.proofs).toEqual([]);
+});
+
+test('each proof names a different record even when a turn has several client messages and mixed-form copies', () => {
+  const out = read(
+    bytesOf(
+      completed('user-one', 'Invented first.', 'client-one'),
+      event('user_message', { message: 'Invented first.' }),
+      completed('user-two', 'Invented second.', 'client-two'),
+      event('user_message', { message: 'Invented second.' }),
+      completed('user-three', 'Invented bare message.'),
+    ),
+  );
+  expect(out.proofs.map(proof => proof.key)).toEqual(['client-one', 'client-two']);
+  expect(new Set(out.proofs.map(proof => proof.recordId)).size).toBe(out.proofs.length);
 });
