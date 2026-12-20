@@ -288,6 +288,34 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
     expect(await texts(w, f1)).toEqual(['second launch chat']);
   });
 
+  test('a record that cannot be written fails that launch alone: the next commit still goes through', async () => {
+    let failing = true;
+    const w = await world({
+      roots: real => ({
+        ...real,
+        root: (...args: Parameters<typeof real.root>) =>
+          new Proxy(real.root(...args), {
+            get(target, property) {
+              const value = Reflect.get(target, property) as unknown;
+              if (typeof value !== 'function') return value;
+              if (property !== 'writeText') return value.bind(target);
+              return async (...call: Parameters<typeof target.writeText>) => {
+                if (failing) {
+                  failing = false;
+                  throw new Error('the disk refused the record');
+                }
+                return await target.writeText(...call);
+              };
+            },
+          }),
+      }),
+    });
+    await w.plant('f1', 'sess_old', '2026-12-17T08:00:00.000Z', reply('o', 'old'));
+    await expect(bind(w, f1, 'sess_old')).rejects.toThrow('the disk refused the record');
+    await bind(w, f1, 'sess_old');
+    expect(await texts(w, f1)).toEqual(['old']);
+  });
+
   test('two reads of one launch pin the session once and agree', async () => {
     const w = await world();
     await bind(w, f1);
