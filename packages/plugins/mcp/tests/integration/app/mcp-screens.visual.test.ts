@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 let browser: Browser;
@@ -31,9 +31,16 @@ beforeAll(async () => {
     '--scene',
     new URL('./fixtures/mcp-screens-scene.tsx', import.meta.url).pathname,
   ]);
+  const styled = await run([
+    sceneBuilder,
+    '--out',
+    join(directory, 'styled'),
+    '--entry',
+    new URL('./fixtures/mcp-screens-scene.tsx', import.meta.url).pathname,
+  ]);
   const [css, js, frame] = await Promise.all([
-    readFile(built.appCss as string, 'utf8'),
-    readFile(built.appJs as string, 'utf8'),
+    readFile(styled.css as string, 'utf8'),
+    readFile(styled.js as string, 'utf8'),
     readFile(built.mcpApp as string, 'utf8'),
   ]);
   const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
@@ -73,6 +80,7 @@ for (const width of [390, 1280])
         page.on('pageerror', error => errors.push(error.message));
         try {
           await page.goto(`${server?.url.origin}/?theme=${theme}&view=${view}`);
+          expect(await page.locator('main').evaluate(node => getComputedStyle(node).display)).toBe('flex');
           if (view === 'review' || view === 'refused') {
             await page.getByRole('button', { name: 'Review screens', exact: true }).click();
             await page.locator('[data-mcp-screens-review]').waitFor();

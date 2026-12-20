@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import { formatAppMarker, formatCallMarker } from '../../../contract/index.ts';
-import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
+import { mcpScreenStyles } from './support/mcp-screen-styles.ts';
 import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
 
 setDefaultTimeout(60_000);
@@ -27,8 +27,8 @@ const log = [
 ].join('\n');
 beforeAll(async () => {
   browser = await sharedChromium();
-  const [fixture, js] = await Promise.all([fyRenderIntegrationFixture(), mcpAppSceneBytes('mcp-app-mount-scene')]);
-  const page = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixture.appCss}</style></head><body class="bg-bg text-fg"><main class="mx-auto max-w-4xl p-panel"><h1 class="text-title">Charts</h1><div id="root"></div></main><script type="module" src="/scene.js"></script></body></html>`;
+  const [css, js] = await Promise.all([mcpScreenStyles(), mcpAppSceneBytes('mcp-app-mount-scene')]);
+  const page = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><main class="mx-auto max-w-4xl p-panel"><h1 class="text-title">Charts</h1><div id="root"></div></main><script type="module" src="/scene.js"></script></body></html>`;
   server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -52,6 +52,9 @@ for (const width of [390, 1280])
         const page = await context.newPage();
         try {
           await page.goto(server.url.origin);
+          expect(
+            await page.locator('main').evaluate(node => parseFloat(getComputedStyle(node).paddingLeft)),
+          ).toBeGreaterThan(0);
           await page.waitForFunction(() => '__mount' in window);
           await page.evaluate(
             ({ theme, log, html, view }) => {
