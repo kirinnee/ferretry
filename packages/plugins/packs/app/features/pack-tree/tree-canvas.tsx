@@ -1,0 +1,198 @@
+/**
+ * THE PACK AS A TREE ON A CANVAS: node cards joined by curves, left to right. It pans (drag, or the arrow keys) and zooms
+ * (Ctrl/⌘ + wheel, the buttons, or + and −) and "Fit" shows the whole tree, so a pack of sixty reads as well as one of
+ * five. It draws at most `limit` nodes and says how many it left out. Hovering or focusing a card shows what that ferret
+ * last reported; clicking opens its chat. The geometry is `tree-layout.ts`; this file only draws it.
+ */
+import { type PointerEvent, type WheelEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
+import { type PackNode, heldBack } from '../../lib/pack-model.ts';
+import { relativeTime, Button } from '../../ui.ts';
+import { NodeCard } from './node-card.tsx';
+import { fitView, layoutTree, NODE_H, NODE_W, panBy, type View, zoomAt } from './tree-layout.ts';
+
+type Member = PackRow | PackSelfRow;
+
+const KEY_PAN = 64;
+/** Half the width a tip may take, so it can be kept inside the canvas. */
+const TIP_HALF = 130;
+
+export function TreeCanvas({
+  root,
+  nodes,
+  limit,
+  nowMs,
+  onOpen,
+  height = 340,
+}: {
+  readonly root: string | undefined;
+  readonly nodes: ReadonlyMap<string, PackNode>;
+  readonly limit: number;
+  readonly nowMs: number;
+  readonly onOpen: (id: string) => void;
+  readonly height?: number;
+}) {
+  const layout = useMemo(() => layoutTree(root, nodes, limit), [root, nodes, limit]);
+  const frame = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
+  const [tip, setTip] = useState<string | undefined>(undefined);
+  const drag = useRef<{ x: number; y: number } | undefined>(undefined);
+  const fitted = useRef(false);
+  const size = useCallback((): { width: number; height: number } => {
+    const box = frame.current?.getBoundingClientRect();
+    return { width: box?.width ?? 0, height: box?.height ?? height };
+  }, [height]);
+  const fit = useCallback(() => setView(fitView(layout, size())), [layout, size]);
+  // Fit once when the tree first has a size; later refreshes keep wherever the reader panned or zoomed to.
+  useEffect(() => {
+    if (fitted.current || layout.nodes.length === 0) return;
+    fitted.current = true;
+    fit();
+  }, [layout, fit]);
+  const middle = (): { x: number; y: number } => {
+    const box = size();
+    return { x: box.width / 2, y: box.height / 2 };
+  };
+  const onWheel = (event: WheelEvent): void => {
+    const box = frame.current?.getBoundingClientRect();
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      const anchor = { x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) };
+      setView(current => zoomAt(current, anchor, event.deltaY < 0 ? 1.1 : 1 / 1.1));
+      return;
+    }
+    setView(current => panBy(current, -event.deltaX, -event.deltaY));
+  };
+  const onPointerDown = (event: PointerEvent): void => {
+    if ((event.target as HTMLElement).closest('[data-pack-node],[data-pack-control]') !== null) return;
+    drag.current = { x: event.clientX, y: event.clientY };
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  };
+  const onPointerMove = (event: PointerEvent): void => {
+    const from = drag.current;
+    if (from === undefined) return;
+    drag.current = { x: event.clientX, y: event.clientY };
+    setView(current => panBy(current, event.clientX - from.x, event.clientY - from.y));
+  };
+  const endDrag = (): void => {
+    drag.current = undefined;
+  };
+  const tipped = tip === undefined ? undefined : (nodes.get(tip)?.member as Member | undefined);
+  const placed = tip === undefined ? undefined : layout.nodes.find(node => node.id === tip);
+  // The tip sits under its card, or above it when the card is in the lower half, and never leaves the canvas sideways.
+  const frameWidth = frame.current?.getBoundingClientRect().width ?? 0;
+  const cardTop = placed === undefined ? 0 : view.y + placed.y * view.scale;
+  const cardBottom = placed === undefined ? 0 : view.y + (placed.y + NODE_H) * view.scale;
+  const above = cardTop > height / 2;
+  // Left-aligned with its card, so it falls under the card's own column and not across the cards beside it.
+  const cardLeft = placed === undefined ? 0 : view.x + placed.x * view.scale;
+  const left = frameWidth > 0 ? Math.min(Math.max(cardLeft, 0), Math.max(0, frameWidth - 2 * TIP_HALF)) : cardLeft;
+  const top = above ? cardTop - 6 : cardBottom + 6;
+  const note = heldBack(layout.nodes.length, nodes.size, 'ferrets');
+  return (
+    <div className="fy-pk-canvas-wrap">
+      <div
+        aria-label="Pack tree. Drag to pan, Ctrl or ⌘ and scroll to zoom, arrow keys to pan, plus and minus to zoom, 0 to fit."
+        className="fy-pk-canvas"
+        data-pack-canvas=""
+        data-scale={view.scale.toFixed(2)}
+        onKeyDown={event => {
+          const pan = {
+            ArrowLeft: [KEY_PAN, 0],
+            ArrowRight: [-KEY_PAN, 0],
+            ArrowUp: [0, KEY_PAN],
+            ArrowDown: [0, -KEY_PAN],
+          }[event.key];
+          if (pan !== undefined) setView(current => panBy(current, pan[0] as number, pan[1] as number));
+          else if (event.key === '+' || event.key === '=') setView(current => zoomAt(current, middle(), 1.2));
+          else if (event.key === '-') setView(current => zoomAt(current, middle(), 1 / 1.2));
+          else if (event.key === '0') fit();
+          else return;
+          event.preventDefault();
+        }}
+        onPointerCancel={endDrag}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onWheel={onWheel}
+        ref={frame}
+        role="application"
+        style={{ height }}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a pan and zoom surface with its own arrow-key handling
+        tabIndex={0}
+      >
+        <div
+          className="fy-pk-layer"
+          style={{
+            width: layout.width,
+            height: layout.height,
+            transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+          }}
+        >
+          <svg aria-hidden="true" className="fy-pk-links" height={layout.height} width={layout.width}>
+            {layout.links.map(link => (
+              <path d={link.d} key={`${link.from}-${link.to}`} />
+            ))}
+          </svg>
+          {layout.nodes.map(node => {
+            const member = nodes.get(node.id)?.member;
+            return member === undefined ? null : (
+              <NodeCard
+                key={node.id}
+                member={member}
+                onOpen={onOpen}
+                onTip={setTip}
+                root={node.id === root}
+                style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H }}
+              />
+            );
+          })}
+        </div>
+        {tipped?.last === undefined ? null : (
+          <div
+            className="fy-pk-tip"
+            data-pack-tip=""
+            role="tooltip"
+            style={{ left, top, transform: above ? 'translateY(-100%)' : undefined }}
+          >
+            <div className="fy-pk-tip-h">
+              {tipped.name} · last report · {relativeTime(tipped.last.at, nowMs)}
+            </div>
+            {tipped.last.text}
+          </div>
+        )}
+        <div className="fy-pk-controls" data-pack-control="">
+          <Button
+            aria-label="Zoom out"
+            onClick={() => setView(current => zoomAt(current, middle(), 1 / 1.2))}
+            size="sm"
+            variant="quiet"
+          >
+            −
+          </Button>
+          <Button
+            aria-label="Zoom in"
+            onClick={() => setView(current => zoomAt(current, middle(), 1.2))}
+            size="sm"
+            variant="quiet"
+          >
+            +
+          </Button>
+          <Button onClick={fit} size="sm" variant="quiet">
+            Fit
+          </Button>
+        </div>
+      </div>
+      <p className="fy-pk-hint" data-pack-legend="">
+        Underline = context used (now for a ferret at work, at the end for a finished one) · tap a ferret → its chat ·
+        hover → last report · drag to pan, Ctrl or ⌘ + scroll to zoom
+      </p>
+      {note === undefined ? null : (
+        <p className="fy-pk-note" data-pack-held="canvas">
+          {note} on the canvas: it draws the {layout.nodes.length} nearest the lead. The list and the ledger have the
+          rest.
+        </p>
+      )}
+    </div>
+  );
+}
