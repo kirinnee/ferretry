@@ -444,6 +444,10 @@ decides as for any other end. What a browser that is kept still has, and has not
   the worker, and the value is never kept anywhere else. A real window can still be used directly. To get the live view back, stop the
   browser and start it again.
 - Incognito pages, and a secure ferret's pages, are gone: Chrome ends those itself with the worker's connection.
+- An open that was under way fails, and its tab stays the ferret's that asked: whose a tab is gets written down while it is still blank,
+  before it goes to its address. A tab nobody knows that shows something is taken to be yours and keeps the browser.
+- A page opened later never gets an id a page of that browser had before.
+- While a page still waits for its server's first answer, no new worker can attach; the next try comes once it has answered.
 - If no worker can be started, the browser stays open undriven. Opening a page or a live view tries again (at most every 30
   seconds), and **Stop** in Settings › Browser › Identities always ends it.
 
