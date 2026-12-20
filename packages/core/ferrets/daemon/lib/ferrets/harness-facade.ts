@@ -42,6 +42,8 @@ export function harnessFacts(harness: Harness | undefined): Harness['facts'] | u
   return harness.autoLaunchRefusal === undefined ? harness.facts : { ...harness.facts, checksAutoLaunch: true };
 }
 
+const nativeCommand = (text: string): boolean => text.trimStart().startsWith('/');
+
 /**
  * What the harness facade takes from Ferrets, handed in whole so it holds no state of its own and reaches no global:
  * the registry (a ferret's record and its pane handle NOW), the service's ports (the runner, the harness plugins, the
@@ -155,7 +157,7 @@ export async function openHarness(
   const injects = (text: string): boolean => {
     const record = registry.get(ferret);
     const harness = record === undefined ? undefined : ports.harness(record.harness);
-    return harness?.inject !== undefined && !text.trimStart().startsWith('/');
+    return harness?.inject !== undefined && !nativeCommand(text);
   };
   /**
    * The harness's own protocol (codex-protocol-send): types nothing and reads no screen, so an unreadable frame cannot
@@ -186,6 +188,8 @@ export async function openHarness(
   const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
     sendProtocol: async text => {
+      if (nativeCommand(text))
+        return { outcome: 'unavailable', reason: 'native slash commands belong to the terminal' };
       const record = registry.get(ferret);
       const harness = record === undefined ? undefined : ports.harness(record.harness);
       if (harness?.sendProtocol === undefined)

@@ -111,3 +111,19 @@ test('a protocol route whose record went away refuses without sending', async ()
   fixture.registry.remove(fixture.id);
   expect(await fixture.seam.sendProtocol?.('Invented note.')).toMatchObject({ outcome: 'unavailable' });
 });
+
+test('native slash commands refuse the protocol route without sending, injecting or typing', async () => {
+  const fixture = await running();
+  const harness: Harness = fixture.harness;
+  let sent = 0;
+  harness.sendProtocol = async () => {
+    sent += 1;
+    return { outcome: 'handed', key: 'client-demo' };
+  };
+  for (const text of ['/compact', '  /status', '\n\t/compact'])
+    expect(await fixture.seam.sendProtocol?.(text)).toMatchObject({ outcome: 'unavailable' });
+  expect(sent).toBe(0);
+  expect(fixture.injected()).toBe(0);
+  expect(fixture.runner.deliveries).toEqual([]);
+  expect(fixture.runner.queued).toEqual([]);
+});

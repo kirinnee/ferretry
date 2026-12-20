@@ -16,7 +16,8 @@ export type AttemptPhase = 'prepared' | 'handed' | 'acked' | 'refused' | 'unknow
 
 /**
  * One try of one send on one channel, as the Mailbox writes it. `prepared` is on disk before any byte leaves.
- * `key` is the id the harness carries for us (a Codex turn id, an ACP request id, a Claude user-message uuid).
+ * `key` is the id the harness carries for us (a Codex protocol client message id, an ACP request id, a Claude
+ * user-message uuid). Typed and older Codex transcript sends use the turn id.
  */
 export interface AttemptRecord {
   /** The attempt's number inside its send, from 1. */
@@ -38,8 +39,9 @@ export type AttemptResult =
 
 /**
  * A send seen by the harness: the only thing that makes an attempt `proven`. `key` is the id the harness carried
- * (Codex turn id, ACP request id, Claude user-message uuid; a Claude channel send is the wrapper's `send_id`) and
+ * (Codex protocol client message id, ACP request id, Claude user-message uuid; a Claude channel send is the wrapper's `send_id`) and
  * `recordId` is the record that shows it.
+ * Typed and older Codex transcript sends retain the turn-id proof for the turn's first user message.
  */
 export interface SendProof {
   readonly key: string;

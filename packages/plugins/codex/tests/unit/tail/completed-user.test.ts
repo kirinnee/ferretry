@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { bytesOf, event, item, read } from './support.ts';
+import { AT, bytesOf, event, item, read } from './support.ts';
 
 const completed = (id: string, text: string, clientId?: string) =>
   event('item_completed', {
@@ -21,7 +21,7 @@ test('a current rollout gives the user item its own id and proves the client mes
       kind: 'user',
       text: 'Invented greeting.',
       turnId: 'turn-demo',
-      at: '2026-12-02T09:00:00.000Z',
+      at: AT,
     },
   ]);
   expect(out.proofs).toEqual([
@@ -60,7 +60,9 @@ test('an old user event followed by its completed item remains one record across
   });
   expect(old.records.filter(record => record.kind === 'user')).toHaveLength(1);
   expect(out.records).toEqual([]);
-  expect(out.proofs).toEqual([{ key: 'client-demo', recordId: old.proofs[0]?.recordId, via: 'transcript' }]);
+  const oldProof = old.proofs[0];
+  if (oldProof === undefined) throw new Error('the old user message must prove its turn');
+  expect(out.proofs).toEqual([{ key: 'client-demo', recordId: oldProof.recordId, via: 'transcript' }]);
 });
 
 test('a completed item followed by an old user event remains one record and one turn proof across reads', () => {
