@@ -66,7 +66,7 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
         });
         return;
       }
-      if (running.has(frame.ch) || running.size >= MAX_CHANNELS) {
+      if (running.has(frame.ch) || running.size >= MAX_CHANNELS || identities.size >= MAX_CHANNELS) {
         frames.send({
           t: 'refused',
           ch: frame.ch,

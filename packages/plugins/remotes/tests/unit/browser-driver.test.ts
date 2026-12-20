@@ -294,3 +294,33 @@ test('a replacement link cannot start an identity whose earlier program is still
   expect(spawns).toBe(2);
   next.close();
 });
+
+test('live programs from a lost link still count toward the worker channel cap', () => {
+  // Arrange
+  const child = fakeProgram(() => {});
+  const identities = new Map(Array.from({ length: 8 }, (_, index) => [`old-${index}`, child.child]));
+  const [daemon, worker] = pipePair();
+  const close = serveBrowserChannels(
+    {
+      identities,
+      command: () => ['/bin/host'],
+      spawn: () => {
+        throw new Error('must not spawn beyond the cap');
+      },
+      after: () => () => {},
+      say: () => {},
+    },
+    worker,
+  );
+  const frames = new FrameLink<WorkerFrame, HostFrame>(daemon, WorkerFrameSchema);
+  const heard: WorkerFrame[] = [];
+  frames.onFrame(frame => heard.push(frame));
+  // Act
+  frames.send(open(1, '{"identity":"new"}'));
+  // Assert
+  expect(heard).toEqual([
+    { t: 'refused', ch: 1, sentence: 'This machine is already running as many browsers as it may.' },
+  ]);
+  close();
+  child.exit(0);
+});

@@ -100,7 +100,7 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
         conversation: { enabled: () => false, current: () => undefined },
         logins: { enabled: () => false, current: () => undefined },
         projects: { enabled: () => false, current: () => undefined },
-        runtimes: { current: () => runtimes },
+        runtimes: { enabled: () => true, current: () => runtimes },
       },
       hooks: {} as never,
       kernel: {

@@ -118,7 +118,11 @@ for (const machine of ['local', 'worker'])
     const { implementDaemon } = await import('@ferretry/kernel/manifest');
     const { buildBrowsers } = await import('../../../daemon/index.ts');
     const oldChrome = process.env.FY_CHROME_BIN;
-    process.env.FY_CHROME_BIN = process.execPath; // An executable precondition only; refusal must happen before it is run.
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const root = await mkdtemp(tmpdir() + '/fy-proxy-refusal-');
+    await writeFile(root + '/google-chrome', '#!/bin/sh\nexit 99\n', { mode: 0o755 });
+    process.env.FY_CHROME_BIN = root + '/google-chrome'; // Precondition only: refusal precedes execution.
     let opened = 0;
     const half = implementDaemon(daemon.manifest, {
       build: ctx =>
@@ -149,6 +153,7 @@ for (const machine of ['local', 'worker'])
       expect(opened).toBe(0);
     } finally {
       await host.stop();
+      await rm(root, { recursive: true, force: true });
       if (oldChrome === undefined) delete process.env.FY_CHROME_BIN;
       else process.env.FY_CHROME_BIN = oldChrome;
     }
