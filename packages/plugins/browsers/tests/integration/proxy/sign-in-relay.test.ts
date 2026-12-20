@@ -387,6 +387,27 @@ describe('ProxySignInRelay', () => {
     should(direct).equal(2);
   });
 
+  it('refuses a SOCKS sign-in that cannot be encoded before sending its authentication', async () => {
+    // Arrange: a real proxy socket selects password authentication, but the held password is empty.
+    let authenticationBytes = 0;
+    const proxy = await listen(
+      createServer(socket =>
+        socket.once('data', () => {
+          socket.write(Buffer.from([5, 2]));
+          socket.on('data', data => {
+            authenticationBytes += data.length;
+          });
+        }),
+      ),
+    );
+    const started = await relay('socks5', proxy, '');
+    // Act
+    const response = await exchange(started.port, 'CONNECT destination.test:443 HTTP/1.1\r\n\r\n', undefined);
+    // Assert
+    should(response).containEql('username or password is empty');
+    should(authenticationBytes).equal(0);
+  });
+
   it('treats a SOCKS authentication refusal as proxy failure and a ruleset refusal as a destination refusal', async () => {
     const destination = await origin();
     const authProxy = await listen(
