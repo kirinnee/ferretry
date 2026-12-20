@@ -1,14 +1,6 @@
 import { optionalElement, requiredElement, requiredTarget } from './act-target.ts';
-import type { BrowserIdleTimer, PageCause, Running, Viewer } from './runtime-state.ts';
+import type { BrowserIdleTimer, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
-import {
-  causeOfOpener,
-  causeOfPage,
-  anyHeld,
-  decidePopups,
-  pagesToCheckBeforeClosing,
-  type PopupOrigin,
-} from './popup-ownership.ts';
 import { PageLifetime } from './lifetime.ts';
 import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
@@ -161,9 +153,9 @@ export type BrowserActAfter = (page: BrowserGuardPage) => Promise<void>;
 export type BrowserPageGuard = (pageId: string, page: BrowserGuardPage) => Promise<void>;
 
 /**
- * What an AUTOMATIC end (a ferret stopped, archived or removed) may close: only a page it is CERTAIN the ferret owns
- * (`./popup-ownership.ts`) that no person holds. Everything uncertain is left open, in the person's hands to close.
- * `held` says whether a person holds a page now.
+ * What a ferret's END (stopped, archived or removed) asks of the person's side: `held` says whether a person holds a page
+ * now (a take-over the journal still records). The end closes NO page; at most it closes the ferret's whole browser, and
+ * only when nobody but ferrets ever used it (`BrowserSubsystem.endSession`).
  */
 export interface FerretEnd {
   readonly held: (pageId: string) => Promise<boolean>;
@@ -394,13 +386,15 @@ export interface BrowserSubsystem {
    */
   admission(sessionId: string): PageAdmission;
   /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
-  releaseSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void>;
+  releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
   /**
    * A session ended for good (its ferret stopped, was archived or removed): no page opens for it from now until it is
-   * drained, every open that was already asked for settles first, and then every page it owns closes — a page cannot
-   * register for a session that has ended after its pages were counted.
+   * drained, and every open already asked for settles first. Then NO individual page is closed; the browser the ferret
+   * used is closed as a whole only when ALL hold: no person ever acted in it (no input, no hold or take-over, no
+   * address-bar or toolbar use), no screen is attached, no other live ferret has a page in it, and no act is in flight.
+   * Otherwise it is left running, and the idle clock (`BrowserIdlePolicy`) reclaims it once nobody uses it.
    */
-  endSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void>;
+  endSession(sessionId: string, ending?: FerretEnd): Promise<void>;
   /** Closes the browser. `sentence` is what the pages watching it are told (a short reason); absent, "browser stopped". */
   closeAll(sentence?: string): Promise<void>;
 }
@@ -418,6 +412,8 @@ export class BrowserSessionService implements BrowserSubsystem {
   private opening = 0;
   /** Opens (and starts) in flight, per session: an end waits for them and refuses new ones (`./open-fence.ts`). */
   private readonly fence = new OpenFence(() => new BrowserSessionError('not_running', 'this session has ended'));
+  /** Work admitted to a page's queue (waiting or running) and not settled: the browser is in use while it is above zero. */
+  private acting = 0;
   private readonly serial = new Map<string, Promise<void>>();
   /** Session id → the agent's spoken name (its first name, else its task title), as last read. */
   private readonly sessionNames = new Map<string, string>();
@@ -488,6 +484,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     const admitted = options.admitted ?? this.fence.admit(sessionId);
     const session = await this.requireSession(sessionId);
     const { guard, pinned, openedBy, viewer } = options;
+    // The owner's toolbar and address bar post no ferret as their doer: that is a person using this browser.
+    if (this.run !== undefined && openedBy?.by !== 'agent') this.run.personActed = true;
     // A screen that is not this caller's, or no longer attached, is refused before anything runs or moves.
     if (viewer !== undefined) this.requireScreen(this.run, sessionId, viewer);
     if (action.action === 'stop') {
@@ -515,6 +513,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       this.opening += 1;
       try {
         const run = await this.ensure();
+        if (openedBy?.by !== 'agent') run.personActed = true;
         const viewed = this.viewedPage(run, sessionId, viewer);
         if (action.action !== 'new-page' && viewed !== undefined) this.assertPinned(pinned, viewed);
         if (action.action === 'new-page' || viewed === undefined) {
@@ -541,8 +540,6 @@ export class BrowserSessionService implements BrowserSubsystem {
           guard,
           undefined,
           viewer,
-          // The doer of the address-bar navigation is the one the daemon attests, so a popup it opens is decided from it.
-          causeOfOpener(openedBy),
         );
       } finally {
         settled();
@@ -586,8 +583,6 @@ export class BrowserSessionService implements BrowserSubsystem {
       guard,
       content,
       viewer,
-      // The doer is the one the daemon attests for the act: a ferret's own, or a person's (device or local toolbar).
-      causeOfOpener(openedBy),
     );
   }
 
@@ -626,24 +621,21 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.requireRunning();
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
-      const cause: PageCause = { by: 'agent', sessionId, chain: [] };
       return await this.guarded(guard, run, page.id, async () => {
         // Cleared BEFORE an act that may change who the page signs in, and after ANY act that failed partway (a fill that
         // typed the email and then broke, an Enter that timed out after the page moved): the agent tools put a record
         // back only from what they saw a finished act do.
         if (!pageActLeavesSignIn(action)) this.signIns?.cleared(sessionId, page.id);
-        return await this.duringAct(run, page.id, cause, async () => {
-          let result: BrowserPageActionSnapshot;
-          try {
-            result = await this.perform(run, page.id, action);
-          } catch (error) {
-            this.signIns?.cleared(sessionId, page.id);
-            throw error;
-          }
-          this.observe(run, pageOf(result), undefined, { pageId: page.id, cause });
-          this.touch(run);
-          return { status: this.project(run, sessionId), result };
-        });
+        let result: BrowserPageActionSnapshot;
+        try {
+          result = await this.perform(run, page.id, action);
+        } catch (error) {
+          this.signIns?.cleared(sessionId, page.id);
+          throw error;
+        }
+        this.observe(run, pageOf(result));
+        this.touch(run);
+        return { status: this.project(run, sessionId), result };
       });
     });
   }
@@ -743,26 +735,23 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.requireRunning();
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
-      const cause: PageCause = { by: 'agent', sessionId, chain: [] };
       return await this.guarded(guard, run, page.id, async () => {
-        return await this.duringAct(run, page.id, cause, async () => {
-          let staged: WorkerStagedFile | undefined;
-          let result: BrowserPageActionSnapshot;
-          if (action.action === 'upload')
-            result = await run.driver.upload(page.id, action.target, action.paths, action.mode);
-          else {
-            const done =
-              action.action === 'download'
-                ? await run.driver.download(page.id, action.downloadId)
-                : await run.driver.pdf(page.id);
-            const { staged: file, ...snapshot } = done;
-            staged = file;
-            result = snapshot;
-          }
-          this.observe(run, pageOf(result), undefined, { pageId: page.id, cause });
-          this.touch(run);
-          return { status: this.project(run, sessionId), result, ...(staged === undefined ? {} : { staged }) };
-        });
+        let staged: WorkerStagedFile | undefined;
+        let result: BrowserPageActionSnapshot;
+        if (action.action === 'upload')
+          result = await run.driver.upload(page.id, action.target, action.paths, action.mode);
+        else {
+          const done =
+            action.action === 'download'
+              ? await run.driver.download(page.id, action.downloadId)
+              : await run.driver.pdf(page.id);
+          const { staged: file, ...snapshot } = done;
+          staged = file;
+          result = snapshot;
+        }
+        this.observe(run, pageOf(result));
+        this.touch(run);
+        return { status: this.project(run, sessionId), result, ...(staged === undefined ? {} : { staged }) };
       });
     });
   }
@@ -777,21 +766,18 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.requireRunning();
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
-      const cause: PageCause = { by: 'agent', sessionId, chain: [] };
       return await this.guarded(guard, run, page.id, async () => {
         // A script can type or choose an account on any page of the session: who they sign in is no longer known.
         this.signIns?.forget(sessionId);
-        return await this.duringAct(run, page.id, cause, async () => {
-          const { text, scriptOrigin, ...result } = await run.driver.evaluate(page.id, script);
-          this.observe(run, pageOf(result), undefined, { pageId: page.id, cause });
-          this.touch(run);
-          return {
-            status: this.project(run, sessionId),
-            result,
-            text,
-            ...(scriptOrigin === undefined ? {} : { scriptOrigin }),
-          };
-        });
+        const { text, scriptOrigin, ...result } = await run.driver.evaluate(page.id, script);
+        this.observe(run, pageOf(result));
+        this.touch(run);
+        return {
+          status: this.project(run, sessionId),
+          result,
+          text,
+          ...(scriptOrigin === undefined ? {} : { scriptOrigin }),
+        };
       });
     });
   }
@@ -806,7 +792,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     });
   }
 
-  async releaseSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void> {
+  async releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
     const run = this.run;
     if (run === undefined) return;
     const asked = new Set<string>();
@@ -819,12 +805,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       if (pages.length === 0) break;
       for (const page of pages) {
         asked.add(page.id);
-        // A ferret's end closes only a page it is CERTAIN the ferret owns (`./popup-ownership.ts`); anything uncertain stays.
-        // The hold is read again in the page's own queue, where a person who took the page over while it waited is honoured.
-        const check = ending === undefined ? [] : this.certainlyFerrets(run, sessionId, page);
-        if (check === undefined) continue;
         await this.exclusive(page.id, async () => {
-          if (ending !== undefined && (await anyHeld(ending.held, check))) return;
           // A refusal is the caller's to hear; only a close that failed is let go, as a session's end always did.
           await guard?.(page.id, this.guardPage(run, page.id));
           await this.closeIn(run, sessionId, page.id).catch(() => undefined);
@@ -834,8 +815,53 @@ export class BrowserSessionService implements BrowserSubsystem {
     run.viewed.delete(sessionId);
   }
 
-  async endSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void> {
-    await this.fence.end(sessionId, async () => await this.releaseSession(sessionId, guard, ending));
+  async endSession(sessionId: string, ending?: FerretEnd): Promise<void> {
+    await this.fence.end(sessionId, async () => await this.reclaimAfterEnd(sessionId, ending));
+  }
+
+  /**
+   * A ferret ended. No page is closed. The browser is closed as a whole only when this ferret has pages in it and NOTHING
+   * else holds it: no person ever acted in it, no screen is attached, no other live ferret has a page in it, nothing is
+   * held, and no act or open is in flight. Anything else leaves it running for the idle clock.
+   */
+  private async reclaimAfterEnd(sessionId: string, ending?: FerretEnd): Promise<void> {
+    const run = this.run;
+    if (run === undefined || run.closed) return;
+    const mine = this.owned(run, sessionId).map(page => page.id);
+    if (mine.length === 0) return;
+    const quiet = (): boolean =>
+      this.run === run &&
+      !run.closed &&
+      !run.personActed &&
+      run.viewers.size === 0 &&
+      this.acting === 0 &&
+      this.opening === 0 &&
+      run.closingPages === 0;
+    if (!quiet()) return;
+    // Every OTHER session with a page here is asked whether it is still live; a directory that cannot say counts as live.
+    const others = this.otherOwners(run, sessionId);
+    for (const other of others) {
+      const live = await this.sessions.get(other).then(
+        found => found !== undefined && found.ended !== true,
+        () => true,
+      );
+      if (live) return;
+    }
+    for (const id of mine) if (await (ending?.held(id) ?? Promise.resolve(false)).catch(() => true)) return;
+    // Everything above waited: nothing may have changed, and no session may have arrived, since it was read.
+    if (!quiet() || this.otherOwners(run, sessionId).some(other => !others.includes(other))) return;
+    await this.stop();
+  }
+
+  /** The sessions other than `sessionId` that own a page here now (a popup counts for its opener's session). */
+  private otherOwners(run: Running, sessionId: string): readonly string[] {
+    const found = new Set<string>();
+    for (const page of run.snapshot.pages) {
+      if (run.closedPages.has(page.id)) continue;
+      const owner = this.ownerOf(run, page);
+      if (owner !== undefined && owner !== sessionId) found.add(owner);
+    }
+    return [...found];
   }
 
   async attachViewer(
@@ -894,15 +920,9 @@ export class BrowserSessionService implements BrowserSubsystem {
     // A person typing or pressing in the live view (an account tile in a chooser, the "pick the account" hand-off) may be
     // signing someone else in: who the session's pages sign in is no longer known. A move, a wheel or a release is not.
     if (input.kind !== 'mouse' || input.type === 'mousePressed') this.signIns?.forget(sessionId);
-    // Whatever this page opens from now on, or opened before, is no longer certainly a ferret's.
-    if (input.kind !== 'mouse' || (input.type !== 'mouseMoved' && input.type !== 'mouseWheel')) run.touched.add(pageId);
+    // Any input at all means a person used this browser: a ferret's end will leave it running.
+    run.personActed = true;
     await run.driver.dispatchInput(pageId, input);
-    // A click or a key can open a popup: list it NOW, while this input is the only thing acting on the page, so the popup
-    // is the person's from its first sight. While a ferret's act is running on the page the popup may be that act's, and the
-    // act's own answer will list it as the ferret's: a person's input never claims it.
-    if (input.kind === 'mouse' && (input.type === 'mouseMoved' || input.type === 'mouseWheel')) return;
-    if ((run.agentActs.get(pageId) ?? 0) > 0) return;
-    await this.refresh(run, undefined, { pageId, cause: { by: 'person' } }).catch(() => undefined);
   }
 
   /** The machine browser as a whole: whether it runs, since when, and the proxy it started with. */
@@ -967,9 +987,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         closedOwners: new Map(),
         names: new Map(),
         openers: new Map(),
-        agentActs: new Map(),
-        causes: new Map(),
-        touched: new Set(),
+        personActed: false,
         viewed: new Map(),
         viewports: new Map(),
       };
@@ -1078,25 +1096,19 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   /** Capture ordering BEFORE the asynchronous list, whose enrichment can finish after a different page's act. */
-  private async refresh(run: Running, viewed?: string, origin?: PopupOrigin): Promise<void> {
+  private async refresh(run: Running, viewed?: string): Promise<void> {
     const before = run.seen.generation;
     const listed =
       viewed === undefined
         ? await run.driver.location()
         : await run.driver.location(viewed).catch(async () => await run.driver.location());
-    this.observe(run, pageOf(listed), before, origin);
+    this.observe(run, pageOf(listed), before);
   }
 
   /** Fresh lists end only older observations; act answers only add pages. Confirmed closes win both. */
-  private observe(run: Running, next: BrowserPageSnapshot, before?: number, origin?: PopupOrigin): void {
+  private observe(run: Running, next: BrowserPageSnapshot, before?: number): void {
     if (run.closed) return;
     next = { ...next, pages: next.pages.filter(page => !run.closedPages.has(page.id)) };
-    // A popup's owner and cause are decided here, the first time it is listed, and never again.
-    this.decideOrigins(
-      run,
-      next.pages.filter(page => page.openerId !== undefined && run.seen.get(page.id) === undefined),
-      origin,
-    );
     const gone = run.seen.record(next.pages, before);
     for (const page of next.pages) if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());
     // Who owned each is read before any of them is forgotten: a popup is its opener's, and the opener may be gone too.
@@ -1107,9 +1119,13 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** A page ended, however it ended: its records, its viewers, and who watches for a close all hear of it. */
   private release(run: Running, sessionId: string | undefined, pageId: string, confirmed = true): void {
-    // Popups already carry their own owner and cause (decided when they were first listed); this only keeps the opener's
-    // session for a popup first listed after the opener went.
     if (sessionId !== undefined) run.closedOwners.set(pageId, sessionId);
+    // A live popup is its opener's only by lineage; with the opener gone nothing resolves its session, so a stop or a
+    // crash would skip it and leave its takeover standing. It keeps its session's ownership on itself before the
+    // opener's records go.
+    if (sessionId !== undefined)
+      for (const page of run.seen.values())
+        if (page.openerId === pageId && !run.owners.has(page.id)) run.owners.set(page.id, sessionId);
     const lifetime = run.lifetimes.get(pageId);
     if (confirmed) run.closedPages.add(pageId);
     lifetime?.end();
@@ -1118,8 +1134,6 @@ export class BrowserSessionService implements BrowserSubsystem {
     run.owners.delete(pageId);
     run.names.delete(pageId);
     run.openers.delete(pageId);
-    run.agentActs.delete(pageId);
-    run.causes.delete(pageId);
     run.viewports.delete(pageId);
     for (const viewer of [...run.viewers])
       if (viewer.pageId === pageId) {
@@ -1192,19 +1206,16 @@ export class BrowserSessionService implements BrowserSubsystem {
     guard?: BrowserPageGuard,
     content?: BrowserActGuard,
     viewer?: ViewerRef,
-    cause?: PageCause,
   ): Promise<BrowserActionResult> {
     return await this.exclusive(pageId, async () => {
       // The page this act was resolved to, asked in ITS queue right before the act: nothing lands between the two. The
       // ferret's whole-browser guard runs first; the pairing-screen guard (`content`) right after, and its after-check
       // once the act is over.
       await guard?.(pageId, this.guardPage(run, pageId));
-      return await this.duringAct(run, pageId, cause, async () => {
-        const result = withoutDialog(await this.guarded(content, run, pageId, work));
-        this.observe(run, pageOf(result), undefined, cause === undefined ? undefined : { pageId, cause });
-        this.touch(run);
-        return { status: this.project(run, sessionId, this.stillShown(sessionId, viewer)), result };
-      });
+      const result = withoutDialog(await this.guarded(content, run, pageId, work));
+      this.observe(run, pageOf(result));
+      this.touch(run);
+      return { status: this.project(run, sessionId, this.stillShown(sessionId, viewer)), result };
     });
   }
 
@@ -1307,50 +1318,6 @@ export class BrowserSessionService implements BrowserSubsystem {
     if (own !== undefined || page.openerId === undefined || depth > 8) return own;
     const opener = run.seen.get(page.openerId);
     return opener === undefined ? run.closedOwners.get(page.openerId) : this.ownerOf(run, opener, depth + 1);
-  }
-
-  /**
-   * The pages whose hold to ask before closing `page` for the ferret that ended, or `undefined` when it is not CERTAIN the
-   * ferret owns it: the daemon's own record, never a claim by the page.
-   */
-  private certainlyFerrets(run: Running, sessionId: string, page: BrowserPageSummary): readonly string[] | undefined {
-    return pagesToCheckBeforeClosing(sessionId, page.id, this.causeOf(run, page), run.touched);
-  }
-
-  private causeOf(run: Running, page: BrowserPageSummary): PageCause | undefined {
-    return causeOfPage(run.causes.get(page.id), run.openers.get(page.id));
-  }
-
-  /** Runs a ferret's act on a page; a person's input listing the page meanwhile leaves its popups to the act's own answer. */
-  private async duringAct<T>(
-    run: Running,
-    pageId: string,
-    cause: PageCause | undefined,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    if (cause?.by !== 'agent') return await work();
-    run.agentActs.set(pageId, (run.agentActs.get(pageId) ?? 0) + 1);
-    try {
-      return await work();
-    } finally {
-      const left = (run.agentActs.get(pageId) ?? 1) - 1;
-      if (left > 0) run.agentActs.set(pageId, left);
-      else run.agentActs.delete(pageId);
-    }
-  }
-
-  /** A popup's owner and cause are decided once, when it is first listed (`./popup-ownership.ts`), and never again. */
-  private decideOrigins(run: Running, fresh: readonly BrowserPageSummary[], origin?: PopupOrigin): void {
-    const known = (id: string): { owner?: string; cause?: PageCause } => {
-      const page = run.seen.get(id);
-      const owner = page === undefined ? run.closedOwners.get(id) : this.ownerOf(run, page);
-      const cause = page === undefined ? undefined : this.causeOf(run, page);
-      return { ...(owner === undefined ? {} : { owner }), ...(cause === undefined ? {} : { cause }) };
-    };
-    for (const [id, found] of decidePopups(fresh, origin, known)) {
-      if (found.owner !== undefined && !run.owners.has(id)) run.owners.set(id, found.owner);
-      if (found.cause !== undefined && !run.causes.has(id)) run.causes.set(id, found.cause);
-    }
   }
 
   /** Pages that belong to some session (popups included) — what the machine cap counts. */
@@ -1593,7 +1560,9 @@ export class BrowserSessionService implements BrowserSubsystem {
     run.idle?.cancel();
     run.idle = idle.after(idle.timeoutMs, () => {
       if (this.run !== run) return;
-      if (run.viewers.size > 0) this.touch(run);
+      // A screen, an act in flight (or waiting for its page's turn), an open or a close still answering: the browser is in
+      // use, so the idle interval starts again instead of the browser stopping under it.
+      if (run.viewers.size > 0 || this.acting > 0 || this.opening > 0 || run.closingPages > 0) this.touch(run);
       else void this.stop();
     });
   }
@@ -1615,6 +1584,19 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** Work on one page runs in order; work on different pages runs side by side. `''` is the browser. */
   private async exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
+    // Admitted: from here until it settles this work is in use of the browser, so an idle clock that runs out meanwhile
+    // does not stop it, and the clock starts again when it ends (every act touches it).
+    this.acting += 1;
+    if (this.run !== undefined) this.touch(this.run);
+    try {
+      return await this.queued(key, work);
+    } finally {
+      this.acting -= 1;
+      if (this.run !== undefined && !this.run.closed) this.touch(this.run);
+    }
+  }
+
+  private async queued<T>(key: string, work: () => Promise<T>): Promise<T> {
     const previous = this.serial.get(key) ?? Promise.resolve();
     let release!: () => void;
     const next = new Promise<void>(resolve => {

@@ -95,8 +95,8 @@ describe('the ferret browser route, for an open from a lifecycle that ended', ()
       const refused = await arriving;
       should(refused.status).be.within(400, 499);
       should(refused.code).equal('not_running');
-      // The page the ferret had before the stop is gone, and nothing landed in its new lifecycle.
-      should((await browser.status('s1')).pages.map(page => page.name)).deepEqual([]);
+      // The end closes no page (the owner's toolbar was used here, so the browser stays) and nothing landed in the new lifecycle.
+      should((await browser.status('s1')).pages.map(page => page.name)).deepEqual(['app']);
     }
   });
 });

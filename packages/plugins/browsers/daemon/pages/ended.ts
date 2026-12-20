@@ -1,9 +1,9 @@
 import type { FerretChangedPayload } from '@ferretry/core-ferrets/contract';
 
 /**
- * Whether a ferret that changed has ended, so every page it holds is closed. Nothing else closes them: the machine has
- * one Chrome per identity that every ferret's pages share, and it goes only when it is idle, so the pages of a ferret
- * nobody will drive again kept it (and what they run) alive.
+ * Whether a ferret that changed has ended. Its end closes NO individual page: the machine has one Chrome per identity that
+ * every ferret's pages share, so the end closes that whole browser only when nobody but ferrets ever used it and nothing
+ * else holds it (`BrowserSubsystem.endSession`); otherwise the idle clock reclaims it later.
  *
  * A move of a LIVE ferret stops its pane and relaunches the SAME ferret, and Ferrets says `stopped` in between. That
  * stop carries `replacing`, and it is not an end: the ferret's pages are still its own when it is back.

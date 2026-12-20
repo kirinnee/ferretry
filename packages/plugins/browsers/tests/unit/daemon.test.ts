@@ -326,7 +326,7 @@ describe('the browsers daemon half', () => {
     should(drivings).deepEqual([{ ferret: 'f1', page: 'p1', change: 'driving' }]);
   });
 
-  it('should close a ferret’s pages when it ends, and leave them and everyone else’s alone on any other change, a live replacement included', async () => {
+  it('should close the whole browser a ferret alone used when it ends, and leave it alone on any other change, a live replacement included', async () => {
     const tabs = new Tabs();
     let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
     const half = implementDaemon(daemon.manifest, {
@@ -343,7 +343,6 @@ describe('the browsers daemon half', () => {
       gate: new StandInAdmission(() => ferretStanding(calling)),
     });
     await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f1'));
-    await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f2'));
     const closed = () =>
       host?.published
         .filter(entry => entry.event === 'browsers.page-changed')
@@ -362,7 +361,7 @@ describe('the browsers daemon half', () => {
     should(closed()).deepEqual(['f1']);
   });
 
-  it('should keep a page the owner opened from the toolbar when the ferret stops, and close only the ferret’s own', async () => {
+  it('should keep the whole browser, every page open, when the ferret stops after the owner used its toolbar', async () => {
     const tabs = new Tabs();
     let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
     const half = implementDaemon(daemon.manifest, {
@@ -391,7 +390,8 @@ describe('the browsers daemon half', () => {
 
     const left = (await tabs.automation.location()).pages.map(page => page.url);
     should(left).containEql('https://owner.example.test/');
-    should(left).not.containEql('https://example.test/');
+    should(left).containEql('https://example.test/');
+    should(tabs.calls).not.containEql('close');
   });
 
   it('should publish PageChanged closed when a ferret closes its page, and for every page its session ends with', async () => {
