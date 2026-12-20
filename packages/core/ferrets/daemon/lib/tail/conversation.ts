@@ -10,7 +10,7 @@
  * - **A gap is a record** (`gap:<reason>:<source-anchor>`), so a hole in the conversation is shown, never silent.
  */
 import { requestDigest } from '@ferretry/kernel/worker-db';
-import type { RecordSourceKind, RegisterOp, TailGap, UnifiedRecord } from '../../../contract/index.ts';
+import type { RecordApp, RecordSourceKind, RegisterOp, TailGap, UnifiedRecord } from '../../../contract/index.ts';
 
 /** The redaction, as the tail needs it. `longest` is the length of the longest secret `mask` can hide. */
 export interface Masker {
@@ -43,10 +43,33 @@ export interface Masker {
   releaseFerret?(ferret: string): void;
 }
 
+/** An app reference with every string in it masked (its numbers and flags carry no words). */
+const maskApp = (masker: Masker, app: RecordApp): RecordApp => ({
+  ...app,
+  server: masker.mask(app.server),
+  tool: masker.mask(app.tool),
+  resourceUri: masker.mask(app.resourceUri),
+  ...(app.serverDigest === undefined ? {} : { serverDigest: masker.mask(app.serverDigest) }),
+  ...(app.csp === undefined
+    ? {}
+    : {
+        csp: {
+          ...(app.csp.connectDomains === undefined
+            ? {}
+            : { connectDomains: app.csp.connectDomains.map(domain => masker.mask(domain)) }),
+          ...(app.csp.resourceDomains === undefined
+            ? {}
+            : { resourceDomains: app.csp.resourceDomains.map(domain => masker.mask(domain)) }),
+        },
+      }),
+});
+
 export const maskRecord = (masker: Masker, record: UnifiedRecord): UnifiedRecord => ({
   ...record,
   text: record.text === undefined ? undefined : masker.mask(record.text),
   ...(record.tool === undefined ? {} : { tool: { ...record.tool, name: masker.mask(record.tool.name) } }),
+  // Every word of an app's reference is masked like text; the other fields (a place, media types, a flag) hold no words.
+  ...(record.app === undefined ? {} : { app: maskApp(masker, record.app) }),
 });
 
 /** The last L − 1 ORIGINAL characters stay private, even when a replacement expands. */
