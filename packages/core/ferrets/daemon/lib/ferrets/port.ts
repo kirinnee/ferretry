@@ -271,6 +271,25 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       };
       return await service.resume(ferret, message, forwarded);
     },
+    restartOnly: async (ferret, message, options) => {
+      if (!warden) return refused(NOT_THE_WARDEN_REPLACE);
+      const origin = LaunchOriginSchema.safeParse(options.origin);
+      if (!origin.success) return refused(NO_ORIGIN);
+      return await service.restartOnly(
+        ferret,
+        message,
+        {
+          origin: origin.data,
+          launch: options.launch,
+          confirm: options.confirm,
+          ...(options.automatic === true ? { automatic: true } : {}),
+          ...(options.actor === 'warden' || options.actor === 'peer' ? { actor: options.actor } : {}),
+          ...(options.decided === undefined ? {} : { decided: options.decided }),
+          ...(options.onCarried === undefined ? {} : { onCarried: options.onCarried }),
+        },
+        { kind: 'warden' },
+      );
+    },
     attach: async (ferret, handle, askedOrigin) => {
       // Fail closed, as start and resume do: an attach whose origin was not stated is refused.
       const stated = LaunchOriginSchema.safeParse(askedOrigin);

@@ -32,6 +32,9 @@ import { type CauseLedger, DAEMON_ACTOR, reviveActorOf, reviveReason, startActor
 import type { CauseActor } from '../../../contract/causes.ts';
 import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
+import { ConfirmationQueue } from './confirmation-queue.ts';
+import { restartOnly, type RestartAttempt } from './restart-only.ts';
+import type { RestartOnlyOptions } from '../../../contract/index.ts';
 import { MAX_GIT_TEXT, workBranchOf } from './work-branch.ts';
 import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
@@ -677,7 +680,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     return await this.worktreeFolders.move(folder, move);
   }
   /** Today's lifecycle gate: read the current record only after acquiring its key. */
-  private readonly serial: Pick<SerialExecutor, 'run'>;
+  private readonly serial: ConfirmationQueue;
   /** Details writes serialize separately: lifecycle operations hold serial while writing details. */
   private readonly detailsQueue = new KeyedSerialExecutor();
   /**
@@ -702,7 +705,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     private readonly tokens: FerretTokenDirectory,
     private readonly ports: FerretsPorts,
   ) {
-    this.serial = ports.serial ?? new KeyedSerialExecutor();
+    this.serial = new ConfirmationQueue(ports.serial ?? new KeyedSerialExecutor());
     this.builtInGuards = ports.leases === undefined ? [] : [conversationLeaseGuard(ports.leases)];
     this.core = {
       registry,
@@ -1508,6 +1511,15 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     });
   }
 
+  async restartOnly(
+    ferret: FerretId,
+    message: string | undefined,
+    options: RestartOnlyOptions,
+    by: CauseActor = DAEMON_ACTOR,
+  ) {
+    return await restartOnly(ferret, options, guarded => this.resume(ferret, message, { ...guarded, causeActor: by }));
+  }
+
   /**
    * A launch for a caller that ALREADY HOLDS this ferret's key on the shared queue (the lifecycle's start does): the
    * relaunch {@link resume} makes with NO turn (the lifecycle types its own), as the DAEMON (so the fence follows the
@@ -1567,6 +1579,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     await this.ports.ready?.();
     const found = this.registry.get(ferret);
     if (found === undefined) return failed('refused', `no ferret ${ferret}`);
+    if (
+      options.restart !== undefined &&
+      (found.machine !== undefined || found.state === 'stopped' || found.handle !== options.restart.launch)
+    )
+      options.restart.moved();
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
     if (found.machine !== undefined) {
       const asked = await restartOnMachine(this.remote, found.id);
@@ -1651,7 +1668,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
         // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
         const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
         if (unwritten !== undefined) return failed('refused', unwritten);
-        const settled = replacing ? await this.releaseLive(found) : found;
+        const settled = replacing ? await this.releaseLive(found, options.restart) : found;
         // The target is written with the record's `starting` state, then launched: one owner of the runtime, login and harness.
         const record =
           target === undefined
@@ -1681,6 +1698,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
               },
           { carried: options.onCarried, bound: bound.value, fast: { value: fast }, prepared },
         );
+        if (resumed.ok) options.restart?.launched(this.registry.get(ferret)?.handle as RunnerHandle | undefined);
         if (resumed.ok && options.noTurn !== true) {
           const text = message?.trim();
           await this.ports.history?.(ferret, 'session.resumed', {
@@ -1944,9 +1962,12 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
    * Stops a LIVE ferret's pane so a move can relaunch it (never a second pane beside the first): the same harness stop
    * as `stop`, settled as stopped. Refuses, leaving the ferret as it was, when the harness or runner to stop it is off.
    */
-  private async releaseLive(record: FerretRecord): Promise<FerretRecord> {
-    this.ports.stopping?.(record.id);
-    this.stopListeners.tell(record.id, 'replace', record.handle);
+  private async releaseLive(record: FerretRecord, restart?: RestartAttempt): Promise<FerretRecord> {
+    const tell = () => {
+      this.ports.stopping?.(record.id);
+      this.stopListeners.tell(record.id, 'replace', record.handle);
+    };
+    if (restart === undefined) tell();
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(record.id);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
@@ -1958,9 +1979,20 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     if (record.handle !== undefined && harness !== undefined && runner !== undefined) {
       // A record whose own terminal is already gone (a converted v4 ferret's pane id, one from before a server restart)
       // has nothing to stop: its handle can now name ANOTHER ferret's pane, which a stop through it would end.
-      if (!(await this.terminalGone(record.id, runner))) {
+      const gone = await this.terminalGone(record.id, runner);
+      if (restart !== undefined && gone) restart.moved();
+      if (!gone) {
         await this.keepLastScreen(record.id, runner, record.handle as RunnerHandle);
+        if (restart !== undefined) {
+          await restart.check(this.serial, this.ports.after, () => {
+            const live = this.registry.get(record.id);
+            return live?.state === 'stopped' ? undefined : live?.handle;
+          });
+          tell();
+          restart.stopping();
+        }
         await harness.stop(record.id, record.handle as RunnerHandle, runner, 'now');
+        restart?.stopped();
       }
     }
     // The conversation's lease is HANDED to the ferret, never freed: between this pane's death and the relaunch's claim a
