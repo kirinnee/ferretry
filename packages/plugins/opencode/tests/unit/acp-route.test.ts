@@ -434,14 +434,14 @@ describe('the pane route is unchanged byte for byte', () => {
 describe('the ACP route', () => {
   test('the Tail follows the ACP record file or the proved pane database, according to that ferret’s route', async () => {
     const acp = await fixture({ acpRuns: true });
-    expect(await acp.harness.tailFile(acp.spec.ferret)).toEqual({
+    expect(await acp.harness.tailFile?.(acp.spec.ferret)).toEqual({
       file: `/state/acp/transcripts/${acp.spec.ferret}.0123456789abcdef.jsonl`,
       format: ACP_RECORDS,
     });
     await acp.host.stop();
     const pane = await fixture();
     await launched(pane, new FakeRunner());
-    expect(await pane.harness.tailFile(pane.spec.ferret)).toMatchObject({
+    expect(await pane.harness.tailFile?.(pane.spec.ferret)).toMatchObject({
       format: OPENCODE_TAIL_FORMAT,
       session: expect.stringMatching(/^ses_/u),
     });

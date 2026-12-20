@@ -165,7 +165,7 @@ for (const story of stories)
           id: 'conversation:invented',
           generation: 0,
           status: 'live',
-          value,
+          value: [...value],
           version: head,
           asOf: 0,
           more,
@@ -181,9 +181,9 @@ for (const story of stories)
       const entries = conversationEntries(history.get().rows);
       expect(
         entries.filter(entry => entry.kind === 'user' || entry.kind === 'assistant').map(entry => entry.text),
-      ).toEqual(story.messages);
+      ).toEqual([...story.messages]);
       const calls = entries.flatMap(entry => entry.tools ?? []);
-      expect(calls.map(call => call.result?.text)).toEqual(story.results);
+      expect(calls.map(call => call.result?.text)).toEqual([...story.results]);
       expect(calls.every(call => call.orphanResult !== true)).toBe(true);
       if (story.app !== undefined) expect(calls.some(call => call.app !== undefined)).toBe(story.app);
       expect(new Set(history.get().rows.map(row => row.id)).size).toBe(rows.length);
