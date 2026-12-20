@@ -66,6 +66,7 @@ import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
 import { spentToday } from './lib/analytics/spent-today.ts';
+import { steadyUsageReadings } from './jobs/steady-reads.ts';
 
 const PROMETHEUS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 
@@ -256,6 +257,7 @@ export default implementDaemon(manifest, {
       spend: new AnalyticsTranscriptSpend(ingestion, nowMs),
       clock: { nowMs },
     });
+    const readings = steadyUsageReadings(kernel, needs.logins, quota);
 
     // ── the limits live panes prove: read from Ferrets' session documents each time, kept nowhere ────────────────────────────
     // A Ferrets that cannot say (the member is optional, or the read fails) proves no limit: the pane evidence only ever
@@ -523,6 +525,7 @@ export default implementDaemon(manifest, {
             const stored = await kernel.state.read(QUOTAS_STATE, login);
             return stored.ok ? stored.value?.reading : undefined;
           },
+          readings,
           insights: async request =>
             insightsForPort(
               { index: () => ingestion.read() },

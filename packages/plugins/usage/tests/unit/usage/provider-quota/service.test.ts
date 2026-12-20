@@ -86,6 +86,49 @@ const harness = (
 };
 
 describe('ProviderQuotaService — when it reads', () => {
+  it('should share an in-flight provider read with a watcher and report the outcome', async () => {
+    let release = () => {};
+    const pending = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const authorizer = new ScriptedAuthorizer(async () => {
+      await pending;
+      return { kind: 'completion', payload: ZAI_QUOTA };
+    });
+    const { service } = harness([GLM], authorizer);
+    const watcher = service.watch();
+    const steady = service.readLogin('glm');
+    await Promise.resolve();
+    await Promise.resolve();
+    should(authorizer.calls).have.length(1);
+    release();
+    await watcher;
+    should(await steady).equal(true);
+    should(await service.readLogin('missing')).equal(false);
+  });
+
+  it('should report failed reads even when retaining the last provider measurement', async () => {
+    const { service, authorizer, clock } = harness([GLM]);
+    should(await service.readLogin('glm')).equal(true);
+    const reading = service.peek('glm');
+    clock.now += 15_000;
+    authorizer.answer = () => ({ kind: 'unreachable' });
+    should(await service.readLogin('glm')).equal(false);
+    should(service.peek('glm')).equal(reading);
+  });
+
+  it('should refresh only the named steady-read login, at most once every 15 seconds', async () => {
+    const { service, authorizer, clock } = harness([GLM, DEEPSEEK]);
+    await service.readLogin('glm');
+    clock.now += 14_999;
+    await service.readLogin('glm');
+    should(authorizer.calls.map(call => call.loginId)).deepEqual(['glm']);
+    clock.now += 1;
+    await service.readLogin('glm');
+    await service.readLogin('missing');
+    should(authorizer.calls.map(call => call.loginId)).deepEqual(['glm', 'glm']);
+  });
+
   it('should read nothing until somebody watches, then read the provider once through the outbound holder', async () => {
     // Arrange
     const { service, authorizer } = harness([GLM]);
