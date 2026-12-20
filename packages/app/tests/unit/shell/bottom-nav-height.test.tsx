@@ -7,13 +7,20 @@ import { useRef } from 'react';
 import { useBottomNavHeight } from '../../../src/shell/bottom-nav-height.ts';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
 
-const originals = { ResizeObserver: globalThis.ResizeObserver };
+// Every unit file shares one process: put back happy-dom's own offsetHeight getter, never delete it (a delete leaves
+// every later file with no offsetHeight at all).
+const originals = {
+  ResizeObserver: globalThis.ResizeObserver,
+  offsetHeight: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight'),
+};
 let mounted: Mounted | undefined;
 
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
   globalThis.ResizeObserver = originals.ResizeObserver;
+  if (originals.offsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originals.offsetHeight);
+  else delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetHeight;
   document.documentElement.style.removeProperty('--bottom-nav-h');
 });
 
@@ -54,7 +61,6 @@ describe('useBottomNavHeight', () => {
     mounted = undefined;
     expect(height()).toBe('');
     expect(disconnect).toHaveBeenCalledTimes(1);
-    delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetHeight;
   });
 
   it('measures once where there is no ResizeObserver', async () => {
@@ -62,6 +68,5 @@ describe('useBottomNavHeight', () => {
     globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver;
     mounted = await mount(<Bar />);
     expect(height()).toBe('60px');
-    delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetHeight;
   });
 });

@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import { ScreenHrefProvider } from '@ferretry/app';
-import { interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { IssuesClient } from '../../../app/features/issues/api.ts';
 import { IssuesSection } from '../../../app/features/issues/issues-section.tsx';
 import type { ReleasesClient } from '../../../app/features/releases/api.ts';
@@ -38,7 +38,15 @@ function At({ url, children }: { readonly url: string; readonly children: ReactN
   return children;
 }
 
+// The DOM registers lazily (on the first mount), and this stub needs its Element first.
+ensureDom();
 const scrolled: string[] = [];
+// Restored after the file: every unit file shares one process, so a stub left on Element.prototype leaks.
+const ownScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+afterAll(() => {
+  if (ownScrollIntoView) Object.defineProperty(Element.prototype, 'scrollIntoView', ownScrollIntoView);
+  else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+});
 Object.defineProperty(Element.prototype, 'scrollIntoView', {
   configurable: true,
   value(this: Element) {
