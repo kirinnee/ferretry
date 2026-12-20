@@ -7,6 +7,7 @@
 import { expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
+import type { FerretCausesRead } from '../../contract/causes.ts';
 import type { HarnessHistorySource } from '../../contract/history.ts';
 import type { FerretState, FerretSummary, HarnessKey, PackId } from '../../contract/ids.ts';
 import type { ConversationImport, HarnessFacts, RunnerHandle, TurnUsage } from '../../contract/kinds.ts';
@@ -92,6 +93,8 @@ interface FerretsApiAtBase {
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
   relocateWorktrees?(from: string, to: string): Promise<void>;
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
+  causes?(ferret: FerretId): Promise<FerretCausesRead>;
+  bootId?(): Promise<string | undefined>;
   repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
