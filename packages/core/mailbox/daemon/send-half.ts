@@ -63,7 +63,6 @@ import {
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { sendRefusal } from './lib/send-refusals.ts';
 import {
-  carriedFields,
   liveLeadTarget,
   passiveBlock,
   passiveSend,
@@ -95,6 +94,8 @@ import type { ClockPort } from '../contract/index.ts';
 import type { SessionView } from '../contract/index.ts';
 import { handoffReader } from './handoff.ts';
 import { ferretryAuthor } from './lib/ferretry-author.ts';
+import { sendAcceptance, type SendAcceptanceShape } from './lib/attempts/acceptance.ts';
+import type { TailRouting } from './lib/attempts/routing.ts';
 import { oneSendAtATime } from './send-serial.ts';
 import { sendTiming } from './send-timing.ts';
 import type { TypedSend, UnwiredSend } from './send-request.ts';
@@ -158,6 +159,7 @@ export interface SendHalfDeps {
   readonly queueStore: SessionQueueStore;
   readonly ledger: SendLedger;
   readonly channel: SendChannel;
+  readonly tail?: TailRouting;
   readonly attachments?: AttachmentSource;
   /** Claude's channel (the MCP server's push). Absent: every message is typed. */
   readonly claude?: ClaudeChannel;
@@ -310,7 +312,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     settle: async (id, sendId, patch) => await ledger.settle(id, sendId, patch),
     list: async id => {
       const records = await ledger.list(id);
-      return await maskedRecords(kernel.redaction, records);
+      const view = deps.tail === undefined ? records : await deps.tail.trackerRows(id, records);
+      return await maskedRecords(kernel.redaction, view);
     },
   };
   /**
@@ -373,6 +376,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     {
       ledger: trackedLedger,
       evidence: deps.evidence,
+      ...(deps.tail === undefined ? {} : { proofs: deps.tail.proofs }),
       terminal: trackedPane,
       repository: sendRepository,
       channel: {
@@ -763,49 +767,16 @@ export function buildSendHalf(deps: SendHalfDeps) {
     request: TypedSend,
     text: string,
     fromName: string | undefined,
-    shape: {
-      readonly path: SendPath;
-      readonly matchText?: string;
-      readonly turn?: number;
-      readonly carry?: Parameters<typeof carriedFields>[0];
-    },
+    shape: SendAcceptanceShape,
     resume?: MailboxResume,
   ) => {
     if (resume !== undefined) return { record: resume.row, created: true };
     const at = kernel.clock.now();
     const stopAccept = timing.lap(ferret, request.sendId, 'acceptMs');
-    const by = request.by ?? ferretryAuthor(request);
-    return await ledger
-      .accept(ferret, {
-        sendId: request.sendId,
-        acceptedAt: at,
-        acceptedTurn: 0,
-        path: shape.path,
-        // What the agent reads, banner and all, as today's ledger keeps it: the row is the record of what was typed.
-        message: text,
-        ...carriedFields(shape.carry),
-        ...(request.attachmentIds === undefined ? {} : { attachmentIds: [...request.attachmentIds] }),
-        ...(shape.matchText === undefined ? {} : { matchText: shape.matchText }),
-        ...(shape.turn === undefined ? {} : { turn: shape.turn }),
-        fate: 'accepted',
-        attempt: 1,
-        attemptAt: at,
-        senderKind:
-          request.warden === true || request.notice === true || request.agenda === true || request.loops === true
-            ? 'daemon'
-            : request.senderSessionId === undefined
-              ? 'human'
-              : 'agent',
-        // The Warden's words are Ferretry's own, shown as such (the sender chip reads `by`), as today's remedies were.
-        // What the queue knew of its sender wins over the flag: a Board notice is the Board's, not "Delivery".
-        ...(by === undefined ? {} : { by }),
-        ...(request.parts === undefined || request.parts.length < 2
-          ? {}
-          : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
-        ...(request.senderSessionId === undefined ? {} : { from: request.senderSessionId }),
-        ...(fromName === undefined ? {} : { fromName }),
-      })
-      .finally(stopAccept);
+    const row = sendAcceptance(request, text, fromName, shape, at);
+    return await (deps.tail === undefined ? ledger.accept(ferret, row) : deps.tail.acceptMailbox(ferret, row)).finally(
+      stopAccept,
+    );
   };
   /** Sends that found their ferret already stopped when submitted: their revive is the sender's own act, not a wait's (in memory; a restart reads as a wait, the cautious way). */
   const foundStopped = new Set<string>();
@@ -1012,6 +983,23 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // A repeat of a send that already has a live row types nothing and writes no document: no orphan for the owner's words.
     const repeated = resume === undefined ? await keptSend(ferret, request.sendId, request.queued === true) : undefined;
     if (repeated !== undefined) return repeated;
+    if (resume === undefined && deps.tail !== undefined) {
+      const offered = await deps.tail.offer(
+        ferret,
+        sendAcceptance(
+          request,
+          words.text,
+          fromName,
+          {
+            path: channelled(ferret, first, request) ? 'channel' : 'native-inline',
+            matchText: text,
+            carry,
+          },
+          kernel.clock.now(),
+        ),
+      );
+      if (offered !== undefined) return offered;
+    }
     // A Claude ferret whose MCP server is listening takes a ferret's or the daemon's own message through its channel: nothing is typed.
     if (deps.claude !== undefined && channelled(ferret, first, request)) {
       const sentThrough = await accepting(
@@ -1027,6 +1015,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
         resume,
       );
       if (!sentThrough.created) return (await keptSend(ferret, request.sendId)) ?? { ferret, disposition: 'sent' };
+      const deferred =
+        resume === undefined ? await deps.tail?.afterMailboxAccept(ferret, sentThrough.record) : undefined;
+      if (deferred !== undefined) return deferred;
       const from = deps.claude.senderName(request, fromName);
       await resume?.beforeBytes({ path: 'channel', matchText: text });
       deps.claude.push(ferret, { sendId: request.sendId, text, ...(from === undefined ? {} : { from }) });
@@ -1057,6 +1048,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     );
     if (!accepted.created)
       return (await keptSend(ferret, request.sendId, request.queued === true)) ?? { ferret, disposition: 'sent' };
+    const deferred = resume === undefined ? await deps.tail?.afterMailboxAccept(ferret, accepted.record) : undefined;
+    if (deferred !== undefined) return deferred;
     /** Set once the message went to the harness's own queue: the row's path is then today's busy path. */
     let viaQueue = false;
     // THE PANE MUST BE SAFE BEFORE A KEY GOES (2026-11-15): an unsafe one keeps the send `untyped` for the tracker's next look.
@@ -1452,6 +1445,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     handoffOf,
     roster,
     tracker,
+    failureNotifier,
     sendActs,
     interruptFerret,
     interruptOutcome,
