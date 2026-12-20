@@ -1,5 +1,6 @@
 import type { BrowserPageSummary } from '../../contract/wire/browser.ts';
 import type { BrowserAutomation } from './automation.ts';
+import { CAPTURE_WITHHELD_TITLE } from './page-acts.ts';
 import type { Running } from './runtime-state.ts';
 
 /**
@@ -181,10 +182,15 @@ export class BrowserCloseGate {
     return run.undriven !== true && this.ports.acting() > 0 ? 'busy' : undefined;
   }
 
-  /** Every page open now, but Chrome's own startup page while it is still the page Chrome started with. */
+  /**
+   * Every page open now, but Chrome's own startup page while it is still the page Chrome started with. A page whose capture is
+   * withheld reports a blank address whatever it shows, so it is never that page: nothing unreadable is judged disposable.
+   */
   private livePages(run: Running): readonly BrowserPageSummary[] {
     return run.snapshot.pages.filter(
-      page => !run.closedPages.has(page.id) && (run.startup.get(page.id) !== page.url || run.owners.has(page.id)),
+      page =>
+        !run.closedPages.has(page.id) &&
+        (run.startup.get(page.id) !== page.url || page.title === CAPTURE_WITHHELD_TITLE || run.owners.has(page.id)),
     );
   }
 

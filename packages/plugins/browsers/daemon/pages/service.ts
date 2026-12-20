@@ -38,7 +38,7 @@ import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
 import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
 import { OpenFence, type PageAdmission } from './open-fence.ts';
-import type { BrowserUploadMode } from './page-acts.ts';
+import { CAPTURE_WITHHELD_TITLE, type BrowserUploadMode } from './page-acts.ts';
 import type { PageScript } from '../../contract/wire/page-script.ts';
 import type { ViewerAttachment, ViewerRef, ViewerTerminalSignal } from '../stream/viewer-contracts.ts';
 import type { WorkerStagedFile } from '../worker/protocol.ts';
@@ -1192,9 +1192,16 @@ export class BrowserSessionService implements BrowserSubsystem {
   private observe(run: Running, next: BrowserPageSnapshot, before?: number): void {
     if (run.closed) return;
     next = { ...next, pages: next.pages.filter(page => !run.closedPages.has(page.id)) };
+    // Blank only on positive evidence: a readable blank address. A page whose capture is withheld is reported as blank
+    // whatever it shows, so it is never taken for one: an unowned tab that may be content keeps the browser open.
     if (run.unplacedOpen === true)
       for (const page of next.pages)
-        if (page.url === 'about:blank' && page.openerId === undefined && !run.seen.has(page.id))
+        if (
+          page.url === 'about:blank' &&
+          page.title !== CAPTURE_WITHHELD_TITLE &&
+          page.openerId === undefined &&
+          !run.seen.has(page.id)
+        )
           run.startup.set(page.id, page.url);
     const gone = run.seen.record(next.pages, before);
     for (const page of next.pages) if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());

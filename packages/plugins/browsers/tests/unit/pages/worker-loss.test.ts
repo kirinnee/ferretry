@@ -240,6 +240,11 @@ describe('a browser whose worker died', () => {
     ['a blank tab an open made and never told of keeps nothing', { url: 'about:blank' }, 1],
     ['a tab nobody knows that shows something is somebody’s, though an open died too', { url: 'https://who.test/' }, 0],
     ['a blank popup of a page nobody owns is somebody’s too', { url: 'about:blank', openerId: 'unknown' }, 0],
+    [
+      'a tab whose capture is withheld may show anything, so it is somebody’s though it reports a blank address',
+      { url: 'about:blank', title: '[capture withheld]' },
+      0,
+    ],
   ] as const)
     it(`${what}`, async () => {
       const made = world();

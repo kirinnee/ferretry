@@ -61,7 +61,15 @@ import { NavigationLedger, type NavigationSource, NavigationTotalsLedger } from 
 import { watchNavigationDocuments } from './navigation-documents.ts';
 import type { PairingScreenState } from '../target/lib/pairing-screen.ts';
 import { type InputWorkerPages, isInputMethod, serveInputMethod } from '../target/lib/worker-serve.ts';
-import { browserElementParam, clickOn, printPdf, readPage, typeInto, uploadFiles } from '../pages/page-acts.ts';
+import {
+  browserElementParam,
+  CAPTURE_WITHHELD_TITLE,
+  clickOn,
+  printPdf,
+  readPage,
+  typeInto,
+  uploadFiles,
+} from '../pages/page-acts.ts';
 import {
   ConsoleLog,
   NetworkLog,
@@ -786,21 +794,21 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
           ...challenge,
         };
       } catch {
-        return { ...identity, url: 'about:blank', title: '[capture withheld]' };
+        return { ...identity, url: 'about:blank', title: CAPTURE_WITHHELD_TITLE };
       }
     }),
   );
   const current = pages.find(page => page.id === pageId(active));
   return {
     url: current?.url ?? 'about:blank',
-    title: current?.title ?? '[capture withheld]',
+    title: current?.title ?? CAPTURE_WITHHELD_TITLE,
     activePageId: pageId(active),
     pages,
     pageState: state.state,
     ...(state.state === 'error'
       ? {
           pageError:
-            current?.title === '[capture withheld]'
+            current?.title === CAPTURE_WITHHELD_TITLE
               ? 'page capture withheld'
               : capture.masks(active).text(state.error ?? 'unknown error'),
         }

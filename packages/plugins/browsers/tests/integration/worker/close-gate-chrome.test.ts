@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildHandle } from '@ferretry/kernel/contract';
 import type { BrowserAutomation } from '../../../daemon/pages/automation.ts';
+import { CAPTURE_WITHHELD_TITLE } from '../../../daemon/pages/page-acts.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import { BrowserProfileStore } from '../../../daemon/worker/control/adapters/profile-store.ts';
 import { NodeSessionBrowserLauncher } from '../../../daemon/worker/launcher.ts';
@@ -260,6 +261,36 @@ test('a tab nobody knows, found after a worker died, keeps the browser', async (
       crashWorker(0);
       await waitFor(() => workersStarted() === 2, 'another worker to be started');
       await service.status('agent');
+      await service.endSession('agent');
+      await expireIdle();
+
+      expect(chromeAlive()).toBe(true);
+      expect(service.overview().state).toBe('running');
+    });
+  });
+}, 60_000);
+
+test('an unowned content tab whose capture is withheld, found after an open lost its reply, keeps the browser', async () => {
+  await withSite(async url => {
+    await withBrowser(async ({ service, chromeAlive, driver, expireIdle }) => {
+      await service.openPage('agent', 'app');
+      const { newPage, location } = driver();
+      // The worker withholds every capture and reports each page as a blank one; the reply to the open is lost.
+      driver().location = async (...args) => {
+        const listed = await location.apply(driver(), args);
+        return {
+          ...listed,
+          pages: listed.pages.map(page => ({ ...page, url: 'about:blank', title: CAPTURE_WITHHELD_TITLE })),
+        };
+      };
+      driver().newPage = async (...args) => {
+        // Chrome made the tab and it came to show content, but the daemon was never told which tab it was.
+        const made = await newPage.apply(driver(), args);
+        await driver().navigate(made.actedPageId, url);
+        throw new Error('the reply to the open was lost');
+      };
+      await service.openPage('agent', 'late').catch(() => undefined);
+      await service.status('agent').catch(() => undefined);
       await service.endSession('agent');
       await expireIdle();
 

@@ -2,7 +2,7 @@ import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { InputTargetFactsSchema } from '@ferretry/core-vault/contract';
 import type { BrowserElementTarget } from '../../../contract/wire/target.ts';
 import type { BrowserPageSummary } from '../../../contract/wire/browser.ts';
-import { browserElementOf, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
+import { browserElementOf, CAPTURE_WITHHELD_TITLE, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
 import type { BrowserInputFacts } from '../../target/lib/contracts.ts';
 import { CaptureFields, type CaptureRect, type CaptureScan } from './fields.ts';
 import { CapturePixels } from './pixels.ts';
@@ -22,10 +22,10 @@ export function withheldPageStatus(
 ): Record<string, unknown> {
   return {
     url: 'about:blank',
-    title: '[capture withheld]',
+    title: CAPTURE_WITHHELD_TITLE,
     activePageId: id,
     actedPageId: id,
-    pages: pages.map(page => ({ ...page, url: 'about:blank', title: '[capture withheld]' })),
+    pages: pages.map(page => ({ ...page, url: 'about:blank', title: CAPTURE_WITHHELD_TITLE })),
     pageState: 'ready',
     canGoBack: false,
     canGoForward: false,
