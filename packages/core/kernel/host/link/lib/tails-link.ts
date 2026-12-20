@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { milliseconds } from '@ferretry/std';
 import type { BuildHash, HostedProgramFactory, ProcessEpoch, ProcessIdentity } from '../../../contract/bus/index.ts';
 import type { PluginId } from '../../../contract/ids.ts';
-import type { LinkRelayDirectory } from '../../../contract/host-link.ts';
+import type { LinkHostOffer, LinkRelayDirectory } from '../../../contract/host-link.ts';
 import type { TailImplementation } from '../../../contract/kernel.ts';
 import type { Clock } from '../../../contract/ports/clock.ts';
 import { CHILD_EXIT } from '../../hosted/lib/child.ts';
@@ -73,6 +73,8 @@ export interface TailsLinkPorts {
   readonly halves: readonly TailImplementation[];
   /** The build this host runs: the daemon refuses any other (`host-build-mismatch`). */
   readonly build: BuildHash;
+  /** What this machine offers a daemon (`fyd tails allow`, and its logins), read fresh at each ask. */
+  readonly offer?: () => Promise<LinkHostOffer>;
   /** Resolves when the operator asks the host to stop; asked for once, when the host is about to run. */
   readonly stopped: () => Promise<void>;
 }
@@ -195,6 +197,7 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     build: ports.build,
     halves: ports.halves,
     environment: { STATE: stateFolder, ROOTS: JSON.stringify(ports.transcriptRoots) },
+    ...(ports.offer === undefined ? {} : { offer: ports.offer }),
     clock: ports.clock,
     say: line => ports.say(`tails link: ${line}`),
     stopped: ports.stopped(),

@@ -9,4 +9,6 @@ export const claudeTailImplementation: FerretTailImplementation = {
   plugin: 'claude-code',
   translator: createClaudeTranslator(),
   channels: ['mcp-channel', 'typed'],
+  // Claude Code's own sign-in on Linux; a machine that keeps it elsewhere (a keychain) reads as not signed in.
+  hostSignInFile: '.claude/.credentials.json',
 };

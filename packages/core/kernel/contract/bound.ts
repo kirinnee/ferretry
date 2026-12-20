@@ -435,6 +435,9 @@ export type {
   LinkRelayAdvertised,
   LinkRelayDirectory,
   LinkRelayDirectoryFactory,
+  LinkOfferedFolder,
+  LinkHostLogin,
+  LinkHostOffer,
 } from './host-link.ts';
 
 /**

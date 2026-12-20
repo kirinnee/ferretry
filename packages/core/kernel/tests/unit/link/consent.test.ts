@@ -1,0 +1,260 @@
+import { describe, expect, test } from 'bun:test';
+import { type ConsentPlaces, type ConsentStore, hostOffer } from '../../../host/link/lib/consent.ts';
+import { runTailsConsent, type TailsConsentPorts } from '../../../host/link/lib/tails-consent.ts';
+
+const FORBIDDEN = ['/home/box/.ferretry', '/home/box/.claude'];
+
+/** A disk of folders: each path resolves to itself unless a link says otherwise. */
+function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', '/srv/work']) {
+  const there = new Set([...folders, ...FORBIDDEN]);
+  const links = new Map<string, string>();
+  let text: string | undefined;
+  let unsafe: string | undefined;
+  const said: string[] = [];
+  const store: ConsentStore = {
+    read: async () => {
+      if (unsafe !== undefined) throw new Error(unsafe);
+      return text;
+    },
+    write: async next => {
+      text = next;
+    },
+  };
+  const places: ConsentPlaces = {
+    realFolder: async path => {
+      const real = links.get(path) ?? path;
+      return there.has(real) ? real : undefined;
+    },
+    forbidden: [...FORBIDDEN, '/home/box/.codex'],
+  };
+  const ports = (...args: string[]): TailsConsentPorts => ({
+    args,
+    user: 'box',
+    store,
+    places,
+    logins: async () => [{ harness: 'claude-code', name: 'host', signedIn: true }],
+    say: line => void said.push(line),
+  });
+  const run = async (...args: string[]) => {
+    said.length = 0;
+    const code = await runTailsConsent(ports(...args));
+    return { code, said: said.join('\n') };
+  };
+  return {
+    run,
+    store,
+    places,
+    there,
+    links,
+    said,
+    text: () => text,
+    put: (next: string) => {
+      text = next;
+    },
+    distrust: (why: string) => {
+      unsafe = why;
+    },
+    offer: () =>
+      hostOffer(
+        store,
+        places,
+        async () => [],
+        line => void said.push(line),
+      ),
+  };
+}
+
+const allow = (folder: string, ...more: string[]) => ['allow', folder, '--harness', 'claude-code', ...more];
+
+describe('allowing a folder on a linked machine', () => {
+  test('keeps the real path under its name, offers the name only, and says what it means', async () => {
+    // Arrange
+    const disk = box();
+    disk.links.set('work-link', '/home/box/work');
+
+    // Act
+    const done = await disk.run(...allow('work-link'));
+
+    // Assert
+    expect(done.code).toBe(0);
+    expect(done.said).toContain('Allowed /home/box/work as "work" for claude-code. Unattended (auto) ferrets: no.');
+    expect(done.said).toContain('run code here as the user "box"');
+    expect(done.said).toContain('not a sandbox');
+    expect(done.said).toContain('separate OS user');
+    expect(done.said).toContain('skills, MCP servers, secrets or lessons');
+    expect(await disk.offer()).toEqual({
+      folders: [{ name: 'work', harness: ['claude-code'], auto: false }],
+      logins: [],
+    });
+  });
+
+  test('allows unattended ferrets only with --auto, and what was typed last replaces what was allowed', async () => {
+    const disk = box();
+    await disk.run(...allow('/home/box/work', '--auto', '--name', 'main'));
+    expect((await disk.offer()).folders).toEqual([{ name: 'main', harness: ['claude-code'], auto: true }]);
+    const again = await disk.run(...allow('/home/box/work'));
+    expect(again.said).toContain('auto) ferrets: no');
+    expect((await disk.offer()).folders).toEqual([{ name: 'main', harness: ['claude-code'], auto: false }]);
+  });
+
+  test.each([
+    ['/home/box/.ferretry', 'holds keys or sign-ins'],
+    ['/home/box/.claude', 'holds keys or sign-ins'],
+    ['/home/box/nowhere', 'There is no folder'],
+  ])('refuses %s and allows nothing', async (folder, why) => {
+    const disk = box();
+    const done = await disk.run(...allow(folder));
+    expect(done.code).toBe(64);
+    expect(done.said).toContain(why);
+    expect(disk.text()).toBeUndefined();
+  });
+
+  test('refuses a folder inside a forbidden place, however it is reached', async () => {
+    const disk = box();
+    disk.there.add('/home/box/.claude/projects');
+    disk.links.set('/home/box/innocent', '/home/box/.claude/projects');
+    expect((await disk.run(...allow('/home/box/innocent'))).said).toContain('can never be allowed');
+    disk.there.add('/');
+    expect((await disk.run(...allow('/', '--name', 'all'))).code).toBe(0);
+  });
+
+  test('refuses a harness this host cannot run, a name that reads as anything else, and a name already used', async () => {
+    const disk = box();
+    expect((await disk.run('allow', '/srv/work', '--harness', 'codex')).said).toContain('--harness must be one of');
+    expect((await disk.run(...allow('/srv/work', '--name', '../x'))).said).toContain('cannot be a folder');
+    expect((await disk.run(...allow('/srv/work', '--name', 'Caps'))).said).toContain('cannot be a folder');
+    expect((await disk.run(...allow('/home/box/Other'))).said).toContain('as "other"');
+    await disk.run(...allow('/home/box/work'));
+    expect((await disk.run(...allow('/srv/work'))).said).toContain('already names /home/box/work');
+  });
+
+  test('allows no more than 64 folders', async () => {
+    const many = Array.from({ length: 65 }, (_, at) => `/srv/p${at}`);
+    const disk = box(many);
+    for (const folder of many.slice(0, 64)) expect((await disk.run(...allow(folder))).code).toBe(0);
+    expect((await disk.run(...allow(many[64] as string))).said).toContain('No more than 64');
+  });
+});
+
+describe('taking a folder back', () => {
+  test('by name, by path, or by a link to it; a name it does not know changes nothing', async () => {
+    const disk = box();
+    for (const [which, folder] of [
+      ['work', '/home/box/work'],
+      ['/home/box/work', '/home/box/work'],
+      ['work-link', '/home/box/work'],
+    ]) {
+      disk.links.set('work-link', '/home/box/work');
+      await disk.run(...allow(folder as string));
+      const done = await disk.run('deny', which as string);
+      expect(done.said).toContain('Removed "work" (/home/box/work)');
+      expect((await disk.offer()).folders).toEqual([]);
+    }
+    expect((await disk.run('deny', 'work')).said).toContain('Nothing is allowed by the name or path work');
+  });
+
+  test('a folder that has gone can still be taken back by its path, and is not offered meanwhile', async () => {
+    const disk = box();
+    await disk.run(...allow('/home/box/work'));
+    disk.there.delete('/home/box/work');
+    expect((await disk.offer()).folders).toEqual([]);
+    expect((await disk.run('allowed')).said).toContain('moved or gone');
+    expect((await disk.run('deny', '/home/box/work')).code).toBe(0);
+  });
+
+  test('a folder that now leads somewhere else is not the folder that was allowed', async () => {
+    const disk = box();
+    await disk.run(...allow('/home/box/work'));
+    disk.links.set('/home/box/work', '/srv/work');
+    expect((await disk.offer()).folders).toEqual([]);
+  });
+});
+
+describe('showing what is allowed', () => {
+  test('lists each folder with its harness and the logins, or says that nothing is', async () => {
+    const disk = box();
+    const empty = await disk.run('allowed');
+    expect(empty.said).toContain('Nothing is allowed');
+    expect(empty.said).toContain('claude-code login "host": signed in');
+    await disk.run(...allow('/home/box/work', '--auto'));
+    expect((await disk.run('allowed')).said).toContain('work  /home/box/work  claude-code  auto: yes\n');
+  });
+
+  test('says a login that is not signed in', async () => {
+    const disk = box();
+    const said: string[] = [];
+    await runTailsConsent({
+      args: ['allowed'],
+      user: 'box',
+      store: disk.store,
+      places: disk.places,
+      logins: async () => [{ harness: 'claude-code', name: 'host', signedIn: false }],
+      say: line => void said.push(line),
+    });
+    expect(said.at(-1)).toBe('claude-code login "host": not signed in');
+  });
+});
+
+describe('a list that cannot be trusted allows nothing', () => {
+  test.each([
+    ['not JSON', '{'],
+    ['another version', '{"version":2,"folders":[]}'],
+    [
+      'a harness nobody knows',
+      '{"version":1,"folders":[{"name":"a","path":"/srv/work","harness":["sh"],"auto":true}]}',
+    ],
+  ])('damaged (%s): refused by every command and offered as nothing', async (_why, text) => {
+    const disk = box();
+    disk.put(text);
+    for (const args of [['allowed'], allow('/srv/work'), ['deny', 'a']]) {
+      const done = await disk.run(...args);
+      expect(done.code).toBe(64);
+      expect(done.said).toContain('damaged');
+    }
+    expect(disk.text()).toBe(text);
+    disk.said.length = 0;
+    expect((await disk.offer()).folders).toEqual([]);
+    expect(disk.said.join()).toContain('damaged');
+  });
+
+  test('somebody else could have written it: the store says why, and that sentence is what is said', async () => {
+    const disk = box();
+    disk.distrust('allow.json is not private');
+    expect((await disk.run('allowed')).said).toBe('allow.json is not private');
+    const odd: ConsentStore = { read: () => Promise.reject('nope'), write: async () => {} };
+    expect(
+      (
+        await hostOffer(
+          odd,
+          disk.places,
+          async () => [],
+          line => void disk.said.push(line),
+        )
+      ).folders,
+    ).toEqual([]);
+    expect(disk.said.at(-1)).toBe('allow.json could not be read.');
+  });
+});
+
+describe('words the commands do not take', () => {
+  test.each([
+    [[]],
+    [['forbid']],
+    [['allow']],
+    [['allow', '/srv/work']],
+    [['allow', '/srv/work', '--harness']],
+    [['allow', '/srv/work', '--harness', '--auto']],
+    [['allow', '/srv/work', 'more', '--harness', 'claude-code']],
+    [['allow', '/srv/work', '--harness', 'claude-code', '--force']],
+    [['deny']],
+    [['deny', 'a', 'b']],
+    [['deny', '--auto']],
+    [['allowed', 'x']],
+  ])('%j says how it is used and changes nothing', async args => {
+    const disk = box();
+    const done = await disk.run(...args);
+    expect(done.code).toBe(64);
+    expect(done.said).toContain('Usage: fyd tails allow');
+    expect(disk.text()).toBeUndefined();
+  });
+});

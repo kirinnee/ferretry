@@ -386,6 +386,33 @@ describe('`fyd tails link`', () => {
     links.stop();
   });
 
+  test("hands the program this machine's offer, to be read when it is asked for", async () => {
+    // Arrange
+    const program = recordingProgram();
+    let offered: (() => Promise<unknown>) | undefined;
+    const factory = {
+      ...program.factory,
+      build: async (context: Parameters<typeof program.factory.build>[0]) => {
+        offered = context.offer;
+        return await program.factory.build(context);
+      },
+    };
+    const { ports, rig } = await world();
+    const offer = async () => ({ folders: [], logins: [] });
+
+    // Act
+    await runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        programs: [factory],
+        offer,
+        stopped: async () => {},
+      }),
+    );
+
+    // Assert
+    expect(offered).toBe(offer);
+  });
+
   test('a host that paired before links again from what it kept, with no code', async () => {
     // Arrange
     const { ports, rig, registry, stop, machine, program } = await world();
