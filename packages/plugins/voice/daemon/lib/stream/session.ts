@@ -11,6 +11,7 @@ import {
   StreamStartSchema,
   TICK_MS,
   TURN_MAX_MS,
+  UNIT_SAMPLES,
   type TurnOutcome,
   UnitAssembler,
   CLASS_UNIT_SIZES,
@@ -201,7 +202,7 @@ export class VoiceStream implements SocketHandler {
   private onText(text: string): void {
     if (this.start !== undefined) {
       const answer = decodeSpeakerFrame(text);
-      if (answer !== undefined) return void this.speaker.answer(answer);
+      if (answer !== undefined) return void (this.speaker.answer(answer) && this.held.short && this.expireShort(false));
       if (onClaimFrame(text, this.speaker, this.deliverer)) return;
       // One line to speak. A device that did not ask for the reply voice has no business sending one: that is a protocol error.
       if (this.start.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
@@ -335,6 +336,7 @@ export class VoiceStream implements SocketHandler {
       turn: () => this.turn,
       began: () => (this.overReply ? this.turnBegan : undefined),
       speakerLocked: () => this.speaker.locked,
+      vouches: (onsetUnit, endUnit) => this.speaker.spotted(this.spotSpan(onsetUnit, endUnit)),
       speechEnd: () => this.samples.unitAt(Math.max(0, this.lastSpeechEnd + LEAD_IN - 1)),
       keyword: (words, onsetUnit) => this.keyword(words, onsetUnit),
     });
@@ -498,7 +500,9 @@ export class VoiceStream implements SocketHandler {
       this.fixer.fix(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
     );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
-    const callers = drop === 'stop_word' && this.speaker.callersStop(); // only the caller's stop (the lock vouches) drops held short words
+    const spot = this.keywords?.usedFor(turn); // a stop only the spotter heard must be vouched by the window that covers it
+    const callers =
+      drop === 'stop_word' && this.speaker.callersStop(spot && this.spotSpan(spot.onsetUnit, spot.endUnit)); // only the caller's stop (the lock vouches) drops held short words
     if (drop === 'stop_word') this.deliverer.bareStopped(turn, callers && !this.replyOut.sameStop);
     if (callers && this.held.short) this.expireShort(false);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
@@ -518,7 +522,15 @@ export class VoiceStream implements SocketHandler {
     const words = this.held.join(text); // held words are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message
     if (other === SHORT_HOLD || (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending))) {
       // Unfinished (or too short to tell): keep listening instead of sending half a sentence. No outcome is settled: the turn is not over.
-      this.held.hold(words, turn, speechEndMs, heardLength, marks.flushStartMs - marks.heardMs, other === SHORT_HOLD);
+      this.held.hold(
+        words,
+        turn,
+        speechEndMs,
+        heardLength,
+        marks.flushStartMs - marks.heardMs,
+        other === SHORT_HOLD,
+        onset,
+      );
       this.parts.log.info('voice.stream.held', { stream: this.parts.streamId, turn });
       this.setWords(words, false);
       this.opened = undefined;
@@ -534,7 +546,7 @@ export class VoiceStream implements SocketHandler {
     if (held === undefined) return;
     if (held.short) return this.expireShort(true); // too short to tell, and nothing followed: never sent from here
     this.phase = 'working';
-    await this.sendWords(held.text, held.turn);
+    await this.sendWords(held.text, held.turn, undefined, { at: held.began });
   }
 
   /**
@@ -558,14 +570,20 @@ export class VoiceStream implements SocketHandler {
   }
 
   /** The tail of a turn: the final words go down AT ONCE (not on the next tick), the phone is proved alive by a nonce issued after the decode, then they are sent (or kept). */
-  private async sendWords(text: string, turn: number, marks?: TurnMarks): Promise<void> {
+  private async sendWords(
+    text: string,
+    turn: number,
+    marks?: TurnMarks,
+    onset?: { readonly at: number | undefined },
+  ): Promise<void> {
     const pausedAfter = this.nonces.last;
     this.setWords(text, true);
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
     // A bare stop with nothing to cut is the person stopping the ferret: it goes as stop and wait. Marked only now, when the words go: a held one is not over.
-    const began = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
+    const began =
+      onset !== undefined ? onset.at : this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan); // a held turn is judged where ITS turn began
     if (this.replyOut.stopsIdle(text, start.purpose, began)) this.deliverer.bareStopped(turn, false, true);
     // Until the phone proves itself the words are still unsent: a close or End now keeps them (once, from `finish`).
     this.held.prove(text, turn);
@@ -622,6 +640,12 @@ export class VoiceStream implements SocketHandler {
   }
 
   // ─── downlink ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** Where a stop the spotter heard lies in the open turn's audio (ms from its onset); `null` when the turn's onset is not known. */
+  private spotSpan(onsetUnit: number, endUnit: number): { readonly startMs: number; readonly endMs: number } | null {
+    const [began, unitMs] = [this.turnBegan, (UNIT_SAMPLES / SECOND) * 1000];
+    return began === undefined ? null : { startMs: (onsetUnit - began) * unitMs, endMs: (endUnit - began) * unitMs };
+  }
 
   /** The spotter heard a stop word: inside a turn it is that turn's words now; with none open it is a bare stop of its own. */
   private keyword(words: string, onsetUnit: number): void {
