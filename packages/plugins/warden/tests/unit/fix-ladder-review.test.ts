@@ -103,7 +103,7 @@ test.each(['answered', 'new-launch', 'gone'] as const)(
     w.throwDoor = true;
     await run();
     expect(w.calls).toEqual(['restart']);
-    expect(w.state.recoveryEpisodes!.f!.leadOwed).toBe('restart-stopped');
+    expect(w.state.recoveryEpisodes!.f!.leadOwed).toBe('restart-unknown');
     if (transition === 'new-launch') w.launch = '%external';
     if (transition === 'gone') w.present = false;
     await run(transition === 'answered' ? 'answered' : 'none');

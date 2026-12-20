@@ -449,11 +449,19 @@ export class WardenStuckLadder {
     } catch (error) {
       result = { kind: 'failed', reason: reasonOf(error) };
     }
-    if (result.kind === 'failed')
+    if (result.kind === 'failed') {
+      const ended = await this.ports.ended(id).catch(() => 'unknown' as const);
       return {
-        state: await this.tell(next, id, { ...intent, restartWhy: result.reason }, 'restart-stopped', write),
+        state: await this.tell(
+          next,
+          id,
+          { ...intent, restartWhy: result.reason },
+          ended === 'ended' ? 'restart-stopped' : 'restart-unknown',
+          write,
+        ),
         act: this.act(id, 'restart', 'failed', result.reason ?? 'The ordinary resume failed.'),
       };
+    }
     // A new launch ends this episode; the per-ferret budget remains. A live-race resume types no extra words.
     const { [id]: _row, ...rows } = next.recoveryEpisodes ?? {};
     next = await this.close({ ...next, recoveryEpisodes: rows }, id, write, true);

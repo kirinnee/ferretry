@@ -243,3 +243,16 @@ test.each(['phase', 'launch'] as const)('a current recovery row missing %s fails
     'recovery section recoveryEpisodes',
   );
 });
+test.each(['live', 'unknown'] as const)(
+  'an uncertain start whose later state is %s is reported as unknown, never stopped or retried',
+  async state => {
+    const { w, ports, run } = world();
+    w.startThrows = true;
+    ports.ended = async () => state;
+    await run();
+    await run();
+    expect(w.calls).toEqual(['stop', 'resume']);
+    expect(w.state.recoveryRestarts?.f).toHaveLength(1);
+    expect(w.told).toEqual([{ kind: 'unanswered', stopped: false, restart: 'unknown', restartWhy: 'start uncertain' }]);
+  },
+);

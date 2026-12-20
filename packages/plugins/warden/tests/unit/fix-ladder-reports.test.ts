@@ -49,7 +49,7 @@ test('an unclear investigation restart is recorded as failed and spends the same
   const s = reviewed('L1', true);
   await s.service.run({ force: false });
   expect(s.state().recoveryRestarts?.s1).toHaveLength(1);
-  expect(s.state().recoveryEpisodes?.s1?.leadOwed).toBe('restart-stopped');
+  expect(s.state().recoveryEpisodes?.s1?.leadOwed).toBe('restart-unknown');
   expect(s.state().actions?.[0]).toMatchObject({ action: 'restart', outcome: 'failed' });
 });
 test('a host with no shared ladder cannot fall back to the bare restart remedy', async () => {
