@@ -3,6 +3,34 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { settle } from './support.ts';
 import { HOT_MS, ROTATION_TICKS, type RosterSource, createTailRoster } from '../../../tail/lib/roster.ts';
 
+test('a ferret in long stamp backoff cannot delay publication of a healthy newcomer', async () => {
+  const time = fixedClock();
+  let live = [{ ferretId: 'oak', harness: 'fake' }];
+  const roster = createTailRoster({
+    nowMs: time.nowMs,
+    after: time.after,
+    live: () => live,
+    transcript: async id => (id === 'oak' ? await new Promise<string | undefined>(() => {}) : '/h/elm'),
+  });
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const looking = roster.tick();
+    await settle();
+    await time.advance(1_000);
+    await looking;
+    if (attempt < 9) await time.advance(Math.min(60_000, 1_000 * 2 ** attempt));
+  }
+  live.push({ ferretId: 'elm', harness: 'fake' });
+  const looking = roster.tick();
+  await settle();
+  await time.advance(1_000);
+  const learned = roster.list().map(item => item.ferretId);
+  live = [];
+  await roster.refreshFerret('oak');
+  await looking;
+  expect(learned).toEqual(['elm']);
+  expect(time.pending()).toBe(0);
+});
+
 function rig() {
   const state = {
     live: [] as { ferretId: string; harness: string | undefined }[],
@@ -269,6 +297,7 @@ test('a timed-out transcript stamp does not permanently prevent a later successf
   await settle();
   await time.advance(1000);
   await second;
+  await roster.tick();
   expect(roster.list()).toEqual([{ ferretId: 'oak', harness: 'fake', file: '/demo/new.jsonl' }]);
   stalled.resolve(undefined);
 });
@@ -292,6 +321,7 @@ test('a retired stamp generation cannot overwrite a newer successful answer', as
   expect(calls).toBe(1);
   await time.advance(1_000);
   await second;
+  await roster.tick();
   expect(calls).toBe(2);
   old.resolve('/h/obsolete');
   await settle();
@@ -313,13 +343,16 @@ test('fresh retries back off to one a minute when every stamp is lost', async ()
   });
   let pause = 0;
   for (let generation = 0; generation < 9; generation += 1) {
-    const looking = roster.refresh();
-    await settle();
     if (pause > 0) {
+      await roster.refresh();
+      expect(time.pending()).toBe(0);
       await time.advance(pause - 1);
+      await roster.refresh();
       expect(started).toHaveLength(generation);
       await time.advance(1);
     }
+    const looking = roster.refresh();
+    await settle();
     expect(started).toHaveLength(generation + 1);
     await time.advance(1_000);
     await looking;
@@ -331,7 +364,7 @@ test('fresh retries back off to one a minute when every stamp is lost', async ()
   ]);
 });
 
-test('a stop retires the generation waiting for retry backoff', async () => {
+test('a stop prunes backoff without creating a waiting generation', async () => {
   const time = fixedClock();
   let live = [{ ferretId: 'oak', harness: 'fake' }];
   let calls = 0;
@@ -350,11 +383,18 @@ test('a stop retires the generation waiting for retry backoff', async () => {
   await first;
   const retry = roster.refresh();
   await settle();
-  expect(time.pending()).toBe(1);
+  expect(time.pending()).toBe(0);
   live = [];
   await Promise.all([retry, roster.refreshFerret('oak')]);
   expect(roster.list()).toEqual([]);
   expect(time.pending()).toBe(0);
   await time.advance(60_000);
   expect(calls).toBe(1);
+  live = [{ ferretId: 'oak', harness: 'fake' }];
+  const restarted = roster.refresh();
+  await settle();
+  expect(calls).toBe(2);
+  live = [];
+  await roster.refreshFerret('oak');
+  await restarted;
 });

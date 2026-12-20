@@ -87,6 +87,8 @@ export function createTailRoster(source: RosterSource): TailRoster {
   const stamp = (id: string): Promise<void> => {
     const held = pending.get(id);
     if (held !== undefined) return held.done;
+    // Ticks choose an unproved ferret again. Backoff is a skip, never a wait shared by healthy ferrets.
+    if ((retries.get(id)?.at ?? 0) > source.nowMs()) return Promise.resolve();
     let resolve!: () => void;
     const done = new Promise<void>(finished => {
       resolve = finished;
@@ -119,9 +121,7 @@ export function createTailRoster(source: RosterSource): TailRoster {
           mine.retire();
         });
     };
-    const pause = Math.max(0, (retries.get(id)?.at ?? 0) - source.nowMs());
-    if (pause > 0) cancel = source.after(milliseconds(pause), start);
-    else start();
+    start();
     return done;
   };
   /** Bounded concurrent lookups: a stuck stamp cannot hold the roster or grow a backlog. */
