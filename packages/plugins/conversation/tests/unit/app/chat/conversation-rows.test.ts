@@ -7,6 +7,39 @@ const at = '2026-12-20T18:00:00.000Z';
 const source = { via: 'transcript', identity: '0123456789abcdef', offset: 100, length: 80 };
 
 describe('conversation rows as the existing chat', () => {
+  test('a sent card and each split tool group keep only their own source anchors', () => {
+    const rows = invented([
+      { id: 'read', kind: 'tool-call', text: '{}', tool: { id: 'read', name: 'Read' }, source },
+      {
+        id: 'send',
+        kind: 'tool-call',
+        text: JSON.stringify({ command: 'fy send velvet "Invented words"' }),
+        tool: { id: 'send', name: 'Bash' },
+        source: { ...source, offset: 200 },
+      },
+      {
+        id: 'after',
+        kind: 'tool-call',
+        text: '{}',
+        tool: { id: 'after', name: 'Read' },
+        source: { ...source, offset: 300 },
+      },
+      {
+        id: 'result',
+        kind: 'tool-result',
+        text: 'delivered',
+        tool: { id: 'send', name: '' },
+        source: { ...source, offset: 400 },
+      },
+    ])!;
+    const entries = conversationEntries(rows);
+    expect(entries.map(entry => [entry.offset, entry.alsoAt ?? [], entry.sourceIdentity, entry.version?.seq])).toEqual([
+      [100, [], source.identity, 1],
+      [200, [400], source.identity, 2],
+      [300, [], source.identity, 3],
+    ]);
+    expect(entries[1]?.sent?.to).toBe('velvet');
+  });
   test('retains durable identity, exact instant, source and repeated words', () => {
     const rows = invented([
       { id: 'u1', kind: 'user', text: 'same words', at, source },

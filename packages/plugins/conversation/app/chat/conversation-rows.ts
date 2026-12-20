@@ -85,7 +85,7 @@ type MutableCall = { -readonly [K in keyof ToolCall]: ToolCall[K] };
 export function conversationEntries(rows: readonly ChatLogRow[]): readonly TranscriptEntry[] {
   const entries: TranscriptEntry[] = [];
   const calls = new Map<string, MutableCall>();
-  const anchors = new Map<MutableCall, Set<number>>();
+  const origins = new Map<MutableCall, ChatLogRow[]>();
   let run: { readonly calls: MutableCall[]; readonly rows: ChatLogRow[] } | undefined;
   let pointer: string | undefined;
   const flush = (): void => {
@@ -141,7 +141,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
         run.calls.push(call);
         run.rows.push(row);
         if (callKey !== undefined) calls.set(callKey, call);
-        anchors.set(call, new Set(row.source?.offset === undefined ? [] : [row.source.offset]));
+        origins.set(call, [row]);
       } else {
         const call = callKey === undefined ? undefined : calls.get(callKey);
         const result = {
@@ -153,17 +153,19 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
         if (call !== undefined) {
           call.result = result;
           if (row.app !== undefined) call.app = row.app;
-          if (row.source?.offset !== undefined) anchors.get(call)?.add(row.source.offset);
+          origins.get(call)?.push(row);
           if (run?.calls.includes(call)) run.rows.push(row);
         } else {
           run ??= { calls: [], rows: [] };
-          run.calls.push({
+          const orphan: MutableCall = {
             key: row.id,
             use: { name: 'result' },
             result,
             orphanResult: true,
             ...(row.app === undefined ? {} : { app: row.app }),
-          });
+          };
+          run.calls.push(orphan);
+          origins.set(orphan, [row]);
           run.rows.push(row);
         }
       }
@@ -182,6 +184,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
       };
       if (previous === undefined) run.calls.push(call);
       else run.calls[run.calls.indexOf(previous)] = call;
+      origins.set(call, [...(previous === undefined ? [] : (origins.get(previous) ?? [])), row]);
       run.rows.push(row);
       pointer = undefined;
       continue;
@@ -241,14 +244,20 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
       });
   }
   flush();
-  return projectDeliveries(
-    entries.map(entry => {
-      const offsets = entry.tools?.flatMap(call => [...(anchors.get(call) ?? [])]) ?? [];
-      const alsoAt = [...new Set([...(entry.alsoAt ?? []), ...offsets])]
-        .filter(value => value !== entry.offset)
-        .sort((a, b) => a - b);
-      return alsoAt.length === 0 ? entry : { ...entry, alsoAt };
-    }),
-    'fy',
-  );
+  return projectDeliveries(entries, 'fy').map(entry => {
+    if (entry.tools === undefined) return entry;
+    // A send splits a run into several cards. Attach places AFTER the split, from only the calls
+    // that card actually draws, so a result cannot jump to an unrelated neighbour's card.
+    const records = entry.tools.flatMap(call => origins.get(call) ?? []);
+    const first = records[0];
+    if (first === undefined) return entry;
+    const offsets = [...new Set(records.flatMap(row => (row.source === undefined ? [] : [row.source.offset])))];
+    const { offset: _offset, alsoAt: _alsoAt, sourceIdentity: _identity, ...rest } = entry;
+    return {
+      ...rest,
+      version: first.version,
+      ...(first.source?.identity === undefined ? {} : { sourceIdentity: first.source.identity }),
+      ...(offsets[0] === undefined ? {} : { offset: offsets[0], alsoAt: offsets.slice(1).sort((a, b) => a - b) }),
+    };
+  });
 }
