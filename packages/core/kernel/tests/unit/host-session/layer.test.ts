@@ -1115,6 +1115,31 @@ describe('the session layer: streams', () => {
     expect(client.end).toBeUndefined();
   });
 
+  test('a permit that throws is a no: with no denial handler the session ends, and nothing of the record is sent', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    handler.downstream?.send('{"n":1}', () => {
+      throw new Error('permit failed');
+    });
+    await client.pump();
+    expect(client.end?.code).toBe(4400);
+    expect(client.records.filter(record => record['t'] === 'data')).toEqual([]);
+  });
+
+  test('a drain listener told while nothing waits can be cancelled harmlessly', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    await streaming(fx);
+    let told = 0;
+    const cancel = handler.downstream?.drained?.(() => {
+      told += 1;
+    });
+    cancel?.();
+    await settle(2);
+    expect(told).toBe(1);
+  });
+
   test('a narrowed grant ends an open stream with a sealed 1008, never 4403', async () => {
     const fx = await fixture();
     streamFixture(fx);
