@@ -11,7 +11,7 @@ import { parseSpans } from './decls.ts';
 
 /** What a hook host (a plugin's live frame) lets the app say to it. */
 export interface HookHost {
-  /** Sends one request to the plugin's frame; it answers later through {@link HookBus.answer}. */
+  /** Sends one request to the plugin's frame; it answers later through the {@link HookAttachment} that was made for it. */
   readonly post: (request: HookRequest) => void;
 }
 
@@ -24,13 +24,24 @@ export const BREAKER_FAILS = 3;
 export const BREAKER_PAUSE_MS = 30_000;
 const MAX_PENDING = 64;
 
+/**
+ * One mounted frame's hold on the bus. A request belongs to the attachment it was sent through: only that attachment can
+ * answer it, so a frame (another plugin's, another daemon's, or an older instance of the same one) can never settle a
+ * request it was not sent. `detach` is also the revocation: every request still waiting on it is dropped at once.
+ */
+export interface HookAttachment {
+  readonly answer: (id: number, result: unknown) => void;
+  readonly detach: () => void;
+}
+
 interface Pending {
   readonly key: string;
+  readonly by: HookAttachment;
   readonly settle: (result: unknown) => void;
 }
 
 export class HookBus {
-  readonly #hosts = new Map<string, HookHost>();
+  readonly #hosts = new Map<string, { readonly host: HookHost; readonly by: HookAttachment }>();
   readonly #pending = new Map<number, Pending>();
   readonly #fails = new Map<string, { count: number; until: number }>();
   readonly #listeners = new Set<() => void>();
@@ -51,35 +62,42 @@ export class HookBus {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** A plugin's frame is live. Returns the way to say it is gone: every ask still waiting on it is dropped at once. */
-  attach(daemon: string, plugin: string, host: HookHost): () => void {
+  /**
+   * A plugin's frame is live. The attachment it returns is the only thing that can answer what is asked of THIS frame and
+   * the only way to say it is gone: every ask still waiting on it is dropped at once, and a replaced frame's old
+   * attachment can answer nothing at all.
+   */
+  attach(daemon: string, plugin: string, host: HookHost): HookAttachment {
     const key = keyOf(daemon, plugin);
-    this.#hosts.set(key, host);
-    this.#changed();
-    return () => {
-      if (this.#hosts.get(key) !== host) return;
-      this.#hosts.delete(key);
-      this.#changed();
-      for (const [id, pending] of [...this.#pending])
-        if (pending.key === key) {
-          this.#pending.delete(id);
-          pending.settle(undefined);
-        }
+    const by: HookAttachment = {
+      answer: (id, result) => {
+        const pending = this.#pending.get(id);
+        if (pending === undefined || pending.by !== by) return;
+        this.#pending.delete(id);
+        pending.settle(result);
+      },
+      detach: () => {
+        for (const [id, pending] of [...this.#pending])
+          if (pending.by === by) {
+            this.#pending.delete(id);
+            pending.settle(undefined);
+          }
+        if (this.#hosts.get(key)?.by !== by) return;
+        this.#hosts.delete(key);
+        this.#changed();
+      },
     };
+    // A frame that replaces another one of the same plugin drops what was waiting on the old one.
+    this.#hosts.get(key)?.by.detach();
+    this.#hosts.set(key, { host, by });
+    this.#changed();
+    return by;
   }
 
   /** Whether the plugin would be asked now (a frame is live and it is not resting after repeated failures). */
   available(daemon: string, plugin: string): boolean {
     const key = keyOf(daemon, plugin);
     return this.#hosts.has(key) && (this.#fails.get(key)?.until ?? 0) <= this.now();
-  }
-
-  /** The frame's answer to request `id`. An answer for a request that is no longer waiting is ignored. */
-  answer(id: number, result: unknown): void {
-    const pending = this.#pending.get(id);
-    if (pending === undefined) return;
-    this.#pending.delete(id);
-    pending.settle(result);
   }
 
   /** The display spans one post-processor makes of `text`, or `undefined` to draw the original. */
@@ -102,7 +120,7 @@ export class HookBus {
   select(daemon: string, plugin: string, decl: string, subject?: string): void {
     if (!this.available(daemon, plugin)) return;
     try {
-      this.#hosts.get(keyOf(daemon, plugin))?.post({
+      this.#hosts.get(keyOf(daemon, plugin))?.host.post({
         id: this.#next++,
         hook: 'menu-select',
         decl,
@@ -115,20 +133,20 @@ export class HookBus {
 
   async #ask(daemon: string, plugin: string, request: (id: number) => HookRequest, limitMs: number): Promise<unknown> {
     const key = keyOf(daemon, plugin);
-    const host = this.#hosts.get(key);
-    if (host === undefined || !this.available(daemon, plugin) || this.#pending.size >= MAX_PENDING) return undefined;
+    const held = this.#hosts.get(key);
+    if (held === undefined || !this.available(daemon, plugin) || this.#pending.size >= MAX_PENDING) return undefined;
     const id = this.#next++;
     const answer = await new Promise<unknown>(resolve => {
-      let timer: ReturnType<typeof setTimeout> | undefined = undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const settle = (result: unknown): void => {
         clearTimeout(timer);
         this.#pending.delete(id);
         resolve(result);
       };
-      this.#pending.set(id, { key, settle });
+      this.#pending.set(id, { key, by: held.by, settle });
       timer = setTimeout(() => settle(undefined), limitMs);
       try {
-        host.post(request(id));
+        held.host.post(request(id));
       } catch {
         settle(undefined);
       }

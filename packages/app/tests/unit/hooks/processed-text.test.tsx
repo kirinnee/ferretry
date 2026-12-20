@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, test } from 'bun:test';
-import { HookBus } from '../../../src/hooks/bus.ts';
+import { type HookAttachment, HookBus } from '../../../src/hooks/bus.ts';
 import { ProcessedText, Spans, usePostProcessed } from '../../../src/hooks/processed-text.tsx';
 import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
@@ -42,7 +42,9 @@ test('spans draw as text and external links, never markup', async () => {
     />,
   );
   expect(view.container.querySelector('b')).toBeNull();
-  expect(view.container.textContent).toBe('read <b>this</b> at the docs');
+  // The words "the docs" do not show where the link goes, so its real host is written beside it.
+  expect(view.container.textContent).toBe('read <b>this</b> at the docs (example.com)');
+  expect(view.container.querySelector('[data-plugin-link-host]')?.textContent).toBe(' (example.com)');
   const link = view.container.querySelector('a');
   expect(link?.getAttribute('href')).toBe('https://example.com/a');
   expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
@@ -59,9 +61,11 @@ test('with no shell the original is drawn untouched', async () => {
 
 test('the original is drawn at once and replaced when a plugin answers; a silent plugin leaves it', async () => {
   const bus = new HookBus();
-  bus.attach('d', 'notes', {
+  const held: { mine?: HookAttachment } = {};
+  held.mine = bus.attach('d', 'notes', {
     post: request => {
-      if (request.hook === 'post-process') bus.answer(request.id, [{ kind: 'text', text: `tidied ${request.text}` }]);
+      if (request.hook === 'post-process')
+        held.mine?.answer(request.id, [{ kind: 'text', text: `tidied ${request.text}` }]);
     },
   });
   view = await mount(
@@ -108,4 +112,85 @@ test('a plugin not alive, no daemon, or an unrelated target changes nothing', as
   );
   await settleAll();
   expect([...view.container.querySelectorAll('p')].map(node => node.textContent)).toEqual(['none', 'none', 'none']);
+});
+
+test('a link whose words already show its host adds nothing, and a look-alike host is shown as it really is', async () => {
+  view = await mount(
+    <Spans
+      spans={[
+        { kind: 'link', text: 'example.com/docs', href: 'https://example.com/docs' },
+        { kind: 'link', text: 'example.com', href: 'https://xn--exmple-cua.com/' },
+      ]}
+    />,
+  );
+  const hosts = [...view.container.querySelectorAll('[data-plugin-link-host]')].map(node => node.textContent);
+  expect(hosts).toEqual([' (xn--exmple-cua.com)']);
+  for (const anchor of view.container.querySelectorAll('a')) {
+    expect(anchor.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(anchor.className).not.toContain('btn');
+    expect(anchor.getAttribute('role')).toBeNull();
+  }
+});
+
+test('a copy of the drawing puts the ORIGINAL text on the clipboard, and a selection running on past it is left alone', async () => {
+  const bus = new HookBus();
+  const held: { mine?: HookAttachment } = {};
+  held.mine = bus.attach('d', 'notes', {
+    post: request => {
+      if (request.hook === 'post-process') held.mine?.answer(request.id, [{ kind: 'text', text: 'TIDIED' }]);
+    },
+  });
+  view = await mount(
+    <ShellContext.Provider value={shellWith(bus)}>
+      <p data-after="">after</p>
+      <ProcessedText daemon="d" target="ferret-message" text="the original words">
+        original
+      </ProcessedText>
+    </ShellContext.Provider>,
+  );
+  await settleAll();
+  const processed = view.container.querySelector('[data-plugin-processed]') as HTMLElement;
+  expect(processed.textContent).toBe('TIDIED');
+  const copy = (): { data: Map<string, string>; prevented: boolean } => {
+    const data = new Map<string, string>();
+    const event = new window.Event('copy', { bubbles: true, cancelable: true }) as unknown as ClipboardEvent;
+    Object.defineProperty(event, 'clipboardData', {
+      value: { setData: (type: string, value: string) => data.set(type, value) },
+    });
+    processed.dispatchEvent(event);
+    return { data, prevented: event.defaultPrevented };
+  };
+  const select = (from: Node, to: Node): void => {
+    const range = document.createRange();
+    range.setStart(from, 0);
+    range.setEnd(to, to.textContent?.length ?? 0);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  };
+  const inside = processed.firstChild?.firstChild as Node;
+  select(inside, inside);
+  const inner = copy();
+  expect(inner.data.get('text/plain')).toBe('the original words');
+  expect(inner.prevented).toBe(true);
+  select(inside, view.container.querySelector('[data-after]')?.firstChild as Node);
+  const wide = copy();
+  expect(wide.data.size).toBe(0);
+  expect(wide.prevented).toBe(false);
+});
+
+test('approval text is never sent to a processor, whatever the plugin offers', async () => {
+  const bus = new HookBus();
+  const asked: string[] = [];
+  bus.attach('d', 'notes', { post: request => asked.push(request.hook) });
+  view = await mount(
+    <ShellContext.Provider value={shellWith(bus)}>
+      <ProcessedText approval daemon="d" target="ferret-message" text="Allow rm -rf?">
+        approval as it is
+      </ProcessedText>
+    </ShellContext.Provider>,
+  );
+  await settleAll();
+  expect(asked).toEqual([]);
+  expect(view.container.textContent).toBe('approval as it is');
 });

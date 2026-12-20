@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useMemo, useSyncExternalStore } from 'react';
+import { type CSSProperties, type ReactNode, useMemo, useState, useSyncExternalStore } from 'react';
 import type { Route } from '../router/routes.ts';
 import { useRuntimeVersion, useShell } from '../shell/context.tsx';
 import { PluginView } from '../shell/views.tsx';
@@ -9,11 +9,12 @@ import { planLayout } from './layout-data.ts';
 const isLayoutRoute = (route: Route): boolean => route.kind === 'screen' || route.kind === 'daemon-home';
 
 /** How a leaf is drawn: by default the app's own plugin view, the same one a page or a panel slot draws. */
-type DrawView = (node: PlannedView, daemon: string) => ReactNode;
-const drawPluginView: DrawView = (node, daemon) => (
+export type DrawView = (node: PlannedView, daemon: string, onUnavailable: (reason: string) => void) => ReactNode;
+const drawPluginView: DrawView = (node, daemon, onUnavailable) => (
   <PluginView
     daemon={daemon}
     id={node.view}
+    onUnavailable={onUnavailable}
     plugin={node.plugin}
     props={node.section === 'screens' ? { params: {} } : {}}
     section={node.section}
@@ -26,15 +27,17 @@ function Node({
   node,
   daemon,
   draw,
+  onUnavailable,
 }: {
   readonly node: PlannedNode;
   readonly daemon: string;
   readonly draw: DrawView;
+  readonly onUnavailable: (reason: string) => void;
 }): ReactNode {
   if (node.kind === 'view')
     return (
       <div className="min-h-0 min-w-0 flex-1" data-plugin-layout-view={`${node.plugin}.${node.view}`}>
-        {draw(node, daemon)}
+        {draw(node, daemon, onUnavailable)}
       </div>
     );
   return (
@@ -49,7 +52,7 @@ function Node({
           className="flex min-h-0 min-w-0"
           style={{ flex: `${child.weight} 1 0%` }}
         >
-          <Node daemon={daemon} draw={draw} node={child.node} />
+          <Node daemon={daemon} draw={draw} node={child.node} onUnavailable={onUnavailable} />
         </div>
       ))}
     </div>
@@ -95,6 +98,9 @@ export function PluginLayoutHost({
   const version = useSyncExternalStore(runtime.loading.subscribe, runtime.loading.version);
   const home = runtime.home.get();
   const on = runtime.home.layoutOn();
+  // A view that cannot be drawn on the machine on screen sends the whole layout back to the normal page, once, saying why.
+  // It is remembered per machine and layout, so switching machines gives the layout a fresh chance.
+  const [failure, setFailure] = useState<{ readonly at: string; readonly reason: string } | undefined>(undefined);
   const offered = useMemo(() => {
     void version;
     if (home === undefined) return undefined;
@@ -113,7 +119,10 @@ export function PluginLayoutHost({
     <button
       className="fy-btn fy-btn--quiet"
       data-use-normal-layout=""
-      onClick={() => runtime.home.setLayoutOn(false)}
+      onClick={() => {
+        setFailure(undefined);
+        runtime.home.setLayoutOn(false);
+      }}
       type="button"
     >
       Use normal layout
@@ -148,7 +157,43 @@ export function PluginLayoutHost({
         {children}
       </>
     );
-  return <Planned daemon={daemon} draw={draw} normal={normal} plan={planned.plan} title={offered.title} />;
+  const at = `${daemon}\u0000${offered.plugin}\u0000${planned.plan.id}`;
+  // Every view the layout names must be available on THIS machine now: present, on, and not blocked or still starting.
+  const missing = firstUnavailable(planned.plan.tree, plugin => {
+    if (runtime.uiHidden(daemon, plugin)) return `${plugin} is turned off on this machine`;
+    const blocked = runtime.blockedLine(daemon, plugin);
+    return blocked === undefined ? undefined : `${plugin}: ${blocked}`;
+  });
+  const reason = missing ?? (failure?.at === at ? failure.reason : undefined);
+  if (reason !== undefined)
+    return (
+      <>
+        <Notice action={normal}>
+          This layout cannot be shown on this machine: {reason}. Showing the normal layout.
+        </Notice>
+        {children}
+      </>
+    );
+  return (
+    <Planned
+      daemon={daemon}
+      draw={draw}
+      normal={normal}
+      onUnavailable={why => setFailure(current => (current?.at === at ? current : { at, reason: why }))}
+      plan={planned.plan}
+      title={offered.title}
+    />
+  );
+}
+
+/** The first view of the layout that `problem` finds a fault with, as the words that say so. */
+function firstUnavailable(node: PlannedNode, problem: (plugin: string) => string | undefined): string | undefined {
+  if (node.kind === 'view') return problem(node.plugin);
+  for (const child of node.children) {
+    const found = firstUnavailable(child.node, problem);
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }
 
 function Planned({
@@ -157,8 +202,10 @@ function Planned({
   daemon,
   normal,
   draw,
+  onUnavailable,
 }: {
   readonly draw: DrawView;
+  readonly onUnavailable: (reason: string) => void;
   readonly plan: LayoutPlan;
   readonly title: string;
   readonly daemon: string;
@@ -174,7 +221,7 @@ function Planned({
         <span className="min-w-0 flex-1">Layout from {title}</span>
         {normal}
       </div>
-      <Node daemon={daemon} draw={draw} node={plan.tree} />
+      <Node daemon={daemon} draw={draw} node={plan.tree} onUnavailable={onUnavailable} />
     </div>
   );
 }

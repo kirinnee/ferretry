@@ -57,9 +57,9 @@ test('menu rows tell the contributing plugin its own id and the subject, and the
     'terminal',
     'term-1',
   );
-  expect(items.map(item => [item.key, item.label, item.separatorBefore])).toEqual([
-    ['plugin:alpha:a', 'Alpha A', true],
-    ['plugin:alpha:b', 'Alpha B', undefined],
+  expect(items.map(item => [item.key, item.label, item.separatorBefore, item.heading, item.detail])).toEqual([
+    ['plugin:alpha:a', 'Alpha A', true, 'From plugins', 'alpha'],
+    ['plugin:alpha:b', 'Alpha B', undefined, undefined, 'alpha'],
   ]);
   items[1]?.onSelect();
   expect(posted).toEqual([{ id: 0, hook: 'menu-select', decl: 'b', subject: 'term-1' }]);
@@ -73,9 +73,9 @@ test('the bus tells listeners when a plugin frame comes and goes', () => {
   const bus = new HookBus();
   const seen: number[] = [];
   const stop = bus.subscribe(() => seen.push(bus.version()));
-  const detach = bus.attach('d', 'alpha', { post: () => undefined });
-  detach();
-  detach();
+  const mine = bus.attach('d', 'alpha', { post: () => undefined });
+  mine.detach();
+  mine.detach();
   stop();
   bus.attach('d', 'beta', { post: () => undefined });
   expect(seen).toEqual([1, 2]);

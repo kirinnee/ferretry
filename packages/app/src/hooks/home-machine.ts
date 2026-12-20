@@ -11,7 +11,9 @@ type Stored = z.infer<typeof StoredSchema>;
  *
  *   - One paired machine: that machine is home, with nothing to choose.
  *   - Several: none, until the person picks one.
- *   - The pick goes away when that machine is unpaired or revoked (it is simply not in the paired list any more).
+ *   - The pick goes away when that machine is unpaired or revoked: the stored choice itself is CLEARED the first time it is
+ *     read without that machine in the paired list, so pairing the same machine again asks again instead of handing back
+ *     the authority it had.
  *
  * Also kept here, beside it: whether this device uses the home machine's plugin layout. Off by default.
  * Ordinary panels, menus and post-processing do not read this: they come from the machine the ferret is on.
@@ -41,9 +43,12 @@ export class HomeMachine {
   /** The machine allowed to change the whole app, or `undefined` for none. */
   get(): string | undefined {
     const paired = this.#paired();
-    if (paired.length === 1) return paired[0];
     const home = this.#read().home;
-    return home !== undefined && paired.includes(home) ? home : undefined;
+    // A choice whose machine is gone is dropped for good. Silent: what this returns does not change, so nobody is told.
+    if (home !== undefined && !paired.includes(home)) this.#forget();
+    if (paired.length === 1) return paired[0];
+    const kept = this.#read().home;
+    return kept !== undefined && paired.includes(kept) ? kept : undefined;
   }
 
   /** Whether the person must choose (more than one machine and no valid pick). */
@@ -70,6 +75,13 @@ export class HomeMachine {
   adopt(): void {
     const next = this.#load();
     if (JSON.stringify(next) !== JSON.stringify(this.#read())) this.#commit(next);
+  }
+
+  #forget(): void {
+    const { home: _gone, ...rest } = this.#read();
+    this.#stored = rest;
+    if (rest.layout === true) writeRecord(this.#storage, APP_STORAGE.homeMachine, rest);
+    else removeRecord(this.#storage, APP_STORAGE.homeMachine);
   }
 
   #read(): Stored {

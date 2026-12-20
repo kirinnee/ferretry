@@ -6,6 +6,9 @@ import type { LoadedPlugin } from '../loading/daemon-loader.ts';
 import type { HookBus } from './bus.ts';
 import { menuEntries } from './menu-entries.ts';
 
+/** The group label the app draws above every plugin's rows in one of its menus. */
+export const PLUGIN_GROUP = 'From plugins';
+
 const NEVER = () => () => undefined;
 const ZERO = () => 0;
 const NONE: readonly ContextMenuItem[] = [];
@@ -21,7 +24,10 @@ export function pluginMenuItems(
   return menuEntries(plugins, target, plugin => bus.available(daemon, plugin)).map((entry, index) => ({
     key: `plugin:${entry.plugin}:${entry.decl}`,
     label: entry.label,
-    ...(index === 0 ? { separatorBefore: true } : {}),
+    // Who supplied the words is said by the APP on every row (the plugin's id as this machine lists it, never text the
+    // plugin wrote), under a group heading the app draws, so a plugin row is never taken for one of the app's own acts.
+    detail: entry.plugin,
+    ...(index === 0 ? { separatorBefore: true, heading: PLUGIN_GROUP } : {}),
     onSelect: () => bus.select(daemon, entry.plugin, entry.decl, subject),
   }));
 }

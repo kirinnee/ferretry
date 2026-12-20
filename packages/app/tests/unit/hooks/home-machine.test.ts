@@ -43,6 +43,29 @@ test('a machine this device has not paired cannot be picked, and an unpaired pic
   expect(home.get()).toBeUndefined();
 });
 
+test('removing the chosen home clears the stored choice, so pairing it again asks again', () => {
+  const store = memory();
+  let paired = ['a', 'b'];
+  const home = new HomeMachine(store, () => paired);
+  home.choose('a');
+  home.setLayoutOn(true);
+  paired = ['b'];
+  expect(home.get()).toBe('b');
+  paired = ['b', 'a'];
+  expect(home.get(), 'a is paired again but was not chosen again').toBeUndefined();
+  expect(home.needsChoice()).toBe(true);
+  expect(home.layoutOn(), 'the layout switch is a separate choice and stays').toBe(true);
+  expect(new HomeMachine(store, () => ['a', 'b']).get(), 'cleared in the browser too').toBeUndefined();
+  // Everything gone, then one machine back, then a second: the old pick does not come back.
+  home.choose('a');
+  paired = [];
+  expect(home.get()).toBeUndefined();
+  paired = ['a'];
+  expect(home.get()).toBe('a');
+  paired = ['a', 'b'];
+  expect(home.get()).toBeUndefined();
+});
+
 test('the choice and the layout switch are kept in this browser and read back, and bad stored data reads as none', () => {
   const store = memory();
   const first = new HomeMachine(store, () => ['a', 'b']);

@@ -1,5 +1,5 @@
 import type { DisplaySpan, PostProcessingTarget } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ClipboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useOptionalShell } from '../shell/context.tsx';
 import { ExternalLink } from '../ui/external-link.tsx';
 import { postProcess, processorsFor } from './post-process.ts';
@@ -7,16 +7,34 @@ import { postProcess, processorsFor } from './post-process.ts';
 const NEVER = () => () => undefined;
 const ZERO = () => 0;
 
-/** How display spans are drawn: plain text and links, never markup. A link is the app's one external link. */
+/** The host a link really goes to, as the browser will read it, when the words of the link do not already show it. */
+const hiddenHost = (span: Extract<DisplaySpan, { kind: 'link' }>): string | undefined => {
+  try {
+    const { host } = new URL(span.href);
+    return span.text.toLowerCase().includes(host.toLowerCase()) ? undefined : host;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * How display spans are drawn: plain text and links, never markup. A link is the app's one external link (a real anchor
+ * that opens in a new tab with rel="noopener noreferrer"), drawn as a text link and never as an app button, and its real
+ * host is written beside it whenever the words of the link do not already show it, so where it goes is visible before it
+ * is opened.
+ */
 export function Spans({ spans }: { readonly spans: readonly DisplaySpan[] }): ReactNode {
   return (
     <>
       {spans.map((span, index) =>
         span.kind === 'link' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: spans are a fixed ordered list, never reordered.
-          <ExternalLink key={index} href={span.href}>
-            {span.text}
-          </ExternalLink>
+          <span key={index} data-plugin-link="">
+            <ExternalLink href={span.href}>{span.text}</ExternalLink>
+            {hiddenHost(span) === undefined ? null : (
+              <span className="text-muted" data-plugin-link-host="">{` (${hiddenHost(span)})`}</span>
+            )}
+          </span>
         ) : (
           // biome-ignore lint/suspicious/noArrayIndexKey: spans are a fixed ordered list, never reordered.
           <span key={index}>{span.text}</span>
@@ -34,6 +52,7 @@ export function usePostProcessed(
   daemon: string | undefined,
   target: PostProcessingTarget,
   text: string,
+  skip = false,
 ): readonly DisplaySpan[] | undefined {
   const runtime = useOptionalShell()?.runtime;
   const hub = runtime?.loading;
@@ -43,9 +62,9 @@ export function usePostProcessed(
   const processors = useMemo(() => {
     void hubVersion;
     void busVersion;
-    if (daemon === undefined || hub === undefined || bus === undefined) return [];
+    if (skip || daemon === undefined || hub === undefined || bus === undefined) return [];
     return processorsFor(hub.plugins(daemon), target).filter(item => bus.available(daemon, item.plugin));
-  }, [daemon, target, hub, bus, hubVersion, busVersion]);
+  }, [daemon, target, skip, hub, bus, hubVersion, busVersion]);
   const key = processors.map(item => `${item.plugin}.${item.decl}`).join(',');
   const [made, setMade] = useState<{ readonly at: string; readonly spans: readonly DisplaySpan[] } | undefined>(
     undefined,
@@ -65,18 +84,45 @@ export function usePostProcessed(
   return made?.at === at ? made.spans : undefined;
 }
 
-/** `children` (the original) until a plugin has made a better drawing of `text`; then that drawing. */
+/**
+ * `children` (the original) until a plugin has made a better drawing of `text`; then that drawing. The ORIGINAL is what is
+ * stored, copied and approved: a copy made while the drawing is shown (Copy, or a selection of it copied natively) puts the
+ * original `text` on the clipboard, and `approval` text (what a person is asked to approve) is never sent to a processor
+ * at all, so it is always drawn exactly as it is.
+ */
 export function ProcessedText({
   daemon,
   target,
   text,
+  approval = false,
   children,
 }: {
   readonly daemon: string | undefined;
   readonly target: PostProcessingTarget;
   readonly text: string;
+  readonly approval?: boolean;
   readonly children: ReactNode;
 }): ReactNode {
-  const spans = usePostProcessed(daemon, target, text);
-  return spans === undefined ? children : <Spans spans={spans} />;
+  const spans = usePostProcessed(daemon, target, text, approval);
+  const box = useRef<HTMLSpanElement | null>(null);
+  if (spans === undefined) return children;
+  const copyOriginal = (event: ClipboardEvent<HTMLSpanElement>): void => {
+    const selection = window.getSelection();
+    const root = box.current;
+    // Only a selection wholly inside this drawing is replaced; a selection that runs on into other text copies as it is.
+    if (
+      selection === null ||
+      root === null ||
+      !root.contains(selection.anchorNode) ||
+      !root.contains(selection.focusNode)
+    )
+      return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+  };
+  return (
+    <span ref={box} data-plugin-processed="" onCopy={copyOriginal}>
+      <Spans spans={spans} />
+    </span>
+  );
 }

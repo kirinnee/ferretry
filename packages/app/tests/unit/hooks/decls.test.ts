@@ -21,10 +21,12 @@ test('a manifest hook report keeps only closed, plain-text declarations', () => 
     expect(HookDeclsSchema.safeParse(bad).success).toBe(false);
 });
 
-test('only an absolute http(s) address is a link the app will open', () => {
+test('only an absolute https address with no user name or password is a link the app will open', () => {
   expect(safeHref('https://example.com/a?b=1')).toBe('https://example.com/a?b=1');
-  expect(safeHref('http://example.com')).toBe('http://example.com/');
   for (const href of [
+    'http://example.com',
+    'https://real-bank.com@evil.example/login',
+    'https://user:pass@example.com',
     'javascript:alert(1)',
     'data:text/html,x',
     '/relative',

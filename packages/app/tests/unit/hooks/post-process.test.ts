@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { HookBus, type HookRequest } from '../../../src/hooks/bus.ts';
+import { type HookAttachment, HookBus, type HookRequest } from '../../../src/hooks/bus.ts';
 import {
   MAX_PROCESSORS,
   MAX_TEXT_FOR_PLUGIN,
@@ -32,16 +32,20 @@ test('processors are the fetched plugins that declared the target, in order, cap
   expect(got).toHaveLength(MAX_PROCESSORS);
 });
 
-function bus(answer: (request: HookRequest, bus: HookBus) => void) {
+function bus(answer: (request: HookRequest, mine: HookAttachment) => void) {
   const b = new HookBus();
   const asked: HookRequest[] = [];
+  const mine = new Map<string, HookAttachment>();
   for (const id of ['one', 'two'])
-    b.attach('d', id, {
-      post: request => {
-        asked.push(request);
-        answer(request, b);
-      },
-    });
+    mine.set(
+      id,
+      b.attach('d', id, {
+        post: request => {
+          asked.push(request);
+          answer(request, mine.get(id) as HookAttachment);
+        },
+      }),
+    );
   return { b, asked };
 }
 const one = { plugin: 'one', decl: 'x' };

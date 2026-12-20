@@ -1,4 +1,5 @@
 import { PluginLayoutHost } from '../hooks/layout-host.tsx';
+import { OverlayLayer } from '../hooks/overlay-layer.tsx';
 import { BackgroundViews } from './background.tsx';
 import { DeviceViews } from './device-views.tsx';
 import { PhoneTitleBar } from './phone-title-bar.tsx';
@@ -159,6 +160,7 @@ export function Frame() {
   useAppViewport();
   // The frame root, handed to the shell's own overlays (the machine picker, S10) so they draw above every plugin sheet.
   const [frameRoot, setFrameRoot] = useState<HTMLElement | null>(null);
+  const [mainEl, setMainEl] = useState<HTMLElement | null>(null);
   return (
     <FrameRootContext.Provider value={frameRoot}>
       <UnsavedChangesGuard>
@@ -198,7 +200,7 @@ export function Frame() {
               ) : null}
             </div>
             <div className="fy-columns">
-              <main className="fy-main" data-slot="main">
+              <main className="fy-main" data-slot="main" ref={setMainEl}>
                 {chat ? <ChatMenu /> : null}
                 <PageScrollRegion entryKey={entryKey} memory={scroll}>
                   {stop === undefined ? (
@@ -210,6 +212,12 @@ export function Frame() {
                   )}
                 </PageScrollRegion>
               </main>
+              {/* What the person's HOME machine added to the app: its overlays, confined to the main area (never over the
+      drawer, the machine picker, Settings or a dialog) and not drawn on a Settings page. */}
+              <OverlayLayer
+                hidden={bare || route.kind === 'device-settings' || route.kind === 'daemon-settings'}
+                region={mainEl}
+              />
               {!bare ? <RightSide daemon={daemon} route={route} /> : null}
             </div>
             {plan.nav.side === 'bottom' && !bare ? (

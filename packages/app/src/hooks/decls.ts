@@ -24,6 +24,15 @@ const MENU_TARGETS = ['task', 'ferret', 'ask', 'page', 'terminal', 'project', 'd
 const POST_TARGETS = ['ferret-message', 'terminal-output', 'agenda-text'] as const;
 const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
 
+/**
+ * A list of at most `max` entries, whose LENGTH is checked before any entry is walked: zod applies an array maximum only
+ * after it has parsed every element, so a hostile list of millions would cost that work before it was refused.
+ */
+const capped = <T extends z.ZodType>(item: T, max: number) =>
+  z
+    .custom<readonly unknown[]>(value => Array.isArray(value) && value.length <= max, 'Too many entries.')
+    .pipe(z.array(item));
+
 /** No control character and no angle bracket: nothing that would need escaping to be safe. */
 function isPlainText(text: string): boolean {
   for (const char of text) {
@@ -80,15 +89,13 @@ const layoutNode = (depth: number): z.ZodType<LayoutNodeWire> =>
         z.strictObject({
           kind: z.literal('split'),
           axis: z.enum(['row', 'column']),
-          children: z
-            .array(
-              z.strictObject({
-                weight: z.number().finite().positive().max(1_000).optional(),
-                node: layoutNode(depth - 1),
-              }),
-            )
-            .min(1)
-            .max(MAX_SPLIT_CHILDREN),
+          children: capped(
+            z.strictObject({
+              weight: z.number().finite().positive().max(1_000).optional(),
+              node: layoutNode(depth - 1),
+            }),
+            MAX_SPLIT_CHILDREN,
+          ).refine(children => children.length > 0, 'A split holds at least one view.'),
         }),
       ]);
 
@@ -101,19 +108,24 @@ const LayoutDataDeclSchema = z.strictObject({
 
 /** What a half's manifest offers as hooks, as a described frame reports it. A bad entry fails the whole report. */
 export const HookDeclsSchema = z.strictObject({
-  contextMenus: z.array(ContextMenuDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
-  postProcessing: z.array(PostProcessingDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
-  overlays: z.array(OverlayDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
+  contextMenus: capped(ContextMenuDeclSchema, MAX_DECLS_PER_HOOK).optional(),
+  postProcessing: capped(PostProcessingDeclSchema, MAX_DECLS_PER_HOOK).optional(),
+  overlays: capped(OverlayDeclSchema, MAX_DECLS_PER_HOOK).optional(),
   layout: LayoutDataDeclSchema.optional(),
 });
 export type HookDecls = z.infer<typeof HookDeclsSchema>;
 
-/** A link destination the app will open: an absolute http(s) address, never a script, data or relative address. */
+/**
+ * A link destination the app will open: an absolute https address with a host and no user name or password in it (the
+ * `https://real-bank.com@evil.example` trick), never http, a script, data or a relative address.
+ */
 export function safeHref(value: string): string | undefined {
   if (value.length > 2_000) return undefined;
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
+    if (url.protocol !== 'https:' || url.hostname === '' || url.username !== '' || url.password !== '')
+      return undefined;
+    return url.href;
   } catch {
     return undefined;
   }
@@ -130,12 +142,13 @@ const SpanSchema: z.ZodType<DisplaySpan> = z.discriminatedUnion('kind', [
 
 /** The spans a post-processor returned, or `undefined` for anything that is not a bounded list of safe spans. */
 export function parseSpans(value: unknown): readonly DisplaySpan[] | undefined {
-  const parsed = z.array(SpanSchema).max(MAX_SPANS).safeParse(value);
+  const parsed = capped(SpanSchema, MAX_SPANS).safeParse(value);
   if (!parsed.success) return undefined;
+  const spans = parsed.data as readonly DisplaySpan[];
   let total = 0;
-  for (const span of parsed.data) total += span.text.length;
+  for (const span of spans) total += span.text.length;
   if (total > MAX_RESULT_TEXT) return undefined;
-  return parsed.data.map(span => (span.kind === 'link' ? { ...span, href: safeHref(span.href) as string } : span));
+  return spans.map(span => (span.kind === 'link' ? { ...span, href: safeHref(span.href) as string } : span));
 }
 
 /** A size inside the app's bounds, whatever a plugin asked for. */

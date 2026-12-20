@@ -259,6 +259,8 @@ export class ShellRuntime {
     this.home = new HomeMachine(options.homeStorage ?? null, () =>
       options.daemons.snapshot().daemons.map(paired => paired.daemon),
     );
+    // A machine unpaired or revoked takes its home choice with it, even while nothing is drawing the home machine.
+    options.daemons.subscribe(() => this.home.get());
     this.#connect = options.connect;
     this.#activation = options.personActing ?? browserActivation;
     this.#now = options.now ?? Date.now;

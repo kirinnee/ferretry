@@ -26,7 +26,7 @@ import * as React from 'react';
 import { Component, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { admittedFyRenderHtmlTokens } from '../../src/fy-render/html-kit.ts';
-import { HookDeclsSchema } from '../../src/hooks/decls.ts';
+import { HookDeclsSchema, parseSpans } from '../../src/hooks/decls.ts';
 import type { Described } from '../../src/loading/wall-wire.ts';
 import {
   buildClientHalf,
@@ -249,7 +249,9 @@ type Half = AppImplementation<Manifest>;
     let result: unknown;
     try {
       const supply = hooks.postProcessing?.[message.decl];
-      result = supply === undefined ? undefined : await supply(message.text ?? '');
+      // Bounded HERE, before anything crosses the port: the same parser the app applies, which refuses a list by its length
+      // before it walks it, so an oversized or unsafe answer is never posted at all.
+      result = supply === undefined ? undefined : parseSpans(await supply(message.text ?? ''));
     } catch {
       result = undefined;
     }

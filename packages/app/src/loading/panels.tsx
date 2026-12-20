@@ -6,7 +6,8 @@ import type { LoadedPlugin } from './daemon-loader.ts';
 import { framePaint } from './paint.ts';
 import { PluginFrame, type PluginFrameFailure } from './plugin-frame.tsx';
 import type { LoadingHub } from './hub.ts';
-import type { HookBus } from '../hooks/bus.ts';
+import type { HookAttachment, HookBus } from '../hooks/bus.ts';
+import { Reported } from '../ui/reported.tsx';
 import type { Described, FramePaint, ToFrame } from './wall-wire.ts';
 
 /**
@@ -109,10 +110,13 @@ export function FetchedView({
   plugin,
   view,
   fixedHeight,
+  onUnavailable,
 }: {
   readonly daemon: string;
   readonly plugin: string;
   readonly view: FrameView;
+  /** Told why when this view cannot be drawn (not running here, or its frame failed): a host that replaced the page listens. */
+  readonly onUnavailable?: (reason: string) => void;
   /** A box the app placed (an overlay): the frame fills exactly this height and ignores what the half reports. */
   readonly fixedHeight?: number;
 }) {
@@ -131,15 +135,19 @@ export function FetchedView({
   useEffect(() => setFailure(undefined), [hash]);
   if (wall === undefined || resolution?.kind !== 'fetched' || loaded === undefined)
     return (
-      <p className="fy-shell-line" role="status">
-        This plugin is not running on this machine.
-      </p>
+      <Reported onReported={onUnavailable} reason={`${plugin} is not running on this machine`}>
+        <p className="fy-shell-line" role="status">
+          This plugin is not running on this machine.
+        </p>
+      </Reported>
     );
   if (failure !== undefined)
     return (
-      <p className="fy-shell-line fy-shell-line--warn" role="status">
-        {loaded.entry.id} stopped working on this screen.
-      </p>
+      <Reported onReported={onUnavailable} reason={`${loaded.entry.id} stopped working`}>
+        <p className="fy-shell-line fy-shell-line--warn" role="status">
+          {loaded.entry.id} stopped working on this screen.
+        </p>
+      </Reported>
     );
   return (
     <PluginFrame
@@ -175,7 +183,7 @@ export function DescribeHosts({
   useSyncExternalStore(hub.subscribe, hub.version);
   const paint = useFramePaint();
   const started = useRef(new Set<string>());
-  const detach = useRef(new Map<string, () => void>());
+  const attached = useRef(new Map<string, HookAttachment>());
   return (
     <>
       {daemons.flatMap(daemon => {
@@ -200,12 +208,13 @@ export function DescribeHosts({
               key={key}
               mode="describe"
               onDescribed={(described: Described) => note(described)}
-              onHookResult={(id, result) => bus?.answer(id, result)}
+              // Only the instance a request was sent through can answer it: this frame's own attachment, never the bus's.
+              onHookResult={(id, result) => attached.current.get(key)?.answer(id, result)}
               onPost={post => {
-                detach.current.get(key)?.();
-                detach.current.delete(key);
+                attached.current.get(key)?.detach();
+                attached.current.delete(key);
                 if (post === undefined || bus === undefined) return;
-                detach.current.set(
+                attached.current.set(
                   key,
                   bus.attach(daemon, entry.id, {
                     post: request => post({ kind: 'hook', ...request } as ToFrame),

@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, expect, test } from 'bun:test';
+import { useEffect } from 'react';
 import { HomeMachine } from '../../../src/hooks/home-machine.ts';
-import { PluginLayoutHost } from '../../../src/hooks/layout-host.tsx';
+import { type DrawView, PluginLayoutHost } from '../../../src/hooks/layout-host.tsx';
 import { MAX_OVERLAYS, OverlayLayer, overlaysOf } from '../../../src/hooks/overlay-layer.tsx';
 import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
 import type { Route } from '../../../src/router/routes.ts';
@@ -46,6 +47,8 @@ interface Rig {
   readonly model: ShellModel;
   readonly home: HomeMachine;
   readonly set: (daemon: string, plugins: readonly LoadedPlugin[]) => void;
+  /** Says why a plugin is blocked on one machine (`undefined` clears it). */
+  readonly block: (daemon: string, plugin: string, line: string | undefined) => void;
 }
 
 function rig(paired: readonly string[], byDaemon: Record<string, readonly LoadedPlugin[]> = {}): Rig {
@@ -62,11 +65,13 @@ function rig(paired: readonly string[], byDaemon: Record<string, readonly Loaded
     { id: 'board', manifest: { ui: { screens: [{ id: 'main' }], panels: [] } } },
     { id: 'notes', manifest: { ui: { screens: [], panels: [{ id: 'side' }] } } },
   ];
+  const blocks = new Map<string, string>();
   const runtime = {
     home,
     loading,
     surfaces,
     uiHidden: () => false,
+    blockedLine: (daemon: string, plugin: string) => blocks.get(`${daemon}.${plugin}`),
     subscribe: () => () => undefined,
     version: () => 0,
   };
@@ -74,6 +79,11 @@ function rig(paired: readonly string[], byDaemon: Record<string, readonly Loaded
     home,
     set: (daemon, list) => {
       plugins[daemon] = list;
+      changes += 1;
+    },
+    block: (daemon, plugin, line) => {
+      if (line === undefined) blocks.delete(`${daemon}.${plugin}`);
+      else blocks.set(`${daemon}.${plugin}`, line);
       changes += 1;
     },
     model: { runtime } as never,
@@ -129,11 +139,16 @@ const settings: Route = { kind: 'device-settings' } as never;
 const draw = (node: { plugin: string; view: string }, daemon: string) => (
   <span data-leaf="">{`${node.plugin}.${node.view}@${daemon}`}</span>
 );
+/** A leaf that fails to draw on the machine on screen: it tells its host why, as the app's own view does. */
+function Failing({ why, onUnavailable }: { readonly why: string; readonly onUnavailable: (reason: string) => void }) {
+  useEffect(() => onUnavailable(why), [why, onUnavailable]);
+  return <span data-leaf-broken="">broken</span>;
+}
 
-function host(s: Rig, route: Route, daemon: string | undefined) {
+function host(s: Rig, route: Route, daemon: string | undefined, drawLeaf: DrawView = draw) {
   return (
     <ShellContext.Provider value={s.model}>
-      <PluginLayoutHost daemon={daemon} draw={draw} route={route}>
+      <PluginLayoutHost daemon={daemon} draw={drawLeaf} route={route}>
         <p data-normal="">normal page</p>
       </PluginLayoutHost>
     </ShellContext.Provider>
@@ -212,4 +227,89 @@ test('"Use normal layout" turns the switch off at once, from the bar and from ev
   await view.render(host(s, screen('a'), 'a'));
   await interact(() => (mounted.container.querySelector('[data-use-normal-layout]') as HTMLButtonElement).click());
   expect(s.home.layoutOn()).toBe(false);
+});
+
+test('a layout is used only if every view is available on the machine on screen; another machine gets a fresh chance', async () => {
+  const s = rig(['a', 'b'], { a: [plugin('notes', { layout: LAYOUT })], b: [] });
+  s.home.choose('a');
+  s.home.setLayoutOn(true);
+  s.block('b', 'notes', 'Notes is not installed on this machine.');
+  view = await mount(host(s, screen('b'), 'b'));
+  expect(view.container.querySelector('[data-plugin-layout]')).toBeNull();
+  expect(text(view.container)).toContain(
+    'cannot be shown on this machine: notes: Notes is not installed on this machine.',
+  );
+  expect(view.container.querySelector('[data-normal]')).not.toBeNull();
+  // The same layout on a machine where its views are all available is drawn.
+  await view.render(host(s, screen('a'), 'a'));
+  expect(view.container.querySelector('[data-plugin-layout]')).not.toBeNull();
+});
+
+test('a view that fails to draw sends the layout back to the normal page and says why; the next machine tries again', async () => {
+  const s = rig(['a', 'b'], { a: [plugin('notes', { layout: LAYOUT })], b: [] });
+  s.home.choose('a');
+  s.home.setLayoutOn(true);
+  const breaks =
+    (broken: string) =>
+    (node: { plugin: string; view: string }, daemon: string, onUnavailable: (why: string) => void) =>
+      daemon === broken && node.plugin === 'notes' ? (
+        <Failing onUnavailable={onUnavailable} why="notes stopped working" />
+      ) : (
+        draw(node, daemon)
+      );
+  view = await mount(host(s, screen('b'), 'b', breaks('b')));
+  expect(view.container.querySelector('[data-plugin-layout]')).toBeNull();
+  expect(text(view.container)).toContain('cannot be shown on this machine: notes stopped working.');
+  expect(view.container.querySelector('[data-normal]')).not.toBeNull();
+  await view.render(host(s, screen('a'), 'a', breaks('b')));
+  expect(view.container.querySelector('[data-plugin-layout]')).not.toBeNull();
+  // "Use normal layout" also forgets the failure, so turning the layout on again tries it again.
+  await view.render(host(s, screen('b'), 'b', breaks('b')));
+  const current = view;
+  await interact(() => (current.container.querySelector('[data-use-normal-layout]') as HTMLButtonElement).click());
+  expect(s.home.layoutOn()).toBe(false);
+});
+
+const overlayRig = () =>
+  rig(['a'], {
+    a: [plugin('notes', { overlays: [overlay('one', 'bottom-right', 9_000, 9_000), overlay('two', 'top-left')] })],
+  });
+
+test("every overlay box carries the app's own line naming the plugin, and Hide removes just that one", async () => {
+  const s = overlayRig();
+  view = await mount(
+    <ShellContext.Provider value={s.model}>
+      <OverlayLayer draw={() => <i data-plugin-content="" />} />
+    </ShellContext.Provider>,
+  );
+  const lines = [...view.container.querySelectorAll('[data-overlay-attribution]')].map(node => node.textContent);
+  expect(lines).toEqual(['From plugin notesHide', 'From plugin notesHide']);
+  // The plugin's content sits below the app's line, never beside or above it.
+  const box = view.container.querySelector('[data-plugin-overlay="notes.one"]') as HTMLElement;
+  expect(box.firstElementChild?.getAttribute('data-overlay-attribution')).toBe('');
+  expect(box.style.width).toBe('480px');
+  const current = view;
+  await interact(() => (current.container.querySelector('[data-overlay-hide]') as HTMLButtonElement).click());
+  expect(view.container.querySelectorAll('[data-plugin-overlay]')).toHaveLength(1);
+});
+
+test('overlays are not drawn where the app says so, and wait for their region to be measured', async () => {
+  const s = overlayRig();
+  const element = document.createElement('div');
+  view = await mount(
+    <ShellContext.Provider value={s.model}>
+      <OverlayLayer hidden region={element} />
+    </ShellContext.Provider>,
+  );
+  expect(view.container.querySelector('[data-plugin-overlays]')).toBeNull();
+  await view.render(
+    <ShellContext.Provider value={s.model}>
+      <OverlayLayer region={element} />
+    </ShellContext.Provider>,
+  );
+  const layer = view.container.querySelector('[data-plugin-overlays]') as HTMLElement;
+  expect(layer.className).toContain('pointer-events-none');
+  // Confined to the region's rectangle, not the window.
+  expect(layer.style.left).toBe('0px');
+  expect(layer.style.inset).toBe('');
 });
