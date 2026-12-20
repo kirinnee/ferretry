@@ -1,6 +1,6 @@
 /**
  * The MCP Registry row in a real browser over fake data (`fixtures/row-scene.tsx`): the real row and the stylesheet that
- * ships. Set `FY_ROW_SHOTS_DIR` to keep `row-<case>-<width>-<mode>-<rounding>.png` (390 and 1280, light and dark; Studio
+ * ships. Set `FY_ROW_SHOTS_DIR` to keep `row-<case>-<width>-<mode>-<rounding>.jpg` (390 and 1280, light and dark; Studio
  * rounding and Neumorphism, the highest).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -86,7 +86,11 @@ describe('the MCP Registry row', () => {
               await tab.goto(`${origin}/?style=${style}&mode=${mode}&case=${kind}`);
               await tab.waitForSelector(`[data-add-list][data-state="${kind}"]`, { timeout: 20_000 });
               if (shotsDir !== '')
-                await tab.screenshot({ path: join(shotsDir, `row-${kind}-${name}-${mode}-${rounding}.png`) });
+                await tab.screenshot({
+                  path: join(shotsDir, `row-${kind}-${name}-${mode}-${rounding}.jpg`),
+                  type: 'jpeg',
+                  quality: 70,
+                });
               // Nothing runs off the page sideways, nothing threw, and the one action is a real button a thumb can hit.
               expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
               expect(problems).toEqual([]);
