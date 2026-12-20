@@ -23,6 +23,8 @@ export const OTHER_TOOLS = '(other tools)';
 
 /** The newest model request of a ferret: what the miss rules compare the next one to, and what a repeated record replaces. */
 export interface LastCall {
+  readonly harness: string | undefined;
+  readonly cachePolicy: 'read-only' | 'write-ttl' | undefined;
   readonly messageId: string | undefined;
   readonly at: number;
   readonly model: string | undefined;
@@ -107,6 +109,8 @@ export interface FerretFold {
   sessionTotal: number | undefined;
   last: LastCall | undefined;
   lastSettings: string | undefined;
+  /** Latest partial settings, carried across pages (Codex usage records do not carry their model). */
+  settings: { model?: string; harness?: string; effort?: string; tier?: string };
   settingsChanged: boolean;
   compactionBetween: boolean;
   /** The context the last request stated, and the largest window stated. */
@@ -142,6 +146,7 @@ export const emptyFold = (): FerretFold => ({
   sessionTotal: undefined,
   last: undefined,
   lastSettings: undefined,
+  settings: {},
   settingsChanged: false,
   compactionBetween: false,
   ctx: null,

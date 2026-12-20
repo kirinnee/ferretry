@@ -109,6 +109,8 @@ function projected(event: TranscriptEvent): { readonly event: ContextEvent; read
       return {
         event: {
           kind: 'usage',
+          harness: event.harness,
+          ...(event.cachePolicy === undefined ? {} : { cachePolicy: event.cachePolicy }),
           ...place,
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
           ...(event.turnId === undefined ? {} : { turnId: event.turnId }),
@@ -174,6 +176,7 @@ function projected(event: TranscriptEvent): { readonly event: ContextEvent; read
       return {
         event: {
           kind: 'settings',
+          harness: event.harness,
           ...place,
           ...(event.settings.model === undefined ? {} : { model: event.settings.model }),
           ...(event.settings.reasoningEffort === undefined ? {} : { effort: event.settings.reasoningEffort }),

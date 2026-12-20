@@ -8,6 +8,8 @@ const MISS_SHARE = 0.5;
 
 /** The figures of one model request the miss rules read. */
 export interface MissCall {
+  readonly harness?: string | undefined;
+  readonly cachePolicy?: 'read-only' | 'write-ttl' | undefined;
   readonly at: number;
   readonly model: string | undefined;
   /** Billed input: uncached + cache reads + cache writes. */
@@ -41,7 +43,9 @@ export function durationWords(ms: number): string {
 
 const isMiss = (call: MissCall): boolean =>
   call.billed > 0 &&
-  (call.writeKnown ? call.cacheWrite / call.billed > MISS_SHARE : call.cacheRead / call.billed < MISS_SHARE);
+  (call.cachePolicy !== 'read-only' && call.writeKnown
+    ? call.cacheWrite / call.billed > MISS_SHARE
+    : call.cacheRead / call.billed < MISS_SHARE);
 
 /**
  * WHY A CALL MISSED THE CACHE, by rules and never by guess. A call missed when most of its input was written (or, where
@@ -58,6 +62,10 @@ export function classifyMiss(call: MissCall, prev: MissCall | undefined, between
       reason: 'model-switch',
       detail: `The model changed from ${prev.model} to ${call.model}; caches are per model.`,
     };
+  // Codex reports cache reads, not a retention guarantee or why a prefix missed. Claude's TTL and write rules
+  // cannot explain it, even when a rollout happens to include cache_write_input_tokens: 0.
+  if (call.cachePolicy === 'read-only')
+    return { reason: 'unknown', detail: 'Codex reports cache reads, but no cause for this cache miss.' };
   if (between.compaction)
     return {
       reason: 'compaction',

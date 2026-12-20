@@ -123,6 +123,45 @@ describe('folding a Claude-shaped conversation into turns', () => {
 });
 
 describe('folding a Codex-shaped conversation', () => {
+  test('carries model and harness settings across pages, preserving partial settings and pricing uncached input once', () => {
+    const fold = run([settings(0, { model: 'gpt-x', harness: 'codex', effort: 'high' }), turn(0, 'started')]);
+    run(
+      [
+        settings(1, { harness: 'codex', effort: 'low' }),
+        usage(2, {
+          harness: 'codex',
+          cachePolicy: 'read-only',
+          model: undefined,
+          input: 100,
+          cacheRead: 900,
+          cacheWrite: 0,
+          output: 20,
+          reasoning: 5,
+          sessionTotal: 1_020,
+        }),
+      ],
+      fold,
+    );
+    expect(fold.turns[0]).toMatchObject({ models: ['gpt-x'], lastModel: 'gpt-x', inNew: 100, inCache: 900 });
+    expect(fold.totals).toMatchObject({ calls: 1, costMicros: 350, unpricedCalls: 0 });
+    run(
+      [
+        settings(3, { model: 'gpt-noreason', harness: 'codex' }),
+        usage(4, {
+          model: undefined,
+          cachePolicy: 'read-only',
+          input: 950,
+          cacheRead: 50,
+          cacheWrite: 0,
+          sessionTotal: 2_220,
+        }),
+      ],
+      fold,
+    );
+    expect(fold.turns[0]?.miss).toMatchObject({ reason: 'model-switch' });
+    expect(fold.last).toMatchObject({ model: 'gpt-noreason', harness: 'codex', writeKnown: false });
+  });
+
   const codex = (seconds: number, total: number, extra = {}) =>
     usage(seconds, {
       model: 'gpt-x',

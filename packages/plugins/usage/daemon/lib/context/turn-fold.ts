@@ -110,7 +110,8 @@ function recordMiss(
   turn.miss = turn.miss === null || size > turn.miss.size ? { reason, detail, calls, size } : { ...turn.miss, calls };
 }
 
-function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPricingRate[]): void {
+function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricingRate[]): void {
+  const event = { ...raw, model: raw.model ?? fold.settings.model, harness: raw.harness ?? fold.settings.harness };
   if (event.sessionTotal !== undefined) {
     if (event.sessionTotal === fold.sessionTotal) return;
     fold.sessionTotal = event.sessionTotal;
@@ -155,8 +156,10 @@ function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPric
     return;
   }
 
-  const writeKnown = event.cacheWrite !== undefined;
+  const writeKnown = event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined;
   const call: MissCall = {
+    harness: event.harness,
+    cachePolicy: event.cachePolicy,
     at,
     model: event.model,
     billed,
@@ -171,6 +174,8 @@ function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPric
       ? undefined
       : {
           at: previous.at,
+          harness: previous.harness,
+          cachePolicy: previous.cachePolicy,
           model: previous.model,
           billed: previous.billed,
           cacheRead: previous.cacheRead,
@@ -221,6 +226,8 @@ function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPric
     if (fold.misses.length > KEPT_MISSES) fold.misses.shift();
   }
   const last: LastCall = {
+    harness: event.harness,
+    cachePolicy: event.cachePolicy,
     messageId: event.messageId,
     at,
     model: event.model,
@@ -322,7 +329,12 @@ function onCompaction(fold: FerretFold, event: Extract<ContextEvent, { kind: 'co
 }
 
 function onSettings(fold: FerretFold, event: Extract<ContextEvent, { kind: 'settings' }>): void {
-  const snapshot = `${event.model ?? ''}|${event.effort ?? ''}|${event.tier ?? ''}`;
+  const settings = fold.settings;
+  if (event.model !== undefined) settings.model = event.model;
+  if (event.harness !== undefined) settings.harness = event.harness;
+  if (event.effort !== undefined) settings.effort = event.effort;
+  if (event.tier !== undefined) settings.tier = event.tier;
+  const snapshot = `${settings.model ?? ''}|${settings.effort ?? ''}|${settings.tier ?? ''}`;
   if (fold.lastSettings !== undefined && fold.lastSettings !== snapshot) fold.settingsChanged = true;
   fold.lastSettings = snapshot;
 }

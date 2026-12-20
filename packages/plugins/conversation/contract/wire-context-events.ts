@@ -26,6 +26,9 @@ interface ContextEventPlace {
 /** One model request's usage. `input` is the UNCACHED input: cache reads and writes are counted apart, never inside it. */
 interface ContextUsageEvent extends ContextEventPlace {
   readonly kind: 'usage';
+  /** Parser family: cache semantics belong to the harness, never to the presence of a zero-valued field. */
+  readonly harness?: string;
+  readonly cachePolicy?: 'read-only' | 'write-ttl';
   /** The harness's id of the reply this usage belongs to; records that share one are one request. */
   readonly messageId?: string;
   readonly turnId?: string;
@@ -81,6 +84,7 @@ interface ContextCompactionEvent extends ContextEventPlace {
 
 interface ContextSettingsEvent extends ContextEventPlace {
   readonly kind: 'settings';
+  readonly harness?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly tier?: string;
