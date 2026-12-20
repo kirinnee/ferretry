@@ -37,14 +37,14 @@ function world(
   ferrets.setCauses(ferretId('dead'), options.evidence ?? { kind: 'read', causes: [launch] });
   const conversation = fakeConversation();
   const { store, asks } = wardenAsks();
+  const redact = options.redact ?? ((text: string) => text);
   const kernel =
     options.redact === undefined
       ? fake.kernel
       : ({
           ...fake.kernel,
           redaction: {
-            read: async (work: (scope: { text(value: string): string }) => unknown) =>
-              await work({ text: options.redact }),
+            read: async (work: (scope: { text(value: string): string }) => unknown) => await work({ text: redact }),
           },
         } as unknown as KernelPorts);
   const mount = () =>
