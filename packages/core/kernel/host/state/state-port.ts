@@ -742,10 +742,10 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     },
 
     async checkedRecords(def, options) {
+      // Observational: what one caller may not read is no damage of the file's, so nothing is noted and no subsystem is ever
+      // taken out of serving by asking. The caller gets the fault; an ordinary read or write still notes a real one.
       const at = locate(def, options.name);
-      const read = await readCheckedJsonl(fs, def, at.path, at.label, options.maxBytes);
-      if (!read.ok) note(def, read.error);
-      return read;
+      return await readCheckedJsonl(fs, def, at.path, at.label, options.maxBytes);
     },
 
     async records<Shape>(def: StateFileDef<string, Shape>, name?: string): Promise<JsonlRecords<Shape>> {
