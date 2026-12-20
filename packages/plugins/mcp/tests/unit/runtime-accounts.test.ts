@@ -11,6 +11,7 @@ import type {
   RuntimeId,
   RuntimeSummary,
 } from '@ferretry/plugin-runtimes/contract';
+import { fakeClaudeCode } from '@ferretry/plugin-claude-code/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import type { McpInventory } from '../../contract/index.ts';
 import mcp from '../../daemon/index.ts';
@@ -85,10 +86,13 @@ async function world() {
       { runtime: B, profile: 'bare', mcp: [], skills: [] },
     ],
   );
+  // Claude loaded Ferretry's own tools server for these ferrets (its channel is on): the only reason the row is shown.
+  const claudeCode = fakeClaudeCode();
+  claudeCode.setToolsServerLoaded(true);
   const h = await testHost({
     plugins: [mcp],
     fakes: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
-    uses: { runtimes },
+    uses: { runtimes, claudeCode },
     config: { mcp: ITEMS },
   });
   return { h, runtimes, asked };

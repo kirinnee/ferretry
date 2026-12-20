@@ -2,3 +2,5 @@
 export * from './policy.ts';
 export * from './wire.ts';
 export * from './machines.ts';
+export * from './channel.ts';
+export * from './port.ts';

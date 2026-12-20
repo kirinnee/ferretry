@@ -46,8 +46,12 @@ export const ProjectSettingsSchema = z.strictObject({
    * `homeProfile`: the browser profile (an identity key of the Browsers plugin) this project's ferrets sign in from. Absent reads
    * as the machine's default profile. It names a profile that already exists and grants nothing, so it never waits for the owner.
    * Browsers owns what a name means and whether it exists; Projects only keeps the choice.
+   *
+   * `secure: true`: every ferret started in this project begins in secure browser mode (docs/browser-mode.md, "Secure mode"):
+   * a fresh throwaway profile, no saved logins. An agent's start can never undo it; only the owner's start can say otherwise.
+   * Absent reads as off. Turning it on only narrows, so it never waits for the owner; turning it off does.
    */
-  browser: z.strictObject({ homeProfile: PlainNameSetting.optional() }).optional(),
+  browser: z.strictObject({ homeProfile: PlainNameSetting.optional(), secure: z.boolean().optional() }).optional(),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
@@ -59,6 +63,9 @@ export const homeProfileOf = (settings: ProjectSettings | undefined): string | u
 export const mergeConsentOf = (settings: ProjectSettings | undefined): MergeConsentSetting =>
   settings?.consent?.merge ?? 'ask';
 
+/** Whether a settings file asks for secure browsing by default; an absent one does not. */
+export const secureBrowserOf = (settings: ProjectSettings | undefined): boolean => settings?.browser?.secure === true;
+
 /**
  * What an edit of a project's settings widens. A default runtime names a runtime that already exists, so it widens
  * nothing; a standing merge consent (`consent.merge: always`) is the suggested default for granting a lead its session (it
@@ -69,9 +76,14 @@ export function projectSettingsLoosens(
   after: ProjectSettings | undefined,
 ): readonly string[] {
   const rank = { never: 0, ask: 1, always: 2 } as const;
-  return rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
-    ? ['ferrets gain permission to merge pull requests of this project']
-    : [];
+  return [
+    ...(rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
+      ? ['ferrets gain permission to merge pull requests of this project']
+      : []),
+    ...(secureBrowserOf(before) && !secureBrowserOf(after)
+      ? ['ferrets started in this project no longer browse in secure mode by default']
+      : []),
+  ];
 }
 
 /**

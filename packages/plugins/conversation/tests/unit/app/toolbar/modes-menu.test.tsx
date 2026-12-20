@@ -146,8 +146,13 @@ describe('where the modes are contributed', () => {
       'lessons.ferret-lessons',
       'packs.pack-mode',
     ]);
-    // The main line is the name and the status (and whose turn it is): no mode, no Info, no Actions.
-    expect([...panelsInSlot('ferret.toolbar')].sort()).toEqual(['conversation.turn', 'ferrets.name', 'ferrets.status']);
+    // The main line is the name, the status (and why it stopped or its ladder step, shown only then) and whose turn it is: no mode, no Info, no Actions.
+    expect([...panelsInSlot('ferret.toolbar')].sort()).toEqual([
+      'conversation.turn',
+      'ferrets.name',
+      'ferrets.status',
+      'warden.ferret-why',
+    ]);
     // Info and every Action are one click behind the same one menu.
     expect([...panelsInSlot(FERRET_MENU_SLOT)].sort()).toEqual(['ferrets.actions', 'ferrets.info']);
   });
