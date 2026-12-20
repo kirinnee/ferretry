@@ -158,7 +158,7 @@ test('b: a later epoch replaces an older one; an older epoch never does; the sam
   expect((await cache.load('d1'))[0]).toMatchObject({ value: 'again', asOf: 99 });
 });
 
-test('b: a rollback the server made explicit is written; a smaller number alone is not enough', async () => {
+test('b: an older reset drops a contradicted copy; an ordinary smaller write leaves it alone', async () => {
   const cache = new MemorySyncCache();
   await cache.commit('d1', [held('a:1', 7)], []);
   await cache.commit('d1', [held('a:1', 3)], []);
@@ -169,7 +169,7 @@ test('b: a rollback the server made explicit is written; a smaller number alone 
   expect((await cache.load('d1'))[0]?.version.seq).toBe(3);
 });
 
-test('b: a reset the daemon sends in answer to the version held (it is ahead of the head) is that explicit rollback', async () => {
+test('b: an explicit rollback lowers the view; idle rebuilds its contradicted cached copy', async () => {
   const cache = new MemorySyncCache();
   await cache.commit('d1', [held('a:1', 7)], []);
   const { store, transport, timers } = await rig({ cache });

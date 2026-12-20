@@ -118,7 +118,7 @@ test('a key a page replaced with one of its own wipes the daemon: its rows are a
   expect((await cache.load('d1')).map(held => held.id)).toEqual(['a:2']);
 });
 
-test('supersedes: the same or a later version, or an explicit rollback; never an older one by number alone', () => {
+test('supersedes: only the same or a later version may replace a cached copy', () => {
   const at = (epoch: number, seq: number) => ({ epoch, seq });
   expect(supersedes({ version: at(1, 1) }, undefined)).toBe(true);
   expect(supersedes({ version: at(1, 2) }, at(1, 2))).toBe(true);
