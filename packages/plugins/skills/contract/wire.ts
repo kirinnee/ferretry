@@ -5,6 +5,7 @@
  *
  * Inlined foreign pieces (a contract imports no other plugin's): the harness key (`claude` → `claude-code`, the plugin id), read through `harness-layout.ts`.
  */
+import { installOrigin } from '@ferretry/std';
 import { z } from 'zod';
 import { SkillsHarnessKeySchema } from './harness-layout.ts';
 
@@ -115,17 +116,20 @@ export const SkillsItemSchema = z
     clonedFromDaemon: NonEmptyString.optional(),
     clonedFromKey: NonEmptyString.optional(),
     installedFrom: z
-      .strictObject({
-        publisher: NonEmptyString,
-        publisherName: NonEmptyString,
-        catalogId: NonEmptyString,
-        catalogName: NonEmptyString,
-        itemId: NonEmptyString,
-        kind: z.enum(['skill', 'mcp']),
-        name: NonEmptyString,
-        version: z.number().int().min(1),
-        digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
-      })
+      .preprocess(
+        installOrigin,
+        z.strictObject({
+          publisher: NonEmptyString,
+          publisherName: NonEmptyString,
+          registryId: NonEmptyString,
+          registryName: NonEmptyString,
+          itemId: NonEmptyString,
+          kind: z.enum(['skill', 'mcp']),
+          name: NonEmptyString,
+          version: z.number().int().min(1),
+          digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+        }),
+      )
       .optional(),
   })
   .check(ctx => {

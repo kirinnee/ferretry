@@ -49,6 +49,7 @@ import { SessionProvenanceStamper } from '../lib/session/provenance/stamper.ts';
 import type { SessionSpawnRequest } from '../lib/session/provenance/types.ts';
 import { SessionConfigSchema, SessionStateSchema } from '../lib/protocol/session.ts';
 import { currentLaunchFast } from '../lib/session/launch/index.ts';
+import { launchFacts } from '../lib/ferrets/launch-facts.ts';
 import { markedHealth } from '../lib/ferrets/health-mark.ts';
 import { endedDocument, restoredDocument } from '../lib/ferrets/login-ended.ts';
 import { MEDIA_FOLDER, QUESTION_ASKED_FILE } from '../lib/ferrets/session-stores/pane-files.ts';
@@ -197,6 +198,7 @@ export class SessionFiles {
       write: async (id, environment) => await this.environmentStore(id).write(id, environment),
     };
     this.port = {
+      launchFacts: ferret => launchFacts(this.deps.storage, ferret),
       prepare: async ferret => await this.prepare(ferret),
       stamp: async request => await this.stampAtStart(request),
       carry: async ferret => await this.carryOnResume(ferret),

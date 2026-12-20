@@ -67,6 +67,11 @@ export interface ContextMenuItem {
    */
   readonly separatorBefore?: boolean;
   /**
+   * A small group label the APP draws above this row (after its divider): "From plugins". It is not a menu item, so the
+   * roving index never lands on it.
+   */
+  readonly heading?: string;
+  /**
    * A TOGGLE: when set the row is a `menuitemcheckbox` that says whether it is on (`aria-checked`) and draws a check
    * at its end while on. Unset is a plain `menuitem`, so every existing menu is untouched.
    */
@@ -432,6 +437,15 @@ export function ContextMenu({ open, anchor, items, onClose, ariaLabel, triggerRe
         {items.map((item, index) => (
           <Fragment key={item.key}>
             {item.separatorBefore ? <hr className="kt-menu-sep" data-menu-separator="" /> : null}
+            {item.heading === undefined ? null : (
+              <div
+                role="presentation"
+                className="px-2 pb-0.5 pt-1 text-meta font-semibold uppercase tracking-wide text-muted"
+                data-menu-heading=""
+              >
+                {item.heading}
+              </div>
+            )}
             {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-checked is set only on the menuitemcheckbox role below */}
             <button
               type="button"

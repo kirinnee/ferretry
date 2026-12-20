@@ -51,6 +51,7 @@ export * from './tree-index.ts';
 export * from './fork.ts';
 export * from './handover.ts';
 export * from './move.ts';
+export * from './move-effort.ts';
 export * from './sessions-root.ts';
 
 /**

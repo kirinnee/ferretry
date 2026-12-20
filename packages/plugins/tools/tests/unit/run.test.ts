@@ -74,6 +74,7 @@ function probe(
     installs: { all: () => new Map([[ID_A, { tools }]]) },
     programs: {
       prepare: () => undefined,
+      state: () => ({ state: 'ready' }),
       locate: (_flake, name) => {
         located.push(name);
         return over.locate ?? { ok: true, path: `/nix/store/abc-aws/bin/${name}` };

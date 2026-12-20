@@ -93,6 +93,8 @@ export type SessionMoveFailure =
    * retry of a request that cannot succeed.
    */
   | 'unservable_model'
+  /** The caller's `keep` (the model and effort the move must not change) no longer holds, or the plan would change them. */
+  | 'keep_changed'
   /** The preflight found in-flight work it will not destroy, or could not rule some out. */
   | 'refused'
   /**
@@ -147,6 +149,8 @@ export interface SessionMoveSubsystem {
       readonly forceInflight: boolean;
       /** The validated source; checked under the same serial lock as manual moves. Never set by the route. */
       readonly expectedAgent?: string;
+      /** What the move must not change (`MoveOptions.keep`): refused under the lock, before any stop, when the plan would. Never set by the route. */
+      readonly keep?: { readonly model: string; readonly effort?: string };
       /** The `fy` process that made the request, when it sent its pid: see `requesterCall`. Honoured only for a self-move (`movedBy` is `session:<this session>`). */
       readonly requesterPid?: number;
       /** Omitted, the bound conversation is resumed or the move refused. */
@@ -195,6 +199,7 @@ const REFUSALS: Readonly<Record<SessionMoveFailure, { readonly status: number; r
   // 409 for the same reason as `harness_mismatch` below: the account is a good target and this
   // particular pairing is not, so the remedy is a different request rather than the same one later.
   unservable_model: { status: 409, code: 'unservable_model' },
+  keep_changed: { status: 409, code: 'keep_changed' },
   // 409 rather than 403: the session's own condition refuses this, and it is answerable — the
   // caller waits for the work to finish, or stops it deliberately, and asks again.
   refused: { status: 409, code: 'move_refused' },

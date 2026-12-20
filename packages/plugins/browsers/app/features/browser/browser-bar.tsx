@@ -111,7 +111,7 @@ export function BrowserBar({
     event.preventDefault();
     onNavigate();
   };
-  const stepClass = 'min-h-[44px] min-w-[32px] shrink-0 justify-center p-0 sm:min-w-[44px]';
+  const stepClass = 'shrink-0 justify-center p-0';
   const stepFor = (part: 'back' | 'forward' | 'reload') =>
     part === 'forward' ? `${stepClass} max-sm:hidden` : stepClass;
   const step = (part: 'back' | 'forward' | 'reload', control: BrowserBarStep) => (
@@ -135,7 +135,7 @@ export function BrowserBar({
     <div className="fy-browser-bar-frame shrink-0" data-browser-bar-frame="">
       <header
         ref={barRef}
-        className="fy-browser-bar relative flex min-h-[52px] items-center gap-1 border-b border-border-soft px-1.5 py-1"
+        className="fy-browser-bar relative flex items-center gap-1 border-b border-border-soft px-1.5 py-1"
         data-browser-bar=""
       >
         {pages === undefined ? null : (
@@ -148,7 +148,7 @@ export function BrowserBar({
             title={`${name} — switch page`}
             data-browser-trigger="pages"
             data-browser-bar-part="page"
-            className="inline-flex min-h-[44px] max-w-[4rem] shrink-0 items-center gap-0.5 rounded-control px-1 min-[420px]:max-w-[5.5rem] min-[420px]:px-1.5 text-ui font-medium text-fg hover:bg-accent-soft sm:max-w-[9rem]"
+            className="inline-flex max-w-[4rem] shrink-0 items-center gap-0.5 rounded-control px-1 min-[420px]:max-w-[5.5rem] min-[420px]:px-1.5 text-ui font-medium text-fg hover:bg-accent-soft sm:max-w-[9rem]"
           >
             <Globe2 size={14} aria-hidden="true" className="shrink-0 text-muted" />
             <span className="hidden min-w-0 truncate min-[420px]:inline">{name}</span>
@@ -157,7 +157,7 @@ export function BrowserBar({
         )}
 
         <form onSubmit={submit} className="flex min-w-0 flex-1" data-browser-bar-part="address">
-          <label className="flex min-h-[40px] min-w-0 flex-1 items-center gap-1 rounded-control border border-strong bg-surface-2 px-1.5 sm:px-2">
+          <label className="flex min-h-[var(--control-h-desktop)] min-w-0 flex-1 items-center gap-1 rounded-control border border-strong bg-surface-2 px-1.5 sm:px-2">
             <span className="sr-only">URL or DuckDuckGo search</span>
             <Search size={13} aria-hidden="true" className="hidden shrink-0 text-muted sm:block" />
             <input
@@ -178,7 +178,7 @@ export function BrowserBar({
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              className="h-9 w-0 min-w-0 flex-1 truncate border-0 bg-transparent p-0 shadow-none outline-none font-mono text-meta text-fg max-sm:text-[11px] placeholder:text-muted"
+              className="h-[var(--control-h-desktop)] w-0 min-w-0 flex-1 truncate border-0 bg-transparent p-0 shadow-none outline-none font-mono text-meta text-fg max-sm:text-[11px] placeholder:text-muted"
             />
           </label>
           {/* Enter is Go: a visible button would take 44px from the address for a thing the keyboard does. */}
@@ -199,10 +199,12 @@ export function BrowserBar({
             data-browser-trigger="chip"
             data-attention={chip.attention ? '' : undefined}
             data-tone={chip.tone}
-            className="kt-badge inline-flex min-h-[32px] items-center gap-1 px-1.5 max-sm:tracking-normal sm:max-w-[10rem]"
+            className="kt-badge inline-flex min-h-[var(--control-h-sm-desktop)] items-center gap-1 px-1.5 max-sm:tracking-normal sm:max-w-[10rem]"
           >
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current max-sm:hidden" />
-            <span className="min-w-0 truncate">{chip.label}</span>
+            <span className="min-w-0 truncate" data-browser-chip-label="">
+              {chip.label}
+            </span>
           </button>
           {open === 'chip' && (
             <div
@@ -231,7 +233,7 @@ export function BrowserBar({
             aria-label="Browser controls"
             title={menuTitle}
             data-browser-trigger="menu"
-            className="min-h-[44px] min-w-[32px] justify-center p-0 sm:min-w-[44px]"
+            className="justify-center p-0"
           >
             <MoreVertical size={16} aria-hidden="true" />
           </Button>
