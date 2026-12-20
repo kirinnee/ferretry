@@ -23,7 +23,7 @@ const client = {
     if (path === '/v1/registry-links') return { links: [], max: 50 };
     const pressed = init?.quiet === false;
     seen.__registryReads.push(pressed ? false : null);
-    if (!pressed && !_path.includes('sourceState'))
+    if (!pressed && !path.includes('sourceState'))
       throw new DaemonCallError(500, 'unreadable', 'This machine did not answer the list of registries.');
     return {
       registries: [
