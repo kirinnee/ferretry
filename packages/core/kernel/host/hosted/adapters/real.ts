@@ -47,7 +47,7 @@ async function makePrivateFolder(path: string): Promise<void> {
  * read (a cwd `.env` would rewrite the process's environment, a cwd `bunfig` preload would run that directory's code inside
  * it): the same two things the release build turns off (`autoloadDotenv`, `autoloadBunfig`).
  */
-export const SOURCE_LAUNCH_FLAGS = ['--no-env-file', '--config=/dev/null'] as const;
+const SOURCE_LAUNCH_FLAGS = ['--no-env-file', '--config=/dev/null'] as const;
 
 /**
  * What the daemon runs a hosted process with, from the facts of THIS process: its own executable (or `bun` and its entry

@@ -34,11 +34,11 @@ export interface OpenLocalWorkerDbOptions {
 const failure = (message: string): DbFailure => ({ kind: 'failed', message });
 
 /** The format number this store stamps (`PRAGMA user_version`) on a file it builds, and accepts exactly. */
-export const LOCAL_FORMAT = 1;
+const LOCAL_FORMAT = 1;
 
 /** Opens a folder or file by descriptor, never through a link; the caller closes it. */
 const openNoFollow = (path: string, flags: number, mode?: number): number =>
-  openSync(path, flags | constants.O_NOFOLLOW | constants.O_CLOEXEC, mode);
+  openSync(path, flags | constants.O_NOFOLLOW, mode);
 
 /**
  * The folder must be a real directory (not a link), owned by this process's user and private (`0700`): checked on the
