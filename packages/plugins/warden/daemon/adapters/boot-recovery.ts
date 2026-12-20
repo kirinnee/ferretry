@@ -1,30 +1,70 @@
 import type { AutoResumeDecideInput } from '@ferretry/core-ferrets/contract';
-import type { HookDecision, StatePort } from '@ferretry/kernel/contract';
+import type { Clock, HookDecision, StatePort } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import { WARDEN_BOOT_RECOVERY, type BootRecoveryRow } from '../../contract/boot-recovery.ts';
 
-/** An independent file: sweep snapshots cannot overwrite obligations received while a sweep is running. */
+/** Token matching makes a late write or an old sweep powerless over a newer handoff. */
 export class StateBootRecovery {
-  constructor(private readonly state: StatePort) {}
+  private readonly granted = new Set<string>();
+  private readonly mounted: Promise<void>;
 
-  async owed(): Promise<readonly BootRecoveryRow[]> {
+  constructor(
+    private readonly state: StatePort,
+    private readonly clock: Pick<Clock, 'after'>,
+  ) {
+    // Only rows present at mount, or handoffs this process actually granted, can be swept here.
+    this.mounted = this.read()
+      .then(rows => {
+        for (const row of rows) this.granted.add(row.token);
+      })
+      .catch(() => undefined);
+  }
+
+  private async read(): Promise<readonly BootRecoveryRow[]> {
     const read = await this.state.read(WARDEN_BOOT_RECOVERY);
     if (!read.ok) throw new Error('boot recovery ledger could not be read');
     return read.value?.owed ?? [];
   }
 
-  async close(ferret: string): Promise<void> {
-    const saved = await this.state.update(WARDEN_BOOT_RECOVERY, current => ({
-      format: 1 as const,
-      owed: (current?.owed ?? []).filter(row => row.ferret !== ferret),
-    }));
-    if (!saved.ok) throw new Error('boot recovery ledger could not be closed');
+  async owed(): Promise<readonly BootRecoveryRow[]> {
+    await this.mounted;
+    return (await this.read()).filter(row => this.granted.has(row.token));
   }
 
-  /** No opinion means allow:true, NOT undefined (which the kernel treats as an unanswered refusal).
-   * This high priority taker can say no before Runtimes: core preserves the taker's own no. On a switch ask
-   * it always passes through, so only Runtimes' own yes can switch the core pass on.
-   * The caller lends cached settings/boot identity; the only IO in the hook is this durable update.
-   */
+  async close(row: BootRecoveryRow): Promise<void> {
+    const saved = await this.state.update(WARDEN_BOOT_RECOVERY, current => ({
+      format: 1 as const,
+      owed: (current?.owed ?? []).filter(item => item.token !== row.token),
+    }));
+    if (!saved.ok) throw new Error('boot recovery ledger could not be closed');
+    this.granted.delete(row.token);
+  }
+
+  async change(
+    row: BootRecoveryRow,
+    phase: BootRecoveryRow['phase'],
+    word?: BootRecoveryRow['word'],
+  ): Promise<boolean> {
+    let changed = false;
+    const saved = await this.state.update(WARDEN_BOOT_RECOVERY, current => ({
+      format: 1 as const,
+      owed: (current?.owed ?? []).map(item => {
+        if (
+          item.token !== row.token ||
+          item.phase === 'telling' ||
+          phase === 'owed' ||
+          (phase === 'starting' && item.phase !== 'owed')
+        )
+          return item;
+        changed = true;
+        return { ...item, phase, ...(word === undefined ? {} : { word }) };
+      }),
+    }));
+    if (!saved.ok) throw new Error('boot recovery ledger could not be changed');
+    return changed;
+  }
+
+  /** No opinion is allow:true. A durable handoff must win within two seconds on the kernel clock. */
   async take(
     input: AutoResumeDecideInput,
     allowed: boolean,
@@ -32,18 +72,44 @@ export class StateBootRecovery {
     bootId: string | undefined,
   ): Promise<HookDecision> {
     if (input.ask === 'switch' || !allowed || bootId === undefined || bootId === 'unknown') return { allow: true };
-    try {
-      const saved = await this.state.update(WARDEN_BOOT_RECOVERY, current => ({
-        format: 1 as const,
-        owed: [
-          ...(current?.owed ?? []).filter(row => row.ferret !== input.ferret),
-          { ferret: input.ferret, askedAt: at, bootId },
-        ],
-      }));
-      if (saved.ok) return { allow: false, reason: 'Warden brings it back in its own time' };
-    } catch {
-      // No durable handoff: core retains ownership.
-    }
-    return { allow: true };
+    const row: BootRecoveryRow = {
+      ferret: input.ferret,
+      askedAt: at,
+      bootId,
+      token: crypto.randomUUID(),
+      phase: 'owed',
+    };
+    let voided = false;
+    let cancel = (): void => {};
+    const deadline = new Promise<false>(resolve => {
+      cancel = this.clock.after(milliseconds(2000), () => {
+        voided = true;
+        resolve(false);
+      });
+    });
+    const durable = (async () => {
+      try {
+        await this.mounted;
+        const saved = await this.state.update(WARDEN_BOOT_RECOVERY, current => {
+          if (voided) return current ?? { format: 1 as const, owed: [] };
+          return {
+            format: 1 as const,
+            owed: [...(current?.owed ?? []).filter(item => item.ferret !== row.ferret), row],
+          };
+        });
+        if (voided) {
+          if (saved.ok) await this.close(row);
+          return false;
+        }
+        if (!saved.ok) return false;
+        this.granted.add(row.token);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    const accepted = await Promise.race([durable, deadline]);
+    cancel();
+    return accepted ? { allow: false, reason: 'Warden brings it back in its own time' } : { allow: true };
   }
 }

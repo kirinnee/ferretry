@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
+import { fixedClock } from '@ferretry/kernel/testing';
 import { StateBootRecovery } from '../../daemon/adapters/boot-recovery.ts';
 import { WARDEN_BOOT_RECOVERY } from '../../contract/boot-recovery.ts';
 import { wardenState } from '../support/kernel.ts';
@@ -8,36 +9,164 @@ import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 const at = '2026-12-20T01:00:00.000Z';
 const input = { ask: 'runtime' as const, ferret: ferretId('lost'), harness: 'claude-code' as const, runtime: 'work' };
 
-test('only a durable runtime handoff refuses core; the obligation survives a new service and closes durably', async () => {
+const tick = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+
+test('only a durable runtime handoff refuses core; tokens survive mount and all mutations match them', async () => {
   const state = wardenState();
-  const ledger = new StateBootRecovery(state);
+  const clock = fixedClock(at);
+  const ledger = new StateBootRecovery(state, clock);
   expect(await ledger.owed()).toEqual([]);
   expect(await ledger.take({ ask: 'switch' }, true, at, 'boot')).toEqual({ allow: true });
   for (const boot of [undefined, 'unknown']) expect(await ledger.take(input, true, at, boot)).toEqual({ allow: true });
   expect(await ledger.take(input, false, at, 'boot')).toEqual({ allow: true });
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
+  const old = (await ledger.owed())[0]!;
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
-  const restarted = new StateBootRecovery(state);
-  expect(await restarted.owed()).toEqual([{ ferret: 'lost', askedAt: at, bootId: 'boot' }]);
-  await restarted.close('lost');
+  const restarted = new StateBootRecovery(state, clock);
+  const row = (await restarted.owed())[0]!;
+  expect(row).toMatchObject({ ferret: 'lost', askedAt: at, bootId: 'boot', phase: 'owed' });
+  expect(row.token).not.toBe(old.token);
+  expect(await restarted.change(old, 'starting')).toBe(false);
+  await restarted.close(old);
+  expect(await restarted.owed()).toHaveLength(1);
+  expect(await restarted.change(row, 'starting')).toBe(true);
+  expect(await restarted.change(row, 'telling', { key: 'refused', reason: 'no login' })).toBe(true);
+  expect((await restarted.owed())[0]?.word?.reason).toBe('no login');
+  await restarted.close(row);
   expect(await ledger.owed()).toEqual([]);
-  await restarted.close('absent');
-  const empty = new StateBootRecovery(wardenState());
-  await empty.close('absent');
+  await restarted.close(old);
+  const empty = new StateBootRecovery(wardenState(), clock);
+  await empty.close(row);
 });
 
-test('a failed or damaged write leaves ownership with core; damaged ledgers cannot grant a launch', async () => {
+test('failed, damaged and thrown writes leave ownership with core; read/change/close fail closed', async () => {
   const state = wardenState();
+  const clock = fixedClock(at);
   state.folder.plant(WARDEN_BOOT_RECOVERY, '{broken');
-  const damaged = new StateBootRecovery(state);
+  const damaged = new StateBootRecovery(state, clock);
   expect((await damaged.take(input, true, at, 'boot')).allow).toBe(true);
   await expect(damaged.owed()).rejects.toThrow('could not be read');
-  await expect(damaged.close('lost')).rejects.toThrow('could not be closed');
-  const throws = new StateBootRecovery({
-    ...state,
-    update: async () => {
-      throw new Error('disk unavailable');
-    },
-  } as StatePort);
+  const row = { ferret: 'lost', askedAt: at, bootId: 'boot', token: 'token', phase: 'owed' as const };
+  await expect(damaged.close(row)).rejects.toThrow('could not be closed');
+  await expect(damaged.change(row, 'starting')).rejects.toThrow('could not be changed');
+  const throws = new StateBootRecovery(
+    {
+      ...state,
+      update: async () => {
+        throw new Error('disk unavailable');
+      },
+    } as StatePort,
+    clock,
+  );
   expect((await throws.take(input, true, at, 'boot')).allow).toBe(true);
+});
+
+test('two-second deadline allows core, excludes ungranted rows, and erases a write that completes late by its token', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  let release!: () => void;
+  let wrote!: () => void;
+  const written = new Promise<void>(resolve => {
+    wrote = resolve;
+  });
+  const slow = {
+    ...state,
+    update: async (...args: Parameters<StatePort['update']>) => {
+      const saved = await state.update(...args);
+      wrote();
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return saved;
+    },
+  } as StatePort;
+  const ledger = new StateBootRecovery(slow, clock);
+  const taking = ledger.take(input, true, at, 'boot');
+  await written;
+  expect(await ledger.owed()).toEqual([]);
+  await clock.advance(2000);
+  expect(await taking).toEqual({ allow: true });
+  // A newer handoff must survive the late cleanup of the void token.
+  const newer = new StateBootRecovery(state, clock);
+  expect((await newer.take(input, true, at, 'boot')).allow).toBe(false);
+  release();
+  await tick();
+  // Cleanup itself uses the slow port; release that completion too.
+  release();
+  await tick();
+  expect((await newer.owed())[0]?.token).not.toBeUndefined();
+});
+
+test('a never-settling update is bounded and a completed handoff cancels its deadline', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  const ledger = new StateBootRecovery(
+    { ...state, update: async () => await new Promise<never>(() => {}) } as StatePort,
+    clock,
+  );
+  const taking = ledger.take(input, true, at, 'boot');
+  await clock.advance(2000);
+  expect(await taking).toEqual({ allow: true });
+  const normal = new StateBootRecovery(state, clock);
+  expect((await normal.take(input, true, at, 'boot')).allow).toBe(false);
+  await clock.advance(2000);
+  expect(await normal.owed()).toHaveLength(1);
+});
+
+test('a void handoff whose transform runs late cannot replace a newer token', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  let release!: () => void;
+  const delayed = {
+    ...state,
+    update: async (...args: Parameters<StatePort['update']>) => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return await state.update(...args);
+    },
+  } as StatePort;
+  const old = new StateBootRecovery(delayed, clock);
+  const take = old.take(input, true, at, 'boot');
+  await tick();
+  await clock.advance(2000);
+  expect(await take).toEqual({ allow: true });
+  const newer = new StateBootRecovery(state, clock);
+  expect((await newer.take(input, true, at, 'boot')).allow).toBe(false);
+  const token = (await newer.owed())[0]?.token;
+  release();
+  await tick();
+  release();
+  await tick();
+  expect((await newer.owed())[0]?.token).toBe(token);
+});
+
+test('a token cannot be started twice or rewrite a fixed telling outcome', async () => {
+  const state = wardenState();
+  const ledger = new StateBootRecovery(state, fixedClock(at));
+  await ledger.take(input, true, at, 'boot');
+  const row = (await ledger.owed())[0]!;
+  expect(await ledger.change(row, 'starting')).toBe(true);
+  expect(await ledger.change(row, 'starting')).toBe(false);
+  expect(await ledger.change(row, 'owed')).toBe(false);
+  expect(await ledger.change(row, 'telling', { key: 'first', reason: 'fixed word' })).toBe(true);
+  expect(await ledger.change(row, 'telling', { key: 'second', reason: 'stale decision' })).toBe(false);
+  expect(await ledger.change(row, 'starting')).toBe(false);
+  expect((await ledger.owed())[0]?.word).toEqual({ key: 'first', reason: 'fixed word' });
+});
+
+test('a telling row without a fixed word is damaged state and cannot transfer boot ownership', async () => {
+  const state = wardenState();
+  state.folder.plant(
+    WARDEN_BOOT_RECOVERY,
+    JSON.stringify({
+      format: 1,
+      owed: [{ ferret: 'lost', askedAt: at, bootId: 'boot', token: 'bad', phase: 'telling' }],
+    }),
+  );
+  const ledger = new StateBootRecovery(state, fixedClock(at));
+  await expect(ledger.owed()).rejects.toThrow('could not be read');
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(true);
 });

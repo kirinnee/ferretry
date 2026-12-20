@@ -125,6 +125,7 @@ export const ferretSummary = (id: FerretId = FERRET): FerretSummary =>
 export function fakeFerrets(known: readonly FerretSummary[] = [ferretSummary()]): FerretsApi {
   return {
     get: async id => known.find(ferret => ferret.id === id),
+    launchFacts: async () => undefined,
     resolve: async reference => {
       const found = known.find(
         ferret => ferret.id === reference || ferret.name.toLowerCase() === reference.toLowerCase(),

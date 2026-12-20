@@ -1,0 +1,450 @@
+import { expect, test } from 'bun:test';
+import type { StatePort } from '@ferretry/kernel/contract';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { StateBootRecovery } from '../../daemon/adapters/boot-recovery.ts';
+import { BootRevive } from '../../daemon/lib/boot-revive.ts';
+import { WARDEN_BOOT_RECOVERY, type BootRecoveryRow } from '../../contract/boot-recovery.ts';
+import { WardenReviveService, type WardenRevivePorts } from '../../daemon/lib/revive-service.ts';
+import { DEFAULT_WARDEN_CONFIG } from '../../daemon/lib/protocol.ts';
+import { EMPTY_REVIVE_STATE, type ReviveState, type ReviveSubject } from '../../daemon/lib/revive.ts';
+import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { fakeKernel } from '../support/kernel.ts';
+
+const NOW = Date.parse('2026-12-20T01:00:00.000Z');
+const at = (delta = 0) => new Date(NOW + delta).toISOString();
+const config = { ...DEFAULT_WARDEN_CONFIG, enabled: true };
+const view = (id: string, status = 'failed'): WardenSessionView =>
+  ({
+    config: { id, mode: 'auto', agent: 'work' },
+    state: { status, finishedAt: at(-60_000) },
+    hasLiveMonitor: false,
+  }) as WardenSessionView;
+
+async function world(ids = ['a']) {
+  const fake = fakeKernel({ start: at() });
+  const state = fake.kernel.state;
+  const current = new Map(ids.map(id => [id, view(id)]));
+  const notices: string[] = [];
+  const sends = new Map<string, LeadRequest>();
+  const starts: string[] = [];
+  const journal: string[] = [];
+  let memory: ReviveState = EMPTY_REVIVE_STATE;
+  const ports: WardenRevivePorts = {
+    recovery: new StateBootRecovery(state, fake.clock),
+    current: async id => current.get(id),
+    events: {
+      read: async () => [{ type: 'session.exited', time: at(-60_000), data: { status: 'failed', pane: 'gone' } }],
+      emit: async () => {},
+    },
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'start', bootId: 'boot-1', at: at(-120_000) }] }),
+    },
+    autoResume: async () => true,
+    spendHeld: async () => undefined,
+    ownerHold: async () => undefined,
+    tmuxReady: async () => true,
+    sleep: async () => {},
+    notifyOwner: async () => {},
+    recoveryFault: async () => {
+      notices.push('ledger');
+    },
+    journal: {
+      record: type => {
+        journal.push(type);
+      },
+    },
+    lead: async request => {
+      sends.set(request.causeKey, request);
+      return 'pending';
+    },
+    resume: async id => {
+      starts.push(id);
+      current.set(id, view(id, 'running'));
+      return { ok: true };
+    },
+  };
+  const seed = async (id: string) => {
+    const ledger = ports.recovery as StateBootRecovery;
+    expect(
+      (
+        await ledger.take(
+          { ask: 'runtime', ferret: ferretId(id), harness: 'claude-code', runtime: 'work' },
+          true,
+          at(),
+          'boot-2',
+        )
+      ).allow,
+    ).toBe(false);
+  };
+  for (const id of ids) await seed(id);
+  const mount = () => new WardenReviveService(ports);
+  const run = async (service = mount(), fleet = [...current.values()], nowMs = NOW) =>
+    await service.run({ fleet, config, revive: memory, nowMs }, async next => {
+      memory = next;
+    });
+  const remount = (port: StatePort = state) => {
+    Object.assign(ports, { recovery: new StateBootRecovery(port, fake.clock) });
+    return mount();
+  };
+  return {
+    ...fake,
+    state,
+    ports,
+    current,
+    sends,
+    starts,
+    notices,
+    journal,
+    seed,
+    run,
+    remount,
+    mount,
+    memory: () => memory,
+    setMemory: (next: ReviveState) => {
+      memory = next;
+    },
+    rows: async () => {
+      const read = await state.read(WARDEN_BOOT_RECOVERY);
+      if (!read.ok) throw new Error('test ledger is damaged');
+      return read.value?.owed ?? [];
+    },
+  };
+}
+
+test('a handoff arriving after the fleet snapshot is judged from Ferrets, including a snapshot that omitted it', async () => {
+  for (const fleet of [[view('a', 'running')], []]) {
+    const w = await world([]);
+    w.current.set('a', view('a'));
+    let once = false;
+    (w.ports as { autoResume: WardenRevivePorts['autoResume'] }).autoResume = async () => {
+      if (!once) {
+        once = true;
+        await w.seed('a');
+      }
+      return true;
+    };
+    await w.run(w.mount(), fleet);
+    expect(w.starts).toEqual(['a']);
+    expect(await w.rows()).toEqual([]);
+  }
+});
+
+for (const step of ['starting', 'telling', 'told', 'closed'] as const)
+  test(`daemon death immediately after durable ${step} is reconciled by a remount, without a second launch`, async () => {
+    const w = await world();
+    let crashed = false;
+    const state = {
+      ...w.state,
+      update: async (...args: Parameters<StatePort['update']>) => {
+        const saved = await w.state.update(...args);
+        const phase = (await w.rows())[0]?.phase;
+        if (
+          !crashed &&
+          ((step === 'starting' && phase === 'starting') ||
+            (step === 'telling' && phase === 'telling') ||
+            (step === 'closed' && phase === undefined))
+        ) {
+          crashed = true;
+          throw new Error('daemon lost after durable step');
+        }
+        return saved;
+      },
+    } as StatePort;
+    const originalLead = w.ports.lead!;
+    (w.ports as { lead: WardenRevivePorts['lead'] }).lead = async request => {
+      const outcome = await originalLead(request);
+      if (!crashed && step === 'told') {
+        crashed = true;
+        throw new Error('daemon lost after telling');
+      }
+      return outcome;
+    };
+    (w.ports as { resume: WardenRevivePorts['resume'] }).resume = async id => {
+      w.starts.push(id);
+      return { ok: false, reason: 'no login' };
+    };
+    await expect(w.run(w.remount(state))).rejects.toThrow('daemon lost');
+    expect(crashed).toBe(true);
+    expect(w.starts).toHaveLength(step === 'starting' ? 0 : 1);
+    await w.run(w.remount());
+    await w.run(w.remount());
+    expect(w.starts).toHaveLength(step === 'starting' ? 0 : 1);
+    expect(
+      [...w.sends.values()].filter(row => row.cause.kind === 'died' && row.cause.outcome.status === 'left'),
+    ).toHaveLength(1);
+    if (step === 'starting') expect(JSON.stringify([...w.sends.values()])).toContain('cannot tell whether it did');
+    expect(await w.rows()).toEqual([]);
+  });
+
+test('an accepted launch is settled before removal; remount never starts it again after a close crash', async () => {
+  const w = await world();
+  const state = {
+    ...w.state,
+    update: async (...args: Parameters<StatePort['update']>) => {
+      const saved = await w.state.update(...args);
+      if ((await w.rows()).length === 0) throw new Error('daemon lost after acceptance');
+      return saved;
+    },
+  } as StatePort;
+  await expect(w.run(w.remount(state))).rejects.toThrow('daemon lost');
+  await w.run(w.remount());
+  expect(w.starts).toEqual(['a']);
+});
+
+test('expiry has a distinct durable word after a hold at exactly the same askedAt and death time', async () => {
+  const w = await world();
+  const row = (await w.rows())[0]!;
+  await w.state.write(WARDEN_BOOT_RECOVERY, { format: 1, owed: [{ ...row, askedAt: at(-60_000) }] });
+  (w.ports as { spendHeld: WardenRevivePorts['spendHeld'] }).spendHeld = async () => 'budget held';
+  await w.run();
+  expect(w.sends.size).toBe(1);
+  await w.run(w.remount(), [view('a')], NOW + 86_400_000);
+  expect(w.sends.size).toBe(2);
+  expect([...w.sends.keys()].some(key => key.endsWith('@expired'))).toBe(true);
+  expect(w.starts).toEqual([]);
+  expect(await w.rows()).toEqual([]);
+});
+
+test('the same two quick deaths open only one breaker, while their obligations remain eligible', async () => {
+  const w = await world(['a', 'b']);
+  w.setMemory({
+    ...EMPTY_REVIVE_STATE,
+    sessions: Object.fromEntries(['a', 'b'].map(id => [id, { revivedAt: at(-120_000), attempts: 1, crashRevives: 0 }])),
+  });
+  await w.run();
+  const until = w.memory().breaker!.until;
+  expect(w.starts).toEqual([]);
+  expect(await w.rows()).toHaveLength(2);
+  await w.run(w.remount(), [view('a'), view('b')], Date.parse(until) + 1);
+  expect(w.starts).toEqual(['a', 'b']);
+  expect(w.journal.filter(type => type === 'fleet.warden_revive_breaker_opened')).toHaveLength(1);
+});
+
+for (const during of ['focus', 'hold', 'accounting'] as const)
+  for (const switched of [false, undefined])
+    test(`last switch read ${String(switched)} after ${during} holds or settles without a launch or word`, async () => {
+      const w = await world();
+      let on: boolean | undefined = true;
+      (w.ports as { autoResume: WardenRevivePorts['autoResume'] }).autoResume = async () => on;
+      if (during === 'focus')
+        (w.ports as { focusCard: WardenRevivePorts['focusCard'] }).focusCard = async () => {
+          on = switched;
+          return undefined;
+        };
+      if (during === 'hold') {
+        let reads = 0;
+        (w.ports as { ownerHold: WardenRevivePorts['ownerHold'] }).ownerHold = async () => {
+          if (++reads === 2) on = switched;
+          return undefined;
+        };
+      }
+      await w.mount().run({ fleet: [view('a')], config, revive: undefined, nowMs: NOW }, async () => {
+        if (during === 'accounting') on = switched;
+      });
+      expect(w.starts).toEqual([]);
+      expect(w.sends.size).toBe(0);
+      expect(await w.rows()).toHaveLength(switched === false ? 0 : 1);
+    });
+
+test('an unreadable ledger stops boot ownership only, says so once, and ordinary same-boot crash revival still runs', async () => {
+  const w = await world([]);
+  w.current.set('ordinary', view('ordinary'));
+  const state = w.state as ReturnType<typeof fakeKernel>['kernel']['state'];
+  await state.write(WARDEN_BOOT_RECOVERY, { format: 1, owed: [] });
+  const damaged = {
+    ...state,
+    read: async (...args: Parameters<StatePort['read']>) => {
+      if (args[0] === WARDEN_BOOT_RECOVERY) throw new Error('unreadable ledger');
+      return await state.read(...args);
+    },
+  } as StatePort;
+  (w.ports as { boot: WardenRevivePorts['boot'] }).boot = {
+    bootId: async () => 'boot-2',
+    causes: async () => ({ kind: 'read', causes: [{ act: 'start', bootId: 'boot-2' }] }),
+  };
+  const service = w.remount(damaged);
+  await w.run(service);
+  await w.run(service);
+  expect(w.starts).toEqual(['ordinary']);
+  expect(w.notices).toEqual(['ledger']);
+  expect(w.journal.filter(type => type === 'fleet.warden_boot_recovery_unreadable')).toHaveLength(1);
+});
+
+test('old decisions cannot start or erase a newer handoff', async () => {
+  const w = await world();
+  const old = (await w.rows())[0]!;
+  let once = false;
+  (w.ports as { spendHeld: WardenRevivePorts['spendHeld'] }).spendHeld = async () => {
+    if (!once) {
+      once = true;
+      await w.seed('a');
+    }
+    return undefined;
+  };
+  await w.run();
+  expect(w.starts).toEqual([]);
+  expect((await w.rows())[0]?.token).not.toBe(old.token);
+  await w.run();
+  expect(w.starts).toEqual(['a']);
+});
+
+for (const status of [undefined, 'running', 'stopped'])
+  test(`a fresh ${status ?? 'missing'} ferret settles an owed or uncertain row silently`, async () => {
+    for (const phase of ['owed', 'starting'] as const) {
+      const w = await world();
+      const row = (await w.rows())[0]!;
+      await w.ports.recovery!.change(row, phase);
+      if (status === undefined) w.current.delete('a');
+      else w.current.set('a', view('a', status));
+      await w.run(w.remount(), [view('a')]);
+      expect(w.starts).toEqual([]);
+      expect(w.sends.size).toBe(0);
+      expect(await w.rows()).toEqual([]);
+    }
+  });
+
+for (const excluded of ['warden', 'lineage', 'revoked'] as const)
+  test(`a handoff cannot authorize a ${excluded} ferret`, async () => {
+    const w = await world();
+    const entry = view('a');
+    w.current.set('a', {
+      ...entry,
+      config: {
+        ...entry.config,
+        ...(excluded === 'warden'
+          ? { label: 'fleet-warden' }
+          : excluded === 'lineage'
+            ? { wardenLineage: true }
+            : { credentialRevoked: true }),
+      },
+    });
+    await w.run();
+    expect(w.starts).toEqual([]);
+    expect(await w.rows()).toEqual([]);
+  });
+
+test('telling remains durable until a teller can record it; a missing fixed word is never silently discarded', async () => {
+  const w = await world();
+  const row = (await w.rows())[0]!;
+  const lead = w.ports.lead;
+  Object.assign(w.ports, { lead: undefined });
+  const boot = new BootRevive(w.ports);
+  await boot.end(row, 'refusal', 'a fixed refusal');
+  expect((await w.rows())[0]).toMatchObject({ phase: 'telling', word: { key: 'refusal', reason: 'a fixed refusal' } });
+  Object.assign(w.ports, { lead: async () => 'unsent' });
+  await w.run(w.remount());
+  expect(await w.rows()).toHaveLength(1);
+  Object.assign(w.ports, { lead });
+  await w.run(w.remount());
+  expect(await w.rows()).toEqual([]);
+  expect(w.sends.size).toBe(1);
+  // A malformed telling state cannot erase the obligation while returning a successful sweep.
+  const invalid: BootRecoveryRow = { ...row, phase: 'telling' };
+  await expect(new BootRevive(w.ports).subjects([invalid], NOW)).rejects.toThrow('has no word');
+});
+
+test('a stop cancels even a pending terminal word, uncertain attempt or expiry without a word', async () => {
+  for (const phase of ['owed', 'starting', 'telling'] as const) {
+    const w = await world();
+    const row = (await w.rows())[0]!;
+    await w.ports.recovery!.change(row, phase, { key: 'refused', reason: 'old outcome' });
+    Object.assign(w.ports, {
+      boot: {
+        bootId: async () => 'boot-2',
+        causes: async () => ({ kind: 'read', causes: [{ act: 'stop', bootId: 'boot-2' }] }),
+      },
+    });
+    await w.run(w.remount(), [view('a')], NOW + 86_400_000);
+    expect(await w.rows()).toEqual([]);
+    expect(w.sends.size).toBe(0);
+  }
+});
+
+test('last fresh reads hold load, another death or a missing ferret before starting is saved', async () => {
+  for (const changed of ['load', 'death', 'missing', 'cause'] as const) {
+    const w = await world();
+    let reads = 0,
+      load = false;
+    const original = w.ports.events.read;
+    Object.assign(w.ports, {
+      startsHeld: () => load,
+      ownerHold: async () => {
+        if (++reads === 2) load = changed === 'load';
+        return undefined;
+      },
+    });
+    Object.assign(w.ports, {
+      focusCard: async () => {
+        if (changed === 'missing') w.current.delete('a');
+        if (changed === 'death')
+          Object.assign(w.ports.events, { read: async () => [{ type: 'session.completed', time: at(), data: {} }] });
+        if (changed === 'cause')
+          Object.assign(w.ports, {
+            boot: {
+              bootId: async () => 'boot-2',
+              causes: async () => ({ kind: 'read', causes: [{ act: 'stop', bootId: 'boot-2' }] }),
+            },
+          });
+        return undefined;
+      },
+    });
+    await w.run();
+    expect(w.starts).toEqual([]);
+    expect(await w.rows()).toHaveLength(changed === 'load' ? 1 : 0);
+    if (changed !== 'load') expect(w.sends.size).toBe(0);
+    Object.assign(w.ports.events, { read: original });
+  }
+});
+
+test('a missing cause reader settles to a durable terminal word; an unreadable switch holds without one', async () => {
+  const w = await world();
+  Object.assign(w.ports, { boot: undefined });
+  await w.run();
+  expect(w.sends.size).toBe(1);
+  expect(await w.rows()).toEqual([]);
+  const held = await world();
+  Object.assign(held.ports, {
+    autoResume: async () => {
+      throw new Error('unreadable switch');
+    },
+  });
+  await held.run();
+  expect(held.sends.size).toBe(0);
+  expect(await held.rows()).toHaveLength(1);
+});
+
+test('a recovery operation with no core handoff is rejected and cannot grant a launch', async () => {
+  const w = await world();
+  const subject: ReviveSubject = { id: 'a', mode: 'auto', cause: { kind: 'reboot' }, diedAt: at(-60_000) };
+  const boot = new BootRevive(w.ports);
+  await expect(boot.guard(subject, async () => undefined)).rejects.toThrow('has no handoff');
+  await expect(boot.start(subject, async () => {})).rejects.toThrow('has no handoff');
+  await expect(boot.finish(subject, { ok: true })).rejects.toThrow('has no handoff');
+  expect(w.starts).toEqual([]);
+});
+
+test('a later failed launch cause cannot erase a starting uncertainty or an already fixed telling word', async () => {
+  for (const phase of ['starting', 'telling'] as const) {
+    const w = await world();
+    const row = (await w.rows())[0]!;
+    await w.ports.recovery!.change(row, phase, {
+      key: 'launch-refused',
+      reason: 'its start was refused: missing folder',
+    });
+    Object.assign(w.ports, {
+      boot: {
+        bootId: async () => 'boot-2',
+        causes: async () => ({ kind: 'read', causes: [{ act: 'revive', bootId: 'boot-2', at: at(1000) }] }),
+      },
+    });
+    await w.run(w.remount());
+    expect(w.starts).toEqual([]);
+    expect(w.sends.size).toBe(1);
+    expect(JSON.stringify([...w.sends.values()])).toContain(
+      phase === 'starting' ? 'cannot tell whether it did' : 'missing folder',
+    );
+    expect(await w.rows()).toEqual([]);
+  }
+});

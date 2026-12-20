@@ -58,8 +58,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     if (to === 'kernel-manifest' || to === 'kernel-contract' || to === 'contract' || toStd) return undefined;
     return `a manifest imports only @ferretry/kernel/manifest, @ferretry/kernel/contract and contracts, not ${name}`;
   }
-  if (toStd) return undefined;
-  if (isRemotesWorkerImport(edge)) return undefined; // The worker program's two named seams and its proof's fixtures
+  if (toStd || isRemotesWorkerImport(edge)) return undefined; // The worker's named seams and fixtures
 
   // The app shell's public browser facilities are the common seam for app halves.
   // Tests may also use its shared harness; daemon/CLI halves and private src paths may not.
