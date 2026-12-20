@@ -235,7 +235,7 @@ test('FT-20 forced protocol uses app-server; only a refusal before dispatch perm
   expect(resolved).toBe('protocol');
   const w = world(false, resolved);
   const result = await w.part.sendProtocol!(FERRET, 'Invented runtime note.');
-  if (result.outcome !== 'handed') throw new Error('protocol send was not handed');
+  if (result.outcome !== 'handed' || result.key === undefined) throw new Error('protocol send had no proof key');
   expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'thread/queue/start']);
   expect(transcriptProof(result.key).proofs).toEqual([{ key: result.key, recordId: 'user-demo', via: 'transcript' }]);
   const refused = world(false, resolved);
