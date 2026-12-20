@@ -128,3 +128,53 @@ test('dispose waits for a write already in flight and discards the queued follow
   expect(store.get(row.id)).toBeUndefined();
   expect(timers.pending).toBe(0);
 });
+
+test('a released view listener receives no later echo or connection notifications', async () => {
+  const { store, transport } = rig();
+  let calls = 0;
+  const release = store.subscribe(() => {
+    calls += 1;
+  });
+  store.echo.begin('first', 'send', row.id, 'invented first text');
+  expect(calls).toBe(1);
+  release();
+  store.echo.begin('second', 'send', row.id, 'invented second text');
+  await store.start();
+  transport.last.open();
+  await store.dispose();
+  expect(calls).toBe(1);
+});
+
+test('a failed disk wipe still drops memory and permits the new generation to be confirmed', async () => {
+  const cache = new MemorySyncCache();
+  cache.wipe = async () => {
+    throw new Error('invented disk wipe failure');
+  };
+  const { store, transport, wipes } = rig(cache);
+  await store.start();
+  store.follow(row.id);
+  transport.last.open();
+  transport.last.frame(reset(1));
+  await store.flush();
+  store.echo.begin('pending', 'send', row.id, 'invented text before wipe');
+  for (const wipe of [...wipes]) wipe();
+  expect(store.get(row.id)).toMatchObject({ generation: 1, status: 'loading', value: undefined });
+  expect(store.echo.entries()).toEqual([]);
+  await expect(store.flush()).resolves.toBeUndefined();
+  transport.last.open();
+  transport.last.frame(reset(2));
+  await store.flush();
+  expect(store.get(row.id)).toMatchObject({ generation: 1, status: 'live', value: 'value-2' });
+  expect((await cache.load('machine'))[0]?.value).toBe('value-2');
+  await store.dispose();
+});
+
+test('a wipe callback already queued before disposal cannot clear the saved copy afterwards', async () => {
+  const { store, cache, wipes } = rig();
+  await cache.commit('machine', [row], []);
+  const lateWipe = [...wipes][0]!;
+  await store.dispose();
+  lateWipe();
+  await store.flush();
+  expect(await cache.load('machine')).toEqual([row]);
+});

@@ -4,7 +4,15 @@ import { applyChange, SyncApplyError } from './apply.ts';
 import { type HeldObject, olderThan, type SyncCache } from './cache.ts';
 import { EchoLedger } from './echo.ts';
 import { type DaemonFrame, parseDaemonFrame, subscribeText, unsubscribeText } from './frames.ts';
-import { CACHE_READ_MS, FLUSH_AFTER_MS, MAX_APPEND_ITEMS, MAX_FOLLOWED, MAX_GAPS, MAX_IDLE_ENTRIES } from './limits.ts';
+import {
+  CACHE_READ_MS,
+  FLUSH_AFTER_MS,
+  MAX_APPEND_ITEMS,
+  MAX_FLUSH_COMMITS,
+  MAX_FOLLOWED,
+  MAX_GAPS,
+  MAX_IDLE_ENTRIES,
+} from './limits.ts';
 import { LinkKeeper, type LinkState, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
 
 /**
@@ -220,7 +228,13 @@ export class SyncStore {
     this.#cancelLoad = undefined;
     this.#keeper.stop();
     this.#down();
-    await this.flush();
+    // Nothing new can arrive after stopping the keeper. Drain generations queued behind an old write or wipe.
+    for (;;) {
+      const wiping = this.#wiping;
+      await this.flush();
+      if (this.#job === undefined && this.#dirty.size === 0 && this.#dropped.size === 0 && wiping === this.#wiping)
+        break;
+    }
     this.#changed();
   }
 
@@ -359,8 +373,8 @@ export class SyncStore {
   }
 
   /**
-   * Write what is pending to the cache and say when it landed (or that it could not: it is a cache). One commit is in
-   * flight at a time; changes that arrive meanwhile are the next ONE commit, however many there were.
+   * Write a bounded batch to the cache (or say that it could not: it is a cache). One commit is in flight at a time;
+   * one more coalesces what arrives meanwhile. Further live changes wait for the next flush; stop drains until quiet.
    */
   flush(): Promise<void> {
     this.#cancelFlush?.();
@@ -374,7 +388,7 @@ export class SyncStore {
     const wiping = this.#wiping;
     try {
       await wiping;
-      while (this.#dirty.size > 0 || this.#dropped.size > 0) {
+      for (let batch = 0; batch < MAX_FLUSH_COMMITS && (this.#dirty.size > 0 || this.#dropped.size > 0); batch += 1) {
         if (generation !== this.#generation) return;
         const rows = [...this.#dirty.values()];
         const drop = [...this.#dropped];
