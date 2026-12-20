@@ -29,6 +29,8 @@ export class NativeSession {
     readonly project: (entry: SendEntry) => Promise<boolean>;
     /** Exact receipt names arriving after publication; runs in the same retry queue as public fate/effects. */
     readonly alias?: (proof: SendProof) => Promise<void>;
+    /** Reject foreign receipts before they consume space in the public publication retry queue. */
+    readonly wantsAlias?: (proof: SendProof) => boolean;
     readonly warn: (message: string) => void;
   }) {
     this.projection = new AttemptProjection({
@@ -43,6 +45,7 @@ export class NativeSession {
       deps.alias === undefined
         ? undefined
         : proof => {
+            if (deps.wantsAlias !== undefined && !deps.wantsAlias(proof)) return;
             this.projection.publishAlias(async () => await deps.alias!(proof));
           },
     );

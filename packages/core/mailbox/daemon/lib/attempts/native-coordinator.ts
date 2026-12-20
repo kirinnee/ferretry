@@ -1,0 +1,425 @@
+import type { FerretsApi, FerretTailView, TailSendAccess, SendProof } from '@ferretry/core-ferrets/contract';
+import type { Clock, Cancel } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import {
+  KeyedSerialExecutor,
+  type LedgerRecord,
+  type SendLedger,
+  type SendResult,
+  type SessionId,
+} from '../../../contract/index.ts';
+import { nativeAdmission } from './native-admission.ts';
+import { NativeSession } from './native-session.ts';
+import { nativeStoreView, type NativeStore } from './native-store-view.ts';
+import { nativeProofGate } from './native-proof-gate.ts';
+import { SendOwnership } from './ownership.ts';
+import { orderedTrackerRows } from './ordered-view.ts';
+import { lastAttempt, type SendEntry } from './rules.ts';
+import type { TailRouting } from './routing.ts';
+import type { ClaudeChannel } from '../../../contract/index.ts';
+
+const open = (row: LedgerRecord): boolean => row.fate === 'accepted' || row.fate === 'queued';
+const queued = (ferret: SessionId, sendId: string): SendResult => ({
+  ferret,
+  sendId,
+  disposition: 'queued',
+  fate: 'accepted',
+  waitReason: 'busy',
+});
+
+interface Cell {
+  readonly serial: KeyedSerialExecutor;
+  /** Owner facts only: never cache the public ledger's message bodies. Ownership cannot return to Tail. */
+  readonly mailbox: Set<string>;
+  readonly tail: Set<string>;
+  readonly canonical: Set<string>;
+  readonly publishing: Set<string>;
+  graph?: Promise<Graph>;
+  running?: Promise<void>;
+  timer?: Cancel;
+  wanted: boolean;
+  stopped: boolean;
+  warned: boolean;
+}
+
+interface Graph {
+  readonly store: NativeStore;
+  readonly session: NativeSession;
+  readonly ownership: SendOwnership;
+  readonly view: FerretTailView;
+  readonly port: TailSendAccess;
+}
+
+interface ProjectionContext {
+  readonly aliases: (recordId: string) => readonly string[];
+  readonly returnRefused: () => Promise<boolean>;
+}
+
+/** Native A's private graph and ordering owner. Construction alone changes no public send path. */
+export class NativeCoordinator implements TailRouting {
+  private readonly cells = new Map<SessionId, Cell>();
+  private stopped = false;
+
+  constructor(
+    private readonly deps: {
+      readonly ferrets: Pick<FerretsApi, 'get' | 'harness' | 'tailView' | 'tailSend'>;
+      readonly ledger: SendLedger;
+      /** Only a checked, first-touch-durable store is exposed by AttemptStores.open. */
+      readonly open: (ferret: SessionId) => Promise<NativeStore>;
+      readonly clock: Pick<Clock, 'now' | 'nowMs' | 'after' | 'sleep'>;
+      readonly claude?: ClaudeChannel;
+      readonly proofWindowMs: number;
+      readonly resume: (ferret: SessionId, sendId: string) => Promise<SendResult | undefined>;
+      readonly project: (ferret: SessionId, entry: SendEntry, context: ProjectionContext) => Promise<boolean>;
+      readonly alias: (ferret: SessionId, proof: SendProof) => Promise<void>;
+      readonly warn: (message: string) => void;
+    },
+  ) {}
+
+  async offer(ferret: SessionId, row: LedgerRecord): Promise<SendResult | undefined> {
+    const view = this.deps.ferrets.tailView?.(ferret);
+    const port = this.deps.ferrets.tailSend?.(ferret);
+    const channel = await nativeAdmission({
+      ferret,
+      row,
+      view,
+      port,
+      harness: await this.deps.ferrets.harness?.(ferret),
+      clock: this.deps.clock,
+      ...(this.deps.claude === undefined ? {} : { claude: this.deps.claude }),
+    });
+    if (channel === undefined) return undefined;
+    const cell = this.cell(ferret);
+    let graph: Graph;
+    try {
+      graph = await this.graph(ferret, cell);
+    } catch {
+      return undefined;
+    }
+    const accepted = await graph.ownership.accept(row, true);
+    this.remember(cell, [accepted.record]);
+    if (accepted.record.owner !== 'tail') {
+      this.changed(ferret);
+      return queued(ferret, row.sendId);
+    }
+    if (accepted.created) {
+      try {
+        await graph.session.send({
+          sendId: row.sendId,
+          text: row.message + (row.passiveBlock ?? ''),
+          channel,
+          ...(row.matchText === undefined ? {} : { matchWords: row.matchText }),
+        });
+      } catch {
+        this.deps.warn('a committed Tail send is waiting for its attempt store; it was not handed again');
+      }
+    }
+    this.changed(ferret);
+    return { ferret, sendId: row.sendId, disposition: 'sent', fate: 'accepted', path: row.path };
+  }
+
+  readonly acceptMailbox: SendLedger['accept'] = async (ferret, row) => {
+    const cell = this.cell(ferret);
+    return await cell.serial.runExclusive(async () => {
+      const rows = await this.deps.ledger.list(ferret);
+      this.remember(cell, rows);
+      const blocked = rows.some(prior => prior.owner === 'tail' && open(prior));
+      return await this.deps.ledger.accept(
+        ferret,
+        blocked && row.path !== 'revive' ? { ...row, owner: 'mailbox', untyped: true } : row,
+      );
+    });
+  };
+
+  async afterMailboxAccept(ferret: SessionId, row: LedgerRecord): Promise<SendResult | undefined> {
+    if (row.owner !== 'mailbox' || row.untyped !== true) return undefined;
+    this.changed(ferret);
+    return queued(ferret, row.sendId);
+  }
+
+  async trackerRows(ferret: SessionId, rows: readonly LedgerRecord[]): Promise<readonly LedgerRecord[]> {
+    const hasTail = rows.some(row => row.owner === 'tail');
+    const managed = rows.some(row => row.owner === 'mailbox' && row.untyped === true && open(row));
+    if (!hasTail && !managed) return rows;
+    const cell = this.cell(ferret);
+    this.remember(cell, rows);
+    let entries: readonly SendEntry[] = [];
+    if (hasTail) {
+      try {
+        entries = (await (await this.graph(ferret, cell)).store.snapshot()).entries;
+      } catch {
+        /* An unavailable store grants no old-path delivery for its Tail rows. */
+      }
+    }
+    this.changed(ferret);
+    return orderedTrackerRows(rows, entries).map(row =>
+      row.owner === 'mailbox' && row.untyped === true && open(row) ? { ...row, passive: true } : row,
+    );
+  }
+
+  readonly proofs: TailRouting['proofs'] = async query => {
+    if (!query.rows.some(row => row.owner === 'tail')) return undefined;
+    const graph = await this.graph(query.ferret, this.cell(query.ferret));
+    const snapshot = await graph.store.snapshot();
+    const metadata = await this.deps.ferrets.get(query.ferret);
+    if (metadata === undefined) throw new Error('the Tail proof owner is unavailable');
+    return nativeProofGate(query, {
+      records: graph.view.all(),
+      entries: snapshot.entries,
+      consumedRecords: snapshot.consumedRecords ?? [],
+      wordsUntrusted: snapshot.wordsUntrusted,
+      aliases: id => graph.session.aliases(id),
+      harness: metadata.harness,
+      now: this.deps.clock.now(),
+    });
+  };
+
+  /** Called after attempt-store writes, public phase changes, and the existing Tracker's boot read. */
+  changed(ferret: SessionId): void {
+    if (this.stopped) return;
+    const cell = this.cell(ferret);
+    cell.wanted = true;
+    if (cell.timer !== undefined || cell.running !== undefined || cell.stopped) return;
+    cell.timer = this.deps.clock.after(milliseconds(0), () => {
+      cell.timer = undefined;
+      this.start(ferret, cell);
+    });
+  }
+
+  forget(ferret: SessionId): void {
+    const cell = this.cells.get(ferret);
+    if (cell === undefined) return;
+    cell.stopped = true;
+    cell.timer?.();
+    void cell.graph?.then(
+      graph => graph.session.dispose(),
+      () => {},
+    );
+    this.cells.delete(ferret);
+  }
+
+  dispose(): void {
+    this.stopped = true;
+    for (const ferret of this.cells.keys()) this.forget(ferret);
+  }
+
+  private cell(ferret: SessionId): Cell {
+    let cell = this.cells.get(ferret);
+    if (cell === undefined) {
+      cell = {
+        serial: new KeyedSerialExecutor(),
+        mailbox: new Set(),
+        tail: new Set(),
+        canonical: new Set(),
+        publishing: new Set(),
+        wanted: false,
+        stopped: this.stopped,
+        warned: false,
+      };
+      this.cells.set(ferret, cell);
+    }
+    return cell;
+  }
+
+  private remember(cell: Cell, rows: readonly LedgerRecord[]): void {
+    for (const row of rows) {
+      if (row.owner === 'mailbox' || (row.owner === undefined && cell.tail.has(row.sendId))) {
+        cell.mailbox.add(row.sendId);
+        cell.tail.delete(row.sendId);
+      } else if (row.owner === 'tail' && !cell.mailbox.has(row.sendId)) cell.tail.add(row.sendId);
+      if (row.owner === 'tail' && row.fate === 'delivered' && row.evidence !== undefined)
+        cell.canonical.add(row.evidence.key);
+    }
+  }
+
+  private async graph(ferret: SessionId, cell: Cell): Promise<Graph> {
+    if (this.stopped || cell.stopped) throw new Error('the native send coordinator is stopped');
+    if (cell.graph !== undefined) return await cell.graph;
+    const made = this.buildGraph(ferret, cell);
+    cell.graph = made;
+    try {
+      return await made;
+    } catch (error) {
+      if (cell.graph === made) cell.graph = undefined;
+      throw error;
+    }
+  }
+
+  private async buildGraph(ferret: SessionId, cell: Cell): Promise<Graph> {
+    const store = await this.deps.open(ferret);
+    const view = this.deps.ferrets.tailView?.(ferret);
+    const port = this.deps.ferrets.tailSend?.(ferret);
+    if (view === undefined || port === undefined || cell.stopped) throw new Error('this ferret has no followed Tail');
+    this.remember(cell, await this.deps.ledger.list(ferret));
+    const local = async (): Promise<boolean> => {
+      const current = await this.deps.ferrets.get(ferret);
+      return current !== undefined && current.machine === undefined;
+    };
+    const ownership = new SendOwnership({
+      ferret,
+      ledger: this.deps.ledger,
+      attempts: store,
+      serial: cell.serial,
+      local,
+      dispatchMailbox: async row => await this.resumeOrdered(ferret, row.sendId, store),
+      wakeMailbox: () => this.changed(ferret),
+      yieldToLoop: async () => await this.deps.clock.sleep(milliseconds(0)),
+    });
+    let session!: NativeSession;
+    session = new NativeSession({
+      view,
+      port,
+      store: nativeStoreView(store, sendId => cell.tail.has(sendId)),
+      clock: this.deps.clock,
+      serial: cell.serial,
+      proofWindowMs: this.deps.proofWindowMs,
+      processIdentity: async () => await (await this.deps.ferrets.harness?.(ferret))?.processIdentity?.(),
+      beforeHand: async sendId => await ownership.beforeHand(sendId),
+      warn: this.deps.warn,
+      wantsAlias: proof => cell.canonical.has(proof.recordId) || cell.publishing.has(proof.recordId),
+      alias: async proof => {
+        if (cell.canonical.has(proof.recordId) || cell.publishing.has(proof.recordId))
+          await this.deps.alias(ferret, proof);
+      },
+      project: async entry => {
+        const recordId = lastAttempt(entry)?.recordId;
+        if (recordId !== undefined) cell.publishing.add(recordId);
+        try {
+          const done = await this.deps.project(ferret, entry, {
+            aliases: id => session.aliases(id),
+            returnRefused: async () => await ownership.returnRefused(entry.sendId),
+          });
+          if (done && recordId !== undefined) cell.canonical.add(recordId);
+          return done;
+        } finally {
+          if (recordId !== undefined) cell.publishing.delete(recordId);
+        }
+      },
+    });
+    try {
+      await session.recover();
+    } catch (error) {
+      session.dispose();
+      throw error;
+    }
+    if (cell.stopped) {
+      session.dispose();
+      throw new Error('the native send coordinator is stopped');
+    }
+    return { store, session, ownership, view, port };
+  }
+
+  private start(ferret: SessionId, cell: Cell): void {
+    if (cell.stopped || this.stopped || cell.running !== undefined) return;
+    cell.wanted = false;
+    cell.running = this.drain(ferret, cell)
+      .catch(() => {
+        cell.wanted = true;
+        if (!cell.warned) {
+          cell.warned = true;
+          this.deps.warn('a Tail-owned send remains held; its coordinator will retry without repeating a hand');
+        }
+      })
+      .finally(() => {
+        cell.running = undefined;
+        if (cell.stopped || !cell.wanted) return;
+        cell.timer = this.deps.clock.after(milliseconds(1000), () => {
+          cell.timer = undefined;
+          this.start(ferret, cell);
+        });
+      });
+  }
+
+  private async drain(ferret: SessionId, cell: Cell): Promise<void> {
+    let rows = await this.deps.ledger.list(ferret);
+    this.remember(cell, rows);
+    const needsTail = rows.some(row => row.owner === 'tail' && open(row));
+    const graph = needsTail ? await this.graph(ferret, cell) : undefined;
+    if (graph !== undefined) {
+      graph.session.changed();
+      await this.repairMissing(ferret, graph, rows);
+      await graph.ownership.movePrepared(false);
+      await graph.session.release();
+      rows = await this.deps.ledger.list(ferret);
+      this.remember(cell, rows);
+    }
+    for (let index = 0; index < rows.length; index += 1) {
+      if (cell.stopped) return;
+      const row = rows[index]!;
+      if (!open(row)) continue;
+      if (row.owner === 'tail') {
+        const entry = await graph?.store.get(row.sendId);
+        const phase = entry === undefined ? undefined : lastAttempt(entry)?.phase;
+        if (phase === undefined || phase === 'prepared' || phase === 'handed') {
+          cell.wanted = true;
+          break;
+        }
+      } else if (row.untyped === true) {
+        if (row.owner !== 'mailbox') {
+          cell.wanted = true;
+          break;
+        }
+        const current = await this.deps.ferrets.get(ferret);
+        if (current === undefined || current.machine !== undefined) {
+          cell.wanted = true;
+          break;
+        }
+        await this.deps.resume(ferret, row.sendId);
+        await this.deps.clock.sleep(milliseconds(0));
+        const fresh = await this.deps.ledger.list(ferret);
+        this.remember(cell, fresh);
+        if (fresh.find(value => value.sendId === row.sendId)?.untyped === true) {
+          cell.wanted = true;
+          break;
+        }
+      }
+    }
+  }
+
+  private async resumeOrdered(ferret: SessionId, sendId: string, store: NativeStore): Promise<void> {
+    const rows = await this.deps.ledger.list(ferret);
+    const at = rows.findIndex(row => row.sendId === sendId);
+    if (at < 0) return;
+    this.remember(this.cell(ferret), rows);
+    for (const row of rows.slice(0, at)) {
+      if (!open(row)) continue;
+      if (row.owner !== 'tail') {
+        if (row.untyped !== true) continue;
+      } else {
+        const entry = await store.get(row.sendId);
+        const phase = entry === undefined ? undefined : lastAttempt(entry)?.phase;
+        if (phase !== undefined && phase !== 'prepared' && phase !== 'handed') continue;
+      }
+      this.changed(ferret);
+      return;
+    }
+    const metadata = await this.deps.ferrets.get(ferret);
+    if (metadata === undefined || metadata.machine !== undefined) return;
+    await this.deps.resume(ferret, sendId);
+  }
+
+  /** Absence is usable only after the store's checked and durable open. M7 never executes a missing entry. */
+  private async repairMissing(ferret: SessionId, graph: Graph, rows: readonly LedgerRecord[]): Promise<void> {
+    for (const row of rows) {
+      if (row.owner !== 'tail' || !open(row) || (await graph.store.get(row.sendId)) !== undefined) continue;
+      const channel = await nativeAdmission({
+        ferret,
+        row,
+        view: graph.view,
+        port: graph.port,
+        harness: await this.deps.ferrets.harness?.(ferret),
+        clock: this.deps.clock,
+        ...(this.deps.claude === undefined ? {} : { claude: this.deps.claude }),
+      });
+      if (channel === undefined) await graph.ownership.returnMissing(row.sendId);
+      else
+        await graph.session.send({
+          sendId: row.sendId,
+          text: row.message + (row.passiveBlock ?? ''),
+          channel,
+          ...(row.matchText === undefined ? {} : { matchWords: row.matchText }),
+        });
+      await this.deps.clock.sleep(milliseconds(0));
+    }
+  }
+}

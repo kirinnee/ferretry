@@ -1,0 +1,277 @@
+import { expect, test } from 'bun:test';
+import type { FerretsApi, TailEvent, TailRecord } from '@ferretry/core-ferrets/contract';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { parseSessionId, type LedgerRecord, type SendLedger, type SendSettlement } from '../../../contract/index.ts';
+import { NativeCoordinator } from '../../../daemon/lib/attempts/native-coordinator.ts';
+import { isFinished, lastAttempt, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
+import { MemoryStore, rig, flush } from './support.ts';
+
+class Store extends MemoryStore {
+  changed = () => {};
+  override async put(entry: SendEntry): Promise<void> {
+    await super.put(isFinished(entry) ? { ...entry, projectionPending: true } : entry);
+    this.changed();
+  }
+  pendingProjections = async () => [...this.entries.values()].filter(entry => entry.projectionPending === true);
+  async acknowledgeProjection(expected: SendEntry): Promise<boolean> {
+    if (this.entries.get(expected.sendId) !== expected) return false;
+    const { projectionPending: _pending, ...row } = expected;
+    this.entries.set(row.sendId, row);
+    return true;
+  }
+}
+
+function world() {
+  const id = parseSessionId('invented-ferret');
+  const upstream = rig();
+  upstream.ledger.dispose();
+  const store = new Store();
+  const clock = fixedClock();
+  let linked = true;
+  let remote = false;
+  let broken = false;
+  let identity: string | undefined = 'invented-process';
+  const rows: LedgerRecord[] = [];
+  const records: TailRecord[] = [];
+  const listeners = new Set<(event: TailEvent) => void>();
+  const resumed: string[] = [];
+  const aliases: string[] = [];
+  const warns: string[] = [];
+  const settle = async (_id: string, sendId: string, patch: SendSettlement) => {
+    const index = rows.findIndex(row => row.sendId === sendId);
+    if (index < 0) return undefined;
+    rows[index] = { ...rows[index]!, ...patch };
+    return rows[index];
+  };
+  const ledger = {
+    list: async () => [...rows],
+    settle,
+    accept: async (_id: string, row: LedgerRecord) => {
+      const prior = rows.find(value => value.sendId === row.sendId);
+      if (prior !== undefined) return { record: prior, created: false };
+      rows.push(row);
+      return { record: row, created: true };
+    },
+  } as unknown as SendLedger;
+  const view = {
+    all: () => records,
+    subscribe: (listener: (event: TailEvent) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  const port = {
+    deliver: upstream.port.deliver.bind(upstream.port),
+    onSettled: upstream.port.onSettled.bind(upstream.port),
+    onProof: upstream.port.onProof.bind(upstream.port),
+    up: () => linked,
+    onDrained: () => () => {},
+  };
+  const ferrets = {
+    get: async () => ({ id, harness: 'codex', ...(remote ? { machine: 'invented-other-host' } : {}) }),
+    harness: async () => ({ deliveryChannel: async () => 'app-server', processIdentity: async () => identity }),
+    tailView: () => view,
+    tailSend: () => port,
+  } as unknown as Pick<FerretsApi, 'get' | 'harness' | 'tailView' | 'tailSend'>;
+  const create = () => {
+    const coordinator = new NativeCoordinator({
+      ferrets,
+      ledger,
+      clock,
+      proofWindowMs: 1000,
+      open: async () => {
+        if (broken) throw new Error('invented unreadable store');
+        return store;
+      },
+      resume: async (_ferret, sendId) => {
+        resumed.push(sendId);
+        await settle(id, sendId, { untyped: undefined });
+        return { ferret: id, sendId, disposition: 'sent', fate: 'accepted' };
+      },
+      project: async (_ferret, entry, context) => {
+        const last = lastAttempt(entry)!;
+        if (last.phase === 'refused') return await context.returnRefused();
+        if (last.phase === 'proven')
+          await settle(id, entry.sendId, {
+            fate: 'delivered',
+            evidence: {
+              key: last.recordId!,
+              harness: 'codex',
+              observedAt: last.at,
+              kind: 'response_item',
+              proof: 'normal-user-record',
+              shapeVersion: 1,
+              matchedTurn: 0,
+              tier: 'exact-text',
+            },
+          });
+        else if (last.phase === 'unconfirmed') await settle(id, entry.sendId, { fate: 'unaccounted' });
+        return true;
+      },
+      alias: async (_ferret, proof) => {
+        aliases.push(proof.key);
+      },
+      warn: text => {
+        warns.push(text);
+      },
+    });
+    store.changed = () => coordinator.changed(id);
+    return coordinator;
+  };
+  const row = (sendId: string, patch: Partial<LedgerRecord> = {}): LedgerRecord => ({
+    sendId,
+    acceptedAt: clock.now(),
+    acceptedTurn: 0,
+    message: 'Invented words.',
+    matchText: 'Invented words.',
+    senderKind: 'daemon',
+    path: 'native-inline',
+    fate: 'accepted',
+    ...patch,
+  });
+  return {
+    id,
+    store,
+    clock,
+    rows,
+    row,
+    create,
+    requests: upstream.port.requests,
+    resumed,
+    aliases,
+    warns,
+    port: upstream.port,
+    records,
+    linked: (value: boolean) => {
+      linked = value;
+    },
+    remote: () => {
+      remote = true;
+    },
+    broken: () => {
+      broken = true;
+    },
+    noIdentity: () => {
+      identity = undefined;
+    },
+  };
+}
+
+test('a native admission accepts one durable Tail owner and repeated offers never hand twice', async () => {
+  const w = world();
+  const c = w.create();
+  try {
+    await c.offer(w.id, w.row('invented-send'));
+    await c.offer(w.id, w.row('invented-send'));
+    expect(w.rows[0]?.owner).toBe('tail');
+    expect(w.requests).toHaveLength(1);
+    expect(w.requests[0]?.text).toBe('Invented words.');
+  } finally {
+    c.dispose();
+  }
+});
+
+test('an older open Mailbox send atomically defers a native offer and makes it passive to the old Tracker', async () => {
+  const w = world();
+  w.rows.push(w.row('invented-older', { untyped: true }));
+  const c = w.create();
+  try {
+    expect(await c.offer(w.id, w.row('invented-new'))).toMatchObject({ disposition: 'queued' });
+    expect(w.rows[1]).toMatchObject({ owner: 'mailbox', untyped: true });
+    const view = await c.trackerRows(w.id, w.rows);
+    expect(view[0]?.passive).toBeUndefined();
+    expect(view[1]?.passive).toBe(true);
+    await flush();
+    expect(w.requests).toEqual([]);
+    expect(w.resumed).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('restart between Main acceptance and attempt append prepares the exact id once under current admission', async () => {
+  const w = world();
+  w.rows.push(w.row('invented-missing', { owner: 'tail' }));
+  const c = w.create();
+  try {
+    await c.trackerRows(w.id, w.rows);
+    await flush();
+    expect(w.requests).toHaveLength(1);
+    expect(w.requests[0]?.sendId).toBe('invented-missing');
+    c.changed(w.id);
+    await flush();
+    expect(w.requests).toHaveLength(1);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('missing attempt with host down returns the existing local row at its place without a Tail hand', async () => {
+  const w = world();
+  w.linked(false);
+  w.rows.push(w.row('invented-missing', { owner: 'tail' }));
+  const c = w.create();
+  try {
+    await c.trackerRows(w.id, w.rows);
+    await flush();
+    expect(w.rows[0]).toMatchObject({ sendId: 'invented-missing', owner: 'mailbox' });
+    expect(w.resumed).toEqual(['invented-missing']);
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a missing attempt on another machine never falls back locally', async () => {
+  const w = world();
+  w.linked(false);
+  w.remote();
+  w.rows.push(w.row('invented-missing', { owner: 'tail' }));
+  const c = w.create();
+  try {
+    await c.trackerRows(w.id, w.rows);
+    await flush();
+    expect(w.rows[0]?.owner).toBe('tail');
+    expect(w.resumed).toEqual([]);
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a damaged store does not infer absence or disable ordinary acceptance, and defers behind its unknown Tail row', async () => {
+  const w = world();
+  w.broken();
+  w.rows.push(w.row('invented-old', { owner: 'tail' }));
+  const c = w.create();
+  try {
+    expect(await c.offer(w.id, w.row('invented-new'))).toBeUndefined();
+    const accepted = await c.acceptMailbox(w.id, w.row('invented-new'));
+    expect(accepted.record).toMatchObject({ owner: 'mailbox', untyped: true });
+    expect(await c.afterMailboxAccept(w.id, accepted.record)).toMatchObject({ disposition: 'queued' });
+    const view = await c.trackerRows(w.id, w.rows);
+    await flush();
+    expect(view.every(row => row.passive === true)).toBe(true);
+    expect(w.resumed).toEqual([]);
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('absent process identity leaves the admitted send prepared without falling back or executing bytes', async () => {
+  const w = world();
+  w.noIdentity();
+  const c = w.create();
+  try {
+    await c.offer(w.id, w.row('invented-send'));
+    await flush();
+    expect((await w.store.get('invented-send'))?.attempts.at(-1)?.phase).toBe('prepared');
+    expect(w.resumed).toEqual([]);
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
