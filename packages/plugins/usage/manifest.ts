@@ -17,6 +17,7 @@ import {
 import {
   BudgetReached,
   COMPACTION_HISTORY_STATE,
+  CONTEXT_FOLD_STATE,
   INSIGHTS_STATE,
   InsightsChanged,
   LoginPaused,
@@ -113,6 +114,16 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a read of the index' },
         guard: none('rows carry labels and working directories of ferrets, never pane or page text'),
+      }),
+      route('GET /v1/ferrets/:ferretId/context', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a ferret's own token numbers" },
+        guard: none(
+          "token counts, sizes, prices and short item names; every name was cut and masked by Conversation's reader before it left",
+        ),
       }),
       route('GET /v1/usage/pricing', {
         minimum: 'operator',
@@ -238,6 +249,7 @@ export default definePlugin({
       QUOTAS_STATE,
       INSIGHTS_STATE,
       COMPACTION_HISTORY_STATE,
+      CONTEXT_FOLD_STATE,
     ],
     config: [USAGE_CONFIG],
     readModels: USAGE_READ_MODELS,

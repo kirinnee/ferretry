@@ -1,0 +1,297 @@
+import { describe, expect, test } from 'bun:test';
+import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { ContextEvent, ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
+import { err, ok, type Result } from '@ferretry/std';
+import {
+  ContextAnalyzer,
+  CONTEXT_LIMITS,
+  type ContextAnalyzerDeps,
+  type FoldStore,
+  packOf,
+} from '../../../daemon/lib/context/analyzer.ts';
+import type { FerretFold } from '../../../daemon/lib/context/fold-state.ts';
+import { CATALOG, message, T0, usage } from '../../support/context-fixtures.ts';
+
+const id = (name: string): FerretId => name as FerretId;
+const summary = (name: string, parent?: string, createdAt = 0): FerretSummary =>
+  ({
+    id: id(name),
+    name: `${name} ferret`,
+    harness: 'claude-code',
+    ...(parent === undefined ? {} : { parent: id(parent) }),
+    createdAt: new Date(T0 + createdAt * 1_000).toISOString(),
+  }) as unknown as FerretSummary;
+
+/** A transcript per ferret: pages of events, each `size` bytes wide, so a read can be cut anywhere. */
+interface Transcript {
+  readonly file: string;
+  readonly pages: readonly (readonly ContextEvent[])[];
+  readonly pageBytes?: number;
+}
+
+class Harness {
+  readonly asked: { ferret: string; options: ContextEventsOptions }[] = [];
+  readonly writes: string[] = [];
+  readonly stored = new Map<string, FerretFold>();
+  now = T0;
+  transcripts = new Map<string, Transcript>();
+  refusals = new Map<string, { code: string; message: string }>();
+  ferrets: FerretSummary[] = [];
+  yields = 0;
+  /** What each page read costs in clock time. */
+  tick = 0;
+
+  readonly store: FoldStore = {
+    read: async ferret => this.stored.get(ferret),
+    write: async (ferret, fold) => {
+      this.writes.push(ferret);
+      this.stored.set(ferret, JSON.parse(JSON.stringify(fold)) as FerretFold);
+    },
+  };
+
+  readonly deps: { -readonly [K in keyof ContextAnalyzerDeps]: ContextAnalyzerDeps[K] } = {
+    events: async (ferret, options): Promise<Result<ContextEventPage, { code: string; message: string }>> => {
+      this.asked.push({ ferret, options });
+      this.now += this.tick;
+      const refusal = this.refusals.get(ferret);
+      if (refusal !== undefined) return err(refusal);
+      const transcript = this.transcripts.get(ferret);
+      if (transcript === undefined) return err({ code: 'not_found', message: 'none' });
+      if (options.file !== undefined && options.file !== transcript.file)
+        return err({ code: 'log_cursor_stale', message: 'another file' });
+      const width = transcript.pageBytes ?? 100;
+      const size = transcript.pages.length * width;
+      const from = options.from ?? 0;
+      const index = Math.floor(from / width);
+      const page = transcript.pages[index];
+      const end = page === undefined ? from : (index + 1) * width;
+      return ok({ v: 1, file: transcript.file, from, end, size, events: page ?? [] });
+    },
+    get: async ferret => this.ferrets.find(item => item.id === ferret),
+    list: async () => this.ferrets,
+    rates: async () => CATALOG,
+    store: this.store,
+    nowMs: () => this.now,
+    yieldToLoop: async () => {
+      this.yields += 1;
+    },
+  };
+}
+
+const turnOf = (seconds: number, messageId: string): ContextEvent[] => [
+  message(seconds, 'user', 10),
+  usage(seconds + 1, { messageId }),
+];
+
+const analyze = (analyzer: ContextAnalyzer, root = 'lead', scope: 'pack' | 'self' = 'pack', fresh = false) =>
+  analyzer.analyze(id(root), scope, { fresh, mayRead: () => true });
+
+describe('reading a ferret’s transcript into its numbers', () => {
+  test('reads page after page to the end, yields between them and keeps the fold for the next time', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.transcripts.set('lead', { file: 'f1', pages: [turnOf(0, 'a'), turnOf(10, 'b'), turnOf(20, 'c')] });
+    const answer = await analyze(new ContextAnalyzer(h.deps), 'lead', 'self');
+
+    expect(answer.kpis).toMatchObject({ turns: 3, calls: 3 });
+    expect(answer.partial).toBeNull();
+    expect<unknown>(answer.members).toEqual([
+      { id: 'lead', name: 'lead ferret', harness: 'claude-code', status: 'read', turns: 3, calls: 3 },
+    ]);
+    expect(h.asked.map(item => item.options.from)).toEqual([0, 100, 200]);
+    expect(h.asked.every(item => item.options.maxBytes === CONTEXT_LIMITS.pageBytes)).toBe(true);
+    expect(h.yields).toBe(2);
+    expect(h.writes).toEqual(['lead']);
+  });
+
+  test('a ferret read before is read on from where it stopped, with the file it came from', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.transcripts.set('lead', { file: 'f1', pages: [turnOf(0, 'a'), turnOf(10, 'b')] });
+    const analyzer = new ContextAnalyzer(h.deps);
+    await analyze(analyzer, 'lead', 'self');
+    h.transcripts.set('lead', { file: 'f1', pages: [turnOf(0, 'a'), turnOf(10, 'b'), turnOf(20, 'c')] });
+    h.asked.length = 0;
+    h.writes.length = 0;
+
+    const answer = await analyze(analyzer, 'lead', 'self');
+
+    expect(answer.kpis.calls).toBe(3);
+    expect(h.asked).toEqual([
+      { ferret: 'lead', options: { from: 200, file: 'f1', maxBytes: CONTEXT_LIMITS.pageBytes } },
+    ]);
+    // Asked again with nothing new, it reads nothing and writes nothing.
+    h.writes.length = 0;
+    await analyze(analyzer, 'lead', 'self');
+    expect(h.writes).toEqual([]);
+  });
+
+  test('a fresh read ignores what was kept', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.transcripts.set('lead', { file: 'f1', pages: [turnOf(0, 'a')] });
+    const analyzer = new ContextAnalyzer(h.deps);
+    await analyze(analyzer, 'lead', 'self');
+    h.asked.length = 0;
+    const answer = await analyze(analyzer, 'lead', 'self', true);
+    expect(answer.kpis.calls).toBe(1);
+    expect(h.asked[0]?.options.from).toBe(0);
+  });
+
+  test('another file than the one kept is read from the start, once, and never counted twice', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.transcripts.set('lead', { file: 'f1', pages: [turnOf(0, 'a'), turnOf(10, 'b')] });
+    const analyzer = new ContextAnalyzer(h.deps);
+    await analyze(analyzer, 'lead', 'self');
+    h.transcripts.set('lead', { file: 'f2', pages: [turnOf(0, 'x')] });
+
+    const answer = await analyze(analyzer, 'lead', 'self');
+
+    expect(answer.kpis.calls).toBe(1);
+    expect(answer.members[0]?.status).toBe('read');
+  });
+
+  test('says in a sentence why a ferret has no numbers, and does not read it as empty', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead'), summary('a', 'lead'), summary('b', 'lead'), summary('c', 'lead')];
+    h.transcripts.set('lead', { file: 'f1', pages: [turnOf(0, 'a')] });
+    h.refusals.set('a', { code: 'unsupported', message: 'x' });
+    h.refusals.set('b', { code: 'transcript_unreadable', message: 'x' });
+    // `c` has no transcript at all.
+    const answer = await analyze(new ContextAnalyzer(h.deps));
+    const by = (name: string) => answer.members.find(member => member.id === name);
+    expect(by('lead')?.status).toBe('read');
+    expect(by('a')).toMatchObject({ status: 'unreadable', note: expect.stringContaining('keeps no transcript bytes') });
+    expect(by('b')).toMatchObject({ status: 'unreadable', note: expect.stringContaining('could not be read') });
+    expect(by('c')).toMatchObject({ status: 'unreadable', note: expect.stringContaining('no transcript yet') });
+    expect(answer.partial).toBeNull();
+  });
+
+  test('a stale answer twice in a row is a failure, not a loop', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.refusals.set('lead', { code: 'log_cursor_stale', message: 'always' });
+    const answer = await analyze(new ContextAnalyzer(h.deps), 'lead', 'self');
+    expect(answer.members[0]?.status).toBe('unreadable');
+    expect(h.asked).toHaveLength(2);
+  });
+
+  test('a record bigger than one read may take stops that ferret and says so', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.deps.events = async () => ok({ v: 1, file: 'f', from: 0, end: 0, size: 500, events: [] });
+    const answer = await analyze(new ContextAnalyzer(h.deps), 'lead', 'self');
+    expect(answer.members[0]).toMatchObject({
+      status: 'partial',
+      note: 'Not read to its end: a record in its transcript is bigger than one read may take.',
+    });
+    expect(answer.partial).toBeNull();
+  });
+});
+
+describe('the limits on one answer', () => {
+  test('stops reading when the time is up, keeps what it read and says it is partial', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead'), summary('a', 'lead', 10), summary('b', 'lead', 5)];
+    for (const name of ['lead', 'a', 'b'])
+      h.transcripts.set(name, { file: name, pages: [turnOf(0, 'a'), turnOf(10, 'b'), turnOf(20, 'c')] });
+    h.tick = CONTEXT_LIMITS.elapsedMs / 2;
+
+    const answer = await analyze(new ContextAnalyzer(h.deps));
+
+    expect(answer.partial).toMatchObject({ readFerrets: 0, ofFerrets: 3 });
+    expect(answer.partial?.why).toContain('open Context again to read on');
+    expect(answer.members.every(member => member.status === 'partial')).toBe(true);
+    expect(answer.members[0]?.note).toContain('read limit');
+    // What was read is kept, so the next answer goes on from it.
+    expect(h.writes.length).toBeGreaterThan(0);
+  });
+
+  test('stops when the bytes are spent', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.transcripts.set('lead', {
+      file: 'f',
+      pageBytes: CONTEXT_LIMITS.readBytes,
+      pages: [turnOf(0, 'a'), turnOf(10, 'b')],
+    });
+    const answer = await analyze(new ContextAnalyzer(h.deps), 'lead', 'self');
+    expect(answer.partial).toMatchObject({ readFerrets: 0, ofFerrets: 1 });
+    expect(answer.kpis.calls).toBe(1);
+  });
+
+  test('refuses a third analysis while two run, and joins one that asks the same question', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('one'), summary('two'), summary('three')];
+    const release: (() => void)[] = [];
+    h.deps.events = async () =>
+      await new Promise(resolve => {
+        release.push(() => resolve(ok({ v: 1, file: 'f', from: 0, end: 10, size: 10, events: [] })));
+      });
+    const analyzer = new ContextAnalyzer(h.deps);
+    const first = analyze(analyzer, 'one', 'self');
+    const same = analyze(analyzer, 'one', 'self');
+    const second = analyze(analyzer, 'two', 'self');
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    await expect(analyze(analyzer, 'three', 'self')).rejects.toMatchObject({ status: 429, code: 'context_busy' });
+    for (const finish of release.splice(0)) finish();
+    expect<unknown>((await same).ferret).toBe('one');
+    await Promise.all([first, second]);
+    // A slot is free again.
+    const later = analyze(analyzer, 'three', 'self');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    for (const finish of release.splice(0)) finish();
+    expect<unknown>((await later).ferret).toBe('three');
+  });
+
+  test('reads at most three ferrets of a pack at once', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead'), ...['a', 'b', 'c', 'd', 'e'].map(name => summary(name, 'lead'))];
+    let open = 0;
+    let most = 0;
+    h.deps.events = async () => {
+      open += 1;
+      most = Math.max(most, open);
+      await new Promise(resolve => setTimeout(resolve, 2));
+      open -= 1;
+      return ok({ v: 1, file: 'f', from: 0, end: 10, size: 10, events: [] });
+    };
+    await analyze(new ContextAnalyzer(h.deps));
+    expect(most).toBe(CONTEXT_LIMITS.ferrets);
+  });
+});
+
+describe('which ferrets a pack holds', () => {
+  const tree = [
+    summary('lead', undefined, 0),
+    summary('old', 'lead', 10),
+    summary('new', 'lead', 50),
+    summary('grand', 'old', 60),
+    summary('other', 'elsewhere', 70),
+  ];
+
+  test('is the root and everything under it, newest first, and nothing from another pack', () => {
+    expect<unknown>(packOf(tree[0] as FerretSummary, tree).map(item => item.id)).toEqual([
+      'lead',
+      'grand',
+      'new',
+      'old',
+    ]);
+    expect<unknown>(packOf(summary('alone'), [summary('alone')]).map(item => item.id)).toEqual(['alone']);
+  });
+
+  test('a ferret reads only the members it may touch, a missing root is a 404 and scope self is the ferret alone', async () => {
+    const h = new Harness();
+    h.ferrets = [...tree];
+    for (const item of tree) h.transcripts.set(item.id, { file: item.id, pages: [turnOf(0, 'a')] });
+    const analyzer = new ContextAnalyzer(h.deps);
+
+    const mine = await analyzer.analyze(id('lead'), 'pack', { fresh: false, mayRead: ferret => ferret !== 'grand' });
+    expect<unknown>(mine.members.map(member => member.id)).toEqual(['lead', 'new', 'old']);
+    const self = await analyze(analyzer, 'lead', 'self');
+    expect<unknown>(self.members.map(member => member.id)).toEqual(['lead']);
+    await expect(analyze(analyzer, 'ghost')).rejects.toMatchObject({ status: 404 });
+  });
+});

@@ -1,0 +1,227 @@
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import {
+  type AddedItem,
+  CONTEXT_ESTIMATED_FIELDS,
+  type ContextAnalysis,
+  type ContextCompaction,
+  type ContextMember,
+  type ContextScope,
+  type ContextTool,
+  type ContextTurn,
+  type InputSourceRow,
+} from '../../../contract/index.ts';
+import type { FerretFold, TurnDraft } from './fold-state.ts';
+import { estimatedTokens, serverOf } from './tool-kind.ts';
+
+/** The most turn rows one answer carries (the newest); `turnsTotal` counts them all. */
+export const TURNS_SHOWN = 400;
+/** The items a turn row names. */
+const ITEMS_SHOWN = 4;
+
+/** One ferret of the scope, with what its read made of it. */
+export interface Folded {
+  readonly member: ContextMember;
+  readonly fold: FerretFold;
+}
+
+const instant = (ms: number): string => new Date(ms).toISOString();
+const round1 = (value: number): number => Math.round(value * 10) / 10;
+const percent = (part: number, whole: number): number | null => (whole > 0 ? round1((part / whole) * 100) : null);
+
+/** Whole percentages of `parts` that add to exactly 100 (largest remainders), or all zero for no total. */
+function sharesOf(parts: readonly number[]): number[] {
+  const total = parts.reduce((sum, part) => sum + part, 0);
+  if (total <= 0) return parts.map(() => 0);
+  const exact = parts.map(part => (part / total) * 100);
+  const floors = exact.map(Math.floor);
+  const order = exact
+    .map((value, index) => ({ index, rest: value - Math.floor(value) }))
+    .sort((a, b) => b.rest - a.rest);
+  for (let left = 100 - floors.reduce((sum, part) => sum + part, 0), at = 0; left > 0; left -= 1, at += 1)
+    floors[(order[at] as { index: number }).index] = (floors[(order[at] as { index: number }).index] as number) + 1;
+  return floors;
+}
+
+function itemsOf(turn: TurnDraft): readonly AddedItem[] {
+  const all =
+    turn.messageBytes > 0
+      ? [
+          ...turn.items,
+          {
+            kind: 'message' as const,
+            label: 'Messages',
+            tokens: { tokens: estimatedTokens(turn.messageBytes), estimated: true as const },
+          },
+        ]
+      : [...turn.items];
+  return all.sort((a, b) => b.tokens.tokens - a.tokens.tokens).slice(0, ITEMS_SHOWN);
+}
+
+function turnRow(ferret: FerretId, turn: TurnDraft): ContextTurn {
+  const billed = turn.inCache + turn.inNew;
+  const priced = turn.calls - turn.unpricedCalls;
+  return {
+    ferret,
+    n: turn.n,
+    at: instant(turn.startAt),
+    durationMs: Math.max(0, turn.endAt - turn.startAt),
+    model: turn.lastModel ?? null,
+    models: turn.models.length,
+    calls: turn.calls,
+    inCache: turn.inCache,
+    inNew: turn.inNew,
+    out: turn.out,
+    hitPercent: percent(turn.inCache, billed),
+    costUsdMicros: priced > 0 ? turn.costMicros : null,
+    ...(turn.unpricedCalls === 0
+      ? {}
+      : {
+          costWhy: `${String(turn.unpricedCalls)} of ${String(turn.calls)} calls have no price: ${turn.costWhy ?? 'unknown'}`,
+        }),
+    contextAfter: turn.ctxAfter,
+    contextWindow: turn.window,
+    added: turn.ctxAfter === null ? null : turn.ctxAfter - (turn.ctxBefore ?? 0),
+    items: itemsOf(turn),
+    miss: turn.miss === null ? null : { reason: turn.miss.reason, detail: turn.miss.detail, calls: turn.miss.calls },
+    compacted: turn.compacted,
+    toolCalls: turn.toolCalls,
+  };
+}
+
+function toolsOf(folded: readonly Folded[]): ContextTool[] {
+  const merged = new Map<string, { calls: number; errors: number; bytes: number }>();
+  for (const { fold } of folded)
+    for (const [tool, row] of Object.entries(fold.tools)) {
+      const into = merged.get(tool) ?? { calls: 0, errors: 0, bytes: 0 };
+      into.calls += row.calls;
+      into.errors += row.errors;
+      into.bytes += row.bytes;
+      merged.set(tool, into);
+    }
+  const totalBytes = [...merged.values()].reduce((sum, row) => sum + row.bytes, 0);
+  return [...merged]
+    .map(([tool, row]) => ({
+      tool,
+      server: serverOf(tool),
+      calls: row.calls,
+      errors: row.errors,
+      returned: { tokens: estimatedTokens(row.bytes), estimated: true as const },
+      sharePercent: percent(row.bytes, totalBytes) ?? 0,
+    }))
+    .sort((a, b) => b.returned.tokens - a.returned.tokens || a.tool.localeCompare(b.tool));
+}
+
+const SOURCE_ORDER = ['fixed', 'file-reads', 'tool-results', 'messages'] as const;
+
+function sourcesOf(folded: readonly Folded[]): InputSourceRow[] {
+  const sum = { fixed: 0, 'file-reads': 0, 'tool-results': 0, messages: 0 };
+  for (const { fold } of folded) {
+    sum.fixed += fold.sources.fixed;
+    sum['file-reads'] += fold.sources.fileReads;
+    sum['tool-results'] += fold.sources.toolResults;
+    sum.messages += fold.sources.messages;
+  }
+  const tokens = SOURCE_ORDER.map(source => Math.round(sum[source]));
+  const shares = sharesOf(tokens);
+  return SOURCE_ORDER.flatMap((source, index) =>
+    (tokens[index] as number) > 0
+      ? [
+          {
+            source,
+            tokens: { tokens: tokens[index] as number, estimated: true as const },
+            sharePercent: shares[index] as number,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * Everything the Context view shows, from the folds of the ferrets in the scope. Pure: the folds are read, not changed.
+ * Totals come from each fold's own totals (which outlive the rows it keeps), so a pack of long transcripts adds up the
+ * same whether its old turns are still kept or not.
+ */
+export function assembleContext(input: {
+  readonly ferret: FerretId;
+  readonly scope: ContextScope;
+  readonly now: number;
+  readonly folded: readonly Folded[];
+  readonly partial: ContextAnalysis['partial'];
+}): ContextAnalysis {
+  const { folded } = input;
+  const totals = { calls: 0, turns: 0, inCache: 0, inNew: 0, out: 0, costMicros: 0, unpricedCalls: 0 };
+  let costWhy: string | undefined;
+  let firstAt: number | undefined;
+  let lastAt: number | undefined;
+  let peak: { tokens: number; window: number | null; ferret: FerretId; turn: number } | null = null;
+  let window: number | null = null;
+  const rows: ContextTurn[] = [];
+  const compactions: ContextCompaction[] = [];
+  for (const { member, fold } of folded) {
+    totals.calls += fold.totals.calls;
+    totals.turns += fold.totals.turns;
+    totals.inCache += fold.totals.inCache;
+    totals.inNew += fold.totals.inNew;
+    totals.out += fold.totals.out;
+    totals.costMicros += fold.totals.costMicros;
+    totals.unpricedCalls += fold.totals.unpricedCalls;
+    costWhy ??= fold.totals.costWhy;
+    if (fold.firstAt !== undefined) firstAt = Math.min(firstAt ?? fold.firstAt, fold.firstAt);
+    if (fold.lastAt !== undefined) lastAt = Math.max(lastAt ?? fold.lastAt, fold.lastAt);
+    if (fold.peak !== null && (peak === null || fold.peak.tokens > peak.tokens))
+      peak = { tokens: fold.peak.tokens, window: fold.peak.window, ferret: member.id, turn: fold.peak.turn };
+    if (fold.window !== null) window = Math.max(window ?? 0, fold.window);
+    for (const turn of fold.turns) if (turn.calls > 0) rows.push(turnRow(member.id, turn));
+    for (const item of fold.compactions)
+      compactions.push({
+        ferret: member.id,
+        at: instant(item.at),
+        turn: item.turn,
+        trigger: item.trigger,
+        before: item.before,
+        after: item.after,
+      });
+  }
+  rows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.n - b.n);
+  compactions.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const billed = totals.inCache + totals.inNew;
+  const members = folded.map(entry => entry.member);
+  return {
+    v: 1,
+    ferret: input.ferret,
+    scope: input.scope,
+    computedAt: instant(input.now),
+    partial: input.partial,
+    members,
+    kpis: {
+      ferrets: members.length,
+      turns: totals.turns,
+      calls: totals.calls,
+      cost: {
+        usdMicros: totals.costMicros,
+        unpricedCalls: totals.unpricedCalls,
+        ...(costWhy === undefined ? {} : { why: costWhy }),
+      },
+      tokensIn: billed,
+      tokensInNew: totals.inNew,
+      tokensOut: totals.out,
+      cacheHitPercent: percent(totals.inCache, billed),
+      inPerTurn: totals.turns > 0 ? Math.round(billed / totals.turns) : null,
+      peak,
+      wallMs: firstAt === undefined || lastAt === undefined ? null : lastAt - firstAt,
+    },
+    growth: {
+      window,
+      series: folded.flatMap(({ member, fold }) =>
+        fold.growth.length === 0 ? [] : [{ ferret: member.id, points: fold.growth }],
+      ),
+      misses: folded.flatMap(({ member, fold }) => fold.misses.map(miss => ({ ferret: member.id, ...miss }))),
+    },
+    compactions,
+    turns: rows.slice(-TURNS_SHOWN),
+    turnsTotal: totals.turns,
+    tools: toolsOf(folded),
+    inputSources: sourcesOf(folded),
+    estimatedFields: CONTEXT_ESTIMATED_FIELDS,
+  };
+}

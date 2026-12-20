@@ -155,8 +155,9 @@ function projected(event: TranscriptEvent): { readonly event: ContextEvent; read
           kind: 'message',
           ...place,
           role: event.role,
-          bytes: bytesOf(event.text),
-          harness: event.inputSource === 'harness',
+          // A compaction's summary is the harness tidying its own context, and its size is already the compaction's `tokensAfter`.
+          bytes: event.compactSummary === true ? 0 : bytesOf(event.text),
+          harness: event.inputSource === 'harness' || event.compactSummary === true,
         },
       };
     case 'compaction':
