@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   EMPTY_SITES_DOCUMENT,
   RegistrySiteService,
-  SiteRefusal,
+  type SiteRefusal,
   type RegistrySitesDocument,
 } from '../../../daemon/lib/sites/service.ts';
 import { siteAddress, SiteAddressRefused } from '../../../daemon/lib/sites/address.ts';

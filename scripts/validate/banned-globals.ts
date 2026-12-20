@@ -272,6 +272,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'fy at the person terminal writes the signed catalog file to the path the person named, outside every declared root: create-exclusive, or a temp file renamed over, a symbolic link refused; the file holds only what the daemon signed (v4 FileRegistryWriter; same owner-ruled gap as the Browsers screenshot: the CLI half has no file-write port)',
     },
     {
+      pkg: 'registry',
+      folder: 'cli/adapters/site-folder.ts',
+      reason:
+        'fy at the person terminal looks into the folder the person named for a made site and makes the one folder level it needs: it lists without following a link, reads only plain files, deletes nothing, and writes no file (the files go through export-file.ts, which refuses a link); a path outside every declared root',
+    },
+    {
       pkg: 'tools',
       folder: 'cli/adapters/disk-package-folder.ts',
       reason:

@@ -764,6 +764,26 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
+      verb('registry site', {
+        summary:
+          "write this registry's MCP servers as a static site in the standard MCP registry format, plus the signed file",
+        args: [{ name: 'registry', help: 'the registry id or name' }],
+        options: [
+          {
+            flag: '--namespace <ns>',
+            help: 'your reverse-DNS name, such as io.github.<your name>; every server is named <ns>/<name>',
+          },
+          {
+            flag: '--out <folder>',
+            help: 'the folder to write into: empty, or one this wrote before and nobody changed',
+          },
+          {
+            flag: '-y, --yes',
+            help: 'write without asking; every file is still printed. Required when not on a terminal',
+          },
+          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
+        ],
+      }),
       verb('registry export', {
         summary: 'write the registry as a signed file',
         args: [{ name: 'registry', help: 'the registry id or name' }],

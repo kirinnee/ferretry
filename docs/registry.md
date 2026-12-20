@@ -141,6 +141,73 @@ a `public-item` sheet (list and key) whose install is RG-5. Registries joined wi
 the phone, which merges them itself. A search for a rare word reads every row: about 75 ms at 150,000 items on a test
 server, over the design's 50 ms target.
 
+## Marketplace sites
+
+A **marketplace site** is any static site, or git repository, that serves the official MCP registry's list answer at one
+address: `<base>/v0.1/servers`, a file with **no ending**, the exact path other tools ask the official registry for. It is read
+as one more **public list** in Find, and an MCP registry of your own can be written out as one. The format is the registry's own:
+the list answer is `{ "servers": [{ "server": … }], "metadata": { "nextCursor": … } }` and each `server` follows
+[server.schema.json](https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json) (the newest dated schema this
+was built against; the aggregator rules are at <https://modelcontextprotocol.io/registry/registry-aggregators>).
+
+### Reading one
+
+- **Add it** (Settings › Registries › Add › Marketplace site, `POST /v1/registry-sites`, a person's act on `sharing.use`, recorded as
+  `registry.changed`). Paste `https://host/folder/` or the file's own address, or `https://github.com/owner/repo` (or `…/tree/<branch>`),
+  which is read from `raw.githubusercontent.com` at that branch or `HEAD`. A query or fragment is dropped; a user name, a password,
+  a port or anything but `https` is refused. Adding reads the first page once, so an address that is not a marketplace is refused with
+  a sentence before anything is kept. At most 16 sites; `GET /v1/registry-sites` lists them, `DELETE /v1/registry-sites/:id` removes one.
+- **It is one public list**: named by its host (a GitHub repository: `github.com/owner/repo`), never signed ("not signed by a person"),
+  with the age of its last good read; a list that fails keeps its last rows and says why. Find reads it at boot and hourly, like every
+  public list. The same item on a site and in the official MCP Registry is two rows from two sources, each with its host; they are never
+  merged, because neither is signed.
+- **Guarded reads only** (`kernel.publicWeb`, [public-web.md](public-web.md)): `https` on the standard port, public addresses only, **the
+  site's own host for the first request and every redirect**, 2 MiB and 20 s a page, at most 20 pages and 5,000 rows a site. A page is
+  judged only by parsing, never by the content type (a static host serves a file with no ending as plain bytes). A `nextCursor` is a
+  **value**, asked as `?cursor=<value>` at the same file, never an address. The public reader lets a caller choose only `Accept`, so
+  **no `If-None-Match` is sent**: there is no 304 and no ETag is kept (a kernel option would be needed; declared gap).
+- **Download is the public download that exists**: the same review, "not signed", landing stored and switched off. The daemon reads the
+  list again from the site's host, follows its pages until it finds the name and version, and interprets that `server` with the same
+  parser the official list uses (`contract/mcp-server-json.ts`): an exact npm, PyPI or OCI version, or one remote; anything else is
+  refused in a sentence. Per-server pages (`/v0.1/servers/<name>/versions`) are **not** read or made.
+
+### Making one
+
+`fy registry site <registry> --namespace <ns> --out <folder> [--yes]` and the **Make a site** button on a registry's page build the files
+with `POST /v1/registry-site/preview` (a person's act; it signs the registry as an export does and writes nothing):
+
+| File                     | What it is                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `v0.1/servers`           | the official list answer: this registry's MCP items, one `server` each, named `<namespace>/<item>` |
+| `ferretry-registry.json` | the signed export of the same registry; it **carries skills too**, which the MCP format cannot     |
+| `README.md`              | three lines on what the folder is                                                                  |
+| `.ferretry-site.json`    | a ledger of the other files' **names and SHA-256 hashes**, nothing else                            |
+
+- **Every file is shown in full first**, and the bytes shown are the bytes written. Nothing is uploaded. Only secret **names** appear
+  (`{ "name": "KEY", "isSecret": true }`, no value); a setup holds no value to leak. The namespace is yours to name (`io.github.<you>`)
+  and `io.modelcontextprotocol.*` is refused.
+- **Left out, by name, with the reason**: a command that is not an exact `npx -y pkg@x.y.z`, `uvx pkg==x.y.z` or `docker run --rm -i
+[-e NAME]… image:x.y.z`, a secret named differently from its variable, an OAuth server. Each `server` is read back through the reader's
+  own interpreter and must give the setup it came from; one that does not is left out. It stays in the signed file.
+- **A folder is written only if it is empty** (a `.git` folder beside nothing else is fine) **or holds files this wrote before and
+  nobody changed**: each is compared with the ledger, and a changed file, a stranger file or a link is refused **by name**. Nothing is
+  deleted. The terminal and the app share one rule (`planSiteWrite`). The app writes through the browser's folder picker and says
+  "Saves on this device"; where there is none (Safari, Firefox, phones) it shows the command to copy instead of downloading loose files.
+  A link cannot be seen through the browser's folder API; the terminal refuses it.
+
+### Putting the folder on a static host
+
+1. Make the site with `fy registry site "<registry>" --namespace io.github.<you> --out ./mcp-market`.
+2. Put the folder in a git repository and push it (`cd mcp-market && git init && git add -A && git commit -m site && git push`).
+3. **GitHub Pages**: Settings › Pages › deploy from the branch root. **Cloudflare Pages** or any static host: serve that folder.
+4. Check `https://<your-host>/<folder>/v0.1/servers` in a browser: it is the list, with no ending.
+5. Paste the host's address into Registries › Add › Marketplace site (a GitHub repository address works without Pages).
+
+**Declared gaps.** A host that will not serve a file with no ending (measure before trusting one) cannot carry a site. No conditional
+request, so every read downloads the file (bounded). A site over 20 pages or 5,000 rows is read as far as that and says so. The app's
+folder picker cannot see a link. A site is read by the daemon, not
+through a relay (a relay carries shares between people).
+
 ## The one rule
 
 **Installing an item is a trust step.** A skill is instructions a ferret follows, scripts included, and

@@ -107,7 +107,7 @@ function packageOf(setup: Extract<RegistryMcpSetup, { transport: 'command' }>): 
   );
 }
 
-function serverOf(setup: RegistryMcpSetup): Pick<Json, 'packages' | 'remotes'> {
+function serverOf(setup: RegistryMcpSetup): { packages?: Json[]; remotes?: Json[] } {
   if (setup.transport === 'url') {
     if (setup.auth !== undefined || setup.oauth !== undefined)
       return no('This server signs in with OAuth, which the standard format cannot say.');

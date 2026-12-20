@@ -12,7 +12,7 @@ import {
   type RegistrySitesAnswer,
   type SiteListId,
 } from '../../../contract/index.ts';
-import { siteAddress } from './address.ts';
+import { siteAddress, type SiteAddress } from './address.ts';
 import { SiteList } from './list.ts';
 import { readSitePage } from './reader.ts';
 

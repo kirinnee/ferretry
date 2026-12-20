@@ -28,7 +28,7 @@ function staticSite(files: Map<string, string>): { web: PublicWebPort; asked: st
         asked.push(url);
         const text = files.get(url.split('?')[0] ?? url);
         if (text === undefined || limits.allowedHosts?.includes(new URL(url).hostname) !== true)
-          return { url, status: 404, headers: {}, body: new Uint8Array() };
+          return { url, status: 404, headers: {} as Record<string, string>, body: new Uint8Array() };
         return {
           url,
           status: 200,
