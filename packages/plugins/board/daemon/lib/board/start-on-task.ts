@@ -31,9 +31,11 @@ import {
   formatTaskRef,
   type LaneSet,
   type PrLink,
+  type RepoLine,
   writtenProgressParts,
 } from '../../../contract/index.ts';
 import type { BoardCaller } from './authority.ts';
+import { mergeTargetBrief, type StackedOn } from '../work/stack.ts';
 import { BoardError } from './errors.ts';
 
 /** What a new ferret on a task is started with: all of it the daemon's decision, none of it the client's. */
@@ -49,6 +51,11 @@ export interface NewFerretOnTask {
 
 export interface StartOnTaskPorts {
   card(id: TaskId): Promise<TaskResponse>;
+  /**
+   * Where the task's change merges: the repos its spec names with the branch each merges into (`Repos`), and each task it is
+   * stacked on with where its PR goes once that one merged. Absent, or an unreadable section, tells the ferret nothing.
+   */
+  mergeTargetOf?(id: TaskId): Promise<{ readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] }>;
   /** The folder the task's project is registered at; `undefined` for a project with none (Unfiled). */
   folderOf(task: TaskView): Promise<string | undefined>;
   /** Every ferret that is alive on this machine, with the task it is working on (`null`: none). */
@@ -156,7 +163,12 @@ const focusTaskBrief = (task: TaskView, laneSet: LaneSet | null): string => {
 };
 
 /** The first turn of the new ferret: who asked, the task's own words, then the task as a continuing ferret reads it. */
-export function startOnTaskBrief(task: TaskView, laneSet: LaneSet | null, bin: string): string {
+export function startOnTaskBrief(
+  task: TaskView,
+  laneSet: LaneSet | null,
+  bin: string,
+  target: { readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] } = { repos: [], stacked: [] },
+): string {
   const ref = formatTaskRef(task);
   return [
     `The owner asked you to take over task ${ref}. Its last ferret has finished, so nobody else is working on it. Read what is already done, then carry on from there.`,
@@ -172,6 +184,7 @@ export function startOnTaskBrief(task: TaskView, laneSet: LaneSet | null, bin: s
     ...section('How to test', task.howToTest),
     '',
     focusTaskBrief(task, laneSet),
+    ...mergeTargetBrief(target.repos, target.stacked),
     '',
     `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
   ].join('\n');
@@ -216,7 +229,7 @@ export async function startOnTask(
         card: task,
         folder,
         name: task.title,
-        prompt: startOnTaskBrief(task, laneSet, ports.bin),
+        prompt: startOnTaskBrief(task, laneSet, ports.bin, await ports.mergeTargetOf?.(id)),
       });
     } catch (error) {
       if (error instanceof TaskStartRefused)
