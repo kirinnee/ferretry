@@ -285,4 +285,32 @@ describe('the order of a start and of a stop (review round 1)', () => {
     expect(seen.answer).toEqual({ ok: true, value: { read: { key: 'x' } } });
     await supervisor.stop();
   });
+
+  test('a start that comes while a stop is still draining waits for it and then starts a new process: not lost', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let first = true;
+    const { program } = factory({
+      stop: async () => {
+        if (!first) return;
+        first = false;
+        await gate;
+      },
+    });
+    const { supervisor, spawn } = rig(program);
+    await supervisor.start();
+    await settle();
+    expect(supervisor.status().state).toBe('up');
+    const stopping = supervisor.stop();
+    await settle(12);
+    expect(supervisor.status().state).toBe('draining');
+    const starting = supervisor.start();
+    await settle(12);
+    release();
+    await Promise.all([stopping, starting]);
+    await settle(12);
+    expect(spawn.starts).toHaveLength(2);
+    expect(supervisor.status().state).toBe('up');
+    await supervisor.stop();
+  });
 });
