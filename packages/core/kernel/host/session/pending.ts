@@ -44,3 +44,24 @@ export function cutHead(waiting: PendingRecord[], pending: PendingRecord, partBy
   waiting.splice(waiting.indexOf(pending), 1, cut, ...(cursor.done ? [] : [lazyRecord(cursor, true)]));
   return cut;
 }
+
+/** The final check of a record, asked inside the pull: a permit that throws is a no. */
+export function permits(pending: PendingRecord): boolean {
+  try {
+    return pending.permit?.() !== false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A record's own denial handler, run after the record was dropped unsent. It may stay synchronous (the dropped ciphertext
+ * never leaves), but a throw from it must not lose the pull.
+ */
+export function denied(pending: PendingRecord): void {
+  try {
+    pending.onDenied?.();
+  } catch {
+    // The stream's own bookkeeping failed: the record is still dropped.
+  }
+}

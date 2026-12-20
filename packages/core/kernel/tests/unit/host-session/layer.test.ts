@@ -1115,6 +1115,31 @@ describe('the session layer: streams', () => {
     expect(client.end).toBeUndefined();
   });
 
+  test('a permit that throws is a no: with no denial handler the session ends, and nothing of the record is sent', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    handler.downstream?.send('{"n":1}', () => {
+      throw new Error('permit failed');
+    });
+    await client.pump();
+    expect(client.end?.code).toBe(4400);
+    expect(client.records.filter(record => record['t'] === 'data')).toEqual([]);
+  });
+
+  test('a drain listener told while nothing waits can be cancelled harmlessly', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    await streaming(fx);
+    let told = 0;
+    const cancel = handler.downstream?.drained?.(() => {
+      told += 1;
+    });
+    cancel?.();
+    await settle(2);
+    expect(told).toBe(1);
+  });
+
   test('a narrowed grant ends an open stream with a sealed 1008, never 4403', async () => {
     const fx = await fixture();
     streamFixture(fx);
@@ -1165,6 +1190,23 @@ describe('the session layer: pairing and modes', () => {
     await client.pump();
     expect(named).toEqual(['Studio box']);
     expect(client.last('paired')).toMatchObject({ response: { daemonName: 'Studio box' } });
+  });
+
+  test('a HOST key that redeems the code never names the machine, whatever name it sent', async () => {
+    const named: string[] = [];
+    const fx = await fixture({
+      nameMachine: async name => {
+        named.push(name);
+        return name;
+      },
+    });
+    fx.pair.host = true;
+    const client = TestClient.open(fx, 'direct', { address: '192.0.2.9' });
+    await client.handshake(fx.daemonId);
+    await client.send({ ...(await pairRecord(client)), machineName: 'Studio box' });
+    await client.pump();
+    expect(named).toEqual([]);
+    expect(client.last('paired')).toMatchObject({ response: { daemonName: 'host-box' } });
   });
 
   test('a refused pairing names nothing, and a pairing with no name answers the host’s own', async () => {

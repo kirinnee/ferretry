@@ -13,7 +13,7 @@ import {
 /**
  * WHO MAY BE PRE-APPROVED (docs/secrets.md, "Standing sign-in rules"): only a password sign-in the OWNER signed in to by
  * hand, from a paired device, at least {@link SIGN_IN_RULE_HISTORY_TAPS} times in a row: on a page, with the page moving
- * on; in a terminal, into sudo, su or doas the kernel proved was reading it setuid root, with echo off. Pure: the
+ * on (a PAGE rule needs none of it now: the first automatic fill of a form asks once, with a picture); in a terminal, into sudo, su or doas the kernel proved was reading it setuid root, with echo off. Pure: the
  * sign-in comes in, a reason or nothing comes out.
  *
  * ## ONLY THE OWNER'S OWN TAPS COUNT
@@ -73,6 +73,8 @@ export function ineligibleBecause(
   if (!signInRuleKeysFit(ruleSurfaceOf(signIn), placeKeys(signIn.place))) return 'tool-not-covered';
   if (signIn.via !== undefined || signIn.method.via !== undefined) return 'via-provider';
   if (signIn.method.kind !== 'password') return 'not-password';
-  if (tappedIdentities(signIn).length === 0) return 'no-history';
+  // A PAGE sign-in needs no hand sign-ins: its first automatic fill of each form asks once, with a picture (W1-12c).
+  // A terminal one keeps the owner's own taps: root is different.
+  if (ruleSurfaceOf(signIn) === 'terminal' && tappedIdentities(signIn).length === 0) return 'no-history';
   return undefined;
 }

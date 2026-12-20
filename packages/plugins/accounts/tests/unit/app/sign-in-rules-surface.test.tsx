@@ -9,11 +9,11 @@ import {
 } from '../../../contract/routes/index.ts';
 import { localTimeWords } from '../../../app/lib/local-time.ts';
 import { mount, must } from '../../support/app/dom.ts';
-import { click, settle } from '../../support/app/dom-form.ts';
+import { click, settle, typeInto } from '../../support/app/dom-form.ts';
 import { type RuleWorld, refused, ruleClient } from '../../support/app/sign-in-rule-client.ts';
 import {
-  codeRule,
   machineStage,
+  handRule,
   pageRule,
   RULE_ID,
   ruleList,
@@ -208,16 +208,28 @@ describe('Settings › Standing sign-in rules', () => {
     }
   });
 
+  it('draws only the sudo, su and doas rules: an account switch\u2019s record is never a card here (W1-12b)', async () => {
+    const { element } = surface({ list: ruleList({ rules: [pageRule(), handRule({ id: `sr_${'d'.repeat(24)}` })] }) });
+    const mounted = await mount(element);
+    try {
+      await settle();
+      const cards = [...mounted.container.querySelectorAll('[data-rule]')].map(each => each.getAttribute('data-rule'));
+      expect(cards).toEqual([`sr_${'d'.repeat(24)}`]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('narrows a rule and reads the list again', async () => {
-    const { fake, element } = surface({ list: ruleList({ rules: [codeRule()] }) });
+    const { fake, element } = surface({ list: ruleList({ rules: [handRule()] }) });
     const mounted = await mount(element);
     try {
       await settle();
       await click(q(mounted.container, '[data-rule-narrow]'));
-      await click(q(mounted.container, '[data-rule-drop-totp]'));
+      await typeInto(q(mounted.container, '[data-rule-cap]'), '3');
       await click(q(mounted.container, '[data-rule-narrow-apply]'));
       await settle();
-      expect(fake.calls.find(call => call.key.endsWith('/narrow'))?.body).toEqual({ dropTotp: true });
+      expect(fake.calls.find(call => call.key.endsWith('/narrow'))?.body).toEqual({ uses: 3 });
       expect(fake.keys().filter(key => key === 'GET /v1/sign-in-rules')).toHaveLength(2);
     } finally {
       await mounted.unmount();
@@ -227,7 +239,7 @@ describe('Settings › Standing sign-in rules', () => {
   it('revokes a rule, and shows the refusal on that rule’s card when it fails', async () => {
     let refuse = true;
     const { fake, element } = surface({
-      list: ruleList({ rules: [pageRule()] }),
+      list: ruleList({ rules: [handRule()] }),
       fail: key => (key.startsWith('DELETE') && refuse ? refused('could not revoke') : undefined),
     });
     const mounted = await mount(element);
@@ -266,7 +278,7 @@ describe('Settings › Standing sign-in rules', () => {
   });
 
   it('closes the approve-again sheet on Cancel without staging anything', async () => {
-    const { fake, element } = surface({ list: ruleList({ rules: [pageRule({ status: 'expired' })] }) });
+    const { fake, element } = surface({ list: ruleList({ rules: [handRule({ status: 'expired' })] }) });
     const mounted = await mount(element);
     try {
       await settle();
