@@ -126,6 +126,8 @@ const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | '
 };
 
 interface Computed {
+  /** The dispatch mode of the config this plan was made from: the report says it, and a dispatcher applies the plan only while it is still the effective one. */
+  readonly mode: 'off' | 'on';
   readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];
   /** The facts besides the tasks that the plan was made from. */
   readonly facts: PlanFacts;
@@ -258,7 +260,12 @@ export class WorkPlanner {
    * before dispatch existed: nothing asks the takers, nothing is reserved for a run, nothing waits on a lead, an emergency names its victim.
    */
   private dispatchMode(): 'off' | 'on' {
-    return this.ports.dispatching === true && this.ports.work().dispatch === 'on' ? 'on' : 'off';
+    return this.ports.dispatching === true ? this.modeOf(this.ports.work()) : 'off';
+  }
+
+  /** The mode of ONE reading of the config: the plan and the mode it reports are made from the same object, so they cannot disagree. */
+  private modeOf(work: WorkConfig): 'off' | 'on' {
+    return this.ports.dispatching === true && work.dispatch === 'on' ? 'on' : 'off';
   }
 
   /** The effects of a tick: this planner's own write and wake-up. */
@@ -299,7 +306,7 @@ export class WorkPlanner {
       resumed: [...wrote.resumed],
       refused: pass.refused,
       closed: closedList(computed.closed),
-      dispatchMode: this.dispatchMode(),
+      dispatchMode: computed.mode,
       continues: computed.continues,
     };
   }
@@ -384,7 +391,8 @@ export class WorkPlanner {
     const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
     const roles = await this.readRoles(live, say);
     if ('problem' in roles) return roles;
-    const dispatching = this.dispatchMode() === 'on';
+    const mode = this.modeOf(work);
+    const dispatching = mode === 'on';
     const weights = dispatching ? await this.readStartFerrets(workTasks, say) : new Map<TaskId, number>();
     if ('problem' in weights) return weights;
     const [lanes, asks] = await Promise.all([
@@ -430,6 +438,7 @@ export class WorkPlanner {
     const open = (id: TaskId): boolean => !closed.has(byId.get(id)?.projectId ?? '');
     const made = plan(input.value, now);
     return {
+      mode,
       continues: continues.filter(each => open(each.task)),
       facts,
       revision,

@@ -695,3 +695,70 @@ test('a step that moved between the plan and the hand-over is refused and left a
   expect(brokenOut.refused[0]?.why).toContain('the daemon died');
   expect(broken.warnings.join(' ')).toContain('could not continue');
 });
+
+// ── E6h (r8 3): an ended helper of a make or watch task reaches holder recovery ──────────────────────────────────
+test.each(['make', 'watch'] as const)(
+  'a %s task whose helper ended is handed back once when the end was chosen, and replaced when it crashed (within the cap)',
+  async kind => {
+    const chosen = dispatchRig([named('F12', { kind, starts: 1 }, { assignee: 'gone' })]);
+    chosen.set.end = () => 'finished';
+    const handed = await chosen.dispatcher.run(readable({ plan: assign('F12') }), []);
+    expect(handed.handedBack).toEqual([{ task: 'F12', why: 'finished' }]);
+    expect(chosen.starts).toEqual([]);
+
+    const crashed = dispatchRig([named('F12', { kind, starts: 1 }, { assignee: 'gone' })]);
+    const replaced = await crashed.dispatcher.run(readable({ plan: assign('F12') }), []);
+    expect(replaced.started).toEqual([{ task: 'F12', ferret: expect.any(String) }]);
+    expect(crashed.starts[0]?.key).toBe('work:F12:1');
+
+    const unassigned = dispatchRig([named('F12', { kind })]);
+    expect((await unassigned.dispatcher.run(readable({ plan: assign('F12') }), [])).started).toEqual([]);
+  },
+);
+
+// ── E6h (r9 1): the mode is captured with the plan and read again before each act ─────────────────────────────────
+test('a plan made while dispatch was off is not applied when the switch turned on during the tick: it is planned again next tick', async () => {
+  const r = dispatchRig([named('F1')]);
+  const out = await r.dispatcher.run({ ...readable({ plan: assign('F1') }), dispatchMode: 'off' }, ['F1']);
+  expect(out.held).toBe('the plan was made while dispatch was off: it is planned again next tick');
+  expect([r.calls, r.stops, r.orders, r.told]).toEqual([[], [], [], []]);
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+});
+
+test('turning dispatch off during a pass stops the NEXT start at once: the second task of the same pass starts nothing', async () => {
+  const r = dispatchRig([named('F2'), named('F3')]);
+  let minted = 0;
+  r.set.start = () => {
+    minted += 1;
+    r.set.enabled = false;
+    return ok(`ferret-${String(minted)}`);
+  };
+  const out = await r.dispatcher.run(readable({ plan: assign('F2', 'F3') }), []);
+  expect(out.started.map(each => each.task)).toEqual(['F2']);
+  expect(r.starts).toHaveLength(1);
+  expect(out.held).toBe('dispatch off');
+  expect(r.tasks.get('F3')?.assignee).toBeNull();
+});
+
+// ── E6h (W1 r1 3): a continuation goes through the holder decision ───────────────────────────────────────────────
+test('a step whose previous holder ended by CHOICE goes to its lead, not to the unit’s agent; a crash within the cap is continued', async () => {
+  const chosen = dispatchRig([named('F2', { starts: 1 }, { assignee: 'old-helper' })]);
+  chosen.live.add('h1');
+  chosen.set.end = () => 'stopped';
+  const handed = await chosen.dispatcher.run(continues('F2', 'h1'), []);
+  expect(handed.handedBack).toEqual([{ task: 'F2', why: 'stopped' }]);
+  expect(handed.continued).toEqual([]);
+  expect(chosen.tasks.get('F2')?.assignee).toBeNull();
+
+  const crashed = dispatchRig([named('F2', { starts: 1 }, { assignee: 'old-helper' })]);
+  crashed.live.add('h1');
+  const continued = await crashed.dispatcher.run(continues('F2', 'h1'), []);
+  expect(continued.continued).toEqual([{ task: 'F2', ferret: 'h1' }]);
+  expect(crashed.tasks.get('F2')?.assignee).toBe('h1');
+
+  const capped = dispatchRig([named('F2', { starts: 4 }, { assignee: 'old-helper' })]);
+  capped.live.add('h1');
+  const handedBack = await capped.dispatcher.run(continues('F2', 'h1'), []);
+  expect(handedBack.handedBack).toEqual([{ task: 'F2', why: 'failed' }]);
+  expect(handedBack.continued).toEqual([]);
+});

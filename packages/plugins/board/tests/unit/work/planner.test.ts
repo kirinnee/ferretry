@@ -1293,3 +1293,35 @@ describe('one agent per unit (W1): every ready unit gets its agent up to the cap
     expect(report.continues).toEqual([]);
   });
 });
+
+describe('E6h (r8 3): the lead-wait applies to a genuinely unassigned make or watch task only', () => {
+  test.each(['make', 'watch'] as const)(
+    'a %s task whose stored assignee is not live is ASSIGNED (the holder decision handles the ended helper); an unassigned one waits',
+    async kind => {
+      const r = rig(
+        [named('F12', { kind, starts: 1 }, { assignee: 'gone' }), named('F14', { kind })],
+        { capacity: { defaultProject: { maxRunning: 4 }, machine: { maxRunning: 4 } } },
+        { dispatching: true },
+      );
+      const report = await r.planner.preview();
+      expect(report.plan?.assign.map(each => each.card)).toEqual(['F12']);
+      expect(report.plan?.stalled).toEqual([{ card: 'F14', code: 'lead', why: expect.stringContaining('lead’s own') }]);
+    },
+  );
+});
+
+describe('E6h (r9 1): the plan and the mode it reports come from ONE reading of the config', () => {
+  test('a config that turns off right after the plan was made is still reported as the mode the plan was made under', async () => {
+    const on = WorkConfigSchema.parse({ dispatch: 'on' });
+    const off = WorkConfigSchema.parse({ dispatch: 'off' });
+    let reads = 0;
+    const r = rig(
+      [named('F1', { kind: 'find-out' })],
+      {},
+      { dispatching: true, work: () => (reads++ === 0 ? on : off) },
+    );
+    const report = await r.planner.preview();
+    expect(report.dispatchMode).toBe('on');
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+  });
+});

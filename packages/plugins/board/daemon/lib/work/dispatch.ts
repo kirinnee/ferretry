@@ -72,6 +72,8 @@ export interface Dispatchable {
   readonly problem?: string | undefined;
   readonly spendUnread?: true | undefined;
   readonly kept: readonly TaskId[];
+  /** The dispatch mode the plan was made under (the planner reads the config ONCE for both). Absent: on. */
+  readonly dispatchMode?: 'off' | 'on' | undefined;
   /** A ready step and the idle agent of its unit that takes it (W1). Absent: none. */
   readonly continues?: readonly { readonly task: TaskId; readonly ferret: string }[] | undefined;
   readonly closed: readonly { readonly project: string; readonly why: string }[];
@@ -142,6 +144,9 @@ export interface DispatchReport {
 
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
 
+/** What a tick says when the plan was made under another mode than the one now in force (the switch moved during the tick). */
+const PLANNED_OFF = 'the plan was made while dispatch was off: it is planned again next tick';
+
 /** What a tick says when the switch is off (the one line it logs, and the report's `held`). */
 const DISPATCH_OFF = 'dispatch off';
 
@@ -199,6 +204,13 @@ export const startablePlan = (report: Dispatchable): { readonly plan: Plan } | {
 export class WorkDispatcher {
   constructor(private readonly ports: DispatchPorts) {}
 
+  /** The switch is read again before each act, after every async read: turning dispatch off applies at once. `true`: stop acting. */
+  private blocked(tally: Tally): boolean {
+    if (this.ports.enabled()) return false;
+    tally.held ??= DISPATCH_OFF;
+    return true;
+  }
+
   /**
    * Acts on one tick's report. `failed` are the tasks the deadline sweep failed THIS tick: their work is stopped. Total: whatever
    * one task or one port does, it is said in the report and never stops the other tasks, and nothing here throws.
@@ -208,6 +220,11 @@ export class WorkDispatcher {
     if (!this.ports.enabled()) {
       // The switch is off: the plan and the deadline sweep ran as they always did, and nothing here acts on either.
       tally.held = DISPATCH_OFF;
+      return tally.report();
+    }
+    // A plan is applied only under the mode it was made in: a switch that moved during the tick plans again next tick (E6h, r9 1).
+    if (report.dispatchMode === 'off') {
+      tally.held = PLANNED_OFF;
       return tally.report();
     }
     try {
@@ -220,8 +237,12 @@ export class WorkDispatcher {
       }
       const made = startable.plan;
       // A unit's next step goes to the unit's own idle agent first: it adds no ferret, so it never waits on a place.
-      for (const each of report.continues ?? []) await this.continueUnit(each, report, live, tally);
+      for (const each of report.continues ?? []) {
+        if (this.blocked(tally)) return tally.report();
+        await this.continueUnit(each, report, live, tally);
+      }
       for (const each of made.assign) {
+        if (this.blocked(tally)) return tally.report();
         if (tally.acted >= MAX_STARTS_PER_PASS) {
           tally.refused.push({
             task: each.card,
@@ -256,6 +277,7 @@ export class WorkDispatcher {
         await this.say(holder, leadFailedNote(task), `work-failed:${id}`);
         return;
       }
+      if (this.blocked(tally)) return;
       await this.ports.ferrets.stop(holder, 'polite', `${ref} failed: its deadline passed`);
       tally.stopped.push({ task: id, ferret: holder });
       tally.freed = true;
@@ -279,7 +301,11 @@ export class WorkDispatcher {
         tally.refused.push({ task: each.task, why: refusal ?? 'it is gone, or no longer a Work task' });
         return;
       }
-      if (task.assignee !== null && live.has(task.assignee)) return;
+      // What becomes of the step's CURRENT holder is the same ONE decision as for any start (E6h, W1 r1 3): a chosen end (its own `signal done`, the
+      // owner's stop) or an exhausted replacement cap goes to the lead, never to a new ferret; only a replacement the rule allows is handed over.
+      const decision = holderAction({ holder: await this.holderOf(task, live), starts: task.work.starts ?? 0 });
+      if (decision.action === 'keep') return;
+      if (decision.action === 'hand-to-lead') return await this.handToLead(task, decision.why, tally);
       if (
         !live.has(each.ferret) ||
         each.ferret === (await this.ports.leadOf(task)) ||
@@ -291,6 +317,7 @@ export class WorkDispatcher {
         });
         return;
       }
+      if (this.blocked(tally)) return;
       if (!(await this.handOver(task, each.ferret))) {
         tally.refused.push({ task: each.task, why: 'it changed before its unit’s agent was given it' });
         return;
@@ -384,6 +411,7 @@ export class WorkDispatcher {
       });
       return;
     }
+    if (this.blocked(tally)) return;
     const started = await this.ports.ferrets.startHelper({
       folder,
       title: scheduledTitle(task),
@@ -470,6 +498,7 @@ export class WorkDispatcher {
       return;
     }
     const message = leadHandOver(task);
+    if (this.blocked(tally)) return;
     if (!live.has(lead)) {
       const resumed = await this.ports.ferrets.resume(lead, message);
       if (!resumed.ok) {
@@ -538,6 +567,7 @@ export class WorkDispatcher {
 
   /** Asks whoever runs the task's rounds or timer to stop its work (a failed task's). `true`: a taker took it; nobody to ask is not an error. */
   private async stopOrder(task: WorkTask, why: string, tally: Tally): Promise<boolean> {
+    if (this.blocked(tally)) return false;
     const order: WorkOrder = {
       action: 'stop',
       task: task.id,

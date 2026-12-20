@@ -283,7 +283,11 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
       // A make or watch task nobody holds that is to be started by a helper: nothing here can act on that until the wave starter.
-      ...(facts.dispatching === true && leaf && holders.length === 0 && isOrderedKind(task.work.kind)
+      ...(facts.dispatching === true &&
+      leaf &&
+      holders.length === 0 &&
+      task.assignee === null &&
+      isOrderedKind(task.work.kind)
         ? { waits: WAITS_ON_LEAD }
         : facts.unitWaits?.has(task.id) === true
           ? {
