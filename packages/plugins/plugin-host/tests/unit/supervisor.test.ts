@@ -244,6 +244,61 @@ describe('the supervisor', () => {
     ).toBe(true);
   });
 
+  test.each(['approved', 'revoked'] as const)(
+    'a failed swap recovers the proven launch through its %s gate after the old child dies',
+    async approval => {
+      const { supervisor, launcher, clock } = build();
+      let loads = 0;
+      let publishes = 0;
+      let allowed = true;
+      await supervisor.activate(
+        {
+          ...spec('a'),
+          load: async () => {
+            loads += 1;
+            if (!allowed) throw new Error('proven approval was withdrawn');
+            return new Uint8Array();
+          },
+        },
+        () => {
+          publishes += 1;
+        },
+      );
+      launcher.plan.push(channel => {
+        channel.autoReady = false;
+      });
+      const switching = supervisor.activate(spec('b', '2.0.0'));
+      await settle();
+      launcher.started[0]!.channel.end('proven process died during swap');
+      await settle();
+      allowed = approval === 'approved';
+      launcher.started[1]!.channel.end('replacement failed readiness');
+      await switching;
+      clock.tick(1000);
+      await settle();
+      expect(loads).toBe(2);
+      expect(launcher.started.map(start => start.spec.hash)).toEqual(allowed ? ['a', 'b', 'a'] : ['a', 'b']);
+      expect(supervisor.status('standup').running?.hash).toBe(allowed ? 'a' : undefined);
+      expect(publishes).toBe(allowed ? 2 : 1);
+      await supervisor.stopAll();
+    },
+  );
+
+  test('a stop forgets the proven fallback even when another activation already holds the slot', async () => {
+    const { supervisor, launcher, clock } = build();
+    await supervisor.activate(spec('a'));
+    const stopping = supervisor.stop('standup');
+    launcher.failWith = 'new start failed';
+    const starting = supervisor.activate(spec('b'));
+    await stopping;
+    await starting;
+    launcher.failWith = undefined;
+    clock.tick(1000);
+    await settle();
+    expect(launcher.started.map(start => start.spec.hash)).toEqual(['a', 'b']);
+    await supervisor.stopAll();
+  });
+
   test('a stop invalidates a retry already queued behind the previous child draining', async () => {
     const { supervisor, launcher, clock } = build();
     launcher.plan.push(channel => {
