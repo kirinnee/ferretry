@@ -275,6 +275,14 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      route('GET /v1/accounts/sign-in-trees', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       route('DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity', {
         minimum: 'operator',
         caller: 'person',
@@ -463,6 +471,44 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
+      }),
+      // DEVICE CODES (W3-2): the owner's card reads the request (the code lives nowhere else) and says "Not me".
+      route('GET /v1/device-codes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
+      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
+      route('GET /v1/sign-in-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
+      }),
+      route('POST /v1/sign-in-grants/:ask/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant },
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
       }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',

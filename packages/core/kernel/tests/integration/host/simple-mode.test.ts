@@ -98,6 +98,8 @@ const body = (response: { body: string }): unknown => JSON.parse(response.body);
 describe('simple mode (`simple: on`)', () => {
   test('without it every plugin runs', async () => {
     const host = await boot(await freshHome());
+    const listed = body(await host.dispatch(request('GET', '/v1/plugins'))) as { simpleMode?: true };
+    expect('simpleMode' in listed).toBe(false);
     expect(host.plugins.get('chat')?.status).toBe('serving');
     expect((await host.dispatch(request('GET', '/v1/voice'))).status).toBe(200);
   });
@@ -116,6 +118,8 @@ describe('simple mode (`simple: on`)', () => {
       chat: true,
       voice: false,
     });
+    // …and says it is in simple mode, which is how the app knows to leave out the UI of a chat-set plugin that asks
+    expect((seen as { simpleMode?: true }).simpleMode).toBe(true);
   });
 
   test('a plugin’s own `on` line cannot bring it back, and a chat-set plugin’s own `off` line cannot take it away', async () => {

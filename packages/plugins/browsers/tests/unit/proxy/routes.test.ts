@@ -103,7 +103,7 @@ describe('the browser proxy test route', () => {
 
   it('G22 the demand a device is asked for is fleet.configure, as today’s shared ownerOnly asks', async () => {
     const asked = await drive([], 'POST', '/v1/browser/proxy/test', {}, 'device');
-    should(asked.body.demand).eql({ capability: 'fleet', axis: 'configure' });
+    should(asked.body.demand).eql({ capability: 'fleet', axis: 'configure', act: 'test-browser-proxy' });
   });
 
   it('G22 one proof cannot carry a second act: two tests admitted on one proof answer 200 then 403', async () => {

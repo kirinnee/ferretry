@@ -8,7 +8,6 @@ import {
   type Task,
   type TaskId,
   categoryOf,
-  formatTaskRef,
   isBlockerDone,
   type LaneCategory,
   type LaneSet,
@@ -87,6 +86,20 @@ export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | und
   if (laneSet === undefined) return undefined;
   const category = categoryOf(laneSet, task.laneId);
   return category.ok ? category.value : undefined;
+};
+
+/**
+ * The category a write stores with a task. A Work task's comes from its STAGE alone (`taskCategory` derives it before it looks at a
+ * lane set), so no lane file is read for one: a damaged lane file of its project must not stop a write to it, a deadline fail
+ * above all. The lane set of the project is looked up only for a task with no `work` block, whose lane decides its category.
+ */
+export const storedCategory = async (
+  task: Task,
+  laneSetOf: (project: BoardProjectId) => Promise<LaneSet | null>,
+): Promise<LaneCategory | undefined> => {
+  if (task.work !== undefined) return taskCategory(task, new Map());
+  const laneSet = await laneSetOf(task.projectId);
+  return laneSet === null ? undefined : taskCategory(task, new Map([[task.projectId, laneSet]]));
 };
 
 /** The earliest release any of the task's merged PRs shipped in. */
@@ -245,27 +258,6 @@ export const stillBuilding = (task: Task, index: BoardIndex, laneSets: LaneSets)
     const category = taskCategory(child, laneSets);
     return category === 'backlog' || category === 'active' || category === 'review';
   }).length;
-
-/**
- * The cycle adding `from → to` would close, as the refs in order (`&F1 → &F2 → &F1`), or `null` when the
- * graph stays acyclic. Walks the WHOLE graph from `to`, so a cycle two hops away is found too.
- */
-export const dependencyCycle = (index: BoardIndex, from: TaskId, to: TaskRef): string | null => {
-  const visited = new Set<TaskId>();
-  const walk = (ref: TaskRef, path: readonly TaskRef[]): readonly TaskRef[] | null => {
-    if (!index.isLocal(ref)) return null;
-    if (ref.id === from) return path;
-    if (visited.has(ref.id)) return null;
-    visited.add(ref.id);
-    for (const dependency of index.get(ref)?.dependsOn ?? []) {
-      const found = walk(dependency.task, [...path, dependency.task]);
-      if (found !== null) return found;
-    }
-    return null;
-  };
-  const cycle = walk(to, [{ id: from }, to]);
-  return cycle === null ? null : cycle.map(formatTaskRef).join(' → ');
-};
 
 /**
  * Whether putting `task` under `parent` would close a loop in the parent chain: `parent` is `task` itself,

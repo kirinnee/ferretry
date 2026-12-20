@@ -132,20 +132,6 @@ describe('the deck’s production dependencies', () => {
     expect(calls).toEqual([]);
   });
 
-  test('names the shell in the confirmation, because closing one ends a process', async () => {
-    const asked: string[] = [];
-    stub('confirm', ((message: string) => {
-      asked.push(message);
-      return true;
-    }) as unknown as typeof confirm);
-
-    const confirmed = deps(daemonClient([])).confirmClose('build');
-
-    expect(confirmed).toBe(true);
-    expect(asked[0]).toContain('build');
-    expect(asked[0]).toContain('ends its shell process');
-  });
-
   test('writes the selection through the browser clipboard', async () => {
     const written: string[] = [];
     const clipboard = { writeText: async (text: string) => void written.push(text) };

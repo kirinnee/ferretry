@@ -105,11 +105,49 @@ describe('moving a project to another folder', () => {
       newId: () => '00000000-0000-4000-8000-0000000000aa',
       registered: () => undefined,
       removed: () => undefined,
-      moved: id => void said.push(id),
+      moved: (id, from, to) => void said.push(id, from, to),
     });
     await registry.move(world.old, `${HOME}/work/new`);
     await registry.move(world.old, `${HOME}/work/new`);
-    expect(said).toEqual([world.old]);
+    // Once, with the folder it left and the one it is in now (what follows the folder rewrites its paths by them).
+    expect(said).toEqual([world.old, `${HOME}/work/old`, `${HOME}/work/new`]);
+  });
+
+  test('the route says how the move was confirmed before the folder moves, and leaves nothing noted after', async () => {
+    const world = await solo();
+    const { MoveConfirmations } = await import('../../../daemon/features/folders/moved.ts');
+    const hows: unknown[] = [];
+    const { ProjectRegistry } = await import('../../../daemon/lib/registry.ts');
+    const confirmations = new MoveConfirmations();
+    const registry = new ProjectRegistry({
+      store: world.store,
+      folders: world.machine,
+      clock: { now: () => '2026-11-07T09:00:00.000Z' as Instant },
+      newId: () => '00000000-0000-4000-8000-0000000000aa',
+      registered: () => undefined,
+      removed: () => undefined,
+      moved: id => void hows.push(confirmations.take(id)),
+    });
+    const scan = { browser: listingBrowser(`${HOME}/work/new`, () => ['app']) } as never;
+    await moveRoute(
+      registry,
+      scan,
+      nobody,
+      undefined,
+      undefined,
+      confirmations,
+    )(callWith({ folder: `${HOME}/work/new`, confirmDifferent: true }, { id: world.old }));
+    // A move the check refuses writes nothing, and what the route noted for it is taken back.
+    await moveRoute(
+      registry,
+      { browser: listingBrowser(`${HOME}/work/free`, () => ['other']) } as never,
+      nobody,
+      undefined,
+      undefined,
+      confirmations,
+    )(callWith({ folder: `${HOME}/work/free` }, { id: world.old })).catch(() => undefined);
+    expect(hows).toEqual([{ confirmedDifferent: true }]);
+    expect(confirmations.take(world.old)).toEqual({ confirmedDifferent: false });
   });
 
   test('the same folder answers the project as it is and writes nothing', async () => {

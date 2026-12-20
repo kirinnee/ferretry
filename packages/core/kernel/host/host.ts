@@ -61,7 +61,6 @@ import {
   type DoctorFinding,
   DoctorChecks,
   PluginsChanged,
-  SessionModes,
 } from '../contract/kernel.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { delegateFor } from './delegate.ts';
@@ -107,6 +106,7 @@ import { EventBus } from './events.ts';
 import { DEFAULT_RECHECK_MS, type PlaceBudget, type TruncationWatcher } from './fence-index.ts';
 import { dependentsOf, type GraphRefusal, planGraph } from './graph.ts';
 import { type Deadline, HookEngine } from './hooks.ts';
+import { liveMode, modeDown, SESSION_MODE_KEYS } from './session-modes.ts';
 import {
   type InventoryEntry,
   type InventorySurfaces,
@@ -1030,6 +1030,7 @@ async function bootLocked(
           : { shareCredentials: manifest.permissions.shareCredentials }),
         // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
         hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
+        hostAntigravityHome: () => join(ownerPaths.home(), '.gemini', 'antigravity-cli'),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
         ...(manifest.permissions?.historyPool === undefined ? {} : { historyPool: manifest.permissions.historyPool }),
         setMode: manifest.permissions?.setMode === true,
@@ -1445,6 +1446,7 @@ async function bootLocked(
     version: options.version,
     buildTime: options.buildTime ?? BUILD_TIME,
     daemonName: () => identityPort.daemonName,
+    simpleMode: pluginsYaml?.simple === 'on',
     inventory,
     project,
     tools: {
@@ -1716,10 +1718,8 @@ async function bootLocked(
   const sessionLayer = createSessionLayer({
     crypto: options.sessionCrypto ?? new WebCryptoSessionCrypto(),
     identity,
-    modes: mode => {
-      const provided = hooks.provider(SessionModes, mode);
-      return provided === 'unavailable' ? undefined : provided;
-    },
+    modes: mode => liveMode(hooks, mode),
+    linkMode: () => liveMode(hooks, 'link'),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1786,8 +1786,7 @@ async function bootLocked(
     }
     if (!changed) return;
     carriersChanged();
-    for (const mode of ['device', 'pair', 'member'] as const)
-      if (hooks.provider(SessionModes, mode) === 'unavailable') sessionLayer.endMode(mode);
+    for (const mode of SESSION_MODE_KEYS) if (modeDown(hooks, mode)) sessionLayer.endMode(mode);
     // Admission and other bound security providers may affect every standing, including in-flight proofs.
     if (
       [AdmissionPort, OutputGuardPort, InputHoldsPort, RedactionPort].some(token => {

@@ -60,6 +60,11 @@ export interface HarnessQueueOptions {
   readonly sendId?: string;
 }
 
+/** How an interrupt is asked: `refuseOverPrompt` presses nothing at a pane showing a blocking prompt (see `RunnerStop`). */
+export interface HarnessInterruptOptions {
+  readonly refuseOverPrompt?: true;
+}
+
 /**
  * What an interrupt did (today's `interruptLocked`): whether the harness's stop key was pressed — it is NOT at a pane
  * that shows no active work unless the key is harmless there ({@link shouldPressStopKey}) — and whether the pane
@@ -133,7 +138,7 @@ export interface FerretHarness {
    * `interruptLocked`): a session whose last stop was never confirmed (`kill_failed`, the session layer's status), a
    * pending structured question (a stop would answer it by accident), and a session with no running turn.
    */
-  interrupt(): Promise<Result<HarnessInterrupted, HarnessRefusal>>;
+  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessRefusal>>;
   /**
    * Additive (send path): ONE read of the ferret's pane for a send (the runner's `observe`). Reads only. `no_pane` when
    * the ferret has no live pane or nothing could be read; `plugin_unavailable` when the runner cannot observe.
@@ -223,7 +228,9 @@ export interface FerretHarness {
   /**
    * Additive (G162): the seam's own ferret's transcript as raw bytes ({@link HarnessTranscriptBytes}), UNMASKED, for
    * the reader that parses records itself (Conversation's; Logins' passive usage pass keeps only the normalized `rate_limits` fields and timestamps). Rejects 503 `plugin_unavailable` while the ferret's
-   * harness is off; `undefined` when the harness proves none or offers no bytes. Bound: names no other ferret.
+   * harness is off; `undefined` when the harness proves none. The method is ABSENT (not merely undefined)
+   * when the harness the ferret was opened on has entries only (no bytes reader), so a reader that falls back to
+   * {@link FerretHarness.transcript} can tell the cases apart. Bound: names no other ferret.
    */
   transcriptBytes?(): Promise<HarnessTranscriptBytes | undefined>;
 }

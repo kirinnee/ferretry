@@ -1,22 +1,44 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
-import { LaunchRefusal, materializeSkills, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import {
+  LaunchRefusal,
+  materializeSkills,
+  type HarnessFacts,
+  type HarnessProtocolFact,
+  type LaunchSpec,
+} from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { isolatedEnvironment } from './environment.ts';
 
-export const OPENCODE_FACTS = {
+/** What OpenCode declares of its own protocol as data: MEASURED, not assumed (see `OPENCODE_FACTS.protocol`). */
+export const OPENCODE_PROTOCOL: HarnessProtocolFact = {
+  kind: 'acp',
+  streams: true,
+  typedRoute: true,
+  evidence: 'OpenCode 2.4.5 acp: 138 chunks over 14.9 s, first 0.18 s (fake openai-compatible endpoint)',
+};
+
+export const OPENCODE_FACTS: HarnessFacts = {
   displayName: 'OpenCode',
   instructionFile: 'AGENTS.md',
   skillsDir: 'skills',
   mcp: { format: 'json' as const, file: 'opencode.json' },
   transcriptFormat: 'opencode-export',
   catalogHalf: 'opencode',
+  // MEASURED, not assumed: `opencode acp` delivered a 3445-character reply as 138 chunks over 14.9 s (OpenCode 2.4.5, a fake
+  // openai-compatible endpoint, docs/reply-streaming.md). OpenCode keeps its pane, so a person can always choose to use it normally.
+  protocol: OPENCODE_PROTOCOL,
 };
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Launch parts use the shared MCP shape; V2 reads mcp.servers and command arrays. */
-function mcpServer(value: JsonValue): JsonValue {
+function mcpServer(name: string, value: JsonValue): JsonValue {
   if (!record(value)) throw new LaunchRefusal('OpenCode received an unsupported MCP server');
+  // OpenCode reads no Vault reference and expands no launch variable, so a `${secret:…}` must never be copied into its file: the launch is refused.
+  if (/\$\{secret\??:/u.test(JSON.stringify(value)))
+    throw new LaunchRefusal(
+      `An OpenCode MCP server "${name}" names a Vault secret in a place OpenCode cannot read it from. In this ferret’s Info › Context › MCP, turn "This ferret" off for "${name}", then try again.`,
+    );
   if (typeof value.url === 'string')
     return {
       type: 'remote',
@@ -72,7 +94,7 @@ export function opencodeHomes(kernel: Pick<KernelPorts, 'roots'>) {
       ].join('\n\n');
       await home.writeText(instruction, `${text}\n`);
       const servers = Object.fromEntries(
-        spec.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, mcpServer(part.config)]] : [])),
+        spec.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, mcpServer(part.name, part.config)]] : [])),
       );
       const config = resolve(home, OPENCODE_FACTS.mcp.file);
       const model = spec.effort === undefined ? spec.model : `${spec.model.split('#')[0]}#${spec.effort}`;

@@ -1,5 +1,10 @@
 import { resolve } from 'node:path';
-import { MAX_PROJECT_REPOS, type ProjectRepo, type RepoTruncation } from '../../../contract/index.ts';
+import {
+  MAX_CHECKOUT_PATHS,
+  MAX_PROJECT_REPOS,
+  type ProjectRepo,
+  type RepoTruncation,
+} from '../../../contract/index.ts';
 import { belowHome, isAtOrUnder } from '../folders/fence.ts';
 import { folderPolicy } from '../folders/policy.ts';
 import type { FolderBrowser, FolderVerdict, HeldFolder } from '../folders/port.ts';
@@ -69,6 +74,8 @@ export interface ScanResult {
   readonly truncatedBy?: RepoTruncation;
 }
 
+const sorted = (paths: readonly string[]): string[] => [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
 /** What a scan that saw nothing answers. */
 const NOTHING: ScanResult = { repos: [], checkoutPaths: [], truncated: true, truncatedBy: 'refused' };
 
@@ -77,9 +84,15 @@ interface Group {
   /** The first checkout by path: where the repository is listed. */
   rel: string;
   remote: { remote: string; provider?: ProjectRepo['provider']; via?: string; viaPort?: number } | undefined;
-  /** The checkout `remote` was read from: the first by path that has one, whatever order the reads finished in. */
+  /** The checkout `remote` was read from: the first by path that has one, whatever order the checkouts were taken in. */
   remoteRel: string;
   checkouts: number;
+  /** Where each of those checkouts is, relative to the project folder. */
+  rels: string[];
+  /** Every Git common directory those checkouts really have, and which of them are a checkout's own `.git` (no news to a reader). */
+  commons: Set<string>;
+  own: Set<string>;
+  /** The root commits of the first remote-less checkout that had them: what names the group when it has no remote. */
   rootCommits?: readonly string[];
 }
 
@@ -169,18 +182,25 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
         reasons.add('repos');
         return;
       }
-      group = { rel, remote, remoteRel: rel, checkouts: 0, rootCommits };
+      group = { rel, remote, remoteRel: rel, checkouts: 0, rels: [], commons: new Set(), own: new Set() };
       groups.set(rel, group);
     }
     for (const other of known.slice(1)) {
       group.checkouts += other.checkouts;
+      group.rels.push(...other.rels);
+      for (const name of other.commons) group.commons.add(name);
+      for (const name of other.own) group.own.add(name);
       adopt(group, other.remote, other.remoteRel);
       groups.delete(other.rel);
       for (const [name, owner] of names) if (owner === other) names.set(name, group);
       first(group, other.rel);
     }
     group.checkouts++;
+    group.rels.push(rel);
+    group.commons.add(common);
+    group.own.add(`${abs}/.git`);
     adopt(group, remote, rel);
+    group.rootCommits ??= rootCommits;
     first(group, rel);
     for (const name of mine) names.set(name, group);
     deps.progress?.({ foldersChecked: opened, reposFound: groups.size });
@@ -194,9 +214,9 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     return { config, gitFile };
   };
   /**
-   * The remote a group shows is its first checkout by path that has one. The checkouts are read side by side and a nickname
-   * waits on `ssh -G`, so the order they are taken in is not the order of their paths: "first taken" would let a plain https
-   * clone that finished early hide the nickname a path-earlier checkout was cloned on.
+   * The remote a group shows is its first checkout by path that has one. Checkouts are taken in listing order (breadth first,
+   * each folder's names as the disk lists them, unsorted), which is not the order of their paths: "first taken" would let a
+   * plain https clone listed early hide the nickname a path-earlier checkout was cloned on.
    */
   const adopt = (group: Group, remote: Group['remote'], rel: string): void => {
     if (remote === undefined) return;
@@ -333,13 +353,20 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     .map(group => ({
       path: group.rel,
       ...(group.remote ?? {}),
-      ...(group.rootCommits === undefined ? {} : { rootCommits: [...group.rootCommits] }),
-      ...(group.checkouts > 1 ? { checkouts: group.checkouts } : {}),
+      // Root commits name only a repository with no remote: a group with one is named by it, whichever checkout came first.
+      ...(group.remote !== undefined || group.rootCommits === undefined ? {} : { rootCommits: [...group.rootCommits] }),
+      ...(group.checkouts > 1
+        ? { checkouts: group.checkouts, checkoutPaths: sorted(group.rels).slice(0, MAX_CHECKOUT_PATHS) }
+        : {}),
+      // Written only when it says something the checkouts' own `.git` folders do not: a work tree whose repository lives elsewhere.
+      ...([...group.commons].some(common => !group.own.has(common))
+        ? { commonDirectories: sorted([...group.commons]).slice(0, MAX_CHECKOUT_PATHS) }
+        : {}),
     }));
   const truncatedBy = (['folders', 'time', 'repos', 'refused'] as const).find(reason => reasons.has(reason));
   return {
     repos,
-    checkoutPaths: checkoutPaths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    checkoutPaths: sorted(checkoutPaths),
     truncated: truncatedBy !== undefined,
     ...(truncatedBy === undefined ? {} : { truncatedBy }),
   };

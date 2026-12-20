@@ -49,6 +49,40 @@ and starts as before. **Neither mode passes an automation switch** — no `--ena
 not hide it — **unless stealth is in effect** ([Stealth](#stealth)). In a Real window `navigator.webdriver` is `false` because nothing about the browser is
 automated until an agent acts on a page.
 
+## Secure mode: a fresh profile every time
+
+The machine's agent profile is shared: every ferret in it can use every site signed in there, so a grant gates the
+profile, not a site (design: <https://ferretry-secrets.pages.dev/grant/>). **Secure mode is the
+way to give a ferret none of that.** Start it with `fy start --secure-browser` (also `fy new`):
+
+- **One throwaway context for the whole ferret** — the same kind of context an agent's `--incognito` page gets, but the ferret
+  cannot forget to ask for it: `start`, `open` and `new-page` all land in it, and a popup stays in it. A sign-in or local
+  storage from one tab is there in the next tab the ferret opens; the context is kept until the ferret's LAST page or popup closes.
+- **No saved logins, no sign-in tree — decided where the ferret is known, not in the call.** A secure ferret's `browser_open`
+  never asks the identity graph (so no identity choice is disclosed) and never runs login recovery, whatever the call names; an
+  explicit `--incognito` page is treated the same. The Vault enforces it again at its own boundary: an input request on a page with no
+  shared profile gets no saved-sign-in offer, takes none by name, and is filled by no plan line or standing rule
+  (`noSavedSignIns`, set by the browser from the page's profile scope). **Your own typing into the request still works.**
+- **Gone with the last page.** When the ferret's last page closes (an opener and its popups alike) the context is discarded and
+  nothing remains; a later page starts clean.
+- **The login lock never applies.** `BrowsersApi.profiles.profileOf` answers `undefined` for an incognito page, so Accounts has
+  no profile to lock or to take a saved login from.
+- **Helpers inherit it, for every way a ferret starts.** A ferret's helper starts secure whatever its start asks: the daemon
+  reads the parent's own record (the start's parent, or the agent that made the call), never the request. It is decided in
+  `FerretService.start`, the one admission every start passes, so a loop's rounds, a board Start, the Warden, the lessons
+  miner, a pack build and a relocate import get it with no code of their own, and a fork of a secure ferret is secure. A move keeps it: the export record names `secureBrowser` and the import asks for it, so a secure ferret never lands on the target's signed-in profile. A secure
+  ferret cannot hand browsing to a helper on the shared profile and read the result back.
+- **A project can make it the default.** `browser: { secure: true }` in `config/projects/<project-id>.yaml` starts every
+  ferret in that project's folders (any spelling, symlinks resolved) secure, whoever starts it (the app, the board's Start, the
+  Warden, a pack). A start's work folder counts too. An agent's start can never go below it; only the owner's start can, by
+  naming `secureBrowser: false`. A project that cannot be read refuses the start rather than guessing "not secure". Turning the default off is a loosening and waits for the owner's confirm.
+- **Kept for every relaunch.** The daemon decides the effective value at the start and records it with the start options, so a
+  Restart or revive repeats it without asking the project again. Turning it on only narrows what the ferret can reach, so it
+  never waits for the owner.
+
+Declared gaps: the **app's New session form has no toggle** yet (UI later). A secure ferret's page still counts toward the
+session and machine page caps. What the owner types into a secure page's input request and then saves with "Save as" is the owner's own act, not covered here.
+
 ## Your input is your own
 
 When you take a page over, your pointer and keyboard reach Chrome the moment they arrive, as trusted
@@ -147,6 +181,8 @@ within a session whichever identity holds it, and another identity's page ids ca
 mint the same id. The two headful Chrome process trees measured about 0.6 GB of RAM in all by proportional share,
 and about 1.3 GB each counting shared pages in every process. These numbers exclude Xvfb and the workers; the full
 window session costs more, which is why `maxRunning` exists.
+
+**A project can name its home identity.** `config/projects/<id>.yaml` holds `browser.homeProfile` (an identity key; absent is `agent`), which Projects keeps and other plugins read through `ProjectsApi.homeProfileOf`; the setting is only kept and shown for now, and `browser_open` does not read it yet (see [the Projects settings](../packages/plugins/projects/README.md#home-profile)).
 
 **Choosing the identity.** An agent names it: `browser_open` takes `identity` (a key as above), and a call that names none
 opens in `agent` — never in whichever identity the session happened to use last. `browser_list` and `browser_tabs` show each

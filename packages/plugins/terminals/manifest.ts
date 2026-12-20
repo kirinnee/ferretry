@@ -10,6 +10,7 @@ import {
   Runners,
   TerminalRoots,
 } from '@ferretry/core-ferrets/contract';
+import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import {
   AUDIT,
@@ -73,6 +74,7 @@ export default definePlugin({
   api: 5,
   core: false,
   chatSet: true,
+  simpleModeUi: 'hidden',
   kinds: ['tool', 'runner', 'command', 'view'],
   words: TERMINALS_WORDS,
 
@@ -84,7 +86,7 @@ export default definePlugin({
    * Agent control (core Ferrets, bound by the kernel): the owner's "What agents may control › Terminals" switch, read on
    * every terminal tool call; unbound, every agent terminal tool is refused (fail closed).
    */
-  uses: { conversation: ConversationPort, agentControl: AgentControlPort },
+  uses: { conversation: ConversationPort, agentControl: AgentControlPort, proxies: ProxiesPort },
 
   actions: {
     routes: [

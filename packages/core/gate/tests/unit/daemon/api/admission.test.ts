@@ -339,6 +339,34 @@ describe('the unlock and the step-up', () => {
     expect(admit(w, descriptor({ unlockExempt: true }), { device: 'phone' }).outcome).toBe('admitted');
   });
 
+  test('G74 a device whose OWN unlock is off is served without one, on a machine that asks: the unlock is per device (owner ruling 2026-12-17)', () => {
+    const w = world();
+    w.enrol('phone', FULL_DEVICE_GRANTS, false);
+    w.enrol('laptop', FULL_DEVICE_GRANTS, false);
+    w.unlockOff.add('phone');
+    // Gate reads no machine-wide switch itself: the policy says unlock-on-open, the witness says no for this device.
+    expect(DEFAULT_GATE_CONFIG.security.unlockOnOpen).toBe(true);
+    expect(admit(w, fleetUse, { device: 'phone' }).outcome).toBe('admitted');
+    expect(admit(w, fleetConfigure, { device: 'phone' }).outcome).toBe('admitted');
+    expect(admit(w, fleetUse, { device: 'laptop' }).outcome).toBe('401 unlock_required');
+  });
+
+  test('G74 an undetermined policy still locks a device that has not unlocked, whatever its own setting says', () => {
+    const w = world({ policy: undefined });
+    w.enrol('phone', FULL_DEVICE_GRANTS, false);
+    w.unlockOff.add('phone');
+    expect(admit(w, fleetUse, { device: 'phone' }).outcome).toBe('401 unlock_required');
+  });
+
+  test('G74 turning a device’s unlock on again asks it at the very next call', () => {
+    const w = world();
+    w.enrol('phone', FULL_DEVICE_GRANTS, false);
+    w.unlockOff.add('phone');
+    expect(admit(w, fleetUse, { device: 'phone' }).outcome).toBe('admitted');
+    w.unlockOff.delete('phone');
+    expect(admit(w, fleetUse, { device: 'phone' }).outcome).toBe('401 unlock_required');
+  });
+
   test('G75 G77 validity is the provider’s unlockedUntil judged at the call: a lapsed unlock asks again', () => {
     const w = world();
     w.enrol('phone');

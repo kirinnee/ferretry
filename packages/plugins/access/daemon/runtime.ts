@@ -13,6 +13,7 @@ import {
   DEFAULT_SECURITY_SETTINGS,
   type DeviceHolderStanding,
   type GateApi,
+  type HostEnroller,
   type SecuritySettings,
   type StepUpWitness,
 } from '@ferretry/core-gate/contract';
@@ -55,6 +56,7 @@ import { StateUnlockLedger } from './adapters/step-up/state-unlock-ledger.ts';
 import {
   type CapabilityGuard,
   DeviceGrantService,
+  DeviceUnlockService,
   decideCapability,
   describeGrantRefusal,
   type GrantEvaluation,
@@ -103,6 +105,8 @@ export interface AccessHost {
 export interface AccessRuntimeDeps {
   readonly kernel: KernelPorts;
   readonly gate: GateApi;
+  /** Gate's host registry: a `--host` pairing code enrols a Tail host there instead of a device. */
+  readonly hosts: HostEnroller;
   readonly connections: () => ConnectionsApi | undefined;
   readonly host: AccessHost;
   /** The plugin that staged an act's subject (`step-up.stages:<act>`), or nothing when no plugin provides it. */
@@ -237,6 +241,8 @@ export class AccessRuntime {
       clientName,
       announce: async notice => await push.notify({ payload: notice }),
       settings: () => this.settings(),
+      // Per device (owner ruling 2026-12-17): a record that is gone or carries no flag asks, the safe reading.
+      unlockOn: deviceId => pairing?.deviceUnlock(deviceId) ?? true,
       unlocks: this.#unlockWrites(new StateUnlockLedger(kernel.state, state.daemonId)),
       passkeysChanged,
       rotation: {
@@ -283,7 +289,10 @@ export class AccessRuntime {
         // Accounts', which hears `access.devices-changed` (`revoked`) and suspends them.
         deviceState: [push, stepUp],
         connections: this.#connections,
+        // A worker dials out and stays: its live link is what keeps it from idling out (`PairingService.linked`).
+        linked: deviceId => this.#connections.isLive(deviceId),
         audit: grantAudit,
+        hosts: this.#deps.hosts,
         idleExpiryDays: () => this.settings().idleExpiryDays,
       },
       {
@@ -320,10 +329,19 @@ export class AccessRuntime {
         this.#moved();
       },
     });
+    const deviceUnlocks = new DeviceUnlockService({
+      devices: pairing,
+      audit: grantAudit,
+      clock: { nowMs: () => clock.nowMs() },
+      changed: () => {
+        this.#connections.recheckAll();
+        this.#moved();
+      },
+    });
     const guard = gateGuard(gate, clientName);
     const routes = new Map<string, RouteHandler>();
     for (const route of [
-      ...pairingRoutes(pairing, deviceGrants),
+      ...pairingRoutes(pairing, deviceGrants, deviceUnlocks),
       ...pairingRedirectRoutes(
         stateRedirectWriter(kernel.state, {
           nowMs: () => clock.nowMs(),
@@ -501,7 +519,11 @@ export class AccessRuntime {
           end: () => watch.lapsed(),
         },
       );
-      return release;
+      // The link's END is a worker's last sighting; a browser's is nothing (an open tab is not a person).
+      return () => {
+        release();
+        this.#current?.pairing.linkEnded(holder);
+      };
     },
     seen: holder => this.#current?.pairing.seen(holder),
     rotateBy: holder => {
@@ -541,6 +563,7 @@ export class AccessRuntime {
         kind: 'device',
         holder,
         grants,
+        platform: wired.pairing.isWorker(holder) ? 'worker' : 'browser',
         ...(until === undefined || until <= epochMs(now) ? {} : { unlockedUntil: instantFromEpochMs(until) }),
       };
     },
