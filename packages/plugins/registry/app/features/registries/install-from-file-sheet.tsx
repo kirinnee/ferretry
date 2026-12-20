@@ -787,7 +787,7 @@ export function Confirm({
         </Fact>
         {preview.publisher?.firstSeen ? (
           <p className="m-0 py-xs text-cell font-semibold text-warn" data-registry-first-seen="">
-            {FIRST_INSTALL_NOTE}
+            {preview.provenance.source === 'link' ? 'First time you install from this signer.' : FIRST_INSTALL_NOTE}
           </p>
         ) : null}
         <Fact label="Into">{preview.destination}</Fact>

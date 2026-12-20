@@ -48,6 +48,7 @@ async function made() {
 
 test('a peek never spends; one open verifies and survives reload by opened id without another fetch', async () => {
   const { link, key, token, world, daemon } = await made();
+  expect((await daemon.host.request('GET', '/v1/registry/links/ready')).json()).toEqual({ ready: true });
   const bundleId = link.secrets.bundleId;
   expect((await world.open('peek', bundleId, token)).status).toBe(200);
   expect((await world.open('peek', bundleId, token)).status).toBe(200);
@@ -103,7 +104,9 @@ test('wrong key, damaged ciphertext and another signer are refused before the da
   expect(mismatched.status).toBe(422);
   const damaged = structuredClone(link.bundle);
   if (damaged.item.kind !== 'skill') throw Error('expected skill');
-  damaged.item.skill.files[0]!.content = 'changed foreign text';
+  const firstFile = damaged.item.skill.files[0];
+  if (firstFile === undefined) throw Error('fixture has no file');
+  firstFile.content = 'changed foreign text';
   expect(
     (
       await daemon.host.request('POST', REGISTRY_LINK_OPEN_PATH, {

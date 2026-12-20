@@ -876,6 +876,7 @@ export default definePlugin({
       // Daemon-less on purpose: a share link lands here, and what is shared with this browser spans daemons.
       screen('join', { path: '/join', daemonless: true }),
       screen('shared', { path: '/shared', daemonless: true }),
+      screen('get', { path: '/get', daemonless: true }),
     ],
   },
 

@@ -28,3 +28,4 @@ route	POST /v1/registry-installs/project/link-preview	added	R-share-B: caller-bo
 route	POST /v1/registry-installs/runtime/link-preview	added	R-share-B: caller-bound signed link skill review under fleet.use; ordinary apply transaction.
 route	POST /v1/registry/links/open	added	R-share-B: verify browser-delivered signed bytes and hold for this caller; no fragment or fetch credential.
 route	POST /v1/registry/links/resume	added	R-share-B: resume this caller's held copy after reload without another store fetch.
+route	GET /v1/registry/links/ready	added	R-share-B: authenticated readiness and intake-support check before a browser spends a one-time download.

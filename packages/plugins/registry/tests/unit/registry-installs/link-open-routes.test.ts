@@ -39,6 +39,13 @@ test('link hand-off, reload and scoped previews are caller-bound person reads an
   for (const route of routes) {
     expect(route.caller).toBe('person');
     expect(route.noStore).toBe(true);
+    if (route.method === 'GET') {
+      expect(await route.handle(context(undefined))).toMatchObject({
+        status: 200,
+        body: JSON.stringify({ ready: true }),
+      });
+      continue;
+    }
     const body = route.path.endsWith('/open')
       ? { publisher: w.link.publisher, bundle: w.bundle }
       : route.path.endsWith('/resume')
@@ -56,7 +63,7 @@ test('link hand-off, reload and scoped previews are caller-bound person reads an
     expect(args.at(-1)).toEqual({ id: 'device:device-one', mayListSecrets: false });
     if (!route.path.endsWith('/resume')) expect(args.at(-2)).toEqual(body);
   }
-  const first = routes[0];
+  const first = routes.find(route => route.path.endsWith('/open'));
   if (first === undefined) throw Error('missing intake route');
   await expect(
     first.handle(context({ publisher: w.link.publisher, bundle: w.bundle, key: 'A'.repeat(43) })),

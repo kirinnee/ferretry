@@ -10,6 +10,7 @@ const read = {
   guard: GUARD_NONE,
 } as const;
 export const linkOpenRoutesDeclaration = [
+  route('GET /v1/registry/links/ready', { ...read, capability: USE.fleet }),
   route('POST /v1/registry/links/open', { ...read, capability: USE.fleet }),
   route('POST /v1/registry/links/resume', { ...read, capability: USE.fleet }),
   route('POST /v1/registry-installs/machine/link-preview', { ...read, capability: USE.fleet }),

@@ -1623,7 +1623,7 @@ Four things the document follow still leaves, declared:
 > **PARTLY BUILT.** The libraries below (3f-1), the store Worker (3f-2) and the daemon's owner side (3f-4 and 3f-5,
 > [The daemon](#the-daemon-3f-4)) exist, and the daemon reports `registries.links.1`. The Worker is bound behind the
 > hosted relay (3f-3, merged at `f59c89df`; its relay deploy succeeded and `LINK_STORE` is bound). The app makes and manages
-> download links; opening and installing a download link, and a CLI flow, are still separate work. Whether the store answers is a separate operator runtime control (the
+> download links; `/get` opens and installs them through the ordinary review and transaction. A CLI flow remains separate work. Whether the store answers is a separate operator runtime control (the
 > `available` and `serving` switches, [relay-protocol.md](relay-protocol.md#operator-routes-and-the-kill-switches)),
 > not a release. Where a
 > sentence says "the store", it means the link store of [relay-protocol.md](relay-protocol.md), a Worker of its own
@@ -1832,13 +1832,13 @@ Copy plus the system share sheet where supported. A one-time address cannot be r
 
 Sharing › My registries also lists **Your links**: state, kind, version, opens (fetches, not installs), end time and cap.
 Public live addresses are copied only on an explicit press; End now confirms that new opens stop while existing
-copies stay. The list holds no address. Opening and installing download links and their CLI flow remain unbuilt.
+copies stay. The list holds no address. Recipients open download links at `/get`; their CLI flow remains unbuilt.
 The Worker is bound behind the hosted relay (`LINK_STORE` in `packages/plugins/connections/worker/wrangler.hosted.json`);
 the operator `available` and `serving` switches are separate runtime controls that can still turn the store off.
 
 **Built in 3f-4 and left to later slices:**
 
-- Download-link opening and installation; app controls for moving or changing existing public links; CLI flows.
+- App controls for moving or changing existing public links; CLI flows.
 - Preview returns no `matches`, and it needs no summary, so a skill that needs one is `source_refused` at preview.
   `link_kind_unsupported` is unreachable today. A stored link carries the item's name and kind.
 - **A new item whose upload answer never came is never kept**, so its `pending` public link reconciles to `ended`
@@ -1861,6 +1861,39 @@ the operator `available` and `serving` switches are separate runtime controls th
 - **A lapsed "never" link's id can be squatted once its tombstone is purged.** After the tombstone window another
   daemon could upload under the same bundle id and the old URL would then reach that daemon's link. It cannot read or
   forge anything (the key and the signature are the publisher's), so this is an availability gap only.
+
+### Opening a download link (R-share-B)
+
+`/get` is a daemon-less page, paired or not. The early arrival script takes its fragment off the address and history
+before the module graph loads, including a Back arrival. The page keeps a seed only in this tab's memory/sessionStorage,
+for at most ten minutes; pairing receives no seed or credential in its address and returns to this tab's pending link.
+The store host and fingerprint in the link appear first. Peek spends nothing and supplies only store-reported kind/end;
+the publisher label appears before opening only when this browser already joined that fingerprint. No unverified item
+name or file is shown. The page says, “The name, the files and the signature show after you open it.”
+
+Opening is a press. The person first chooses a paired machine, and an authenticated readiness read must answer after
+unlocking it. The press checks readiness again **before** the browser fetches, decrypts and verifies the envelope.
+The exact HTTPS store host must be the one disclosed; credentials and referrers are omitted, redirects refused, with a
+20-second deadline and 3 MiB byte cap. The browser verifies the pinned fingerprint, signature, bundle id, envelope
+sequence, signed lease and exact item. Bad bytes produce no held review or install write.
+
+The seed goes when the fetch answers. A verified bundle stays only in page memory until the chosen daemon accepts it;
+a delivery failure offers **Send it to the machine again**, without another fetch. A lost fetch response may already
+have spent a once-only link. The daemon receives only the signed bundle and pinned fingerprint, verifies independently,
+and returns an opaque opened id. Session storage then holds only that id, its target machine and deadline, never content
+or fetch credentials. Reload continues on that same machine using the id, without contacting the store again.
+
+Held copies belong to their caller, are capped at eight per caller, and end at the earlier of ten minutes and the signed
+lease. A daemon restart forgets them: “The review ended. Ask for a new link.” The ordinary TargetPicker, full review,
+secret mapping, Confirm, passkey and install transaction apply. The review names its deadline from the start, permits an
+explicit older-version choice without re-fetching, and says when the signer is new. The signer chose their own name;
+their short fingerprint accompanies it. Provenance is `source: 'link'`, with publisher, signed owner-side `linkId`, item,
+version and digest. It contains no bundle id, key or token, creates no registry membership/pin/revision, and is excluded
+from registry Find facts. A linked MCP setup uses the existing stored-and-off machine transaction.
+
+Expired, used and ended all remain the same `410 link_gone` sentence:
+“This link no longer works. It ended or was already used. Ask for a new one.” Offline and newer-format failures stay
+separate. An already fetched copy survives ending the link; its review deadline still applies.
 
 ## Declared gaps
 

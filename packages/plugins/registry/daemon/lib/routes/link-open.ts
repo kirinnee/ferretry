@@ -3,6 +3,7 @@ import { jsonResponse, type ApiRoute } from '@ferretry/kernel/contract';
 import { USE, SKIP_UNRECORDED, GUARD_NONE } from '../../../contract/policy.ts';
 import {
   RegistryLinkOpenRequestSchema,
+  RegistryLinkReadySchema,
   RegistryLinkResumeRequestSchema,
   RegistryLinkInstallPreviewRequestSchema,
   REGISTRY_INSTALL_PREVIEW_MAX_BODY_BYTES,
@@ -29,6 +30,13 @@ export function linkOpenRoutes(
       return jsonResponse(await service.previewLink(scope, body, callerOf(context)).catch(refuse));
     };
   return [
+    {
+      ...read,
+      method: 'GET',
+      path: '/v1/registry/links/ready',
+      capability: USE.fleet,
+      handle: async () => jsonResponse(RegistryLinkReadySchema.parse({ ready: true })),
+    },
     {
       ...read,
       method: 'POST',

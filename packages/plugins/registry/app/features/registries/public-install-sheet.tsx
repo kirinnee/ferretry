@@ -8,6 +8,7 @@ import {
   type RegistryInstallTarget,
   type RegistryPublicLocator,
   type RegistryPublicOpened,
+  LINK_REVIEW_ENDED_SENTENCE,
 } from '../../../contract/wire/index.ts';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
@@ -36,6 +37,7 @@ import {
 import { applyRegistryInstall } from './registry-installs-api.ts';
 import { MarkedText } from './registry-review-view.tsx';
 import { openPublicItem, previewPublicItem } from './public-installs-api.ts';
+import { previewDownload } from './link-open-api.ts';
 import {
   CODE_REGISTRY_NOTE,
   PUBLIC_LISTING_NOTE,
@@ -272,7 +274,7 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
 }
 
 /** Mount only for an item that needs a destination. MCP never mounts these project/runtime readers. */
-function PublicTargetStep({
+export function PublicTargetStep({
   connection,
   host,
   createClient,
@@ -315,7 +317,7 @@ function PublicTargetStep({
   );
 }
 
-function PublicReview({
+export function PublicReview({
   connection,
   createClient,
   locator,
@@ -328,7 +330,7 @@ function PublicReview({
 }: {
   readonly connection: DaemonConnection;
   readonly createClient: RegistryClientFactory;
-  readonly locator: RegistryPublicLocator;
+  readonly locator: RegistryPublicLocator | { readonly openedId: string; readonly expiresAt: string };
   readonly target: RegistryInstallTarget;
   readonly name: string;
   readonly isMcp: boolean;
@@ -344,8 +346,10 @@ function PublicReview({
   const [landed, setLanded] = useState<RegistryInstalled | null>(null);
   const serial = useRef(0);
   const applying = useRef(false);
+  const olderAccepted = useRef(false);
   const run = useCallback(
-    async (replaceEdited = false): Promise<void> => {
+    async (replaceEdited = false, allowOlder = olderAccepted.current): Promise<void> => {
+      olderAccepted.current = allowOlder;
       const mine = ++serial.current;
       setBusy(true);
       setPreview(null);
@@ -354,11 +358,19 @@ function PublicReview({
       setSecrets(undefined);
       try {
         const client = await createClient(connection);
-        const result = await previewPublicItem(client, {
-          public: locator,
-          target,
-          ...(replaceEdited ? { replaceEdited: true } : {}),
-        });
+        const result =
+          'openedId' in locator
+            ? await previewDownload(client, {
+                openedId: locator.openedId,
+                target,
+                ...(replaceEdited ? { replaceEdited: true } : {}),
+                ...(allowOlder ? { allowOlder: true } : {}),
+              })
+            : await previewPublicItem(client, {
+                public: locator,
+                target,
+                ...(replaceEdited ? { replaceEdited: true } : {}),
+              });
         if (mine !== serial.current) return;
         setPreview(result);
         if (result.secrets.length > 0) {
@@ -366,7 +378,14 @@ function PublicReview({
           if (mine === serial.current) setSecrets(names);
         }
       } catch (error) {
-        if (mine === serial.current) setFailure(installRefusal(error));
+        if (mine === serial.current) {
+          const failure = installRefusal(error);
+          setFailure(
+            'openedId' in locator && failure.previewAgain
+              ? { ...failure, sentence: LINK_REVIEW_ENDED_SENTENCE }
+              : failure,
+          );
+        }
       } finally {
         if (mine === serial.current) setBusy(false);
       }
@@ -405,6 +424,16 @@ function PublicReview({
       closeLabel="Close public review"
       onClose={onClose}
     >
+      {'openedId' in locator && landed === null ? (
+        <p className="m-0 text-cell text-muted" data-link-review-end="">
+          Review ends at {new Date(locator.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
+        </p>
+      ) : null}
+      {'openedId' in locator && landed === null ? (
+        <p className="m-0 text-meta text-muted">
+          The signer chose this name. The fingerprint identifies the signing machine.
+        </p>
+      ) : null}
       {landed !== null ? (
         <section className="flex min-w-0 flex-col gap-sm" role="status" data-public-installed="">
           <p className="m-0 break-words text-cell font-semibold text-ok">{landed.install.provenance.name}</p>
@@ -430,11 +459,9 @@ function PublicReview({
       ) : (
         <>
           {preview?.provenance.source === 'public' ? (
-            <>
-              <p className="m-0 text-cell text-warn" data-public-listing-note="">
-                {PUBLIC_LISTING_NOTE}
-              </p>
-            </>
+            <p className="m-0 text-cell text-warn" data-public-listing-note="">
+              {PUBLIC_LISTING_NOTE}
+            </p>
           ) : null}
           {branchNote === undefined ? null : <p className="m-0 break-words text-cell text-muted">{branchNote}</p>}
           {isMcp && preview !== null && failure === null ? (
@@ -456,6 +483,11 @@ function PublicReview({
           {failure?.editedOffered ? (
             <Button type="button" className="min-h-11" disabled={busy} onClick={() => void run(true)}>
               Review replacing my edits
+            </Button>
+          ) : null}
+          {'openedId' in locator && failure?.olderOffered ? (
+            <Button type="button" className="min-h-11" disabled={busy} onClick={() => void run(false, true)}>
+              Review the older version anyway
             </Button>
           ) : null}
           {preview === null ? (
