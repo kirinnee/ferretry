@@ -3,6 +3,8 @@ import should from 'should';
 import {
   ledgerAges,
   livenessLedgerOf,
+  loadFactor,
+  MAX_LOAD_FACTOR,
   susFindings,
   type WardenLivenessLedger,
   type WardenSessionState,
@@ -342,5 +344,165 @@ describe('stuck mid-turn', () => {
 
     // Assert
     should(findings).be.empty();
+  });
+});
+
+describe('a ferret that is plainly working is not stuck in a command', () => {
+  const stuck = { ...options, susSubprocessSeconds: 600, turnState: 'working' as const };
+  /** A command that ran 20 minutes with nothing moving: flagged, unless something says otherwise. */
+  const wedged: WardenLivenessLedger = {
+    lastSubprocessAt: ago(5),
+    subprocessSince: ago(1_200),
+    lastTranscriptAt: ago(1_300),
+    lastMeaningfulPaneAt: ago(1_250),
+  };
+
+  it('should not flag it while its pane shows the working indicator now ("esc to interrupt")', () => {
+    // Act / Assert
+    const fifteenMinutes: WardenLivenessLedger = { ...wedged, subprocessSince: ago(900), lastTranscriptAt: ago(1_000) };
+    should(susFindings({ ...fifteenMinutes, lastActiveWorkAt: ago(20) }, NOW, stuck)).be.empty();
+  });
+
+  it('should flag a command under an unchanged working screen once the extended quiet limit passes — never for ever', () => {
+    // Arrange: the same screen over the same live child, its indicator repainted on every tick
+    const frozenSpinner = (quietSeconds: number): WardenLivenessLedger => ({
+      lastSubprocessAt: ago(5),
+      lastActiveWorkAt: ago(5),
+      subprocessSince: ago(quietSeconds),
+      lastTranscriptAt: ago(quietSeconds + 100),
+      lastMeaningfulPaneAt: ago(quietSeconds + 50),
+    });
+
+    // Act / Assert: waited out past the usual ten minutes, flagged at twice that
+    should(susFindings(frozenSpinner(1_000), NOW, stuck)).be.empty();
+    should(susFindings(frozenSpinner(1_250), NOW, stuck).map(finding => finding.kind)).eql(['sus_subprocess']);
+    // The wait is capped at an hour, however long the usual threshold is
+    should(susFindings(frozenSpinner(3_700), NOW, { ...stuck, susSubprocessSeconds: 3_000 }).map(f => f.kind)).eql([
+      'sus_subprocess',
+    ]);
+    should(susFindings(frozenSpinner(3_500), NOW, { ...stuck, susSubprocessSeconds: 3_000 })).be.empty();
+    // A limit longer than the cap is never shortened
+    should(susFindings(frozenSpinner(4_000), NOW, { ...stuck, susSubprocessSeconds: 5_000 })).be.empty();
+  });
+
+  it('should not flag a footer-only child (no concrete command) in any turn state, however long it runs', () => {
+    // Arrange
+    const idle: WardenLivenessLedger = {
+      lastSubprocessAt: ago(5),
+      lastFooterOnlyAt: ago(5),
+      subprocessSince: ago(7_200),
+      lastTranscriptAt: ago(7_300),
+      lastMeaningfulPaneAt: ago(7_300),
+    };
+
+    // Act / Assert
+    should(susFindings(idle, NOW, { ...stuck, turnState: 'your-turn' })).be.empty();
+    // Mid-turn too: a command Terminals can see always carries its process id, so a footer alone proves none is awaited
+    should(susFindings(idle, NOW, { ...stuck, turnState: 'working' })).be.empty();
+    should(susFindings(idle, NOW, { ...stuck, turnState: undefined })).be.empty();
+    // A footer last seen long ago says nothing about now
+    should(
+      susFindings({ ...idle, lastFooterOnlyAt: ago(500) }, NOW, { ...stuck, turnState: 'your-turn' }).map(
+        finding => finding.kind,
+      ),
+    ).eql(['sus_subprocess']);
+  });
+
+  it('should keep the normal rule, with the capped limit, for a real command beside a footer', () => {
+    // Arrange: the command was seen on its own on the last look, the footer a look before
+    const real = (quietSeconds: number): WardenLivenessLedger => ({
+      lastSubprocessAt: ago(5),
+      lastRealChildAt: ago(5),
+      lastFooterOnlyAt: ago(40),
+      subprocessKey: 'pid:40',
+      subprocessSince: ago(quietSeconds),
+      lastTranscriptAt: ago(quietSeconds + 100),
+      lastMeaningfulPaneAt: ago(quietSeconds + 100),
+    });
+    const left = { ...stuck, turnState: 'your-turn' as const };
+
+    // Act / Assert
+    should(susFindings(real(1_000), NOW, left)).be.empty();
+    should(susFindings(real(1_300), NOW, left).map(finding => finding.kind)).eql(['sus_subprocess']);
+    should(susFindings(real(7_200), NOW, left).map(finding => finding.kind)).eql(['sus_subprocess']);
+  });
+
+  it('should read a footer that was seen later than the last real command as at rest again', () => {
+    // Act / Assert
+    should(
+      susFindings(
+        {
+          lastSubprocessAt: ago(5),
+          lastRealChildAt: ago(50),
+          lastFooterOnlyAt: ago(5),
+          subprocessSince: ago(7_200),
+          lastTranscriptAt: ago(7_300),
+          lastMeaningfulPaneAt: ago(7_300),
+        },
+        NOW,
+        { ...stuck, turnState: 'your-turn' },
+      ),
+    ).be.empty();
+  });
+
+  it('should wait longer on a command left running after the turn ended than on one the turn awaits', () => {
+    // Arrange: ten and a half minutes of quiet
+    const left: WardenLivenessLedger = {
+      lastSubprocessAt: ago(5),
+      subprocessSince: ago(660),
+      lastTranscriptAt: ago(700),
+      lastMeaningfulPaneAt: ago(650),
+    };
+
+    // Act / Assert
+    should(susFindings(left, NOW, { ...stuck, turnState: 'working' }).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+    should(susFindings(left, NOW, { ...stuck, turnState: 'your-turn' })).be.empty();
+  });
+
+  it('should flag it once the indicator has been gone for more than two ticks, or was never seen', () => {
+    // Act / Assert
+    should(susFindings({ ...wedged, lastActiveWorkAt: ago(90) }, NOW, stuck).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+    should(susFindings(wedged, NOW, stuck).map(finding => finding.kind)).eql(['sus_subprocess']);
+    should(susFindings({ ...wedged, lastActiveWorkAt: 'garbled' }, NOW, stuck).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+  });
+
+  it('should stretch both thresholds by the load factor: 20 minutes is not stuck at three times the usual', () => {
+    // Act / Assert
+    should(susFindings(wedged, NOW, { ...stuck, loadFactor: 2 }).map(finding => finding.kind)).eql(['sus_subprocess']);
+    should(susFindings(wedged, NOW, { ...stuck, loadFactor: 3 })).be.empty();
+    should(
+      susFindings({ lastCounterAdvanceAt: ago(5), lastTranscriptAt: ago(900) }, NOW, {
+        ...options,
+        susThinkingSeconds: 600,
+        turnState: 'working',
+        loadFactor: 2,
+      }),
+    ).be.empty();
+    // A factor below one never shortens a threshold.
+    should(susFindings(wedged, NOW, { ...stuck, loadFactor: 0.1 }).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+  });
+});
+
+describe('how loaded the host is', () => {
+  it('should be the load per core, from one up to four', () => {
+    // Act / Assert
+    should(loadFactor({ load1: 90, cores: 32 })).be.approximately(2.8125, 0.0001);
+    should(loadFactor({ load1: 8, cores: 32 })).equal(1);
+    should(loadFactor({ load1: 500, cores: 32 })).equal(MAX_LOAD_FACTOR);
+  });
+
+  it('should read a host whose load cannot be read as not loaded', () => {
+    // Act / Assert
+    should(loadFactor(undefined)).equal(1);
+    should(loadFactor({ load1: Number.NaN, cores: 32 })).equal(1);
+    should(loadFactor({ load1: 90, cores: 0 })).equal(1);
   });
 });

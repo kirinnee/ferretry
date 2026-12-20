@@ -27,10 +27,10 @@ import { FetchMcpOAuthHttp } from '../../adapters/oauth-http.ts';
 import { ConfigTrustOrgs } from '../../adapters/trust-orgs.ts';
 import { type AdoptFound, type AdoptSecrets, declarationOfItem, McpAdoptService } from '../../lib/adopt/service.ts';
 import { parseBody } from '../../lib/body.ts';
-import { isPlaceOnly } from '../../lib/catalog/repo-files.ts';
 import { repoIdentity } from '../../lib/catalog/repo-identity.ts';
 import { readRepoServers } from '../../lib/catalog/repo-servers.ts';
 import { repoLabel } from '../../lib/catalog/repos.ts';
+import type { McpCatalog } from '../../lib/catalog/service.ts';
 import { coversOf, serverCovered } from '../../lib/catalog/trust.ts';
 import type { McpProjectFolders } from '../../lib/inventory/folders.ts';
 import type { McpHarnessDocuments, ResolvedMcpServer } from '../../lib/inventory/service.ts';
@@ -43,6 +43,8 @@ import { SessionMcpRefusal } from '../../lib/session/service.ts';
 const rowKey = randomBytes(32);
 
 export interface AdoptFeatureDeps {
+  /** The catalog's own judgement, so a server is trusted here exactly when a launch would trust it. */
+  readonly catalog: Pick<McpCatalog, 'placeOnly'>;
   readonly kernel: Pick<KernelPorts, 'config' | 'state' | 'spawn' | 'redaction' | 'clock' | 'fetch' | 'events'>;
   readonly vault: Pick<VaultApi, 'putNew' | 'filedSame' | 'remove'>;
   readonly runtimes: { current(): Pick<RuntimesApi, 'profiles' | 'changeProfileLayers'> | undefined };
@@ -134,7 +136,7 @@ export function adoptRoutes(deps: AdoptFeatureDeps): {
           covers,
           server.declaration.name,
           server.digest,
-          isPlaceOnly(server.declaration) ? identity : undefined,
+          (await deps.catalog.placeOnly(root, server.declaration)) ? identity : undefined,
         );
         servers.push({
           from: 'repo',

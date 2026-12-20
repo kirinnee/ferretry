@@ -15,13 +15,7 @@
   "ignore": [
     "daemon/lib/session/observer/facts.ts",
     "daemon/lib/session/observer/observer.ts",
-    "daemon/lib/session/observer/plan.ts",
-    "daemon/lib/session/observer/protocol.ts",
-    "daemon/lib/session/observer/restart.ts",
     "daemon/adapters/session/observer/index.ts",
-    "daemon/adapters/session/observer/session-worker-runtime.ts",
-    "daemon/adapters/session/observer/worker-observer-host.ts",
-    "daemon/adapters/session/observer/worker-supervisor.ts",
     "daemon/lib/session/peers/turn.ts",
     "daemon/lib/session/peers/transcript.ts",
     "daemon/lib/session/peers/question.ts",
@@ -37,7 +31,11 @@
     "daemon/lib/tail/conversation.ts",
     "daemon/lib/tail/lanes.ts",
     "daemon/lib/tail/registers.ts",
-    "daemon/lib/tail/runtime.ts"
+    "daemon/lib/tail/runtime.ts",
+    "daemon/lib/link-state/index.ts",
+    "daemon/lib/link-state/ports.ts",
+    "daemon/lib/link-state/service.ts",
+    "daemon/lib/link-state/table.ts"
   ],
   "allowed": {
     "entry:daemon/features/*.feature.ts": "a Ferrets feature is listed by the generator into the git-ignored daemon/generated/features.ts (scripts/gen/registries.ts), which knip does not read, so each feature file is an entry by its name: a new feature adds one file and edits no list (docs/standards/architecture). Not a pending-port gap.",
