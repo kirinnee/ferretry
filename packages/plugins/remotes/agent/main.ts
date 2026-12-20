@@ -6,6 +6,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '@ferretry/plugin-connections/contract';
 import { readHostedRelayFallback } from '@ferretry/plugin-connections/discovery';
+import { secretMemoryRefusal } from '@ferretry/kernel/worker';
 import { advertise } from './advertise.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { serveBrowserChannels } from './drivers/browser/driver.ts';
@@ -272,12 +273,26 @@ async function run(argv: readonly string[], env: Env): Promise<number> {
   return command === '--help' || command === 'help' ? 0 : 64;
 }
 
-try {
-  process.exitCode = await run(process.argv.slice(2), process.env);
-} catch (reason) {
-  // Only sentences written for a person reach the screen; anything else is a bug and says so without a payload.
-  const known = reason instanceof RegisterRefusal || reason instanceof KeyFileError || reason instanceof InstallRefusal;
-  console.error(known ? (reason as Error).message : `${WORKER_BIN} stopped unexpectedly (${(reason as Error).name}).`);
-  // An unusable key file or a refused setting is final (no service manager should restart into the same sentence); a bug restarts.
-  process.exitCode = reason instanceof KeyFileError || reason instanceof InstallRefusal ? EXIT_FINAL : 1;
+/** The foreground and service entry share this guard, before key-file reads or receiving a proxy sign-in. */
+export async function runWorker(argv: readonly string[], env: Env, protect = secretMemoryRefusal): Promise<number> {
+  const refusal = protect();
+  if (refusal !== undefined) {
+    console.error(refusal);
+    return EXIT_FINAL;
+  }
+  return await run(argv, env);
 }
+
+if (import.meta.main)
+  try {
+    process.exitCode = await runWorker(process.argv.slice(2), process.env);
+  } catch (reason) {
+    // Only sentences written for a person reach the screen; anything else is a bug and says so without a payload.
+    const known =
+      reason instanceof RegisterRefusal || reason instanceof KeyFileError || reason instanceof InstallRefusal;
+    console.error(
+      known ? (reason as Error).message : `${WORKER_BIN} stopped unexpectedly (${(reason as Error).name}).`,
+    );
+    // An unusable key file or a refused setting is final (no service manager should restart into the same sentence); a bug restarts.
+    process.exitCode = reason instanceof KeyFileError || reason instanceof InstallRefusal ? EXIT_FINAL : 1;
+  }

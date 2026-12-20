@@ -148,6 +148,7 @@ describe('the browser host on a worker machine', () => {
       }),
     );
     const args = w.started[0]?.args.join('\n') ?? '';
+    expect(w.chrome.written).toEqual([]);
     expect(args).toMatch(/--proxy-server=http:\/\/127\.0\.0\.1:\d+/u);
     const everything = JSON.stringify([w.started, w.workers.map(worker => [worker.args, worker.env])]);
     expect(everything).not.toContain('hunter2');

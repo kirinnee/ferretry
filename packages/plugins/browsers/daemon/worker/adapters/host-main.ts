@@ -1,3 +1,4 @@
+import { secretMemoryRefusal } from '@ferretry/kernel/worker';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, open, rm } from 'node:fs/promises';
@@ -162,7 +163,14 @@ export const hostPorts = (): HostPorts => ({
   pass: text => void process.stdout.write(text),
 });
 
-export async function runBrowserHost(): Promise<void> {
+export async function runBrowserHost(protect = secretMemoryRefusal): Promise<void> {
+  // Before constructing a reader: even a rejected first line can carry a complete sign-in.
+  const refusal = protect();
+  if (refusal !== undefined) {
+    process.stdout.write(JSON.stringify({ type: 'fatal', error: refusal }) + '\n');
+    process.exitCode = 2;
+    return;
+  }
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const iterator = lines[Symbol.asyncIterator]();
   const first = await iterator.next();

@@ -101,3 +101,10 @@ export function closeCoreDumpsAtStart(warn: (line: string) => void, host: CoreDu
   if (!coreDumpsClosed(closeCoreDumps(host)))
     warn('core dumps could not be closed; a crash could write the secrets this process holds to a core file.');
 }
+
+/** A secret-holding standalone host must refuse input unless the kernel confirms both limits closed. */
+export function secretMemoryRefusal(host: CoreDumpHost = THIS_HOST): string | undefined {
+  return coreDumpsClosed(closeCoreDumps(host))
+    ? undefined
+    : 'This machine could not confirm crash dumps are off, so the sign-in was refused before it was read. Enable core-dump protection and retry.';
+}

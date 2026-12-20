@@ -243,3 +243,6 @@ export function fetchPort(data: unknown = workerData): FetchPort {
     },
   };
 }
+
+/** Standalone workers confirm process protection before reading secret-bearing input. */
+export { secretMemoryRefusal } from './host/adapters/core-dumps.ts';

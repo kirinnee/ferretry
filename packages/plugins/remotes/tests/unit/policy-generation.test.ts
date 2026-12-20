@@ -105,3 +105,18 @@ describe('current-link proxy acknowledgments at the production channel entry', (
     next.drop();
   });
 });
+
+test('a worker that never acknowledges policy retirement loses its link rather than keeping admission open', async () => {
+  const registry = new WorkerRegistry();
+  const clock = manualClock();
+  const hub = hubOver(registry, clock);
+  const far = linkedWorker(registry, 'w1', 'box', ['browser', 'proxy']);
+  const opening = hub.open('w1', 'proxy', off);
+  far.say({ t: 'opened', ch: 1 });
+  expect((await opening).ok).toBe(true);
+  const previousEnded = hub.retireProxy('w1');
+  clock.fire();
+  await previousEnded;
+  expect(far.ended[0]?.reason).toContain('did not acknowledge retirement');
+  expect(await hub.open('w1', 'browser', inherited)).toMatchObject({ ok: false });
+});

@@ -129,6 +129,7 @@ class LinkChannels {
       };
     try {
       if (before !== undefined) await before(this.worker.id);
+      if (this.#over) return { ok: false, sentence: `The machine "${name}" is offline.` };
       if (!ready() || (kind === 'proxy' && epoch !== this.#epoch))
         return {
           ok: false,

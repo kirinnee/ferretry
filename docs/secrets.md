@@ -3159,3 +3159,5 @@ command is not on the list the value reaches the tool's own output with only the
 in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
+
+The foreground worker and standalone browser host close and read back their own soft and hard core-dump limits before reading a key or accepting a sign-in. They share the daemon's Linux/macOS adapter. Unlike the daemon's diagnostic warning, failure to confirm protection refuses secret-bearing input with a sentence. Chrome receives only the loopback relay address; the proxy sign-in is never sent to its stdin, arguments or environment.

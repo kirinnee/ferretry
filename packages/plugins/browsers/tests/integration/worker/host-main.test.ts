@@ -372,3 +372,24 @@ describe('browser host — each real port', () => {
     expect(directory.endsWith(join('browsers', '.stage', 'work'))).toBe(true);
   });
 });
+
+test('dump protection is confirmed before the host reads any stdin, and refusal has a sentence', async () => {
+  const previous = process.exitCode;
+  const reason = 'Crash dumps are not confirmed off; the sign-in was refused.';
+  let reads = 0;
+  Object.defineProperty(process, 'stdin', {
+    configurable: true,
+    get: () => {
+      reads += 1;
+      throw new Error('must not read a sign-in');
+    },
+  });
+  try {
+    await runBrowserHost(() => reason);
+    expect(reads).toBe(0);
+    expect(said.join('')).toContain(reason);
+    expect(process.exitCode).toBe(2);
+  } finally {
+    process.exitCode = previous;
+  }
+});

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   closeCoreDumpsAtStart,
+  secretMemoryRefusal,
   coreDumpsClosed,
   readCoreDumpState,
   THIS_HOST,
@@ -204,3 +205,11 @@ test.skipIf(!supported)(
     expect(coreDumpsClosed(readCoreDumpState(refused))).toBe(false);
   },
 );
+
+test('secret-holding workers refuse an unconfirmed kernel state and accept verified Linux and macOS limits', () => {
+  expect(secretMemoryRefusal({ ...THIS_HOST, resource: 9999 })).toContain('sign-in was refused before it was read');
+  expect(secretMemoryRefusal({ ...THIS_HOST, libc: '/nonexistent/libc-for-this-test.so' })).toContain('crash dumps');
+  expect(secretMemoryRefusal({ ...THIS_HOST, platform: 'unsupported' })).toContain('crash dumps');
+  if (supported) expect(secretMemoryRefusal()).toBeUndefined();
+  if (process.platform === 'linux') expect(secretMemoryRefusal({ ...THIS_HOST, platform: 'darwin' })).toBeUndefined();
+});

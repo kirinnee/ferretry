@@ -99,7 +99,7 @@ export class WorkerLink implements SocketHandler {
         const welcome: Welcome = {
           t: 'welcome',
           protocol: REMOTES_PROTOCOL,
-          proxyGuard: 2,
+          ...(parsed.hello.proxyGuard === 2 ? { proxyGuard: 2 as const } : {}),
           worker: this.deps.workerId,
           ...(parsed.notes === undefined ? {} : { notes: [...parsed.notes] }),
         };
