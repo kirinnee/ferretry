@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runGitSsh } from '../../../cli/adapters/ssh.ts';
+import type { RefChange } from '../../../cli/push-commands.ts';
 
 let root = '';
 beforeEach(async () => {
@@ -103,6 +104,22 @@ describe('the helper reads the pushed refs before ssh sends them', () => {
     expect(said).toHaveLength(1);
     expect(said[0]).toContain('main is the default branch');
     expect(said[0]).toContain('pull request');
+  });
+
+  test('a list that ends or breaks before its terminator asks nothing and sends nothing', async () => {
+    for (const pieces of [[command('refs/heads/main')], [command('refs/heads/main'), 'not a pkt-line', PACK]]) {
+      const ssh = await recording();
+      const asked: RefChange[] = [];
+      await runGitSsh(ssh.program, [ssh.got], {
+        protect: ['refs/heads/main'],
+        input: streamOf(...pieces),
+        ask: async change => void asked.push(change),
+        err: () => undefined,
+      });
+      // A yes is spent by being asked about, so a push that is never sent must not ask.
+      expect(asked).toEqual([]);
+      expect(await ssh.read()).toBe('');
+    }
   });
 
   test('a command list it cannot read is refused with its own sentence, and nothing is sent', async () => {
@@ -272,5 +289,44 @@ describe('a real git push through the helper', () => {
     const { push, heads } = await fixture([]);
     expect(push('main:refs/heads/main').exitCode).toBe(0);
     expect(heads()).toBe('refs/heads/main');
+  });
+});
+
+describe('the helper asks about a protected ref before ssh sends a byte', () => {
+  const list = `${command('refs/heads/main')}${command('refs/heads/master')}0000`;
+  const whole = `${list}${PACK}`;
+  const run = async (ask: ((change: RefChange) => Promise<string | undefined>) | undefined) => {
+    const ssh = await recording();
+    const said: string[] = [];
+    const code = await runGitSsh(ssh.program, [ssh.got], {
+      protect: ['refs/heads/main', 'refs/heads/master'],
+      input: streamOf(whole),
+      err: text => said.push(text),
+      ...(ask === undefined ? {} : { ask }),
+    });
+    return { code, sent: await ssh.read(), said: said.join('') };
+  };
+
+  test('a yes for every protected ref in the list sends the whole push, each asked once', async () => {
+    const asked: string[] = [];
+    const answer = await run(async change => {
+      asked.push(change.ref);
+      return undefined;
+    });
+    expect(asked).toEqual(['refs/heads/main', 'refs/heads/master']);
+    expect(answer).toEqual({ code: 0, sent: whole, said: '' });
+  });
+
+  test('one refusal sends nothing and says the daemon’s sentence', async () => {
+    const answer = await run(async change => (change.ref === 'refs/heads/master' ? 'Refused: not yet.' : undefined));
+    expect(answer).toEqual({ code: 1, sent: '', said: 'Refused: not yet.\n' });
+  });
+
+  test('an ask that fails, or a helper with nobody to ask, refuses', async () => {
+    const failed = await run(async () => {
+      throw new Error('daemon down');
+    });
+    expect(failed).toMatchObject({ code: 1, sent: '', said: expect.stringContaining('default branch') });
+    expect(await run(undefined)).toMatchObject({ code: 1, sent: '' });
   });
 });

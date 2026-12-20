@@ -65,6 +65,8 @@ export interface TaskWriteHost {
     category: LaneCategory | undefined,
   ) => readonly { readonly sql: string; readonly params?: readonly unknown[]; readonly expectChanges?: number }[];
   readonly unwrap: <V>(result: DbResult<V>) => V;
+  /** A write committed: `task` was stored over `before` (undefined for a new one); told after the commit, never failing it. */
+  readonly wrote: (task: Task, before: Task | undefined) => Promise<void>;
 }
 
 interface Reserved {
@@ -189,6 +191,9 @@ const writeHeld = async <T>(
   // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.
   const answer = host.unwrap(sent);
   if (answer.replayed) throw staleError();
+  // The write committed: the guard hears its version, then the topic wake sees every card it stored (the born ones too).
   guard.committed?.(answer.version);
+  await host.wrote(task, loaded?.task);
+  for (const each of guards.slice(1)) await host.wrote(each.task, undefined);
   return decision.result;
 };

@@ -38,7 +38,7 @@ import {
   WorkOrderAnswerSchema,
   formatTaskRef,
 } from '../../../contract/index.ts';
-import type { BoardDiagnostics, BoardWrite } from '../board/index.ts';
+import type { BoardDiagnostics, BoardWrite, WriteGuard } from '../board/index.ts';
 import { withEvent } from '../board/task-actions.ts';
 import { pastDeadline } from './deadline.ts';
 import { SCHEDULER_ACTOR, handBackWrite } from './plan-writes.ts';
@@ -53,6 +53,7 @@ import {
 } from './holder-action.ts';
 import {
   handBackWords,
+  isTerminalStart,
   leadFailedNote,
   leadHandBackNote,
   leadHandOver,
@@ -61,6 +62,9 @@ import {
   startKeyOf,
   unitNextStep,
 } from './start-scheduled.ts';
+import { ACT_REVISION, ActGate, sameDispatchTask, type WorkSnapshot } from './act-gate.ts';
+import { busyFerretsOf } from './unit-steps.ts';
+import { startAuthorityRefusal } from './start-authority.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
 /** The most ferrets one dispatch pass starts or resumes: a plan that fits is never this large, so a bug cannot spawn a crowd. */
@@ -69,12 +73,37 @@ export const MAX_STARTS_PER_PASS = 8;
 /** What a dispatch pass reads of a planning pass: only a tick's report, never a preview's. */
 export interface Dispatchable {
   readonly plan: Plan | null;
+  readonly [ACT_REVISION]?: number;
   readonly problem?: string | undefined;
   readonly spendUnread?: true | undefined;
   readonly kept: readonly TaskId[];
+  /** The dispatch mode the plan was made under (the planner reads the config ONCE for both). Absent: on. */
+  readonly dispatchMode?: 'off' | 'on' | undefined;
+  /** Leaf tasks at work a live helper holds: a hand-over message sent to it is followed to its fate (E6h item 7). Absent: none. */
+  readonly delivering?: readonly TaskId[] | undefined;
   /** A ready step and the idle agent of its unit that takes it (W1). Absent: none. */
   readonly continues?: readonly { readonly task: TaskId; readonly ferret: string }[] | undefined;
   readonly closed: readonly { readonly project: string; readonly why: string }[];
+}
+
+/** What became of one hand-over message, as FERRETS' own send ledger says it: `gone` is a helper that cannot be reached for good (or whose retries ran out). */
+export type DeliveryFate = 'delivered' | 'pending' | 'failed' | 'gone';
+
+/** How a unit's next step reaches its agent: ONE durable send straight to that helper, never to its lead, followed to its fate (E6h item 7). */
+export interface HandOverDelivery {
+  /** Sends `message` as the one durable send `key` (the same key twice is one message). */
+  readonly send: (ferret: string, message: string, key: string) => Promise<DeliveryFate>;
+  /** The fate of an earlier send of `key`; `none` when none was made. */
+  readonly fateOf: (ferret: string, key: string) => Promise<DeliveryFate | 'none'>;
+  /** Retries a failed send of `key` once more: backed off and bounded by the adapter. */
+  readonly retry: (
+    ferret: string,
+    key: string,
+    intent?: {
+      readonly message: string;
+      readonly act: <T>(effect: () => Promise<T>) => Promise<T | undefined>;
+    },
+  ) => Promise<DeliveryFate>;
 }
 
 export interface DispatchPorts {
@@ -83,6 +112,7 @@ export interface DispatchPorts {
   readonly enabled: () => boolean;
   /** One task, read afresh (a point read: its spec text included). */
   readonly task: (id: TaskId) => Promise<Task | undefined>;
+  readonly snapshot: (task: TaskId) => Promise<WorkSnapshot>;
   /** The ferrets that are not stopped. */
   readonly live: () => Promise<ReadonlySet<string>>;
   /** The lead of the topic a task belongs to (its top task's topic ferret), or `undefined` when it has none. */
@@ -108,12 +138,18 @@ export interface DispatchPorts {
     readonly isHelper: (ferret: string) => Promise<boolean>;
     readonly stop: (ferret: string, how: 'polite' | 'now', reason: string) => Promise<void>;
   };
+  /** The hand-over of a unit's next step to its agent. Absent: the plain `told` (best effort). */
+  readonly delivery?: HandOverDelivery;
   /** Says something to a ferret (best effort: never the truth, never a start). */
   readonly told: (ferret: string, message: string, key: string) => Promise<void>;
   /** Makes the ferret's focus the task. */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /** One task's read-decide-write, inside that task's serial section. */
-  readonly write: <T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>) => Promise<T>;
+  readonly write: <T>(
+    id: TaskId,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    guard?: WriteGuard,
+  ) => Promise<T>;
   /** Tells the board's readers these tasks changed. */
   readonly changed: (tasks: readonly Task[]) => void;
   readonly diagnostics: BoardDiagnostics;
@@ -142,6 +178,9 @@ export interface DispatchReport {
 
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
 
+/** What a tick says when the plan was made under another mode than the one now in force (the switch moved during the tick). */
+const PLANNED_OFF = 'the plan was made while dispatch was off: it is planned again next tick';
+
 /** What a tick says when the switch is off (the one line it logs, and the report's `held`). */
 const DISPATCH_OFF = 'dispatch off';
 
@@ -156,6 +195,7 @@ export const dispatchLine = (report: DispatchReport | undefined): string | undef
 
 /** The one place a pass collects what it did. */
 class Tally {
+  gate!: ActGate;
   held: string | undefined;
   readonly started: { task: TaskId; ferret: string }[] = [];
   readonly continued: { task: TaskId; ferret: string }[] = [];
@@ -205,22 +245,38 @@ export class WorkDispatcher {
    */
   async run(report: Dispatchable, failed: readonly TaskId[]): Promise<DispatchReport> {
     const tally = new Tally();
+    tally.gate = new ActGate(this.ports, report[ACT_REVISION], (task, why) => {
+      if (why.startsWith('dispatch off')) tally.held ??= DISPATCH_OFF;
+      tally.refused.push({ task, why });
+    });
     if (!this.ports.enabled()) {
       // The switch is off: the plan and the deadline sweep ran as they always did, and nothing here acts on either.
       tally.held = DISPATCH_OFF;
       return tally.report();
     }
+    // A plan is applied only under the mode it was made in: a switch that moved during the tick plans again next tick (E6h, r9 1).
+    if (report.dispatchMode === 'off') {
+      tally.held = PLANNED_OFF;
+      return tally.report();
+    }
     try {
       const live = await this.ports.live();
       for (const id of new Set(failed)) await this.stopFailed(id, live, tally);
+      for (const id of new Set(report.delivering ?? [])) await this.followDelivery(id, live, tally);
       const startable = startablePlan(report);
       if ('held' in startable) {
         tally.held = startable.held;
         return tally.report();
       }
+      if (report[ACT_REVISION] === undefined) {
+        tally.held = 'the plan has no guarded revision: it is planned again next tick';
+        return tally.report();
+      }
       const made = startable.plan;
       // A unit's next step goes to the unit's own idle agent first: it adds no ferret, so it never waits on a place.
-      for (const each of report.continues ?? []) await this.continueUnit(each, report, live, tally);
+      for (const each of report.continues ?? []) {
+        await this.continueUnit(each, report, live, tally);
+      }
       for (const each of made.assign) {
         if (tally.acted >= MAX_STARTS_PER_PASS) {
           tally.refused.push({
@@ -231,6 +287,12 @@ export class WorkDispatcher {
         }
         await this.assign(each, report, live, tally);
       }
+      // A start the dispatcher was refused leaves its place free: the same tick plans again (without that task) and the next startable one goes.
+      const assigned = new Set([
+        ...made.assign.map(each => each.card),
+        ...(report.continues ?? []).map(each => each.task),
+      ]);
+      if (tally.refused.some(each => assigned.has(each.task))) tally.freed = true;
     } catch (error) {
       this.ports.diagnostics.warn(`the dispatch could not finish: ${wordsOf(error)}`);
       tally.held ??= `the dispatch could not finish: ${wordsOf(error)}`;
@@ -242,7 +304,7 @@ export class WorkDispatcher {
   private async stopFailed(id: TaskId, live: ReadonlySet<string>, tally: Tally): Promise<void> {
     try {
       const task = await this.ports.task(id);
-      if (task === undefined || !isWorkTask(task)) return;
+      if (task === undefined || !isWorkTask(task) || task.work.stage !== 'failed') return;
       const ref = formatTaskRef({ id });
       if (isOrderedKind(task.work.kind)) {
         if (await this.stopOrder(task, `${ref} failed: its deadline passed`, tally)) tally.freed = true;
@@ -253,10 +315,16 @@ export class WorkDispatcher {
       // or a holder nothing can classify, is never stopped for one task: it is told, and the work is its own to set down.
       const lead = await this.ports.leadOf(task);
       if (holder === lead || !(await this.ports.ferrets.isHelper(holder))) {
-        await this.say(holder, leadFailedNote(task), `work-failed:${id}`);
+        await tally.gate.act(task, () => this.say(holder, leadFailedNote(task), `work-failed:${id}`));
         return;
       }
-      await this.ports.ferrets.stop(holder, 'polite', `${ref} failed: its deadline passed`);
+      if (
+        (await tally.gate.act(task, async () => {
+          await this.ports.ferrets.stop(holder, 'polite', `${ref} failed: its deadline passed`);
+          return true;
+        })) !== true
+      )
+        return;
       tally.stopped.push({ task: id, ferret: holder });
       tally.freed = true;
     } catch (error) {
@@ -279,7 +347,14 @@ export class WorkDispatcher {
         tally.refused.push({ task: each.task, why: refusal ?? 'it is gone, or no longer a Work task' });
         return;
       }
-      if (task.assignee !== null && live.has(task.assignee)) return;
+      // What becomes of the step's CURRENT holder is the same ONE decision as for any start (E6h, W1 r1 3): a chosen end (its own `signal done`, the
+      // owner's stop) or an exhausted replacement cap goes to the lead, never to a new ferret; only a replacement the rule allows is handed over.
+      const decision = holderAction({
+        holder: await this.holderOf(task, live),
+        starts: task.work.launches ?? task.work.starts ?? 0,
+      });
+      if (decision.action === 'keep') return;
+      if (decision.action === 'hand-to-lead') return await this.handToLead(task, decision.why, tally);
       if (
         !live.has(each.ferret) ||
         each.ferret === (await this.ports.leadOf(task)) ||
@@ -291,18 +366,137 @@ export class WorkDispatcher {
         });
         return;
       }
-      if (!(await this.handOver(task, each.ferret))) {
+      // The assignment stores the stable delivery identity and pending intent BEFORE any send or starts change.
+      const key = `work-next:${startKeyOf(task)}`;
+      const intent = {
+        key,
+        ferret: each.ferret,
+        message: unitNextStep(task),
+        retries: 0,
+        attemptedAt: this.ports.now(),
+      };
+      const handed = await this.handOver(task, each.ferret, tally, undefined, intent);
+      if (!handed) {
         tally.refused.push({ task: each.task, why: 'it changed before its unit’s agent was given it' });
         return;
       }
-      await this.say(each.ferret, unitNextStep(task), `work-next:${startKeyOf(task)}`);
-      await this.ports.focus(each.ferret, task).catch(error => {
-        this.ports.diagnostics.warn(`could not focus ${each.ferret} on &${task.id}: ${wordsOf(error)}`);
-      });
+      const fate = await tally.gate.act(handed, () => this.deliverNext(each.ferret, handed, key));
+      if (fate === 'gone') {
+        await this.releaseDelivery(handed, tally);
+        tally.freed = true;
+        return;
+      }
+      await tally.gate.act(handed, () =>
+        this.ports.focus(each.ferret, handed).catch(error => {
+          this.ports.diagnostics.warn(`could not focus ${each.ferret} on &${task.id}: ${wordsOf(error)}`);
+        }),
+      );
       tally.continued.push({ task: task.id, ferret: each.ferret });
     } catch (error) {
       this.ports.diagnostics.warn(`the dispatch could not continue &${each.task}: ${wordsOf(error)}`);
       tally.refused.push({ task: each.task, why: `it could not be continued: ${wordsOf(error)}` });
+    }
+  }
+
+  /** Sends the next-step message to the unit's agent: through the durable delivery when it is wired, else the plain told. */
+  private async deliverNext(ferret: string, task: WorkTask, key: string): Promise<DeliveryFate> {
+    const delivery = this.ports.delivery;
+    if (delivery === undefined) {
+      await this.say(ferret, unitNextStep(task), key);
+      return 'pending';
+    }
+    try {
+      return await delivery.send(ferret, unitNextStep(task), key);
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not hand &${task.id} over to ${ferret}: ${wordsOf(error)}`);
+      return 'failed';
+    }
+  }
+
+  /**
+   * Follow the assignment's durable delivery identity. Failed or missing Mailbox records are retried with persisted backoff;
+   * pending and delivered records are left alone. Exhaustion releases the unreachable carrier and plans a new helper.
+   */
+  private async followDelivery(id: TaskId, live: ReadonlySet<string>, tally: Tally): Promise<void> {
+    const delivery = this.ports.delivery;
+    if (delivery === undefined) return;
+    try {
+      const task = await this.ports.task(id);
+      if (task === undefined || !isWorkTask(task) || task.assignee === null || !live.has(task.assignee)) return;
+      const intent = task.work.delivery;
+      if (intent === undefined || intent.ferret !== task.assignee) return;
+      const fate = await delivery.fateOf(task.assignee, intent.key);
+      if (fate !== 'failed' && fate !== 'none') return;
+      if (intent.retries >= 4) return await this.releaseDelivery(task, tally);
+      if (Date.parse(this.ports.now()) < Date.parse(intent.attemptedAt) + 60_000 * 2 ** intent.retries) return;
+      // Persist the attempt before invoking the sender, including an attempt made while Conversation is off.
+      const next = {
+        ...task,
+        work: {
+          ...task.work,
+          delivery: {
+            ...intent,
+            retries: intent.retries + 1,
+            attemptedAt: this.ports.now(),
+          },
+        },
+      };
+      if (!(await this.write(task, () => next, tally))) return;
+      const result = await tally.gate.act(next, () =>
+        delivery.retry(intent.ferret, intent.key, {
+          message: intent.message,
+          // retry() awaits Mailbox's record; the SAME gate runs immediately before its actual retrySend/send.
+          act: async effect => await tally.gate.act(next, effect),
+        }),
+      );
+      if (result === 'gone') await this.releaseDelivery(next, tally);
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not follow the hand-over of &${id}: ${wordsOf(error)}`);
+    }
+  }
+
+  /** An unreachable carrier is released durably; the next plan starts a helper through the ordinary replacement rule. */
+  private async releaseDelivery(task: WorkTask, tally: Tally): Promise<void> {
+    const carrier = task.assignee;
+    if (
+      carrier !== null &&
+      carrier !== (await this.ports.leadOf(task)) &&
+      (await this.ports.ferrets.isHelper(carrier))
+    ) {
+      // An unreachable idle carrier must release its slot too, or a one-slot unit could never start the replacement.
+      const stopped = await tally.gate.act(task, async snapshot => {
+        const busy = busyFerretsOf(
+          snapshot.tasks.filter(each => each.id !== task.id),
+          (snapshot.roles ?? []).filter(each => each.task !== task.id),
+          snapshot.live ?? new Set(),
+        );
+        if (busy.has(carrier)) return false;
+        await this.ports.ferrets.stop(carrier, 'polite', 'the unit hand-over could not be delivered after retries');
+        return true;
+      });
+      if (stopped === undefined) return;
+      if (stopped) tally.stopped.push({ task: task.id, ferret: carrier });
+    }
+    if (
+      await this.write(
+        task,
+        current => {
+          return {
+            ...current,
+            assignee: null,
+            work: {
+              ...current.work,
+              delivery: current.work.delivery === undefined ? undefined : { ...current.work.delivery, abandoned: true },
+            },
+          };
+        },
+        tally,
+      )
+    ) {
+      tally.freed = true;
+      this.ports.diagnostics.warn(
+        `the hand-over of &${task.id} could not be delivered after retries: a new helper is planned`,
+      );
     }
   }
 
@@ -339,6 +533,8 @@ export class WorkDispatcher {
     if (task.dropped !== null) return 'it was dropped';
     if (task.work.stage !== 'work') return `it is at ${task.work.stage} now, not at work`;
     if (report.kept.includes(task.id)) return 'its spend limit cannot be read, so it stays stalled';
+    const unauthorized = startAuthorityRefusal(task);
+    if (unauthorized !== undefined) return unauthorized;
     const closed = report.closed.find(each => each.project === task.projectId);
     if (closed !== undefined) return `its project is left alone this pass (${closed.why})`;
     if (pastDeadline(task, InstantSchema.parse(this.ports.now())))
@@ -349,7 +545,7 @@ export class WorkDispatcher {
   /** What the plan's assignment of a task whose holder is a helper comes to: ONE decision (`holderAction`), executed here. */
   private async runHelper(task: WorkTask, live: ReadonlySet<string>, tally: Tally): Promise<void> {
     const holder = await this.holderOf(task, live);
-    const decision = holderAction({ holder, starts: task.work.starts ?? 0 });
+    const decision = holderAction({ holder, starts: task.work.launches ?? task.work.starts ?? 0 });
     await this.execute(task, decision, tally);
   }
 
@@ -384,21 +580,30 @@ export class WorkDispatcher {
       });
       return;
     }
-    const started = await this.ports.ferrets.startHelper({
-      folder,
-      title: scheduledTitle(task),
-      prompt: scheduledBrief(task, this.ports.bin),
-      lead,
-      key: startKeyOf(task),
-    });
+    const started = await tally.gate.act(
+      task,
+      () =>
+        this.ports.ferrets.startHelper({
+          folder,
+          title: scheduledTitle(task),
+          prompt: scheduledBrief(task, this.ports.bin),
+          lead,
+          key: startKeyOf(task),
+        }),
+      undefined,
+      true,
+    );
+    if (started === undefined) return;
     if (!started.ok) {
+      // A start key Ferrets will never run again is spent: the next start takes a fresh one, so one dead key never blocks the task for ever (E6h, r8 4).
+      if (isTerminalStart(started.error)) await this.retireKey(task, tally);
       tally.refused.push({ task: task.id, why: `no ferret was started: ${started.error}` });
       return;
     }
     const ferret = started.value;
     if (ferret === previous) {
       // The key was already used by the very ferret that stopped: the next start takes a fresh key.
-      await this.retireKey(task);
+      await this.retireKey(task, tally);
       tally.refused.push({
         task: task.id,
         why: `its start key named ${ferret}, which is stopped: a fresh key is used next`,
@@ -407,45 +612,49 @@ export class WorkDispatcher {
     }
     const replaced =
       previous === null ? undefined : `${previous} ended without anyone choosing it; ${ferret} took the task`;
-    if (!(await this.handOver(task, ferret, replaced))) {
+    const handed = await this.handOver(task, ferret, tally, replaced, undefined, true);
+    if (!handed) {
       // A close that raced the start wins: the new ferret is stopped, and the task stays as the close left it. The key is spent
       // (a replay would hand back the stopped ferret), so the next start takes a fresh one.
-      await this.ports.ferrets.stop(
-        ferret,
-        'now',
-        `${formatTaskRef({ id: task.id })} changed while the ferret started on it`,
-      );
-      await this.retireKey(task);
+      const current = await this.ports.task(task.id);
+      if (current !== undefined)
+        await tally.gate.act(current, async () => {
+          await this.ports.ferrets.stop(
+            ferret,
+            'now',
+            `${formatTaskRef({ id: task.id })} changed while the ferret started on it`,
+          );
+        });
+      await this.retireKey(task, tally);
       tally.refused.push({ task: task.id, why: 'it changed while the ferret started, so the ferret was stopped' });
       return;
     }
-    await this.ports.focus(ferret, task).catch(error => {
-      this.ports.diagnostics.warn(`could not focus ${ferret} on &${task.id}: ${wordsOf(error)}`);
-    });
+    await tally.gate.act(handed, () =>
+      this.ports.focus(ferret, handed).catch(error => {
+        this.ports.diagnostics.warn(`could not focus ${ferret} on &${task.id}: ${wordsOf(error)}`);
+      }),
+    );
     tally.started.push({ task: task.id, ferret });
   }
 
   private async handToLead(task: WorkTask, why: HandBack, tally: Tally): Promise<void> {
-    const words = handBackWords(why, task.assignee, task.work.starts ?? 0);
+    const words = handBackWords(why, task.assignee, task.work.launches ?? task.work.starts ?? 0);
     const now = this.ports.now();
     let refused: string | undefined;
-    const handed = await this.write(task.id, current => {
-      if (
-        current.dropped !== null ||
-        current.work.stage !== 'work' ||
-        current.assignee !== task.assignee ||
-        (current.work.starts ?? 0) !== (task.work.starts ?? 0)
-      )
+    const handed = await this.write(
+      task,
+      current => {
+        const write = handBackWrite(
+          current,
+          `${words}: it is handed back to its lead, nobody holds it and nothing starts on it`,
+          now,
+        );
+        if (write.kind === 'write') return write.task;
+        refused = write.kind === 'refused' ? write.why : undefined;
         return undefined;
-      const write = handBackWrite(
-        current,
-        `${words}: it is handed back to its lead, nobody holds it and nothing starts on it`,
-        now,
-      );
-      if (write.kind === 'write') return write.task;
-      refused = write.kind === 'refused' ? write.why : undefined;
-      return undefined;
-    });
+      },
+      tally,
+    );
     if (!handed) {
       tally.refused.push({
         task: task.id,
@@ -458,8 +667,11 @@ export class WorkDispatcher {
     }
     tally.handedBack.push({ task: task.id, why });
     const lead = await this.ports.leadOf(task);
-    if (lead !== undefined)
-      await this.say(lead, leadHandBackNote(task, words), `work-handed:${task.id}:${task.work.starts ?? 0}`);
+    const current = await this.ports.task(task.id);
+    if (lead !== undefined && current !== undefined)
+      await tally.gate.act(current, () =>
+        this.say(lead, leadHandBackNote(task, words), `work-handed:${task.id}:${task.work.starts ?? 0}`),
+      );
   }
 
   /** A parent task goes to its topic's lead; a stopped lead is resumed first. The session is the lead's own, never started anew. */
@@ -471,15 +683,17 @@ export class WorkDispatcher {
     }
     const message = leadHandOver(task);
     if (!live.has(lead)) {
-      const resumed = await this.ports.ferrets.resume(lead, message);
+      const resumed = await tally.gate.act(task, () => this.ports.ferrets.resume(lead, message));
+      if (resumed === undefined) return;
       if (!resumed.ok) {
         tally.refused.push({ task: task.id, why: `its lead ${lead} could not be resumed: ${resumed.error}` });
         return;
       }
       tally.resumed.push({ task: task.id, ferret: lead });
-    } else if (task.assignee !== lead) await this.say(lead, message, `work-lead:${startKeyOf(task)}`);
+    } else if (task.assignee !== lead)
+      await tally.gate.act(task, () => this.say(lead, message, `work-lead:${startKeyOf(task)}`));
     if (task.assignee === lead) return;
-    if (!(await this.handOver(task, lead)))
+    if (!(await this.handOver(task, lead, tally)))
       tally.refused.push({ task: task.id, why: 'it changed before the lead was given it' });
   }
 
@@ -488,52 +702,91 @@ export class WorkDispatcher {
    * Gives the task to a ferret in one write, from the row as it is read THERE: still at work, not dropped, not past its deadline,
    * held as the plan read it and at the same start count. `false`: the row moved, and nothing was written.
    */
-  private async handOver(task: WorkTask, ferret: string, replaced?: string): Promise<boolean> {
+  private async handOver(
+    task: WorkTask,
+    ferret: string,
+    tally: Tally,
+    replaced?: string,
+    delivery?: NonNullable<WorkTask['work']['delivery']>,
+    launched = false,
+  ): Promise<WorkTask | undefined> {
     const now = this.ports.now();
-    const at = InstantSchema.parse(now);
-    return await this.write(task.id, current => {
-      if (
-        current.dropped !== null ||
-        current.work.stage !== 'work' ||
-        current.assignee !== task.assignee ||
-        (current.work.starts ?? 0) !== (task.work.starts ?? 0) ||
-        pastDeadline(current, at)
-      )
-        return undefined;
-      const handed = withEvent(
-        { ...current, assignee: ferret, work: { ...current.work, starts: (current.work.starts ?? 0) + 1 } },
-        { type: 'assigned', from: current.assignee, to: ferret },
-        { now, actor: SCHEDULER_ACTOR },
-      );
-      // One note for the lead when a helper that ended is replaced.
-      return current.assignee === null || replaced === undefined
-        ? handed
-        : withEvent(handed, { type: 'note', text: replaced }, { now, actor: SCHEDULER_ACTOR });
-    });
+    let result: WorkTask | undefined;
+    const wrote = await this.write(
+      task,
+      current => {
+        const handed = withEvent(
+          {
+            ...current,
+            assignee: ferret,
+            work: {
+              ...current.work,
+              starts: (current.work.starts ?? 0) + 1,
+              startGeneration: (current.work.startGeneration ?? current.work.starts ?? 0) + 1,
+              launches: (current.work.launches ?? current.work.starts ?? 0) + (launched ? 1 : 0),
+              delivery,
+            },
+          },
+          { type: 'assigned', from: current.assignee, to: ferret },
+          { now, actor: SCHEDULER_ACTOR },
+        );
+        // One note for the lead when a helper that ended is replaced.
+        result = (
+          current.assignee === null || replaced === undefined
+            ? handed
+            : withEvent(handed, { type: 'note', text: replaced }, { now, actor: SCHEDULER_ACTOR })
+        ) as WorkTask;
+        return result;
+      },
+      tally,
+      delivery?.ferret,
+      true,
+    );
+    return wrote ? result : undefined;
   }
 
   /** Spends the task's current start key: the next start is named by a fresh one (never replays into a stopped ferret). */
-  private async retireKey(task: WorkTask): Promise<void> {
-    await this.write(task.id, current =>
-      current.work.stage !== 'work' || (current.work.starts ?? 0) !== (task.work.starts ?? 0)
-        ? undefined
-        : { ...current, work: { ...current.work, starts: (current.work.starts ?? 0) + 1 } },
+  private async retireKey(task: WorkTask, tally: Tally): Promise<void> {
+    await this.write(
+      task,
+      current => ({
+        ...current,
+        work: { ...current.work, startGeneration: (current.work.startGeneration ?? current.work.starts ?? 0) + 1 },
+      }),
+      tally,
     );
   }
 
   /** One Work task's write: `make` returns the new row, or `undefined` when the row moved (nothing is written). */
-  private async write(id: TaskId, make: (current: WorkTask) => Task | undefined): Promise<boolean> {
+  private async write(
+    expected: WorkTask,
+    make: (current: WorkTask) => Task | undefined,
+    tally: Tally,
+    carrier?: string,
+    starting = false,
+  ): Promise<boolean> {
     const changed: Task[] = [];
-    const wrote = await this.ports.write<boolean>(id, async current => {
-      if (current === undefined || !isWorkTask(current)) return { task: null, result: false };
-      const next = make(current);
-      if (next === undefined) return { task: null, result: false };
-      const task = CardSchema.parse(next) as Task;
-      changed.push(task);
-      return { task, result: true };
-    });
-    if (changed.length > 0) this.ports.changed(changed);
-    return wrote;
+    const wrote = await tally.gate.act(
+      expected,
+      () =>
+        this.ports.write<boolean>(
+          expected.id,
+          async current => {
+            if (current === undefined || !isWorkTask(current) || !sameDispatchTask(current, expected))
+              return { task: null, result: false };
+            const next = make(current);
+            if (next === undefined) return { task: null, result: false };
+            const task = CardSchema.parse(next) as Task;
+            changed.push(task);
+            return { task, result: true };
+          },
+          tally.gate.guard,
+        ),
+      carrier,
+      starting,
+    );
+    if (wrote === true && changed.length > 0) this.ports.changed(changed);
+    return wrote === true;
   }
 
   /** Asks whoever runs the task's rounds or timer to stop its work (a failed task's). `true`: a taker took it; nobody to ask is not an error. */
@@ -549,7 +802,9 @@ export class WorkDispatcher {
     };
     for (const taker of this.ports.takers()) {
       try {
-        if (WorkOrderAnswerSchema.parse(await taker.dispatch(order)).taken) {
+        const answer = await tally.gate.act(task, () => taker.dispatch(order));
+        if (answer === undefined) return false;
+        if (WorkOrderAnswerSchema.parse(answer).taken) {
           tally.ordered.push({ task: task.id, action: 'stop' });
           return true;
         }

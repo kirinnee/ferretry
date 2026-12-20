@@ -28,5 +28,10 @@ export interface LoopsApi {
     outcome: Exclude<RunOutcome, 'no-report'>,
     text: string,
   ): Promise<Result<RunRow, LoopsRefusal>>;
+  /**
+   * Whether the judge passed `task`'s rounds on exactly the commit `head`, under the spec that is approved now. Merge paths
+   * read it before a merge on the owner's topic grant (D18). Rejects when the task cannot be read. Additive.
+   */
+  judgePassed?(task: string, head: string): Promise<boolean>;
 }
 export const LoopsPort = definePort<LoopsApi>('loops');

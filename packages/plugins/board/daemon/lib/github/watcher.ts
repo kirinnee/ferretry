@@ -79,6 +79,7 @@ import {
 import { compareArguments, MAX_COMPARES_PER_PR, releaseCandidates, releasedIn, tagContains } from './releases.ts';
 import { createdPrUrls, TRANSCRIPT_EVENTS_SCANNED } from './transcript.ts';
 import { type ProjectRemote, readProjectRemotes, type UnfiledRefiler } from './unfiled.ts';
+import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
 
 /** Waits `ms` on the kernel clock; rejects once `signal` aborts. */
 export type WatchSleep = (ms: number, signal: AbortSignal) => Promise<void>;
@@ -232,7 +233,13 @@ export class GitHubWatcher {
     const polls = this.polls(watched, candidates);
     const fresh = this.freshRepositories(watched);
     const { answers, reachable, polled } = await this.poll(polls, nowMs, fresh);
-    const claimed = new Set(tasks.flatMap(task => task.links.prs.map(pr => prKey(pr.repo, pr.number))));
+    // How many tasks hold each PR: one that only THIS task holds, under an older spec version, may be linked again for the spec that stands.
+    const holders = new Map<string, number>();
+    tasks.forEach(task => {
+      for (const key of new Set(prHistory(task).map(pr => prKey(pr.repo, pr.number))))
+        holders.set(key, (holders.get(key) ?? 0) + 1);
+    });
+    const claimed = new Set(holders.keys());
     const budget = { compares: MAX_COMPARES_PER_TICK };
     const written: string[] = [];
     const index = new BoardIndex(tasks, '');
@@ -240,7 +247,14 @@ export class GitHubWatcher {
     const changes: Change[] = [];
     for (const task of watched) {
       if (this.stopped) break;
-      const update = await this.updateFor(task, candidates.get(task.id) ?? NO_CANDIDATES, answers, claimed, budget);
+      const update = await this.updateFor(
+        task,
+        candidates.get(task.id) ?? NO_CANDIDATES,
+        answers,
+        claimed,
+        holders,
+        budget,
+      );
       if (!this.wouldChange(task, update, index, laneSets)) continue;
       changes.push({ task, update });
       // The deciding no longer waits on a write between tasks, so the event loop is handed a turn every few: a slice stays short.
@@ -318,7 +332,9 @@ export class GitHubWatcher {
     for (const task of linkable) {
       const session = effectiveAssignee(task);
       const projectRepo = projects.find(project => project.id === task.projectId)?.repo ?? null;
-      const named = [projectRepo, ...task.links.prs.map(pr => pr.repo)].filter((repo): repo is string => repo !== null);
+      const named = [projectRepo, ...prHistory(task).map(pr => pr.repo)].filter(
+        (repo): repo is string => repo !== null,
+      );
       const repos = [...new Map(named.map(repo => [repoKey(repo), repo] as const)).values()];
       const branches: BranchCandidate[] =
         task.links.branch === null || SHARED_BRANCHES.has(task.links.branch)
@@ -329,7 +345,7 @@ export class GitHubWatcher {
               because: `its head branch ${task.links.branch as string} is the task's branch`,
             }));
       // A task that already has its PR needs no guess at one: its ferret's folder and transcript are not looked at.
-      const own = !isIssueCard(task) && assigned.get(session) === 1 && task.links.prs.length === 0;
+      const own = !isIssueCard(task) && assigned.get(session) === 1 && prHistory(task).length === 0;
       if (own) looked.add(task.id);
       const work = own ? await this.ferretWork(task.id, session) : NO_WORK;
       if (work.branch !== null) {
@@ -392,7 +408,7 @@ export class GitHubWatcher {
       return created;
     };
     for (const task of watched) {
-      for (const pr of task.links.prs.filter(each => needsPollFor(task, each))) {
+      for (const pr of prHistory(task).filter(each => needsPollFor(task, each))) {
         const poll = entry(pr.repo);
         poll.numbers.add(pr.number);
         if (pr.state !== 'open') poll.releases = true;
@@ -438,7 +454,7 @@ export class GitHubWatcher {
   private freshRepositories(watched: readonly Task[]): ReadonlyMap<string, readonly string[]> {
     const fresh = new Map<string, string[]>();
     for (const task of watched) {
-      for (const pr of task.links.prs) {
+      for (const pr of prHistory(task)) {
         const key = prKey(pr.repo, pr.number);
         if (pr.state !== 'unknown' || this.looked.has(key)) continue;
         const repository = repoKey(pr.repo);
@@ -518,11 +534,12 @@ export class GitHubWatcher {
     candidates: TaskCandidates,
     answers: ReadonlyMap<string, RepositoryAnswer>,
     claimed: Set<string>,
+    holders: ReadonlyMap<string, number>,
     budget: { compares: number },
   ): Promise<PrUpdate> {
     const observed: PrObservation[] = [];
     const link: { url: string; because: string }[] = [];
-    for (const pr of task.links.prs) {
+    for (const pr of prHistory(task)) {
       const polled = answers.get(repoKey(pr.repo))?.prs.get(pr.number);
       if (polled !== undefined) observed.push({ ...polled.observation, url: pr.url });
     }
@@ -533,7 +550,11 @@ export class GitHubWatcher {
           pr.observation.state === 'open' ||
           (pr.observation.state === 'merged' &&
             Date.parse(pr.observation.mergedAt ?? '') >= Date.parse(task.createdAt));
-        if (!fresh || claimed.has(key)) continue;
+        // A PR only this task holds, linked under an older spec version, is its own to take up again (the branch is the kept one).
+        const taking =
+          holders.get(key) === 1 &&
+          reassociation(task, pr.observation.url, this.ports.clock.now(), pr.observation).kind === 'move';
+        if (!fresh || (claimed.has(key) && !taking)) continue;
         claimed.add(key);
         link.push({ url: pr.observation.url, because: candidate.because });
         observed.push(pr.observation);
@@ -558,7 +579,7 @@ export class GitHubWatcher {
     budget: { compares: number },
   ): Promise<readonly { readonly url: string; readonly releasedIn: ReleasedIn }[]> {
     const found: { url: string; releasedIn: ReleasedIn }[] = [];
-    for (const pr of task.links.prs) {
+    for (const pr of prHistory(task)) {
       if (pr.releasedIn !== null) continue;
       const seen = observed.find(entry => entry.url === pr.url);
       const mergedAt = seen === undefined ? pr.mergedAt : seen.mergedAt;

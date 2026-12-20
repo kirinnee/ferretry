@@ -126,23 +126,33 @@ describe('the reading verbs', () => {
     const none = harness({
       'GET /v1/search': { hits: [], total: 0, more: true, partial: true, indexed: { cards: 0, asks: 0 } },
     });
-    expect(await run(none.verbs.search, ['backend'], { kind: 'agenda' })).toBe(0);
+    expect(await run(none.verbs.search, ['backend'], { kind: 'ask' })).toBe(0);
     expect(none.out.join('')).toContain('No asks found for “backend” yet.');
+    const topics = harness({
+      'GET /v1/search': { hits: [], total: 0, more: true, partial: true, indexed: { cards: 0, asks: 0 } },
+    });
+    expect(await run(topics.verbs.search, ['backend'], { kind: 'topic' })).toBe(0);
+    expect(topics.out.join('')).toContain('No topics found for “backend” yet.');
     expect(none.out.join('')).not.toContain('match');
     const gone = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
     expect(await run(gone.verbs.search, ['backend'])).toBe(0);
     expect(gone.out.join('')).toContain('No tasks or asks match “backend”.');
   });
 
-  test('search takes ask and its old name agenda, refuses a state that is not one, and an offset the API would refuse', async () => {
+  test('search takes ask, topic and agenda, refuses a state that is not one, and an offset the API would refuse', async () => {
     const { verbs, calls, err } = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
     expect(await run(verbs.search, ['x'], { kind: 'agenda' })).toBe(0);
     expect(await run(verbs.search, ['x'], { kind: 'ask', state: 'open' })).toBe(0);
-    expect(calls.map(call => (call.init as { query: Record<string, string> }).query.kind)).toEqual(['agenda', 'ask']);
+    expect(await run(verbs.search, ['x'], { kind: 'topic' })).toBe(0);
+    expect(calls.map(call => (call.init as { query: Record<string, string> }).query.kind)).toEqual([
+      'agenda',
+      'ask',
+      'topic',
+    ]);
     expect(await run(verbs.search, ['x'], { state: 'half' })).toBe(2);
     expect(await run(verbs.search, ['x'], { offset: '251' })).toBe(2);
     expect(err.join('')).toContain('--offset is at most 250');
-    expect(await run(verbs.search, ['x'], { kind: 'topic' })).toBe(2);
+    expect(await run(verbs.search, ['x'], { kind: 'notice' })).toBe(2);
   });
 
   test('search says the index is still being built, not that the search ran out of time', async () => {

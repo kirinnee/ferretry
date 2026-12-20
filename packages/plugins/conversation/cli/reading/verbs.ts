@@ -193,9 +193,16 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       const query = words(invocation);
       if (query === '') throw new Usage(`say what to look for: ${BIN} search <words...>`);
       const kind = option(invocation, 'kind');
-      // The daemon reads every spelling (`wire-search.ts`): `card` and `agenda` are the names these took before the rename.
-      if (kind !== undefined && kind !== 'task' && kind !== 'card' && kind !== 'ask' && kind !== 'agenda')
-        throw new Usage('--kind is one of task | ask (agenda is another name for ask)');
+      // The daemon reads every spelling (`wire-search.ts`): `card` is the old name of `task`; `topic` and `agenda` read the ask row's own kind.
+      if (
+        kind !== undefined &&
+        kind !== 'task' &&
+        kind !== 'card' &&
+        kind !== 'ask' &&
+        kind !== 'agenda' &&
+        kind !== 'topic'
+      )
+        throw new Usage('--kind is one of task | ask | topic | agenda');
       const state = option(invocation, 'state');
       if (state !== undefined && state !== 'open' && state !== 'closed' && state !== 'all')
         throw new Usage('--state is one of open | closed | all');
@@ -241,7 +248,13 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
             : [];
       if (answer.hits.length === 0) {
         const subject =
-          kind === 'card' || kind === 'task' ? 'tasks' : kind === 'ask' || kind === 'agenda' ? 'asks' : 'tasks or asks';
+          kind === 'card' || kind === 'task'
+            ? 'tasks'
+            : kind === 'ask'
+              ? 'asks'
+              : kind === 'topic' || kind === 'agenda'
+                ? `${kind}s`
+                : 'tasks or asks';
         return print(
           [
             answer.partial === true ? `No ${subject} found for “${query}” yet.` : `No ${subject} match “${query}”.`,

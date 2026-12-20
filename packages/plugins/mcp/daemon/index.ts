@@ -10,14 +10,11 @@ import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_CONFIG,
   MCP_EVENING_STATE,
-  MCP_WRAPPER_CONFIG,
   mcpOAuthSecretNames,
   parseMcpProjectSubject,
-  McpWrapperAddressSchema,
   type McpOAuthConnection,
   McpHarnessTrust,
   McpServerAdded,
-  McpSignInChanged,
   McpScreensChanged,
   type McpApi,
   type McpItem,
@@ -59,8 +56,9 @@ import { accountsOf, componentsOf, layeredMcp } from './lib/inventory/runtime-wi
 import { screensFeature } from './features/screens/index.ts';
 import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
-import { McpWrappers } from './lib/wrapper/directory.ts';
-import { MCP_WRAPPER_URL, SpawnWrapperLauncher, wrapperCommand } from './adapters/wrapper-process.ts';
+import type { McpWrappers } from './lib/wrapper/directory.ts';
+import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
+import { wrappersFeature } from './features/wrappers/index.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
 import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
@@ -227,34 +225,16 @@ export default implementDaemon(manifest, {
       reach,
     });
 
-    // ── the wrappers: one child process per signed-in remote server, holding its token ──────────────────────────────
-    // The daemon is the source of truth: a wrapper is handed the token the Vault holds (read back through the one getter
-    // this plugin has, for a secret it minted) over its control channel, and asks here to renew it.
-    const wrappers = new McpWrappers({
-      launcher: new SpawnWrapperLauncher(kernel.spawn, wrapperCommand(process.execPath)),
-      clock: {
-        nowMs: () => kernel.clock.nowMs(),
-        after: (delayMs, fn) => kernel.clock.after(milliseconds(delayMs), fn),
-      },
-      address: () => kernel.config.file(MCP_WRAPPER_CONFIG) ?? McpWrapperAddressSchema.parse({}),
+    // ── the wrappers (features/wrappers): one child per signed-in remote server, holding its token ─────────────────────
+    const wrapping = wrappersFeature({
+      kernel,
+      oauth,
+      vault,
+      execPath: process.execPath,
       credential: () => randomBytes(32).toString('base64url'),
-      tokens: access => ({
-        renew: async () => await oauth.renewAhead(access as SecretName),
-        current: async () => {
-          const name = access as SecretName;
-          const needs = await oauth.signInRequired(name);
-          const token = needs === undefined ? (await mintedValueOf(vault)?.mintedValue(name))?.trim() : undefined;
-          if (token === undefined || token === '')
-            return {
-              unavailable: 'The sign-in to this server can no longer be renewed. Sign in to it again in Ferretry.',
-            };
-          const expiresAt = await oauth.accessExpiry(name);
-          return { token, ...(expiresAt === undefined ? {} : { expiresAt }) };
-        },
-      }),
     });
+    const { wrappers } = wrapping;
     wrappersOf = wrappers;
-    kernel.lifecycle.onStop(() => wrappers.stopAll());
     const withWrapper = (connection: McpOAuthConnection): McpOAuthConnection => {
       const wrapper = wrappers.status(connection.component);
       return wrapper === undefined ? connection : { ...connection, wrapper };
@@ -540,11 +520,6 @@ export default implementDaemon(manifest, {
       connections,
     };
 
-    const signInChanged = (component: string): void => {
-      kernel.events.publish(McpSignInChanged, { component });
-      void wrappers.signInChanged(component).catch(() => undefined);
-    };
-
     const evening = new EveningSignIns({
       nowMs: () => kernel.clock.nowMs(),
       timeZone: async () => await ctx.uses.usage.current()?.reminderTimeZone(),
@@ -597,18 +572,16 @@ export default implementDaemon(manifest, {
           start: (component, request) => oauth.start(component, request),
           complete: async (flow, request) => {
             const done = await oauth.complete(flow, request);
-            signInChanged(done.component);
+            wrapping.signInChanged(done.component);
             return done;
           },
           cancel: async flow => oauth.cancel(flow),
           signOut: async component => {
-            const out = await oauth.signOut(component);
-            signInChanged(component);
-            return out;
+            return await wrapping.signedOut(component, await oauth.signOut(component));
           },
           refresh: async component => {
             const done = await oauth.refreshNow(component);
-            signInChanged(component);
+            wrapping.signInChanged(component);
             return done;
           },
         }),

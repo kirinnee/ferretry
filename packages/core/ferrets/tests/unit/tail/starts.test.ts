@@ -34,16 +34,18 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
     hold: undefined as Promise<void> | undefined,
     now: 1_000_000,
     reads: 0,
+    prompt: undefined as LaunchEntry['prompt'],
+    cannotTell: false,
     putFails: undefined as LaunchEntry['state'] | undefined,
   };
   const runner: HostRunner = {
     start: async (asked, folder) => {
-      did.push(`start ${asked.ferretId} in ${folder}`);
+      did.push(`start ${asked.ferretId} in ${folder.name}`);
       await state.hold;
       if (state.startThrows) throw new Error('env: SECRET=1');
       if (state.startFails !== undefined) return { failed: state.startFails };
       running.add(asked.ferretId);
-      return {};
+      return state.prompt === undefined ? {} : { prompt: state.prompt };
     },
     stop: async (ferret, how) => {
       did.push(`stop ${ferret} ${how}`);
@@ -51,7 +53,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
       running.delete(ferret);
       return true;
     },
-    alive: async ferret => running.has(ferret),
+    alive: async ferret => (state.cannotTell ? undefined : running.has(ferret)),
   };
   const ports: StartPorts = {
     ledger: {
@@ -60,6 +62,8 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
         state.reads += 1;
         return new Map(Object.entries(held));
       },
+      live: async () =>
+        new Map(Object.entries(held).filter(([, entry]) => entry.state === 'starting' || entry.state === 'running')),
       put: async (ferret, entry) => {
         if (state.putFails === entry.state) throw new Error('disk full');
         did.push(`ledger ${ferret} ${entry.state}`);
@@ -192,7 +196,7 @@ describe('a start happens once', () => {
     await starts.start(request());
     expect(did).toEqual([
       'ledger f1 starting',
-      'start f1 in /srv/work',
+      'start f1 in work',
       'ledger f1 running',
       'say started: ferret f1 in work',
     ]);
@@ -230,12 +234,91 @@ describe('a start happens once', () => {
     expect(await starts.start(request({ launch: 3 }))).toEqual({ answer: 'running' });
   });
 
-  test("a failed start is remembered as failed, and a runner's own error is never repeated", async () => {
+  test("a failed start is remembered as failed, with the runner's sentence", async () => {
     const { starts, state, held } = machine();
-    state.startThrows = true;
-    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'the harness could not be started' });
-    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'the harness could not be started' });
+    state.startFails = 'no tmux';
+    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'no tmux' });
+    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'no tmux' });
     expect(held.f1?.state).toBe('failed');
+  });
+
+  test('a runner that cannot tell is unknown, stays in starting, and its error is never repeated', async () => {
+    const { starts, state, held, did } = machine();
+    state.startThrows = true;
+    expect(await starts.start(request())).toEqual({ answer: 'unknown' });
+    expect(await starts.start(request())).toEqual({ answer: 'unknown' });
+    expect(held.f1?.state).toBe('starting');
+    expect(did.join('\n')).not.toContain('SECRET');
+    expect(did.filter(line => line.startsWith('stop '))).toEqual([]);
+  });
+
+  test('records a ferret that ended by itself once what is left of it is gone, and frees its place', async () => {
+    const { starts, held, running, state, did } = machine();
+    await starts.start(request());
+    await starts.start(request({ ferretId: 'f2' }));
+    await starts.settle();
+    expect(held.f1?.state).toBe('running');
+
+    running.delete('f1');
+    state.stuck = true;
+    await starts.settle();
+    expect(held.f1?.state).toBe('running');
+
+    state.stuck = false;
+    await starts.settle();
+    expect([held.f1?.state, held.f2?.state]).toEqual(['stopped', 'running']);
+    expect(did.filter(line => line === 'say ended: ferret f1')).toHaveLength(1);
+    expect(did).toContain('stop f1 now');
+  });
+
+  test('changes nothing while the machine cannot tell', async () => {
+    const { starts, held, running, state } = machine();
+    await starts.start(request());
+    running.delete('f1');
+    state.cannotTell = true;
+    await starts.settle();
+    await starts.reconcile();
+    expect(held.f1?.state).toBe('running');
+  });
+
+  test.each([
+    ['it runs after all', true, 'running', { answer: 'running', prompt: 'unknown' }],
+    ['it never came up', false, 'failed', { answer: 'refused', reason: 'it never came up' }],
+  ] as const)('settles a start that could not be told: %s', async (_name, runs, kept, answer) => {
+    const { starts, held, running, state } = machine();
+    state.startThrows = true;
+    expect(await starts.start(request())).toEqual({ answer: 'unknown' });
+    if (runs) running.add('f1');
+    state.cannotTell = true;
+    await starts.settle();
+    expect(held.f1?.state).toBe('starting');
+    state.cannotTell = false;
+    await starts.settle();
+    expect(held.f1?.state).toBe(kept);
+    expect(await starts.start(request())).toEqual(answer);
+  });
+
+  test('never says "not typed" of a start it only saw later: the prompt may have gone in', async () => {
+    const { starts, held, state } = machine();
+    // The runner typed the prompt, and then the record of it could not be written.
+    state.putFails = 'running';
+    expect(await starts.start(request({ prompt: 'hello' }))).toEqual({ answer: 'unknown' });
+    state.putFails = undefined;
+    await starts.settle();
+    expect(held.f1?.state).toBe('running');
+    expect(await starts.start(request({ prompt: 'hello' }))).toEqual({ answer: 'running', prompt: 'unknown' });
+  });
+
+  test.each([
+    ['not-typed', 'its first prompt NOT typed'],
+    ['unknown', 'may or may not have been typed'],
+  ] as const)('keeps a first prompt that is %s, and answers it again when asked again', async (prompt, words) => {
+    const { starts, state, held, did } = machine();
+    state.prompt = prompt;
+    expect(await starts.start(request())).toEqual({ answer: 'running', prompt });
+    expect(await starts.start(request())).toEqual({ answer: 'running', prompt });
+    expect(held.f1?.prompt).toBe(prompt);
+    expect(did.join('\n')).toContain(words);
   });
 
   test('a failed start whose pane will not end stays unknown', async () => {
@@ -435,6 +518,7 @@ describe('one ferret, one thing at a time', () => {
       ...world.ports,
       ledger: {
         all: world.ports.ledger.all,
+        live: world.ports.ledger.live,
         put: async (ferret, entry) => {
           if (fails-- > 0) throw new Error('disk full');
           await put(ferret, entry);

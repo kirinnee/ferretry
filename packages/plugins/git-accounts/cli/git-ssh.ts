@@ -1,7 +1,8 @@
 import type { CliContext, VerbHandler } from '@ferretry/kernel/manifest';
-import { GitSshAnswerSchema, type GitSshRequest, GitSshRequestSchema } from '../contract/ssh.ts';
+import { GitSshAnswerSchema, GitSshAskAnswerSchema, type GitSshRequest, GitSshRequestSchema } from '../contract/ssh.ts';
 import type manifest from '../manifest.ts';
 import { type GitSshOptions, runGitSsh } from './adapters/ssh.ts';
+import type { RefChange } from './push-commands.ts';
 
 /** How long the helper waits to tell the daemon about a finished push before it lets git go on. */
 const NUDGE_MS = 2_000;
@@ -46,8 +47,20 @@ export function gitSshVerb(
       answer.protect === undefined && answer.createOnly === undefined
         ? undefined
         : {
-            ...(answer.protect === undefined ? {} : { protect: answer.protect }),
             ...(answer.createOnly === undefined ? {} : { createOnly: answer.createOnly }),
+            ...(answer.protect === undefined
+              ? {}
+              : {
+                  protect: answer.protect,
+                  ask: async (change: RefChange) => {
+                    const said = GitSshAskAnswerSchema.parse(
+                      await context.client.call<unknown>('POST /v1/git-accounts/ssh/ask', {
+                        body: { ...request.data, ...change },
+                      }),
+                    );
+                    return 'refused' in said ? said.refused : undefined;
+                  },
+                }),
           },
     );
     // The push already happened: a nudge to the PR look is best effort, short, and never changes the exit status.

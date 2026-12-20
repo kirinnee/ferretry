@@ -1,7 +1,7 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import { AskQueryError, type AskTab } from '../../contract/v2/index.ts';
 import type { AsksStorePort } from '../lib/store/ports.ts';
-import { planTabChunk, planTabFrom, TAB_CHUNK_CHARS } from './plans.ts';
+import { decodeTabParts, planTabChunk, planTabFrom, TAB_CHUNK_BYTES } from './plans.ts';
 
 /**
  * A page of tabs, sized by the BYTES sent (masked, JSON-escaped), whatever the text in them.
@@ -11,7 +11,7 @@ import { planTabChunk, planTabFrom, TAB_CHUNK_CHARS } from './plans.ts';
  * - A tab longer than a whole page is served as PARTS, one row per part, each at most the page's bytes, in order, each
  *   carrying its `offset` into the masked body. A reader joins them back. No tab is unreadable and none goes over the cap:
  *   200,000 control characters (1.2 MB of JSON) are several pages, not a permanent `too-large`.
- * - The body is read in chunks of {@link TAB_CHUNK_CHARS} characters (so a statement never goes over the worker's cap), joined,
+ * - The body is read in chunks of {@link TAB_CHUNK_BYTES} bytes, decoded once after they are joined (so a statement never goes over the worker's cap), joined,
  *   MASKED WHOLE, and only then cut: a vault value that crosses a cut is still masked. A vault that changes between two
  *   pages of one tab can move the cut; the part is still masked, it may just start a few characters off.
  * - Cost: every page of a tab re-reads and re-masks that tab's WHOLE body (the cut is found in the masked text), so a walk of
@@ -82,12 +82,12 @@ const bodyBytes = (text: string): number => Buffer.byteLength(JSON.stringify(tex
 const maskLong = async (scope: RedactionScope, text: string): Promise<string> =>
   scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 
-/** One tab's whole body, read in chunks that each fit a statement. */
+/** One tab's whole body, read as bytes in chunks that each fit a statement and decoded once (`length` is in bytes). */
 async function bodyOf(store: TabReads['store'], id: number, ord: number, length: number): Promise<string> {
-  let body = '';
-  for (let from = 1; from <= length; from += TAB_CHUNK_CHARS)
-    body += (await store.one<{ part: string }>(planTabChunk(id, ord, from, TAB_CHUNK_CHARS)))?.part ?? '';
-  return body;
+  const parts: string[] = [];
+  for (let from = 1; from <= length; from += TAB_CHUNK_BYTES)
+    parts.push((await store.one<{ part: string }>(planTabChunk(id, ord, from, TAB_CHUNK_BYTES)))?.part ?? '');
+  return decodeTabParts(parts);
 }
 
 export async function readTabs(

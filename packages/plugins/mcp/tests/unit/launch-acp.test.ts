@@ -1,3 +1,4 @@
+import { NO_HOSTED_PORT } from '@ferretry/kernel/contract';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type {
@@ -105,6 +106,7 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
