@@ -23,7 +23,7 @@ export interface SqlReader {
 }
 
 /** The exact position of one row of a timed table: its time, then its key columns in order. */
-export type ScanKey = readonly (string | number)[];
+type ScanKey = readonly (string | number)[];
 
 /** Where the forward read of each timed table goes on from: the last row it took. A table with none has not been read yet. */
 export interface Scan {
