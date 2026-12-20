@@ -13,10 +13,15 @@ import type {
   ChannelHealth,
   DeliverRequest,
   FerretTailImplementation,
+  HandOutcome,
   HarnessChannel,
+  HeldSend,
   HostLinkState,
+  HostReach,
   HostReturn,
+  LinkChip,
   LinkedRequestId,
+  LinkStatePort,
   RegisterOp,
   RegisterSnapshot,
   SendPort,
@@ -167,6 +172,22 @@ export function tailV2TypeChecks(
   ({ boot: 'b2', resume: [{ ferretId: ferret, version: { epoch: 1, seq: 40 } }] }) satisfies HostReturn;
   // @ts-expect-error a return names its boot: a new boot makes every register stale
   ({ resume: [] }) satisfies HostReturn;
+
+  // FT-10: a down host holds a send as prepared; a chip says since when and how many wait.
+  const held: DeliverRequest = {
+    sendId: 'host-1/s1',
+    attempt: { n: 1, channel: 'typed', phase: 'prepared', at },
+    text: 'hi',
+  };
+  ({ host: 'host-1', ferretId: ferret, request: held, heldAt: at }) satisfies HeldSend;
+  ({ host: 'host-1', link: { state: 'down', since: at } }) satisfies HostReach;
+  ({ outcome: 'held', since: at }) satisfies HandOutcome;
+  ({ show: 'unreachable', since: at, held: 2 }) satisfies LinkChip;
+  // @ts-expect-error an unreachable chip says since when
+  ({ show: 'unreachable', held: 2 }) satisfies LinkChip;
+  // @ts-expect-error a send is either handed or held: nothing else
+  ({ outcome: 'sent' }) satisfies HandOutcome;
+  void ((state: LinkStatePort) => state.deliver('host-1', ferret, held));
 
   // The plugin's tail half takes a translator of ANY event type.
   ({ half: 'tail', plugin: 'fake', translator: fake }) satisfies FerretTailImplementation;
