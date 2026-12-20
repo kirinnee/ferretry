@@ -1,17 +1,20 @@
-import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
+import type { Cancel, Clock, SpawnPort } from '@ferretry/kernel/contract';
+import { randomUUID } from 'node:crypto';
+import { milliseconds } from '@ferretry/std';
 import type { PluginChannel } from '../lib/channel.ts';
 import { limitedPluginArgs, PLUGIN_RUNTIME_FOLDERS, type PluginLimits } from '../lib/os-limits.ts';
 import type { LaunchSpec, Launcher } from '../lib/supervisor.ts';
 import { BUN_NO_INSTALL } from './bun-command.ts';
 import type { RuntimePrograms } from './programs.ts';
 import { StdioChannel } from './stdio-channel.ts';
+import type { ScopeReadback } from '../lib/scope-readback.ts';
 
 export interface LimitsHost {
   platform(): string;
   executable(): Promise<string | undefined>;
   path(): string;
   exists(path: string): Promise<boolean>;
-  memoryController(): Promise<boolean>;
+  verifyScope(target: Parameters<ScopeReadback['check']>[0]): Promise<void>;
   directory(path: string): Promise<string | undefined>;
 }
 
@@ -31,7 +34,6 @@ export class LimitedPluginLauncher implements Launcher {
     if (limits === undefined) return await this.ordinary.start(spec, authorize);
     if (this.host.platform() !== 'linux')
       throw new Error('plugin OS limits require Linux cgroups and namespaces on this machine');
-    if (!(await this.host.memoryController())) throw new Error('plugin OS limits need the cgroup v2 memory controller');
     const executable = await this.host.executable();
     if (executable === undefined) throw new Error('plugin OS limits need Bun installed on this machine');
     const runtimeFolders: string[] = [];
@@ -43,9 +45,11 @@ export class LimitedPluginLauncher implements Launcher {
       folderSources.set(folder.path, source);
     }
     const { child } = await this.programs.paths();
+    const unit = `fy-plugin-${randomUUID()}.scope`;
     const args = limitedPluginArgs({
       executable,
-      args: [BUN_NO_INSTALL, 'run', '--no-env-file', '--no-macros', child, spec.entry],
+      args: [BUN_NO_INSTALL, 'run', '--no-env-file', '--no-macros', child, spec.entry, '--limits-scope'],
+      scope: unit,
       cwd: spec.cwd,
       limits,
       runtimeFolders,
@@ -55,15 +59,39 @@ export class LimitedPluginLauncher implements Launcher {
       bubblewrap: this.bubblewrap,
     });
     // The kernel gives systemd-run only its base and the two user-manager address names. The scope runs env -i.
-    const bytes = await authorize();
     const handle = this.spawn.start('systemd-run', args, { cwd: spec.cwd, ownGroup: true });
     const channel = new StdioChannel(handle, this.clock);
     try {
+      const cgroup = await this.#prepared(channel);
+      await this.host.verifyScope({ unit, cgroup, executable, child, memoryMiB: limits.memoryMiB });
+      // Re-read approval and executable bytes only after the actual waiting child has proven its effective caps.
+      const bytes = await authorize();
       handle.write(`${JSON.stringify({ source: Buffer.from(bytes).toString('base64') })}\n`);
       return channel;
     } catch (error) {
       channel.close();
       throw error;
+    }
+  }
+
+  async #prepared(channel: PluginChannel): Promise<string> {
+    let cancel: Cancel = () => {};
+    let lastLog = '';
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        cancel = this.clock.after(milliseconds(10_000), () =>
+          reject(new Error('the limited child did not report its scope before import')),
+        );
+        channel.listen({
+          message: message => {
+            if (message.t === 'prepared') resolve(message.cgroup);
+            else if (message.t === 'log') lastLog = message.line;
+          },
+          closed: reason => reject(new Error(lastLog || reason)),
+        });
+      });
+    } finally {
+      cancel();
     }
   }
 }

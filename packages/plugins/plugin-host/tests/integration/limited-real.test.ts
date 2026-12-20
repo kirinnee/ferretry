@@ -95,7 +95,6 @@ for (const effective of [true, false]) {
           () => false,
         ),
       directory: async (path: string) => await realpath(path),
-      memoryController: async () => true,
       verifyScope: async (target: Parameters<ScopeReadback['check']>[0]) => {
         observed = await readback.check(target);
       },

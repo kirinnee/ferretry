@@ -18,6 +18,7 @@ import { type Launcher, Supervisor } from './lib/supervisor.ts';
 import { LiveDaemonHooks } from './lib/live-hooks.ts';
 import { addedHookTools } from './lib/hook-tools.ts';
 import { addedHookRoutes } from './lib/hook-routes.ts';
+import { ScopeReadback } from './lib/scope-readback.ts';
 
 /** What a test may stand in. The product passes none: Bun runs every plugin and the folders are read from disk. */
 export interface PluginHostOptions {
@@ -42,6 +43,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
       const downloads = kernel.roots.root('downloads');
       const programs = new RuntimePrograms(downloads);
       const liveHooks = new LiveDaemonHooks(kernel.clock, kernel.log);
+      const scopeReadback = new ScopeReadback(kernel.hostFacts);
       let generation = 0;
       const changed = (): void => {
         generation += 1;
@@ -59,8 +61,9 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
               executable: async () => await kernel.paths.which('bun'),
               path: () => kernel.hostFacts.launchGuard().searchPath ?? '/usr/bin:/bin',
               exists: async path => (await kernel.paths.checkDirectory(path)).ok,
-              memoryController: async () =>
-                (await kernel.hostFacts.cgroupFile('', 'cgroup.controllers')).split(/\s+/u).includes('memory'),
+              verifyScope: async target => {
+                await scopeReadback.check(target);
+              },
               directory: async path => {
                 const checked = await kernel.paths.checkDirectory(path);
                 return checked.ok ? checked.value.realPath : undefined;

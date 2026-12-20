@@ -38,6 +38,7 @@ describe('optional added-plugin OS limits', () => {
 
   test('builds a cgroup launch around a namespace with only declared folders and read-only runtime files', () => {
     const input = {
+      scope: 'plugin-test.scope',
       executable: '/nix/store/bun/bin/bun',
       args: ['run', '/copy/entry.js'],
       cwd: '/copy/source',
@@ -51,6 +52,7 @@ describe('optional added-plugin OS limits', () => {
     };
     const actual = limitedPluginArgs(input);
     expect(actual[0]).toBe('--user');
+    expect(actual).toContain('--unit=plugin-test.scope');
     expect(actual).not.toContain('--system');
     expect(actual).toContain('--property=MemoryMax=128M');
     expect(actual).toContain('--property=MemorySwapMax=0');
@@ -79,5 +81,10 @@ describe('optional added-plugin OS limits', () => {
     expect(() => limitedPluginArgs({ ...input, executable: 'bun' })).toThrow();
     expect(() => limitedPluginArgs({ ...input, files: ['relative'] })).toThrow();
     expect(() => limitedPluginArgs({ ...input, cwd: '/' })).toThrow();
+    expect(() => limitedPluginArgs({ ...input, scope: '../wrong.scope' })).toThrow();
+    expect(() => limitedPluginArgs({ ...input, bubblewrap: 'relative' })).toThrow();
+    expect(limitedPluginArgs({ ...input, bubblewrap: '/nix/store/candidate/bin/bwrap' })).toContain(
+      '/nix/store/candidate/bin/bwrap',
+    );
   });
 });

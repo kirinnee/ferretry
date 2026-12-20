@@ -44,6 +44,7 @@ export function readPluginLimits(raw: unknown): PluginLimits | undefined {
 export const PLUGIN_RUNTIME_FOLDERS = ['/usr', '/bin', '/lib', '/lib64', '/nix/store'] as const;
 
 export interface LimitedLaunch {
+  readonly scope: string;
   readonly executable: string;
   readonly args: readonly string[];
   readonly cwd: string;
@@ -62,6 +63,11 @@ export interface LimitedLaunch {
 /** systemd owns the cgroup before exec; bubblewrap installs the filesystem namespace before plugin code loads. */
 export function limitedPluginArgs(input: LimitedLaunch): readonly string[] {
   const limits = PluginLimitsSchema.parse(input.limits);
+  const scope = z
+    .string()
+    .max(200)
+    .regex(/^[A-Za-z0-9_-]+\.scope$/u)
+    .parse(input.scope);
   Folder.parse(input.cwd);
   Folder.parse(input.executable);
   const runtime = input.runtimeFolders.flatMap(path => {
@@ -79,6 +85,7 @@ export function limitedPluginArgs(input: LimitedLaunch): readonly string[] {
     '--scope',
     '--quiet',
     '--collect',
+    `--unit=${scope}`,
     '--no-ask-password',
     '--expand-environment=no',
     `--property=MemoryMax=${String(limits.memoryMiB)}M`,

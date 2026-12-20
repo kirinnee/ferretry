@@ -1,50 +1,57 @@
-import { describe, expect, test } from 'bun:test';
-import type { ChildHandle, SpawnPort, SpawnOptions } from '@ferretry/kernel/contract';
-import { LimitedPluginLauncher, type LimitsHost } from '../../daemon/adapters/limited-launcher.ts';
-import { FakeChannel, quietLog, TestClock } from '../unit/support.ts';
-import { Supervisor, type LaunchSpec } from '../../daemon/lib/supervisor.ts';
-import { BunLauncher } from '../../daemon/adapters/bun-launcher.ts';
-import { RuntimePrograms } from '../../daemon/adapters/programs.ts';
+import { afterEach, describe, expect, test } from 'bun:test';
+import type { ChildHandle, SpawnOptions, SpawnPort } from '@ferretry/kernel/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LimitedPluginLauncher, type LimitsHost } from '../../daemon/adapters/limited-launcher.ts';
+import { BunLauncher } from '../../daemon/adapters/bun-launcher.ts';
+import { RuntimePrograms } from '../../daemon/adapters/programs.ts';
+import { Supervisor, type LaunchSpec } from '../../daemon/lib/supervisor.ts';
+import { FakeChannel, quietLog, TestClock } from '../unit/support.ts';
 
 const spec: LaunchSpec = {
   id: 'standup',
   hash: 'a'.repeat(64),
   version: '1.0.0',
   cwd: '/approved/standup/source' as never,
-  entry: `/approved/standup/${'a'.repeat(64)}.daemon.js`,
-  load: async () => new Uint8Array(),
+  entry: '/approved/standup/a.daemon.js',
+  load: async () => new Uint8Array([1, 2]),
   limits: { memoryMiB: 128, folders: [] },
 };
-
+const disposals: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposals.splice(0)) dispose();
+});
+const settle = async () => {
+  for (let turn = 0; turn < 80; turn += 1) await Promise.resolve();
+};
 function fixture() {
-  let out!: ReadableStreamDefaultController<Uint8Array>;
-  let err!: ReadableStreamDefaultController<Uint8Array>;
-  let ended!: (code: number) => void;
-  let killed = false;
-  let startError: Error | undefined;
-  let ordinaryStarts = 0;
+  let out!: ReadableStreamDefaultController<Uint8Array>,
+    err!: ReadableStreamDefaultController<Uint8Array>,
+    ended!: (code: number) => void;
+  let finished = false,
+    ordinaryStarts = 0,
+    startError: Error | undefined;
+  const kills: string[] = [];
   const finish = (code: number) => {
-    if (killed) return;
-    killed = true;
+    if (finished) return;
+    finished = true;
     out.close();
     err.close();
     ended(code);
   };
-  const written: unknown[] = [];
+  const written: (string | Uint8Array)[] = [];
   const child: ChildHandle = {
     pid: 123,
     stdout: new ReadableStream({
-      start: controller => {
-        out = controller;
+      start: c => {
+        out = c;
       },
     }),
     stderr: new ReadableStream({
-      start: controller => {
-        err = controller;
+      start: c => {
+        err = c;
       },
     }),
     exited: new Promise(resolve => {
@@ -55,24 +62,32 @@ function fixture() {
     write: bytes => {
       written.push(bytes);
     },
-    kill: () => finish(0),
+    kill: signal => {
+      kills.push(signal ?? 'SIGTERM');
+      finish(0);
+    },
   };
+  disposals.push(() => finish(0));
   const started: { program: string; args: readonly string[]; options: SpawnOptions | undefined }[] = [];
   const spawn = {
-    start(program: string, args: readonly string[], options?: SpawnOptions) {
+    start: (program: string, args: readonly string[], options?: SpawnOptions) => {
       started.push({ program, args, options });
-      if (startError !== undefined) throw startError;
+      if (startError) throw startError;
       return child;
     },
   } as SpawnPort;
   const ordinary = new FakeChannel();
+  const clock = new TestClock();
+  const verified: Parameters<LimitsHost['verifyScope']>[0][] = [];
   const host: LimitsHost = {
     platform: () => 'linux',
     executable: async () => '/nix/store/bun/bin/bun',
     path: () => '/usr/bin:/nix/store/bun/bin',
     exists: async path => path === '/usr' || path === '/nix/store',
-    memoryController: async () => true,
     directory: async path => path,
+    verifyScope: async target => {
+      verified.push(target);
+    },
   };
   const build = (facts: LimitsHost = host) =>
     new LimitedPluginLauncher(
@@ -85,33 +100,41 @@ function fixture() {
       spawn,
       { paths: async () => ({ child: '/runtime/child.mjs' }) },
       facts,
-      new TestClock(),
+      clock,
     );
+  const emit = (value: unknown) => out.enqueue(new TextEncoder().encode(`${JSON.stringify(value)}\n`));
   return {
     host,
     build,
+    clock,
     started,
     ordinary,
     child,
     written,
+    kills,
+    verified,
     spawn,
+    finish,
+    emit,
     ordinaryStarts: () => ordinaryStarts,
     failStart: (error: Error) => {
       startError = error;
     },
-    finish,
-    emit: (value: unknown) => out.enqueue(new TextEncoder().encode(`${JSON.stringify(value)}\n`)),
+    prepared: () => {
+      const unit = started[0]!.args.find(arg => arg.startsWith('--unit='))!.slice(7);
+      emit({ t: 'prepared', cgroup: `0::/user.slice/${unit}\n` });
+    },
   };
 }
 
 describe('optional OS-limited process adapter', () => {
-  test('off preserves the existing Bun argv and sealed process options exactly', async () => {
+  test('off preserves ordinary Bun argv, sealed options and the approved snapshot without reading a limits fact', async () => {
     const f = fixture();
     const parent = await mkdtemp(join(tmpdir(), 'plugin-limits-off-'));
     try {
       const { root } = await diskRoot(parent);
       const programs = new RuntimePrograms(root);
-      const ordinary = new BunLauncher(f.spawn, programs, new TestClock());
+      const ordinary = new BunLauncher(f.spawn, programs, f.clock);
       const launcher = new LimitedPluginLauncher(
         ordinary,
         f.spawn,
@@ -119,10 +142,10 @@ describe('optional OS-limited process adapter', () => {
         {
           ...f.host,
           platform: () => {
-            throw new Error('off reads no host facts');
+            throw new Error('off reads no facts');
           },
         },
-        new TestClock(),
+        f.clock,
       );
       const channel = await launcher.start({ ...spec, limits: undefined }, spec.load);
       const { child } = await programs.paths();
@@ -133,28 +156,30 @@ describe('optional OS-limited process adapter', () => {
           options: { cwd: spec.cwd, sealed: true, ownGroup: true },
         },
       ]);
+      expect(f.written).toEqual([`${JSON.stringify({ source: Buffer.from(await spec.load()).toString('base64') })}\n`]);
       channel.close();
       await f.child.exited;
     } finally {
-      f.child.kill();
+      f.finish(0);
       await rm(parent, { recursive: true, force: true });
     }
   });
-
-  test('off delegates to the ordinary launcher without reading a host fact', async () => {
+  test('off delegates without inspecting host facts', async () => {
     const f = fixture();
-    const host = {
-      ...f.host,
-      platform: () => {
-        throw new Error('off reads no host facts');
-      },
-    };
-    expect(await f.build(host).start({ ...spec, limits: undefined }, spec.load)).toBe(f.ordinary);
+    expect(
+      await f
+        .build({
+          ...f.host,
+          platform: () => {
+            throw new Error('unexpected');
+          },
+        })
+        .start({ ...spec, limits: undefined }, spec.load),
+    ).toBe(f.ordinary);
     expect(f.started).toEqual([]);
-    f.child.kill();
+    expect(f.ordinaryStarts()).toBe(1);
   });
-
-  test('requested unsupported platform or a missing Bun refuses before anything starts', async () => {
+  test('unsupported platform, missing Bun and unavailable or invalid folder refuse before spawn', async () => {
     const f = fixture();
     await expect(f.build({ ...f.host, platform: () => 'darwin' }).start(spec, spec.load)).rejects.toThrow(
       'require Linux',
@@ -162,48 +187,45 @@ describe('optional OS-limited process adapter', () => {
     await expect(f.build({ ...f.host, executable: async () => undefined }).start(spec, spec.load)).rejects.toThrow(
       'need Bun installed',
     );
-    await expect(f.build({ ...f.host, memoryController: async () => false }).start(spec, spec.load)).rejects.toThrow(
-      'memory controller',
+    const folder = { ...spec, limits: { memoryMiB: 128, folders: [{ path: '/work', write: true }] } };
+    await expect(f.build({ ...f.host, directory: async () => undefined }).start(folder, spec.load)).rejects.toThrow(
+      'folder is unavailable',
     );
-    await expect(
-      f
-        .build({ ...f.host, directory: async () => undefined })
-        .start({ ...spec, limits: { memoryMiB: 128, folders: [{ path: '/work', write: true }] } }, spec.load),
-    ).rejects.toThrow('folder is unavailable');
-    await expect(
-      f
-        .build({ ...f.host, directory: async () => '/proc' })
-        .start({ ...spec, limits: { memoryMiB: 128, folders: [{ path: '/work', write: true }] } }, spec.load),
-    ).rejects.toThrow();
+    await expect(f.build({ ...f.host, directory: async () => '/proc' }).start(folder, spec.load)).rejects.toThrow();
     expect(f.started).toEqual([]);
-    f.child.kill();
   });
-
-  test('launches the real StdioChannel around systemd and namespace argv, preserving ready, requests and group kill', async () => {
+  test('waits for trusted preparation, reads back caps, then authorizes and releases the snapshot', async () => {
     const f = fixture();
-    const subject = await f.build().start(spec, spec.load);
-    const heard: unknown[] = [];
-    subject.listen({
-      message: message => {
-        heard.push(message);
-      },
-      closed: () => {},
+    let authorizations = 0;
+    const pending = f.build().start(spec, async () => {
+      authorizations += 1;
+      expect(f.verified).toHaveLength(1);
+      return await spec.load();
     });
+    await settle();
+    expect(f.started).toHaveLength(1);
+    expect(authorizations).toBe(0);
+    expect(f.written).toEqual([]);
     f.emit({ t: 'ready' });
-    await Promise.resolve();
-    await Promise.resolve();
-    subject.send({ t: 'stop' });
-    expect(f.started[0]).toMatchObject({ program: 'systemd-run', options: { cwd: spec.cwd, ownGroup: true } });
+    f.emit({ t: 'log', line: 'trusted wrapper output' });
+    await settle();
+    expect(authorizations).toBe(0);
+    f.prepared();
+    const channel = await pending;
+    expect(authorizations).toBe(1);
+    expect(f.verified[0]).toMatchObject({
+      memoryMiB: 128,
+      executable: '/nix/store/bun/bin/bun',
+      child: '/runtime/child.mjs',
+    });
+    expect(f.verified[0]!.unit).toMatch(/^fy-plugin-[a-f0-9-]+\.scope$/u);
     const args = f.started[0]!.args;
-    expect(args[0]).toBe('--user');
-    expect(args).not.toContain('--system');
-    expect(args).toContain('--scope');
+    expect(f.started[0]).toMatchObject({ program: 'systemd-run', options: { cwd: spec.cwd, ownGroup: true } });
     expect(args).toContain('--property=MemoryMax=128M');
+    expect(args).toContain('--property=MemorySwapMax=0');
     expect(args).toContain('--die-with-parent');
-    expect(args).toContain('--ro-bind');
     expect(args).not.toContain('/lib64');
-    expect(args).toContain('/runtime/child.mjs');
-    expect(args.slice(-7)).toEqual([
+    expect(args.slice(-8)).toEqual([
       '/nix/store/bun/bin/bun',
       '--no-install',
       'run',
@@ -211,41 +233,97 @@ describe('optional OS-limited process adapter', () => {
       '--no-macros',
       '/runtime/child.mjs',
       spec.entry,
+      '--limits-scope',
     ]);
+    expect(f.written).toEqual([`${JSON.stringify({ source: Buffer.from(await spec.load()).toString('base64') })}\n`]);
+    const heard: unknown[] = [];
+    channel.listen({
+      message: m => {
+        heard.push(m);
+      },
+      closed: () => {},
+    });
+    f.emit({ t: 'ready' });
+    await settle();
     expect(heard).toEqual([{ t: 'ready' }]);
-    expect(f.written).toEqual(['{"t":"stop"}\n']);
-    subject.close();
+    channel.send({ t: 'stop' });
+    expect(f.written.at(-1)).toBe('{"t":"stop"}\n');
+    channel.close();
     await f.child.exited;
   });
-
-  test('missing systemd-run refuses the start without falling back to Bun', async () => {
+  test('ineffective caps kill the candidate before approval is read or executable bytes are sent', async () => {
     const f = fixture();
-    f.failStart(new Error('systemd-run is unavailable'));
-    await expect(f.build().start(spec, spec.load)).rejects.toThrow('systemd-run is unavailable');
-    expect(f.ordinaryStarts()).toBe(0);
-    expect(f.started.map(call => call.program)).toEqual(['systemd-run']);
-    f.child.kill();
+    let authorizations = 0;
+    const pending = f
+      .build({
+        ...f.host,
+        verifyScope: async () => {
+          throw new Error('memory cap not effective');
+        },
+      })
+      .start(spec, async () => {
+        authorizations += 1;
+        return await spec.load();
+      });
+    await settle();
+    f.prepared();
+    await expect(pending).rejects.toThrow('not effective');
+    expect(authorizations).toBe(0);
+    expect(f.written).toEqual([]);
+    expect(f.kills).toEqual(['SIGKILL']);
   });
-
-  test('a namespace or manager failure before readiness refuses the candidate without an unlimited fallback', async () => {
+  test('an approval withdrawn during scope preparation never reaches import', async () => {
+    const f = fixture();
+    const pending = f.build().start(spec, async () => {
+      throw new Error('approval withdrawn');
+    });
+    await settle();
+    f.prepared();
+    await expect(pending).rejects.toThrow('approval withdrawn');
+    expect(f.written).toEqual([]);
+    expect(f.kills).toEqual(['SIGKILL']);
+  });
+  test('a preparation timeout is bounded and kills the group without ordinary fallback', async () => {
+    const f = fixture();
+    const pending = f.build().start(spec, spec.load);
+    await settle();
+    f.clock.tick(10_000);
+    await expect(pending).rejects.toThrow('did not report its scope');
+    expect(f.kills).toEqual(['SIGKILL']);
+    expect(f.ordinaryStarts()).toBe(0);
+  });
+  test('namespace failure is observed before readiness and preserves the diagnostic', async () => {
+    const f = fixture();
+    const pending = f.build().start(spec, spec.load);
+    await settle();
+    f.emit({ t: 'log', line: 'bwrap: namespace unavailable' });
+    f.finish(1);
+    await expect(pending).rejects.toThrow('bwrap: namespace unavailable');
+    expect(f.written).toEqual([]);
+    expect(f.ordinaryStarts()).toBe(0);
+  });
+  test('missing systemd-run refuses without fallback', async () => {
+    const f = fixture();
+    f.failStart(new Error('systemd-run unavailable'));
+    await expect(f.build().start(spec, spec.load)).rejects.toThrow('systemd-run unavailable');
+    expect(f.ordinaryStarts()).toBe(0);
+  });
+  test('the real supervisor records a refused limited candidate and sends no plugin code', async () => {
     const f = fixture();
     const supervisor = new Supervisor({
       launcher: f.build(),
-      clock: new TestClock(),
+      clock: f.clock,
       log: quietLog,
       changed: () => {},
       parked: () => {},
     });
     const activating = supervisor.activate(spec);
-    for (let turn = 0; turn < 30 && f.started.length === 0; turn += 1) await Promise.resolve();
-    expect(f.started).toHaveLength(1);
-    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    await settle();
     f.finish(1);
     await activating;
-    expect(supervisor.status(spec.id).running).toBeUndefined();
-    expect(supervisor.status(spec.id).error).toContain('ended before it was ready');
-    expect(f.ordinaryStarts()).toBe(0);
-    expect(f.started.map(call => call.program)).toEqual(['systemd-run']);
+    expect(supervisor.status('standup').running).toBeUndefined();
+    expect(supervisor.status('standup').error).toContain('code 1');
+    expect(f.written).toEqual([]);
     await supervisor.stopAll();
   });
 });
