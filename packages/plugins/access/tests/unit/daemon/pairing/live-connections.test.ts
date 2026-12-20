@@ -221,3 +221,25 @@ describe('LiveDeviceConnections', () => {
     should(DEVICE_UNPAIRED_CLOSE).deepEqual({ code: 1008, reason: 'this device is no longer paired' });
   });
 });
+
+describe('LiveDeviceConnections (is a device linked)', () => {
+  it('W24 says a device is live from its first connection to its last release, and a revoked one is not', () => {
+    const live = new LiveDeviceConnections();
+
+    const releaseFirst = live.track('worker', () => undefined);
+    const releaseSecond = live.track('worker', () => undefined);
+    const beforeRelease = live.isLive('worker');
+    releaseFirst();
+    const afterOne = live.isLive('worker');
+    releaseSecond();
+    const afterBoth = live.isLive('worker');
+    live.track('worker', () => undefined);
+    live.endDevice('worker');
+
+    should(beforeRelease).be.true();
+    should(afterOne).be.true();
+    should(afterBoth).be.false();
+    should(live.isLive('worker')).be.false();
+    should(live.isLive('never-seen')).be.false();
+  });
+});

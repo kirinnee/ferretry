@@ -51,6 +51,8 @@ import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { CardFactsSchema } from './facts.ts';
 import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
+import { DEFAULT_WORK_CONFIG, WorkConfigSchema } from './work-config.ts';
+import { STAGED_EVENT_FIELDS, TRIAGED_EVENT_FIELDS } from './work-events.ts';
 import { WorkBlockSchema } from './work-wire.ts';
 import {
   BlockExtrasShape,
@@ -260,6 +262,14 @@ export const PrLinkSchema = z
       .string()
       .regex(/^[0-9a-f]{40}$/u)
       .optional(),
+    /**
+     * The commit `checks` was read for: set only when GitHub's rollup was of the PR's HEAD commit. A green that cannot name
+     * the head it belongs to (an older link, a rollup of another commit) is not evidence the head passed.
+     */
+    checksRevision: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/u)
+      .optional(),
   })
   .superRefine((value, context) => {
     const parts = prUrlParts(value.url);
@@ -448,6 +458,10 @@ export const CardEventSchema = z.discriminatedUnion('type', [
     reason: reason.nullable(),
   }),
   z.strictObject({ ...EventBase, type: z.literal('dropped'), reason }),
+  /** A triage record was written (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('triaged'), ...TRIAGED_EVENT_FIELDS }),
+  /** A Work task moved from one stage to another (a stage can move while its lane stays). */
+  z.strictObject({ ...EventBase, type: z.literal('staged'), ...STAGED_EVENT_FIELDS }),
 ]);
 export type TaskEvent = z.infer<typeof CardEventSchema>;
 export type TaskEventType = TaskEvent['type'];
@@ -1307,7 +1321,7 @@ export const GithubFileSchema = z.strictObject({
   prs: z.record(z.string(), PrLinkSchema),
 });
 
-/** `config/board.yaml`: the GitHub watch. Nothing here widens authority or spend. */
+/** `config/board.yaml`: the GitHub watch, and the Work limits (`work-config.ts`: raising one is held for the owner). */
 export const BoardConfigSchema = z.strictObject({
   github: z.strictObject({ watch: z.boolean().default(true) }).default({ watch: true }),
   /**
@@ -1315,6 +1329,7 @@ export const BoardConfigSchema = z.strictObject({
    * (`~` is the home folder). A repository outside every one of them stays Unfiled.
    */
   projectRoots: z.array(z.string().trim().min(1)).default(['~/Workspace', '~/.config']),
+  work: WorkConfigSchema.default(DEFAULT_WORK_CONFIG),
 });
 export type BoardConfig = z.infer<typeof BoardConfigSchema>;
 

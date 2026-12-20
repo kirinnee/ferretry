@@ -96,6 +96,25 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
 - **Agendas are unchanged**: an agenda item is still answered on its own page; the modal is only for a Request that needs a
   typed or tapped answer now. `<html data-fy-input-modal="open">` is the one plain signal that the modal is up.
 
+- **Sign-in approvals are Requests too.** Accounts registers a second kind (`accounts.sign-in`, a background view in its
+  app half, `features/sign-in-approval/request-kind.tsx`) for the three Requests an owner answers with a yes or a number: an
+  approve-on-phone, a ferret's recipe suggestion and a staged 2FA key. It lists this machine's open asks that
+  Accounts raised (the Agenda's one machine-wide read, quiet; each raise key names its Request and is read once). A phone
+  approval is rank 0 (it expires in seconds), the others rank 1. **Every such Request opens with one line saying which ferret
+  wants which account, on which site and profile** (`ferret · account · site · profile`), built from facts the daemon
+  told the app (the approval, the account list, the 2FA stage), never from the ask's text; a part nothing names is
+  left out, and a machine that wants the owner's unlock for those reads leaves them out and names only the ferret. The
+  profile part has no fact to read yet, so none names one today. Task plans and rule suggestions stay on their ask page.
+  The ask page draws the daemon's words for these three and one **Open to answer** button that calls `openRequest`; an app
+  that cannot name the ask or the machine draws it inline as before.
+  These Requests use the shell's **background** client, so every read and write is a background call: a step-up refusal after
+  the unlock runs out shows as a refusal, never a prompt. The one prompt they raise is the explicit one: **saving a 2FA key
+  always takes a passkey** (`add-2fa-key`, the shell's one prompt bound to this machine and the staged key, asked before
+  the commit), here as on the ask page and in Settings.
+- **Plugin install and update approvals** are standing asks Plugin Host raises, answered in Settings › Plugins. They have no
+  Request of their own yet: the yes there needs the plugin hash and the passkey for the lasting act (W0-9), so it
+  arrives with that piece.
+
 The dialog is one call site (`requests-host.tsx`); the full-screen variant is a change to that call alone.
 
 ## The shapes
@@ -186,13 +205,25 @@ code behavior below is unchanged. Pictures mask the field; script results receiv
 An agent's own eval can re-encode or probe a value beyond that scrub's declared bounds.
 
 - **The input** says "One-time code: the ferret can see it.", flags it neutral (not the red of `plain`, not the amber
-  of `private`), and shows the value as it is typed (no Show toggle, no numeric pad: a device code may hold letters).
+  of `private`), and shows the value as it is typed (no Show toggle). The box asks for the phone's number pad
+  (`inputmode="numeric"`, `autocomplete="one-time-code"`, so a keyboard may offer an SMS code in one tap); a code with
+  letters goes in by Paste or a full keyboard.
+- **The code box.** An input of exactly one `code` field (no paste, no other field) is drawn as the number pad and
+  nothing else: one line on top, **site · account · ferret · time left** (the page's host or `%terminal:key`; the account
+  the daemon matched, when it matched one; the ferret; the countdown), then the box, a **Paste code** button, Send and
+  Cancel. The facts box and "Goes to" line are not drawn; the daemon's risk lines still are. The page picture is folded
+  behind **Show page** and is read only when it is opened. **Paste code** reads the clipboard once, puts the text
+  (spaces and line breaks removed) into the box's own node and nowhere else; a clipboard the browser will not hand over
+  is said in words. The value rules above are unchanged: the box is uncontrolled, and is cleared on Send, on unmount and
+  when the page is hidden.
 - **Nothing is held**: no lock, no quarantine, no page hold, no redaction window. The ferret's next read shows the
   screen as it is.
-- **The ferret may type a code itself** with `terminal_send` or `browser_type`. A pending input whose every field is a
-  `code` does not keep those two off the surface; a script, a key press or a form fill still waits, and an input with any
+- **On a terminal the ferret may type a code itself** with `terminal_send`. A pending input whose every field is a
+  `code` does not keep that off the terminal; a script, a key press or a form fill still waits, and an input with any
   other field still blocks them all. The input stays open (the owner
   can dismiss it), and an owner's Send after the ferret typed is checked against the target like any other.
+  **A page is different: its tab is frozen to the ferret** while any input waits on it, a code included
+  ([No hold on a page](#no-hold-on-a-page)).
 - **A code the DAEMON made** from a saved 2FA seed: no tool, result or route **returns** it, and it is typed only into
   the observed field of that sign-in ([Codes Ferretry makes](#codes-ferretry-makes)). Its text is also masked from
   text reads for the redaction window, as defence in depth; that covers text only, so the ferret may still see it on
@@ -238,13 +269,13 @@ An agent's own eval can re-encode or probe a value beyond that scrub's declared 
 
 Where `code` is weaker than `private`, and why that is the design:
 
-| `private` does                                 | `code` does                                                                                                       | Why                                                                                                 |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Locks nothing (no lock after an answer)        | No lock, not masked                                                                                               | The ferret may see the code. Nothing is locked after an answer for either.                          |
-| Masks the typed value for the redaction window | Not masked (a daemon-made code's text still is)                                                                   | Same. No tool returns a daemon-made code (open question 11), though the ferret may see it on screen |
-| Keeps the ferret's keystrokes off the surface  | A code-only input lets `terminal_send` and `browser_type` through; scripts, key presses and form fills still wait | The ferret may type a code it read itself                                                           |
-| Flagged amber                                  | Flagged neutral                                                                                                   | It is not secret and goes where it was asked for.                                                   |
-| Hidden behind Show on the input                | Shown as typed                                                                                                    | It is not secret.                                                                                   |
+| `private` does                                 | `code` does                                                                                                                    | Why                                                                                                 |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Locks nothing (no lock after an answer)        | No lock, not masked                                                                                                            | The ferret may see the code. Nothing is locked after an answer for either.                          |
+| Masks the typed value for the redaction window | Not masked (a daemon-made code's text still is)                                                                                | Same. No tool returns a daemon-made code (open question 11), though the ferret may see it on screen |
+| Keeps the ferret's keystrokes off the surface  | A code-only input on a terminal lets `terminal_send` through; scripts and key presses still wait. A page's tab is frozen whole | A ferret may type a code it read into a terminal. A page tab takes no ferret act while a code waits |
+| Flagged amber                                  | Flagged neutral                                                                                                                | It is not secret and goes where it was asked for.                                                   |
+| Hidden behind Show on the input                | Shown as typed                                                                                                                 | It is not secret.                                                                                   |
 
 What a ferret or a page could abuse (design §11.4):
 
@@ -343,7 +374,24 @@ What it finds is then compared on its **binding**, the part of the facts that na
 | a secret   | its name                                                                                                                        | whether it already holds a value                    |
 
 - **The same target, exactly as shown**: it is typed into (a stale ref that finds the same node, say).
-- **A page field re-rendered as ONE element that is provably the same field** is typed into **at once**, with no
+- **A one-time-code box the site redrew is found again by what it is FOR** and typed into **on the same Send**: the
+  owner is never asked two, three, four times for one code. It is the rule for an input whose every field is a `code`
+  (`sameSignIn` in `rebind.ts`; the scoring is `codeBoxScore` in the Vault contract, shared with Browsers). It drops
+  "the same document" and "within 32 px": the box may be a new node, in a new document, anywhere on the page, with other
+  attributes. What it keeps is **the same sign-in**: the same tab, the **exact same origin** (a look-alike host, another
+  subdomain or another port is another site), https, and a form that sends what is typed to the same origin as when the
+  owner was asked; **the same step**: every field is, by what it is for, a code box (never a password or an ordinary
+  field), in the page's own frame (the same DevTools frame as shown), visible, uncovered and fully read, with no new
+  challenge; and **the site moved the page, or the page did not move** (`InputRequestService.pageMovedBy`, [No hold on a page](#no-hold-on-a-page)):
+  a move the ferret made, or that cannot be told from one, is never re-found by itself. Hidden inputs are not counted against the search's candidate cap.
+  Browsers finds the box when no look-alike is left, by scoring every visible input of the page's own frame, strongest
+  reason first: (1) `autocomplete="one-time-code"`; (2) its role: a label, `name` or `id` that says code, OTP or
+  verification (not a post, postal, zip or promo code, however it is spelled: `zipcode`, `zip_code`; and not a bare `token`); (3) its attributes: a numeric `inputmode`, a
+  `maxlength` of 4 to 8, the same as shown; (4) the form's action. A box is a candidate only when it ITSELF says it is for a
+  code (its purpose, or a code word in its label, `name` or `id`; never a password box, in any case of `type`): sharing an `id`, `name` or
+  label with the box shown is only extra weight, so a phone or email field that reuses a redrawn page's id is no candidate. **Two equally good boxes are ambiguous**: the page is shown and nothing is typed. A different host is a
+  failed check, counted as before: nothing is typed and the owner is told.
+- **Any other page field re-rendered as ONE element that is provably the same field** is typed into **at once**, with no
   second Send: a React-style page swaps its input while the owner reads the input, often with the old text still in
   it. The proof is strict (`replacedAsShown` in `rebind.ts`) and **a wrong recipient is a leak**, so anything it cannot
   prove is the owner's again, never typed and never counted. Every one of these must be the same:
@@ -460,7 +508,8 @@ of blindness after every password, on every sign-in).
     rectangles are painted black in screenshots and the shared viewer/recording stream. See
     [browser captures](secrets.md#browser-captures), including the lifetime binary-export refusal after protected input.
   - _The pending-input rules_: while an input waits, the ferret's `terminal_send` / `browser_type` and the like are still
-    refused (those values are the owner's to type); a code-only input lets typing through.
+    refused (those values are the owner's to type); a code-only input on a terminal lets typing through, one on a page
+    does not ([No hold on a page](#no-hold-on-a-page)).
   - _No restart replay lock_: there is none. A read is never refused at boot or after one, and no hold can stay
     unsettled with a deadline always two minutes away. A restart drops the redaction window with the rest of RAM, which
     is the declared GAP below (masking after a restart).
@@ -577,8 +626,25 @@ error or log.
 A value typed into a page does not hold the page (see [No lock after an answer](#no-lock-after-an-answer)). What
 stays on a page:
 
-- While a request is pending on a page, the agent's `browser_type`, `browser_fill_form`, `browser_press` and `browser_eval`
-  on it are refused: those values are the owner's to type.
+- **The tab is frozen to the ferret while a request waits on it, a code included.** From the moment the request is
+  raised until it ends (delivered, refused, expired or cancelled; never after), every act on that tab that writes is
+  refused to every caller but the owner's own input: `browser_type`, `browser_fill_form`, `browser_select`,
+  `browser_check`, `browser_upload`, `browser_press`, `browser_click`, `browser_hover`, `browser_drag`, `browser_mouse`,
+  `browser_scroll`, `browser_dialog`, `browser_navigate`, `browser_emulate`, `browser_close` and `browser_eval`. The ferret
+  is told "an input request is pending … this tab is frozen to you". Reads, waits, pictures and `browser_list` stay
+  allowed, and another tab of the same ferret is not frozen. A request that is `delivering` still holds; the freeze is
+  lifted when its final state is written, or at its expiry, whichever is first, so it never outlives the request. The owner's tools and the viewer are
+  refused too (the owner types in the input, not in the tab). Typing a code into a **terminal** is the one thing a
+  code-only input still lets a ferret do ([one-time codes](#one-time-codes-code)).
+- **Who moved the page is recorded.** A page input redrawn onto another document than the one it was raised on
+  (`When the target changes`) files who moved it, from what the login observer saw of the ferret since the request
+  was raised: `site` when the ferret never acted on that tab (or one sharing its storage) or ran a script in the
+  session, `ferret` when it did, and `ferret` also when that cannot be asked. Once `ferret`, always. The ferret picks
+  when the request is raised, and an act it made just before (a click, a key press, a navigation) can land after it,
+  so the look is **not** limited to acts since the raise: every ferret act on the tab counts, because when the
+  raised-on document committed is not known (a later piece may narrow this once it is). A re-find may therefore
+  trust a `site` redraw only on a tab the ferret never drove, and never a `ferret` move. It is the daemon's own record (`InputRequestService.pageMovedBy`): no route, tool or input shows it to a
+  ferret, and it ends with the request.
 - **The decision is made inside the page's own queue**, immediately before the act runs, for every caller:
   a request raised while an act waited in the queue stops it there.
 - **Errors are reads too.** A page call that fails passes its message through the same redactor as a read (a page that
@@ -782,6 +848,20 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
   `recipeVersion`; the same text written again, or clearing no recipe, does not. The counter is kept while there is
   no recipe (nothing shows it then), so a recipe set after a clear never reuses a version: (sign-in, version) names
   one text, ever.
+- **A recipe is bound to its exact hosts** (W1-15). Every sign-in keeps `recipeHosts`: the exact origins (scheme, host,
+  port; no path, wildcard or parent domain) its recipe's steps may run on, pinned when the sign-in is saved
+  (`contract/routes/recipe-hosts.ts`). The machine's own window (W1-14) runs a step only where the page's top-level
+  origin AND the document the step acts in are each one of the hosts of the sign-in the step is for (a raise: that
+  sign-in's; a press: the cleared chain's), compared as the same string. A redirect to a look-alike, a subdomain not
+  listed, another port or scheme, or an origin the browser could not tell stops it with `unexpected host <host>`
+  (the sign_in tool says `stopped`, step `run`), before anything is pressed, typed or raised. A moved place never
+  widens the hosts. A recipe saved before hosts existed reads them off its place (`placeHosts`, over https); a place
+  that is a terminal, or holds a host that is not a plain web host, binds nothing and the summary says
+  `recipeNeedsApproval`: its steps stop until hosts are approved. **Adding a host is a loosening**: the owner's own
+  write (`recipeHosts` on `PUT`/`POST` of a sign-in) is their approval; a ferret names hosts only on `account_propose`
+  (`hosts`), the proposal's pin covers them, the ask shows them, and **auto-apply never applies a proposal that adds a
+  host** — it waits for the owner like any other proposal. Declared GAP: no app or `fy` editor sets hosts yet, so a
+  recipe that needs approval is bound by approving a ferret's proposal that names them, or over the route.
 - **Page text never writes a recipe.** The daemon never reads a recipe off a page, and nothing a page says becomes a
   fact. A recipe changes only by the owner's edit, the owner's approval, or the owner's per-login auto-apply.
 - **GAPs and limits.**
@@ -1188,9 +1268,9 @@ The index keeps these rules on every read, so a hand-edited file is damaged, nev
 - a `totp` key keeps its code parameters exactly when it keeps a seed, and only a key with a seed is checked
   by use.
 
-`sealedNamesOf(account)` lists every sealed name an account points at: its password's and each key's seed. A
-sweep of the sealed document must keep everything it lists. **A sweep that skipped the keys would delete every
-saved seed.**
+`sealedNamesOf(account)` lists every sealed name an account points at: its password's, each key's seed, each sealed
+extra field, each recovery code and a private note ([kinds](#kinds-of-account)). A sweep of the sealed document must keep everything it lists.
+**A sweep that skipped the keys would delete every saved seed.**
 
 **The migration moves today's seed; it does not rewrite it.** A saved login's `seals.totp` and its parameters
 become the account's first key, `{ kind: 'totp', label: 'Authenticator app', seal: <the same name>, params,
@@ -1246,7 +1326,8 @@ caller must prove, the admin token on loopback included (the others are `approve
 > **The app draws it.** The agenda shows the input only for a daemon that reports `input.phone-approval.1`
 > (`DAEMON_FEATURES.phoneApproval`); an older daemon refuses `push: true` and the app shows nothing.
 > The Accounts app draws it (`packages/plugins/accounts/app/features/sign-in-approval/`) and decides what it shows in
-> that feature's `lib/` module.
+> that feature's `lib/` module. It is drawn in the Requests modal (see above), under the line naming the ferret, the
+> account and the site; the ask page shows its words and a button that opens the modal.
 
 A sign-in that waits for a push the owner approves on their phone has its own input, a `PhoneApproval`. It is
 not an input request, because nothing is typed.
@@ -1630,8 +1711,9 @@ saw. An **edge** is one record: sign-in S is live in identity I, seen at T, and 
 saved fill that worked, `provider-round-trip` after signing in through a provider, or `owner`). It is kept in
 `state/accounts/identity-links.json` (mode `0600`). It holds keys, ids and times, never a value, a cookie or a page's text.
 
-**The owner reads it** on the account's page ("Lives in: `work` (via Google alice), seen 2h ago") and under each identity in
-Settings › Browser › Identities ("Signed-in accounts"). Both read one route:
+**The owner reads it** on the account's page ("Lives in: `work` (via Google alice), seen 2h ago") from the first route below. Under each
+identity in Settings › Browser › Identities ("Signed-in accounts") the same edges are drawn as a tree, from
+`GET /v1/accounts/sign-in-trees` ([below](#the-sign-in-tree-of-a-profile-and-one-approval-per-chain)). The routes:
 
 | Route                                                                    | Who                                                    | What it answers                                                                                                                       |
 | ------------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1676,7 +1758,14 @@ Design: [Signing in](https://ferretry-secrets.pages.dev/sign-in/#tree). Today's 
 tagged with its account and the profile, with its parent (the provider sign-in) and whether it is **signed in** now: an edge
 above is live in the profile and no page has shown it signed out since. The tree is built from the links Accounts already holds
 and nothing else (`signInTree`, `contract/routes/sign-in-tree.ts`); a provider the profile has not signed in yet still shows, as
-a node that needs it. It holds names, ids, places and times only. (The tree **view** is a later piece; this is the daemon half.)
+a node that needs it. It holds names, ids, places and times only.
+
+**The owner reads it** (W1-7) under each profile in Settings › Browser › Identities, in the "Signed-in accounts" list that used to be
+flat: `GET /v1/accounts/sign-in-trees` answers `{ v: 1, trees }`, one tree per profile that holds a sign-in, in profile key order
+(a person with `secrets` **use**; a ferret is refused; `503 unavailable` on a daemon that keeps no graph). The view is **read-only**:
+an indented tree, root first, each line `site · account · profile`, with where it stands: **Signed in**, **Needs sign-in** (this profile
+has never seen it) or **Expired** (it was live here and a page has shown it signed out since). A sign-in the profile does not hold but
+another does carries an **elsewhere** tag, as information only. An unreadable route draws nothing, never "none noticed".
 
 **The chain.** `signInChain(profile, host)` answers the ordered chain one login runs: the provider sign-ins root first, the site's
 own sign-in last, and `needs`, what must still run. A node already signed in is skipped, and so is everything above it: Vercel
@@ -1696,8 +1785,244 @@ so use another profile for this site). A sign-in held only in **another** profil
 `elsewhere` as information, and a provider that is not needed (the next node down is live) is not touched at all.
 
 **Honest limits.** "Signed in" is what Accounts last saw, not a live check of the browser, so a session that ended unseen shows as
-signed in until a page says otherwise. Nothing raises this ask yet: the just-in-time grant (W1-8) is what calls `chainAsk` and
-answers it.
+signed in until a page says otherwise. The chain's own ask (`sign-in-chain`) is not raised by anything: the just-in-time grant below
+reads the chain's root and nodes from `chainAsk` and raises its own request, which adds the ferret to the key.
+
+### The just-in-time grant
+
+Design: [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/) (owner ruling 17 Dec 2026). Before a ferret signs in through
+a chain in a browser profile it needs **one yes for that chain**. The yes is a plain yes or no in the Requests modal: **no passkey by
+default**, the unlocked phone is the check. The daemon half is `daemon/lib/just-in-time/`; the request in the Requests modal is described last, below.
+
+- **One request per ferret, profile and chain root**, raised by the daemon under `accounts.sign-in-grant:<ferret>:<profile>:<root
+sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words name the sites, never an account). It is a
+  **standing** ask (a task): while it is open a second site on the same root is **merged** into the request, which is re-worded in
+  place to list every sign-in it covers, root first; once it closes, the next need raises a **new** request (so a root that expired,
+  or a no, asks again). Every raise of a standing request carries the episode it opened in, so a new request is never a replay of the old.
+- **A yes binds the request the owner saw.** The answer names the request and the sign-ins it listed; if the request was merged and
+  re-worded since, or closed and a new one opened, the answer is `changed`: nothing is granted and the request stays open to be
+  read again. Needs on one root are taken one at a time, so a merge always builds on the last raise. A request Asks shows as closed
+  (dismissed in the agenda, retired) is never granted on and the next need raises a new one; a request left open by a restart is
+  closed as `source-gone` at boot.
+- **An answer is taken in the same line as the needs, and it grants only when Asks says THIS call consumed the revision the owner saw.**
+  An answer waits its turn behind any need on the same root, so it never closes a request a need is re-wording. The owner's answer
+  carries the revision (Asks' `version`) they read, and Asks closes the request in **one step** only if it is open at exactly that
+  revision (`closeIfRevision`, the check and the close in one decision on the ask's own queue), answering whether THIS call did it. An
+  edit in the agenda since the owner read the request moves its revision, so the close is refused, nothing is granted and the request
+  stays open to be read again (`changed`); a request the owner dismissed meanwhile grants nothing either (the answer reads as gone).
+- **A stop or a revoke wins over everything that began before it.** A ferret's stop and a profile or chain revoke move a generation
+  (per ferret, per profile and per request) and drop EVERY affected request **before any close is awaited**; they close them after.
+  A need or an answer takes the generations when it is called and may publish a request or grant only while they still hold, checked
+  again after each wait on Asks: an answer on any root from before the stop (or arriving while the first close is still pending)
+  grants nothing, and a raise in flight across a stop closes the request it raised and publishes no answerable one.
+  **A request a stop or a revoke dropped is voided for good, and its replacement is a NEW request.** Its ask id goes on a voided list
+  (memory only) and is never registered or answered again, and the generation rides in the request's raise key, so while the old
+  one is still open in Asks (its close pending) a repeat need cannot be handed it back: it raises a new ask. If Asks still returns a
+  voided id, the need closes it, publishes nothing and answers `unavailable`; the ferret's next need raises fresh.
+- **A yes binds the listed sign-ins only.** It covers THAT ferret in THAT profile, for those nodes, **until the ferret stops, or
+  8 hours, whichever comes first** (a stopped or gone ferret ends its grants and closes its requests; a restart forgets every grant,
+  so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request; **a second yes on the same root never shortens an earlier one**: the sign-ins it already covered keep their original expiry, and only the newly approved ones get the new 8 hours. The owner
+  can take a grant back at any time (`revoke`: one chain's, or every grant of a ferret in a profile).
+- **The grant gates the PROFILE.** While it stands the ferret can use **every site already signed in there**, not only the ones the
+  request named. The owner accepted this on 17 Dec; the answer to wanting less is secure mode (a fresh, empty profile).
+- **Strength** is one line in `accounts.yaml`, `signInApproval`: `app` (the default, a plain yes), `passkey` (a yes, then the
+  owner's passkey: an answer without a verified proof grants nothing and leaves the request open) or `off` (no request; an **Ask first**
+  account is used with no ask). **Use automatically** accounts never ask and **Never** accounts never fill, whatever it says.
+  Turning it **up** is free; turning it **down** (`passkey`→`app`, anything→`off`, or removing a `passkey` line) is a loosening,
+  so it is in effect at once only for somebody at the machine or a device that proved a passkey for the act, and held for the owner
+  otherwise ([config-files.md](config-files.md)). The acts that **outlast one login** (Use automatically, a code seed, In every
+  terminal, reveal or export, a plugin install) always take a passkey, whatever this says.
+- **The account switch comes first**: see [The account switch](#the-account-switch).
+- **Asks approves nothing.** The owner's yes or no reaches `JustInTimeGrants.answer`, never Asks' generic answer; the route that calls
+  it is below.
+
+**The grant in the Requests modal** (W1-9; Accounts registers it as its own request kind beside the sign-in kind, so Asks draws the
+queue and Accounts draws and answers it). Design: [The modal](https://ferretry-secrets.pages.dev/grant/#modal).
+
+- **One screen says which ferret wants which accounts, on which site and profile.** The header line is the sign-in kind's (ferret, then the
+  account and site the chain ENDS at, then the profile); every word comes from what the daemon lists (ids, labels, places), never the
+  ask's text. A chain lists **every sign-in, root first**, and takes **one Yes for all of it**. A grant waits on a blocked ferret, so it
+  comes after a code and before a suggestion. The ask page keeps the daemon's words and a button that opens the modal on that ask.
+- **Two person routes**, both `secrets.use` (a request names accounts): `GET /v1/sign-in-grants` lists the open requests (ask id, the revision
+  Asks holds now, ferret, profile, root, strength, the steps root first, and any first-seen forms) and `POST /v1/sign-in-grants/:ask/answer`
+  takes the yes or no. A ferret is refused `owner_only` on both, and no tool, verb or generic ask answer reaches the grant.
+- **The yes sends what the screen SHOWED**: the ask, the revision and the sign-ins it listed. A moved request (merged and re-worded, edited in the
+  agenda, or closed and raised again) answers `changed`: nothing is granted and the modal reads the list again and draws the request that
+  stands now. A request that has ended is answered as gone.
+- **Strength.** `app` (the default) is a plain Yes / No. At `passkey` the app asks the shell's one passkey prompt for the act
+  `approve-sign-in-grant` right after the yes and sends nothing if it is dismissed (a device that cannot ask offers no yes and says why);
+  the route then claims that one fresh proof, lazily, so a stale yes or a no spends none ([grants.md](grants.md#a-just-in-time-grant-is-not-a-device-grant)).
+  The owner at the machine (the ungoverned admin token) is the check itself. A yes at `off` strength never reaches the modal, because no
+  request is raised.
+- **A first-seen sign-in form shows a picture**, approved by the same yes and never asked again for that form. The screen draws a form's
+  picture (`forms`: the sign-in it belongs to and a PNG) as soon as the daemon lists one. **Declared GAP:** nothing lists one yet. The daemon
+  half that SEES a form (the recipe that reads each page, W1-16) and keeps which forms were approved ("never again") comes with it, so
+  today `forms` is always empty and the screen shows no picture.
+
+### The account switch
+
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
+(owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
+sign-in rules and task plans (their removal is the next two pieces; until then their checks stay).
+
+| Switch                    | What happens                                                                                                                          | Words in the app                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `auto`                    | the just-in-time grant asks **nothing** for this account's sign-in                                                                    | Use automatically: "Ferrets sign in with this account and never ask you." |
+| `ask-first` (the default) | the grant asks one yes in the modal, as above                                                                                         | Ask first: "A ferret asks for one yes from you before it signs in."       |
+| `never`                   | the matcher **refuses** the whole chain before any request is raised, whatever the strength says; the owner can still use the account | Never: "Ferrets never use this account. You still can."                   |
+
+- **Stored** as `switches: { <ACCOUNT>: auto | ask-first | never }` in `accounts.yaml` (the account's handle, one line each), read
+  by `GET /v1/accounts/switches` and set by `PUT /v1/accounts/:id/switch`. It is the owner's: a ferret is refused before the body.
+- **The matcher** (`JustInTimeGrants.need`) reads each account on the chain that must sign in, at the moment of the need (so a change
+  applies at once): any `never` → verdict `refused` (the words name the site, never an account); an `auto` account is left off
+  the request and, when every account on the chain is `auto`, the verdict is `clear` because `automatic`; the rest ask as before.
+  A grant the owner already gave does not outlive a later `never`.
+- **Use automatically always takes the owner's passkey; turning it down never does.** It is the SAME lasting act as a default
+  account line, the `approve-account-default` proof, bound to that one account (`ad_` + the digest of `switch`, the handle and
+  `auto`) and claimed by the route before it writes: asked of EVERY caller, so the machine's admin token is refused in words that say
+  to use the app. Ask first and Never only narrow, and are in effect at once for the owner. Setting an account to what it already is
+  changes nothing and asks nothing. `accountSwitchDifferences` is the file's loosening check: a direct edit of `accounts.yaml`
+  to `auto` is HELD like any default line. It compares the switch **in effect** before and after for every handle either side names,
+  so removing an entry (a ferret's `config_write` with no `switches`) or moving a default line can never reach Use automatically
+  unseen: an account that was not `auto` and now reads `auto` is held, whatever way it got there.
+- **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
+- **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
+  it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit
+  `auto` entry for each such account that has none (`accounts.switch-upgrade`, a boot job), guarded by a marker in
+  `state/accounts/switch-upgrade.json` — outside `accounts.yaml`, so no edit of the file can run it again. The marker is set only after the
+  write went in (a broken or held file tries again at the next start). Until it has run, every account reads Ask first. The write is
+  announced to the judge for its own accounts only, so it is not held and anything else in the same write still is.
+- **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
+  a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
+  automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
+- **GAP: the switch is read by the matcher, and the matcher is reached by `sign_in` only.** [`sign_in`](#the-sign_in-tool) (W1-13) is the one
+  production caller of `JustInTimeGrants.need`, so Use automatically and Never are honoured for a ferret that signs in THROUGH IT.
+  Every other fill path (an input request's saved login, a standing rule, a task plan) does not go through the matcher: it still asks the
+  owner's tap and does not yet read `never`, until W1-12a / W1-12 fold them in. The app says so under the list ("Saved now; ferrets
+  start following it in a coming update"). The passkey for `auto` stays. Never is checked on the sign-ins the chain must ask for
+  (`ask.covers`), so a chain whose Never account is already signed in clears as signed-in.
+- **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces), and the other fill paths (an input request's saved
+  login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
+
+### The `sign_in` tool
+
+Design: [Signing in, "The sign_in tool"](https://ferretry-secrets.pages.dev/sign-in/) (owner ruling 17 Dec 2026). A ferret calls
+**`sign_in`** with `{ site }` (a host or URL) or `{ tool }` (a program like `sudo`), and optionally `words` ("work"). It never names a
+username or a password and **never gets one back**: the call is a strict schema (a `username`, `password` or `code` field is refused
+as a call error, never ignored), and the answer is one of three, holding names and ids only:
+
+| Answer      | Holds                                   | When                                                                                                                            |
+| ----------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `signed-in` | the account (id, label) and the profile | the chain's every sign-in is already live in the ferret's browser profile                                                       |
+| `waiting`   | the request id                          | an account on the chain is Ask first and not yet covered: one request under the chain's root ([grant](#the-just-in-time-grant)) |
+| `stopped`   | the login, the step, why                | the call, the cap, the account, the switch (Never), the chain, the request, or the run (the machine's window could not finish)  |
+
+- **Which account.** The owner's remembered pick (project, folder, site line: `chosenSignIn`) always wins; a ferret's words never
+  override it. The switch comes first: Never is not "on", so words cannot reach it, and a remembered pick that names a Never account
+  STOPS the call at `switch`. Words choose only among the accounts that are on, by their **label and handle, never their username**
+  (so words cannot probe usernames); filler ("my", "account") is ignored; two matches or none stops at `account` with a sentence.
+- **Which profile.** The ferret's project's home profile (`ProjectsApi.homeProfileOf`, W1-1), else the machine's default profile
+  `agent`. Until W1-1 merges every ferret signs in under `agent`. One account per site per profile: a profile already signed in at the
+  site as ANOTHER account stops at `chain`.
+- **The switch decides** (`JustInTimeGrants.need`, the first production caller): Use automatically → go; Ask first → the one
+  just-in-time grant request for the chain; Never → stopped; strength `off` → go. **"Go" means the machine runs it** (next bullet).
+- **The machine runs it, in its own window (W1-14).** A cleared sign-in is not reported as done: Browsers opens ITS OWN page in the profile
+  (never the ferret's page), the profile's login turn is taken, the existing recovery runs there (the saved login typed only through the
+  Vault's own request, the rules engine and every kept check unchanged), the identity observer must vouch for it since this run began,
+  and the window closes ([browser-mode.md](browser-mode.md#the-machines-own-window-sign_in)). `signed-in` is only that proof;
+  `waiting` carries the owner's open request id; anything the machine cannot do is `stopped` at `run` with a fixed sentence, the page
+  handed to the owner where a passkey or verification is asked. No result holds a username, a value or page text.
+- **Capped per ferret: 10 calls an hour** (a sliding window, memory only; a refused call counts, so a stopped ferret cannot call for free).
+  The 11th is `stopped` at `limit`.
+- **A tool** (`sudo`): the account is chosen the same way and a Never account stops it, then it stops at `run`: **no terminal password sign-in is built**,
+  so nothing runs and it never reaches `JustInTimeGrants.need`; a terminal signs in at the program's own password prompt
+  (`terminal_request_input`). **A tool with `terminal`** is a [device code](#device-codes-for-any-terminal-program) (aws, gcloud, az, gh),
+  taken by its own request, not by this `run`.
+- **Audit and redaction.** Each call is one `agent.tool` line (the tool and ids, never a value); every sentence goes through the vault redactor.
+- **GAP: the always-on agent instruction names `sign_in` but a terminal sign-in is not built.** The fixed prompt says "To sign in to a site, call sign_in;
+  never type a password"; it says nothing of tools, because `sign_in { tool }` is always `stopped`.
+- **GAP: the saved-login fill still goes through the existing rules engine.** The machine's window raises the Vault's ordinary input request, so a
+  just-in-time yes does not itself type the password: with no standing rule the owner's input request is the `waiting` answer. The two meet when
+  the standing rules are removed (W1-12).
+
+### Device codes for any terminal program
+
+Design: [Signing in, "In a terminal"](https://ferretry-secrets.pages.dev/sign-in/) (W3-2; RFC 8628). `aws sso login`, `az login --use-device-code`,
+`gcloud` and `gh auth login` print a short code and an address; the person approves on their phone. The ferret calls
+`sign_in({ tool: "aws", terminal: "dev" })` after starting the program in its terminal `dev`.
+
+1. **The account switch first** (the same one-node [grant](#the-just-in-time-grant) consult as a site; a device code is approved afresh each
+   time, so the node is never "already signed in"): Never stops, Ask first asks the account question, Use automatically goes.
+2. **Then the daemon reads the terminal** (the Vault's `terminalLook`, handed to Accounts alone: the screen and the program the KERNEL
+   proved in front of it, never argv text) for up to 15 seconds until the program prints a code and an address. None: `stopped` at `run`.
+3. **One request per code, each time.** The ask on the agenda names who (the ferret, its terminal, the proved program) and for what (the
+   service). The owner opens the request and sees the **code in large type**, the service, the account and the **address as plain text** to
+   compare and open themselves: **there is no one-tap Open button**. The owner approves on their phone, at the service; **no route
+   approves**, and "Not me — stop" only ends the request.
+4. **The ferret is told a request id and nothing else.** `{ status: "waiting", request }`; the code, the address and the account never
+   enter its answer, the ask's words (agenda text is every ferret's), the logs or the push. They live in the daemon's memory and on the owner's
+   request screen, read by a person's route (`GET /v1/device-codes`; `secrets.use` for the account).
+
+| Service       | Address the table NAMES                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------- |
+| GitHub        | `github.com/login/device`                                                                               |
+| AWS           | `device.sso.<region>.amazonaws.com` only (`<id>.awsapps.com` is any organisation's own portal: unknown) |
+| Google Cloud  | `accounts.google.com/o/oauth2/device`, `google.com/device`                                              |
+| Azure         | `microsoft.com/devicelogin`, `login.microsoftonline.com/common/oauth2/deviceauth`                       |
+| anything else | none: reads as `host`                                                                                   |
+
+The table only **names** the service so the request screen can say "AWS sign-in", and flags an address it does not know. It never makes a code
+trusted.
+
+- **No terminal code is trusted (every request is amber, with no one-tap button).** Text in a pane cannot be tied to a source a ferret does
+  not control, with anything the daemon can see today:
+  - **Any process of the ferret's user can write to the pane.** The pane's tty is an ordinary `/dev/pts/N` owned by that user; the ferret's
+    own shell can `printf … > /dev/pts/N` while the real program waits, and the pane's proved foreground program does not change. Ferretry's
+    terminal tools see only what goes through them.
+  - **The proved program's own output can carry ferret text.** `aws logs tail --follow`, `aws sqs receive-message --wait-time-seconds`,
+    `gcloud logging tail` and the like print what the ferret wrote into a log or queue, and they really are the program. Kernel
+    attribution of pty output would not close this either.
+  - The code reaches the owner as **amber** for one of three reasons the request states: `host` (the address is not in the table: the generic
+    RFC 8628 reading), `several` (the screen shows more than one code or more than one address), or `program` (everything else: the address
+    is a service's own, but nothing ties the text to the program). The owner reads the code and the address, **compares the address with
+    the service's own and opens it themselves**, and approves on their phone only if they started this sign-in.
+  - What would make a terminal code green is **not built**: the daemon would have to launch the program in a pty the ferret's user cannot
+    open AND check the output for text the program cannot echo from ferret-controlled input.
+- **Nothing is claimed that is not seen.** The request is `finished` when the program leaves the terminal or stops printing the code (the ask
+  closes); Ferretry never learns that the owner approved and never says `signed-in` for a terminal tool: the ferret reads its own terminal for
+  the program's result. At 10 minutes (a code lives about 15) it is `expired`; a ferret that ends takes its requests with it; a restart ends them all
+  (RAM only). At most 2 waiting per ferret and 10 requests an hour.
+- **GAP: no security-log line** for a device-code request yet (Gate's audit events are a closed list; adding `device-code.*` is a Gate change).
+- **GAP: "Not me" ends the request but does not stop the program** in the terminal (the daemon never types into a terminal for this); the
+  ferret's next `sign_in` for the same code is `stopped`, and the owner can take the terminal over.
+- **GAP: the owner's own check is the only check.** Because every code is amber, an owner who approves a look-alike code on their phone
+  without comparing the address is phished; the request screen says so in words but cannot stop it. `*.awsapps.com` is shown as an unknown address
+  (the account's configured start URL is not known to this service).
+- **GAP: the service table is the code's** (`daemon/lib/device-codes/table.ts`); a service not in it is named "an unknown service" until a row is added.
+
+### Kinds of account
+
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; the list, tags,
+favourites, archive, search and the screens are part 2). An account has a **kind**: `login`, `api-key`, `authenticator` (a 2FA seed on
+its own), `recovery-codes` or `secure-note`. SSH key and passkey note come later; payment, identity and bank items are not planned. An API key
+can live ON a login account as a sealed extra field.
+
+- **The record.** `kind`, `extras` (up to 16: an id `xf_…`, the owner's label, and a plain `value` or a `seal`, never both), `recoveryCodes`
+  (up to 24: one seal each and `usedAt` once typed) and `note` (plain `text`, or a `seal` when marked private). A sealed value rests in the
+  Vault under `<key>_EXTRA_…`, `_CODE_…` or `_NOTE_…`, claimed by its own account exactly as a password is, and is swept when it leaves the record.
+- **A sealed value is only said to exist.** The owner's list says `sealed: true`, how many recovery codes are `left` and whether a note is
+  private; a plain extra field's `text` is the owner's own text and is shown to the owner. A ferret's `account_hint` carries none of it, not even
+  the kind. Search (part 2) matches names, labels, tags and hosts only.
+- **A write.** `PUT /v1/accounts/:id` takes `kind`, `extras` (the list replaces the fields; an `id` with no `value` keeps what the field holds), `recoveryCodes`
+  (the list replaces every code, none crossed off) and `note`; `null` removes a part. A new account is a login. A merge that would drop one of these
+  from the account folded in is refused; move them first.
+- **A recovery code is typed once.** `AccountVault.useRecoveryCode` takes the next code not yet used, under the store's lock, and writes
+  `usedAt` BEFORE it hands the value on, so a failure loses a code rather than allowing a second use. **GAP: nothing calls it yet.** The input
+  request's typing path asks for a username, password or code role only; a recovery-code role arrives with the input work (W4), as does revealing a sealed value.
+- **Upgrade step (one-time, nothing dropped).** An account with no `kind` reads as a login. At the first boot after this change the daemon writes the kind
+  down for every such account (`accounts.kinds-upgrade`, a boot job): `api-key` when it holds a password and nothing else (no username, no 2FA key, no
+  sign-in), `login` otherwise; an account that already has a kind keeps it. Only the `kind` word is added, so a sealed field stays sealed and the sealed
+  document is untouched. The marker is `state/accounts/kinds-upgrade.json`, set only after the write, so a failed boot tries again and a second boot writes nothing.
 
 ## Who reads the terminal
 

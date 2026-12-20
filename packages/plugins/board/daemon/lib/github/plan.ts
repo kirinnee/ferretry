@@ -19,6 +19,8 @@ import {
   type LaneCategory,
   type PrLink,
   UNFILED_PROJECT_ID,
+  workLaneCategory,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { LaneSets } from '../board/index.ts';
 
@@ -41,6 +43,21 @@ export const PROJECT_REMOTES_TTL_MS = 10 * 60_000;
 /** Branches no task's work is on: a session sitting on one of them names no PR. */
 export const SHARED_BRANCHES: ReadonlySet<string> = new Set(['main', 'master', 'trunk', 'develop', 'HEAD']);
 
+/**
+ * A GitHub issue's address on ANY GitHub host (github.com or an Enterprise Server's own), what `ask.source` is on a card the
+ * person made from an issue. The board never sees which host an account is for, and a host name followed by
+ * `/<owner>/<name>/issues/<n>` is GitHub's shape on all of them.
+ */
+const ISSUE_URL =
+  /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*$/u;
+
+/**
+ * Whether the person made this card from a GitHub issue. Such a card is only HELD by whichever ferret the board gave it
+ * to (Board needs a ferret to own a card), so that ferret's checked-out branch and `gh pr create` URLs are not this
+ * card's work: the watcher's "that session's one card" rule neither counts nor links it.
+ */
+export const isIssueCard = (task: Task): boolean => ISSUE_URL.test(task.ask.source);
+
 /** A delay moved by up to {@link WATCH_JITTER} either way; `random` is in [0, 1). */
 export const jittered = (ms: number, random: number): number => Math.round(ms * (1 + (random * 2 - 1) * WATCH_JITTER));
 
@@ -48,8 +65,13 @@ export const jittered = (ms: number, random: number): number => Math.round(ms * 
 export const pollDelay = (open: boolean, random: number): number =>
   jittered(open ? POLL_OPEN_MS : POLL_IDLE_MS, random);
 
-/** A task's lane category, or `null` when its board has no lanes or no such lane. */
+/**
+ * A task's lane category, or `null` when its board has no lanes or no such lane. A Work task stands in a Work lane (derived
+ * from its stage, whatever lanes its project has), so its category is that lane's: the watcher reads a Work task as it is.
+ */
 export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | null => {
+  const work = workLaneOfTask(task);
+  if (work !== undefined) return workLaneCategory(work);
   const laneSet = laneSets.get(task.projectId);
   if (laneSet === undefined) return null;
   const category = categoryOf(laneSet, task.laneId);
@@ -59,6 +81,14 @@ export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | nul
 /** Whether GitHub can still change what a link caches. */
 export const needsPoll = (pr: PrLink): boolean =>
   pr.state === 'unknown' || pr.state === 'open' || (pr.state === 'merged' && pr.releasedIn === null);
+
+/**
+ * Whether the watcher asks GitHub about this PR of this task: what {@link needsPoll} says, and also every merged PR of a Work
+ * `make` task at `work`, whose build waits on the checks turning green even after a release was seen. It is asked until the task
+ * leaves `work`.
+ */
+export const needsPollFor = (task: Task, pr: PrLink): boolean =>
+  needsPoll(pr) || (pr.state === 'merged' && task.work?.kind === 'make' && task.work.stage === 'work');
 
 /** The tasks the watcher may still write: not dropped, and not in a closed lane. */
 export const isWatched = (task: Task, laneSets: LaneSets): boolean =>

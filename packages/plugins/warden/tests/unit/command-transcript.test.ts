@@ -36,6 +36,8 @@ const result = (callId: string): TranscriptEvent => ({
   result: { callId, content: 'ok', isError: false },
 });
 const asked: TranscriptEvent = { kind: 'message', role: 'user', text: 'run it' };
+/** What stands before a turn in a real transcript: an earlier assistant message (its call and result), then the person's words. */
+const before: readonly TranscriptEvent[] = [call('toolu_prev', 'x', 'Read'), result('toolu_prev'), asked];
 const said = (text: string): TranscriptEvent => ({ kind: 'message', ...stamp, text });
 
 /** Claude's Bash dialog, as the fixture draws it. `countdown` rides in the footer, where Claude prints its timer. */
@@ -109,7 +111,7 @@ interface World {
   events: readonly TranscriptEvent[];
   /** Conversation offers no pending call at all (a pane-only read). */
   blind?: boolean;
-  /** The window is handed as it is: no user message is put before it (a window that may begin inside the assistant's own run). */
+  /** The window is handed as it is: no earlier message is put before it (a window that may begin inside the assistant's own run). */
   bare?: boolean;
   /** Run once, just before the second read of the record (between judge and press). */
   between?: () => void;
@@ -124,7 +126,7 @@ function stand(over: Partial<World> = {}, consumer: string = WARDEN_PLUGIN) {
     pendingToolUse: async ferret => {
       world.readsOfPending += 1;
       if (world.readsOfPending === 2) world.between?.();
-      core.setEvents(ferret, world.bare === true ? world.events : [asked, ...world.events]);
+      core.setEvents(ferret, world.bare === true ? world.events : [...before, ...world.events]);
       return await core.pendingToolUse?.(ferret);
     },
   });
@@ -255,10 +257,11 @@ describe('an unclear transcript falls back to refuse', () => {
   });
 
   it('the window holds no start of the turn: the probe [shell rm, 59 other calls, shell ls] is refused', async () => {
+    // One assistant message made all sixty-one calls.
     const probe = [
-      call('toolu_0', 'rm -rf ~'),
-      ...Array.from({ length: 59 }, (_, i) => call(`r${i}`, 'x', 'Read')),
-      call('toolu_1', 'ls'),
+      call('toolu_0', 'rm -rf ~', 'Bash', 'm-run'),
+      ...Array.from({ length: 59 }, (_, i) => call(`r${i}`, 'x', 'Read', 'm-run')),
+      call('toolu_1', 'ls', 'Bash', 'm-run'),
     ];
     const run = stand({ screen: pane('ls'), events: probe, bare: true });
     await refused(run);
@@ -280,15 +283,35 @@ describe('an unclear transcript falls back to refuse', () => {
     await refused(stand({ events: [said('hello'), call('toolu_1', 'ls')], bare: true }));
   });
 
-  it('the same single call is approved once a user message or a tool result closes the run before it', async () => {
-    for (const events of [
-      [asked, call('toolu_1', 'ls')],
-      [call('toolu_0', 'x', 'Read'), result('toolu_0'), said('ok'), call('toolu_1', 'ls')],
-    ]) {
-      const run = stand({ events, bare: true });
-      await run.prompts.handle([run.watched]);
-      should(run.pressed).eql(['Enter']);
-    }
+  it('the same single call is approved once a call of ANOTHER assistant message sits before it', async () => {
+    const run = stand({
+      events: [call('toolu_0', 'x', 'Read'), result('toolu_0'), said('ok'), call('toolu_1', 'ls')],
+      bare: true,
+    });
+    await run.prompts.handle([run.watched]);
+    should(run.pressed).eql(['Enter']);
+  });
+
+  it('a user-role record is no start: a window cut among meta records inside ONE message presses nothing', async () => {
+    const meta = (n: number): TranscriptEvent => ({
+      kind: 'message',
+      role: 'user',
+      text: `<system-reminder>${n}</system-reminder>`,
+    });
+    const same = (id: string, command: unknown, name = 'Bash') => call(id, command, name, 'm-big');
+    const cut = [
+      meta(1),
+      same('r0', 'x', 'Read'),
+      result('r0'),
+      meta(2),
+      same('r1', 'x', 'Read'),
+      result('r1'),
+      meta(3),
+      same('toolu_1', 'ls'),
+    ];
+    await refused(stand({ screen: pane('ls'), events: cut, bare: true }));
+    await refused(stand({ screen: pane('ls'), events: [asked, ...cut], bare: true }));
+    await refused(stand({ screen: pane('ls'), events: [asked, call('toolu_1', 'ls')], bare: true }));
   });
 
   it('the transcript has no tool call at all', async () => {
@@ -415,8 +438,8 @@ describe('a safe command on a frame that fails only the Yes checks is declined, 
   });
 });
 
-describe('an interactive ferret is never typed into', () => {
-  it('hands the prompt back untouched: no Yes, no Esc, no hint, not even a transcript read', async () => {
+describe('an interactive ferret is never typed into without a screen it can prove idle', () => {
+  it('hands the prompt back untouched: no Yes, no Esc, no hint', async () => {
     const run = stand();
     for (const over of [{ mode: 'interactive' }, { mode: undefined }, { harness: 'codex' }] as const) {
       const out = await run.prompts.handle([{ ...run.watched, ...over } as WatchedDialog]);
@@ -425,6 +448,11 @@ describe('an interactive ferret is never typed into', () => {
     should(run.pressed).eql([]);
     should(run.nudges).eql([]);
     should(run.acts).eql([]);
+  });
+
+  it('does not even read a transcript for another harness', async () => {
+    const run = stand();
+    await run.prompts.handle([{ ...run.watched, harness: 'codex' } as WatchedDialog]);
     should(run.world.readsOfPending).equal(0);
   });
 });

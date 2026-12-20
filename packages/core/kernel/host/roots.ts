@@ -80,6 +80,10 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
+  credentialScope,
+  CREDENTIAL_DESCRIPTOR_REQUIRED,
+  credentialDestination,
+  credentialSourcePath,
   credentialSourceRefusal,
   isMintedInode,
   placedLinkHolds,
@@ -1308,6 +1312,8 @@ interface ReachedCredential {
 /** One minted shared credential: how to reach its file again (the minter's own checks), and the name it keeps. */
 interface CredentialEntry {
   readonly file: string;
+  readonly destination: string;
+  readonly idempotent: boolean;
   /** The real path the file had when minted: the link's text, and what a later look must still find. */
   readonly real: string;
   readonly identity: FileIdentity;
@@ -1334,6 +1340,8 @@ interface HandleSetup {
   readonly within?: string;
   readonly anchor: string | undefined;
   readonly scopedParent: string | undefined;
+  /** Whether this handle names exactly one ferret home, with the receiver's required matching identity. */
+  readonly credentialScope?: boolean;
   /** A `sessions` handle scoped to `<ferret>/attachments`: its per-id folders are reached by a no-follow descriptor descent. */
   readonly attachmentsScope?: true;
   readonly check: (path: string) => Result<FencedPath, FolderRefusal> | undefined;
@@ -2453,7 +2461,12 @@ function rootHandle(setup: HandleSetup): RootHandle {
     publish: async (path, bytes, options) => {
       writable();
       gate(path, 'file');
-      const { full, scope } = await realParent(path, true);
+      const { full, scope: reached } = await realParent(path, true);
+      // An agent home's exclusive publish (the Antigravity marker) must stay at its literal name, including every
+      // parent: a link into the home's sibling tmp directory must never redirect it. Descend by no-follow descriptors.
+      const literal = name === 'agent-homes' && options?.exclusive === true;
+      if (literal && full !== path) refuse('link_escape');
+      const scope: Scope = literal ? { ...reached, literal: true, descent: reached.base.real } : reached;
       await leafWritable(scope, full);
       return await pinning(full, async () => await publishChecked(scope, full, bytes, random, privateWrite(options)));
     },
@@ -2574,10 +2587,11 @@ function rootHandle(setup: HandleSetup): RootHandle {
         // One ferret's home and nothing wider, and the link lands at `<that home>/<file>`: the receiver chooses neither the
         // folder nor the name.
         const root = base();
-        if (scopedParent === undefined || root === undefined) return refuse('outside');
+        if (setup.credentialScope !== true || scopedParent === undefined || root === undefined)
+          return refuse('outside');
         const lexical = lexicalInRoot(home, root, ownerRoot, to);
         if (!lexical.ok) return refuse(lexical.error);
-        if (!credentialPlacement(absolute(root, 'a root'), minted.file, lexical.value)) return refuse('outside');
+        if (!credentialPlacement(absolute(root, 'a root'), minted.destination, lexical.value)) return refuse('outside');
         // The file is judged again NOW, by the minter's own checks: it must be the very one minted (a rename-over, a
         // re-sign-in or a swapped folder is `changed`, and the next launch mints afresh).
         const lookAgain = async (): Promise<ReachedCredential> => {
@@ -2597,39 +2611,82 @@ function rootHandle(setup: HandleSetup): RootHandle {
         // No link on the way: the folder `to` names, as this root names it, is the very folder reached.
         if (relative(placed.scope.base.real, placed.full) !== relative(absolute(root, 'a root'), lexical.value))
           refuse('link_escape');
-        const made = await openFolderMaking(placed.scope, dirname(placed.full), 0o700, false);
+        const made = await openFolderMaking(
+          plugin === 'antigravity' ? { ...placed.scope, literal: true, descent: placed.scope.base.real } : placed.scope,
+          dirname(placed.full),
+          0o700,
+          false,
+        );
         try {
-          const leafAt = await entry(placed.scope, made.folder, made.real, basename(placed.full));
+          // Antigravity needs descriptor paths for creation and cleanup; Codex retains its checked-path fallback.
+          const descriptorAt = made.folder.entryPath(basename(placed.full));
+          if (plugin === 'antigravity' && descriptorAt === undefined) return refuse('no_descriptor_reach');
+          const leafAt = descriptorAt ?? (await entry(placed.scope, made.folder, made.real, basename(placed.full)));
           // THE exemption: the TARGET (a pinned sign-in file) is not asked of the private-place fence — only the identity
           // the mint table holds is linked. The link's PLACE is fenced as for every link.
           await refuseHeldName(placed.scope, join(made.real, basename(placed.full)));
-          if ((await fs.identity(leafAt)) !== undefined) refuse('outside');
-          await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
-          // PROVED before it stays: the source is judged again by descriptor (no link on the way, the minted inode) and the
-          // link, followed, must land on that same real path. Anything else — a swap between the first look and the
-          // `symlink` call — takes the link back and refuses; no link that reaches an unminted file is ever left.
+          const existing = await fs.identity(leafAt);
+          const reusing = existing !== undefined;
+          if (reusing) {
+            // Revive may retain this exact host link. It never replaces a file, a directory, or a different link.
+            if (!minted.idempotent || existing.kind !== 'link' || (await fs.readlink(leafAt)) !== reached.real)
+              refuse('outside');
+          } else await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
+          const itself = reusing ? existing : await fs.identity(leafAt);
+          const ourLink =
+            itself?.kind === 'link' && (await fs.readlink(leafAt).catch(() => undefined)) === reached.real
+              ? itself
+              : undefined;
+          // Prove the leaf without following it, then re-judge only the minted source path by descriptor and inode.
           const held = await (async () => {
             try {
-              // The link itself, looked at BEFORE the proof (the proof stays the last thing asked of the disk): what is
-              // recorded so a later move of it is told from any other name.
-              const itself = await fs.identity(leafAt);
+              const now = await fs.identity(leafAt);
+              if (
+                ourLink === undefined ||
+                now?.kind !== 'link' ||
+                !same(ourLink, now) ||
+                (await fs.readlink(leafAt).catch(() => undefined)) !== minted.real
+              )
+                return undefined;
               const after = await lookAgain();
-              const landed = await fs.realpath(leafAt);
-              const there = await fs.identity(landed);
+              // The descriptor still reaches the original folder even after a rename. It must also remain the
+              // intended HOME parent; a failed proof cleans up through that descriptor, preserving any replacement.
+              if ((await folderProblem(placed.scope, made.real, made.folder.identity)) !== undefined) return undefined;
+              const there = await fs.identity(minted.real);
               const holds =
                 there !== undefined &&
                 placedLinkHolds(
                   { real: minted.real, ...minted.identity },
-                  { real: landed, device: there.device, inode: there.inode },
+                  { real: minted.real, device: there.device, inode: there.inode },
                 ) &&
                 isMintedInode(minted.identity, after.identity);
-              return holds && itself?.kind === 'link' ? itself : undefined;
+              return holds && same(ourLink, await fs.identity(leafAt)) ? ourLink : undefined;
             } catch {
               return undefined;
             }
           })();
           if (held === undefined) {
-            await fs.unlink(leafAt).catch(() => undefined);
+            // Move BEFORE the last check: a vendor replacement at the well-known name must never be unlinked.
+            // If the move captures somebody else's entry, keep it quarantined and refuse rather than delete it.
+            if (ourLink !== undefined) {
+              const aside = await entry(
+                placed.scope,
+                made.folder,
+                made.real,
+                `.${basename(placed.full)}.${random()}.credential`,
+              );
+              await (async () => {
+                if ((await fs.identity(aside)) !== undefined) return;
+                await fs.rename(leafAt, aside);
+                const quarantined = await fs.identity(aside);
+                if (
+                  quarantined?.kind === 'link' &&
+                  same(ourLink, quarantined) &&
+                  (await fs.readlink(aside)) === minted.real
+                )
+                  await fs.unlink(aside);
+              })().catch(() => undefined);
+            }
             refuse('changed');
           } else PLACED_LINKS.place(placed.full, linkMark(held));
         } finally {
@@ -2640,6 +2697,8 @@ function rootHandle(setup: HandleSetup): RootHandle {
         await place();
       } catch (error) {
         claim.release();
+        if (error instanceof RootError && error.refusal === 'no_descriptor_reach')
+          throw new RootError(error.refusal, CREDENTIAL_DESCRIPTOR_REQUIRED);
         throw error;
       }
       claim.spend();
@@ -3215,6 +3274,8 @@ export interface RootsOptions {
   readonly shareCredentials?: readonly string[];
   /** The person's own Codex home as the kernel names it (`hostCodexHomeOf`), for a host sign-in; none named: `absent`. */
   readonly hostCodexHome?: () => string | undefined;
+  /** The owner's `.gemini/antigravity-cli`, named only by kernel composition, never by a plugin. */
+  readonly hostAntigravityHome?: () => string | undefined;
   /** The manifest's `permissions.projectFiles`, for the `project-files` root; absent, every name of it is refused. */
   readonly projectFiles?: readonly string[];
   /** The manifest's `permissions.historyPool` (`RootHandle.linkHistory`); absent, every history link is refused. */
@@ -3351,6 +3412,7 @@ export function rootsPortFor(
       ...(within === undefined ? {} : { within }),
       anchor,
       scopedParent,
+      credentialScope: name === 'agent-homes' && credentialScope(layout.plugin, subfolder, scope?.ferret),
       ...(name === 'sessions' &&
       subfolder !== undefined &&
       nestedSessionScope(subfolder) !== undefined &&
@@ -3432,23 +3494,36 @@ export function rootsPortFor(
       if (!credentialFileListed(options.shareCredentials, source?.file)) return refuseShared('not_permitted');
       if (!mayHoldRoot(layout.plugin, 'credentials') || !allowed.has('credentials'))
         return refuseShared('not_permitted');
-      // A HOST sign-in: the kernel names the Codex home and judges the file on a read-only handle, never reading it.
-      // A HOST sign-in: the kernel names the Codex home and judges the file on a read-only handle, never reading it.
+      // The kernel names host sign-in folders and judges their files by descriptor, never reading their contents.
       const host = 'host' in source;
       if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
-      const hostHome = host ? (options.hostCodexHome?.() ?? refuseShared('absent')) : undefined;
+      const hostHome = host
+        ? ((source.host === 'antigravity' ? options.hostAntigravityHome?.() : options.hostCodexHome?.()) ??
+          refuseShared('absent'))
+        : undefined;
       const handle =
         hostHome === undefined
           ? rootOf('credentials', undefined, false)
           : rootOf('harness-home', { subfolder: hostHome }, true);
       const known = HANDLES.get(handle) as SourceAccess;
       const rootBase = hostHome ?? (internalRootBase(home, layout.plugin, 'credentials') as string);
-      const path = handle.resolve(host ? source.file : `${source.folder}/${source.file}`);
+      const path = handle.resolve(host ? credentialSourcePath(source) : `${source.folder}/${source.file}`);
       if (!path.ok) return refuseShared('not_own');
       const from = path.value;
       /** The file as the minter's own handle reaches it: no link on the way, a regular file with one name. */
       const reach = async (): Promise<ReachedCredential> => {
-        const checked = await known.realParent(from);
+        const checked = await known.realParent(from).catch(async (error: unknown) => {
+          // An optional host file may have no parent yet (agy has never completed onboarding). An absent name is not a
+          // sign-in, but an existing name behind a refused parent must keep that refusal. This probes identity only.
+          if (
+            host &&
+            error instanceof RootError &&
+            error.refusal === 'outside' &&
+            (await fs.identity(from)) === undefined
+          )
+            return refuseShared('absent');
+          throw error;
+        });
         const lexical = lexicalInRoot(home, rootBase, host, from);
         if (!lexical.ok) return refuseShared('not_own');
         if (relative(checked.scope.base.real, checked.full) !== relative(absolute(rootBase, 'a root'), lexical.value))
@@ -3466,7 +3541,14 @@ export function rootsPortFor(
       return CREDENTIALS.mint(
         source.file,
         source.receiver,
-        { file: source.file, real: reached.real, identity: reached.identity, reach },
+        {
+          file: source.file,
+          destination: credentialDestination(source),
+          idempotent: host && source.host === 'antigravity',
+          real: reached.real,
+          identity: reached.identity,
+          reach,
+        },
         life,
       );
     },

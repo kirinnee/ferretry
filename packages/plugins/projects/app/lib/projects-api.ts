@@ -12,9 +12,12 @@
  * made against the rows the app already has.
  */
 import {
+  DIFFERENT_REPO_CODE,
   HOME_FOLDER_CODE,
   INSIDE_PROJECT_CODE,
   isFinishedPhase,
+  type MoveProjectAnswer,
+  MoveProjectAnswerSchema,
   MoveProjectRequestSchema,
   type ProjectFolderStatus,
   ProjectFolderStatusSchema,
@@ -194,6 +197,10 @@ export const insideProjectOf = (cause: unknown): ProjectRef | undefined => {
 export const isHomeFolderRefusal = (cause: unknown): boolean =>
   typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === HOME_FOLDER_CODE;
 
+/** Whether a refused move was a folder whose repository is not the project's (the person is asked "Move anyway?"). */
+export const isDifferentRepoRefusal = (cause: unknown): boolean =>
+  typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === DIFFERENT_REPO_CODE;
+
 /** What deleting one project would do to its worktrees: unpushed work, uncommitted files, live ferrets. Reads only. */
 export const readRemovalPreview = async (client: ProjectsClient, id: string): Promise<ProjectRemovalPreview> =>
   ProjectRemovalPreviewSchema.parse(await client.call(REMOVAL_ROUTE, { params: { id } }));
@@ -215,19 +222,24 @@ export const renameProject = async (client: ProjectsClient, id: string, name: st
   );
 
 /**
- * Points a project at the folder it was moved to and answers the record the daemon now holds: the id, name and settings stay.
- * `confirmHome` is the person’s own yes to the home folder, sent only after the daemon asked.
+ * Points a project at the folder it was moved to and answers the record the daemon now holds: the id, name and settings stay, and
+ * how its linked worktrees fared. `confirmHome` and `confirmDifferent` are the person’s own yes to the home folder and to a
+ * folder with another repository, each sent only after the daemon asked.
  */
 export const moveProject = async (
   client: ProjectsClient,
   id: string,
   folder: string,
-  confirmHome = false,
-): Promise<ProjectInfo> =>
-  ProjectInfoSchema.parse(
+  confirm: { readonly home?: boolean; readonly different?: boolean } = {},
+): Promise<MoveProjectAnswer> =>
+  MoveProjectAnswerSchema.parse(
     await client.call(MOVE_ROUTE, {
       params: { id },
-      body: MoveProjectRequestSchema.parse({ folder, ...(confirmHome ? { confirmHome: true } : {}) }),
+      body: MoveProjectRequestSchema.parse({
+        folder,
+        ...(confirm.home === true ? { confirmHome: true } : {}),
+        ...(confirm.different === true ? { confirmDifferent: true } : {}),
+      }),
     }),
   );
 

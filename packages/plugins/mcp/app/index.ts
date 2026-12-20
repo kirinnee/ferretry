@@ -1,4 +1,4 @@
-import type { AppComponent, PanelProps, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
+import type { AppComponent, PanelProps, PluginClient, RendererProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { lazyComponent } from './lazy.ts';
@@ -6,6 +6,7 @@ import { lazyComponent } from './lazy.ts';
 type Surfaces = {
   readonly panels: Record<string, AppComponent<PanelProps>>;
   readonly settings: Record<string, AppComponent<SettingsProps>>;
+  readonly renderers: Record<string, AppComponent<RendererProps>>;
 };
 
 /**
@@ -27,6 +28,11 @@ export default implementApp(manifest, {
       return surfaces;
     };
     return {
+      renderers: {
+        'ask:overnight-sign-ins': lazyComponent<RendererProps>(
+          async () => (await surfacesOf()).renderers['ask:overnight-sign-ins'] as AppComponent<RendererProps>,
+        ),
+      },
       panels: {
         'mcp-servers': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['mcp-servers'] as AppComponent<PanelProps>,

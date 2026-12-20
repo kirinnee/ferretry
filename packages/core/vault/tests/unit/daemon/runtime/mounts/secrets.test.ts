@@ -21,10 +21,12 @@ import { SecretDirectory, SecretVault } from '../../../../../daemon/lib/secrets/
 import { SecretExportService, SecretImportService } from '../../../../../daemon/lib/secrets/clone.ts';
 import { SecretStoreError } from '../../../../../daemon/lib/secrets/types.ts';
 import { SecretUseService } from '../../../../../daemon/lib/secrets/use.ts';
+import { ConfigSecretLimits } from '../../../../../daemon/adapters/secrets/config-secret-limits.ts';
 import { EveryTerminalMarks } from '../../../../../daemon/lib/secrets/every-terminal.ts';
 import {
   EchoSecretChildRunner,
   FakeSecretCipher,
+  fakeLimitsConfig,
   MemoryEveryTerminalStore,
   MemorySecretDocuments,
 } from '../../support.ts';
@@ -72,6 +74,7 @@ function subsystem(documents = new MemorySecretDocuments(), identityKey?: Daemon
       return await seal(...args);
     },
   });
+  const limits = new ConfigSecretLimits(fakeLimitsConfig().config);
   const handlers = secretRouteHandlers({
     directory,
     references: NO_REFERENCES,
@@ -79,6 +82,7 @@ function subsystem(documents = new MemorySecretDocuments(), identityKey?: Daemon
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
     exports,
     everyTerminal: new EveryTerminalMarks(new MemoryEveryTerminalStore(), async name => await vault.openEntry(name)),
+    limits,
     changed: () => {
       changes += 1;
     },
@@ -387,6 +391,41 @@ describe('the secret routes', () => {
       return { source, seal };
     }
 
+    it('claims the passkey proof for clone-secrets by name: a proof for another act, or for none, seals nothing', async () => {
+      // Arrange
+      const { seal } = await sourceAndOffer();
+      const asked: unknown[] = [];
+      const claim = ((act?: unknown) => {
+        asked.push(act);
+        return act === 'clone-secrets';
+      }) as NonNullable<ReturnType<typeof ownerStanding>['claimFreshStepUp']>;
+
+      // Act
+      const answer = await seal(governedOn(claim));
+
+      // Assert
+      should(answer.status).equal(200);
+      should(asked).deepEqual(['clone-secrets']);
+    });
+
+    it('claims the passkey proof for clone-secrets by name: a proof for another act, or for none, seals nothing', async () => {
+      // Arrange: Access answers `true` only to an act-less claim (the proof was given for no act, or the worker's)
+      const { seal } = await sourceAndOffer();
+      const asked: unknown[] = [];
+      const claim = ((act?: unknown) => {
+        asked.push(act);
+        return act === undefined;
+      }) as NonNullable<ReturnType<typeof ownerStanding>['claimFreshStepUp']>;
+
+      // Act
+      const answer = await seal(governedOn(claim));
+
+      // Assert
+      should(answer.status).equal(403);
+      should(JSON.parse(answer.body)).match({ code: 'grant_step_up_required', demand: { act: 'clone-secrets' } });
+      should(asked).deepEqual(['clone-secrets']);
+    });
+
     it('S159 two seals admitted on ONE fresh proof, both snapshotted fresh before either runs: exactly one seals, nothing is sealed for the other', async () => {
       // Arrange
       const { source, seal } = await sourceAndOffer();
@@ -630,5 +669,109 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
 
     should([missing.status, missing.code]).eql([404, 'unknown_secret']);
     should([sameMachine.status, sameMachine.code]).eql([400, 'same_machine']);
+  });
+});
+
+describe('the secret routes: per-secret limits', () => {
+  const LIMITS = 'PUT /v1/secrets/:name/limits';
+
+  it('W2-3 sets a limit by name, lists it, and answers names only', async () => {
+    // Arrange
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+
+    // Act
+    const set = await handlers[LIMITS](
+      call(ownerStanding(), { hosts: ['api.groq.com'], programs: ['curl'] }, { name: 'GROQ_API_KEY' }),
+    );
+    const listing = JSON.parse((await handlers['GET /v1/secrets']()).body);
+
+    // Assert
+    should(JSON.parse(set.body)).deepEqual({
+      name: 'GROQ_API_KEY',
+      hosts: ['api.groq.com'],
+      programs: ['curl'],
+      held: [],
+    });
+    should(listing.limits).deepEqual([
+      { name: 'GROQ_API_KEY', hosts: ['api.groq.com'], programs: ['curl'], suggestedHosts: [] },
+    ]);
+    should(set.body + JSON.stringify(listing)).not.containEql(TOKEN);
+  });
+
+  it('W2-3 answers a widening as held, with the tighter limits still in effect', async () => {
+    // Arrange
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+    await handlers[LIMITS](call(ownerStanding(), { hosts: ['api.groq.com'] }, { name: 'GROQ_API_KEY' }));
+
+    // Act
+    const widened = JSON.parse(
+      (await handlers[LIMITS](call(ownerStanding(), { hosts: [] }, { name: 'GROQ_API_KEY' }))).body,
+    );
+
+    // Assert
+    should(widened.hosts).deepEqual(['api.groq.com']);
+    should(widened.held).have.length(1);
+  });
+
+  it('W2-3 refuses a ferret, an unknown secret and a body that is not host and program names', async () => {
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+
+    should((await refusal(handlers[LIMITS](call(FERRET, { hosts: [] }, { name: 'GROQ_API_KEY' })))).status).equal(403);
+    should((await refusal(handlers[LIMITS](call(ownerStanding(), { hosts: [] }, { name: 'NOPE_KEY' })))).status).equal(
+      404,
+    );
+    should(
+      (await refusal(handlers[LIMITS](call(ownerStanding(), { hosts: ['https://x/y'] }, { name: 'GROQ_API_KEY' }))))
+        .status,
+    ).equal(400);
+  });
+
+  it('W2-3 answers a program a secret is not limited to as 403 secret_limited, nothing spawned', async () => {
+    // Arrange
+    const documents = new MemorySecretDocuments();
+    const cipher = new FakeSecretCipher();
+    const directory = new SecretDirectory(documents, cipher, CLOCK);
+    await directory.put('TOKEN', TOKEN);
+    const runner = new EchoSecretChildRunner(ENVS);
+    const limits = new ConfigSecretLimits(fakeLimitsConfig().config);
+    await limits.set('TOKEN', { programs: ['curl'] });
+    const handlers = secretRouteHandlers({
+      directory,
+      references: NO_REFERENCES,
+      uses: new SecretUseService(new SecretVault(documents, cipher), runner, ENVS, undefined, undefined, {
+        limits,
+        proof: { prove: async () => ({ path: '/usr/bin/wget', verify: async () => true }) },
+        refusals: { refused: () => undefined },
+      }),
+      imports: undefined as never,
+      exports: undefined as never,
+      limits,
+      changed: () => undefined,
+    });
+
+    // Act
+    const failure = await refusal(
+      handlers['POST /v1/secrets/use'](
+        call(ownerStanding(), { command: ['wget'], cwd: '/srv/app', secrets: ['TOKEN'] }),
+      ),
+    );
+
+    // Assert
+    should(failure.status).equal(403);
+    should(failure.code).equal('secret_limited');
+    should(failure.message).containEql('TOKEN').and.containEql('/usr/bin/wget');
+    should(failure.message).not.containEql(TOKEN);
+    should(runner.spec).be.undefined();
+  });
+
+  it('W2-3 declares the limits route as the owner’s secrets.configure act', () => {
+    should(descriptor(LIMITS)).containDeep({
+      minimum: 'operator',
+      caller: 'person',
+      capability: { capability: 'secrets', axis: 'configure' },
+    });
   });
 });

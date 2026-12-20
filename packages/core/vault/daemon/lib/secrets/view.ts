@@ -9,6 +9,7 @@
  */
 
 import { SECRET_SCHEMA_VERSION, type SecretList, type SecretReferenceView } from '../../../contract/index.ts';
+import { NO_LIMITS, type SecretLimitsSource } from './limits.ts';
 import { SecretStoreError, type SecretReferenceSource } from './types.ts';
 import type { SecretDirectory } from './vault.ts';
 
@@ -67,6 +68,7 @@ export async function secretListView(
   references: SecretReferenceSource,
   /** The names marked "In every terminal" (a mark of a name the store no longer holds is not shown). None by default. */
   marked: () => Promise<ReadonlySet<string>> = async () => new Set(),
+  limits: SecretLimitsSource = NO_LIMITS,
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
@@ -87,6 +89,7 @@ export async function secretListView(
       health: 'ready',
       ...(marksProblem === undefined ? {} : { marksProblem }),
       secrets,
+      limits: limits.view(secrets.map(secret => secret.name)),
       references: configured.map(
         (reference): SecretReferenceView => ({ ...reference, resolved: held.has(reference.name) }),
       ),

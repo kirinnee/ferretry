@@ -1,0 +1,114 @@
+import type {
+  RegisterOp,
+  SendProof,
+  TailGap,
+  Translator,
+  TranslatorInput,
+  TranslatorOutput,
+  UnifiedRecord,
+  UsageValue,
+} from '@ferretry/core-ferrets/contract';
+import type { Instant } from '@ferretry/std';
+import { decodeCursor, encodeCursor, fileFingerprint } from './cursor.ts';
+import { type TurnDecision, interpretLine } from './entry.ts';
+import { splitLines } from './lines.ts';
+import { paneRegisters } from './pane.ts';
+
+const CLAUDE_HARNESS = 'claude-code';
+
+/** What a pane look leaves as its cursor: a look is whole, so there is no position to keep. */
+const PANE_CURSOR = 'pane';
+
+type Json = Record<string, unknown>;
+
+/** The object a line holds, or `undefined` for text that is not JSON or not an object. */
+function parseObject(text: string): Json | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function fromPane(look: string, at: Instant, cursor: string | undefined): TranslatorOutput {
+  const registers = paneRegisters(look, at);
+  return {
+    records: [],
+    registers,
+    proofs: [],
+    gaps: [],
+    cursor: cursor ?? PANE_CURSOR,
+    consumed: registers.length === 0 ? 0 : 1,
+  };
+}
+
+function fromTranscript(
+  input: Extract<TranslatorInput<never>['input'], { source: 'transcript' }>,
+  cursor: string | undefined,
+): TranslatorOutput {
+  const file = fileFingerprint(input.file);
+  const held = decodeCursor(cursor);
+  // The reader must continue exactly where it stopped, in the same file. Anything else means bytes were left out
+  // (another file, a file written over from the start, a jump forward): said as a gap, never silently.
+  const rotated = held !== undefined && (held.file !== file || held.offset !== input.from);
+  const gaps: TailGap[] = rotated ? [{ reason: 'source-rotated' }] : [];
+  let skipped = held === undefined || rotated ? 0 : held.skipped;
+
+  const { lines, consumed } = splitLines(input.bytes);
+  const records: UnifiedRecord[] = [];
+  const proofs: SendProof[] = [];
+  let turn: TurnDecision | undefined;
+  let usage: UsageValue | undefined;
+  let latest: Instant | undefined;
+  for (const line of lines) {
+    const parsed = parseObject(line.text);
+    if (parsed === undefined) {
+      skipped += 1;
+      continue;
+    }
+    const read = interpretLine(parsed, input.from + line.offset);
+    if (read === undefined) continue;
+    records.push(...read.records);
+    proofs.push(...read.proofs);
+    if (read.at !== undefined) latest = read.at;
+    if (read.turn !== undefined) turn = { state: read.turn.state, at: read.turn.at ?? latest };
+    if (read.usage !== undefined) usage = read.usage;
+  }
+
+  const registers: RegisterOp[] = [];
+  if (turn?.at !== undefined) registers.push({ register: 'turn', value: { state: turn.state, since: turn.at } });
+  if (usage !== undefined) registers.push({ register: 'usage', value: usage });
+  return {
+    records,
+    registers,
+    proofs,
+    gaps,
+    cursor: encodeCursor({ file, offset: input.from + consumed, skipped }),
+    consumed,
+  };
+}
+
+/**
+ * Claude Code's translator: its transcript (the session JSONL, read incrementally) and a masked look at its pane, as
+ * unified records, `turn` and `usage` registers and one send proof per message the person sent.
+ *
+ * Pure and incremental: no I/O, no clock, no masking (the runtime masks once, after this). The cursor is a position
+ * only. A line is consumed only when its newline has been written, so a partial last line is read again next time.
+ */
+export function createClaudeTranslator(): Translator<never> {
+  return {
+    harness: CLAUDE_HARNESS,
+    translate: ({ input, cursor }) => {
+      switch (input.source) {
+        case 'transcript':
+          return fromTranscript(input, cursor);
+        case 'pane':
+          return fromPane(input.look, input.at, cursor);
+        case 'protocol':
+          // Claude Code is typed: it has no protocol events. Nothing is consumed, so nothing is lost.
+          return { records: [], registers: [], proofs: [], gaps: [], cursor: cursor ?? '', consumed: 0 };
+      }
+    },
+  };
+}

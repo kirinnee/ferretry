@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -262,10 +263,12 @@ describe('MCP launch renewal through the daemon half', () => {
     ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
     const half = daemon.build?.({
       manifest,
-      needs: { ferrets, vault, sealed },
+      needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
+        kiro: { current: () => undefined },
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         // The launch's runtime carries both items, so the sign-in is renewed.
@@ -273,6 +276,7 @@ describe('MCP launch renewal through the daemon half', () => {
       },
       hooks: {} as never,
       kernel: {
+        jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
         clock: { nowMs: () => w.clock.at + 60_000 },
@@ -297,7 +301,7 @@ describe('MCP launch renewal through the daemon half', () => {
     const parts = await launch.parts(SPEC);
 
     // Assert — the refresh reached the issuer through the kernel's fetch, with the carried refresh token…
-    expect(contributions.map(contribution => contribution.id)).toEqual(['mcp']);
+    expect(contributions.map(contribution => contribution.id)).toEqual(['mcp', 'mcp-repo-files']);
     expect(fetched).toEqual([record.tokenEndpoint]);
     expect(w.provider.tokenRequests).toHaveLength(2);
     expect(w.provider.tokenRequests[1]?.get('grant_type')).toBe('refresh_token');
