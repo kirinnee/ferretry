@@ -267,7 +267,7 @@ export class CiReader {
  * A re-run's jobs by attempt, each as a `CiRun` of its own (the same run id): the listed attempt is the run as listed, an
  * earlier one is a finished run of its jobs, starting when its first job did. An earlier attempt with no jobs adds nothing.
  */
-export function attempts(run: ActionsRunInput, jobs: readonly ActionsJobInput[], nowMs: number): readonly CiRun[] {
+function attempts(run: ActionsRunInput, jobs: readonly ActionsJobInput[], nowMs: number): readonly CiRun[] {
   const byAttempt = new Map<number, ActionsJobInput[]>();
   for (const job of jobs) {
     const attempt = job.runAttempt ?? run.runAttempt;
