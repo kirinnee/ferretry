@@ -143,7 +143,7 @@ describe('the account switch on an account', () => {
       seeds: 1,
       stage: call => {
         body = call.body;
-        return stagedRule({ fields: ['username', 'password', 'totp'] });
+        return stagedRule({ fields: ['username', 'password'] });
       },
     });
     await click(box(shown.view.container));
