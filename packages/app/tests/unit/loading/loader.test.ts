@@ -296,6 +296,67 @@ describe('LoadingHub', () => {
   });
 });
 
+describe('LoadingHub compiled access', () => {
+  test('a fetched built-in gets compiled access; an app that must be updated gets its sentence and none', async () => {
+    const h = new LoadingHub({
+      resolver: {
+        bundled: new Map(),
+        shipped: new Set(),
+        isSecurityPath: () => false,
+        cache: { get: async () => undefined, put: async () => undefined, drop: async () => undefined },
+        sha256Hex: async () => HASH_A,
+      },
+      verify: async () => ({
+        ok: true,
+        list: {
+          daemonId: 'd',
+          signedAt: '2026-12-17T20:00:00.000Z',
+          entries: [
+            entry('hello', withClient('hello', HASH_A)),
+            entry('board', { ...withClient('board', HASH_B), origin: 'in-tree', version: '9.0.0' }),
+          ],
+        },
+      }),
+    });
+    const loader = h.attach('d', {
+      mayReadList: () => true,
+      readList: async () => 'body',
+      readHalf: async () => new TextEncoder().encode('x'),
+      running: () => undefined,
+      port: { request: async () => ({ status: 200, body: null }), listen: () => () => undefined },
+      compiled: () => ({ client: {} as never, routes: new Set(), sockets: new Set(), events: new Map() }),
+      onListChanged: () => () => undefined,
+    });
+    await loader.refresh();
+    const wall = h.wallOf('d');
+    expect(wall?.compiled('hello')).toBe(true);
+    expect(wall?.compiled('board')).toBe(false);
+    const sent: unknown[] = [];
+    const gate = wall?.open('board', message => sent.push(message), {
+      onDescribed: () => undefined,
+      onFailed: () => undefined,
+      onRendered: () => undefined,
+      onBeat: () => undefined,
+      onError: () => undefined,
+      onResize: () => undefined,
+    });
+    gate?.receive({
+      kind: 'request',
+      id: 1,
+      method: 'GET',
+      path: '/v1/board/x',
+      route: 'GET /v1/board/:id',
+      params: {},
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(JSON.stringify(sent)).toContain('Update the app');
+    gate?.close();
+    // A plugin the list does not name has neither.
+    expect(wall?.compiled('unlisted')).toBe(false);
+  });
+});
+
 describe('what the app knows of itself', () => {
   test("security-path ids are the core ids and the takers of the kernel's security hooks", () => {
     for (const id of ['kernel', 'gate', 'vault', 'ferrets', 'asks', 'mailbox', 'connections', 'access', 'registry'])

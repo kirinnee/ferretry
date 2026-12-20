@@ -100,7 +100,7 @@ describe('public web destinations', () => {
   });
   test('normalizes trailing dots and numeric host aliases before judging', async () => {
     expect(webUrl('https://example.com.../').hostname).toBe('example.com');
-    for (const host of ['127.1', '0x7f000001', '2130706433', '[::1]', '127.1...']) {
+    for (const host of ['127.1', '0x7f000001', '2130706433', '[::1]', '127.1...', 'localhost', 'x.localhost']) {
       const { port, calls } = rig();
       await expect(port.get(`https://${host}/`, limits)).rejects.toThrow(/refused/);
       expect(calls).toHaveLength(0);
@@ -237,6 +237,19 @@ test('meters chunked wire bytes without trusting Content-Length and also bounds 
     await expect(rig({ exchange: async () => reply(fields) }).port.get('https://example.com/', limits)).rejects.toThrow(
       /refused/,
     );
+});
+
+test('the socket plaintext callback shares one total budget across redirect hops', async () => {
+  let requests = 0;
+  const { port } = rig({
+    exchange: async input => {
+      requests++;
+      input.chargePlaintext(1200);
+      return reply({ status: 302, headers: ['Location', '/next'] });
+    },
+  });
+  await expect(port.get('https://example.com/', limits)).rejects.toThrow(/refused/);
+  expect(requests).toBe(2); // 2400 HTTP bytes exceed the one 1024+1024 budget.
 });
 
 test('one deadline includes stalled DNS, reads and decompression and releases timers', async () => {

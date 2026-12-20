@@ -3,12 +3,14 @@ import type { PublicWebPort, PublicWebResponse, PublicWebLimits } from '../../..
 import type { PublicWebIO, WebReply } from './ports.ts';
 import { publicAddress } from './address.ts';
 import { webLimits, webUrl } from './policy.ts';
+import { PublicWebAdmission, PublicWebBusy } from './admission.ts';
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const SAFE_HEADERS = new Set(['content-type', 'etag', 'last-modified', 'cache-control']);
 
 /** One budget and one deadline for the entire read. Every error is reduced to the current hostname. */
 export function publicWeb(io: PublicWebIO): PublicWebPort {
+  const admission = new PublicWebAdmission();
   return {
     get: async (raw, requested) => {
       const limits = webLimits(requested);
@@ -24,57 +26,69 @@ export function publicWeb(io: PublicWebIO): PublicWebPort {
       const timeout = new Promise<never>((_, reject) => {
         cancel = io.clock.after(milliseconds(limits.timeoutMs), () => {
           controller.abort();
-          active?.close();
+          void Promise.resolve(active?.close()).catch(() => undefined);
           reject(new Error(`Public web ${url.hostname}: read deadline exceeded.`));
         });
       });
       const run = async (): Promise<PublicWebResponse> => {
-        const budget = { wire: 0, decoded: 0, headers: 0 };
-        for (let redirects = 0; ; redirects++) {
-          check();
-          const name = url.hostname.replace(/^\[|\]$/gu, '');
-          const literal = /^[\d.]+$/u.test(name) || name.includes(':');
-          const addresses = literal ? [name] : await io.resolve(name);
-          check();
-          if (addresses.length === 0 || addresses.length > 64 || !addresses.every(publicAddress))
-            throw new Error('non-public destination');
-          const reply = await io.exchange({
-            url,
-            address: addresses[0] as string,
-            accept: limits.accept ?? 'application/json',
-            maxHeaderBytes: limits.maxHeaderBytes - budget.headers,
-            signal: controller.signal,
-          });
-          active = reply;
-          try {
+        const release = await admission.acquire(controller.signal);
+        try {
+          const budget = { wire: 0, decoded: 0, headers: 0, plaintext: 0 };
+          for (let redirects = 0; ; redirects++) {
             check();
-            const headers = responseHeaders(reply, budget, limits);
-            if (REDIRECTS.has(reply.status)) {
-              if (redirects >= 3 || headers.location === undefined) throw new Error('redirect refused');
-              url = webUrl(new URL(headers.location, url).href);
-              continue;
+            const name = url.hostname.replace(/^\[|\]$/gu, '');
+            const literal = /^[\d.]+$/u.test(name) || name.includes(':');
+            const addresses = literal ? [name] : await io.resolve(name, controller.signal);
+            check();
+            if (addresses.length === 0 || addresses.length > 64 || !addresses.every(publicAddress))
+              throw new Error('non-public destination');
+            const reply = await io.exchange({
+              url,
+              address: addresses[0] as string,
+              accept: limits.accept ?? 'application/json',
+              maxHeaderBytes: limits.maxHeaderBytes - budget.headers,
+              chargePlaintext: bytes => {
+                budget.plaintext += bytes;
+                if (budget.plaintext > limits.maxBytes + limits.maxHeaderBytes)
+                  throw new Error('HTTP byte budget exceeded');
+              },
+              signal: controller.signal,
+            });
+            active = reply;
+            try {
+              check();
+              const headers = responseHeaders(reply, budget, limits);
+              if (REDIRECTS.has(reply.status)) {
+                if (redirects >= 3 || headers.location === undefined) throw new Error('redirect refused');
+                url = webUrl(new URL(headers.location, url).href);
+                continue;
+              }
+              const body = await readBody(io, reply, headers['content-encoding'] ?? 'identity', budget, limits, check);
+              return {
+                url: url.href,
+                status: reply.status,
+                headers: Object.fromEntries(Object.entries(headers).filter(([key]) => SAFE_HEADERS.has(key))),
+                body,
+              };
+            } finally {
+              await reply.close();
+              active = undefined;
             }
-            const body = await readBody(io, reply, headers['content-encoding'] ?? 'identity', budget, limits, check);
-            return {
-              url: url.href,
-              status: reply.status,
-              headers: Object.fromEntries(Object.entries(headers).filter(([key]) => SAFE_HEADERS.has(key))),
-              body,
-            };
-          } finally {
-            reply.close();
-            active = undefined;
           }
+        } finally {
+          await active?.close();
+          release();
         }
       };
       try {
         return await Promise.race([run(), timeout]);
-      } catch {
+      } catch (error) {
+        if (error instanceof PublicWebBusy) throw new Error(`Public web ${url.hostname}: too many reads; try again.`);
         throw new Error(`Public web ${url.hostname}: read refused or failed.`);
       } finally {
         cancel();
         controller.abort();
-        active?.close();
+        void Promise.resolve(active?.close()).catch(() => undefined);
       }
     },
   };
@@ -118,7 +132,10 @@ async function readBody(
     }
   };
   const chunks: Uint8Array[] = [];
-  for await (const chunk of io.decode(encoding.trim().toLowerCase(), wire())) {
+  const stop = (): void => {
+    void Promise.resolve(reply.close()).catch(() => undefined);
+  };
+  for await (const chunk of io.decode(encoding.trim().toLowerCase(), wire(), stop)) {
     check();
     budget.decoded += chunk.byteLength;
     if (budget.decoded > limits.maxBytes) throw new Error('decoded budget exceeded');

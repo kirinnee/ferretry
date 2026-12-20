@@ -1494,6 +1494,7 @@ describe('the gaps the gate found, now closed', () => {
       'GET /v1/layouts/current',
       'GET /v1/plugins/list',
       'GET /v1/sign-in-grants',
+      'GET /v1/sign-in-stops',
     ]);
   });
   // Only a desktop height shows it (a phone's footer is sticky), so it is asserted only when a desktop variant ran.

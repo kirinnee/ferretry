@@ -3,7 +3,8 @@ import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, u
 import type { PanelRef, ScreenRef } from '../layout/engine.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
-import { FetchedPanel, inListOrder, useWalledPanels } from '../loading/panels.tsx';
+import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../loading/panels.tsx';
+import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
@@ -138,6 +139,20 @@ export function PluginView({ daemon, plugin, section, id, props, fallback, share
     undefined,
   );
   const at = `${daemon}\n${plugin}\n${section}\n${id}`;
+  const framed = useRef<string | undefined>(undefined);
+  const loaded = runtime.loading?.plugins(daemon).find(candidate => candidate.entry.id === plugin);
+  if (loaded?.resolution.kind === 'fetched') {
+    if (runtime.uiHidden(daemon, plugin)) return fallback ?? null;
+    const quiet = waiting || (blocked !== undefined && runtime.connection(daemon).kind === 'unreachable');
+    if (blocked === undefined || (quiet && framed.current === at)) {
+      const view = FrameViewSchema.safeParse({ section, id, props });
+      if (!view.success)
+        return stood(<ShellLine tone="warn">This plugin view cannot receive these props in a frame.</ShellLine>);
+      framed.current = at;
+      return <FetchedView daemon={daemon} plugin={plugin} view={view.data} />;
+    }
+  }
+  framed.current = undefined;
   let kept = drawn.current?.at === at ? drawn.current.view : undefined;
   if (kept !== undefined && blocked !== undefined && !waiting && runtime.connection(daemon).kind !== 'unreachable') {
     drawn.current = undefined;

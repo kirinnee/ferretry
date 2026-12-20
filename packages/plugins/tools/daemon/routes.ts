@@ -20,6 +20,8 @@ import {
   ToolNameSchema,
   ToolNeedAnswerSchema,
   ToolNeedRequestSchema,
+  type ToolNeedRow,
+  ToolNeedsAnswerSchema,
   ToolRunAnswerSchema,
   ToolRunRequestSchema,
   ToolSearchAnswerSchema,
@@ -82,6 +84,7 @@ export function toolRoutes(
   runs: Pick<ToolRunService, 'run'>,
   needs: Pick<ToolNeedService, 'need'>,
   search: Pick<PackageSearch, 'search'>,
+  waiting: () => Promise<readonly ToolNeedRow[]>,
 ) {
   return {
     'GET /v1/tools': async (call: CallContext) => await answer(async () => await service.list(projectQuery(call))),
@@ -98,6 +101,7 @@ export function toolRoutes(
         throw new ApiError(400, 'the search is not usable: give q (words), and limit as a number up to 50', 'invalid');
       return jsonResponse(ToolSearchAnswerSchema.parse(await search.search(parsed.data)));
     },
+    'GET /v1/tools/needs': async () => jsonResponse(ToolNeedsAnswerSchema.parse({ needs: await waiting() })),
     'GET /v1/tools/sign-ins': async () => await answer(async () => ({ rows: await service.signInRows() })),
     'GET /v1/tools/:tool': async (call: CallContext) =>
       await answer(async () => await service.show(named(call, 'tool', ToolNameSchema), projectQuery(call))),
