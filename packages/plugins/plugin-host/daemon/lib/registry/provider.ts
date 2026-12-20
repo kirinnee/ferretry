@@ -28,6 +28,7 @@ const ownerOf = (part: RegistryPart, target: RegistryPartReceipt['target']) => {
 };
 
 export interface PluginProviderDeps extends PackageChecks {
+  readonly source?: RegistryPartProvider['source'];
   readonly folders: PluginInstallFolders;
   readonly approvals: ApprovalRecord;
   readonly copies: ApprovedCopies;
@@ -61,6 +62,10 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
   };
   const provider: RegistryPartProvider = {
     kind: 'plugin',
+    async source(id) {
+      if (deps.source === undefined) return refusePlugin('Approved plugin sources are unavailable.');
+      return await deps.source(id);
+    },
     approvedReader(read) {
       readApproved = read;
     },
@@ -113,7 +118,7 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
           destination: `plugins:${next.pkg.id}`,
           fingerprint: beforeHash ?? 'absent',
           review: [
-            ...(await pluginPackageReview(next.pkg, next.files, deps.sha256)),
+            ...(await pluginPackageReview(next.pkg, next.files, deps.sha256, next.manifest.loadsCodeAtRunTime)),
             { label: 'Where it hooks in', text: next.manifest.hookPoints.join('\n') || 'none', document: false },
             {
               label: 'After installation',

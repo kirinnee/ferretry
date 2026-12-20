@@ -13,6 +13,7 @@
  * The document is read, changed and written whole, so two writes at once would lose one. They queue.
  */
 import type { RegistryPartProvider } from '../../../contract/index.ts';
+import { checkPluginSource } from './plugin-source.ts';
 import { checkToolSource, checkToolSummary, readPublisherItem } from './tool-source.ts';
 import {
   readSource,
@@ -168,6 +169,8 @@ interface Prepared {
   readonly version: number;
   readonly location: string;
   readonly problems: readonly RegistrySourceProblem[];
+  readonly sourceReview?: readonly import('../boundary.ts').RegistryReviewEntry[];
+  readonly sourceWarnings?: readonly import('../boundary.ts').RegistryInstallWarning[];
 }
 
 /** A kept source changed since the item was shared, so no link can carry "the same" item: a registry publishes the new version. */
@@ -222,7 +225,7 @@ const sameSource = (left: ResolvedSource, right: ResolvedSource): boolean =>
     ? right.kind === 'skill' && left.path === right.path
     : left.kind === 'mcp'
       ? right.kind === 'mcp' && left.id === right.id
-      : right.kind === 'tool' && left.name === right.name;
+      : right.kind === left.kind && left.name === right.name;
 
 /** The label cut by whole characters until `around(cut)` is a label the contract accepts (it counts UTF-16 units, not characters). */
 function cutToFit(label: string, around: (cut: string) => string): string {
@@ -404,6 +407,12 @@ export class SharedRegistryService {
       digest: print.contentDigest,
       size: print.size,
       ...readPublisherItem(item),
+      ...(prepared.sourceReview === undefined
+        ? {}
+        : {
+            review: [...readPublisherItem(item).review.slice(0, 3), ...prepared.sourceReview],
+            warnings: [...readPublisherItem(item).warnings, ...(prepared.sourceWarnings ?? [])],
+          }),
       problems: prepared.problems,
       ...(existing === undefined || current === undefined
         ? {}
@@ -430,8 +439,8 @@ export class SharedRegistryService {
     const document = await this.#document();
     if ('itemId' in selection) {
       const item = findItem(document, selection.itemId);
-      if (item.kind === 'tool')
-        throw new RegistryRefusal('source_refused', 'Share tool bundles as a signed registry file.');
+      if (item.kind === 'tool' || item.kind === 'plugin')
+        throw new RegistryRefusal('source_refused', 'Share code plugins and tool bundles as a signed registry file.');
       const stored = this.#versionOfItem(item, selection.version);
       if (stored.retiredAt !== undefined)
         throw new RegistryRefusal('version_retired', `${item.name} version ${stored.version} was retired.`);
@@ -455,8 +464,8 @@ export class SharedRegistryService {
     const reference = await this.#resolve(selection.source);
     const kept = document.items.filter(candidate => sameSource(currentVersion(candidate).source, reference));
     const prepared = await this.#prepare({ reference, summary });
-    if (prepared.body.kind === 'tool')
-      throw new RegistryRefusal('source_refused', 'Share tool bundles as a signed registry file.');
+    if (prepared.body.kind === 'tool' || prepared.body.kind === 'plugin')
+      throw new RegistryRefusal('source_refused', 'Share code plugins and tool bundles as a signed registry file.');
     const frozen = freezeItem(this.#input(identity, NORMALISED_REGISTRY_ID, prepared, NORMALISED_ITEM_ID, 1));
     const print = await fingerprint(this.deps.crypto, frozen);
     const same = kept.filter(candidate => currentVersion(candidate).contentDigest === print.contentDigest);
@@ -1124,10 +1133,10 @@ export class SharedRegistryService {
           };
         }),
       };
-      if (item.kind === 'tool')
+      if (item.kind === 'tool' || item.kind === 'plugin')
         for (const stored of offeredVersions(item, entry)) {
           const frozen = await this.#frozen(registry.id, item, stored);
-          if (frozen.kind === 'tool') await this.#checkTool(frozen);
+          if (frozen.kind === 'tool' || frozen.kind === 'plugin') await this.#checkTool(frozen);
         }
       const signed = await signRegistryItemVersions(this.deps.crypto, identity, versions);
       if (!signed.ok) throw new RegistryRefusal('store_damaged', signed.reason);
@@ -1157,8 +1166,9 @@ export class SharedRegistryService {
 
   // ── Internals ──────────────────────────────────────────────────────────────────────────────────
 
-  async #checkTool(item: Extract<SharedRegistryItem, { kind: 'tool' }>): Promise<void> {
-    await checkToolSource(item.package, this.deps.parts);
+  async #checkTool(item: Extract<SharedRegistryItem, { kind: 'tool' | 'plugin' }>): Promise<void> {
+    if (item.kind === 'plugin') await checkPluginSource(item.package, this.deps.parts);
+    else await checkToolSource(item.package, this.deps.parts);
     checkToolSummary(item.kind, item.summary);
   }
 
@@ -1169,9 +1179,9 @@ export class SharedRegistryService {
   ): Promise<SignedRegistryManifest> {
     for (const entry of liveEntries(registry)) {
       const item = itemOf(document, entry.itemId);
-      if (item.kind === 'tool') {
+      if (item.kind === 'tool' || item.kind === 'plugin') {
         const frozen = await this.#frozen(registry.id, item, currentVersion(item));
-        if (frozen.kind === 'tool') await this.#checkTool(frozen);
+        if (frozen.kind === 'tool' || frozen.kind === 'plugin') await this.#checkTool(frozen);
       }
     }
     const entries: SharedRegistryManifestEntry[] = liveEntries(registry).map(entry => {
@@ -1507,6 +1517,7 @@ export class SharedRegistryService {
       version: existing === undefined ? 1 : latestVersion(existing).version + 1,
       location: read.location,
       problems: read.problems,
+      ...('sourceReview' in read ? { sourceReview: read.sourceReview, sourceWarnings: read.sourceWarnings } : {}),
     };
   }
 

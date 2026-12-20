@@ -15,6 +15,8 @@ import { RootPluginInstallFolders } from './adapters/registry-folders.ts';
 import { StatePluginOrigins } from './adapters/registry-origins.ts';
 import { reconcilePluginOrigins } from './lib/registry/origins.ts';
 import { pluginPartProvider } from './lib/registry/provider.ts';
+import { approvedPluginSource } from './lib/registry/source.ts';
+import { sourceImports } from './adapters/source-imports.ts';
 import type { PluginInstallFolders } from './lib/registry/ports.ts';
 import type { ApprovedCopies, HalfBundler, SourceFolders } from './lib/ports.ts';
 import { pluginHostRoutes } from './lib/routes.ts';
@@ -121,6 +123,22 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
       });
       const registry = pluginPartProvider({
         origins,
+        source: async id =>
+          await approvedPluginSource(id, {
+            folders,
+            copies,
+            approvals,
+            sha256: webSha256,
+            pause,
+            imports: sourceImports,
+            context: name => ({
+              folderId: name,
+              inTreeIds: new Set(kernel.plugins.inventory().map(plugin => plugin.id)),
+              reservedSegments: new Set(kernel.plugins.claimedSegments()),
+              hasApprovedVersion: false,
+            }),
+            installed: async name => await registry.installed(name),
+          }),
         folders: installFolders,
         approvals,
         copies,

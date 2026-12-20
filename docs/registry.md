@@ -1976,3 +1976,23 @@ Host's ordinary removal path. Public sources remain refused. The part plan carri
 `replaceEdited: true` only when the owner chose that option in the held review, and forwards the same
 choice at apply; other part providers may ignore it. Plugin Host's full format and crash-recovery
 limits are in [Code plugins](code-plugins.md#signed-registry-installation).
+
+## Publish an approved code plugin
+
+Settings › Plugins offers Add to registry for an added plugin, and `fy registry add <registry> --plugin <id>`
+uses the same review. Plugin Host reads its immutable approved source copy through the existing part-provider
+contract; Registry imports no Plugin Host code. An unapproved plugin, a folder edited since approval, a built-in
+plugin, or a registry-installed plugin is refused. The last case points back to its original source.
+
+Every carried text file is shown in full. Accepted image/font files include their byte count, SHA-256 and exact
+base64. Private top-level state, settings, config and secrets, all dotfiles and dependencies are left out with
+named reasons. Known credential shapes refuse by file name; personal paths and suspect words carry file/line
+warnings. The recipient's exact payload and manifest parser checks the source before a preview is offered.
+Static and literal imports are parsed without running code; an import outside the carried files or Bun/Node's
+builtins is refused with “Bundle it first”. A plugin's declared runtime code loading keeps the ordinary approval
+warning; static import inspection cannot promise which code arbitrary runtime expressions will load.
+
+Adding the same plugin name publishes its next immutable version; unchanged approved bytes write nothing.
+Every confirmation re-reads the approved source and binds it to the reviewed digest. Only the owner's ordinary
+Registry routes publish and sign; a ferret may prepare a preview. Code plugins leave as signed registry files,
+never as public download links, and installation still requires its own passkey and the separate plugin approval.

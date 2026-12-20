@@ -1,0 +1,86 @@
+import { expect, test } from 'bun:test';
+import type { RegistryPartProvider } from '../../../contract/items/parts.ts';
+import { rig } from './support.ts';
+
+function sourceProvider() {
+  let text = 'export default {};\n';
+  const provider: RegistryPartProvider = {
+    kind: 'plugin',
+    source: async name => ({
+      part: {
+        id: 'plugin',
+        kind: 'plugin',
+        name,
+        payload: { id: name, files: [{ path: 'daemon/index.ts', encoding: 'text', size: text.length, content: text }] },
+      },
+      summary: 'An approved plugin',
+      publishedAt: '2026-12-17T08:00:00.000Z',
+      review: [{ label: 'daemon/index.ts', text, document: true }],
+      warnings: [],
+      problems: [],
+    }),
+    check: async part => {
+      if (part.kind !== 'plugin') throw new Error('not plugin');
+    },
+    prepare: async () => {
+      throw new Error('Publication never prepares an install');
+    },
+    prepareRemove: async () => {
+      throw new Error('Publication never removes an install');
+    },
+  };
+  return {
+    provider,
+    edit: () => {
+      text = 'export default { changed: true };\n';
+    },
+  };
+}
+
+test('an approved plugin publishes and exports through the existing signed registry, updates the same name, and freezes no mutable source', async () => {
+  const source = sourceProvider();
+  const subject = await rig({ parts: () => source.provider });
+  const registry = await subject.service.create({ name: 'Team' });
+  const request = { source: { kind: 'plugin' as const, plugin: 'standup' } };
+  const first = await subject.service.previewItem(registry.id, request);
+  expect(first.kind).toBe('plugin');
+  expect(first.review.find(entry => entry.label === 'daemon/index.ts')?.text).toBe('export default {};\n');
+  const item = await subject.service.addItem(registry.id, { ...request, digest: first.digest });
+  const one = await subject.service.exportRegistry(registry.id, {});
+  expect(one.items[0]?.kind).toBe('plugin');
+  if (one.items[0]?.kind !== 'plugin') throw new Error('expected plugin');
+  expect(one.items[0].package.source).toMatchObject({ registryId: registry.id, itemId: item.itemId, version: 1 });
+  const unchanged = await subject.service.previewItem(registry.id, request);
+  expect(unchanged.sameAsCurrent).toBe(true);
+  expect((await subject.service.addItem(registry.id, { ...request, digest: unchanged.digest })).itemVersion).toBe(1);
+  source.edit();
+  const next = await subject.service.previewItem(registry.id, request);
+  expect(next.version).toBe(2);
+  expect(next.updateNotice).toContain('version 2');
+  expect(next.changes?.entries.length).toBeGreaterThan(0);
+  await subject.service.addItem(registry.id, { ...request, digest: next.digest });
+  const exported = await subject.service.exportRegistry(registry.id, {});
+  expect(exported.items[0]?.itemVersion).toBe(2);
+  expect(JSON.stringify(one)).not.toContain('changed: true');
+  expect(JSON.stringify(await subject.service.list())).not.toContain('export default');
+  await expect(subject.service.linkSubject({ itemId: item.itemId, version: 2 })).rejects.toThrow(
+    'signed registry file',
+  );
+});
+
+test('a new approval between review and publish invalidates the review, and a missing provider refuses exports', async () => {
+  const source = sourceProvider();
+  let on = true;
+  const subject = await rig({ parts: () => (on ? source.provider : undefined) });
+  const registry = await subject.service.create({ name: 'Team' });
+  const request = { source: { kind: 'plugin' as const, plugin: 'standup' } };
+  const before = await subject.service.previewItem(registry.id, request);
+  source.edit();
+  await expect(subject.service.addItem(registry.id, { ...request, digest: before.digest })).rejects.toThrow(
+    'changed since you previewed',
+  );
+  const current = await subject.service.previewItem(registry.id, request);
+  await subject.service.addItem(registry.id, { ...request, digest: current.digest });
+  on = false;
+  await expect(subject.service.exportRegistry(registry.id, {})).rejects.toThrow('Plugin Host');
+});

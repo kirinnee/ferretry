@@ -68,12 +68,14 @@ const RegistrySourceToolSchema = z.strictObject({
   name: RegistryItemNameSchema,
   package: RegistryPackageSchema,
 });
+const RegistrySourcePluginSchema = z.strictObject({ kind: z.literal('plugin'), plugin: RegistryItemNameSchema });
 
 /** What a person points at to add to a registry. */
 export const RegistryItemSourceSchema = z.discriminatedUnion('kind', [
   RegistrySourceSkillSchema,
   RegistrySourceMcpSchema,
   RegistrySourceToolSchema,
+  RegistrySourcePluginSchema,
 ]);
 export type RegistryItemSource = z.infer<typeof RegistryItemSourceSchema>;
 
@@ -82,6 +84,7 @@ export const RegistrySourceReferenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('skill'), path: z.string().min(1).max(4_096) }),
   z.strictObject({ kind: z.literal('mcp'), id: z.string().min(1).max(128), name: z.string().min(1).max(256) }),
   z.strictObject({ kind: z.literal('tool'), name: RegistryItemNameSchema, digest: RegistryDigestSchema }),
+  z.strictObject({ kind: z.literal('plugin'), name: RegistryItemNameSchema }),
 ]);
 export type RegistrySourceReference = z.infer<typeof RegistrySourceReferenceSchema>;
 
