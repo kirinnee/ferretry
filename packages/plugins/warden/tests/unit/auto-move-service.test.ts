@@ -2314,6 +2314,25 @@ describe('keeping the exact model when moving logins', () => {
     }
   });
 
+  it('should hold a model that becomes unreadable at the final gate and retry the same episode after recovery', async () => {
+    let reads = 0;
+    const it_ = subject({
+      facts: async () => modelFacts(),
+      launchOf: async () => (++reads === 2 ? undefined : { model: 'exact-model' }),
+    });
+
+    const held = await run(it_);
+    should(it_.recorded.moves).be.empty();
+    should(it_.recorded.proposed).be.empty();
+    should(
+      held.actions.some(action => action.outcome === 'held' && action.detail.includes('could not be established')),
+    ).equal(true);
+
+    const recovered = await run(it_);
+    should([...recovered.moved]).deepEqual(['s1']);
+    should(it_.recorded.keeps).deepEqual([{ model: 'exact-model' }]);
+  });
+
   it('should refuse an approval whose live model is unknown, changed or unreadable, and move on the live one', async () => {
     type Launch = { readonly model: string; readonly effort?: string } | undefined;
     for (const later of [
