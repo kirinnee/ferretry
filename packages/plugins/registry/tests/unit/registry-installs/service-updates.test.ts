@@ -1,3 +1,4 @@
+import { signedVersion } from './service-support.ts';
 import { beforeAll, describe, it } from 'bun:test';
 import type {
   RegistryInstallPreview,
@@ -104,8 +105,8 @@ describe('moving to any offered version: the signed list', () => {
     const preview = await r.service.preview('project', await viaList({ offered: [v1(), v2(), v3()], chosen: v2() }));
     should(preview.provenance.version).equal(2);
     const installed = await applyPreview(r, preview);
-    should(installed.install.provenance.version).equal(2);
-    should(r.store.state.installs[0]?.provenance.version).equal(2);
+    should(signedVersion(installed.install.provenance)).equal(2);
+    should(signedVersion(r.store.state.installs[0]?.provenance)).equal(2);
     should(r.folders.folders.get(FOLDER)?.get('SKILL.md')).equal('# v2\n');
   });
 
@@ -257,7 +258,7 @@ describe('moving to any offered version: the signed list', () => {
     should(chosen.warnings[0]?.code).equal('older-version');
     should(chosen.replaces?.version).equal(3);
     const installed = await applyPreview(r, chosen);
-    should(installed.install.provenance.version).equal(2);
+    should(signedVersion(installed.install.provenance)).equal(2);
     should(r.store.state.installs).have.length(1);
   });
 
@@ -466,7 +467,7 @@ describe('local edits: keep or replace', () => {
     );
     const installed = await applyPreview(r, preview);
     should(r.folders.folders.get(FOLDER)?.get('SKILL.md')).equal('# v2\n');
-    should(installed.install.provenance.version).equal(2);
+    should(signedVersion(installed.install.provenance)).equal(2);
     should(r.store.state.installs).have.length(1);
   });
 
@@ -483,7 +484,7 @@ describe('local edits: keep or replace', () => {
     should(error.code).equal('registry_install_edited');
     should(error.message).match(/after the changes were reviewed/u);
     should(r.folders.folders.get(FOLDER)?.get('SKILL.md')).equal('mine, and then some');
-    should(r.store.state.installs[0]?.provenance.version).equal(1);
+    should(signedVersion(r.store.state.installs[0]?.provenance)).equal(1);
   });
 
   it('should refuse a file edited after a review that saw no edits', async () => {
@@ -616,7 +617,7 @@ describe('local edits: keep or replace', () => {
       GOVERNANCE,
       STEP_UP,
     );
-    should(installed.install.provenance.version).equal(2);
+    should(signedVersion(installed.install.provenance)).equal(2);
   });
 
   it('should refuse a stored component edited again after the review', async () => {
@@ -758,7 +759,7 @@ describe('stay and skip', () => {
     await r.service.setPrefs('project', installed.install.installId, { hold: true });
     r.prefs.failWrite = new RegistryInstallStateError('registry-install-prefs.json is damaged');
     const { installed: next } = await install(r, skillV(2));
-    should(next.install.provenance.version).equal(2);
+    should(signedVersion(next.install.provenance)).equal(2);
     should(r.store.state.installs).have.length(1);
   });
 
@@ -792,7 +793,7 @@ describe('an edit undone after the review', () => {
     );
     r.folders.folders.get(FOLDER)?.set('SKILL.md', '# v1\n');
     const installed = await applyPreview(r, preview);
-    should(installed.install.provenance.version).equal(2);
+    should(signedVersion(installed.install.provenance)).equal(2);
     should(r.folders.folders.get(FOLDER)?.get('SKILL.md')).equal('# v2\n');
   });
 
@@ -815,7 +816,7 @@ describe('an edit undone after the review', () => {
       GOVERNANCE,
       STEP_UP,
     );
-    should(installed.install.provenance.version).equal(2);
+    should(signedVersion(installed.install.provenance)).equal(2);
   });
 
   it('should apply a project server whose entry was put back', async () => {
@@ -836,7 +837,7 @@ describe('an edit undone after the review', () => {
       GOVERNANCE,
       STEP_UP,
     );
-    should(installed.install.provenance.version).equal(2);
+    should(signedVersion(installed.install.provenance)).equal(2);
   });
 });
 

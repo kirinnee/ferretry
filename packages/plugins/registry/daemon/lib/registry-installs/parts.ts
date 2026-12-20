@@ -24,6 +24,7 @@ interface PlannedPart {
 }
 
 export interface RegistryPartsPlan {
+  readonly replaceEdited?: true;
   readonly target: RegistryInstallTarget;
   readonly parts: readonly PlannedPart[];
   readonly previous: readonly RegistryPartReceipt[];
@@ -43,6 +44,12 @@ const same = (left: unknown, right: unknown): boolean => {
 export class RegistryPartInstalls {
   constructor(private readonly resolve: (kind: string) => RegistryPartProvider | undefined) {}
 
+  async removed(receipts: readonly RegistryPartReceipt[]): Promise<boolean> {
+    for (const receipt of receipts)
+      if ((await this.resolve(receipt.part.kind)?.status?.(receipt)) === 'removed') return true;
+    return false;
+  }
+
   #provider(kind: string): RegistryPartProvider {
     const provider = this.resolve(kind);
     if (provider === undefined || provider.kind !== kind)
@@ -57,6 +64,7 @@ export class RegistryPartInstalls {
     parts: readonly RegistryPart[],
     target: RegistryInstallTarget,
     previous: readonly RegistryPartReceipt[] = [],
+    replaceEdited?: true,
   ): Promise<RegistryPartsPlan> {
     const planned: PlannedPart[] = [];
     const destinations = new Set<string>();
@@ -68,7 +76,12 @@ export class RegistryPartInstalls {
       if (prior !== undefined && (prior.part.kind !== part.kind || !same(prior.target, target)))
         refuse('A part changed its provider or target. Remove the earlier install first.');
       const provider = this.#provider(part.kind);
-      const prepared = await provider.prepare({ part, target, previous: prior });
+      const prepared = await provider.prepare({
+        part,
+        target,
+        previous: prior,
+        ...(replaceEdited === true ? { replaceEdited } : {}),
+      });
       const view = RegistryPartPreviewSchema.parse(prepared.view);
       if (destinations.has(view.destination)) refuse('Two parts write the same destination. Nothing was written.');
       destinations.add(view.destination);
@@ -77,7 +90,7 @@ export class RegistryPartInstalls {
     // Check removals before offering a review too: an unavailable kind cannot leave half an update behind.
     for (const receipt of previous.filter(receipt => !ids.has(receipt.part.id)))
       await this.#provider(receipt.part.kind).prepareRemove(receipt);
-    return { parts: planned, target, previous };
+    return { parts: planned, target, previous, ...(replaceEdited === true ? { replaceEdited } : {}) };
   }
 
   async install<T>(
@@ -86,6 +99,7 @@ export class RegistryPartInstalls {
     provenance: RegistryProvenance,
     governance: CallerGovernance | undefined,
     persist: (receipts: readonly RegistryPartReceipt[]) => Promise<T>,
+    publicDoor = false,
   ): Promise<T> {
     const prepared: { part: RegistryPart; operation: RegistryPreparedPart }[] = [];
     // Re-resolve every provider and re-read every destination before the FIRST write.
@@ -96,7 +110,13 @@ export class RegistryPartInstalls {
         part: entry.part,
         target: plan.target,
         previous: plan.previous.find(receipt => receipt.part.id === entry.part.id),
+        ...(plan.replaceEdited === true ? { replaceEdited: true } : {}),
       });
+      if (publicDoor && operation.view.trustedSourceOnly === true)
+        throw new RegistryItemRefusal(
+          'registry_not_installable',
+          'This part requires a trusted source; install it from a registry you joined.',
+        );
       if (!same(RegistryPartPreviewSchema.parse(operation.view), entry.view))
         refuse('A part changed after review. Preview the item again. Nothing was written.');
       prepared.push({ part: entry.part, operation });

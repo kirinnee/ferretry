@@ -1,3 +1,4 @@
+import { publicOriginWords } from '../../../contract/wire/provenance-words.ts';
 /**
  * What a skill or MCP row says about registries, worked out from the two lists the machine already
  * answers: its own registries and the installs it recorded. Pure functions; the row only draws them.
@@ -82,6 +83,19 @@ export const versionChip = (version: number): string => `v${version}`;
 export function rowChips(installs: readonly RegistryInstall[], matches: readonly OwnedMatch[]): RowChips {
   const [install] = installs;
   if (install !== undefined) {
+    if (install.removed === true)
+      return {
+        version: null,
+        from: {
+          text: 'Removed in Settings › Plugins',
+          title: 'Uninstall forgets this receipt and leaves local plugins untouched.',
+        },
+      };
+    if (install.provenance.source === 'public')
+      return {
+        version: null,
+        from: { text: publicOriginWords(install.provenance), title: publicOriginWords(install.provenance) },
+      };
     const publisher = revealHidden(install.provenance.publisherName);
     return {
       version: null,
@@ -103,4 +117,6 @@ export const canAdd = (installs: readonly RegistryInstall[]): boolean => install
 
 /** The ⋯ menu's label for Uninstall: bare for the usual one install, naming the registry when there are several. */
 export const removeLabel = (install: RegistryInstall, several: boolean): string =>
-  several ? `Uninstall (from ${revealHidden(install.provenance.registryName)})` : 'Uninstall';
+  several
+    ? `Uninstall (from ${revealHidden(install.provenance.source === 'registry' ? install.provenance.registryName : new URL(install.provenance.url).hostname)})`
+    : 'Uninstall';

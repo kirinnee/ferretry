@@ -69,11 +69,15 @@ export interface RegistryPartProvider {
   approvedReader?(read: () => Promise<readonly RegistryApprovedPart[]>): void;
   /** Validate portable publisher bytes using the same parser as prepare, without a destination, writes or builds. */
   check?(part: RegistryPart): Promise<void>;
+  /** A receipt may outlive removal through its owning plugin's settings. It remains forgettable, not a live install. */
+  status?(receipt: RegistryPartReceipt): Promise<'removed' | undefined>;
   /** Parse your own payload. Preparation reads only: no writes, downloads, processes or secret use. */
   prepare(input: {
     readonly part: RegistryPart;
     readonly target: RegistryInstallTarget;
     readonly previous: RegistryPartReceipt | undefined;
+    /** The owner's held review chose to replace local edits. Tools and ACP may ignore this choice. */
+    readonly replaceEdited?: true;
   }): Promise<RegistryPreparedPart>;
   prepareRemove(receipt: RegistryPartReceipt): Promise<RegistryPreparedRemoval>;
 }
