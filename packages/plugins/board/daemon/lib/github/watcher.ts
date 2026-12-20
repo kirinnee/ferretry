@@ -516,9 +516,8 @@ export class GitHubWatcher {
             Date.parse(pr.observation.mergedAt ?? '') >= Date.parse(task.createdAt));
         // A PR only this task holds, linked under an older spec version, is its own to take up again (the branch is the kept one).
         const taking =
-          pr.observation.state === 'open' &&
           holders.get(key) === 1 &&
-          reassociation(task, link => prKey(link.repo, link.number) === key).kind === 'move';
+          reassociation(task, pr.observation.url, this.ports.clock.now(), pr.observation).kind === 'move';
         if (!fresh || (claimed.has(key) && !taking)) continue;
         claimed.add(key);
         link.push({ url: pr.observation.url, because: candidate.because });

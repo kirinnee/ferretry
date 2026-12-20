@@ -17,7 +17,7 @@
  * Guard: `tests/unit/board/pr-selection.test.ts` fails when a board daemon or app file outside this module reads the raw list
  * (`links.prs`).
  */
-import type { BoardPrStateFilter, PrLink } from './wire.ts';
+import { type BoardPrStateFilter, type PrLink, prUrlParts } from './wire.ts';
 import { linkedUnder, prCoversSpec } from './work-lanes.ts';
 import type { WorkBlock } from './work-wire.ts';
 
@@ -26,9 +26,42 @@ type WithLinks<Pr> = {
   readonly links: { readonly prs: readonly Pr[] };
 };
 
-/** The PRs that speak for the spec that stands. */
+/**
+ * ONE PR IDENTITY: GitHub (host, owner and repository) names ignore case, so `/o/r/pull/7` and `/O/R/pull/7` are the same PR. Link,
+ * watcher, cache, merge gate and shipping unit all key a PR by this and by nothing else.
+ */
+export const prIdentity = (repo: string, number: number): string =>
+  `github.com/${repo.toLowerCase()}#${String(number)}`;
+
+/** The identity a GitHub PR URL names, or `null` when it is not one. */
+export const prIdentityOfUrl = (url: string): string | null => {
+  const parts = prUrlParts(url);
+  return parts === null ? null : prIdentity(parts.repo, parts.number);
+};
+
+/** Whether two spellings name the same PR. */
+export const samePr = (left: string, right: string): boolean => {
+  const a = prIdentityOfUrl(left);
+  return a !== null && a === prIdentityOfUrl(right);
+};
+
+/** Whether a row was linked again for the spec that stands and its merge is older than that link: the older version's merge, not this one's. */
+const mergedBeforeRelink = (pr: {
+  readonly mergedAt: string | null;
+  readonly reassociatedAt?: string | undefined;
+}): boolean =>
+  pr.reassociatedAt !== undefined && pr.mergedAt !== null && !(Date.parse(pr.mergedAt) > Date.parse(pr.reassociatedAt));
+
+/** The PRs that speak for the spec that stands: linked under it, and (when linked again) not merged before that link. */
 export const livePrs = <Pr extends object = PrLink>(task: WithLinks<Pr>): readonly Pr[] =>
-  task.links.prs.filter(pr => prCoversSpec(pr as { readonly specVersion?: number | undefined }, task.work));
+  task.links.prs.filter(
+    pr =>
+      prCoversSpec(pr as { readonly specVersion?: number | undefined }, task.work) &&
+      !mergedBeforeRelink(pr as { readonly mergedAt: string | null; readonly reassociatedAt?: string | undefined }),
+  );
+
+/** Whether a row is a re-association whose merge predates its link: it is dropped, with a note, the moment a poll shows it. */
+export const staleRelink = (pr: PrLink): boolean => mergedBeforeRelink(pr);
 
 /** What re-associating a PR with the spec that stands came to: the row to add, no row to add (it is live or unknown), or a refusal that says why. */
 export type Reassociation =
@@ -37,39 +70,74 @@ export type Reassociation =
   | { readonly kind: 'none' }
   | { readonly kind: 'refused'; readonly reason: string };
 
+/** What GitHub just said of the PR (a poll's observation), when the caller has it: fresher than the cached row. */
+export interface FreshPr {
+  readonly state: 'open' | 'closed' | 'merged';
+  readonly headRef?: string | undefined;
+}
+
 /**
- * Whether the PR `matches` names, linked under an older version of the spec, may be linked again for the one that stands. It may when
- * it is open (or not yet polled), and the task keeps the branch it was opened from. A PR GitHub says came from another branch, a
- * merged or closed one, and a task with no kept branch are refused with the reason; the caller says it.
+ * Whether the PR `url` names, linked under an older version of the spec, may be linked again for the one that stands. It may when it
+ * is open (as GitHub last said: a fresh observation wins over the cached row) and the task keeps the branch it was opened from. A
+ * merged or closed PR, one from another branch, and a task with no kept branch are refused with the reason; the caller says it. The
+ * new row starts with NO evidence: no checks, no merge, never polled, stamped with `now` as its boundary.
  */
 export const reassociation = (
   task: {
     readonly work?: WorkBlock | undefined;
     readonly links: { readonly prs: readonly PrLink[]; readonly branch: string | null };
   },
-  matches: (pr: PrLink) => boolean,
+  url: string,
+  now: string,
+  fresh?: FreshPr,
 ): Reassociation => {
-  const rows = task.links.prs.filter(matches);
+  const rows = task.links.prs.filter(pr => samePr(pr.url, url));
   if (rows.length === 0) return { kind: 'none' };
   if (rows.some(pr => prCoversSpec(pr, task.work))) return { kind: 'live' };
   const row = rows[rows.length - 1] as PrLink;
   const { branch } = task.links;
-  if (row.state !== 'open' && row.state !== 'unknown')
+  // A merged PR never carries a revised spec; a closed one may have been reopened, so GitHub's fresh word beats the cached row's.
+  const state = row.state === 'merged' || fresh?.state === 'merged' ? 'merged' : (fresh?.state ?? row.state);
+  const head = fresh?.headRef ?? row.headRefName;
+  if (state !== 'open' && state !== 'unknown')
     return {
       kind: 'refused',
-      reason: `PR #${String(row.number)} is ${row.state}: link the PR that carries the revised spec`,
+      reason: `PR #${String(row.number)} is ${state}: link the PR that carries the revised spec`,
     };
   if (branch === null)
     return {
       kind: 'refused',
       reason: `the task keeps no branch to carry PR #${String(row.number)} to the revised spec: link its branch first`,
     };
-  if (row.headRefName !== undefined && row.headRefName !== branch)
+  if (head !== undefined && head !== branch)
     return {
       kind: 'refused',
-      reason: `PR #${String(row.number)} was opened from ${row.headRefName}, not the task's kept branch ${branch}`,
+      reason: `PR #${String(row.number)} was opened from ${head}, not the task's kept branch ${branch}`,
     };
-  return { kind: 'move', row: { ...row, ...linkedUnder(task.work) } };
+  const {
+    checksRevision: _checks,
+    changes: _kind,
+    changesRevision: _at,
+    mergedAt: _m,
+    mergeSha: _s,
+    releasedIn: _r,
+    ...kept
+  } = row;
+  return {
+    kind: 'move',
+    row: {
+      ...kept,
+      state: 'unknown',
+      draft: false,
+      checks: 'none',
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: null,
+      reassociatedAt: now,
+      ...linkedUnder(task.work),
+    },
+  };
 };
 
 const unmerged = (pr: PrLink): boolean => pr.state === 'open' || pr.state === 'unknown';

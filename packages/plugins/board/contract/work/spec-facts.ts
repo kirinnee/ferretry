@@ -23,12 +23,46 @@ const NO_UNDO =
 const HAS_UNDO = /\b(?:undo|rollback|roll back|revert|restore)\b/iu;
 /** A bound written as "none" is no bound. */
 const NO_BOUND = /^(?:none|n\/a|no bound|unbounded|unlimited|tbd)\b/iu;
+/** Words that are no limit at all: "until we know", "as needed", "open-ended", "unknown": the stop is left to nobody. */
+const VAGUE_BOUND =
+  /\buntil\s+(?:we|i|you|they|it|someone|somebody)\s+(?:know|knows|learn|learns|find|finds|understand|understands|figure|figures|decide|decides|are|is|have|has|get|gets)\b|\b(?:as\s+(?:long|much|little)\s+as\s+(?:needed|necessary|required)|as\s+needed|when\s+(?:done|finished)|open[- ]ended|unknown|to\s+be\s+(?:decided|determined|defined)|whatever\s+it\s+takes|no\s+limit)\b/iu;
+/** A quantity: a digit, a spelled number, or money. */
+const QUANTITY =
+  /[0-9$€£]|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|dozen|half|single)\b/iu;
+/** A named stopping event: the bound ends when something concrete happens. */
+const STOP_EVENT = /\b(?:until|when|once|after|before|at)\s+(?:the|a|an|this|that|its|their|my|our)\s+\S+/iu;
+/** What an undo clause may hold and still say nothing: "TBD", "n/a", "unknown", "?", nothing at all. */
+const PLACEHOLDER =
+  /^(?:tbd|tba|todo|to\s+do|n\/?a|na|none|no|nothing|unknown|unsure|unclear|not\s+(?:known|sure|decided|yet\s+\w+)|to\s+be\s+(?:decided|determined|defined|confirmed|written)|\?+|-+|…|\.{2,}|)$/iu;
+/** An undo, rollback, revert or restore LABEL and what follows it, up to the end of its sentence. */
+const UNDO_CLAUSE = /\b(?:undo|rollback|roll back|revert|restore)\b\s*[:=—–-]\s*([^;\n]*?)(?:[.!](?=\s|$)|;|$)/giu;
 const SOURCES: readonly string[] = DECISION_SOURCES;
 const MARK = /(?:^|[\s[(:—–-])(owner|lead|rule|new)[\])\s.,;]*$/iu;
-/** A row that says there is nothing decided: no decision to ask about. */
-const NO_DECISION = /^(?:none|n\/a|nothing|no decisions?)\b/iu;
+/** A row that says there is nothing decided: no decision to ask about. It is the WHOLE sentence: "None of the templates cover it" is a decision. */
+const NO_DECISION = /^[-*+\s]*(?:none|n\/a|nothing|no\s+decisions?(?:\s+(?:needed|required|yet))?)[\s.!,;:]*$/iu;
 /** A `(new)` mark written anywhere in a row, however the row ends. */
 const NEW_MARK = /[([]\s*new\s*[)\]]/iu;
+
+/** Whether a row says there is nothing decided: an explicit `(new)` mark wins first, and only a whole-sentence sentinel counts. */
+const saysNoDecision = (words: string): boolean =>
+  !NEW_MARK.test(words) && NO_DECISION.test(words.replace(/[*_`]/gu, '').trim());
+
+/** Whether a step's words say how to undo it: an undo word, no "no undo", and no undo clause left unresolved ("Undo: TBD"). */
+const undoable = (words: string): boolean => {
+  if (!HAS_UNDO.test(words) || NO_UNDO.test(words)) return false;
+  for (const clause of words.matchAll(UNDO_CLAUSE)) {
+    if (
+      PLACEHOLDER.test(
+        (clause[1] ?? '')
+          .replace(/[*_`]/gu, '')
+          .trim()
+          .replace(/[.!]+$/u, ''),
+      )
+    )
+      return false;
+  }
+  return true;
+};
 
 /** The acts steps of an `act` spec: one per top-level item (its own lines decide its undo), one per prose line that says no undo. */
 const stepsOf = (markdown: string): ApprovalInput['steps'] => {
@@ -36,7 +70,7 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
   if (read === undefined) return [];
   const items = read.groups.map(group => {
     const words = group.lines.join(' ');
-    return { undo: HAS_UNDO.test(words) && !NO_UNDO.test(words) };
+    return { undo: undoable(words) };
   });
   const hidden = read.prose.filter(line => NO_UNDO.test(line)).map(() => ({ undo: false }));
   const steps = [...items, ...hidden];
@@ -59,9 +93,9 @@ const decisionsOf = (markdown: string): readonly DecisionSource[] => {
   if (read === undefined) return [];
   return [
     ...read.groups
-      .filter(group => !NO_DECISION.test(group.text))
+      .filter(group => !saysNoDecision(group.text))
       .map(group => (group.lines.some(line => NEW_MARK.test(line)) ? 'new' : sourceOf(group.text))),
-    ...read.prose.filter(line => !NO_DECISION.test(line)).map(sourceOf),
+    ...read.prose.filter(line => !saysNoDecision(line)).map(sourceOf),
   ];
 };
 
@@ -73,19 +107,17 @@ const boundValue = (line: string): string =>
     .replace(/^[A-Za-z][A-Za-z ]{0,24}[:=]\s*/u, '')
     .trim();
 
+/** One bound line is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". */
+const isRealLimit = (value: string): boolean =>
+  value !== '' && !NO_BOUND.test(value) && !VAGUE_BOUND.test(value) && (QUANTITY.test(value) || STOP_EVENT.test(value));
+
 /**
  * The `Bound` section says a bound: at least one of its lines, read without list marker or label, is words that are not
  * "none". A list of "None" is no bound; a list with one real limit is bounded.
  */
 export const boundStatedIn = (markdown: string): boolean => {
   const bound = specSection(markdown, 'Bound');
-  return (
-    bound !== undefined &&
-    bound
-      .split('\n')
-      .map(boundValue)
-      .some(value => value !== '' && !NO_BOUND.test(value))
-  );
+  return bound !== undefined && bound.split('\n').map(boundValue).some(isRealLimit);
 };
 
 /** What the spec says its bound is, as written (blank edges trimmed), or `undefined` when it has no `Bound` section. */

@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import type { Task, TaskEvent, TaskGate, LaneSet, PrLink, ReleasedIn } from '../../../contract/index.ts';
 import should from 'should';
+import { samePr } from '../../../contract/pr-selection.ts';
 import {
   applyPrUpdate,
   BoardError,
@@ -10,7 +11,6 @@ import {
   PR_POLL_LABEL_REFRESH_MS,
   type PrObservation,
   type PrUpdate,
-  samePr,
   tryItVerdict,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, lanes, MemoryBoardStore, NOW, PROJECT, withHistory, world } from './support.ts';

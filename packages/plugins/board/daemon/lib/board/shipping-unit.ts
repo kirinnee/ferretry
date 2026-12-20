@@ -15,7 +15,7 @@
  */
 import type { Task, PrLink } from '../../../contract/index.ts';
 import type { BoardIndex } from './graph.ts';
-import { livePrs } from '../../../contract/pr-selection.ts';
+import { livePrs, prIdentity } from '../../../contract/pr-selection.ts';
 
 /** A PR still in flight: open, or linked but not polled yet. */
 const inFlight = (pr: Pick<PrLink, 'state'>): boolean => pr.state === 'open' || pr.state === 'unknown';
@@ -24,7 +24,7 @@ const inFlight = (pr: Pick<PrLink, 'state'>): boolean => pr.state === 'open' || 
 const shipsItsOwn = (task: Pick<Task, 'links' | 'work'>): boolean =>
   livePrs(task).some(pr => inFlight(pr) || pr.state === 'merged');
 
-const prKey = (pr: Pick<PrLink, 'repo' | 'number'>): string => `${pr.repo.toLowerCase()}#${String(pr.number)}`;
+const prKey = (pr: Pick<PrLink, 'repo' | 'number'>): string => prIdentity(pr.repo, pr.number);
 
 /** The units of one board read. Memoised per task id; build one per read, never keep it. */
 export class ShippingUnits {

@@ -13,6 +13,9 @@ import {
   type Task,
   livePrs,
   prHistory,
+  prIdentity,
+  prIdentityOfUrl,
+  samePr,
   PrLinkSchema,
   tryItText,
   workSpecOf,
@@ -218,5 +221,47 @@ describe('the try-it guide says where the spec that stands is, not where an olde
     expect(guide([old])).not.toContain('pull/1');
     expect(guide([old, now])).toContain('Not merged yet, so not shipped: https://github.com/o/r/pull/2');
     expect(guide([old, now])).not.toContain('pull/1');
+  });
+});
+
+describe('one PR identity', () => {
+  it('should read host, owner and repository without case, and the number exactly', () => {
+    expect(samePr('https://github.com/o/r/pull/7', 'https://github.com/O/R/pull/7')).toBe(true);
+    expect(samePr('https://github.com/o/r/pull/7', 'https://github.com/o/r/pull/8')).toBe(false);
+    expect(samePr('https://github.com/o/r/pull/7', 'not a pr')).toBe(false);
+    expect(prIdentity('O/R', 7)).toBe('github.com/o/r#7');
+    expect(prIdentityOfUrl('https://github.com/O/R/pull/7')).toBe(prIdentity('o/r', 7));
+  });
+
+  it('should leave a re-linked row that merged before its link out of the live PRs', () => {
+    const task = workTask(
+      { spec: v2 },
+      {
+        links: links(
+          prLink(7, 'o/r', {
+            specVersion: 2,
+            reassociatedAt: '2026-10-30T10:00:00.000Z',
+            state: 'merged',
+            mergedAt: '2026-10-30T09:59:00.000Z',
+            mergeSha: 'a'.repeat(40),
+          } as never),
+        ).links,
+      },
+    );
+    expect(livePrs(task)).toEqual([]);
+  });
+});
+
+describe('guard: project placement reads live PRs only', () => {
+  const github = join(import.meta.dir, '../../../daemon/lib/github');
+  const text = (name: string) => readFileSync(join(github, name), 'utf8');
+
+  it('should place a task by livePrs in the plan, and never read the history in the refiler', () => {
+    const plan = text('plan.ts');
+    const body = plan.slice(plan.indexOf('export const refileTargets'));
+    expect(body).toContain('livePrs(task)');
+    expect(body.slice(0, body.indexOf('\n  });'))).not.toContain('prHistory');
+    expect(text('unfiled.ts')).not.toContain('prHistory');
+    expect(text('unfiled.ts')).not.toMatch(/links\.prs/u);
   });
 });

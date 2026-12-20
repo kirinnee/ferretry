@@ -827,8 +827,7 @@ const link = (
   };
   const { links } = task;
   if (action.pr !== undefined) {
-    const same = (pr: PrLink): boolean => pr.url === action.pr;
-    const again = reassociation(task, same);
+    const again = reassociation(task, action.pr, context.now);
     if (again.kind === 'live') already(action.pr);
     if (again.kind === 'refused')
       throw new BoardError(

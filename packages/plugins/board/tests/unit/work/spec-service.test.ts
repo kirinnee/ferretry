@@ -924,3 +924,62 @@ describe('a revised spec keeps its branch, so it keeps that branch’s open PR (
     for (const world of [merged, other, none]) should(livePrs(stored(world, F1))).have.length(0);
   });
 });
+
+describe('re-association is one canonical PR, with no evidence carried over (r6)', () => {
+  const lower = 'https://github.com/o/r/pull/7';
+  const upper = 'https://github.com/O/R/pull/7';
+  const v1Pr = (over: Record<string, unknown> = {}) =>
+    ({
+      url: lower,
+      number: 7,
+      repo: 'o/r',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      checksRevision: 'c'.repeat(40),
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: NOW,
+      specVersion: 1,
+      ...over,
+    }) as never;
+  const revised = async (pr: unknown) => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(
+        record,
+        { links: { prs: [pr as never], branch: 'feature/a', commits: [], docs: [] } },
+        { stage: 'work', spec: stored1(spec(record), 1, { via: 'owner', at: NOW, by: 'owner' }) },
+      ),
+    ]);
+    await world.spec.supersede(F1, { words: 'bigger' }, OWNER);
+    return world;
+  };
+
+  it('should read /o/r/pull/7 and /O/R/pull/7 as one PR, in the link action', async () => {
+    const world = await revised(v1Pr());
+
+    await world.board.act(F1, { action: 'link', pr: upper }, OWNER);
+
+    should(livePrs(stored(world, F1)).map(pr => pr.number)).deepEqual([7]);
+    should((await refusal(world.board.act(F1, { action: 'link', pr: lower }, OWNER))).message).match(/already links/u);
+    should((await refusal(world.board.act(F1, { action: 'link', pr: upper }, OWNER))).message).match(/already links/u);
+  });
+
+  it('should refuse a merged PR in either spelling, and carry no checks, merge or poll over to the new row', async () => {
+    const merged = await revised(v1Pr({ state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) }));
+    for (const url of [lower, upper])
+      should((await refusal(merged.board.act(F1, { action: 'link', pr: url }, OWNER))).message).match(/is merged/u);
+    should(livePrs(stored(merged, F1))).have.length(0);
+
+    const open = await revised(v1Pr());
+    await open.board.act(F1, { action: 'link', pr: lower }, OWNER);
+    const row = livePrs(stored(open, F1))[0];
+    should(row?.checks).equal('none');
+    should(row?.checksRevision).equal(undefined);
+    should(row?.polledAt).equal(null);
+    should(row?.state).equal('unknown');
+    should(row?.reassociatedAt).equal(NOW);
+  });
+});

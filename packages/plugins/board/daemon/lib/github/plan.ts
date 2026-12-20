@@ -23,7 +23,7 @@ import {
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { LaneSets } from '../board/index.ts';
-import { prHistory } from '../../../contract/pr-selection.ts';
+import { livePrs, prHistory, prIdentity } from '../../../contract/pr-selection.ts';
 
 /** About once a minute while a repository has an open PR linked. */
 export const POLL_OPEN_MS = 60_000;
@@ -113,7 +113,7 @@ export const isLinkable = (task: Task, laneSets: LaneSets): boolean =>
 export const repoKey = (repo: string): string => repo.toLowerCase();
 
 /** A PR as a key, across every task: `owner/name#number`, case-folded. */
-export const prKey = (repo: string, number: number): string => `${repoKey(repo)}#${String(number)}`;
+export const prKey = (repo: string, number: number): string => prIdentity(repo, number);
 
 /**
  * Whether someone, not the daemon, put the task on the Unfiled board on purpose: its last refile there was
@@ -132,7 +132,7 @@ export interface RefileTarget {
 }
 
 /**
- * The Unfiled tasks a registered project's repository claims, and where: the first of the task's PRs whose
+ * The Unfiled tasks a registered project's repository claims, and where: the first of the task's PRs of the spec that stands whose
  * repository a project owns decides. `owners` maps a case-folded `owner/name` to the project registered for
  * it first. Applies at once: a task that belongs on a board never waits on the Unfiled one.
  */
@@ -143,7 +143,7 @@ export const refileTargets = (
 ): readonly RefileTarget[] =>
   tasks.flatMap(task => {
     if (!isRefilable(task, laneSets)) return [];
-    const pr = prHistory(task).find(link => owners.has(repoKey(link.repo)));
+    const pr = livePrs(task).find(link => owners.has(repoKey(link.repo)));
     const owner = pr === undefined ? undefined : owners.get(repoKey(pr.repo));
     if (pr === undefined || owner === undefined) return [];
     return [

@@ -286,6 +286,12 @@ export const PrLinkSchema = z
      * a task with no spec.
      */
     specVersion: PositiveIntegerSchema.optional(),
+    /**
+     * When this row was linked AGAIN for the spec version that stands (a retained branch's open PR carried over a revised spec). The
+     * boundary of its evidence: a merge timestamped at or before it, and any check read before it, is the older version's and never
+     * builds, checks or proves this one. Absent on a PR linked fresh under its version.
+     */
+    reassociatedAt: InstantSchema.optional(),
   })
   .superRefine((value, context) => {
     const parts = prUrlParts(value.url);

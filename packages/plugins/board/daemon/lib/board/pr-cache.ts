@@ -37,7 +37,7 @@ import {
 import { lastSentBackMs, mergedBefore } from './lane-facts.ts';
 import { type TaskContext, reconcileFacts, requireStanding, triggerMove, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
-import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
+import { prHistory, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
 
 /**
  * How often an unchanged OPEN PR's `polledAt` is rewritten. A poll that learns nothing new does not write the
@@ -113,13 +113,6 @@ const unpolled = (url: string): PrLink | null => {
         releasedIn: null,
         polledAt: null,
       };
-};
-
-/** Whether two spellings name the same PR: GitHub's owner and repository names ignore case. */
-export const samePr = (left: string, right: string): boolean => {
-  const a = prUrlParts(left);
-  const b = prUrlParts(right);
-  return a !== null && b !== null && a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
 };
 
 /** The order a PR lives its triggers in, so one poll that saw several moves the task forward through them. */
@@ -258,7 +251,12 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   const ref = formatTaskRef(task);
   let next = task;
   for (const candidate of update.link) {
-    const again = reassociation(next, pr => samePr(pr.url, candidate.url));
+    const again = reassociation(
+      next,
+      candidate.url,
+      context.now,
+      update.observed.find(entry => samePr(entry.url, candidate.url)),
+    );
     if (again.kind === 'live') continue;
     if (again.kind === 'refused') continue;
     if (again.kind === 'move') {
@@ -285,11 +283,25 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
     );
     next = { ...next, links: { ...next.links, prs: [...prHistory(next), { ...link, ...linkedUnder(next.work) }] } };
   }
-  const allChanges = prHistory(next).map(pr => nextLink(pr, update, context.now));
+  const polled = prHistory(next).map(pr => nextLink(pr, update, context.now));
+  // A row linked again for the spec that stands whose PR GitHub says merged BEFORE that link is the older version's merge: it is
+  // dropped (the older row keeps the record), never counted as the revised spec's build.
+  const allChanges = polled.filter(change => {
+    if (!staleRelink(change.link)) return true;
+    next = withEvent(
+      next,
+      {
+        type: 'note',
+        text: `PR #${String(change.link.number)} merged before it was linked again for spec version ${String(next.work?.spec?.version ?? 1)}, so it cannot build the revised spec: link the PR that carries it`,
+      },
+      context,
+    );
+    return false;
+  });
   const prs = allChanges.map(change => change.link);
   // Every row is kept fresh (it is the record), but only the PRs of the spec that stands nudge, trigger and move the task.
   const changes = allChanges.filter(change => prCoversSpec(change.link, next.work));
-  const linksChanged = prs.some((pr, index) => pr !== prHistory(next)[index]);
+  const linksChanged = prs.length !== prHistory(next).length || prs.some((pr, index) => pr !== prHistory(next)[index]);
   if (linksChanged) next = { ...next, links: { ...next.links, prs } };
   const nudges: PrNudge[] = [];
   for (const change of changes) {
