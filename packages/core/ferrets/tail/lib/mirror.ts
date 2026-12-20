@@ -86,7 +86,12 @@ export interface TailMirror {
   /** The link is down. What was mirrored stays readable. */
   unlink(): void;
   /** Tell the host to tail a ferret's transcript, now and after every return of its link. */
-  attach(ferret: string, harness: string, file: string): Promise<HeadWire | null | undefined>;
+  attach(
+    ferret: string,
+    harness: string,
+    file: string,
+    more?: { readonly format?: string | undefined },
+  ): Promise<HeadWire | null | undefined>;
   detach(ferret: string): Promise<void>;
   registers(ferret: string): RegisterSnapshot | undefined;
   linked(): boolean;
@@ -114,7 +119,7 @@ interface Gone {
   failures: number;
 }
 
-type Attachment = { readonly harness: string; readonly file: string };
+type Attachment = { readonly harness: string; readonly file: string; readonly format?: string };
 
 interface Followed {
   readonly window: TailWindow;
@@ -718,12 +723,12 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       current = undefined;
       quietAll();
     },
-    attach: async (ferret, harness, file) => {
+    attach: async (ferret, harness, file, more) => {
       const detached = gone.get(ferret);
       if (detached !== undefined) quietGone(detached);
       gone.delete(ferret);
       const entry = entryOf(ferret);
-      entry.attach = { harness, file };
+      entry.attach = { harness, file, ...(more?.format === undefined ? {} : { format: more.format }) };
       entry.confirmed = undefined;
       const link = current;
       if (link === undefined) return undefined;

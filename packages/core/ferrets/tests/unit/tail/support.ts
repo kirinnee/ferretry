@@ -32,7 +32,7 @@ import { sqliteDouble } from '../daemon/tail-log/support.ts';
 export { settle };
 
 /** A translator for a transcript of lines like `{"id":"a","text":"hi"}`: whole lines only, one record each. */
-const lineTranslator: Translator<never> = {
+export const lineTranslator: Translator<never> = {
   harness: 'fake',
   translate: ({ input }): TranslatorOutput => {
     if (input.source !== 'transcript')

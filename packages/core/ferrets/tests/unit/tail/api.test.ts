@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TailRecord } from '../../../contract/index.ts';
-import { WireRecordSchema, fromWire, toWire } from '../../../tail/lib/api.ts';
+import { AttachSchema, WireRecordSchema, fromWire, toWire } from '../../../tail/lib/api.ts';
 
 const full: TailRecord = {
   recordId: 'r1',
@@ -26,4 +26,10 @@ describe('the tail wire shapes', () => {
     expect(WireRecordSchema.safeParse({ recordId: 'a', epoch: 1, seq: -1, kind: 'turn' }).success).toBe(false);
     expect(WireRecordSchema.safeParse({ recordId: 'a', epoch: 1, seq: 1, kind: 'nope' }).success).toBe(false);
   });
+});
+
+test('the attach on the wire carries what the file is, and may leave it unsaid', () => {
+  const plain = { ferretId: 'oak', harness: 'kiro', file: '/h/a.jsonl' };
+  expect(AttachSchema.parse(plain)).toEqual(plain);
+  expect(AttachSchema.parse({ ...plain, format: 'acp-v1' })).toEqual({ ...plain, format: 'acp-v1' });
 });
