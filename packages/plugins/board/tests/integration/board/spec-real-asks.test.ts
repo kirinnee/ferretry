@@ -398,3 +398,77 @@ describe('a task made the normal way reaches the owner’s approval in the real 
     expect(approved?.work?.stage).toBe('work');
   });
 });
+
+/** The agendas the topic lists as open, with the tasks each is about: the rows of its Decisions tab. */
+const openRows = async (topic: string) => {
+  const read = await topics.readTopic(topic as never, { existing: false });
+  return await Promise.all(
+    (read?.agendas ?? [])
+      .filter(each => each.state === 'open')
+      .map(async each => ({
+        id: each.id,
+        tasks: (await topics.readAgenda(each.id, { existing: false }))?.agenda.links.tasks,
+      })),
+  );
+};
+
+/**
+ * THE APPROVE ON THE TOPIC PAGE'S DECISIONS ROW (Work E16): the row's panel reads `GET .../spec` (`approvalState`) and presses
+ * `POST .../spec/approve` (`approve`); the topic then reads again. Across the real board and the real Asks: a waiting spec reads
+ * `waiting-owner` + `canApprove` with its version and has an open agenda linked to the task (the row); the press moves the task, writes
+ * `spec-approved` into its history (what the Log shows) and closes that agenda (the row leaves); a press for a replaced version is refused
+ * in the daemon's words and moves nothing; a second press writes no second approval.
+ */
+describe('Approve in place, over the real board and the real Asks', () => {
+  test('a waiting spec shows its version and a yes; the press moves the task, writes the approval and closes the row', async () => {
+    const { made, world, wiring } = await rigged([{ id: id(21), askedBy: 'person' }]);
+    await wiring.service.write(id(21), { markdown: spec() }, OWNER);
+
+    const waiting = await wiring.service.approvalState(id(21), OWNER);
+    expect(waiting).toMatchObject({ state: 'waiting-owner', canApprove: true, version: 1 });
+    expect(await openRows(made.id)).toHaveLength(1);
+    expect((await openRows(made.id))[0]?.tasks).toEqual(['F21']);
+
+    const done = await wiring.service.approve(id(21), { version: waiting.version as number }, OWNER);
+    expect(done.approval).toMatchObject({ state: 'approved' });
+
+    const task = world.store.cards.get(id(21));
+    expect(task?.work?.stage).toBe('work');
+    expect(task?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
+    // The row leaves: the agenda the spec raised is no longer open on the topic.
+    expect(await openRows(made.id)).toEqual([]);
+    expect(await wiring.service.approvalState(id(21), OWNER)).toMatchObject({ state: 'approved', canApprove: false });
+  });
+
+  test('a press for a version the lead has replaced is refused in words, moves nothing, and the new version reads', async () => {
+    const { made, world, wiring } = await rigged([{ id: id(22), askedBy: 'person' }]);
+    await wiring.service.write(id(22), { markdown: spec() }, OWNER);
+    const first = (await wiring.service.approvalState(id(22), OWNER)).version as number;
+    await wiring.service.write(id(22), { markdown: spec() }, OWNER);
+
+    const refusal = await wiring.service.approve(id(22), { version: first }, OWNER).then(
+      () => undefined,
+      (error: unknown) => (error as Error).message,
+    );
+    expect(refusal).toContain(`holds spec version ${String(first + 1)}, not ${String(first)}`);
+    expect(world.store.cards.get(id(22))?.work?.stage).toBe('spec');
+    expect(await wiring.service.approvalState(id(22), OWNER)).toMatchObject({
+      state: 'waiting-owner',
+      version: first + 1,
+    });
+    // Only the new version's question stands.
+    expect(await openRows(made.id)).toHaveLength(1);
+  });
+
+  test('a second press of an approved spec is refused in words and writes no second approval', async () => {
+    const { world, wiring } = await rigged([{ id: id(23), askedBy: 'person' }]);
+    await wiring.service.write(id(23), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(23), { version: 1 }, OWNER);
+    const refusal = await wiring.service.approve(id(23), { version: 1 }, OWNER).then(
+      () => undefined,
+      (error: unknown) => (error as Error).message,
+    );
+    expect(refusal).toContain('has no spec waiting for a yes');
+    expect(world.store.cards.get(id(23))?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
+  });
+});

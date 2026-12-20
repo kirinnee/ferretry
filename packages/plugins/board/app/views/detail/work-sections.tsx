@@ -73,7 +73,7 @@ function TriageSection({ view }: { readonly view: TriageView }) {
 }
 
 /** The yes on a spec: pending, a refusal in the daemon's words, or done (the task then says approved). */
-function ApproveSpec({
+export function ApproveSpec({
   version,
   onApprove,
 }: {

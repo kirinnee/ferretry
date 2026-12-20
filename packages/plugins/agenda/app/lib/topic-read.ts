@@ -55,6 +55,8 @@ const AgendaOpenReadSchema = z.object({
     title: z.string(),
     premise: z.string(),
     whereWeAre: z.string(),
+    /** The tasks the agenda is about (`F12`); none for an agenda about no task. */
+    links: z.looseObject({ tasks: z.array(z.string()).default([]) }).default({ tasks: [] }),
   }),
   action: AgendaActionSchema,
 });

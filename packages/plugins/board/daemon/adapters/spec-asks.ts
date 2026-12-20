@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AgendaCreate, type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef } from '../../contract/index.ts';
+import { formatTaskRef, SPEC_APPROVE } from '../../contract/index.ts';
 import {
   autonomyEntry,
   specEntry,
@@ -11,7 +11,7 @@ import {
 import { boardKeyOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
-export const SPEC_APPROVE = 'approve';
+export { SPEC_APPROVE };
 export const SPEC_CHANGE = 'change';
 export const SPEC_NOT_NOW = 'not-now';
 /** The options of the once-per-topic word (core/asks reads these two ids exactly when it applies the owner's answer). */

@@ -1532,3 +1532,10 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* The spec gate on a Decisions row (`agenda.decision-action`): the version it waits on, then the button of the task page. */
+.fy-board-spec-gate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  min-width: 0;
+}
