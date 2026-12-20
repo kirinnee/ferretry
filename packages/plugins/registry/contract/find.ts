@@ -169,6 +169,8 @@ export interface RegistryFindSourcePage {
  * that is off provides nothing, so its rows go.
  */
 export interface RegistryFindSource {
+  /** Absent means on. A throw means off; inactive lists are hidden immediately. */
+  active?(): boolean;
   /** The words a person sees: "MCP Registry". */
   readonly name: string;
   readonly type: RegistryFindListType;

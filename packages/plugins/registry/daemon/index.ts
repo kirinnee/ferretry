@@ -25,7 +25,7 @@ import {
 import { itemProviders } from './adapters/items.ts';
 import { FIND_INDEX_WORKER_URL, findIndexClient } from './adapters/find/index-client.ts';
 import { RegistryFindService } from './lib/find/service.ts';
-import { findOwnLists } from './lib/find/own-lists.ts';
+import { findInstalledFacts, findOwnLists } from './lib/find/own-lists.ts';
 import { registryFindRoutes } from './lib/routes/registry-find.ts';
 import { APP_ORIGIN, DIRECTORY_ORIGIN, connectionFacts, type RegistryKernel } from './adapters/host-facts.ts';
 import { toBase64Url } from './lib/relay-wire/index.ts';
@@ -301,19 +301,25 @@ export default implementDaemon(manifest, {
       index: findIndex,
       own: async () =>
         await findOwnLists({ registries: async () => await registries.list(), installs: () => installs.list() }),
+      installed: async () => findInstalledFacts(await installs.list()),
       // A list whose plugin is off provides nothing, so its rows go.
       lists: () =>
         [...ctx.hooks.providers(RegistryFindSources)].map(([id, list]) => ({
           id,
+          source: `hook:${id}`,
           name: list.name,
-          type: list.type,
+          type: 'public' as const,
+          ...(list.active === undefined ? {} : { active: () => list.active?.() ?? true }),
           page: async (cursor: string | undefined, signal: AbortSignal) => await list.page(cursor, signal),
         })),
       now,
       after: findAfter,
     });
     findChanged = () => find.changed();
-    kernel.lifecycle.onStop(async () => await findIndex.close());
+    kernel.lifecycle.onStop(async () => {
+      await find.close();
+      await findIndex.close();
+    });
     const main = [
       ...buildGitHubRoutes(kernel),
       ...registryFindRoutes(find),
@@ -413,12 +419,17 @@ export default implementDaemon(manifest, {
       id: 'registries-find-boot',
       schedule: { onceAfterStart: true },
       lane: 'worker',
-      run: async () => await find.refresh(),
+      run: async signal => find.start(signal),
     });
     kernel.jobs.add({
       id: 'registries-find',
       schedule: { every: milliseconds(60 * 60_000) },
-      run: async () => await find.refresh(),
+      run: async signal => find.start(signal),
+    });
+    kernel.jobs.add({
+      id: 'registries-find-sources',
+      schedule: { every: milliseconds(60_000) },
+      run: async signal => find.start(signal, true),
     });
     // `network: [{ resolver: 'link-store' }]`: the stores a link may reach, asked at each fetch with nothing about it.
     const linkStoreNetwork = (): readonly string[] => {

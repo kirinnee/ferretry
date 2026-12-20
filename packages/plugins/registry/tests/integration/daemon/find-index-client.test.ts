@@ -21,12 +21,19 @@ function fakeWorkers(open: () => FindStore) {
     exit: (exit: WorkerExit) => void;
     terminated: boolean;
     silent: boolean;
+    termination?: Promise<void>;
   }[] = [];
   const workers: Pick<WorkersPort, 'start'> = {
     start: (_url, options): WorkerHandle => {
       let listener: (message: unknown) => void = () => undefined;
       const answer = findAnswerer(open);
-      const record = { options, exit: (_exit: WorkerExit) => undefined, terminated: false, silent: false };
+      const record = {
+        options,
+        exit: (_exit: WorkerExit) => undefined,
+        terminated: false,
+        silent: false,
+        termination: undefined as Promise<void> | undefined,
+      };
       started.push(record);
       return {
         post: message => {
@@ -44,6 +51,7 @@ function fakeWorkers(open: () => FindStore) {
           return () => undefined;
         },
         terminate: async () => {
+          await record.termination;
           record.terminated = true;
         },
       };
@@ -276,4 +284,28 @@ describe('the worker’s end', () => {
     expect(sent).toMatchObject([{ id: 1, ok: false, damaged: false }]);
     Object.assign(slot, before);
   });
+});
+
+test('close joins a worker whose timeout already began termination', async () => {
+  const { client, clock, started } = clientFor(() => storeOf());
+  await client.sweep();
+  let release!: () => void;
+  const worker = started[0]!;
+  worker.termination = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  worker.silent = true;
+  const unanswered = client.sweep();
+  await settled();
+  clock.fire();
+  await expect(unanswered).rejects.toThrow('did not answer');
+  let ended = false;
+  const closing = client.close().then(() => {
+    ended = true;
+  });
+  await settled();
+  expect(ended).toBe(false);
+  release();
+  await closing;
+  expect(worker.terminated).toBe(true);
 });

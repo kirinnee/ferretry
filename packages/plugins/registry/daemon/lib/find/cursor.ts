@@ -30,10 +30,13 @@ export function decodeFindCursor(search: FindSearch, cursor: string): FindAfter 
   } catch {
     return undefined;
   }
-  if (!Array.isArray(parsed)) return undefined;
+  if (!Array.isArray(parsed) || parsed.length !== 6) return undefined;
   const [made, epoch, group, tier, sort, id] = parsed as readonly unknown[];
-  if (made !== mark(search) || typeof epoch !== 'string') return undefined;
-  if (typeof group !== 'number' || typeof tier !== 'number') return undefined;
-  if (typeof sort !== 'string' || typeof id !== 'string') return undefined;
+  if (made !== mark(search) || typeof epoch !== 'string' || epoch.length === 0 || epoch.length > 128) return undefined;
+  if (group !== 0 && group !== 1) return undefined;
+  if (tier !== 0 && tier !== 1 && tier !== 2) return undefined;
+  if ((search.installedOnly && group !== 0) || (search.q === '' && tier !== 0)) return undefined;
+  if (typeof sort !== 'string' || sort.length > 200 || typeof id !== 'string' || !/^fit_[A-Za-z0-9_-]{22}$/u.test(id))
+    return undefined;
   return { epoch, group, tier, sort, id };
 }

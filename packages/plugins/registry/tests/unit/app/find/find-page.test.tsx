@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
-import { FindPage, type FindPageProps } from '../../../../app/features/find/find-page.tsx';
+import type { FindPageProps } from '../../../../app/features/find/find-page.tsx';
 import { CANNOT_REVIEW } from '../../../../app/features/find/find-model.ts';
 import type { Opening } from '../../../../app/features/find/find-open.ts';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { click, settle, typeInto } from '../support/dom-form.ts';
 import { findClient, item, itemId, list, page } from '../support/find-fake.ts';
+import { type AddressChange, AddressedFind } from '../support/find-addressed.tsx';
+import type { FindFilter } from '../../../../app/features/find/find-model.ts';
 
 beforeEach(() => {
   document.body.replaceChildren();
@@ -25,13 +27,15 @@ const NOW = Date.parse('2026-12-20T12:00:00Z');
 
 async function open(
   script: Parameters<typeof findClient>[0],
-  extra: Partial<FindPageProps> = {},
+  extra: Partial<Omit<FindPageProps, 'address'>> & { start?: FindFilter } = {},
   opened?: Parameters<typeof findClient>[1],
 ) {
   const fake = findClient(script, opened);
   const adds: string[] = [];
+  const changes: AddressChange[] = [];
   const view = await mount(
-    <FindPage
+    <AddressedFind
+      log={changes}
       client={fake.client}
       members={members as never}
       machines={machines}
@@ -43,7 +47,7 @@ async function open(
     />,
   );
   await settle();
-  return { ...fake, view, adds };
+  return { ...fake, view, adds, changes };
 }
 
 describe('the rows', () => {

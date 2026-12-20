@@ -3,9 +3,12 @@
  * verifies the item the way "Add skills" does, and hands it to `SharedItemSheet`, which owns the review and the passkey.
  */
 
+import type { RelayCrypto } from '@ferretry/app';
+import type { RegistryFindOpen } from '../../../contract/index.ts';
+import type { SharedRegistryFile } from '../../../contract/wire/index.ts';
+import { openRegistryFile } from '../registries/registry-install-model.ts';
 import type { SharedController } from '../shared/shared-controller.ts';
 import type { OpenedSharedItem } from '../shared/shared-item-sheet.tsx';
-import type { RegistryFindOpen } from '../../../contract/index.ts';
 import { CANNOT_REVIEW } from './find-model.ts';
 
 export type SharedPort = Pick<SharedController, 'list' | 'browse' | 'openItem'>;
@@ -38,3 +41,31 @@ export async function openSharedItem(
 
 /** Nothing to open: the engine named no target this app knows. */
 export const nothingToOpen = (): Opening => ({ kind: 'sentence', sentence: CANNOT_REVIEW });
+
+/** What an item this machine publishes is opened from: its own signed registry file, cut down to that one item. */
+export type OwnRegistryExport = (registryId: string, itemId: string) => Promise<SharedRegistryFile>;
+
+const OWN_ITEM_NOT_LISTED = 'Your registry no longer lists this item.';
+
+/**
+ * An item of a registry THIS machine publishes. It takes the owner's own way in, the one "Install from a file" takes: the
+ * machine signs the registry's file (its governed export), the file is checked as any file is (signature, every item,
+ * the link between them), and the item opens in the same review sheet with every gate it has there. No membership is
+ * needed, because the publisher is this machine and nobody is joined to oneself.
+ */
+export async function openOwnItem(
+  exportOwn: OwnRegistryExport,
+  crypto: RelayCrypto,
+  target: Extract<RegistryFindOpen, { sheet: 'shared-item' }>,
+  publisherLabel: string,
+): Promise<Opening> {
+  const file = await exportOwn(target.registryId, target.itemId);
+  const read = await openRegistryFile(JSON.stringify(file), crypto);
+  if (!read.ok) return { kind: 'sentence', sentence: read.sentence };
+  const { manifest } = read.opened;
+  const entry = manifest.items.find(candidate => candidate.itemId === target.itemId);
+  const item = read.opened.file.items.find(candidate => candidate.itemId === target.itemId);
+  if (entry === undefined || item === undefined || manifest.registryId !== target.registryId)
+    return { kind: 'sentence', sentence: OWN_ITEM_NOT_LISTED };
+  return { kind: 'sheet', shown: { item, entry, opened: read.opened }, publisherLabel };
+}

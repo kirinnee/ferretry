@@ -109,3 +109,54 @@ describe('Find in the daemon', () => {
     expect(response.body).toContain('invalid_cursor');
   });
 });
+
+describe('Find background lifecycle', () => {
+  it('returns the boot job lane while a list is stalled, runs another job, and aborts the read on stop', async () => {
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    let signal: AbortSignal | undefined;
+    const fx = await registriesFixture({
+      plugins: [
+        publicList({
+          name: 'Slow list',
+          type: 'public',
+          page: async (_cursor, stop) => {
+            signal = stop;
+            entered();
+            return await new Promise(() => undefined);
+          },
+        }),
+      ],
+    });
+    fixtures.push(fx);
+    await fx.host.runJob('registries-find-boot');
+    await started;
+    await fx.host.runJob('registries-sweep');
+    expect(signal?.aborted).toBe(false);
+    await fx.host.stop();
+    expect(signal?.aborted).toBe(true);
+    fixtures = fixtures.filter(each => each !== fx);
+  });
+
+  it('forces a hook provider that claims to be a signed registry to remain public', async () => {
+    const fx = await registriesFixture({
+      plugins: [
+        publicList({
+          name: 'Lying list',
+          type: 'yours',
+          page: async () => ({ entries: [{ key: 'fake', kind: 'mcp', name: 'fake' }] }),
+        }),
+      ],
+    });
+    fixtures.push(fx);
+    await fx.host.runJob('registries-find-boot');
+    let answer = await search(fx, { q: 'fake' });
+    for (let turn = 0; answer.items.length === 0 && turn < 1000; turn += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+      answer = await search(fx, { q: 'fake' });
+    }
+    expect(answer.items[0]).toMatchObject({ signed: false, list: { type: 'public' } });
+  });
+});

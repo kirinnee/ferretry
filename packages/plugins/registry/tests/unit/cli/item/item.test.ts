@@ -71,7 +71,7 @@ describe('fy item ls', () => {
     expect(out[0]).toContain('MCP Registry is late: last read 2026-12-20T09:00:00Z.');
     expect(out[0]).toContain('Still indexing');
     expect(out[0]).toContain(
-      'More: fy item ls --type skill --search "a b" --list mine --downloaded --limit 5 --cursor cur',
+      "More: fy item ls --type skill --search 'a b' --list mine --downloaded --limit 5 --cursor cur",
     );
     const empty = controller();
     await empty.controller.list({});
@@ -100,6 +100,11 @@ describe('fy item show and get', () => {
     const bare = controller({ opened: { item: item(2) } });
     await bare.controller.show('fit_x');
     expect(bare.out[0]).toContain(NOT_REVIEWABLE);
+    // A public list's item has a target but no review yet (RG-5): it says the same sentence a row does.
+    const publicOne = controller({ opened: { item: item(3), open: { sheet: 'public-item', list: 'mcp', key: 'k' } } });
+    await publicOne.controller.show('fit_x');
+    expect(publicOne.out[0]).toContain(NOT_REVIEWABLE);
+    expect(publicOne.out[0]).not.toContain('can be reviewed and downloaded');
     const json = controller({ opened: { item: item(2) } });
     await json.controller.show('fit_x', { json: true });
     expect(JSON.parse(json.out[0] ?? '').item.name).toBe('skill-2');
@@ -114,6 +119,16 @@ describe('fy item show and get', () => {
     await bare.controller.get('fit_x');
     expect(bare.out).toEqual([NOT_REVIEWABLE]);
     expect(bare.codes).toEqual([1]);
+    const publicOne = controller({ opened: { item: item(3), open: { sheet: 'public-item', list: 'mcp', key: 'k' } } });
+    await publicOne.controller.get('fit_x');
+    expect(publicOne.out).toEqual([NOT_REVIEWABLE]);
+    expect(publicOne.codes).toEqual([1]);
+  });
+
+  test('the next-page hint quotes what a person typed so it round-trips through a shell', async () => {
+    const { controller: c, out } = controller({ find: page([item(1)], { next: 'c u' }) });
+    await c.list({ search: "it's $HOME" });
+    expect(out[0]).toContain("--search 'it'\"'\"'s $HOME' --cursor 'c u'");
   });
 });
 

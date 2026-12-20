@@ -87,6 +87,7 @@ describe('reading a list', () => {
 
   test('keeps who signed a registry’s list', async () => {
     const { ports } = rig();
+    await ports.index.setInstalled([{ match: `registry:${PUBLIC.id}/a`, version: '1' }]);
     await readFindList(
       { ...listOf(async () => ({ entries: [entry('a')] })), type: 'joined', publisher: 'them' },
       ports,
@@ -177,4 +178,99 @@ describe('reading a list', () => {
     expect(asked).toBe(1);
     expect(seen().list).toMatchObject({ state: 'failed', note: 'The list took too long to answer.' });
   });
+});
+
+describe('inconsistent and cancelled reads', () => {
+  test('keeps the complete copy when a cursor repeats', async () => {
+    const { ports, seen } = rig();
+    await readFindList(
+      listOf(async () => ({ entries: [entry('old')] })),
+      ports,
+    );
+    let calls = 0;
+    await readFindList(
+      listOf(async () => ({ entries: [entry(`new-${++calls}`)], next: 'same' })),
+      ports,
+    );
+    expect(calls).toBe(2);
+    expect(seen().names).toEqual(['old']);
+    expect(seen().list?.state).toBe('failed');
+  });
+
+  test('keeps the first duplicate key across pages and batches', async () => {
+    const { ports, seen } = rig();
+    await readFindList(
+      listOf(async cursor =>
+        cursor === undefined
+          ? { entries: [entry('a')], next: 'second' }
+          : { entries: [{ ...entry('a'), name: 'overwritten' }, entry('b')] },
+      ),
+      ports,
+      { ...FIND_READ_LIMITS, batch: 1 },
+    );
+    expect(seen().names).toEqual(['a', 'b']);
+  });
+
+  test('does not commit when the final batch crosses the deadline, even before its timer fires', async () => {
+    const { ports, seen } = rig();
+    await readFindList(
+      listOf(async () => ({ entries: [entry('old')] })),
+      ports,
+    );
+    let now = NOW;
+    const index = {
+      ...ports.index,
+      add: async (...args: Parameters<typeof ports.index.add>) => {
+        await ports.index.add(...args);
+        now += FIND_READ_LIMITS.readMs;
+      },
+    };
+    await readFindList(
+      listOf(async () => ({ entries: [entry('late')] })),
+      { ...ports, index, now: () => now },
+    );
+    expect(seen().names).toEqual(['old']);
+    expect(seen().list?.state).toBe('failed');
+  });
+
+  test('aborts a read in its final batch and joins it before returning', async () => {
+    const { ports, seen } = rig();
+    await readFindList(
+      listOf(async () => ({ entries: [entry('old')] })),
+      ports,
+    );
+    const stop = new AbortController();
+    const index = {
+      ...ports.index,
+      add: async (...args: Parameters<typeof ports.index.add>) => {
+        await ports.index.add(...args);
+        stop.abort();
+      },
+    };
+    await readFindList(
+      listOf(async () => ({ entries: [entry('late')] })),
+      { ...ports, index },
+      FIND_READ_LIMITS,
+      stop.signal,
+    );
+    expect(seen().names).toEqual(['old']);
+    const page = () => {
+      throw new Error('a stopped reader must not call this');
+    };
+    await readFindList(listOf(page), ports, FIND_READ_LIMITS, stop.signal);
+    expect(seen().names).toEqual(['old']);
+  });
+});
+
+test('does not call a source that storage did not admit', async () => {
+  const { ports } = rig();
+  let asked = false;
+  await readFindList(
+    listOf(async () => {
+      asked = true;
+      return { entries: [] };
+    }),
+    { ...ports, index: { ...ports.index, begin: async () => 0 } },
+  );
+  expect(asked).toBe(false);
 });

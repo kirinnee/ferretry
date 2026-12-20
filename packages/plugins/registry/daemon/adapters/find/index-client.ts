@@ -46,16 +46,24 @@ export function findIndexClient(ports: FindIndexClientPorts): FindIndexClient {
   let removing: Promise<void> | undefined;
   let next = 0;
   let closed = false;
+  const stopping = new Set<Promise<void>>();
+  const stopped = new WeakMap<Running, Promise<void>>();
 
   /** Ends one worker: every call it holds fails. The next call starts another. */
   const stop = (which: Running, why: string): Promise<void> => {
+    const ended = stopped.get(which);
+    if (ended !== undefined) return ended;
     if (running === which) running = undefined;
     for (const wait of which.waiting.values()) {
       wait.cancel();
       wait.reject(new FindIndexUnavailable(why));
     }
     which.waiting.clear();
-    return which.handle.terminate();
+    const ending = Promise.resolve().then(async () => await which.handle.terminate());
+    stopped.set(which, ending);
+    stopping.add(ending);
+    void ending.finally(() => stopping.delete(ending));
+    return ending;
   };
 
   const replace = async (which: Running): Promise<void> => {
@@ -129,6 +137,8 @@ export function findIndexClient(ports: FindIndexClientPorts): FindIndexClient {
     close: async () => {
       closed = true;
       if (running !== undefined) await stop(running, 'the search index is closed');
+      await removing;
+      await Promise.all(stopping);
     },
   };
 }

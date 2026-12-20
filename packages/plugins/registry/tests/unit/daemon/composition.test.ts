@@ -37,6 +37,7 @@ describe('the Registries daemon half on the kernel test host', () => {
         'registries-link-refresh-boot',
         'registries-find',
         'registries-find-boot',
+        'registries-find-sources',
       ].sort(),
     );
   });

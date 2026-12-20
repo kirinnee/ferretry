@@ -9,6 +9,7 @@
 
 import {
   REGISTRY_FIND_DEFAULT_LIMIT,
+  REGISTRY_FIND_NOT_REVIEWABLE,
   type RegistryFindItem,
   type RegistryFindList,
   type RegistryFindListType,
@@ -35,8 +36,14 @@ export const SHOW_MORE = 'Show more';
 export const LOADING_MORE = 'Loading more…';
 export const LOADING_RESULTS = 'Searching…';
 export const OPENING = 'Opening…';
-export const CANNOT_REVIEW = 'This item can’t be reviewed from here yet.';
+/** The one sentence for an item that cannot be opened for review here: the row, `fy item show` and `fy item get` all say it. */
+export const CANNOT_REVIEW = REGISTRY_FIND_NOT_REVIEWABLE;
 export const RESULTS_LABEL = 'Results';
+/** Beside the rows while any list is still being read for the first time: the count so far is not the whole answer. */
+export const INDEXING_BESIDE_ROWS = 'Still indexing: more may appear here as the lists are read.';
+/** Beside rows from the registries this browser joined, when this machine's own search could not answer. */
+export const FAILED_BESIDE_ROWS =
+  'This machine could not be searched just now. These come from the registries you joined.';
 
 /** The one thing a person can press in an empty or failed state. */
 interface NextStep {
@@ -271,9 +278,11 @@ export const everyListFailed = (lists: readonly RegistryFindList[]): boolean =>
 
 /**
  * What the count says. While more pages wait, a total would be a guess (the engine does not count), so it says how far the
- * list has been shown; on the last page it says how many there are.
+ * list has been shown; on the last page it says how many there are. While lists are still being read for the first time it
+ * is only "found so far", never a final-looking count.
  */
-export function resultsSummary(shown: number, more: boolean): string {
+export function resultsSummary(shown: number, more: boolean, partial = false): string {
+  if (partial) return `${String(shown)} found so far`;
   if (more) return `Showing the first ${String(shown)}`;
   return `${String(shown)} ${shown === 1 ? 'result' : 'results'}`;
 }

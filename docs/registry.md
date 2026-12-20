@@ -88,6 +88,23 @@ no longer has is 404, and so is one of yours for a caller who may not read them.
 - **Guard.** It is a read under `fleet.use`. Your own registries are in the answer only for a caller who may also read
   them (`sharing.use`).
 
+**The Find screen** (`app/features/find/`) adds four rules on top of the index:
+
+- **The address is the filter.** The search (`q`), `kind`, `list` and `downloaded=true` ride in the address through the
+  shell's router, and nothing else does; an unknown value is ignored. Typing replaces the entry it is on, picking a
+  filter adds one, so Back undoes the pick, and a refresh or a shared link lands on the same search.
+- **Registries this browser joined are found too.** The browser reads each one over its own membership (as Add skills
+  does), all at once, each bounded in time (8 s), rows and bytes. It searches and filters them with the index's rules (exact
+  name, then starts-with, then text) and shows an item the machine also has once (the row id is the index's own:
+  `fit_` and the first 22 characters of the SHA-256 of the registry id, a NUL byte and the item id). A slow or unreachable one
+  is named in the quiet line and never holds the page. Nothing is stored (offline copies are RG-9), and nothing read over
+  a membership is sent to the machine: a `list` chosen that only this browser has joined is not put in a request.
+- **An item of this machine's own registry opens through the owner's way in**: the machine's signed export of that one
+  item, checked as any file is, in the same review sheet with every gate. A public list's item has no review until
+  RG-5: its row, `fy item show` and `fy item get` say the same sentence, and `get` exits 1.
+- **Still reading is said beside the rows.** While the index, or any list, is read for the first time, a line says so
+  and the count reads "found so far". A refused read drops the list names it held and a list that is no longer allowed.
+
 **Declared gaps.** No public list is built in yet (the MCP Registry one is RG-4). Registries joined with a code live on
 the phone, which merges them itself. A search for a rare word reads every row: about 75 ms at 150,000 items on a test
 server, over the design's 50 ms target.
@@ -1867,3 +1884,16 @@ What this does **not** protect against, said plainly (more in design §4.8):
 | **1. Signed registry files**: make registries, export a file, install it on another machine with the review  | **Built**: the publisher side (`fy registry`, the owner routes, the `sharing` capability), the installer side (`fy registry install`, the install routes, a passkey per install), and the app screens (Add to registry, Sharing › My registries, Install from a file). The next phase is 2 (members, live), once decided.                                                                                                                                                                                                                                                                                                                                                                                |
 | **2. Members, live**: shares and codes, joining, member passkeys, the member route table, revoke             | **2a contract written** ([Members](#members-phase-2), relay-protocol §14 "Member sessions"). **2b-1 built**: shares, members, the owner routes and `fy registry share` / `fy member` ([Built in 2b-1](#built-in-2b-1-shares-and-members-on-the-publisher)). **2b-2 built**: relay `join`/`member` records, the member route table, member passkeys, closing sessions on revoke ([Built in 2b-2](#built-in-2b-2-join-and-member-sessions-on-the-publisher)). **2c built**: the app for owners and members ([Built in 2c](#built-in-2c-the-app-for-members)). **2d built**: the end-to-end test of join, passkey, install, join again and revoke in Chromium (`tests/e2e/registries-members.e2e.test.ts`). |
 | 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), no Worker deploy or app yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+
+### Find pagination while lists change
+
+Find cursors are issued for one search and visibility scope. Each page checks that
+scope again. Pages read the latest committed lists; they do not freeze a result
+set. If a list replacement moves an item across the page boundary, that item may
+be skipped or appear twice. The Find screen drops repeated item ids. Expired,
+malformed or unissued cursors return `400 invalid_cursor`; start at the first page.
+
+A public list may provide `active()` to follow its configuration. An absent
+method means on; false or a throw means off. Each query hides inactive rows and
+list chips immediately, before disk cleanup. Source membership is checked every
+minute so a list that turns on is read without waiting for the hourly refresh.
