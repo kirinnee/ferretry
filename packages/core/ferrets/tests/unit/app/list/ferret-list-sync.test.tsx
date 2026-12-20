@@ -111,6 +111,34 @@ describe('the list over a copy', () => {
     expect(root.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('a press that ends outside the list, on a cancel, on a lost focus or by itself after 10 s never keeps new rows hidden', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1')]);
+    const root = await draw(fake, listDaemon([]));
+    const list = must(root.querySelector('.fy-sbar__list'), 'the list');
+    const press = async (end: () => Promise<void>): Promise<void> => {
+      await interact(() => fire(list, 'pointerdown'));
+      await end();
+      await interact(async () => {
+        await new Promise(resolve => setTimeout(resolve, AFTER_POINTER_MS + 100));
+      });
+    };
+    let at = 0;
+    const arrives = async (): Promise<void> => {
+      at += 1;
+      await interact(() => fake.setFleet([F('a-1'), ...Array.from({ length: at }, (_, n) => F(`new-${n}`))]));
+    };
+    await press(async () => interact(() => fire(document.body, 'pointerup')));
+    await arrives();
+    expect(ids(root)).toContain('new-0');
+    await press(async () => interact(() => fire(document.body, 'pointercancel')));
+    await arrives();
+    expect(ids(root)).toContain('new-1');
+    await press(async () => interact(() => void window.dispatchEvent(new Event('blur'))));
+    await arrives();
+    expect(ids(root)).toContain('new-2');
+  });
+
   it('says the older stopped ferrets are not shown, and reads them only when asked', async () => {
     const fake = fakeSync();
     fake.setFleet([F('a-1'), F('s-1', { state: 'stopped' })], { more: true });
