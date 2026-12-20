@@ -317,8 +317,8 @@ describe('transcript evidence for the tracker', () => {
 
 describe('telling an agent its message did not arrive', () => {
   it('says why, how many attempts, and that the decision is theirs', () => {
-    should(sendFailureNotice('hadi', record({ fate: 'timed_out', attempt: 4 }), 'fy')).match(
-      /^Ferretry could not deliver your message to hadi \(send send-1\): it was not delivered \(not delivered\) after 4 attempt\(s\)\. Decide whether to send it again with `fy send hadi …`\.$/,
+    should(sendFailureNotice('hadi', record({ fate: 'timed_out', attempt: 2 }), 'fy')).match(
+      /^Ferretry returned your message to hadi \(send send-1\): not read by hadi\. It was sent 2 time\(s\), and hadi’s own record shows none of them\. Decide whether to send it again with `fy send hadi …`\.$/,
     );
     should(sendFailureNotice('hadi', record({ fate: 'timed_out', unaccountedReason: 'ferret_ended' }), 'fy')).match(
       /\(ferret ended\) after 1 attempt/,

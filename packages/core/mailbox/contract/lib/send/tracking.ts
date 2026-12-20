@@ -1,7 +1,7 @@
 import { byRecordedHarness, isRecordedHarness, recordedHarnessOf } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { parseHandoffPointer } from '../../turn-handoff.ts';
-import { type SendEvidence } from '../../wire-send.ts';
+import { type SendEvidence, type SendUnaccountedReason } from '../../wire-send.ts';
 import { PASTE_PLACEHOLDER_PATTERN } from './composer.ts';
 import type { ObservedHumanInput } from '../../transcript.ts';
 import { type SendRecord } from '../../stores.ts';
@@ -23,9 +23,9 @@ export interface SendTrackerSettings {
   readonly firstCheckMs: number;
   /**
    * The deadline of each attempt, measured from that attempt, by who sent it. The array's LENGTH is
-   * the number of attempts the daemon makes: a person gets one automatic re-attempt and then a Retry
-   * button; an agent has nobody to press one, so the daemon tries harder but briefly — re-attempts at
-   * ~15 s, ~30 s and ~60 s after the send, the whole window about a minute; a daemon notice gets one.
+   * the number of attempts the daemon makes: the DELIVERY LEASE (`DELIVERY_RESENDS`) gives a person's send and an
+   * agent's the same shape — one send and one resend, each a lease long — and then the sender is told (an agent
+   * by a notice, a person by a Retry button); a daemon notice gets one.
    */
   readonly deadlinesMs: Readonly<Record<SendSenderKind, readonly number[]>>;
   /**
@@ -99,12 +99,28 @@ export interface SendTrackerSettings {
   readonly matchSlackMs: number;
 }
 
+/**
+ * THE DELIVERY LEASE (Warden piece 29). A message holds the agent's screen for one lease; a message the agent's own
+ * record does not show once the lease ends is sent ONCE more, and if the second lease also ends without it, it is
+ * RETURNED to its sender ("not read by X", `sendFailureNotice`). The numbers live here and nowhere else: the schedule
+ * of every sender kind is built from them, so "once more" cannot drift into three or four.
+ */
+export const DELIVERY_RESENDS = 1;
+
+/** How long one attempt may stay unread before it is sent again, by who sent it: a person's wait is the longer. */
+export const DELIVERY_LEASE_MS = { human: 60_000, agent: 15_000 } as const;
+
+/** The deadlines of one send: the first, then {@link DELIVERY_RESENDS} more, each one lease long. */
+const leaseSchedule = (leaseMs: number): readonly number[] =>
+  Array.from({ length: 1 + DELIVERY_RESENDS }, () => leaseMs);
+
 export const defaultSendTrackerSettings: SendTrackerSettings = {
   firstCheckMs: 2_000,
   deadlinesMs: {
-    human: [60_000, 60_000],
-    agent: [15_000, 15_000, 30_000, 15_000],
-    daemon: [60_000],
+    human: leaseSchedule(DELIVERY_LEASE_MS.human),
+    agent: leaseSchedule(DELIVERY_LEASE_MS.agent),
+    // A daemon notice is never resent: nothing retries one, so a notice that is not read ends there.
+    daemon: [DELIVERY_LEASE_MS.human],
   },
   reviveLaunchMs: 90_000,
   busyExtensionMs: 60_000,
@@ -482,6 +498,12 @@ function mergedRun(
   return undefined;
 }
 
+/** The reasons a lease ends on: the send was proven absent from the recipient's record, not merely unprovable. */
+const LEASE_RETURNED: ReadonlySet<SendUnaccountedReason> = new Set<SendUnaccountedReason>([
+  'not_delivered',
+  'composer_discarded',
+]);
+
 /**
  * The note handed back to an agent whose message did not arrive.
  *
@@ -529,6 +551,13 @@ export function sendFailureNotice(recipient: string, record: SendRecord, clientN
       `Ferretry could not confirm your message to ${recipient} (send ${record.sendId}) ` +
       `(${(record.unaccountedReason ?? 'timeout').replaceAll('_', ' ')}) — it may still have landed, ` +
       `so sending it again may deliver it twice. ${resend}`
+    );
+  // The lease ended on a message proven absent from the recipient's own record: it is RETURNED, said as what it is.
+  if (record.unaccountedReason === undefined || LEASE_RETURNED.has(record.unaccountedReason))
+    return (
+      `Ferretry returned your message to ${recipient} (send ${record.sendId}): not read by ${recipient}. ` +
+      `It was sent ${String(record.attempt ?? 1)} time(s), and ${recipient}’s own record shows none of them. ` +
+      resend
     );
   return (
     `Ferretry could not deliver your message to ${recipient} (send ${record.sendId}): it was not delivered ` +
