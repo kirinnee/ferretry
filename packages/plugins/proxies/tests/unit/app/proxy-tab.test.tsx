@@ -200,7 +200,7 @@ describe('Settings › Proxy', () => {
     await view.unmount();
   });
 
-  it('a refused write takes the filed secrets back and says why', async () => {
+  it('a refused add files nothing, so it can never delete a secret that was already there', async () => {
     const { calls, view } = await tab({ put: new Error('the proxy file is held by another edit') as never });
     await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
     await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
@@ -208,8 +208,72 @@ describe('Settings › Proxy', () => {
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
     expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain('held by another edit');
-    expect(calls.filter(call => call.route === 'DELETE /v1/secrets/:name').length).toBe(2);
+    expect(calls.filter(call => call.route.includes('/v1/secrets')).length).toBe(0);
     expect(view.container.innerHTML).not.toContain(PLANTED);
+    await view.unmount();
+  });
+
+  it('a held add files no secret, keeps the sign-in unsaved, and files it the moment the proxy is in the pool', async () => {
+    let confirmed = false;
+    const { calls, view } = await tab({
+      put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' },
+      get pool() {
+        return poolOf(confirmed ? ['eu1', 'us1'] : ['eu1']);
+      },
+    });
+    await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
+    await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
+    await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
+    await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
+    await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
+    expect(calls.filter(call => call.route === 'POST /v1/secrets').length).toBe(0);
+    expect(q(view.container, '[data-setup-note="proxy-add-waiting"]')?.textContent).toContain('us1');
+    expect(view.container.innerHTML).not.toContain(PLANTED);
+    // The owner confirms elsewhere; the next read of the pool shows the proxy, and only then do the values reach the store.
+    confirmed = true;
+    await click(q(view.container, '[data-proxy-remove="eu1"]'), 'remove (forces a reload)');
+    expect(
+      calls.filter(call => call.route === 'POST /v1/secrets').map(call => (call.body as { name: string }).name),
+    ).toEqual(['PROXY_US1_USER', 'PROXY_US1_PASS']);
+    expect(q(view.container, '[data-setup-note="proxy-add-waiting"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('says so when the proxy was added but its sign-in did not save', async () => {
+    const { view } = await tab({ secretFails: true });
+    await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
+    await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
+    await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
+    await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
+    await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
+    expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain(
+      'did not save: The secret store is locked.',
+    );
+    await view.unmount();
+  });
+
+  it('removing a proxy that signs in deletes its stored sign-in; a plain one touches no secret; a refusal keeps both', async () => {
+    const signing = await tab({ pool: poolOf(['eu1'], ['eu1']) });
+    await click(q(signing.view.container, '[data-proxy-remove="eu1"]'), 'remove');
+    expect(
+      signing.calls.filter(call => call.route === 'DELETE /v1/secrets/:name').map(call => call.params?.name),
+    ).toEqual(['PROXY_EU1_USER', 'PROXY_EU1_PASS']);
+    await signing.view.unmount();
+    const plain = await tab();
+    await click(q(plain.view.container, '[data-proxy-remove="eu1"]'), 'remove');
+    expect(plain.calls.filter(call => call.route === 'DELETE /v1/secrets/:name').length).toBe(0);
+    await plain.view.unmount();
+    const refused = await tab({ pool: poolOf(['eu1'], ['eu1']), put: new Error('held by another edit') as never });
+    await click(q(refused.view.container, '[data-proxy-remove="eu1"]'), 'remove');
+    expect(refused.calls.filter(call => call.route === 'DELETE /v1/secrets/:name').length).toBe(0);
+    expect(q(refused.view.container, '[data-setup-note="proxy-remove-refusal"]')?.textContent).toContain('held by');
+    await refused.view.unmount();
+  });
+
+  it('draws the Proxy down status in the warn colour, and the Stop | Direct choice hugs its labels', async () => {
+    const { view } = await tab({ via: 'ghost' });
+    expect(q(view.container, '[data-proxy-status]')?.className).toContain('text-warn');
+    expect(q(view.container, '[data-proxy-on-down]')?.className).toContain('self-start');
     await view.unmount();
   });
 
