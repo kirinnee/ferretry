@@ -46,7 +46,7 @@ interface Session {
 }
 
 const INDEX: AnalyticsIndexStatus = {
-  schemaVersion: 4,
+  schemaVersion: 5,
   sessions: 0,
   tokenSessions: 0,
   transcriptSources: 0,
@@ -213,6 +213,63 @@ function rawAnswer(rows: readonly AnalyticsRawSession[], limit: number, extra: P
 
 const AGGREGATIONS: readonly AnalyticsAggregation[] = ['sum', 'avg', 'min', 'max', 'count'];
 const SEEDS = Array.from({ length: 60 }, (_, index) => 7_000 + index);
+
+describe('a fleet with schema-4 and schema-5 token counts', () => {
+  it('normalizes each daemon before merging raw rows, including a second fleet merge', () => {
+    const old = rawAnswer(
+      [
+        raw('old', {
+          harness: 'codex',
+          inputTokens: 1200,
+          cachedInputTokens: 900,
+          cacheWriteInputTokens: 0,
+          outputTokens: 50,
+          tokens: 1250,
+          equivalentApiCostUsdMicros: 123,
+        }),
+      ],
+      10,
+      { index: { ...INDEX, schemaVersion: 4 } },
+    );
+    const current = rawAnswer(
+      [
+        raw('new', {
+          harness: 'codex',
+          inputTokens: 300,
+          cachedInputTokens: 900,
+          cacheWriteInputTokens: 0,
+          outputTokens: 50,
+          tokens: 1250,
+        }),
+      ],
+      10,
+      { index: { ...INDEX, schemaVersion: 5 } },
+    );
+    const merged = mergeAnalyticsResponses([old, current]);
+    if (merged.kind !== 'raw') throw new Error('expected raw');
+    should(merged.results.map(row => row.inputTokens)).deepEqual([300, 300]);
+    should(merged.results.find(row => row.id === 'old')?.equivalentApiCostUsdMicros).equal(123);
+    const again = mergeAnalyticsResponses([merged, current]);
+    if (again.kind !== 'raw') throw new Error('expected raw');
+    should(again.results.map(row => row.inputTokens)).deepEqual([300, 300, 300]);
+  });
+
+  it('gates legacy aggregate input and total instead of summing incompatible meanings', () => {
+    const data = {
+      labels: {},
+      status: 'completed' as const,
+      values: Object.fromEntries(MEASURES.map(key => [key, 100])) as Record<AnalyticsMeasureKey, number>,
+    };
+    const old = { ...answer([data], [], 'sum'), index: { ...INDEX, schemaVersion: 4 } };
+    const current = { ...answer([data], [], 'sum'), index: { ...INDEX, schemaVersion: 5 } };
+    const merged = mergeAnalyticsResponses([old, current]);
+    if (merged.kind !== 'aggregate') throw new Error('expected aggregate');
+    should(merged.results[0]?.inputTokens).deepEqual({ value: null, known: 1, total: 2, knownSum: 100 });
+    should(merged.results[0]?.tokens.value).be.null();
+    should(merged.results[0]?.equivalentApiCostUsdMicros.value).equal(200);
+    should(merged.results[0]?.cachedInputTokens.value).equal(200);
+  });
+});
 
 describe('merging analytics answers across machines', () => {
   describe('properties', () => {
