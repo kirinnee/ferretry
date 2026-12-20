@@ -267,10 +267,10 @@ export const STATUSLINE_THEN_OPTION = '--then';
 export const STATUSLINE_RECORD_MIN_SECONDS = 10;
 export const STATUSLINE_RECORD_MAX_SECONDS = 60;
 const USAGE_INTERVAL_DEFAULT_SECONDS = 60;
-/** A claim older than this was abandoned: the critical section it guards takes milliseconds. */
-const STATUSLINE_CLAIM_STALE_SECONDS = 10;
-/** A lock with no readable time is abandoned once its directory is this many whole minutes old (`find -mmin +N`). */
-const STATUSLINE_CLAIM_MALFORMED_MINUTES = 1;
+/** A stamp this many seconds or more ahead of now is from a clock that moved back; a few seconds ahead is a session whose `date` ran just earlier. */
+const STATUSLINE_CLOCK_SKEW_SECONDS = 10;
+/** A claim holds for this many seconds, then a new one may replace it: a killed winner costs one missed refresh, never a stuck claim. */
+const STATUSLINE_CLAIM_SECONDS = 60;
 
 export function statuslineRecordSeconds(usageIntervalSeconds?: number): number {
   const interval =
@@ -293,19 +293,18 @@ export function statuslineRecordSeconds(usageIntervalSeconds?: number): number {
  * {@link statuslineRecordSeconds}(`usageIntervalSeconds`) per credential and otherwise runs only the
  * person's own command, `sh -c` as `fy` would, with the same stdin.
  *
- * THE CLAIM IS ATOMIC. State is `<FY_HOME>/state/statusline-<credential>.stamp` (the epoch second of the
- * last start) guarded by `statusline-<credential>.lock`, a directory made with `mkdir`: one creator wins.
- * The winner re-reads the stamp, writes it (by rename, so never torn) and only then releases, so two
- * sessions that both saw an expired stamp cannot both start `fy`; the loser, and anyone who finds the lock
- * held, just runs the own command. ONLY THE OWNER WRITES THE LOCK'S TIME (`t`): a caller that finds the lock held
- * never creates or repairs it, so a normal release (remove `t`, then `rmdir`) can never be undone by a competitor. A
- * lock is abandoned when its time is {@link STATUSLINE_CLAIM_STALE_SECONDS} or more from now in EITHER direction (the
- * clock may have moved back), or, with no readable time (killed after truncating it, or before writing it), when the
- * directory is more than `STATUSLINE_CLAIM_MALFORMED_MINUTES` whole minute(s) old. Recovery is one atomic `mv` of the lock
- * directory, so exactly one caller removes it and the next one claims. GAP: a holder that stalls past the stale age
- * can lose its lock to a recoverer and a late release can remove a successor's lock — one extra start, bounded, and only
- * after a stall or crash. With no `FY_HOME`, `FY_CREDENTIAL` or `date`, or a state directory that cannot be
- * written, there is nothing to claim and `fy` runs every time, as before.
+ * THE CLAIM IS ATOMIC, AND TIED TO THE STAMP IT REPLACES. State is `<FY_HOME>/state/statusline-<credential>.stamp` (the
+ * epoch second of the last start, written by rename so never torn). A start is claimed by `mkdir` of
+ * `statusline-<credential>.g.<stamp value>.<minute>`: one creator wins, every other caller finds the directory and runs
+ * only the own command. The winner re-reads the stamp (a competitor may have replaced it since this caller read it), writes
+ * the new one and removes the claims on the old value. There is NO LOCK TO RELEASE OR RECOVER, so there is nothing to
+ * steal from a successor and nothing to leave stuck: a winner killed before it wrote the stamp costs one missed refresh,
+ * because the claim is keyed by the minute and the next minute's caller claims again. Every time read from disk or from
+ * `date` is validated (digits only, no leading zero, at most ten of them) BEFORE any arithmetic, because `sh` reads `08`
+ * as a bad octal number and exits; an invalid stamp counts as none. GAP: a winner frozen between two statements across a
+ * minute boundary can start `fy` after a successor did — one extra start, only after such a stall. With no `FY_HOME`,
+ * `FY_CREDENTIAL` or a readable `date`, or a state directory that cannot be written, there is nothing to claim and `fy` runs
+ * every time, as before.
  *
  * `binary` is the derived binary name (the `bin` key of the CLI package), never a literal here.
  */
@@ -319,18 +318,16 @@ export function claudeStatuslineCommand(binary: string, ownCommand?: string, usa
   const credential = `$${CREDENTIAL_ENV}`;
   return [
     `s=; [ -n "${home}" ] && [ -n "${credential}" ] && s="${home}/state/statusline-${credential}"`,
-    `n=$(date +%s 2>/dev/null); case "$n" in ""|*[!0-9]*) s=;; esac`,
-    // Is the last start younger than the window? A stamp from the future is not: the clock moved back. A few seconds ahead is
-    // only a session whose date ran just before the winner's: its clock is the same one.
-    `w() { t=$(cat "$s.stamp" 2>/dev/null); case "$t" in ""|*[!0-9]*) return 1;; esac; [ $((n-t)) -lt ${seconds} ] && [ $((t-n)) -lt ${STATUSLINE_CLAIM_STALE_SECONDS} ]; }`,
-    `u() { rm -f "$s.lock/t"; rmdir "$s.lock" 2>/dev/null; }`,
-    // Recovery of an abandoned lock: one atomic rename, so exactly one caller removes it and only the OWNER ever writes the lock's time.
-    `r() { mv "$s.lock" "$s.lock.x.$$" 2>/dev/null && rm -rf "$s.lock.x.$$"; }`,
+    `n=$(date +%s 2>/dev/null); case "$n" in ""|0*|*[!0-9]*|???????????*) s=;; esac`,
+    // Is the last start younger than the window? t is the stamp, 0 when it is missing or invalid. A stamp from the future is not
+    // young: the clock moved back. A few seconds ahead is only a session whose date ran just before the winner's.
+    `w() { t=$(cat "$s.stamp" 2>/dev/null); case "$t" in ""|0*|*[!0-9]*|???????????*) t=0;; esac; [ $((n-t)) -lt ${seconds} ] && [ $((t-n)) -lt ${STATUSLINE_CLOCK_SKEW_SECONDS} ]; }`,
     `if [ -n "$s" ]; then w && ${skip}`,
-    `if mkdir "$s.lock" 2>/dev/null; then echo "$n" > "$s.lock/t" 2>/dev/null; w && { u; ${skip}; }; echo "$n" > "$s.stamp.$$" 2>/dev/null && mv -f "$s.stamp.$$" "$s.stamp" 2>/dev/null; u; rm -f "$s.stamp.$$"`,
-    // A lock that was released between the failed mkdir and this test left a fresh stamp (written before the release): current, not a start.
-    // A held lock is judged by its time when it has one (abandoned when 10 s or more away from now, EITHER direction: the clock may have moved back), and by the directory's age when its time is missing, empty or malformed. Nobody but the owner writes `t`.
-    `elif [ -d "$s.lock" ] || w; then l=$(cat "$s.lock/t" 2>/dev/null); case "$l" in ""|*[!0-9]*) [ -n "$(find "$s.lock" -prune -mmin +${STATUSLINE_CLAIM_MALFORMED_MINUTES} 2>/dev/null)" ] && r;; *) d=$((n-l)); { [ "$d" -ge ${STATUSLINE_CLAIM_STALE_SECONDS} ] || [ "$d" -le -${STATUSLINE_CLAIM_STALE_SECONDS} ]; } && r;; esac; ${skip}`,
+    // The claim names the stamp value it replaces and the minute: a competitor that saw the same stamp loses, and a claim from a killed winner expires with its minute.
+    `o=$t; c="$s.g.$o.$((n/${STATUSLINE_CLAIM_SECONDS}))"`,
+    `if mkdir "$c" 2>/dev/null; then w && { rmdir "$c"; ${skip}; }; echo "$n" > "$s.stamp.$$" 2>/dev/null && mv -f "$s.stamp.$$" "$s.stamp" 2>/dev/null && rm -rf "$s".g."$o".*; rm -f "$s.stamp.$$"`,
+    // A held claim means another caller is starting fy: run only the own command. No claim and no way to make one (state directory unwritable): run fy every time.
+    `elif [ -d "$c" ]; then ${skip}`,
     `fi; fi`,
     `exec ${chained}`,
   ].join('; ');
