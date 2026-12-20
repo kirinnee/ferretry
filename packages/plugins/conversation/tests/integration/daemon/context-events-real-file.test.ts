@@ -64,6 +64,7 @@ type Mode =
   | 'append-during-prefix'
   | 'append-after-parse'
   | 'finish-record-after-parse'
+  | 'rewritten-during-tail-read'
   | 'broken-read'
   | 'short-read';
 
@@ -124,6 +125,16 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
           return bytes;
         }
         if (mode === 'finish-record-after-parse') return await trusted.read(offset, length);
+        if (mode === 'rewritten-during-tail-read') {
+          const bytes = await trusted.read(offset, length);
+          if (state.armed && !appended) {
+            appended = true;
+            const { utimes } = await import('node:fs/promises');
+            await writeFile(path, lines().replace('40000', '50000'));
+            await utimes(path, 2, 2);
+          }
+          return bytes;
+        }
         if (mode === 'rewritten-mid-read') {
           const bytes = await trusted.read(offset, length);
           const { utimes } = await import('node:fs/promises');
@@ -238,6 +249,19 @@ describe('the context events of a real transcript file', () => {
     expect((await subject.contextEvents.page('lead')).events.find(event => event.kind === 'usage')).toMatchObject({
       cacheRead: 50_000,
     });
+  });
+  test('a same-size rewrite while the resume checkpoint reads its own tail is stale', async () => {
+    // Arrange: the first page is clean; the file is rewritten (same size, new mtime) during the next page's tail read.
+    const subject = await world('rewritten-during-tail-read');
+    await subject.put(lines());
+    const first = await subject.contextEvents.page('lead');
+    subject.state.armed = true;
+    // Act / Assert: the checkpoint's own revision check sees the changed mtime and refuses the resume.
+    expect(
+      await refusal(
+        subject.contextEvents.page('lead', { from: first.end, file: first.file, checkpoint: first.checkpoint }),
+      ),
+    ).toMatchObject({ failure: 'log_cursor_stale' });
   });
   test('a warm read that moved nothing answers the size it validated while its unfinished record is completed', async () => {
     // Arrange: the file ends inside a record. A dry warm page counts its stats; the record is then finished just before the last.
