@@ -35,7 +35,7 @@ const config = (
 
 const limited = (resetAt?: number, agent = 'claude-a-wrapper'): WardenSessionView =>
   ({
-    config: { id: 's1', mode: 'auto', agent, harness: 'claude' },
+    config: { id: 's1', mode: 'auto', agent, harness: 'claude', model: 'exact-model' },
     state: { status: 'rate_limited', ...(resetAt === undefined ? {} : { quota: { resetAt } }) },
     hasLiveMonitor: true,
   }) as WardenSessionView;
@@ -139,6 +139,7 @@ function rig(options: Options = {}) {
     resume: async () => {
       await options.resume?.();
     },
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async sessionId => (options.agentOf === undefined ? agents.get(sessionId) : options.agentOf(sessionId)),
     ledger: {
       read: async () => ledger,
@@ -612,7 +613,7 @@ describe('a login that ended', () => {
     });
   const onDead = (): WardenSessionView =>
     ({
-      config: { id: 's1', mode: 'auto', agent: 'claude-4-wrapper', harness: 'claude' },
+      config: { id: 's1', mode: 'auto', agent: 'claude-4-wrapper', harness: 'claude', model: 'exact-model' },
       state: { status: 'running' },
       hasLiveMonitor: true,
     }) as WardenSessionView;
@@ -680,7 +681,7 @@ describe('a login that ended', () => {
 });
 
 describe('a verdict’s move (an investigation named a login)', () => {
-  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
   const verdict = { sessionId: 's1', source, named: 'claude-b' };
 
   it('should tell the lead the move was only proposed, once', async () => {

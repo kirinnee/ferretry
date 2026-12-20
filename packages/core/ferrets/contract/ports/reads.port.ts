@@ -97,6 +97,8 @@ export type FerretAddress =
 /** Who each ferret is and what it holds, read only: identity, lineage, the folder and worktree it works in, its sitrep and summary. */
 export interface ReadsApi {
   get(ferret: FerretId): Promise<FerretSummary | undefined>;
+  /** Current exact launch model and effort, including newer pane observations. Unknown or unreadable: undefined. */
+  launchFacts(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /**
    * The ferret an id or a callsign (`:name`, case-insensitive) addresses: the ONE rule every surface that takes a ferret in a
    * path applies. An exact id wins; a live holder of a name wins over a dormant one; two on one footing are `ambiguous`.

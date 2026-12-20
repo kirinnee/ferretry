@@ -76,6 +76,7 @@ import { type AllowedMove, allowedMove } from './auto-move-allowed.ts';
 import { type MoveProposal, proposalKey, proposalOfKey, proposedLine } from './move-proposal.ts';
 import { causeDetail, type LeadCause } from './lead-report.ts';
 import type { TellLead } from './lead-teller.ts';
+import { readMoveLaunch, retryableMoveRefusal, retryLater, retryPending } from './move-retry.ts';
 
 /** What stopping a ferret's own jobs did: what was stopped, and what is somehow still running. */
 export interface StoppedAgentJobs {
@@ -90,6 +91,12 @@ interface WardenAutoMoveNotice {
   readonly title: string;
   readonly subject: string;
   readonly why: string;
+}
+
+/** What a move must not change: the model (selector included) and the effort the ferret runs on. */
+export interface MoveKeep {
+  readonly model: string;
+  readonly effort?: string;
 }
 
 export interface WardenAutoMovePorts {
@@ -109,7 +116,7 @@ export interface WardenAutoMovePorts {
   /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed. Throws when it did not move. */
   move(
     sessionId: string,
-    request: { readonly agent: string; readonly from: string; readonly note: string },
+    request: { readonly agent: string; readonly from: string; readonly note: string; readonly keep: MoveKeep },
   ): Promise<void>;
   /**
    * Resume the ferret in place — the guarded resume every Warden act shares, as the Warden's own origin — when the
@@ -122,6 +129,11 @@ export interface WardenAutoMovePorts {
    * move it, and the second must see that the first already did. `undefined` when it cannot be read or is gone.
    */
   agentOf(sessionId: string): Promise<string | undefined>;
+  /**
+   * The model (its exact selector, `[1m]` included) and the effort the ferret runs on NOW, read live; `undefined` when they
+   * cannot be established (no model recorded, the ferret is gone). A failed read throws. Every move is refused without it.
+   */
+  launchOf(sessionId: string): Promise<MoveKeep | undefined>;
   /**
    * Who has been moved, when, and what each was asked or held for (`auto-move.ts`). The mover owns it: every
    * read and write happens inside its one lock, so two paths can never both pass the hourly cap.
@@ -330,6 +342,7 @@ export class WardenAutoMoveService {
           await this.ports.ledger.write(result.memory, result.action === undefined ? [] : [result.action]);
         memory = result.memory;
         if (result.action !== undefined) actions.push(result.action);
+        if (result.moved) moved.add(subject.id);
         if (subject.trigger === 'login_ended') {
           // Whatever kept it on the dead login (cap, owner hold, jobs, a refused move), it is PARKED, so `restoreParked`
           // resumes it once the login is signed in again. It never waits for a usage-limit reset: it cannot run until then.
@@ -605,7 +618,12 @@ export class WardenAutoMoveService {
    * carried out onto a login nobody checked.
    */
   async failoverTarget(
-    source: { readonly agent: string; readonly harness: AutoMoveSubject['harness'] },
+    source: {
+      readonly agent: string;
+      readonly harness: AutoMoveSubject['harness'];
+      readonly model?: string;
+      readonly effort?: string;
+    },
     named: string,
     config: WardenConfig,
   ): Promise<{ readonly agent: string; readonly note?: string; readonly reading?: string }> {
@@ -682,7 +700,10 @@ export class WardenAutoMoveService {
       }
       let target: Awaited<ReturnType<WardenAutoMoveService['failoverTarget']>>;
       try {
-        target = await this.failoverTarget(source, named, config);
+        const launch = await this.ports.launchOf(sessionId);
+        // Only the LIVE model counts: whatever the caller carried is not evidence of what the ferret runs on now.
+        const { agent, harness } = source;
+        target = await this.failoverTarget({ agent, harness, ...launch }, named, config);
       } catch (error) {
         const none = NO_LOGIN.exec(failureMessage(error));
         if (none?.[1] !== undefined)
@@ -769,13 +790,24 @@ export class WardenAutoMoveService {
     config: WardenConfig,
   ): Promise<readonly WardenMoveCandidates[]> {
     const facts = await this.ports.facts().catch(() => undefined);
-    return sessions.flatMap(({ config: session }) => {
+    const live = await Promise.all(
+      sessions.map(async view => {
+        const launch = await this.ports.launchOf(view.config.id).catch(() => undefined);
+        return { ...view, config: { ...view.config, model: launch?.model, effort: launch?.effort } };
+      }),
+    );
+    return live.flatMap(({ config: session }) => {
       if (session.agent === undefined || session.harness === undefined) return [];
       const ready =
         facts === undefined
           ? []
           : rankMoveTargets({
-              source: { agent: session.agent, harness: session.harness },
+              source: {
+                agent: session.agent,
+                harness: session.harness,
+                ...(session.model === undefined ? {} : { model: session.model }),
+                ...(session.effort === undefined ? {} : { effort: session.effort }),
+              },
               facts,
               targets: config.autoMove.targets,
               minHeadroomPercent: config.autoMove.minHeadroomPercent,
@@ -841,6 +873,8 @@ export class WardenAutoMoveService {
         waitingStill === (session.waiting !== undefined)
       )
         continue;
+      // A sweep with nothing to move is not the end of a refused try's pause: only its time is.
+      const retryStill = session.retry !== undefined && nowMs < session.retry.after;
       next = withSession(next, id, entry => ({
         moves: entry.moves,
         ...(entry.stay === undefined ? {} : { stay: entry.stay }),
@@ -850,6 +884,7 @@ export class WardenAutoMoveService {
         ...(proposedStill && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
         ...(resumedStill && entry.resumed !== undefined ? { resumed: entry.resumed } : {}),
         ...(waitingStill && entry.waiting !== undefined ? { waiting: entry.waiting } : {}),
+        ...(retryStill && entry.retry !== undefined ? { retry: entry.retry } : {}),
       }));
     }
     for (const [id, from] of loginOf) {
@@ -924,7 +959,18 @@ export class WardenAutoMoveService {
           },
         };
       }
-      return await this.consider(subject, config, resolved, nowMs, wave);
+      const read = await readMoveLaunch(this.ports, subject, resolved, nowMs);
+      const { launch } = read;
+      if (launch === undefined)
+        return this.hold(
+          subject,
+          read.memory,
+          nowMs,
+          'launch_unread',
+          'Not moved: its current model could not be established; the Warden will check again.',
+        );
+      const { effort: _staleEffort, ...current } = subject;
+      return await this.consider({ ...current, ...launch }, config, read.memory, nowMs, wave);
     } catch (error) {
       // A provider outage is not this ferret's failure: it waits where it is, listed once, and the next sweep tries again.
       if (error instanceof FactsUnavailableError) return await this.holdUnavailable(subject, memory, nowMs, error);
@@ -969,6 +1015,7 @@ export class WardenAutoMoveService {
     if (endedKey !== undefined && memory.ends?.[endedKey]?.phase === 'done') return { memory, moved: false };
     // A move that failed, or jobs that outlived being stopped, will not go better on the next sweep: the owner was
     // told, and this episode is theirs now.
+    if (retryPending(memory, subject, nowMs)) return { memory, moved: false };
     const held = sessionMemory(memory, subject.id).held;
     if (STICKY_REASONS.some(reason => held === autoMoveHoldKey(subject, reason))) return { memory, moved: false };
 
@@ -1006,7 +1053,7 @@ export class WardenAutoMoveService {
     } else {
       facts = await this.ports.facts();
       const choice = chooseMoveTarget({
-        source: { agent: subject.agent, harness: subject.harness },
+        source: subject,
         facts,
         targets: settings.targets,
         minHeadroomPercent: settings.minHeadroomPercent,
@@ -1234,9 +1281,10 @@ export class WardenAutoMoveService {
         const own = facts.runtimes.find(runtime => runtimeNamed(runtime, proposal.from));
         if (own === undefined) return { refused: `${proposal.from} is not a login on this machine any more` };
         const trigger = proposal.trigger === 'verdict' ? undefined : proposal.trigger;
+        const launch = await this.ports.launchOf(proposal.sessionId);
         // The owner named this login by approving it: the same readiness rules hold, the owner's target list does not.
         const ranked = rankMoveTargets({
-          source: { agent: proposal.from, harness: own.harness },
+          source: { agent: proposal.from, harness: own.harness, ...launch },
           facts,
           targets: [proposal.to],
           minHeadroomPercent: config.autoMove.minHeadroomPercent,
@@ -1248,6 +1296,7 @@ export class WardenAutoMoveService {
           id: proposal.sessionId,
           agent: proposal.from,
           harness: own.harness,
+          ...launch,
           mode: 'auto',
           trigger: trigger ?? 'rate_limited',
         };
@@ -1347,7 +1396,12 @@ export class WardenAutoMoveService {
   ): Promise<
     | { readonly kind: 'hold'; readonly why: string }
     | { readonly kind: 'propose'; readonly target: FleetRuntimeView; readonly reading?: string }
-    | { readonly kind: 'move'; readonly target: FleetRuntimeView; readonly allowed?: AllowedMove }
+    | {
+        readonly kind: 'move';
+        readonly target: FleetRuntimeView;
+        readonly keep: MoveKeep;
+        readonly allowed?: AllowedMove;
+      }
   > {
     const facts = await this.ports.facts();
     const seen = await this.ports.approvals(subject.id, subject.agent, 0);
@@ -1384,8 +1438,23 @@ export class WardenAutoMoveService {
       )
         return { kind: 'hold', why: 'a later owner No prevents this move; the approval remains open.' };
     }
+    // The live model and effort, read inside this gate: unknown, or not the one this move was weighed for, is no move.
+    const keep = await this.ports.launchOf(subject.id);
+    if (keep === undefined)
+      return {
+        kind: 'hold',
+        why: 'the model it runs on could not be established, so no login can be shown to offer it.',
+      };
+    if (
+      (subject.model !== undefined && subject.model !== keep.model) ||
+      (subject.effort !== undefined && subject.effort !== keep.effort)
+    )
+      return {
+        kind: 'hold',
+        why: 'its model or effort changed since this move was weighed; the Warden will check again.',
+      };
     const ranked = rankMoveTargets({
-      source: subject,
+      source: { ...subject, ...keep },
       facts,
       targets: [to],
       minHeadroomPercent: config.autoMove.minHeadroomPercent,
@@ -1402,7 +1471,7 @@ export class WardenAutoMoveService {
     const reading = noFreshReading(target, facts);
     if (askId === undefined && (allowed === undefined || reading !== undefined))
       return { kind: 'propose', target, ...(reading === undefined ? {} : { reading }) };
-    return { kind: 'move', target, ...(askId !== undefined || allowed === undefined ? {} : { allowed }) };
+    return { kind: 'move', target, keep, ...(askId !== undefined || allowed === undefined ? {} : { allowed }) };
   }
 
   /**
@@ -1419,6 +1488,8 @@ export class WardenAutoMoveService {
     askId?: string,
     approved = false,
   ): Promise<Considered> {
+    if (retryPending(memory, subject, nowMs))
+      return { memory, moved: false, refused: 'The move will be checked again after the normal sweep pause.' };
     // The approval path owns its one report. Carry structured refusals back instead of sending a second one here.
     const heldCause = async (reason: string, detail: string, cause: LeadCause, owner: boolean): Promise<Considered> => {
       if (!approved)
@@ -1518,10 +1589,12 @@ export class WardenAutoMoveService {
       // NEVER FORCED, force-stop or not. Stopping its jobs is all the owner allowed; the move's own safety
       // check then reads the pane afresh, and anything else in the way — work it cannot see, a blocker that is not
       // one of the ferret's jobs, a job that came back — still keeps the ferret where it is.
-      await this.ports.move(subject.id, { agent: target.wrapper, from: subject.agent, note });
+      await this.ports.move(subject.id, { agent: target.wrapper, from: subject.agent, note, keep: gate.keep });
     } catch (error) {
-      // A move that was REFUSED is not a crash: the failed hold keeps the episode from looping.
-      const next = withSession(memory, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
+      const retry = retryableMoveRefusal(error);
+      const next = retry
+        ? retryLater(memory, subject, nowMs, config)
+        : withSession(memory, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
       const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.`;
       await this.tell(subject, `Moving ${subject.id} failed`, detail);
       await this.listFailed(subject.id, detail);
@@ -1584,7 +1657,7 @@ export class WardenAutoMoveService {
   ): Promise<Considered | { readonly target: FleetRuntimeView }> {
     const settings = config.autoMove;
     const choice = rankMoveTargets({
-      source: { agent: subject.agent, harness: subject.harness },
+      source: subject,
       facts: wave.facts,
       targets: settings.targets,
       minHeadroomPercent: settings.minHeadroomPercent,
