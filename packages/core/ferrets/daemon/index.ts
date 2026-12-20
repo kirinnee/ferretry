@@ -91,7 +91,7 @@ import { LaunchEnvironmentStore, switchesOfRecord } from './lib/agent-control/la
 import { agentControlReader } from './lib/agent-control/reader.ts';
 import { RegistryWorkFolders } from './lib/work-folders/work-folders.ts';
 import { ferretsAgendaContext } from './modules/agenda-context.ts';
-import { ferretSyncSources } from './modules/sync-source.ts';
+import { ferretSyncObjects, ferretSyncSources } from './modules/sync-source.ts';
 import { SessionFilesystem } from './lib/session/filesystem/index.ts';
 import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
@@ -156,17 +156,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     event => kernel.events.publish(FerretsChanged, event),
     ANNOUNCE_SLICE,
   );
-  // Device Sync's fleet objects hear of every registry change; bound once the archive can say what is live (below).
-  let syncChanged: (ferret: string) => void = () => {};
   const registry = new FerretRegistry(
     [],
     change => {
       generation += 1;
-      syncChanged(change.ferret);
+      fleetSync.changed(change.ferret);
       announcements.push({ ...change, generation });
     },
     summary => relocations.mark(summary),
   );
+  // Device Sync's fleet objects, told of every registry change.
+  const fleetSync = ferretSyncSources({ registry, isArchived: ferret => isArchived(ferret), clock: kernel.clock });
+
   const tokens = new FerretTokenDirectory();
   const relocations = new RelocationFence(kernel.state, () => registry.list());
   const workFolders = new RegistryWorkFolders(registry);
@@ -1091,19 +1092,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     await sessionStore.retainSession(ferret as unknown as SessionId);
   };
 
-  const fleetSync = ferretSyncSources({
-    list: () => registry.list(),
-    summary: ferret => registry.summary(ferret as FerretId),
-    isArchived,
-    epoch: kernel.clock.nowMs(),
-    defer: run => void kernel.clock.after(milliseconds(25), run),
-  });
-  syncChanged = ferret => fleetSync.changed(ferret);
-
   /** A wake-up for views (the ferret list re-reads): a change the registry does not carry (a pin) says so. */
   const publishChanged = (ferret: string): void => {
     generation += 1;
-    syncChanged(ferret);
+    fleetSync.changed(ferret);
     kernel.events.publish(FerretsChanged, { ferret, generation });
   };
 
@@ -1198,11 +1190,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     hooks: {
       // Lineage for the agenda: who exists and who started whom (Asks refuses a helper's item on it).
       'agenda.context:ferrets': ferretsAgendaContext(registry, ready, archivedSummaryReader(kernel.state, registry)),
-      // Fleet rows and each ferret's status, for a device that follows them (Device Sync).
-      'sync.objects': () => [
-        { id: 'fleet', order: 0, item: fleetSync.fleet },
-        { id: 'ferret', order: 1, item: fleetSync.ferret },
-      ],
+      'sync.objects': ferretSyncObjects(fleetSync),
       'bearers:ferret': {
         mutationReady: () => relocations.available,
         mutationRefusal: reference => relocations.refusal(reference),
