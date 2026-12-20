@@ -184,3 +184,50 @@ test('another bundle with a different package pin names the pin clash, without s
   ).rejects.toThrow('Tool aws runs');
   expect(w.installs.files.get(ID_A)).toEqual(before);
 });
+
+test('another project cannot add from an active replacement before its selecting write lands', async () => {
+  const w = await installed();
+  const before = await bytes(w);
+  let release!: () => void;
+  let entered!: () => void;
+  const writing = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const write = w.installs.write.bind(w.installs);
+  w.installs.pause = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  w.installs.write = async (...args) => {
+    entered();
+    return await write(...args);
+  };
+  const operation = await w.provider.prepare({ part: changed('both'), target, previous: w.previous });
+  const pending = operation.apply(nextApproval);
+  await writing;
+  const writes = w.installs.writes;
+  try {
+    await expect(
+      w.service.add({ project: 'liftoff-infra', tool: 'aws', as: 'work', secrets: bindings }),
+    ).rejects.toThrow("aws waits for project ferretry's package change; try again when it ends");
+    expect(await bytes(w)).toEqual(before);
+    expect(w.installs.writes).toBe(writes);
+    expect(w.installs.files.has(PROJECTS[1]!.id)).toBe(false);
+  } finally {
+    release();
+    await pending;
+    w.installs.pause = undefined;
+  }
+});
+
+test('a store without atomic replacement refuses before changing any installed bytes', async () => {
+  const w = await installed();
+  const before = await bytes(w);
+  const file = structuredClone(w.installs.files.get(ID_A));
+  const writes = w.installs.writes;
+  Object.defineProperty(w.packages, 'stageReplacement', { value: undefined, configurable: true });
+  const operation = await w.provider.prepare({ part: changed('both'), target, previous: w.previous });
+  await expect(operation.apply(nextApproval)).rejects.toThrow('This package store cannot replace a bundle atomically');
+  expect(await bytes(w)).toEqual(before);
+  expect(w.installs.files.get(ID_A)).toEqual(file);
+  expect(w.installs.writes).toBe(writes);
+});

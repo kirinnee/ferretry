@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { lifecycleFixture, links, PIN, until } from './build-lifecycle-support.ts';
 import { approval, part, target } from '../unit/bundle-support.ts';
+import { installApproval } from '../../daemon/lib/need-install.ts';
 const fixtures: Awaited<ReturnType<typeof lifecycleFixture>>[] = [];
 afterEach(async () => {
   for (const fixture of fixtures.splice(0)) await fixture.dispose();
@@ -44,9 +46,8 @@ test('a changed bundle skill launches through the real kernel shared-tree rule f
   const w = await lifecycleFixture();
   fixtures.push(w);
   const previous = await w.install(true);
-  const next = part({
-    tools: [{ manifest: w.pkg, skill: [{ path: 'SKILL.md', content: '# New AWS skill\n' }], as: 'work' }],
-  });
+  const skill = [{ path: 'SKILL.md', content: '# New AWS skill\n' }];
+  const next = part({ tools: [{ manifest: w.pkg, skill, as: 'work' }] });
   const applied = await w.use(
     async provider =>
       await (await provider.prepare({ part: next, target, previous: previous! })).apply({
@@ -57,5 +58,9 @@ test('a changed bundle skill launches through the real kernel shared-tree rule f
   expect(applied.status, JSON.stringify(applied.json)).toBe(200);
   const parts = await w.parts();
   expect(parts.some(item => item.kind === 'skill' && item.name === 'aws')).toBe(true);
-  expect(JSON.stringify(parts)).toContain('_revisions/aws/');
+  const hash = installApproval(w.pkg, skill).packageHash;
+  expect(JSON.stringify(parts)).toContain(hash);
+  expect(await readFile(join(w.home, 'state/tools/skills/_revisions/aws', hash, 'SKILL.md'), 'utf8')).toBe(
+    skill[0]!.content,
+  );
 });
