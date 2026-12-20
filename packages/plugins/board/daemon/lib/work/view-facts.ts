@@ -50,7 +50,7 @@ export interface WorkViewInputs {
 /** Whether a snooze that ends at `until` still holds at `nowMs` (the deadline itself has woken the task). */
 export const snoozeHolds = (until: string, nowMs: number): boolean => Date.parse(until) > nowMs;
 
-export const isParked = (task: Task, now: string): boolean =>
+const isParked = (task: Task, now: string): boolean =>
   task.snoozed != null && task.snoozed.laneId === task.laneId && snoozeHolds(task.snoozed.until, Date.parse(now));
 
 export const workViewFacts = (

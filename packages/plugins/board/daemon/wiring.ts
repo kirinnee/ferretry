@@ -72,6 +72,7 @@ import {
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { TaskSearch } from './adapters/store/task-search.ts';
+import { WaitingTasks } from './adapters/store/waiting-tasks.ts';
 import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
@@ -179,6 +180,7 @@ export interface BoardWorld {
   readonly lanes: LaneSetService;
   /** Asks' link from an ask to its task, and what a ferret's project is resolved from: what the project-needs read shares. */
   readonly askLinks: TaskAskLinks;
+  readonly waiting: WaitingTasks;
   readonly laneFacts: {
     readonly ferrets: FerretsProjectFacts;
     readonly registry: UsedProjects;
@@ -885,6 +887,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     }),
     lanes,
     askLinks,
+    waiting: new WaitingTasks(cardsDb, () => kernel.clock.nowMs()),
     laneFacts: { ferrets: facts, registry, probe },
     switches,
     gates,

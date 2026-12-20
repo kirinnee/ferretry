@@ -241,6 +241,21 @@ describe('the Failing filter opens every repository that has a failing PR', () =
     await mounted.unmount();
   });
 
+  it('shows the red rows again when the person folded them on Failing, went to All and came back', async () => {
+    const mounted = await mount(tab(`/d/box/projects/${PROJECT}?tab=prs&filter=failing`));
+    await shown(mounted, '[data-pull-row]');
+    await press(toggle(mounted, REPO.name));
+    expect(rowNumbers(mounted)).toHaveLength(0);
+    await interact(() => go(`/d/box/projects/${PROJECT}?tab=prs`));
+    await press(toggle(mounted, REPO.name));
+    await interact(() => go(`/d/box/projects/${PROJECT}?tab=prs&filter=failing`));
+    expect(rowNumbers(mounted).sort()).toEqual([...OLD_RED].sort());
+    // And the fold made on All in between is still theirs.
+    await interact(() => go(`/d/box/projects/${PROJECT}?tab=prs`));
+    expect(rowNumbers(mounted)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
   it('keeps the person’s own fold on Failing once they make one', async () => {
     const mounted = await mount(tab(`/d/box/projects/${PROJECT}?tab=prs&filter=failing`));
     await shown(mounted, '[data-pull-row]');

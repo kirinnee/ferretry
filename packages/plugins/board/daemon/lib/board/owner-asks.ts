@@ -3,7 +3,8 @@
  * generation pattern `TaskAskLinks` uses): Asks' `in: me` list (notices left out) is read ONCE, each ferret it names is
  * resolved ONCE to its project by the board's own rule, and each ask is filed under the project of every ferret whose board it
  * is on (the ferret that raised it, or the one it is about). A board change alone never reads it again; a change of the project
- * list files the asks anew.
+ * list files the asks anew, and so does a minute count: what a ferret works in can change with no word from Asks or Projects (a
+ * work tree repaired by hand), so a filing is used for {@link FILED_FOR_MS} at most.
  *
  * The cost on a machine with thousands of asks over hundreds of ferrets is one Asks read, one read of the project list and one
  * lookup per ferret, whoever asks; Git runs once per folder that was never seen (`KeptRepositories`).
@@ -27,7 +28,11 @@ export interface OwnerAsksSource {
   projectsRevision(): Promise<string>;
   /** The project each ferret works in (the board's rule; Unfiled for one in no project). */
   projectsOf(ferrets: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  nowMs(): number;
 }
+
+/** How long one filing of the asks is used while nothing says it changed. */
+export const FILED_FOR_MS = 5 * 60_000;
 
 type Grouped = ReadonlyMap<string, readonly OwnerAsk[]>;
 
@@ -35,7 +40,12 @@ export class OwnerAsksByProject {
   /** Bumped by every Asks change, so a read that began before one is never kept as the answer after it. */
   private generation = 0;
   private kept:
-    | { readonly generation: number; readonly revision: string; readonly grouped: Promise<Grouped> }
+    | {
+        readonly generation: number;
+        readonly revision: string;
+        readonly until: number;
+        readonly grouped: Promise<Grouped>;
+      }
     | undefined;
 
   constructor(private readonly source: OwnerAsksSource) {}
@@ -54,9 +64,11 @@ export class OwnerAsksByProject {
   private async grouped(): Promise<Grouped> {
     const revision = await this.source.projectsRevision();
     const generation = this.generation;
-    if (this.kept?.generation === generation && this.kept.revision === revision) return await this.kept.grouped;
+    const { kept } = this;
+    const now = this.source.nowMs();
+    if (kept?.generation === generation && kept.revision === revision && kept.until > now) return await kept.grouped;
     const grouped = this.group();
-    this.kept = { generation, revision, grouped };
+    this.kept = { generation, revision, until: now + FILED_FOR_MS, grouped };
     grouped.catch(() => {
       if (this.kept?.grouped === grouped) this.kept = undefined;
     });

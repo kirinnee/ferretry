@@ -1,15 +1,14 @@
 /**
- * What waits on the owner in one project is COUNTED by the daemon from the board's indexed lane counts and Asks' list of
- * the owner's asks, never by walking pages (review rounds 2 and 3 of PJ-4). Real store on a real worker for the tasks and
- * their counts; Asks, the ask-to-task links and the ferrets' projects are fakes that count how often they are read.
+ * What waits on the owner in one project is COUNTED by the daemon from the board's own indexes and Asks' list of the owner's
+ * asks, never by walking pages (review rounds 2 to 4 of PJ-4). The tasks are in a real store on a real worker and are read by
+ * the shipped `WaitingTasks`; Asks, the ask-to-task links and the ferrets' projects are fakes that count how often they are read.
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardProjectId, Task, TaskId } from '../../../contract/index.ts';
-import { FindReader } from '../../../daemon/find/index.ts';
 import {
   BoardService,
-  FindViews,
+  FILED_FOR_MS,
   OwnerAsksByProject,
   type OwnerAsk,
   type OwnerAsksSource,
@@ -18,6 +17,7 @@ import {
   type ProjectNeedsPorts,
   askKey,
 } from '../../../daemon/lib/board/index.ts';
+import { WaitingTasks } from '../../../daemon/adapters/store/waiting-tasks.ts';
 import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import { boardTask, FakeLanes, lanes, MACHINE, OTHER_PROJECT, PROJECT, world } from '../../support/board.ts';
@@ -47,7 +47,6 @@ const open = async (options: {
   readonly owner?: readonly OwnerRow[];
   /** Per ferret: the project it works in; a ferret not named is in none. */
   readonly works?: Readonly<Record<string, string>>;
-  readonly counts?: Readonly<Record<string, number>>;
   readonly asksFail?: boolean;
   readonly revision?: () => string;
 }) => {
@@ -65,13 +64,17 @@ const open = async (options: {
   for (const made of options.tasks ?? []) await seeding.write(made.id, async () => ({ task: made, result: null }));
   const ports = world({ store: rig.store as never, lanes: new FakeLanes() });
   const service = new BoardService(ports);
-  const views = new FindViews({ ...ports, store: rig.store }, async projects => await service.laneSetsFor(projects));
-  const find = new FindReader({
-    store: rig.store,
-    laneSetOf: async id => (await service.laneSetsFor([id])).get(id) ?? null,
-    viewsOf: async tasks => await views.viewsOf(tasks),
-  });
-  const reads = { asks: 0, ferrets: 0, linkReads: 0, taskReads: 0, lanePages: 0, counts: 0 };
+  const reads = { asks: 0, ferrets: 0, linkReads: 0, statements: 0 };
+  const clock = { ms: Date.now() };
+  const waiting = new WaitingTasks(
+    {
+      read: async (sql, params, how) => {
+        reads.statements += 1;
+        return await rig.db.read(sql, params, how);
+      },
+    },
+    () => clock.ms,
+  );
   const source: OwnerAsksSource = {
     rows: async () => {
       reads.asks += 1;
@@ -91,19 +94,14 @@ const open = async (options: {
       reads.ferrets += ferrets.length;
       return new Map(ferrets.map(ferret => [ferret, options.works?.[ferret] ?? 'unfiled']));
     },
+    nowMs: () => clock.ms,
   };
   const owners = new OwnerAsksByProject(source);
   const portsOf: ProjectNeedsPorts = {
     laneSet: async id => (await service.laneSetsFor([id])).get(id) ?? null,
-    laneCounts: async id => {
-      reads.counts += 1;
-      return options.counts ?? (await rig.store.laneCounts(id));
-    },
-    snoozedCounts: async id => await rig.store.snoozedCounts(id, Date.now()),
-    lanePage: async query => {
-      reads.lanePages += 1;
-      return await find.page(query);
-    },
+    waitingIn: async (id, inLanes) => await waiting.counts(id, inLanes),
+    waitingOne: async (id, inLanes) => await waiting.one(id, inLanes),
+    waitingAmong: async (id, inLanes, ids) => await waiting.among(id, inLanes, ids),
     ownerAsks: async id => await owners.of(id),
     linkedTasks: async asks => {
       reads.linkReads += 1;
@@ -115,13 +113,24 @@ const open = async (options: {
         }),
       );
     },
-    tasks: async ids => {
-      reads.taskReads += 1;
-      return await rig.store.many(ids);
-    },
-    nowMs: () => Date.now(),
   };
-  return { reader: new ProjectNeedsReader(portsOf), owners, reads, rig };
+  return { reader: new ProjectNeedsReader(portsOf), owners, reads, rig, clock };
+};
+
+/** Copies a stored task `count` times as `<prefix>1…`, in one statement: thousands of rows without thousands of writes. */
+const copies = async (rig: BoardDbRig, from: string, prefix: string, count: number): Promise<void> => {
+  const columns =
+    'project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title, summary, created_at, updated_at, closed_at, archived_at, version, body, stage, topic';
+  const made = await rig.db.mutate({
+    request: { caller: 'test', requestId: `copies-${prefix}`, digest: prefix, result: 'null' },
+    statements: [
+      {
+        sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO tasks (id, idk, ${columns}) SELECT ? || i, ? || i, ${columns} FROM tasks, n WHERE id = ?`,
+        params: [count, prefix, prefix, from],
+      },
+    ],
+  });
+  if (!made.ok) throw new Error(JSON.stringify(made.error));
 };
 
 const waiting = (count: number, extra: (n: number) => Partial<Task> = () => ({})): Task[] =>
@@ -139,19 +148,63 @@ describe('the tasks that wait on the owner in a project', () => {
 
     // Assert
     should(needs.tasks).eql({ count: 130, lane: 'tested' });
-    should(reads.lanePages).equal(0);
+    should(reads.statements).equal(1);
   });
 
-  it('should count more than 5,000 waiting tasks by the counts, with no walk and no cap', async () => {
-    // Arrange: the board's own count says 6,000 (seeding that many rows is not what is proved)
-    const { reader, reads } = await open({ counts: { tested: 6000 } });
+  it('should count more than 5,000 waiting tasks among more than 5,000 parked ones, in one statement', async () => {
+    // Arrange: 5,101 wait and 5,101 are snoozed in the same lane
+    const { reader, reads, rig } = await open({
+      tasks: [
+        boardTask({ id: 'F1' as TaskId, laneId: 'tested' }),
+        boardTask({
+          id: 'F2' as TaskId,
+          laneId: 'tested',
+          snoozed: { laneId: 'tested', until: '2999-01-01T00:00:00.000Z' },
+        } as Partial<Task>),
+      ],
+    });
+    await copies(rig, 'F1', 'W', 5_100);
+    await copies(rig, 'F2', 'P', 5_100);
 
     // Act
     const needs = await reader.read(project(PROJECT), true);
 
     // Assert
-    should(needs.tasks.count).equal(6000);
-    should(reads.lanePages).equal(0);
+    should(needs.tasks.count).equal(5_101);
+    should(reads.statements).equal(1);
+  });
+
+  it('should name the one task that waits, never a parked one that sorts before it', async () => {
+    // Arrange: F1 is first in the lane and snoozed; F2's snooze has ended, so it waits
+    const { reader } = await open({
+      tasks: [
+        boardTask({
+          id: 'F1' as TaskId,
+          laneId: 'tested',
+          order: 1,
+          snoozed: { laneId: 'tested', until: '2999-01-01T00:00:00.000Z' },
+        } as Partial<Task>),
+        boardTask({
+          id: 'F2' as TaskId,
+          laneId: 'tested',
+          order: 2,
+          snoozed: { laneId: 'tested', until: '2020-01-01T00:00:00.000Z' },
+        } as Partial<Task>),
+      ],
+      links: { A1: ['F1'], A2: ['F2'] },
+      owner: [
+        { id: 'A1', from: 'f1' },
+        { id: 'A2', from: 'f1' },
+      ],
+      works: { f1: PROJECT },
+    });
+
+    // Act
+    const needs = await reader.read(project(PROJECT), true);
+
+    // Assert: and the ask of the parked task still counts, for no counted task stands for it
+    should(needs.tasks).eql({ count: 1, only: 'F2', lane: 'tested' });
+    should(needs.asks).eql({ count: 1, only: { ferret: 'f1', id: 'A1' } });
   });
 
   it('should count a Work task in Proving, which the project’s own lane set does not name', async () => {
@@ -369,8 +422,8 @@ describe('the owner’s asks in a project', () => {
     should(answers.slice(0, 3).reduce((sum, each) => sum + (each.asks?.count ?? 0), 0)).equal(2000);
     should(reads.asks).equal(1);
     should(reads.ferrets).equal(100);
-    // No task is looked up for asks that no task carries; each project reads its links once a call.
-    should(reads.taskReads).equal(0);
+    // One count a call, and no task is looked up for asks that no task carries; each project reads its links once a call.
+    should(reads.statements).equal(6);
     should(reads.linkReads).equal(6);
     // And an Asks change reads it all again, once.
     owners.invalidate();
@@ -380,5 +433,45 @@ describe('the owner’s asks in a project', () => {
     revision = 'r2';
     await reader.read(project(PROJECT), true);
     should(reads.ferrets).equal(300);
+  });
+
+  it('should find which of 2,000 linked tasks are counted in one statement, on every refresh', async () => {
+    // Arrange: 2,000 asks, each about its own task; every second task waits, the others are still in Todo
+    const { reader, reads, rig } = await open({
+      tasks: [boardTask({ id: 'F1' as TaskId, laneId: 'tested' }), boardTask({ id: 'F2' as TaskId, laneId: 'todo' })],
+      owner: Array.from({ length: 2000 }, (_, n) => ({ id: `A${n + 1}`, from: `f${n % 100}` })),
+      links: Object.fromEntries(
+        Array.from({ length: 2000 }, (_, n) => [`A${n + 1}`, [`${n % 2 === 0 ? 'W' : 'T'}${Math.floor(n / 2) + 1}`]]),
+      ),
+      works: Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`f${n}`, PROJECT])),
+    });
+    await copies(rig, 'F1', 'W', 1_000);
+    await copies(rig, 'F2', 'T', 1_000);
+
+    // Act
+    const first = await reader.read(project(PROJECT), true);
+    const second = await reader.read(project(PROJECT), true);
+
+    // Assert: two statements a read (the count, and which linked tasks it counted), whatever the number of asks
+    should(first.tasks.count).equal(1_001);
+    should(first.asks?.count).equal(1_000);
+    should(second).eql(first);
+    should(reads.statements).equal(4);
+    should(reads.asks).equal(1);
+  });
+
+  it('should file the asks again after a while, with no word from Asks or Projects', async () => {
+    // Arrange: f1 works elsewhere at first, then its work tree is repaired by hand
+    const works: Record<string, string> = { f1: OTHER_PROJECT };
+    const { reader, clock } = await open({ owner: [{ id: 'A1', from: 'f1' }], works });
+    should((await reader.read(project(PROJECT), true)).asks?.count).equal(0);
+    works.f1 = PROJECT;
+
+    // Act
+    clock.ms += FILED_FOR_MS;
+    const needs = await reader.read(project(PROJECT), true);
+
+    // Assert
+    should(needs.asks?.count).equal(1);
   });
 });

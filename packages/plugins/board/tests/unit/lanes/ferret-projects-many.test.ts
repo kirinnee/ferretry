@@ -6,8 +6,8 @@ import {
   FerretProjects,
   KeptRepositories,
   MAX_KEPT_FOLDERS,
-  NO_REPOSITORY_TTL_MS,
   type ProjectRegistry,
+  REPOSITORY_KEPT_MS,
 } from '../../../daemon/lib/lanes/index.ts';
 import { OwnerAsksByProject } from '../../../daemon/lib/board/index.ts';
 import { DOCS_ID, FERRETRY_ID, project } from './support.ts';
@@ -79,16 +79,19 @@ describe('FerretProjects.projectsOf', () => {
 });
 
 describe('KeptRepositories', () => {
-  it('should ask again about a folder outside every repository, after a while', async () => {
+  it('should ask again about a folder after a while, and at once when told to forget', async () => {
     const { kept, asked, later } = subject({});
 
     await kept.commonDirectory('/home/else');
     await kept.commonDirectory('/home/else');
     should(asked).eql(['/home/else']);
-    later(NO_REPOSITORY_TTL_MS + 1);
+    later(REPOSITORY_KEPT_MS);
+    await kept.commonDirectory('/home/else');
+    should(asked.length).equal(2);
+    kept.forget();
     await kept.commonDirectory('/home/else');
 
-    should(asked.length).equal(2);
+    should(asked.length).equal(3);
   });
 
   it('should keep at most its bound, the oldest answer going first', async () => {
@@ -113,6 +116,7 @@ describe('OwnerAsksByProject over the board’s own rule', () => {
         Object.keys(UNSTAMPED).map((ferret, n) => ({ id: `A${n + 1}`, from: ferret, ferret, ferrets: [ferret] })),
       projectsRevision: async () => 'r1',
       projectsOf: async ferrets => await projects.projectsOf(ferrets),
+      nowMs: () => 0,
     });
 
     should((await owners.of(FERRETRY_ID)).map(ask => ask.from)).eql(['inside', 'worktree', 'helper']);

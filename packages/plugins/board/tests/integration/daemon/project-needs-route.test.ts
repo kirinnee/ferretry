@@ -48,6 +48,39 @@ describe('GET …/needs', () => {
     expect(owner.json()).toMatchObject({ tasks: { count: 0 }, asks: { count: 2 } });
   });
 
+  test('finds an ask again after its project moved, from a work tree that stayed at the same folder', async () => {
+    // The work tree stands outside the project; Git names the repository it belongs to, which moves with the project.
+    let common = '/work/old/.git';
+    const known = fakeProjects({ folders: [FOLDER] } as never);
+    const projects = {
+      ...known,
+      list: async () => (await known.list()).map(project => ({ ...project, git: { commonDirectory: common } })),
+    };
+    const registered = await projects.register({ kind: 'existing-folder', path: FOLDER });
+    if (!registered.ok) throw new Error(registered.error.message);
+    const { host, asks, ferrets } = await boot({
+      uses: { projects },
+      spawn: async (_program, args) => {
+        const tree = args.includes('/trees/badge-x');
+        return { exitCode: tree ? 0 : 128, stdout: tree ? `${common}\n` : '', stderr: '' } as never;
+      },
+    });
+    const needs = `/v1/board/projects/${registered.value.id}/needs`;
+    ferrets.add({ id: ferretId('tree'), folder: '/trees/badge-x' });
+    await asks
+      .view('tree')
+      .raise(
+        { kind: 'task', title: 'From the tree', why: 'It needs a word.', raisedBy: 'agent', from: 'tree' },
+        { requestId: 'tree' },
+      );
+    expect((await host.request('GET', needs, { headers: as('owner') })).json()).toMatchObject({ asks: { count: 1 } });
+
+    common = '/work/new/.git';
+    const moved = await host.request('GET', needs, { headers: as('owner') });
+
+    expect(moved.json()).toMatchObject({ asks: { count: 1 } });
+  });
+
   test('gives a ferret the tasks alone: the asks are left out, which is not zero asks', async () => {
     const { host, needs } = await newProject();
 

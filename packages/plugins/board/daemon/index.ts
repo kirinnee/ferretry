@@ -231,8 +231,7 @@ export default implementDaemon(manifest, {
 
     const needsRead = projectNeeds({
       service,
-      store: world.store,
-      find: world.find,
+      waiting: world.waiting,
       asks: ctx.needs.asks,
       laneFacts: world.laneFacts,
       links: world.askLinks,
