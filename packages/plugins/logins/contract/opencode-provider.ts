@@ -42,3 +42,42 @@ export function opencodeVariableIssue(name: string, value: string | undefined): 
 export function opencodeEnvIssues(env: Readonly<Record<string, string>>): readonly string[] {
   return Object.entries(env).flatMap(([name, value]) => opencodeVariableIssue(name, value) ?? []);
 }
+
+/**
+ * A login made BEFORE the `opencode:` half existed spends one key for OpenCode too, when its preset says its Claude (or Codex)
+ * variable and OpenCode's provider variable are the same provider key: the preset's own claim, never a guess from a name. It is a
+ * table, not a rule: a preset joins it only when its file declares the same `secretName` for both variables.
+ */
+const PRESET_NATIVE_KEY: Readonly<Record<string, { readonly variable: string; readonly from: readonly string[] }>> = {
+  'zai-glm': { variable: 'ZHIPU_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN', 'ZAI_API_KEY'] },
+  'qwen-coding-plan': {
+    variable: 'ALIBABA_CODING_PLAN_API_KEY',
+    from: ['ALIBABA_CODING_PLAN_API_KEY', 'DASHSCOPE_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+  },
+};
+
+/** The fields of a login this module reads (a login file, or the template Runtimes and OpenCode read). */
+export interface OpencodeLoginShape {
+  readonly preset?: string | undefined;
+  readonly env?: Readonly<Record<string, string>> | undefined;
+  readonly claude?: { readonly env?: Readonly<Record<string, string>> | undefined } | undefined;
+  readonly codex?: { readonly env?: Readonly<Record<string, string>> | undefined } | undefined;
+  readonly opencode?: { readonly env?: Readonly<Record<string, string>> | undefined } | undefined;
+}
+
+/**
+ * The provider variables OpenCode is given by a login: its own `opencode:` half, else — for a login made before that half — the one
+ * key variable its preset maps from a whole `${secret:NAME}` reference the login already holds (never a raw value, never a partial
+ * reference). `undefined` when the login gives OpenCode no native provider key, so a model list and a launch agree on the same fact.
+ */
+export function opencodeNativeEnv(login: OpencodeLoginShape): Readonly<Record<string, string>> | undefined {
+  if (login.opencode !== undefined) return login.opencode.env ?? {};
+  const mapped = login.preset === undefined ? undefined : PRESET_NATIVE_KEY[login.preset];
+  if (mapped === undefined) return undefined;
+  for (const name of mapped.from) {
+    const value = login.claude?.env?.[name] ?? login.env?.[name] ?? login.codex?.env?.[name];
+    if (value !== undefined && keyReferenceIssue(mapped.variable, value, OPENCODE_HALF_KEY) === undefined)
+      return { [mapped.variable]: value };
+  }
+  return undefined;
+}

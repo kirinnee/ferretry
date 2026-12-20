@@ -9,7 +9,7 @@ import { credentialFromPreset, presetLoginRefusal } from '../../daemon/lib/prese
 import { ProviderPresetFileSchema, presetFromFile } from '../../daemon/lib/presets/schema.ts';
 import { presetView } from '../../daemon/lib/provider-probe/presets.ts';
 import { credentialIssues, credentialOf } from '../../daemon/lib/shared/credential.ts';
-import { credentialHarnessKeys, credentialVariables } from '../../daemon/lib/shared/halves.ts';
+import { credentialEnvironments, credentialHarnessKeys, credentialVariables } from '../../daemon/lib/shared/halves.ts';
 import { builtInModelCatalogs } from '../../daemon/lib/catalog/catalog.ts';
 import { presetDefaultEnv } from '../support/preset-env.ts';
 
@@ -116,7 +116,7 @@ describe('the login file', () => {
       'the "copilot:" half must set COPILOT_PROVIDER_BASE_URL',
     ]);
     expect(issues({ copilot: { env: { ...COPILOT_HALF, COPILOT_PROVIDER_TYPE: 'gemini' } } })).toEqual([
-      'COPILOT_PROVIDER_TYPE in "copilot:" is "gemini"; GitHub Copilot takes openai, azure or anthropic',
+      'COPILOT_PROVIDER_TYPE in "copilot:" is not a provider type; GitHub Copilot takes openai, azure or anthropic',
     ]);
     expect(
       credentialIssues(credentialOf({ harness: 'claude-code', store: 'ferretry', copilot: { env: {} } } as LoginFile)),
@@ -124,7 +124,8 @@ describe('the login file', () => {
   });
 
   test('a login with only a copilot half still names the variables that authenticate it', () => {
-    expect(credentialVariables(credentialOf(files.get('copilot-only') as LoginFile))).toEqual(COPILOT_HALF);
+    expect(credentialEnvironments(credentialOf(files.get('copilot-only') as LoginFile))).toContainEqual(COPILOT_HALF);
+    expect(credentialVariables(credentialOf(files.get('copilot-only') as LoginFile))).toEqual({});
     expect(credentialIssues(credentialOf(files.get('copilot-only') as LoginFile))).toEqual([]);
   });
 });
@@ -323,7 +324,9 @@ describe('a preset file with a copilot half', () => {
       messages(
         copilot({ COPILOT_PROVIDER_BASE_URL: { value: 'https://x' }, COPILOT_PROVIDER_TYPE: { value: 'gemini' } }),
       ),
-    ).toEqual(['COPILOT_PROVIDER_TYPE in "copilot:" is "gemini"; GitHub Copilot takes openai, azure or anthropic']);
+    ).toEqual([
+      'COPILOT_PROVIDER_TYPE in "copilot:" is not a provider type; GitHub Copilot takes openai, azure or anthropic',
+    ]);
     expect(
       messages({
         ...base,

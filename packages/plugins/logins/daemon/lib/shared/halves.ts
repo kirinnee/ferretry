@@ -180,18 +180,39 @@ export const credentialHalf = (credential: HalvedCredential, harness: HarnessKin
 
 /**
  * Every variable the login sets for any CLI, a half's own winning over the shared ones and Claude
- * Code's over Codex's for one name. For what judges the WHOLE login — which secrets it names, where it
- * sends a key, its Test and its quota — never for a launch, which reads one half.
+ * Code's over Codex's for one name. For what judges where a CLI's key goes — a Test, a model list, the quota — never for a
+ * launch, which reads one half. The tool halves (`copilot:`, `opencode:`) are NOT here: a key a tool half holds must never be
+ * paired with an address another half sets, so a probe reads the CLI halves only, exactly as before they existed. What judges
+ * the WHOLE login (its secrets, its edit) reads {@link credentialEnvironments} instead.
  */
 export function credentialVariables(credential: HalvedCredential): Readonly<Record<string, string>> {
   const halves = credentialHalves(credential);
-  // The copilot half last: a CLI's own variable of the same name wins, and Copilot's are all COPILOT_… so none clashes.
-  return Object.assign(
-    {},
-    credential.store === 'environment' ? (credential.opencode?.env ?? {}) : {},
-    credential.store === 'environment' ? (credential.copilot?.env ?? {}) : {},
-    ...ORDER.toReversed().map(harness => halves[harness]?.env ?? {}),
-  );
+  return Object.assign({}, ...ORDER.toReversed().map(harness => halves[harness]?.env ?? {}));
+}
+
+/** The tool halves a login can keep beside its CLI halves, in the order a person reads them. */
+export const TOOL_HALVES = ['copilot', 'opencode'] as const;
+export type ToolHalf = (typeof TOOL_HALVES)[number];
+
+/** A tool half's own variables (never merged with another half's), or `undefined` when the login keeps none. */
+export const toolHalfEnv = (
+  credential: HalvedCredential,
+  tool: ToolHalf,
+): Readonly<Record<string, string>> | undefined =>
+  credential.store === 'environment' ? credential[tool]?.env : undefined;
+
+/**
+ * Every half's OWN variables, one record per half and never merged by name: the shared ones, each CLI half's own, then each
+ * tool half's. What enumerates the secrets a login names (missing, orphaned): two halves may name one variable with two
+ * different secrets, and a name-keyed merge would lose one of them.
+ */
+export function credentialEnvironments(credential: HalvedCredential): readonly Readonly<Record<string, string>>[] {
+  if (credential.store !== 'environment') return [];
+  return [
+    credential.env ?? {},
+    ...ORDER.map(harness => (hasHalves(credential) ? (credential[harness]?.env ?? {}) : {})),
+    ...TOOL_HALVES.map(tool => toolHalfEnv(credential, tool) ?? {}),
+  ];
 }
 
 /** The login's Codex model provider, whichever shape it is written in. */

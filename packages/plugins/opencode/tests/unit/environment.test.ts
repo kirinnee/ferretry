@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
-import { isolatedCommand } from '../../daemon/lib/environment.ts';
+import {
+  BUILT_IN_PROVIDER_ENVIRONMENT,
+  isLoginOwned,
+  isolatedCommand,
+  unsetNames as unsetList,
+} from '../../daemon/lib/environment.ts';
 
 /** The words `env -u NAME` unsets in a command. */
 const unsetNames = (command: readonly string[]): string[] =>
@@ -45,4 +50,24 @@ test('a login can never un-strip an OpenCode selector by naming it', () => {
 test('no provider key value or file path of a provider ever appears in the argv', () => {
   const command = isolatedCommand(home, '/bin/opencode', ['--session', 'ses_x'], ['ZHIPU_API_KEY']);
   expect(command.join(' ')).not.toContain('ZHIPU_API_KEY=');
+});
+
+test('every name the built-in list strips is also one the login reserves, so strip and reservation never disagree about it', () => {
+  for (const name of BUILT_IN_PROVIDER_ENVIRONMENT) expect(isLoginOwned(name)).toBe(true);
+  // A name no list knows is reserved when it is key-shaped (it cannot be stripped by name: the declared residual) and free when not.
+  expect(isLoginOwned('NEWCO_API_KEY')).toBe(true);
+  expect(isLoginOwned('OPENCODE_DB')).toBe(true);
+  expect(isLoginOwned('NEWCO_REGION')).toBe(false);
+});
+
+test('with no catalog read the built-in list and the selectors still hold, and a login only ever un-strips a provider name', () => {
+  const floor = unsetList([], []);
+  expect(floor).toContain('OPENCODE_CONFIG');
+  for (const name of BUILT_IN_PROVIDER_ENVIRONMENT) expect(floor).toContain(name);
+  const given = unsetList(['ZHIPU_API_KEY', 'OPENCODE_SERVER', 'NEWCO_API_KEY'], ['NEWCO_API_KEY', 'OTHER_API_KEY']);
+  expect(given).not.toContain('ZHIPU_API_KEY');
+  expect(given).not.toContain('NEWCO_API_KEY');
+  expect(given).toContain('OTHER_API_KEY');
+  expect(given).toContain('OPENCODE_SERVER');
+  expect(new Set(given).size).toBe(given.length);
 });

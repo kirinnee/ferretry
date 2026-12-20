@@ -11,7 +11,16 @@
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { LOGIN_NAME, LoginFileSchema, type LoginChange, type LoginFile } from '../../../contract/index.ts';
 import { credentialIssues, credentialOf, type Credential } from '../shared/credential.ts';
-import { credentialHarnesses, credentialVariables, exclusiveLabel, hasHalves, loginOwner } from '../shared/halves.ts';
+import {
+  credentialEnvironments,
+  credentialHarnesses,
+  credentialVariables,
+  exclusiveLabel,
+  hasHalves,
+  loginOwner,
+  TOOL_HALVES,
+  toolHalfEnv,
+} from '../shared/halves.ts';
 import { COPILOT_NAME, COPILOT_TOOL } from '../shared/copilot-half.ts';
 import { OPENCODE_NAME, OPENCODE_TOOL } from '../shared/opencode-half.ts';
 import { type HarnessKind, harnessKey, harnessKind } from '../shared/harness.ts';
@@ -125,8 +134,11 @@ function assertLabelFree(
 
 /** The secret names only login `id` refers to: removing it leaves them in the store, unused. */
 function orphanedSecretsOf(files: ReadonlyMap<string, LoginFile>, id: string): readonly string[] {
+  // Every half's own variables, never merged by name: two halves may name one variable with two different secrets.
   const namesOf = (file: LoginFile): readonly string[] =>
-    Object.values(credentialVariables(credentialOf(file))).flatMap(value => secretReferencesIn(value).map(String));
+    credentialEnvironments(credentialOf(file)).flatMap(env =>
+      Object.values(env).flatMap(value => secretReferencesIn(value).map(String)),
+    );
   const elsewhere = new Set([...files].filter(([other]) => other !== id).flatMap(([, file]) => namesOf(file)));
   const own = files.get(id);
   return own === undefined ? [] : [...new Set(namesOf(own))].filter(name => !elsewhere.has(name)).toSorted();
@@ -220,10 +232,11 @@ function addLogin(
         ...(change.cloudCredential === undefined ? {} : { cloudCredential: change.cloudCredential }),
         ...(change.label === undefined ? {} : { label: change.label }),
       };
+      // A raw secret is refused FIRST, naming the variable only: a value pasted into the wrong field must never reach a
+      // sentence that judges its shape (a selector, an address) and is never repeated.
+      assertNoRawSecrets(env, `login ${change.id}`);
       const refusal = presetLoginRefusal(preset, input);
       if (refusal !== undefined) refuse(refusal);
-      // The preset names its own secrets in its own words first; the shared rule backstops every other variable.
-      assertNoRawSecrets(env, `login ${change.id}`);
       const credential = credentialFromPreset(preset, input);
       candidate = lowered(credential);
       const words = toolWords(credential);
@@ -340,7 +353,11 @@ function changeEnvironment(
   const preset =
     credential.preset === undefined ? undefined : facts.presets.find(candidate => candidate.id === credential.preset);
   const harnesses = credentialHarnesses(credential);
-  if (preset !== undefined) {
+  // A login made only for a tool (a Copilot-only or OpenCode-only half) has no CLI variables for the preset to demand.
+  const toolOnly = [credential.env, ...harnesses.map(harness => credential[harness]?.env)].every(
+    set => set === undefined || Object.keys(set).length === 0,
+  );
+  if (preset !== undefined && !(toolOnly && TOOL_HALVES.some(tool => credential[tool] !== undefined))) {
     const refusal = presetLoginRefusal(preset, {
       env,
       halves: harnesses,
@@ -360,6 +377,16 @@ function changeEnvironment(
     if (Object.keys(half).length === 0) delete written.env;
     else written.env = half;
     patch[harness] = written;
+  }
+  // A tool half is edited as a half of its own, from its own variables: a half the change does not name is not touched, and
+  // a `keep` keeps the reference THAT half holds (a name two halves share is two variables, never one).
+  for (const tool of TOOL_HALVES) {
+    const given = change.tools?.[tool];
+    if (given === undefined) continue;
+    const held = toolHalfEnv(credential, tool);
+    if (held === undefined)
+      refuse(`${owner} has no ${tool} half to change; add the ${tool} half by making a login for it`);
+    patch[tool] = { ...credential[tool], env: resolvedEnv(given, held, `${owner} (${tool})`) };
   }
   const users = facts.usedBy(change.id);
   const candidate: Record<string, unknown> = { ...lowered(credential) };
