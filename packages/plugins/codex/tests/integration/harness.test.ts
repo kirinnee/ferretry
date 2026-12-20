@@ -17,6 +17,7 @@ import { CODEX_QUESTIONS_FEATURE, CODEX_QUESTIONS_OFF, codexFixedArguments } fro
 import { selectEverything } from '../support/selected.ts';
 import { fastLaunchVerified } from '../../daemon/lib/fast-mode.ts';
 import type { RuntimeModelChoice } from '../../daemon/lib/models.ts';
+import { CODEX_SIGNAL_HOOKS } from '../../daemon/lib/signal-hook.ts';
 
 const choice = (value: string, extra: Partial<RuntimeModelChoice> = {}): RuntimeModelChoice => ({
   value,
@@ -97,6 +98,11 @@ const harnessOver = (
   fyCommand?: string,
   /** The channel the runtime resolves to now (absent: the harness is not told one, as before the protocol existed). */
   channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>,
+  /** Native signal hooks require a known compatible binary; discovery failures do not prevent a launch. */
+  version: NonNullable<Parameters<typeof codexHarness>[0]['probe']>['version'] = async () => ({
+    state: 'ok',
+    version: '0.145.0',
+  }),
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -130,7 +136,7 @@ const harnessOver = (
     fastVerified: async model => fastLaunchVerified(model, held ?? undefined),
     locate: async () => location,
     probe: {
-      version: async () => ({ state: 'ok', version: '0.145.0' }),
+      version,
       startup: async () => ({ ok: true }),
     },
     update: {
@@ -713,6 +719,71 @@ describe('the Codex harness: the channel a launch runs on', () => {
   ] as const;
 
   for (const [name, launch] of launches) {
+    it(`a typed ${name} carries native signal hooks only in its launch overlay`, async () => {
+      const world = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, undefined, async () => ({
+        state: 'ok',
+        version: '0.170.0',
+      }));
+      const run = fakeRunner();
+      await world.harness.prepareHome(specOf());
+      await launch(world.harness, run.runner);
+      const command = run.seen[0]?.spec.command ?? [];
+      const overlays = command.filter(word => word.startsWith('hooks='));
+      should(overlays).have.length(1);
+      should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: CODEX_SIGNAL_HOOKS });
+      should([...world.written.values()].some(text => text.includes('hook-event'))).be.false();
+    });
+
+    it(`a protocol ${name} passes the same native readings to its app-server`, async () => {
+      const world = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => 'protocol',
+        async () => ({ state: 'ok', version: '0.170.0' }),
+      );
+      const run = fakeRunner();
+      await launch(world.harness, run.runner);
+      const script = scriptOf(run.seen[0]?.spec.command ?? []);
+      const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
+      should(server).containEql('hooks=');
+      for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
+      should(server).not.containEql('trusted_hash');
+    });
+
+    for (const channel of ['typed', 'protocol'] as const) {
+      for (const [reason, version] of [
+        ['older', async () => ({ state: 'ok' as const, version: '0.145.0' })],
+        ['unreadable', async () => ({ state: 'unreadable' as const, reason: 'cannot read version' })],
+        [
+          'failed',
+          async (): Promise<never> => {
+            throw new Error('unreadable');
+          },
+        ],
+      ] as const) {
+        it(`a ${channel} ${name} skips ${reason} hooks and still launches`, async () => {
+          const world = harnessOver(
+            LOCATED,
+            'auto',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            async () => channel,
+            version,
+          );
+          const run = fakeRunner();
+          should((await launch(world.harness, run.runner)).ok).be.true();
+          should(run.seen).have.length(1);
+          should(run.seen[0]?.spec.command.join(' ')).not.containEql('hooks=');
+        });
+      }
+    }
+
     it(`a protocol runtime's ${name} merges settings-document roots with add-dir paths`, async () => {
       const items = new Map([
         [
