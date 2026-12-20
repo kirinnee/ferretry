@@ -3,6 +3,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import type { Finding, RoundRunRow, WatchRow } from '../../contract/index.ts';
 import type { RoundRecord } from '../../daemon/lib/round-store.ts';
+import type { DesignRecord } from '../../daemon/lib/rounds/design-store.ts';
 import { RoundDetailService, type DetailDeps } from '../../daemon/lib/rounds/detail-service.ts';
 import type { PendingEntry, StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { Fakes } from '../support/rounds-rig.ts';
@@ -21,6 +22,7 @@ const fixture = () => {
     starts: [] as StartIntent[],
     outbox: [] as PendingEntry[],
     watch: null as WatchRow | null,
+    design: undefined as DesignRecord | undefined,
   };
   const deps: DetailDeps = {
     runs: { get: async () => state.run },
@@ -34,6 +36,7 @@ const fixture = () => {
       closedNeeds: async () => new Set(),
       verdicts: async () => [VERDICT],
       roles: async () => state.roles,
+      designs: { of: async () => state.design },
     } as unknown as DetailDeps['rounds'],
     ledger: {
       starts: async () => state.starts,
@@ -56,6 +59,41 @@ const fixture = () => {
 const outcome = async (r: ReturnType<typeof fixture>) => (await r.service.show('F12')).judge;
 
 describe('the read-only detail service', () => {
+  test('a design review that answered is the step-back row on the card, and a designing round says who is deciding', async () => {
+    const r = fixture();
+    expect((await r.service.show('F12')).stepBack).toBeNull();
+    r.state.round = { ...ROUND, state: 'designing' };
+    r.state.design = {
+      task: 'F12',
+      generation: 1,
+      round: 3,
+      ferret: null,
+      decision: null,
+      invariant: null,
+      why: null,
+      startedAt: 1,
+    };
+    expect((await r.service.show('F12')).stepBack).toBeNull();
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    expect(await outcome(r)).toMatchObject({ reason: 'the design reviewer is deciding: patch or redesign' });
+    r.state.design = {
+      task: 'F12',
+      generation: 1,
+      round: 3,
+      ferret: 'fy-design',
+      decision: 'redesign',
+      invariant: 'one owner per row',
+      why: 'three doors',
+      startedAt: 1,
+    };
+    expect((await r.service.show('F12')).stepBack).toEqual({
+      afterRound: 3,
+      decision: 'redesign',
+      invariant: 'one owner per row',
+      why: 'three doors',
+    });
+  });
+
   test('validates ids, preserves watch errors and never writes; watch-only and restarted generations work', async () => {
     const r = fixture();
     await expect(r.service.show('nope')).rejects.toMatchObject({ status: 400 });

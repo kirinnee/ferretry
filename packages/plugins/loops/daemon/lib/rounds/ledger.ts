@@ -210,9 +210,10 @@ export class Ledger {
 
   /**
    * The judged round closes and the NEXT one opens, in one transaction (a crash leaves neither half): only while the identity
-   * holds. The next round opens under the same spec digest.
+   * holds. The next round opens under the same spec digest. `outbox` is what the decision tells (the step back), stored in the same
+   * transaction.
    */
-  async advance(epoch: Epoch, at: number): Promise<boolean> {
+  async advance(epoch: Epoch, at: number, outbox: readonly OutboxEntry[] = []): Promise<boolean> {
     const written = await this.store.write(
       {
         caller: SELF_CALLER,
@@ -230,6 +231,7 @@ export class Ledger {
                   VALUES (?, ?, 'building', ?, ?, ?) ON CONFLICT (task, n) DO NOTHING`,
           params: [epoch.task, epoch.n + 1, at, epoch.generation, epoch.spec],
         },
+        ...outbox.map(entry => this.insertOutbox(epoch, entry, at)),
       ],
       { entity: 'round', id: epoch.task },
     );

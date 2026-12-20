@@ -27,6 +27,7 @@ import {
   checkName,
   dampen,
   evaluateBreaker,
+  evaluateStepBack,
   bringsNewProof,
   sameNeed,
   judge,
@@ -303,6 +304,8 @@ export interface JudgementInput {
   readonly nowMs: number;
   /** Verifiers that have not finished: an unfinished verify is a pending review (it can never pass, and blocks auto-merge). */
   readonly pendingReviewers?: readonly string[];
+  /** The design review of this run was already started: the step back fires at most once. */
+  readonly stepBackFired?: boolean;
 }
 
 export interface Judgement {
@@ -327,6 +330,13 @@ export const judgeRound = (input: JudgementInput): Judgement => {
     ...(input.deadlineMs === undefined ? {} : { deadlineMs: input.deadlineMs }),
     nowMs: input.nowMs,
   });
+  // The breaker is read first and wins: the step back is asked only when nothing tripped.
+  const stepBack =
+    trip === null &&
+    evaluateStepBack({
+      rounds: input.ledger.rounds.map(round => [...round.needs]),
+      fired: input.stepBackFired === true,
+    }) !== null;
   const parsed = JudgeInputSchema.parse({
     headSha: input.head,
     openNeeds: [...needs],
@@ -345,6 +355,7 @@ export const judgeRound = (input: JudgementInput): Judgement => {
     })),
     pendingReviewers: [...(input.pendingReviewers ?? [])],
     trip,
+    stepBack,
   });
   return { outcome: judge(parsed), trip, round: current, needs, mayArmAutoMerge: mayArmAutoMerge(parsed) };
 };

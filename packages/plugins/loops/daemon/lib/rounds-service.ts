@@ -6,6 +6,8 @@
  */
 import { ApiError } from '@ferretry/kernel/contract';
 import {
+  type DesignAnswer,
+  type DesignRequest,
   type FindingsAnswer,
   type FindingsRequest,
   type RoundQuery,
@@ -18,6 +20,7 @@ import {
 import { type LoopCaller, callerKey } from './caller.ts';
 import type { RoundAuthority } from './round-authority.ts';
 import { type Landed, type RoundMeta, type RoundStore, findingsPayload, verdictPayload } from './round-store.ts';
+import { isAnswered } from './rounds/design-store.ts';
 import { LoopsStoreError } from './store.ts';
 
 export interface RoundsServiceDeps {
@@ -154,6 +157,49 @@ export class RoundsService {
           return await this.receipt(written.value);
         },
       );
+    });
+  }
+
+  /**
+   * THE DESIGN ANSWER (step back after round 3): the design reviewer sends ONE decision while the round is `designing`. The first
+   * answer is THE answer: the same words again are the same answer, other words are a conflict.
+   */
+  async submitDesign(
+    caller: LoopCaller,
+    requestId: string,
+    rawTask: string,
+    request: DesignRequest,
+  ): Promise<DesignAnswer> {
+    const task = this.task(rawTask);
+    return await asConflict(async () => {
+      const { store, authority } = this.deps;
+      const round = await store.latestRoundMeta(task);
+      if (round === undefined) throw new ApiError(404, `${task} has no round`, 'not-found');
+      const verdict = await authority.mayDesign(caller, task, round.n);
+      if (!verdict.allowed) throw forbidden(verdict.reason);
+      const told = (): DesignAnswer => ({
+        task,
+        round: round.n,
+        decision: request.decision,
+        invariant: request.invariant,
+      });
+      const held = await store.designs.of(task, round.generation);
+      if (isAnswered(held)) {
+        if (held.decision === request.decision && held.invariant === request.invariant && held.why === request.why)
+          return told();
+        throw conflict(`${task} already has a design answer (${held.decision}): the first answer is final`);
+      }
+      if (round.state !== 'designing')
+        throw conflict(
+          `${task} round ${String(round.n)} is ${round.state}: a design answer is taken only while it is designing`,
+        );
+      const landed = await store.designs.answer(
+        { caller: callerKey(caller), requestId },
+        { task, generation: round.generation, round: round.n, ferret: callerKey(caller) },
+        request,
+      );
+      if (!landed) throw conflict(`${task} round ${String(round.n)} cannot take a design answer now`);
+      return told();
     });
   }
 

@@ -5,7 +5,14 @@
  *
  * The vocabularies are the contract's (`LOOP_STATES`, `RUN_STATES`) so a CHECK and a chip read the same words.
  */
-import { LOOP_STATES, ROUND_ROLES, ROUND_RUN_STATES, ROUND_STATES, RUN_STATES } from '../../contract/index.ts';
+import {
+  LOOP_STATES,
+  ROUND_ROLES,
+  ROUND_RUN_STATES,
+  ROUND_STATES,
+  RUN_STATES,
+  STEP_BACK_DECISIONS,
+} from '../../contract/index.ts';
 
 const words = (list: readonly string[]): string => list.map(word => `'${word}'`).join(',');
 
@@ -268,5 +275,18 @@ export const LOOPS_SCHEMA: readonly string[] = [
      notify INTEGER NOT NULL CHECK (notify IN (0,1)),
      ended_at INTEGER NOT NULL,
      board_reason TEXT,
+     PRIMARY KEY (task, generation)) WITHOUT ROWID`,
+  // STEP BACK AFTER ROUND 3: the one design review of a run generation. The row is written when the review STARTS (so the rule never
+  // fires twice, even when the review is missed) and the design reviewer's answer fills it in. `round` is the round that was stepped
+  // back from. Keyed (task, generation).
+  `CREATE TABLE round_designs (
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     round INTEGER NOT NULL,
+     ferret TEXT,
+     decision TEXT CHECK (decision IN (${words(STEP_BACK_DECISIONS)})),
+     invariant TEXT,
+     why TEXT,
+     started_at INTEGER NOT NULL,
      PRIMARY KEY (task, generation)) WITHOUT ROWID`,
 ];

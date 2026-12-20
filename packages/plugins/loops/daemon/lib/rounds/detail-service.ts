@@ -11,6 +11,7 @@ import type { RoundRecord, RoundStore } from '../round-store.ts';
 import { reviewPlanOf } from './assess.ts';
 import { CheckpointSchema } from './checkpoint.ts';
 import { projectRoundDetail, type DetailFacts } from './detail.ts';
+import { isAnswered } from './design-store.ts';
 import type { Ledger } from './ledger.ts';
 import type { RoundBoard, RoundCi, RoundFerrets, RoundGit, RoundLimits, TaskFacts } from './ports.ts';
 import type { RunStore } from './run-store.ts';
@@ -64,6 +65,7 @@ export class RoundDetailService {
               entry.terminal &&
               (entry.message.type === 'trip' || entry.message.type === 'pass' || entry.kind.startsWith('end:')),
           );
+    const design = run === undefined ? undefined : await rounds.designs.of(run.task, run.generation);
     const watch = await this.deps.watch(task.data).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 404) return null;
       throw error;
@@ -80,6 +82,7 @@ export class RoundDetailService {
       decision,
       watch,
       askId: null,
+      ...(isAnswered(design) ? { stepBack: design } : {}),
     };
     const picture = projectRoundDetail(pictureInput);
     const answer =
@@ -143,6 +146,7 @@ export class RoundDetailService {
     const spec = readMakeSpec(facts.specMarkdown ?? '');
     if (!spec.ok) return holding(spec.error.join('; '));
     if (round?.state === 'building') return holding('waiting for the builder or fixer to finish and checkpoint');
+    if (round?.state === 'designing') return holding('the design reviewer is deciding: patch or redesign');
     if (!checkpoint.success || round === undefined || round.headSha == null)
       return holding('the round has no readable checkpoint');
     const headWait = headWaitReason(head, round.headSha);
