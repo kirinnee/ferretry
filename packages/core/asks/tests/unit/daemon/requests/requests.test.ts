@@ -599,7 +599,7 @@ describe('what a race or a retry leaves alone', () => {
 });
 
 describe('a Request that never expires', () => {
-  const never = { expiresAt: 'never', default: 'wait-for-reset' } as never;
+  const never: Partial<RequestInput> = { expiresAt: 'never', default: 'wait-for-reset' };
   const DAY = 24 * 60 * minutes(60);
 
   test('is raised by a daemon part with no instant; the read says never, and the push has no end', async () => {
@@ -632,9 +632,9 @@ describe('a Request that never expires', () => {
   });
 
   test('is refused with any default but wait-for-reset, and outside the Requests', async () => {
-    expect(
-      await sentence(raise({ key: 'k-never-deny', request: { expiresAt: 'never', default: 'deny' } as never })),
-    ).toContain('wait-for-reset');
+    expect(await sentence(raise({ key: 'k-never-deny', request: { expiresAt: 'never', default: 'deny' } }))).toContain(
+      'wait-for-reset',
+    );
     expect(await sentence(raise({ key: 'k-never-inbox', request: { ...never, place: 'inbox' } }))).toContain(
       'place: request',
     );
