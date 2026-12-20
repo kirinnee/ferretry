@@ -324,7 +324,3 @@ test('through the port, a conditional stop that names a launch is read strictly:
   await port.stop!(f.id, 'now', 'x', { launch: await f.service.handle(f.id) });
   expect(f.registry.get(f.id)?.state).toBe('stopped');
 });
-
-test('the bare lifecycle facade cannot authorize deletion before the registry feature supplies committed standing', async () => {
-  const fixture = additivesFixture();
-});

@@ -17,6 +17,8 @@ import type { TranscriptEvent } from '../../../daemon/reader/lib/transcript/type
  * invented records shaped like Claude's and Codex's own; the vault is one fixture secret.
  */
 
+const correlate = (value: string): string =>
+  BigInt(`0x${createHmac('sha256', 'invented-test-key').update(value).digest('hex')}`).toString();
 const SECRET = 'hunter2';
 const mask = (text: string): string => text.replaceAll(SECRET, '[redacted]');
 const stamp = (n: number): string => new Date(Date.UTC(2026, 1, 1) + n * 1_000).toISOString();
@@ -274,10 +276,14 @@ const projecting = async (events: readonly TranscriptEvent[], maxBytes?: number)
       return { kind: 'read', events, from: 0, end: 50, size: 50, file: 'f' };
     },
   };
-  const reads = new ContextEventReads(stream, {
-    redact: async text => mask(text),
-    batch: async work => work({ text: async value => mask(value), data: async value => value }),
-  });
+  const reads = new ContextEventReads(
+    stream,
+    {
+      redact: async text => mask(text),
+      batch: async work => work({ text: async value => mask(value), data: async value => value }),
+    },
+    correlate,
+  );
   return { page: await reads.page('lead', maxBytes === undefined ? {} : { maxBytes }), asked };
 };
 
@@ -457,4 +463,32 @@ test('all settings and models are scrubbed before bounding; ids and malformed ti
   });
   if (settings?.kind === 'settings') expect(settings.effort?.length).toBe(80);
   expect(page.events[2]).toMatchObject({ callId: (page.events[3] as { callId: string }).callId });
+});
+
+test('a known secret that happens to be a valid timestamp is masked before projection too', async () => {
+  // Arrange
+  const secret = stamp(1);
+  const subject = new ContextEventReads(
+    {
+      events: async () => ({
+        kind: 'read',
+        events: [at({ kind: 'usage', usage: { inputTokens: 1 } })],
+        from: 0,
+        end: 1,
+        size: 1,
+        file: 'f',
+      }),
+    },
+    {
+      redact: async value => value.replaceAll(secret, '[redacted]'),
+      batch: async work =>
+        await work({ text: async value => value.replaceAll(secret, '[redacted]'), data: async value => value }),
+    },
+    correlate,
+  );
+  // Act
+  const actual = await subject.page('lead');
+  // Assert
+  expect(JSON.stringify(actual)).not.toContain(secret);
+  expect(actual.events[0]).not.toHaveProperty('at');
 });

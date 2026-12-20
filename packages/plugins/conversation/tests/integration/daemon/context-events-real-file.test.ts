@@ -192,3 +192,28 @@ describe('the context events of a real transcript file', () => {
     expect(await refusal(none.contextEvents.page('lead'))).toMatchObject({ failure: 'no_transcript' });
   });
 });
+
+test('validation-only warm checks catch an early same-size edit while the last 4 KiB stay unchanged', async () => {
+  // Arrange
+  const { utimes } = await import('node:fs/promises');
+  const subject = await world();
+  const text =
+    lines() +
+    JSON.stringify({ type: 'user', timestamp: stamp(4), message: { role: 'user', content: 'padding'.repeat(2000) } }) +
+    '\n';
+  await subject.put(text);
+  await utimes(subject.path, 1, 1);
+  const first = await subject.contextEvents.page('lead');
+  // Act / Assert: warm budget/backoff checks validate without parsing another page.
+  const options = { from: first.end, file: first.file, checkpoint: first.checkpoint, validateOnly: true };
+  expect(await subject.contextEvents.page('lead', options)).toMatchObject({ end: first.end, events: [] });
+  for (const checkpoint of ['not-json', '[]'])
+    expect(await refusal(subject.contextEvents.page('lead', { ...options, checkpoint }))).toMatchObject({
+      failure: 'log_cursor_stale',
+    });
+  await subject.put(text.replace('"output_tokens":340', '"output_tokens":341'));
+  await utimes(subject.path, 2, 2);
+  expect(await refusal(subject.contextEvents.page('lead', options))).toMatchObject({ failure: 'log_cursor_stale' });
+  const actual = await subject.contextEvents.page('lead');
+  expect(actual.events.find(event => event.kind === 'usage')).toMatchObject({ output: 341 });
+});

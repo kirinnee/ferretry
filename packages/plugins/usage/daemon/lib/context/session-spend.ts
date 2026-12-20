@@ -34,6 +34,7 @@ export interface SessionSpendDeps {
 }
 
 interface Entry {
+  readonly offset?: number;
   readonly spend: SessionSpend;
   readonly checkedAt: number;
   readonly recheckMs: number;
@@ -49,16 +50,13 @@ export class SessionSpendReader {
   readonly #entries = new Map<string, Entry>();
   readonly #queue = new Set<string>();
   #draining = false;
-  #reading: { readonly session: string; cancelled: boolean } | undefined;
+  #reading: { readonly session: string; invalidated: boolean } | undefined;
 
   constructor(private readonly deps: SessionSpendDeps) {
-    deps.reads.onInvalidated?.(session => this.#entries.delete(session));
-  }
-
-  forget(session: string): void {
-    if (this.#reading?.session === session) this.#reading.cancelled = true;
-    this.#entries.delete(session);
-    this.#queue.delete(session);
+    deps.reads.onInvalidated?.(session => {
+      this.#entries.delete(session);
+      if (this.#reading?.session === session) this.#reading.invalidated = true;
+    });
   }
 
   spend(sessions: readonly string[]): ReadonlyMap<string, SessionSpend> {
@@ -154,11 +152,14 @@ export class SessionSpendReader {
       return;
     }
     const budget: Budget = { bytes: SPEND_LIMITS.passBytes, deadline: checkedAt + SPEND_LIMITS.passMs };
-    const reading = { session, cancelled: false };
+    const reading = { session, invalidated: false };
     this.#reading = reading;
     const read = await this.deps.reads.read(session as FerretId, catalog, false, budget).catch(() => undefined);
     this.#reading = undefined;
-    if (reading.cancelled || read === undefined) return;
+    if (read === undefined) {
+      this.#entries.delete(session);
+      return;
+    }
     if (read.status === 'unreadable') {
       this.#remember(session, {
         spend: { status: 'unreadable', note: read.note ?? 'Its transcript could not be read.' },
@@ -167,17 +168,23 @@ export class SessionSpendReader {
       });
       return;
     }
+    // A late result from before an observed rewrite must never repopulate the old financial snapshot.
+    if (reading.invalidated) return;
     const { fold } = read;
     const whole = read.status === 'read';
-    if (read.stalled) recheckMs = SPEND_LIMITS.retryMs;
+    const progressed = fold.offset > (this.#entries.get(session)?.offset ?? 0);
+    const lostProgress = !whole && read.limited && !progressed;
+    if (read.stalled || lostProgress) recheckMs = SPEND_LIMITS.retryMs;
     this.#remember(session, {
+      offset: fold.offset,
       spend: {
         status: whole ? 'read' : 'partial',
         ...(whole
           ? {}
           : {
-              note:
-                read.stalled || fold.incompleteUsage
+              note: lostProgress
+                ? 'Reading paused: the bounded cache could not retain forward progress. Figures are a floor; later demand may retry.'
+                : read.stalled || fold.incompleteUsage
                   ? (read.note ?? 'Reading paused at an incomplete or oversized record.')
                   : `Read ${String(Math.min(99, Math.floor((fold.offset / Math.max(1, fold.size)) * 100)))}% of its transcript so far; the rest is being read.`,
             }),
@@ -192,7 +199,7 @@ export class SessionSpendReader {
       recheckMs,
     });
     // A bite that stopped short continues behind everything else asked for.
-    if (!whole && read.limited && !read.stalled) this.#enqueue(session);
+    if (!whole && read.limited && !read.stalled && progressed) this.#enqueue(session);
   }
 
   #remember(session: string, entry: Entry): void {

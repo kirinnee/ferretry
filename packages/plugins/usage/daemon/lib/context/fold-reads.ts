@@ -47,8 +47,6 @@ export interface Read {
   readonly limited: boolean;
   /** The worker must not requeue without progress. */
   readonly stalled?: boolean;
-  readonly unavailable?: boolean;
-  readonly ownershipUnknown?: boolean;
 }
 
 export const STALLED_RETRY_MS = 60_000;
@@ -88,12 +86,14 @@ export class FoldReads {
     budget: Budget,
   ): Promise<Read> {
     const joined = this.#inflight.get(ferret);
-    if (joined !== undefined) return await joined;
+    if (joined !== undefined) {
+      const read = await joined;
+      return fresh ? await this.read(ferret, catalog, true, budget) : read;
+    }
     const release = this.deps.store.pin?.(ferret);
     const work = this.#read(ferret, catalog, fresh, budget)
-      .then(async read => {
+      .then(read => {
         if (read.status === 'unreadable') this.forget(ferret);
-        else if ((await this.deps.store.write(ferret, read.fold)) === false) read = paused(read.fold, capacityNote);
         if (read.stalled) {
           this.#stalled.delete(ferret);
           this.#stalled.set(ferret, { at: this.deps.nowMs(), note: read.note });
@@ -115,6 +115,7 @@ export class FoldReads {
     fresh: boolean,
     budget: Budget,
   ): Promise<Read> {
+    if (fresh) this.forget(ferret);
     let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
     const stalledAt = this.#stalled.get(ferret);
     const backoff = !fresh && stalledAt !== undefined && this.deps.nowMs() - stalledAt.at < STALLED_RETRY_MS;
@@ -123,7 +124,7 @@ export class FoldReads {
     let progressed = false;
     for (;;) {
       // Validate even paused/exhausted warm folds before serving any old figures.
-      const probe = exhausted() || backoff || fold.accountingOverflow || fold.accountingDoubt !== undefined;
+      const probe = exhausted() || (backoff && !restarted) || fold.accountingOverflow;
       const page = await this.deps.events(ferret, {
         from: fold.offset,
         maxBytes: probe ? 1 : this.deps.pageBytes,
@@ -151,17 +152,9 @@ export class FoldReads {
         fold = emptyFold();
         continue;
       }
-      if (fold.accountingDoubt !== undefined)
-        return {
-          fold: emptyFold(),
-          status: 'unreadable',
-          limited: false,
-          ownershipUnknown: true,
-          note: `${fold.accountingDoubt} Its financial figures are omitted.`,
-        };
       if (fold.accountingOverflow) return paused(fold, capacityNote);
       if (backoff && !restarted) return paused(fold, stalledAt?.note);
-      if (exhausted())
+      if (probe && exhausted())
         return {
           fold,
           status: 'partial',
@@ -180,15 +173,16 @@ export class FoldReads {
       fold.file = read.file;
       fold.checkpoint = read.checkpoint;
       fold.size = read.size;
-      if (fold.accountingOverflow) return paused(fold, capacityNote);
       if (fold.accountingDoubt !== undefined)
         return {
           fold: emptyFold(),
           status: 'unreadable',
           limited: false,
-          ownershipUnknown: true,
           note: `${fold.accountingDoubt} Its financial figures are omitted.`,
         };
+      // Re-account the memory cap after each page, before yielding with a growing fold.
+      if ((await this.deps.store.write(ferret, fold)) === false) return paused(fold, capacityNote);
+      if (fold.accountingOverflow) return paused(fold, capacityNote);
       if (read.end >= read.size)
         return {
           fold,

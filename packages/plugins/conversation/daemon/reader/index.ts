@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { ContextEventReads } from './lib/context-events.ts';
 import { EntriesTranscriptSource, type HarnessTranscripts } from './adapters/entries-source.ts';
 import { FileTranscriptReads, type TranscriptOpener } from './adapters/file-reads.ts';
@@ -56,7 +57,10 @@ export function registerReader(needs: ReaderNeeds) {
     entries,
     needs.parsers,
   );
-  const contextEvents = new ContextEventReads(files, needs.redactor, pacing.yieldToLoop);
+  const correlationKey = randomBytes(32);
+  const correlate = (value: string): string =>
+    BigInt(`0x${createHmac('sha256', correlationKey).update(value).digest('hex')}`).toString();
+  const contextEvents = new ContextEventReads(files, needs.redactor, correlate, pacing.yieldToLoop);
   const reads = new TranscriptReadService(files, files, needs.codec, needs.redactor, files, files);
   // The image reader looks a parser up by id when it parses a record, so the declared parsers are asked for then (once).
   let paced: ReturnType<typeof FileTranscriptReads.pacedParsers> | undefined;

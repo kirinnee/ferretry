@@ -2,6 +2,7 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { AnalyticsPricingRate, ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { assembleContext, type Folded } from './assemble.ts';
+import { emptyFold } from './fold-state.ts';
 import { type Budget, FoldReads, type FoldReadsDeps, type Read } from './fold-reads.ts';
 
 /**
@@ -19,7 +20,7 @@ export const CONTEXT_LIMITS = {
   /** How long one answer reads before it answers with what it has, in ms. */
   elapsedMs: 20_000,
   /** The bytes one page of the Conversation read covers. */
-  pageBytes: 4 * 1024 * 1024,
+  pageBytes: 1024 * 1024,
 } as const;
 
 export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
@@ -96,7 +97,10 @@ export class ContextAnalyzer {
     options: { readonly fresh: boolean; readonly mayRead: (ferret: string) => boolean },
   ): Promise<ContextAnalysis> {
     const summary = await this.deps.get(root);
-    if (summary === undefined) throw new ApiError(404, `no ferret ${root}`, 'not_found');
+    if (summary === undefined) {
+      this.#reads.forget(root);
+      throw new ApiError(404, `no ferret ${root}`, 'not_found');
+    }
     const members = (scope === 'self' ? [summary] : packOf(summary, await this.deps.list())).filter(member =>
       options.mayRead(member.id),
     );
@@ -111,17 +115,21 @@ export class ContextAnalyzer {
       const worker = async (): Promise<void> => {
         for (let at = next++; at < members.length; at = next++) {
           const member = members[at] as FerretSummary;
-          reads[at] = await this.#reads.read(member.id, catalog, options.fresh, budget);
+          try {
+            reads[at] = await this.#reads.read(member.id, catalog, options.fresh, budget);
+          } catch (error) {
+            if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
+            this.#reads.forget(member.id);
+            reads[at] = {
+              fold: emptyFold(),
+              status: 'unreadable',
+              limited: false,
+              note: 'Its transcript could not be read; its figures are omitted.',
+            };
+          }
         }
       };
       await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, members.length) }, worker));
-      const unavailable = reads.find(read => read.unavailable);
-      if (unavailable !== undefined)
-        throw new ApiError(
-          503,
-          unavailable.note ?? 'Usage figures are unknown for this transcript.',
-          'context_unavailable',
-        );
       if (reads.length > 0 && reads.every(read => read.status === 'unreadable'))
         throw new ApiError(503, reads[0]?.note ?? 'No transcript can supply usage figures.', 'context_unavailable');
 
@@ -142,7 +150,7 @@ export class ContextAnalyzer {
       });
       const limited = reads.filter(read => read.limited).length;
       const uncertain = reads.filter(read => read.status === 'unreadable').length;
-      const stalled = reads.filter(read => read.stalled).length;
+      const stalled = reads.filter(read => read.stalled && !read.limited).length;
       const incomplete = reads.some(read => read.fold.incompleteUsage);
       return assembleContext({
         ferret: root,

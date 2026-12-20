@@ -5,7 +5,7 @@ import { err, ok } from '@ferretry/std';
 import type { SessionSpend } from '../../../contract/index.ts';
 import { ContextAnalyzer } from '../../../daemon/lib/context/analyzer.ts';
 import { FoldReads, type FoldStore } from '../../../daemon/lib/context/fold-reads.ts';
-import type { FerretFold } from '../../../daemon/lib/context/fold-state.ts';
+import { emptyFold, type FerretFold } from '../../../daemon/lib/context/fold-state.ts';
 import { SessionSpendReader, SPEND_LIMITS } from '../../../daemon/lib/context/session-spend.ts';
 import { CATALOG, message, T0, usage } from '../../support/context-fixtures.ts';
 
@@ -408,9 +408,98 @@ test('a persistent cache admission refusal lets the spend worker go idle without
   for (let n = 0; n < 200 && reader.busy; n++) await new Promise(resolve => setTimeout(resolve, 0));
   // Assert
   expect(reader.busy).toBe(false);
-  expect(pages).toBe(8);
+  expect(pages).toBe(1);
   expect(reader.spend(['refused']).get('refused')).toMatchObject({
     status: 'partial',
     note: expect.stringContaining('memory share'),
   });
+});
+
+test('an evicted continuation that restarts at the same prefix never requeues itself forever', async () => {
+  // Arrange: writes succeed, but a competing LRU working set has evicted the checkpoint before each pass.
+  let pages = 0;
+  const reads = new FoldReads({
+    events: async (_ferret, options) => {
+      const from = options.from ?? 0;
+      if (options.validateOnly)
+        return ok({ v: 1, spendFromOffset: 0, file: 'f', from, end: from, size: 1024 * MiB, events: [] });
+      pages++;
+      return ok({
+        v: 1,
+        spendFromOffset: 0,
+        file: 'f',
+        from,
+        end: from + 4 * MiB,
+        size: 1024 * MiB,
+        events: [usage(pages)],
+      });
+    },
+    store: { read: async () => undefined, write: async () => true },
+    nowMs: () => 0,
+    yieldToLoop: async () => undefined,
+    pageBytes: 4 * MiB,
+  });
+  const reader = new SessionSpendReader({
+    reads,
+    list: async () => [],
+    rates: async () => CATALOG,
+    nowMs: () => 0,
+    yieldToLoop: async () => undefined,
+  });
+  // Act
+  reader.spend(['evicted']);
+  for (let n = 0; n < 200 && reader.busy; n++) await new Promise(resolve => setTimeout(resolve, 0));
+  // Assert
+  expect(reader.busy).toBe(false);
+  expect(pages).toBe(16);
+  expect(reader.spend(['evicted']).get('evicted')).toMatchObject({
+    status: 'partial',
+    note: expect.stringContaining('forward progress'),
+  });
+});
+
+test('a late pre-rewrite read cannot restore old spend after invalidation', async () => {
+  // Arrange
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const entered = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  let invalidate: (session: string) => void = () => undefined;
+  let calls = 0;
+  const reads = {
+    onInvalidated: (listener: typeof invalidate) => {
+      invalidate = listener;
+    },
+    read: async () => {
+      calls++;
+      const fold = emptyFold();
+      fold.totals.out = calls;
+      if (calls === 1) {
+        started();
+        await gate;
+      }
+      return { fold, status: 'read', limited: false, note: undefined };
+    },
+  } as unknown as FoldReads;
+  const reader = new SessionSpendReader({
+    reads,
+    list: async () => [],
+    rates: async () => CATALOG,
+    nowMs: () => 0,
+    yieldToLoop: async () => undefined,
+  });
+  // Act
+  reader.spend(['rewritten']);
+  await entered;
+  invalidate('rewritten');
+  release();
+  for (let n = 0; n < 200 && reader.busy; n++) await new Promise(resolve => setTimeout(resolve, 0));
+  // Assert: no old numbers return; the next demand obtains the new revision.
+  expect(reader.spend(['rewritten']).get('rewritten')).toMatchObject({ status: 'pending' });
+  for (let n = 0; n < 200 && reader.busy; n++) await new Promise(resolve => setTimeout(resolve, 0));
+  expect(reader.spend(['rewritten']).get('rewritten')).toMatchObject({ status: 'read', outputTokens: 2 });
 });

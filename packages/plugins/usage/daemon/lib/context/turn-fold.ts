@@ -174,7 +174,7 @@ function replacementContext(fold: FerretFold): void {
 
 function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricingRate[]): void {
   if (raw.requestIdentityUnavailable) {
-    fold.accountingOverflow = true;
+    fold.accountingDoubt = 'Usage is unknown: the exact request identity is unavailable.';
     return;
   }
   const event = { ...raw, model: raw.model ?? fold.settings.model, harness: raw.harness ?? fold.settings.harness };
@@ -183,7 +183,7 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
     event.output,
     event.cacheRead,
     ...(event.cachePolicy === 'write-ttl' ? [event.cacheWrite] : []),
-    ...(event.cachePolicy === 'read-only' ? [event.reasoning] : []),
+    ...(event.cachePolicy === 'read-only' ? [event.reasoning, event.sessionTotal] : []),
   ];
   if (required.some(value => value === undefined || !Number.isSafeInteger(value) || value < 0)) {
     fold.incompleteUsage = true;

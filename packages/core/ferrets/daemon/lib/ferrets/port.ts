@@ -151,7 +151,6 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     resolve: reference => service.resolve(reference),
     list: filter => service.list(filter),
     rosterComplete: () => service.rosterComplete(),
-    // The registry feature supplies committed standing at composition; the bare lifecycle facade has no such proof.
     mayTouch: (caller, target) => service.mayTouch(caller, target),
     children: ferret => service.children(ferret),
     harnesses: () => service.harnesses(),

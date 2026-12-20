@@ -400,21 +400,31 @@ describe('real transcript records through Conversation and both Usage views', ()
   });
 
   test.each(['x'.repeat(600_000), 'x:'.repeat(300_000)])(
-    'capacity or an elided identity is explicit unknown in both views, never partial money',
+    'elided identities stay unknown; intact large identities remain bounded and exact',
     async requestId => {
+      const elided = !requestId.includes(':');
       const { h, id } = await boot([human(0), reply(1, 'kept', 1, 0, 0, 1), reply(2, requestId, 1, 0, 0, 1)], 'claude');
       try {
         const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
-        expect(response.status).toBe(503);
+        expect(response.status).toBe(elided ? 503 : 200);
         const api = h.provided(UsagePort);
         let spend = (await api.sessionSpend([id])).get(id);
-        for (let n = 0; n < 200 && spend?.status !== 'unreadable'; n += 1) {
+        for (let n = 0; n < 200 && spend?.status !== (elided ? 'unreadable' : 'read'); n += 1) {
           await new Promise<void>(resolve => setImmediate(resolve));
           spend = (await api.sessionSpend([id])).get(id);
         }
-        expect(spend).toMatchObject({ status: 'unreadable' });
-        expect(spend).not.toHaveProperty('cost');
-        expect(spend).not.toHaveProperty('inputTokens');
+        if (elided) {
+          expect(spend).toMatchObject({ status: 'unreadable' });
+          expect(spend).not.toHaveProperty('cost');
+          expect(spend).not.toHaveProperty('inputTokens');
+        } else
+          expect(spend).toMatchObject({
+            status: 'read',
+            calls: 2,
+            inputTokens: 2,
+            outputTokens: 2,
+            cost: { usdMicros: 36 },
+          });
       } finally {
         await h.stop();
       }
@@ -556,6 +566,77 @@ test('a same-size early edit outside the tail checkpoint invalidates both views 
     expect(view.kpis.tokensOut).toBe(10);
     expect(view.kpis.cost.usdMicros).toBeLessThan(initial.kpis.cost.usdMicros);
     await assertSpend(h, id, view);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('one unreadable pack member is omitted while readable members still contribute', async () => {
+  // Arrange
+  const { h, id, add, handles } = await boot([human(0), reply(1, 'source', 100, 900, 0, 20)], 'claude', 0);
+  const child = ferretId('unreadable-child');
+  add(child, [human(2), reply(3, 'child', 100, 900, 0, 20)], stamp(2), id, 0);
+  const handle = handles.get(child)!;
+  handles.set(child, {
+    ...handle,
+    read: async () => {
+      throw new Error('invented refusal');
+    },
+  });
+  try {
+    // Act
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'pack' } });
+    const view = response.json<ContextAnalysis>();
+    // Assert
+    expect(response.status).toBe(200);
+    expect(view.kpis).toMatchObject({ calls: 1, tokensIn: 1000, tokensOut: 20 });
+    expect(view.members.find(member => member.id === child)).toMatchObject({ status: 'unreadable', calls: 0 });
+    expect(view.partial).not.toBeNull();
+    expect((await h.request('GET', `/v1/ferrets/${child}/context`, { query: { scope: 'self' } })).status).toBe(503);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('the real Codex port masks settings, model, timestamps and all correlation metadata across the whole answer', async () => {
+  // Arrange: every transcript-owned string field that could escape is planted with the same invented secret.
+  const secret = 'invented-codex-metadata-secret';
+  const payloads = [
+    record(0, 'session_meta', { id: secret, cwd: secret }),
+    record(1, 'turn_context', {
+      model: secret + 'm'.repeat(200),
+      effort: secret,
+      service_tier: secret,
+      turn_id: secret,
+    }),
+    record(2, 'event_msg', { type: 'task_started', turn_id: secret }),
+    record(3, 'response_item', {
+      type: 'function_call',
+      name: `tool_${secret}`,
+      call_id: secret,
+      arguments: JSON.stringify({ command: secret }),
+    }),
+    record(4, 'response_item', { type: 'function_call_output', call_id: secret, output: secret }),
+    tokens(5, 900, 1020),
+    record(6, 'event_msg', { type: 'task_complete', turn_id: secret }),
+  ].map(row => ({ ...row, timestamp: secret, id: secret, uuid: secret }));
+  const { h, id } = await boot(payloads, 'codex', 0, stamp(0), [secret]);
+  try {
+    // Act
+    const projected = await h.provided(ConversationPort).events!(id);
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+    // Assert
+    expect(projected.ok).toBe(true);
+    expect(response.status).toBe(200);
+    for (const actual of [projected, response.json()]) expect(JSON.stringify(actual)).not.toContain(secret);
+    if (projected.ok) {
+      expect(projected.value.events.find(event => event.kind === 'settings')).toMatchObject({
+        model: expect.any(String),
+        effort: expect.any(String),
+        tier: expect.any(String),
+      });
+      for (const event of projected.value.events) expect(event).not.toHaveProperty('turnId');
+    }
   } finally {
     await h.stop();
   }

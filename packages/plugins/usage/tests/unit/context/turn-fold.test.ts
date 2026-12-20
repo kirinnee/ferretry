@@ -596,3 +596,40 @@ test('a trusted receipt owns an undated copied request independently of pricing 
   expect(subject.totals.calls).toBe(0);
   expect(subject.growth).toHaveLength(1);
 });
+
+test('a missing Codex running total cannot turn restated usage into another priced request', () => {
+  // Arrange
+  const subject = emptyFold();
+  const good = usage(1, { cachePolicy: 'read-only', reasoning: 0, messageId: 'good' });
+  const incomplete = usage(2, {
+    cachePolicy: 'read-only',
+    reasoning: 0,
+    sessionTotal: undefined,
+    messageId: 'unknown',
+  });
+  // Act
+  foldEvents(subject, [good, incomplete], CATALOG);
+  // Assert
+  expect(subject.incompleteUsage).toBe(true);
+  expect(subject.totals.calls).toBe(1);
+});
+
+test('copied calls and their replacements never enter the billed-input source totals', () => {
+  // Arrange
+  const subject = emptyFold();
+  subject.spendFromOffset = 50;
+  // Act
+  foldEvents(
+    subject,
+    [
+      usage(1, { offset: 0, messageId: 'copied' }),
+      usage(2, { offset: 100, messageId: 'owned' }),
+      usage(3, { offset: 200, messageId: 'copied', input: 500 }),
+    ],
+    CATALOG,
+  );
+  // Assert
+  expect(subject.totals.calls).toBe(1);
+  expect(Object.values(subject.sources).reduce((total, n) => total + n, 0)).toBe(9100);
+  expect(subject.totals.inCache + subject.totals.inNew).toBe(9100);
+});

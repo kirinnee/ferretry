@@ -2,7 +2,7 @@
  * `FerretsApi` is composed (generated) from `contract/ports/*.port.ts`. This pins that the composition is the SAME
  * interface the single hand-written one was: `FerretsApiAtBase` is that interface copied from the commit before the
  * split (signatures only, doc comments left out), and a member added, dropped, renamed, made optional or retyped by the
- * split makes the `Equal` below fail the typecheck. The approved additive retention query is included explicitly.
+ * split makes the `Equal` below fail the typecheck.
  */
 import { expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/kernel/contract';

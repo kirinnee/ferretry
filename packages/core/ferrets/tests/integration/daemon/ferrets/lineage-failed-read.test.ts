@@ -10,7 +10,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { FerretsPort, type FerretId, Harnesses, Runners } from '../../../../contract/index.ts';
+import { Harnesses, Runners } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
 import { waitFor } from '../support/wait-for.ts';

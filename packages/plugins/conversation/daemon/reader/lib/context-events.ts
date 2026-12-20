@@ -7,7 +7,6 @@
  *  - that WHOLE source strings are masked before selecting or cutting a label, in one redaction read per page.
  * Message text, reasoning and result content are measured (bytes) and dropped; nothing else of them is carried.
  */
-import { createHmac, randomBytes } from 'node:crypto';
 import {
   CONTEXT_TARGET_MAX_CHARS,
   type ContextEvent,
@@ -158,9 +157,6 @@ function projected(
           ...(event.cachePolicy === undefined ? {} : { cachePolicy: event.cachePolicy }),
           ...place,
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
-          ...(event.messageId !== undefined && isLargeStringReferenceNote(event.messageId)
-            ? { requestIdentityUnavailable: true }
-            : {}),
           ...(usage.model === undefined ? {} : { model: usage.model }),
           ...(usage.inputTokens === undefined ? {} : { input: usage.inputTokens }),
           ...(usage.outputTokens === undefined ? {} : { output: usage.outputTokens }),
@@ -245,18 +241,14 @@ function projected(
 
 /** The reader's context events, read a bounded page at a time and masked. */
 export class ContextEventReads {
-  readonly #correlationKey = randomBytes(32);
-
   /** Numeric handles scoped to this read service; original ids never cross the port or become fold keys. */
   #opaque(file: string, kind: string, id: string): string {
-    const digest = createHmac('sha256', this.#correlationKey)
-      .update(JSON.stringify([file, kind, id]))
-      .digest('hex');
-    return BigInt(`0x${digest}`).toString();
+    return this.correlate(JSON.stringify([file, kind, id]));
   }
   constructor(
     private readonly stream: ContextEventStream,
     private readonly redactor: TranscriptReadRedactor,
+    private readonly correlate: (source: string) => string,
     private readonly yieldToLoop: () => Promise<void> = async () => undefined,
   ) {}
 
@@ -290,6 +282,8 @@ export class ContextEventReads {
         'log_cursor_stale',
         `ferret ${ferret}'s transcript is not the file those offsets came from`,
       );
+    // Parallel small transcripts must yield between parsing, projection and the consumer fold too.
+    await this.yieldToLoop();
     const events = await this.redactor.batch(async scrub => {
       const out: ContextEvent[] = [];
       const display = async (value: string | undefined): Promise<string | undefined> =>
@@ -317,6 +311,7 @@ export class ContextEventReads {
           item = { ...raw, call: { ...raw.call, id: this.#opaque(namespace, 'tool', raw.call.id) } };
         else if (raw.kind === 'tool-result')
           item = { ...raw, result: { ...raw.result, callId: this.#opaque(namespace, 'tool', raw.result.callId) } };
+        if (item.timestamp !== undefined) item = { ...item, timestamp: await scrub.text(item.timestamp) };
         const kept = projected(item, item.kind === 'tool-call' ? await labelOf(item.call, scrub) : undefined);
         if (kept === undefined) continue;
         if (kept.target === undefined || kept.event.kind !== 'tool-call') {
@@ -334,6 +329,7 @@ export class ContextEventReads {
       }
       return out;
     });
+    await this.yieldToLoop();
     return {
       v: 1,
       file: read.file,

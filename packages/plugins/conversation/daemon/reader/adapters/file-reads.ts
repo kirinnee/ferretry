@@ -420,6 +420,7 @@ export class FileTranscriptReads
     if (before === 'replaced') return { kind: 'stale' };
     if (before === undefined) return { kind: 'unreadable' };
     if (query.checkpoint !== undefined && !appendRevision(query.checkpoint, before)) return { kind: 'stale' };
+    if (this.runtime.released(ferret, generation)) return { kind: 'stale' };
     if (query.validateOnly)
       return {
         kind: 'read',
