@@ -3,7 +3,7 @@
  * and `@ferretry/fleet` (`McpComponentSchema`). Strict objects throughout.
  *
  * Copied: every schema and constant of the three protocol files. Stripped (port work, `daemon/lib`): the pure helpers
- * `sha256Hex`, `mcpOAuthServerKey`, `mcpOAuthSecretNames`, `isSignInSecretName`, `mcpOAuthRedirectPath`,
+ * `sha256Hex`, `mcpOAuthSecretNames`, `isSignInSecretName`, `mcpOAuthRedirectPath`,
  * `mcpProjectSubject`, `parseMcpProjectSubject`, `mcpEnvRefusal`, `mcpServerRefusal` (the one rule both ends run:
  * the port copies it back next to the schemas it guards, G180).
  *
