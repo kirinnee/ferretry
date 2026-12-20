@@ -140,7 +140,7 @@ export interface DialogPlan {
   /** Prompts of an autonomous ferret whose episode is new: recorded, and never carded (see {@link isPromptWithoutCard}). */
   readonly held: readonly WatchedDialog[];
   /** Held prompts that have now stood for {@link PROMPT_STANDING_LOOKS} looks and whose lead has not been told: tell it, once. */
-  readonly persistent: readonly WatchedDialog[];
+  readonly persistent: readonly { readonly watched: WatchedDialog; readonly episode: string }[];
   /** Episodes that ended (the dialog is gone for good or another stands): close their notices. */
   readonly clear: readonly { readonly sessionId: string; readonly dialogId: string }[];
   /** The memory after this look, once the raises and clears land. */
@@ -159,12 +159,16 @@ const LEAD_TOLD = 'lead-told';
 /** How many looks in a row a held prompt may stand before its lead is told (about as long as Claude's own timer: it is not answering). */
 export const PROMPT_STANDING_LOOKS = 3;
 
-/** A held entry as the next look keeps it: how many looks it has stood and whether its lead was told. */
-const heldEntry = (id: string, misses: string, looks: number, told: boolean): readonly string[] => [
+/**
+ * A held entry as the next look keeps it: [dialog id, misses, 'no-card', looks, episode, 'lead-told'?]. The EPISODE is a token minted
+ * when the prompt first stood, so a new prompt with the very same words is a new incident, never the old one's receipt.
+ */
+const heldEntry = (id: string, misses: string, looks: number, episode: string, told: boolean): readonly string[] => [
   id,
   misses,
   NO_CARD,
   String(looks),
+  episode,
   ...(told ? [LEAD_TOLD] : []),
 ];
 
@@ -180,11 +184,13 @@ const isPromptWithoutCard = (watched: WatchedDialog): boolean =>
 export function planDialogNotices(input: {
   readonly dialogs: readonly WatchedDialog[];
   readonly memory: DialogEpisodes;
+  /** Mints the token of a new held episode. Absent: a fixed one (a plan that never tells a lead needs none). */
+  readonly mint?: () => string;
 }): DialogPlan {
   const standing = new Map(dialogsToTell(input.dialogs).map(each => [each.sessionId, each]));
   const raise: WatchedDialog[] = [];
   const held: WatchedDialog[] = [];
-  const persistent: WatchedDialog[] = [];
+  const persistent: { watched: WatchedDialog; episode: string }[] = [];
   const clear: { sessionId: string; dialogId: string }[] = [];
   const next: Record<string, readonly string[]> = {};
   for (const [sessionId, entry] of Object.entries(input.memory)) {
@@ -195,9 +201,10 @@ export function planDialogNotices(input: {
       if (entry[2] !== NO_CARD) next[sessionId] = [told, '0'];
       else {
         const looks = Number(entry[3] ?? '1') + 1;
-        const wasTold = entry[4] === LEAD_TOLD;
-        next[sessionId] = heldEntry(told, '0', looks, wasTold);
-        if (looks >= PROMPT_STANDING_LOOKS && !wasTold) persistent.push(now);
+        const wasTold = entry[5] === LEAD_TOLD;
+        const episode = entry[4] ?? told;
+        next[sessionId] = heldEntry(told, '0', looks, episode, wasTold);
+        if (looks >= PROMPT_STANDING_LOOKS && !wasTold) persistent.push({ watched: now, episode });
       }
       continue;
     }
@@ -210,7 +217,7 @@ export function planDialogNotices(input: {
     if (misses < GONE_LOOKS)
       next[sessionId] =
         entry[2] === NO_CARD
-          ? heldEntry(told, String(misses), Number(entry[3] ?? '1'), entry[4] === LEAD_TOLD)
+          ? heldEntry(told, String(misses), Number(entry[3] ?? '1'), entry[4] ?? told, entry[5] === LEAD_TOLD)
           : [told, String(misses)];
     else if (entry[2] !== NO_CARD) clear.push({ sessionId, dialogId: told });
   }
@@ -219,7 +226,7 @@ export function planDialogNotices(input: {
     if (told === watched.dialog.id) continue;
     if (isPromptWithoutCard(watched)) {
       held.push(watched);
-      next[sessionId] = heldEntry(watched.dialog.id, '0', 1, false);
+      next[sessionId] = heldEntry(watched.dialog.id, '0', 1, input.mint?.() ?? watched.dialog.id, false);
     } else raise.push(watched);
   }
   return { raise, held, persistent, clear, next };
@@ -248,7 +255,9 @@ export interface DialogWatchPorts {
    * Tells the ferret's LEAD (never an owner card) that a prompt of an autonomous ferret has stood unanswered and Warden cannot
    * answer it. `false`: it could not be told (tried again next look). Absent: nobody is told (the log still says so).
    */
-  readonly lead?: (watched: WatchedDialog) => Promise<boolean>;
+  readonly lead?: (watched: WatchedDialog, episode: string) => Promise<boolean>;
+  /** Mints the token of a new held episode (the clock's instant). Absent: the dialog id stands in. */
+  readonly episode?: () => string;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
 
@@ -286,7 +295,11 @@ export class WardenDialogWatch {
           this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }
       }
-      const plan = planDialogNotices({ dialogs, memory });
+      const plan = planDialogNotices({
+        dialogs,
+        memory,
+        ...(this.ports.episode === undefined ? {} : { mint: this.ports.episode }),
+      });
       const next: Record<string, readonly string[]> = { ...plan.next };
       for (const { sessionId, dialogId } of plan.clear) {
         await this.ports.notices.clear(sessionId, dialogNoticeRef(dialogId));
@@ -297,8 +310,8 @@ export class WardenDialogWatch {
           sessionId: watched.sessionId,
           dialogId: watched.dialog.id,
         });
-      for (const watched of plan.persistent) {
-        const told = await this.ports.lead?.(watched).catch(() => false);
+      for (const { watched, episode } of plan.persistent) {
+        const told = await this.ports.lead?.(watched, episode).catch(() => false);
         const kept = next[watched.sessionId];
         if (told === true && kept !== undefined) {
           next[watched.sessionId] = [...kept, LEAD_TOLD];

@@ -132,6 +132,8 @@ interface Setup {
   onFrame?: (setup: Setup, read: number) => void;
   now: number;
   frameUnreadable: boolean;
+  /** The pane cannot be read after a key was written. */
+  afterKeyUnreadable?: boolean;
 }
 
 function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<typeof WardenCommandPrompts>[0]> = {}) {
@@ -154,7 +156,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   const acts: { action: string; outcome: string; detail: string; by?: string }[] = [];
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
   const currentFrame = (): ClearFrame | undefined => {
-    if (setup.frameUnreadable) return undefined;
+    if (setup.frameUnreadable || (setup.afterKeyUnreadable === true && pressed.length > 0)) return undefined;
     if (setup.gone) return IDLE;
     if (setup.codex === true)
       return { visible: codexPaneOf(setup.paneCommand ?? setup.command ?? '', setup.detail), blocking: 'permission' };
@@ -614,10 +616,44 @@ describe('the prompt must still be the one judged', () => {
     await run.prompts.handle([watched()]);
     should(run.memory().s1).eql(kept);
     run.setup.beforeKey = undefined;
-    // The prompt is gone: forgotten.
+    // The record cannot be read for a look while the dialog still stands: the count is kept (an intermittent read never resets the cap).
     run.setup.gone = true;
     await run.prompts.handle([watched()]);
+    should(run.memory().s1).eql(kept);
+    // The dialog is gone: forgotten.
+    await run.prompts.handle([]);
     should(run.memory()).eql({});
+  });
+
+  it('keeps the count through an unreadable pane, so the cap holds across flaky reads', async () => {
+    const run = stand({ stuck: true });
+    await run.prompts.handle([watched()]);
+    const kept = run.memory().s1;
+    run.setup.frameUnreadable = true;
+    const unreadable = await run.prompts.handle([watched()]);
+    should(unreadable.toTell).have.length(1);
+    should(run.memory().s1).eql(kept);
+    run.setup.frameUnreadable = false;
+    for (let look = 0; look < 4; look += 1) await run.prompts.handle([watched()]);
+    // 1 (kept through the flaky look) + 2 more = the cap; after it nothing more is pressed.
+    should(run.pressed).have.length(MAX_KEY_TRIES);
+    should(run.memory().s1?.[2]).equal(String(MAX_KEY_TRIES));
+  });
+
+  it('counts a key whose result cannot be read as unconfirmed: no refusal nudge, no done, and it is tried again', async () => {
+    const run = stand({ afterKeyUnreadable: true });
+    await run.prompts.handle([watched()]);
+    should(run.nudges).eql([]);
+    should(run.acts.map(act => act.outcome)).eql(['failed']);
+    should(run.memory().s1?.[1]).equal('failed');
+  });
+
+  it('hands a prompt that a hold that lasts keeps blocked to the watch after a few looks, pressing nothing', async () => {
+    const run = stand({}, { screenState: async () => 'held' });
+    const told: boolean[] = [];
+    for (let look = 0; look < 4; look += 1) told.push((await run.prompts.handle([watched()])).toTell.length > 0);
+    should(told).eql([false, false, true, true]);
+    should(run.pressed).eql([]);
   });
 
   it('never retries a key in a ferret the owner drives: one try, then the notice', async () => {

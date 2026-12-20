@@ -41,6 +41,16 @@ const MAX_PROBES = 8;
 /** How long a resolved receipt is remembered. Pending and unresolved incidents survive until reconciliation. */
 export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
 
+/**
+ * A report that goes to the LEAD and to nobody else (a standing permission prompt): with no live lead, or a send that fails, it stays
+ * pending and is tried again every {@link LEAD_ONLY_RETRY_MS}, at most {@link LEAD_ONLY_TRIES} times, and is then recorded as unheard.
+ * It never falls back to the owner's agenda, and an unread notice is never probed for one.
+ */
+const LEAD_ONLY_KIND = 'lead_prompt_stuck';
+const LEAD_ONLY_RETRY_MS = 5 * 60_000;
+const LEAD_ONLY_TRIES = 6;
+const leadOnly = (payload: { readonly anomalyKind: string }): boolean => payload.anomalyKind === LEAD_ONLY_KIND;
+
 /** Masked report retained for delivery recovery and handoff when its recipient finishes. */
 interface LeadPayload {
   readonly sessionId: string;
@@ -63,6 +73,9 @@ interface LeadToldRecord {
   /** The lead that was typed, when `to` is `lead`: the cause is told again once that lead has finished. */
   readonly lead?: string;
   readonly pending?: true;
+  /** A lead-only report: how many times its delivery has been tried, and when it was last tried. */
+  readonly tries?: number;
+  readonly last?: string;
   /** The lead has read this notice (a turn that landed carried it): it is never probed again. */
   readonly read?: true;
   /** The lead that was told and never read it: this report fell back to the owner's quiet notice because of that. */
@@ -98,6 +111,8 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
       ...(typeof entry.lead === 'string' ? { lead: entry.lead } : {}),
       ...(entry.pending === true ? { pending: true } : {}),
       ...(entry.read === true ? { read: true } : {}),
+      ...(typeof entry.tries === 'number' && Number.isFinite(entry.tries) ? { tries: entry.tries } : {}),
+      ...(typeof entry.last === 'string' ? { last: entry.last } : {}),
       ...(typeof entry.unreadBy === 'string' ? { unreadBy: entry.unreadBy } : {}),
       ...(payload === undefined ? {} : { payload }),
     };
@@ -303,9 +318,9 @@ export class WardenLeadTeller {
         message: await this.ports.mask(leadMessage(report)),
         subject: await this.ports.mask(notice.subject),
         why: await this.ports.mask(notice.why),
-        sourceRef: 'warden-lead-report.' + request.cause.kind + '.' + wordOf(request.causeKey).slice(0, 40),
+        sourceRef: `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey).slice(0, 40)}`,
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
-        anomalyKind: 'lead_' + request.cause.kind,
+        anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
         ...(request.cause.kind === 'died'
@@ -374,14 +389,22 @@ export class WardenLeadTeller {
             return;
           }
           if (!payload.unresolved && record.pending !== true) return;
+          // A lead-only report is tried again at a bounded pace, never every sweep.
+          if (
+            leadOnly(payload) &&
+            record.pending === true &&
+            this.ports.nowMs() - (instantMs(record.last) ?? 0) < LEAD_ONLY_RETRY_MS
+          )
+            return;
           const handedOff = record.to === 'lead' && record.lead !== undefined && leadGoneFrom(fleet)(record.lead);
           if (record.pending !== true && !handedOff) {
             // Told, and the lead is still there: has it READ the notice? Probed only for an incident still open.
             const waited = this.ports.nowMs() - (instantMs(record.at) ?? 0);
             return record.to === 'lead' &&
+              !leadOnly(payload) &&
               record.read !== true &&
               record.lead !== undefined &&
-              !this.absentProbes.has(key + ':' + record.lead) &&
+              !this.absentProbes.has(`${key}:${record.lead}`) &&
               waited >= LEAD_UNREAD_MS &&
               this.ports.passiveRead !== undefined
               ? { payload, memory, probe: record.lead }
@@ -400,7 +423,7 @@ export class WardenLeadTeller {
             .passiveRead?.(next.probe, leadSendId(key, next.probe))
             .catch((): 'failed' => 'failed');
           if (state === 'read') await this.markRead(key);
-          if (state === 'absent') this.absentProbes.add(key + ':' + next.probe);
+          if (state === 'absent') this.absentProbes.add(`${key}:${next.probe}`);
           if (state !== 'unread') continue;
         }
         if (budget === 0) continue;
@@ -464,7 +487,8 @@ export class WardenLeadTeller {
     };
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
     if (lead !== undefined) {
-      if (!(await remember({ at, to: 'lead', lead, pending: true, payload }))) return 'unsent';
+      const attempts = previous?.tries === undefined ? {} : { tries: previous.tries, last: previous.last ?? at };
+      if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);
       if (
@@ -479,6 +503,19 @@ export class WardenLeadTeller {
         await remember({ at, to: 'lead', lead, payload });
         return 'lead';
       }
+    }
+    // A lead-only report is kept for the lead: no live lead, or a send that failed, is another try later and never an owner item.
+    if (leadOnly(payload)) {
+      const tries = (previous?.tries ?? 0) + 1;
+      if (tries >= LEAD_ONLY_TRIES) {
+        this.ports.journal.record('fleet.warden_lead_unheard', {
+          sessionId: payload.sessionId,
+          anomalyKind: payload.anomalyKind,
+          tries: String(tries),
+        });
+        await remember({ at, to: 'unsent', payload: { ...payload, unresolved: false } });
+      } else await remember({ at: previous?.at ?? at, to: 'unsent', pending: true, tries, last: at, payload });
+      return 'unsent';
     }
     // A caller's boolean is not evidence that the owner actually has an item for this exact cause. The notice's
     // stable sourceRef deduplicates it; every unreachable report gets a quiet fallback, including failed sends.

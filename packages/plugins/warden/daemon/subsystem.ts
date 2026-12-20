@@ -763,17 +763,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
   const screenStateOf = ferretScreenState(ferrets, {
     accountsHold: id => host.accounts?.()?.ownerHold?.(id),
-    // SIDE terminals only (shells the ferret opened). GAP: Terminals' `of` swallows a failed read to `[]`, so an unreadable
-    // list counts as no side terminal; the ferret's own pane below is the read that fails closed.
-    viewers: async id => {
-      const open = await terminals()?.of(id as FerretId);
-      return open?.reduce((sum, terminal) => sum + terminal.viewers, 0);
-    },
-    // The ferret's OWN pane: the app's Console polling it, or a `tmux attach` client. Unreadable (or no Terminals): undefined, held.
-    ownPane: async id => {
-      const read = await terminals()?.paneWatchers(id as FerretId);
-      return read?.kind === 'read' ? read.watchers : undefined;
-    },
+    // SIDE terminals the ferret opened, and its OWN pane (the app's Console, a `tmux attach`): the same two reads the stuck ladder makes
+    // (`terminal-holds.ts`). A read that cannot be proved is `undefined`, which is held.
+    viewers: async id => await sideTerminalViewers(terminals(), id as FerretId),
+    ownPane: async id =>
+      await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret)),
     // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
@@ -820,10 +814,12 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     clear: dialogClear,
     prompts: commandPrompts,
     // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).
-    lead: async watched =>
+    // The lead is told through the teller's LEAD-ONLY delivery: it is kept and retried until a lead takes it, never put on the owner's list.
+    episode: () => String(nowMs()),
+    lead: async (watched, episode) =>
       (await leadTeller.tell({
         sessionId: watched.sessionId,
-        causeKey: `prompt:${watched.dialog.id}`,
+        causeKey: `prompt:${watched.dialog.id}:${episode}`,
         cause: { kind: 'prompt_stuck', why: { code: 'standing' } },
       })) !== 'unsent',
     record: (type, data) => kernel.log.info(type, data),

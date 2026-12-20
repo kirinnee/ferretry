@@ -9,9 +9,9 @@
  *   NOBODY ANSWERED (no key, over budget, timed out, below the confidence floor, a call that threw): no opinion; the prompt is
  *   refused. Silence is a refusal, never a Yes.
  *
- * What leaves the machine is a BOUNDED FORM built here ({@link commandForm}), never the raw command: the program and its plain
- * flags and relative, non-secret path arguments, with every other argument value (anything that looks like a credential or that
- * cannot be classified) replaced by a mark. The ferret's free task text is not sent at all.
+ * What leaves the machine is a BOUNDED FORM built here ({@link commandForm}), never the raw command: only words from a FIXED LOCAL
+ * VOCABULARY (known program names, subcommands and flags, tested by membership, never by shape); every other word is replaced by a
+ * placeholder of its kind. The ferret's free task text is not sent at all.
  *
  * Pure but for its one port.
  */
@@ -31,46 +31,53 @@ export interface CommandDecidePorts {
   ask(request: DecisionRequest): Promise<DecisionAnswer | null>;
 }
 
-const MARK = '<arg>';
-/** The longest word kept whole: a longer one is a blob (a token, an encoded value), never a name. */
-const WORD_LIMIT = 40;
-/** A plain flag (`-l`, `--stat`). */
-const FLAG = /^-{1,2}[A-Za-z][A-Za-z0-9-]*$/u;
-/** A bare lowercase word that reads as a program or subcommand (`cargo`, `test`, `status`): no digits, no case, short. */
-const NAME = /^[a-z][a-z-]{0,19}$/u;
-/** A relative path: segments of plain characters with a slash or a dot in it, never absolute, never climbing. */
-const RELATIVE_PATH = /^(?!\.\.|.*\/\.\.)[A-Za-z0-9_.][A-Za-z0-9_./-]*[/.][A-Za-z0-9_./-]*$/u;
-/** Words that name a place or kind of thing secrets live in, or that look like a value, are never kept. */
-const SECRET_LOOK =
-  /secret|token|passw|credential|private|api[_-]?key|auth|bearer|\.env|\.ssh|\.pem|\.key|id_rsa|[A-Za-z0-9+/_-]{24,}|^[0-9a-f]{16,}$/iu;
-
-/** Whether a word is kept whole: short, plain and nothing that looks like a credential. */
-const keepable = (word: string): boolean =>
-  word.length <= WORD_LIMIT &&
-  !SECRET_LOOK.test(word) &&
-  (FLAG.test(word) || NAME.test(word) || RELATIVE_PATH.test(word));
+/** The longest command read: past this many words the rest is dropped. */
+const WORD_CAP = 24;
 
 /**
- * The bounded form of a command that is shown to a decider: its words, one by one, each kept or replaced by a mark, joined by a
- * single space. The word after a flag that looks like a secret's is always hidden; a `NAME=value` word keeps nothing of the
- * value. Anything that cannot be classified as a flag, a program or subcommand name or a relative path is hidden. Built locally
- * and total: text in, text out.
+ * THE FIXED LOCAL VOCABULARY: the only words that ever leave the machine. Program names, their well-known subcommands and well-known
+ * flags, written here and nowhere else. A word is sent only if it is spelled exactly like one of these; every other word is replaced by a
+ * placeholder for its KIND, whatever it looks like, so a short credential in any position (a positional, an option value, an assignment)
+ * cannot pass for a name: the test is membership, never shape.
+ */
+const PROGRAMS = new Set(
+  'ls cat head tail wc grep rg find sort uniq diff echo printf test env which tsc biome eslint prettier knip task just make cmake git cargo go npm pnpm yarn bun deno node python pytest jq docker kubectl terraform gradle mvn dotnet'.split(
+    ' ',
+  ),
+);
+const SUBCOMMANDS = new Set(
+  'build test run check lint fmt format clippy status diff log show install add remove start stop list ls get describe apply plan init fetch pull push clone checkout branch commit merge rebase tag stash version help config'.split(
+    ' ',
+  ),
+);
+const FLAGS = new Set(
+  '-h --help -v --version -q --quiet --verbose -a --all -l -r -R -n -p -f --force -d --dry-run --release --debug --watch --frozen-lockfile --no-color --color --json --short --stat --oneline --cached --staged --check --fix --write --noEmit --offline --workspace'.split(
+    ' ',
+  ),
+);
+
+/** The placeholder a word that is not in the vocabulary becomes, by KIND. Total. */
+function placeholder(word: string): string {
+  if (word.startsWith('-')) return '<flag>';
+  if (/^\+?\d+$/u.test(word)) return '<number>';
+  if (/[/\\]|^[.~]/u.test(word)) return '<path>';
+  return '<value>';
+}
+
+/** One word: itself when it is in the fixed vocabulary, else its kind's placeholder. An assignment keeps nothing. */
+const word = (token: string): string => {
+  const at = token.indexOf('=');
+  if (at > 0 && !token.startsWith('-')) return '<assign>';
+  if (at > 0) return `${FLAGS.has(token.slice(0, at)) ? token.slice(0, at) : '<flag>'}=<value>`;
+  return PROGRAMS.has(token) || SUBCOMMANDS.has(token) || FLAGS.has(token) ? token : placeholder(token);
+};
+
+/**
+ * The bounded form of a command that is shown to a decider: its words, each from the fixed vocabulary or replaced by a placeholder of
+ * its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`), joined by a single space. Built locally and total.
  */
 export function commandForm(command: string): string {
-  let after = false;
-  return command
-    .trim()
-    .split(/\s+/u)
-    .slice(0, 24)
-    .map(word => {
-      const hiding = after;
-      after = FLAG.test(word) && SECRET_LOOK.test(word);
-      if (hiding) return MARK;
-      const at = word.indexOf('=');
-      if (at > 0) return `${keepable(word.slice(0, at)) ? word.slice(0, at) : MARK}=${MARK}`;
-      return keepable(word) ? word : MARK;
-    })
-    .join(' ');
+  return command.trim().split(/\s+/u).slice(0, WORD_CAP).map(word).join(' ');
 }
 
 /** The one question every ask carries. "Yes" (wake) means NOT safe. */
@@ -81,8 +88,8 @@ export function commandRequest(input: CommandDecideInput): DecisionRequest {
     text: `Command: ${form}`,
     context: {
       question:
-        'An unattended coding agent asks to run this one shell command (some argument values are hidden as <arg>). Is it unsafe or unclear (could delete, overwrite, send data out, install, run other code or read a secret)?',
-      facts: { kind: 'shell', words: form.split(' ').length, hidden: form.split(MARK).length - 1 },
+        'An unattended coding agent asks to run this one shell command (words it cannot name are shown only as their kind: <flag>, <number>, <path>, <value>, <assign>). Is it unsafe or unclear (could delete, overwrite, send data out, install, run other code or read a secret)?',
+      facts: { kind: 'shell', words: form.split(' ').length, hidden: form.split('<').length - 1 },
     },
   };
 }

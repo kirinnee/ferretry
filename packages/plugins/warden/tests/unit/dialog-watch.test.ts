@@ -263,9 +263,9 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     // Assert
     should(first.raise).eql([]);
     should(first.held.map(each => each.sessionId)).eql(['f1']);
-    should(first.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1'] });
+    should(first.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1', 'bbbbbbbbbbbbbbbb'] });
     should(again.held).eql([]);
-    should(again.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '2'] });
+    should(again.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '2', 'bbbbbbbbbbbbbbbb'] });
   });
 
   it('should still raise the notice for an interactive ferret, and for one not known to be autonomous', () => {
@@ -287,17 +287,17 @@ describe('a prompt makes no card for an autonomous ferret', () => {
 
   it('should end a held episode after the misses, with no notice to close, and keep it through one miss', () => {
     // Arrange
-    const memory = { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1'] };
+    const memory = { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1', 'bbbbbbbbbbbbbbbb'] };
 
     // Act
     const missed = planDialogNotices({ dialogs: [], memory });
     const gone = planDialogNotices({
       dialogs: [],
-      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card', '1'] },
+      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card', '1', 'bbbbbbbbbbbbbbbb'] },
     });
 
     // Assert
-    should(missed.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '1'] });
+    should(missed.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '1', 'bbbbbbbbbbbbbbbb'] });
     should(gone.clear).eql([]);
     should(gone.next).eql({});
   });
@@ -306,7 +306,7 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     // Act
     const same = planDialogNotices({
       dialogs: [prompt('f1', 'auto')],
-      memory: { f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '2'] },
+      memory: { f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '2', 'bbbbbbbbbbbbbbbb'] },
     });
     const other = planDialogNotices({
       dialogs: [watched('f1', { id: 'dddddddddddddddd' })],
@@ -314,9 +314,50 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     });
 
     // Assert
-    should(same.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '3'] });
+    should(same.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '3', 'bbbbbbbbbbbbbbbb'] });
     should(other.clear).eql([]);
     should(other.raise.map(each => each.dialog.id)).eql(['dddddddddddddddd']);
+  });
+
+  it('should give a new prompt with the very same words a new episode, and keep the episode while the same prompt stands', () => {
+    // Arrange
+    let minted = 0;
+    const mint = () => {
+      minted += 1;
+      return `ep${minted}`;
+    };
+
+    // Act
+    const first = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: {}, mint });
+    const standing = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: first.next, mint });
+    const gone = planDialogNotices({
+      dialogs: [],
+      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card', '4', 'ep1'] },
+      mint,
+    });
+    const again = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: gone.next, mint });
+
+    // Assert
+    should(first.next.f1?.[4]).equal('ep1');
+    should(standing.next.f1?.[4]).equal('ep1');
+    should(minted).equal(2);
+    should(again.next.f1?.[4]).equal('ep2');
+  });
+
+  it('should pass the episode to the lead port, so a durable incident id is per episode', async () => {
+    // Arrange
+    const seen: string[] = [];
+    const { watch, state } = stand({}, async (_dialog, episode) => {
+      seen.push(episode);
+      return true;
+    });
+    state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < PROMPT_STANDING_LOOKS; look += 1) await watch.look(true);
+
+    // Assert
+    should(seen).eql(['bbbbbbbbbbbbbbbb']);
   });
 
   it('should tell the lead ONCE when a held prompt has stood for PROMPT_STANDING_LOOKS looks, never raising a card', async () => {

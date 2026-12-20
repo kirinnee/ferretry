@@ -1,7 +1,7 @@
 /**
  * COMMAND JUDGE: the fixed rules that decide whether a command prompt is SAFE to answer Yes, and, when it is not, why
- * and what the ferret is told. The first of three deciders (fixed rules, then a decision API, then the smart model;
- * design: how-it-works "Who decides"); this slice is the rules only.
+ * and what the ferret is told. The first decider (fixed rules, then a decision API that can only refuse;
+ * design: how-it-works "Who decides"); this file is the rules only.
  *
  * ═══ THE RULE ═══
  *

@@ -258,6 +258,107 @@ describe('who is told', () => {
     should(record).not.have.property('from');
   });
 
+  describe('a standing prompt is for the lead only', () => {
+    const stuck: LeadCause = { kind: 'prompt_stuck', why: { code: 'standing' } };
+    const standing = (episode = '1') => request({ cause: stuck, causeKey: `prompt:aaaaaaaaaaaaaaaa:${episode}` });
+    const SWEEP = 5 * 60_000;
+
+    it('should never reach the owner when nobody leads the ferret: it stays pending and is tried at a bounded pace', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child' })]);
+
+      // Act
+      await h.teller.tell(standing());
+      await h.teller.reconcile();
+      await h.teller.reconcile(); // too soon: not tried again
+      const early = Object.values(h.stored())[0];
+      h.advance(SWEEP);
+      await h.teller.reconcile();
+      const later = Object.values(h.stored())[0];
+
+      // Assert
+      should(h.notes).have.length(0);
+      should(early).containDeep({ pending: true, tries: 1 });
+      should(later).containDeep({ pending: true, tries: 2 });
+    });
+
+    it('should keep it pending when the send fails, and deliver it once a lead is there', async () => {
+      // Arrange
+      const failing = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { nudgeFails: true });
+      const ok = harness([view({ id: 'child' })]);
+
+      // Act
+      await failing.teller.tell(standing());
+      await failing.teller.reconcile();
+      await ok.teller.tell(standing());
+      await ok.teller.reconcile();
+      ok.setFleet([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+      ok.advance(SWEEP);
+      await ok.teller.reconcile();
+
+      // Assert
+      should(failing.notes).have.length(0);
+      should(Object.values(failing.stored())[0]).containDeep({ pending: true, tries: 1 });
+      should(ok.notes).have.length(0);
+      should(ok.nudges.map(sent => sent.lead)).eql(['boss']);
+      should(Object.values(ok.stored())[0]?.pending).be.undefined();
+    });
+
+    it('should give up after a bounded number of tries, record it as unheard, and still never reach the owner', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child' })]);
+
+      // Act
+      await h.teller.tell(standing());
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        await h.teller.reconcile();
+        h.advance(SWEEP);
+      }
+
+      // Assert
+      should(h.notes).have.length(0);
+      should(journalled(h, 'fleet.warden_lead_unheard')).have.length(1);
+      const record = Object.values(h.stored())[0];
+      should(record?.pending).be.undefined();
+      should(record?.payload?.unresolved).equal(false);
+      should(await h.teller.tell(standing())).equal('already');
+    });
+
+    it('should not probe a told lead for a read, so an unread notice never becomes an owner item', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+      let probes = 0;
+      (h.ports as { passiveRead?: () => Promise<'unread'> }).passiveRead = async () => {
+        probes += 1;
+        return 'unread';
+      };
+
+      // Act
+      await h.teller.tell(standing());
+      await h.teller.reconcile();
+      h.advance(31 * 60_000);
+      await h.teller.reconcile();
+
+      // Assert
+      should(probes).equal(0);
+      should(h.notes).have.length(0);
+    });
+
+    it('should treat a new prompt with the very same words as a new incident, and the same episode as the same one', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+
+      // Act
+      const first = await h.tell(standing('1'));
+      const replay = await h.tell(standing('1'));
+      const second = await h.tell(standing('2'));
+
+      // Assert
+      should([first, replay, second]).eql(['lead', 'already', 'lead']);
+      should(h.nudges).have.length(2);
+    });
+  });
+
   it('should tell the next lead up the line when the nearest one has finished', async () => {
     // Arrange
     const h = harness([
