@@ -1,4 +1,4 @@
-import type { AttemptPhase, AttemptRecord, AttemptResult, ChannelKind } from '@ferretry/core-ferrets/contract';
+import type { AttemptPhase, AttemptRecord, ChannelKind } from '@ferretry/core-ferrets/contract';
 import { type Instant, type Result, err, ok } from '@ferretry/std';
 
 /**
@@ -10,7 +10,7 @@ import { type Instant, type Result, err, ok } from '@ferretry/std';
 /** One attempt as the ledger keeps it: the contract's row plus the sentence that explains a doubtful end. */
 export interface StoredAttempt extends AttemptRecord {
   /** Committed before the physical executor runs; an unanswered start is never permission to run again. */
-  readonly execution?: { readonly started: true; readonly result?: AttemptResult };
+  readonly execution?: { readonly started: true };
   readonly reason?: string;
   /** The one transcript record consumed by this attempt, retained after its words are dropped. */
   readonly recordId?: string;

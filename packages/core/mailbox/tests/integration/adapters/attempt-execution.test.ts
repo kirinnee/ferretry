@@ -28,10 +28,18 @@ const world = async () => {
   return { state, store, folder };
 };
 
-test('two concurrent requests consume one durable physical permission, and a reopened executor returns its answer', async () => {
+test('concurrent requests consume one durable physical permission; only the running executor keeps its answer', async () => {
   const w = await world();
   await w.store.put(row());
   let sent = 0;
+  let release!: () => void;
+  let entered!: () => void;
+  const physical = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
   const make = (store: AttemptStateStore) =>
     ledgerDelivery({
       owns: async () => true,
@@ -40,28 +48,33 @@ test('two concurrent requests consume one durable physical permission, and a reo
         deliver: async () => {
           expect((await store.get(request.sendId))?.attempts[0]?.execution).toEqual({ started: true });
           sent += 1;
+          entered();
+          await gate;
           return answer;
         },
       },
     });
-  const first = make(w.store);
-  const results = await Promise.all([first.deliver(request), first.deliver(request)]);
-  expect(results.filter(value => value.result === 'acked')).toHaveLength(1);
-  expect(sent).toBe(1);
+  const executor = make(w.store);
+  const first = executor.deliver(request);
+  await physical;
+  expect(await executor.deliver(request)).toMatchObject({ result: 'unknown' });
+  release();
+  expect(await first).toEqual(answer);
+  expect(await executor.deliver(request)).toEqual(answer);
   const reopened = await AttemptStateStore.open(w.state, request.ferretId);
-  expect(await make(reopened).deliver(request)).toEqual(answer);
+  expect(await make(reopened).deliver(request)).toMatchObject({ result: 'unknown' });
   expect(sent).toBe(1);
 });
 
 test('a restart after the started write, before any answer, never runs the physical executor', async () => {
   const w = await world();
   await w.store.put(row());
-  expect(await w.store.claimExecution(request)).toEqual({ kind: 'start' });
+  expect(await w.store.claimExecution(request)).toBe(true);
   const reopened = await AttemptStateStore.open(w.state, request.ferretId);
-  expect(await reopened.claimExecution(request)).toMatchObject({ kind: 'answer', result: { result: 'unknown' } });
+  expect(await reopened.claimExecution(request)).toBe(false);
 });
 
-test('stale single and cohort writes preserve the started fence and its eventual answer through compaction', async () => {
+test('stale single and cohort writes preserve the started fence and a proof through compaction and restart', async () => {
   const w = await world();
   const store = await AttemptStateStore.open(w.state, request.ferretId, { slackLines: 0 });
   const stale = row();
@@ -69,60 +82,35 @@ test('stale single and cohort writes preserve the started fence and its eventual
   await store.claimExecution(request);
   await store.put(stale);
   await store.putGroup([stale]);
-  expect(await store.claimExecution(request)).toMatchObject({ kind: 'answer', result: { result: 'unknown' } });
-  await store.finishExecution(request, answer);
+  expect(await store.claimExecution(request)).toBe(false);
   await store.putGroup([{ ...stale, attempts: [{ ...stale.attempts[0]!, phase: 'proven', key: 'record-key' }] }]);
   const reopened = await AttemptStateStore.open(w.state, request.ferretId);
-  expect(await reopened.claimExecution(request)).toEqual({ kind: 'answer', result: answer });
-  expect((await reopened.get(request.sendId))?.attempts[0]?.phase).toBe('proven');
-});
-
-test('saving the physical answer keeps a proof written while execution was in flight, and the first answer wins', async () => {
-  const w = await world();
-  await w.store.put(row());
-  await w.store.claimExecution(request);
-  await w.store.put({
-    ...row('proven'),
-    text: undefined,
-    attempts: [{ ...row().attempts[0]!, phase: 'proven', recordId: 'invented-record' }],
-  });
-  await w.store.finishExecution(request, answer);
-  await w.store.finishExecution(request, { result: 'refused', reason: 'invented stale answer' });
-  expect((await w.store.get(request.sendId))?.attempts[0]).toMatchObject({
+  expect(await reopened.claimExecution(request)).toBe(false);
+  expect((await reopened.get(request.sendId))?.attempts[0]).toMatchObject({
     phase: 'proven',
-    recordId: 'invented-record',
-    execution: { started: true, result: answer },
+    key: 'record-key',
+    execution: { started: true },
   });
 });
 
 test('missing and evicted sends, mismatched attempts, altered text and every non-handed phase give no physical permission', async () => {
   const w = await world();
-  expect(await w.store.claimExecution(request)).toMatchObject({ kind: 'answer', result: { result: 'unknown' } });
+  expect(await w.store.claimExecution(request)).toBe(false);
   for (const phase of ['prepared', 'acked', 'unknown', 'unconfirmed', 'refused', 'proven'] as const) {
     await w.store.put(row(phase));
-    expect(await w.store.claimExecution(request)).toMatchObject({ kind: 'answer', result: { result: 'unknown' } });
+    expect(await w.store.claimExecution(request)).toBe(false);
   }
   await w.store.put(row());
   for (const change of [{ n: 2 }, { channel: 'app-server' as const }, { text: 'Different invented words.' }])
-    expect(await w.store.claimExecution({ ...request, ...change })).toMatchObject({
-      kind: 'answer',
-      result: { result: 'unknown' },
-    });
+    expect(await w.store.claimExecution({ ...request, ...change })).toBe(false);
   await w.store.put({
     ...row(),
     attempts: [...row().attempts, { n: 2, channel: 'typed', phase: 'prepared', at: instantFromEpochMs(2000) }],
   });
-  expect(await w.store.claimExecution(request)).toMatchObject({ kind: 'answer', result: { result: 'unknown' } });
+  expect(await w.store.claimExecution(request)).toBe(false);
   const compact = await AttemptStateStore.open(w.state, request.ferretId, { keepFinished: 0, slackLines: 0 });
   await compact.put(row('proven'));
   await compact.updateProofs([], []);
   expect(await compact.get(request.sendId)).toBeUndefined();
-  expect(await compact.claimExecution(request)).toMatchObject({ kind: 'answer', result: { result: 'unknown' } });
-});
-
-test('no answer may be recorded for a missing or unstarted attempt', async () => {
-  const w = await world();
-  await expect(w.store.finishExecution(request, answer)).rejects.toThrow('claim');
-  await w.store.put(row());
-  await expect(w.store.finishExecution(request, answer)).rejects.toThrow('claim');
+  expect(await compact.claimExecution(request)).toBe(false);
 });

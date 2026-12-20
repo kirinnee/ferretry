@@ -14,20 +14,15 @@ const answer: AttemptResult = { result: 'acked', key: 'invented-key' };
 function world() {
   let calls = 0;
   let owned = true;
-  let started = false;
-  let kept: AttemptResult | undefined;
+  const started = new Set<string>();
   const events: string[] = [];
   const store: ExecutionStore = {
-    claimExecution: async () => {
-      if (started)
-        return { kind: 'answer', result: kept ?? { result: 'unknown', reason: 'started without an answer' } };
-      started = true;
+    claimExecution: async request => {
+      const key = JSON.stringify([request.ferretId, request.sendId, request.n, request.channel]);
+      if (started.has(key)) return false;
+      started.add(key);
       events.push('started committed');
-      return { kind: 'start' };
-    },
-    finishExecution: async (_request, result) => {
-      kept = result;
-      events.push('answer committed');
+      return true;
     },
   };
   const deps = {
@@ -52,15 +47,17 @@ function world() {
   };
 }
 
-test('the started write precedes physical delivery, and replay after an executor restart returns the kept answer', async () => {
+test('the started write precedes physical delivery, repeats use memory, and a restarted executor says unknown', async () => {
   const w = world();
-  expect(await ledgerDelivery(w.deps).deliver(request)).toEqual(answer);
-  expect(await ledgerDelivery(w.deps).deliver(request)).toEqual(answer);
+  const delivery = ledgerDelivery(w.deps);
+  expect(await delivery.deliver(request)).toEqual(answer);
+  expect(await delivery.deliver(request)).toEqual(answer);
+  expect(await ledgerDelivery(w.deps).deliver(request)).toMatchObject({ result: 'unknown' });
   expect(w.calls()).toBe(1);
-  expect(w.events).toEqual(['started committed', 'physical', 'answer committed']);
+  expect(w.events).toEqual(['started committed', 'physical']);
 });
 
-test('an already started attempt without an answer is unknown; it is never run again', async () => {
+test('an already started attempt without an answer is unknown; it never runs again', async () => {
   const w = world();
   await w.store.claimExecution(request);
   expect(await ledgerDelivery(w.deps).deliver(request)).toMatchObject({ result: 'unknown' });
@@ -83,7 +80,7 @@ test('a durable claim that cannot be read or written gives no permission to exec
   expect(w.calls()).toBe(0);
 });
 
-test('an executor that throws keeps an unknown answer; another request does not execute it again', async () => {
+test('an executor that throws keeps an unknown answer in memory and never runs again', async () => {
   const w = world();
   const delivery = ledgerDelivery({
     ...w.deps,
@@ -97,20 +94,13 @@ test('an executor that throws keeps an unknown answer; another request does not 
   const result = await delivery.deliver(request);
   expect(result).toMatchObject({ result: 'unknown' });
   expect(await delivery.deliver(request)).toEqual(result);
-  expect(w.events).toEqual(['started committed', 'physical throw', 'answer committed']);
+  expect(w.events).toEqual(['started committed', 'physical throw']);
 });
 
-for (const result of [answer, { result: 'refused', reason: 'nothing left' } as const])
-  test(`a lost ${result.result} answer leaves the started fence and preserves any proof key`, async () => {
-    const w = world();
-    w.store.finishExecution = async () => {
-      throw new Error('invented disk failure');
-    };
-    const delivery = ledgerDelivery({ ...w.deps, delivery: { deliver: async () => result } });
-    expect(await delivery.deliver(request)).toEqual({
-      result: 'unknown',
-      reason: 'the execution answer could not be kept',
-      ...('key' in result ? { key: result.key } : {}),
-    });
-    expect(await delivery.deliver(request)).toMatchObject({ result: 'unknown', reason: 'started without an answer' });
-  });
+test('evicting an answer falls back to the durable started fence, never physical execution', async () => {
+  const w = world();
+  const delivery = ledgerDelivery(w.deps);
+  for (let n = 0; n <= 1024; n += 1) await delivery.deliver({ ...request, sendId: `invented-${n}` });
+  expect(await delivery.deliver({ ...request, sendId: 'invented-0' })).toMatchObject({ result: 'unknown' });
+  expect(w.calls()).toBe(1025);
+});
