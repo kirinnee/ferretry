@@ -1,7 +1,7 @@
 import type { BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { FerretId, HarnessKey, RunnerLook } from '../../contract/index.ts';
+import type { FerretId, HarnessKey, RunnerLook, TailFileHarness } from '../../contract/index.ts';
 import type { TailApi } from '../../contract/ports/tail.port.ts';
 import type manifest from '../../manifest.ts';
 import type { TailsApi } from '../../tail/lib/api.ts';
@@ -19,9 +19,12 @@ const TAIL_ROSTER_SWEEP_MS = 5_000;
 export interface TailsDeps {
   readonly kernel: Pick<DaemonContext<typeof manifest>['kernel'], 'clock' | 'hosted' | 'lifecycle'>;
   readonly registry: Pick<FerretRegistry, 'list' | 'get'>;
-  readonly harnessOf: (
-    key: HarnessKey,
-  ) => { readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined> } | undefined;
+  readonly harnessOf: (key: HarnessKey) =>
+    | {
+        readonly tailFile?: TailFileHarness['tailFile'];
+        readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
+      }
+    | undefined;
 }
 
 export interface Tails {
@@ -51,9 +54,11 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
         .map(ferret => ({ ferretId: ferret.id, harness: ferret.harness })),
     transcript: async ferret => {
       const record = registry.get(ferret as FerretId);
-      const stamp =
-        record === undefined ? undefined : await harnessOf(record.harness)?.transcriptStamp?.(ferret as FerretId);
-      return stamp?.file;
+      const harness = record === undefined ? undefined : harnessOf(record.harness);
+      // A harness that names its tail file apart from the live readout is asked that first; the rest name the file they prove.
+      if (harness?.tailFile !== undefined) return await harness.tailFile(ferret as FerretId);
+      const stamp = await harness?.transcriptStamp?.(ferret as FerretId);
+      return stamp === undefined ? undefined : { file: stamp.file };
     },
   });
   let requests = 0;
@@ -67,7 +72,7 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     newId,
     attached: ferret => {
       const item = roster.list().find(held => held.ferretId === ferret);
-      return item === undefined ? undefined : `${item.harness}\0${item.file}`;
+      return item === undefined ? undefined : `${item.harness}\0${item.file}\0${item.format ?? ''}`;
     },
   });
   const stopRoster = roster.onChange(() => looks.keep(new Set(roster.list().map(item => item.ferretId))));

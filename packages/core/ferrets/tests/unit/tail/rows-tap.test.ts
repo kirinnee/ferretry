@@ -1,0 +1,413 @@
+import { describe, expect, test } from 'bun:test';
+import { type Result, err, ok } from '@ferretry/std';
+import type { RawRow } from '../../../contract/index.ts';
+import type { IngestFailure } from '../../../daemon/lib/tail/runtime.ts';
+import {
+  CAP_ROWS,
+  LOOK_MS,
+  OVERLAP_MS,
+  PAGE_ROWS,
+  SAFETY_MS,
+  createRowsTap,
+  rowsFile,
+  rowsSession,
+  rowsTarget,
+  type RowsSource,
+} from '../../../tail/lib/rows-tap.ts';
+import type { PollRead, PollRequest } from '../../../daemon/lib/tail-rows/read.ts';
+import type { RowsFailure } from '../../../daemon/lib/tail-rows/serve.ts';
+
+type Polled = Extract<PollRead, { ok: true }>;
+const row = (id: string): RawRow => ({ table: 'message', columns: { id } });
+
+/** A source the test drives: a version it moves, the rows each poll answers, and a failure it can switch on. */
+function source(name: string, log: string[]) {
+  const state = {
+    version: 1,
+    rows: [] as RawRow[],
+    truncated: [] as boolean[],
+    failure: undefined as RowsFailure | undefined,
+    closed: 0,
+  };
+  const polls: PollRequest[] = [];
+  const made: RowsSource = {
+    version: async (): Promise<Result<number, RowsFailure>> =>
+      state.failure === undefined ? ok(state.version) : err(state.failure),
+    poll: async request => {
+      polls.push(request);
+      log.push(`poll ${name}`);
+      if (state.failure !== undefined) return err(state.failure);
+      return ok({ ok: true, rows: state.rows, truncated: state.truncated.shift() ?? false } satisfies Polled);
+    },
+    close: async () => {
+      state.closed += 1;
+    },
+  };
+  return { state, polls, made };
+}
+
+function rig(options: { open?: readonly string[]; ingest?: () => Result<unknown, IngestFailure> } = {}) {
+  const log: string[] = [];
+  const sources = new Map<string, ReturnType<typeof source>>();
+  let now = 0;
+  const timers: { at: number; fn: () => void; live: boolean }[] = [];
+  const ingests: { events: readonly unknown[]; cursor?: string; lost?: unknown }[] = [];
+  let held: string | undefined = 'held-cursor';
+  const planned: (string | undefined)[] = [];
+  let ingested = 0;
+  const tap = createRowsTap({
+    target: rowsTarget('db', 'ses_a'),
+    open: target => {
+      log.push(`open ${target}`);
+      const made = source(target, log);
+      sources.set(target, made);
+      return made.made;
+    },
+    session: rowsSession,
+    half: {
+      plan: cursor => {
+        planned.push(cursor);
+        return { mark: 1000, openMessages: options.open ?? [] };
+      },
+      events: rows => rows.map(r => r.columns.id),
+    },
+    runtime: {
+      cursor: () => held,
+      ingest: async input => {
+        ingests.push({
+          events: (input.input as { events: readonly unknown[] }).events,
+          ...((input.input as { lost?: unknown }).lost === undefined
+            ? {}
+            : { lost: (input.input as { lost?: unknown }).lost }),
+          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        });
+        const result = options.ingest?.() ?? ok({});
+        if (result.ok) held = 'after-ingest';
+        return result as never;
+      },
+    },
+    clock: {
+      nowMs: () => now,
+      after: (delay, fn) => {
+        const timer = { at: now + Number(delay), fn, live: true };
+        timers.push(timer);
+        return () => {
+          timer.live = false;
+        };
+      },
+    },
+    onIngest: () => {
+      ingested += 1;
+    },
+  });
+  const advance = async (ms: number): Promise<void> => {
+    now += ms;
+    for (const timer of timers.filter(t => t.live && t.at <= now)) {
+      timer.live = false;
+      timer.fn();
+    }
+    await tap.settled();
+  };
+  const first = (): ReturnType<typeof source> => sources.get(rowsTarget('db', 'ses_a')) as ReturnType<typeof source>;
+  return { tap, log, sources, first, advance, ingests, planned, ingested: () => ingested };
+}
+
+describe('the rows tap', () => {
+  test('the first look reads, hands the plugin’s events to the tail and says so', async () => {
+    const r = rig();
+    r.first().state.rows = [row('m1'), row('m2')];
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.first().polls).toEqual([
+      { session: 'ses_a', mark: 1000, overlapMs: OVERLAP_MS, openMessages: [], pageRows: PAGE_ROWS, capRows: CAP_ROWS },
+    ]);
+    expect(r.ingests).toEqual([{ events: ['m1', 'm2'] }]);
+    expect(r.ingested()).toBe(1);
+    expect(r.tap.state()).toBe('idle');
+    expect(r.planned[0]).toBe('held-cursor');
+  });
+
+  test('a look that finds the data_version where it was reads nothing; a commit moves it and the next look reads', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    await r.advance(LOOK_MS);
+    await r.advance(LOOK_MS);
+    expect(r.first().polls).toHaveLength(1);
+    r.first().state.version = 2;
+    await r.advance(LOOK_MS);
+    expect(r.first().polls).toHaveLength(2);
+  });
+
+  test('a message the translator keeps open is read at every look, though nothing moved', async () => {
+    const r = rig({ open: ['m1'] });
+    r.tap.poke();
+    await r.tap.settled();
+    await r.advance(LOOK_MS);
+    await r.advance(LOOK_MS);
+    expect(r.first().polls).toHaveLength(3);
+    expect(r.first().polls.at(-1)?.openMessages).toEqual(['m1']);
+  });
+
+  test('a read is made at least every safety interval, whatever data_version said', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    for (let waited = 0; waited < SAFETY_MS - LOOK_MS; waited += LOOK_MS) await r.advance(LOOK_MS);
+    expect(r.first().polls).toHaveLength(1);
+    await r.advance(LOOK_MS);
+    expect(r.first().polls).toHaveLength(2);
+  });
+
+  test('a truncated read goes on at once, from what was delivered, up to a bound per look', async () => {
+    const r = rig();
+    r.first().state.truncated = [true, true, false];
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.first().polls).toHaveLength(3);
+    const endless = rig();
+    endless.first().state.truncated = Array.from({ length: 20 }, () => true);
+    endless.tap.poke();
+    await endless.tap.settled();
+    expect(endless.first().polls).toHaveLength(8);
+  });
+
+  test('a burst of pokes is one more look, never a queue', async () => {
+    const r = rig();
+    r.tap.poke();
+    for (let index = 0; index < 20; index += 1) r.tap.poke();
+    await r.tap.settled();
+    expect(r.first().polls.length).toBeLessThanOrEqual(1);
+    expect(r.log.filter(line => line.startsWith('poll'))).toHaveLength(1);
+  });
+});
+
+describe('what goes wrong is a state, then it recovers', () => {
+  const cases: readonly [RowsFailure, string][] = [
+    ['missing', 'missing'],
+    ['busy', 'waiting'],
+    ['timeout', 'waiting'],
+    ['unreadable', 'stuck'],
+  ];
+  for (const [failure, expected] of cases) {
+    test(`${failure} says ${expected}, reads nothing, and the next look reads once the file answers`, async () => {
+      const r = rig();
+      r.first().state.failure = failure;
+      r.tap.poke();
+      await r.tap.settled();
+      expect(r.tap.state()).toBe(expected as never);
+      // Only a database that cannot be read for good is said in the log; the others write nothing.
+      expect(r.ingests).toEqual(failure === 'unreadable' ? [{ events: [], lost: { why: 'source-unreadable' } }] : []);
+      r.first().state.failure = undefined;
+      await r.advance(LOOK_MS);
+      expect(r.tap.state()).toBe('idle');
+      expect(r.ingests).toHaveLength(failure === 'unreadable' ? 2 : 1);
+    });
+  }
+
+  test('a poll that fails after the version answered is the same state', async () => {
+    const r = rig();
+    const original = r.first().made.poll;
+    r.first().made.poll = async request => {
+      await original(request);
+      return err('busy');
+    };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.tap.state()).toBe('waiting');
+  });
+
+  test('a replaced database starts the translator afresh: no plan from the old cursor, and an empty cursor on the ingest', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.failure = 'replaced';
+    await r.advance(LOOK_MS);
+    expect(r.tap.state()).toBe('waiting');
+    r.first().state.failure = undefined;
+    await r.advance(LOOK_MS);
+    expect(r.planned.at(-1)).toBeUndefined();
+    expect(r.ingests.at(-1)?.cursor).toBe('');
+    await r.advance(SAFETY_MS);
+    expect(r.ingests.at(-1)?.cursor).toBeUndefined();
+  });
+
+  test('a replacement noticed by the poll itself is handled the same way', async () => {
+    const r = rig();
+    const original = r.first().made.poll;
+    let replaced = true;
+    r.first().made.poll = async request => {
+      if (replaced) {
+        replaced = false;
+        return err('replaced');
+      }
+      return original(request);
+    };
+    r.tap.poke();
+    await r.tap.settled();
+    await r.advance(LOOK_MS);
+    expect(r.ingests.at(-1)?.cursor).toBe('');
+  });
+
+  test('a translator that refuses is stuck; a log that is down is waiting', async () => {
+    let failure: IngestFailure = { kind: 'translator', message: 'refused' };
+    const r = rig({ ingest: () => err(failure) });
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.tap.state()).toBe('stuck');
+    failure = { kind: 'masks-unavailable' };
+    await r.advance(LOOK_MS);
+    expect(r.tap.state()).toBe('waiting');
+    expect(r.ingested()).toBe(0);
+  });
+
+  test('a source that throws is a state, not the end of the host', async () => {
+    const r = rig();
+    r.first().made.version = async () => {
+      throw new Error('worker gone');
+    };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.tap.state()).toBe('waiting');
+  });
+});
+
+describe('a database that cannot be read is said in the log, once per incident', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+
+  test('the first look that fails for good writes one lost marker; the looks after it write nothing more', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    for (let look = 0; look < 5; look += 1) await r.advance(LOOK_MS);
+    expect(lostOf(r)).toEqual([{ events: [], lost: { why: 'source-unreadable' } }]);
+    expect(r.ingested()).toBe(1);
+    expect(r.tap.state()).toBe('stuck');
+  });
+
+  test('a read that works again ends the incident: the next one is said again', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.failure = undefined;
+    await r.advance(LOOK_MS);
+    expect(r.tap.state()).toBe('idle');
+    r.first().state.failure = 'unreadable';
+    r.first().state.version = 2;
+    await r.advance(LOOK_MS);
+    expect(lostOf(r)).toHaveLength(2);
+  });
+
+  test('a busy, missing or timed-out database is not an incident: nothing is written', async () => {
+    const r = rig();
+    for (const failure of ['busy', 'missing', 'timeout'] as const) {
+      r.first().state.failure = failure;
+      await r.advance(LOOK_MS);
+    }
+    expect(r.ingests).toEqual([]);
+  });
+
+  test('a poll that is unreadable after the version answered, and a drain that meets it, say it too', async () => {
+    const r = rig();
+    const original = r.first().made.poll;
+    r.first().made.poll = async request => {
+      await original(request);
+      return err('unreadable');
+    };
+    expect(await r.tap.drain()).toBe(false);
+    expect(lostOf(r)).toHaveLength(1);
+    const other = rig();
+    other.first().state.failure = 'unreadable';
+    expect(await other.tap.drain()).toBe(false);
+    expect(lostOf(other)).toHaveLength(1);
+  });
+
+  test('a log that does not take the marker is tried again at the next look', async () => {
+    let down = true;
+    const r = rig({ ingest: () => (down ? err({ kind: 'masks-unavailable' }) : ok({})) });
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.ingested()).toBe(0);
+    down = false;
+    await r.advance(LOOK_MS);
+    expect(r.ingested()).toBe(1);
+  });
+});
+
+describe('following another session, draining, stopping', () => {
+  test('follow to the same target changes nothing; to another it drains the old, closes it, opens the new and reads it fresh', async () => {
+    const r = rig();
+    r.first().state.rows = [row('old')];
+    r.tap.poke();
+    await r.tap.settled();
+    expect(await r.tap.follow(rowsTarget('db', 'ses_a'))).toBe(true);
+    expect(r.log.filter(line => line.startsWith('open'))).toHaveLength(1);
+    const old = r.first();
+    expect(await r.tap.follow(rowsTarget('db', 'ses_b'))).toBe(true);
+    expect(old.state.closed).toBe(1);
+    const next = r.sources.get(rowsTarget('db', 'ses_b')) as ReturnType<typeof source>;
+    await r.tap.settled();
+    expect(next.polls[0]?.session).toBe('ses_b');
+    // The first read of the new session starts the translator afresh; the one after it goes on from there.
+    expect(r.ingests.at(-1)).toEqual({ events: [], cursor: '' });
+    next.state.rows = [row('new')];
+    next.state.version = 9;
+    await r.advance(LOOK_MS);
+    expect(r.ingests.at(-1)).toEqual({ events: ['new'] });
+  });
+
+  test('drain reads to the end: true when whole, false when the read failed, true when there is no file to read', async () => {
+    const r = rig();
+    r.first().state.truncated = [true, false];
+    expect(await r.tap.drain()).toBe(true);
+    expect(r.first().polls).toHaveLength(2);
+    r.first().state.failure = 'busy';
+    expect(await r.tap.drain()).toBe(false);
+    r.first().state.failure = 'missing';
+    expect(await r.tap.drain()).toBe(true);
+    const endless = rig();
+    endless.first().state.truncated = Array.from({ length: 20 }, () => true);
+    expect(await endless.tap.drain()).toBe(false);
+  });
+
+  test('drain answers false when the source throws', async () => {
+    const r = rig();
+    r.first().made.version = async () => {
+      throw new Error('worker gone');
+    };
+    expect(await r.tap.drain()).toBe(false);
+  });
+
+  test('stop lets go of the file once and the tap looks no more', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    r.tap.stop();
+    await r.tap.settled();
+    r.tap.poke();
+    await r.advance(LOOK_MS * 3);
+    expect(r.first().state.closed).toBe(1);
+    expect(r.first().polls).toHaveLength(1);
+  });
+
+  test('stop while a look is running closes the file after the look ends', async () => {
+    const r = rig();
+    r.tap.poke();
+    r.tap.stop();
+    await r.tap.settled();
+    await Promise.resolve();
+    expect(r.first().state.closed).toBe(1);
+  });
+});
+
+describe('what the tap is told it follows', () => {
+  test('a target holds the session and the file, whatever the file is called', () => {
+    const target = rowsTarget('/home/a b/data/x.db', 'ses_1');
+    expect(rowsSession(target)).toBe('ses_1');
+    expect(rowsFile(target)).toBe('/home/a b/data/x.db');
+    expect(rowsFile(rowsTarget('/odd\nname.db', 'ses_1'))).toBe('/odd\nname.db');
+  });
+});

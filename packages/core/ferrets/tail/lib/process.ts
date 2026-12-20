@@ -27,11 +27,18 @@ export interface TailProcessDeps {
   readonly halves: readonly FerretTailImplementation[];
   /** Masks for the host. One that is also a supply (`forFerret`, `ready`) gates what is served until masks are available. */
   readonly masker: Masker;
+  /** Opens one ferret's database read-only (the worker thread's client): absent, a ferret whose file is a database is refused. */
+  readonly rows?: TailHostDeps['rows'] extends infer R ? (R extends { source: infer S } ? S : never) : never;
   readonly emit: (event: RegistersWire) => void;
   readonly send: TailHostDeps['send'];
 }
 
 export function createTailProcess(deps: TailProcessDeps): TailHost {
+  // A file that names its format is read by the half that declares it; a harness's own transcript by that harness's half.
+  const halfOf = (harness: string, format: string | undefined): FerretTailImplementation | undefined =>
+    deps.halves.find(half =>
+      format === undefined ? half.format === undefined && half.translator.harness === harness : half.format === format,
+    );
   const writer = createTailLogWriter({ db: deps.db, clock: deps.clock });
   const host = createTailHost({
     boot: deps.boot,
@@ -40,8 +47,16 @@ export function createTailProcess(deps: TailProcessDeps): TailHost {
     reader: createTailLogReader(deps.db),
     retention: createTailLogRetention({ db: deps.db, clock: deps.clock }),
     files: deps.files,
-    translators: harness => deps.halves.find(half => half.translator.harness === harness)?.translator,
-    channelsOf: harness => deps.halves.find(half => half.translator.harness === harness)?.channels ?? [],
+    translators: (harness, format) => halfOf(harness, format)?.translator,
+    channelsOf: (harness, format) => halfOf(harness, format)?.channels ?? [],
+    ...(deps.rows === undefined
+      ? {}
+      : {
+          rows: {
+            of: (harness: string, format: string | undefined) => halfOf(harness, format)?.rows,
+            source: deps.rows,
+          },
+        }),
     masker: deps.masker,
     emit: deps.emit,
     send: deps.send,

@@ -236,10 +236,32 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
   };
   /** Whether a pane launch of this ferret has been committed: the ferret is on the pane route, whatever else is running. */
   const bound = async (ferret: FerretId): Promise<boolean> => (await bindingOf(homeOf(ferret))) !== undefined;
+  /**
+   * One stat of the `messages.jsonl` this ferret's CURRENT launch is in (the file the Tail's roster reads). It asks the same
+   * `current` every transcript read asks, so it pins the session the moment it is proven and never names a guess: `undefined`
+   * while that is not proven (no binding, an ACP ferret, a session still being written) or when the file is not a plain file.
+   * Never rejects.
+   */
+  const stamp = async (
+    ferret: FerretId,
+  ): Promise<{ readonly file: string; readonly size: number; readonly mtimeMs: number } | undefined> => {
+    try {
+      const folder = await current(ferret);
+      if (folder === undefined) return undefined;
+      const root = homeOf(ferret);
+      const at = place(root, `${folder}/messages.jsonl`);
+      const stat = await root.lstat(at);
+      if (stat?.kind !== 'file') return undefined;
+      return { file: at, size: stat.size, mtimeMs: Date.parse(stat.modified) };
+    } catch {
+      return undefined;
+    }
+  };
   return {
     prepare,
     commit,
     bound,
+    stamp,
     transcript: {
       read: async (ferret: FerretId, after?: string, limit?: number) => await reader(ferret).read(after, limit),
       find: async (ferret: FerretId, id: string) => await reader(ferret).find(id),

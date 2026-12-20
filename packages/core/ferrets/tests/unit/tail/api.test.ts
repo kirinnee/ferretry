@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TailRecord } from '../../../contract/index.ts';
-import { WireRecordSchema, fromWire, toWire } from '../../../tail/lib/api.ts';
+import { AttachSchema, WireRecordSchema, fromWire, toWire } from '../../../tail/lib/api.ts';
 
 const full: TailRecord = {
   recordId: 'r1',
@@ -65,6 +65,24 @@ describe('the tail wire shapes', () => {
     expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(note)))))).toEqual(note);
   });
 
+  test('the send proof (sent) crosses the wire and comes back: it is for the daemon only', () => {
+    const sent: TailRecord = {
+      recordId: 'u1',
+      version: { epoch: 1, seq: 2 },
+      kind: 'user',
+      text: 'hi',
+      sent: { key: 'send-1', via: 'protocol-echo' },
+    };
+    expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(sent)))))).toEqual(sent);
+    const base = { recordId: 'a', epoch: 1, seq: 1, kind: 'user' };
+    for (const bad of [
+      { key: '', via: 'transcript' },
+      { key: 'k'.repeat(257), via: 'transcript' },
+      { key: 'k', via: 'pane' },
+    ])
+      expect(WireRecordSchema.safeParse({ ...base, sent: bad }).success).toBe(false);
+  });
+
   test('a wire record with a path in its place, a bad identity, a bad picture or an app that says more than it may is refused', () => {
     const base = { recordId: 'a', epoch: 1, seq: 1, kind: 'user' };
     const refused = (extra: object) => WireRecordSchema.safeParse({ ...base, ...extra }).success;
@@ -83,4 +101,17 @@ describe('the tail wire shapes', () => {
     expect(WireRecordSchema.safeParse({ recordId: 'a', epoch: 1, seq: -1, kind: 'turn' }).success).toBe(false);
     expect(WireRecordSchema.safeParse({ recordId: 'a', epoch: 1, seq: 1, kind: 'nope' }).success).toBe(false);
   });
+});
+
+test('the attach on the wire carries what the file is, and may leave it unsaid', () => {
+  const plain = { ferretId: 'oak', harness: 'kiro', file: '/h/a.jsonl' };
+  expect(AttachSchema.parse(plain)).toEqual(plain);
+  expect(AttachSchema.parse({ ...plain, format: 'acp-v1' })).toEqual({ ...plain, format: 'acp-v1' });
+});
+
+test('the attach on the wire may name the session of a database, and a session is never empty or enormous', () => {
+  const plain = { ferretId: 'oak', harness: 'opencode', file: '/h/opencode.db', format: 'opencode-db' };
+  expect(AttachSchema.parse({ ...plain, session: 'ses_1' })).toEqual({ ...plain, session: 'ses_1' });
+  expect(AttachSchema.safeParse({ ...plain, session: '' }).success).toBe(false);
+  expect(AttachSchema.safeParse({ ...plain, session: 's'.repeat(257) }).success).toBe(false);
 });

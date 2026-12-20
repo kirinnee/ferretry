@@ -414,3 +414,39 @@ test('a synchronous control failure does not hold the next state change', async 
   expect(log).toEqual(['unlink']);
   supervisor.stop();
 });
+
+test('what a file is goes with the attach, and a file that is now something else is attached again', async () => {
+  const { log, mirror, supervisor, change, setRoster } = rig();
+  mirror.attach = async (ferret, harness, file, more) => {
+    log.push(`attach ${ferret} ${harness} ${file} ${more?.format ?? '-'}`);
+    return null;
+  };
+  setRoster([item('oak')]);
+  supervisor.onState('up');
+  await supervisor.settled();
+  log.length = 0;
+  change([{ ...item('oak'), format: 'acp-v1' }]);
+  await supervisor.settled();
+  change([{ ...item('oak'), format: 'acp-v1' }]);
+  await supervisor.settled();
+  expect(log).toEqual(['attach oak claude-code /f/oak acp-v1']);
+});
+
+test('the session of a database goes with the attach, and a ferret now in another session is attached again', async () => {
+  const { log, mirror, supervisor, change, setRoster } = rig();
+  mirror.attach = async (ferret, _harness, file, more) => {
+    log.push(`attach ${ferret} ${file} ${more?.format ?? '-'} ${more?.session ?? '-'}`);
+    return null;
+  };
+  setRoster([item('oak')]);
+  supervisor.onState('up');
+  await supervisor.settled();
+  log.length = 0;
+  change([{ ...item('oak'), format: 'opencode-db', session: 'ses_1' }]);
+  await supervisor.settled();
+  change([{ ...item('oak'), format: 'opencode-db', session: 'ses_1' }]);
+  await supervisor.settled();
+  change([{ ...item('oak'), format: 'opencode-db', session: 'ses_2' }]);
+  await supervisor.settled();
+  expect(log).toEqual(['attach oak /f/oak opencode-db ses_1', 'attach oak /f/oak opencode-db ses_2']);
+});

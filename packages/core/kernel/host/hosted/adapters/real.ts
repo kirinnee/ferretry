@@ -4,15 +4,24 @@ import { basename, dirname, join } from 'node:path';
 import type { BuildHash } from '../../../contract/bus/index.ts';
 import { PRODUCT_BINARIES } from '../../binaries.ts';
 import { nodeFs } from '../../adapters/node-fs.ts';
+import { internalRootRelative } from '../../roots.ts';
 import type { HostedAdapters } from '../lib/mount.ts';
 import { scopePlanner } from './scope.ts';
 import { nodeHostedSpawn } from './spawn.ts';
 
-/** The harness homes a transcript may live in on a machine: the user's own (shared in place) and one per runtime under the state home's fleet folder. */
+/**
+ * The harness homes a transcript may live in on a machine: the user's own (shared in place), one per runtime under the state
+ * home's fleet folder, and the private homes of the harnesses that keep one per ferret in their own plugin's `agent-homes`
+ * (Copilot and Kiro; the one place that fact is named is `internalRootRelative`).
+ */
 export const harnessTranscriptRoots = (userHome: string, stateHome: string): readonly string[] => [
   join(userHome, '.claude'),
   join(userHome, '.codex'),
   join(stateHome, 'fleet', 'homes'),
+  ...(['copilot', 'kiro', 'opencode'] as const).flatMap(plugin => {
+    const below = internalRootRelative(plugin, 'agent-homes');
+    return below === undefined ? [] : [join(stateHome, below)];
+  }),
 ];
 
 /** The hash a daemon and its hosts both echo for one release: a name for the release, never of its bytes (the bytes are proved separately). */

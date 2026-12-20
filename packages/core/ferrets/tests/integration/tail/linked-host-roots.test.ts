@@ -66,7 +66,14 @@ describe('the transcripts a linked Tail host may read', () => {
     const read = await files.read(inside, 0, 1024);
 
     // Assert
-    expect(roots).toEqual([join(homedir(), '.claude'), join(homedir(), '.codex'), join(state, 'fleet', 'homes')]);
+    expect(roots).toEqual([
+      join(homedir(), '.claude'),
+      join(homedir(), '.codex'),
+      join(state, 'fleet', 'homes'),
+      join(state, 'state', 'copilot', 'agent-homes'),
+      join(state, 'state', 'kiro', 'agent-homes'),
+      join(state, 'state', 'opencode', 'agent-homes'),
+    ]);
     expect(read.ok && new TextDecoder().decode(read.value.bytes)).toBe('a line of invented talk\n');
     expect(await files.read(outside, 0, 1024)).toMatchObject({ ok: false, error: 'unreadable' });
     expect((await files.read(linkOut, 0, 1024)).ok).toBe(false);
