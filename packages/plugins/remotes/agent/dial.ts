@@ -1,10 +1,11 @@
 import { directDial, SessionTransport, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
 import type { HostedRelayFallback } from '@ferretry/plugin-connections/discovery';
-import type { RemoteCapability } from '../contract/index.ts';
+import { type ByteLink, LaneMux, type RemoteCapability } from '../contract/index.ts';
 import type { Advertisement } from './advertise.ts';
 import { deviceKeyHandle } from './device-key.ts';
 import { identityPath, KeyFileError, loadIdentity } from './key-file.ts';
 import { openLink, type RunningLink } from './link.ts';
+import { linkPipe } from './pipe.ts';
 import { FileKeyRotation } from './rotate.ts';
 
 /** What one dial needs from the world. `main.ts` names the real ones; the integration tests name a real rendezvous. */
@@ -24,6 +25,8 @@ export interface DialConfig {
   readonly now: () => number;
   /** The daemon welcomed this worker: a line for the log. */
   readonly onLinked?: (daemonName: string) => void;
+  /** Serves what the daemon sends on the link's `processes` lane (channels). Returns what to call when the link ends. */
+  readonly serve?: (lane: ByteLink) => () => void;
 }
 
 /**
@@ -56,6 +59,20 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
         after: config.after,
       }),
     });
+    // The link going away for any reason: from here a lane closing is the link's end, not a fault of the lane.
+    let over = false;
+    const wire =
+      config.serve === undefined
+        ? undefined
+        : linkPipe({
+            send: bytes => link.send(bytes),
+            leave: () => link.leave(),
+            queued: () => link.queued(),
+            after: config.timer,
+          });
+    // The link after the welcome is cut into lanes, as the daemon cuts it: a frame no lane can read ends the link.
+    const lanes = wire === undefined ? undefined : new LaneMux(wire.pipe, () => link.leave());
+    let stop = (): void => undefined;
     const link = openLink({
       transport,
       name: config.name,
@@ -63,8 +80,31 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
       counts: advertised.counts,
       now: config.now,
       after: config.timer,
-      onWelcome: () => config.onLinked?.(identity.daemonName),
+      ...(wire === undefined ? {} : { onBinary: wire.feed }),
+      onWelcome: () => {
+        if (lanes !== undefined) {
+          const processes = lanes.lane('processes');
+          // A lane that ends while the link is up ended on a fault (a frame nobody can read, an outbox the daemon will not
+          // drain): the daemon would still list this worker and wait for answers that can never come, so the whole session ends
+          // and the loop dials a fresh one.
+          processes.onClose(() => {
+            if (!over) link.leave();
+          });
+          stop = config.serve?.(processes) ?? stop;
+        }
+        config.onLinked?.(identity.daemonName);
+      },
     });
-    return { leave: link.leave, ended: link.ended.finally(() => transport.close()) };
+    return {
+      leave: link.leave,
+      send: link.send,
+      queued: link.queued,
+      ended: link.ended.finally(() => {
+        over = true;
+        wire?.end();
+        stop();
+        transport.close();
+      }),
+    };
   };
 }
