@@ -309,7 +309,6 @@ export async function readPackTable(
   limits: PackTableLimits = PACK_TABLE_LIMITS,
 ): Promise<PackTable> {
   const { members, sitreps } = await readPackFacts(reads, limits);
-  const below = members.slice(1);
   const models = await mapBounded(members, limits.concurrency, async ({ ferret }) => {
     try {
       return await reads.model?.(ferret.id);
@@ -317,8 +316,10 @@ export async function readPackTable(
       return undefined;
     }
   });
-  // The bounds are the members' alone: the asked ferret is always read, and takes no slot or byte of theirs.
-  const eligible = new Set([0, ...[...excerptEligible(below, limits)].map(position => position + 1)]);
+  // The bounds are the whole table's, the asked ferret's included: it is read FIRST (it is the first member, live or ended like
+  // any other), and its row and its bytes count against the same caps as everyone's, so a table can never mask more than the
+  // limits say.
+  const eligible = excerptEligible(members, limits);
   const figures = await mapBounded(members, limits.concurrency, async ({ ferret }, index) => {
     if (reads.figures === undefined || !eligible.has(index)) return undefined;
     try {
@@ -338,8 +339,8 @@ export async function readPackTable(
     const candidate = newestLine(member.ferret, sitreps[index]?.lines ?? []);
     if (candidate === undefined) return undefined;
     const bytes = new TextEncoder().encode(candidate.text).length;
-    if (bytes > limits.rowBytes || (index > 0 && bytes > remaining)) return undefined;
-    if (index > 0) remaining -= bytes;
+    if (bytes > limits.rowBytes || bytes > remaining) return undefined;
+    remaining -= bytes;
     return candidate;
   });
   const lasts = await excerpts(candidates, reads.redact);

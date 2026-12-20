@@ -222,7 +222,7 @@ describe('a pack of 60 live and 300 ended ferrets', () => {
     });
     PackTableSchema.parse(table);
     should(table.rows).have.length(360);
-    should(reads).equal(PACK_TABLE_LIMITS.excerptRows + 1);
+    should(reads).equal(PACK_TABLE_LIMITS.excerptRows);
     should(spendCalls).equal(1);
     should(table.self?.depth).equal(0);
     should(table.rows.filter(row => row.spend !== undefined)).have.length(360);
