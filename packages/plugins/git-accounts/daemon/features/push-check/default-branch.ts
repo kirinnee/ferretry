@@ -27,7 +27,7 @@ const MAX_REMEMBERED = 256;
  * in a moment will not change that, so the sentence tells the person to reconnect the account instead.
  */
 export const UNREAD_FOR_GOOD = Object.freeze({ unread: 'for-good' as const });
-export type UnreadForGood = typeof UNREAD_FOR_GOOD;
+type UnreadForGood = typeof UNREAD_FOR_GOOD;
 
 /** What a read of the default branch gives: its name, nothing yet (a failure that may pass), or a refusal that will not. */
 export type DefaultBranchRead = string | undefined | UnreadForGood;

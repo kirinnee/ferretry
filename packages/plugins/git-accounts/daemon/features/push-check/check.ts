@@ -4,7 +4,7 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { AccountKit } from '../launch/environment.ts';
-import { defaultBranchRefs } from './default-branch.ts';
+import { type DefaultBranchRead, defaultBranchRefs } from './default-branch.ts';
 import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
@@ -20,8 +20,8 @@ export interface GitSshCheckDeps {
    * this session, in this project. A helper, a lead without a grant, or any doubt is `false`.
    */
   readonly mayPushDefault: (ferret: string, project: ProjectInfo['id']) => Promise<boolean>;
-  /** The repository's default branch as GitHub says it (`owner/name`, as this account); `undefined` when it cannot be read. */
-  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<string | undefined>;
+  /** The repository's default branch as GitHub says it (`owner/name`, as this account), or that it could not be read. */
+  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<DefaultBranchRead>;
   /** `PullsPort.poke`: look at a repository now. Absent when the PR tool is off. Best effort: a failure here never reaches the push. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
