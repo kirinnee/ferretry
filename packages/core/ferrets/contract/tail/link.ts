@@ -60,8 +60,15 @@ export interface HeldSend {
   readonly heldAt: Instant;
 }
 
-/** What one try to hand an attempt to a host came to: it went, or it was held until the link returns (`since`: the instant it was held). */
-export type HandOutcome = { readonly outcome: 'handed' } | { readonly outcome: 'held'; readonly since: Instant };
+/**
+ * What one try to hand an attempt to a host came to: it went, it was held until the link returns (`since`: the instant it
+ * was held), or it was refused with nothing left (the host's hold is full, or the host was removed) and the ledger settles
+ * it `refused`.
+ */
+export type HandOutcome =
+  | { readonly outcome: 'handed' }
+  | { readonly outcome: 'held'; readonly since: Instant }
+  | { readonly outcome: 'refused'; readonly reason: string };
 
 /**
  * The chip on a ferret's row. `none` for a ferret on this machine or whose host is reachable; `unreachable` says since
@@ -80,6 +87,8 @@ export interface LinkStatePort {
   deliver(host: TailHostId, ferretId: FerretId, request: DeliverRequest): Promise<HandOutcome>;
   /** The sends waiting on a host, oldest first (every host's when none is named). */
   held(host?: TailHostId): readonly HeldSend[];
+  /** The host was revoked: its held sends are settled `refused` and dropped, its chip goes, and it is handed nothing more. */
+  forget(host: TailHostId): Promise<void>;
   /** Hears each link change, once per change. */
   onChange(listener: (reach: HostReach) => void): Unsubscribe;
 }
