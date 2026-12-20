@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
 import { useOptionalShell } from './context.tsx';
+import type { DeviceSync } from './device-sync.ts';
 
 export type { AppHookContext, AppHookProvider, AppHookProviders } from '../surfaces/app-hooks.ts';
 
@@ -35,6 +36,19 @@ export function useAppHook(daemon: string | undefined, name: string, from?: stri
   const read = useCallback(
     () => (runtime === undefined || daemon === undefined ? undefined : runtime.appHook(daemon, name, from)),
     [runtime, daemon, name, from],
+  );
+  return useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
+}
+
+/**
+ * The machine's one Device Sync (`shell/device-sync.ts`): its sealed copy and its stream. `undefined` outside a shell, for a
+ * machine that is not connected, or where none was configured: the screen then asks the way it always did.
+ */
+export function useDeviceSync(daemon: string | undefined): DeviceSync | undefined {
+  const runtime = useOptionalShell()?.runtime;
+  const read = useCallback(
+    () => (runtime === undefined || daemon === undefined ? undefined : runtime.deviceSync(daemon)),
+    [runtime, daemon],
   );
   return useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
 }

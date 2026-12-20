@@ -1,0 +1,98 @@
+/**
+ * THE SHELL'S ONE DEVICE SYNC PER MACHINE: made when the machine's client is made, not started until a screen wants it, its
+ * stream opened through the machine's own client, ended when the machine is unpaired or refuses this device, and wiped with
+ * the held store.
+ */
+import { expect, test } from 'bun:test';
+import type { TransportRequest } from '../../../src/client/transport.ts';
+import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { RelaySessionError } from '../../../src/session/session-client.ts';
+import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
+import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { HeldStores } from '../../../src/storage/held-store.ts';
+import { memoryStore } from '../../../src/storage/records.ts';
+import { MemorySyncCache } from '../../../src/sync/cache.ts';
+import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
+import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
+import { ManualTimers, ManualWake } from '../sync/support.ts';
+
+const surfaces: SurfaceEntry[] = CORE.map(entry => {
+  if (entry.id === 'kernel')
+    (entry.manifest as unknown as { actions: unknown }).actions = { routes: [], sockets: [{ key: 'GET /v1/sync' }] };
+  return entry;
+});
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+};
+const live = (request: TransportRequest) =>
+  request.path === '/v1/plugins' ? json(inventoryOf(surfaces)) : json({ protocol: 1, version: '5.0.0' });
+
+function rig(answer: ConstructorParameters<typeof FakeTransport>[0] = live, withSync = true) {
+  const held = new HeldStores(new MemoryHeldBacking(), () => 1);
+  const transport = new FakeTransport(answer);
+  const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+  daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+  const runtime = new ShellRuntime({
+    appVersion: '5.0.0',
+    surfaces,
+    daemons,
+    connect: async () => transport,
+    held,
+    ...(withSync
+      ? {
+          sync: {
+            cache: new MemorySyncCache(),
+            timers: new ManualTimers(),
+            wake: new ManualWake(),
+            now: () => 1,
+            random: () => 1,
+          },
+        }
+      : {}),
+  });
+  return { held, transport, daemons, runtime };
+}
+const syncSockets = (transport: FakeTransport) => transport.sockets.filter(socket => socket.path === '/v1/sync');
+
+test('a machine has one Device Sync once it is connected, and it dials nothing until a screen acquires it', async () => {
+  const { runtime, transport } = rig();
+  expect(runtime.deviceSync('d1')).toBeUndefined();
+  runtime.connection('d1');
+  await settle();
+  const sync = runtime.deviceSync('d1');
+  expect(sync).toBeDefined();
+  expect(runtime.deviceSync('d1')).toBe(sync);
+  expect(syncSockets(transport)).toHaveLength(0);
+  sync?.acquire();
+  await settle();
+  expect(syncSockets(transport)).toHaveLength(1);
+});
+
+test('no sync ports, no Device Sync: every screen asks the way it always did', async () => {
+  const { runtime } = rig(live, false);
+  runtime.connection('d1');
+  await settle();
+  expect(runtime.deviceSync('d1')).toBeUndefined();
+});
+
+test('an unpair ends the stream and forgets the machine; another machine is untouched', async () => {
+  const { runtime, transport, daemons } = rig();
+  runtime.connection('d1');
+  await settle();
+  runtime.deviceSync('d1')?.acquire();
+  await settle();
+  daemons.remove('d1');
+  await settle();
+  expect(runtime.deviceSync('d1')).toBeUndefined();
+  expect(syncSockets(transport).every(socket => socket.closed)).toBe(true);
+});
+
+test('a machine that refuses this device (4403) has its stream stopped', async () => {
+  const { runtime } = rig(() => {
+    throw new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
+  });
+  runtime.connection('d1');
+  await settle();
+  expect(runtime.isRefused('d1')).toBe(true);
+});

@@ -22,6 +22,7 @@ import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
 import type { HeldStores } from '../storage/held-store.ts';
+import { createDeviceSync, type DeviceSync, type SyncPorts } from './device-sync.ts';
 import { ShapeMemory } from './shape-memory.ts';
 import type { PluginReach } from './plugin-identity.tsx';
 import type { Authority, Axis, CapabilityName, ViewPlace } from './view-place.tsx';
@@ -146,6 +147,11 @@ export interface ShellRuntimeOptions {
    */
   readonly held?: HeldStores | null;
   /**
+   * What Device Sync runs on (`shell/device-sync.ts`): the sealed cache, timers, wake signals. Absent, no machine has a sync
+   * store and every screen asks the way it always did.
+   */
+  readonly sync?: SyncPorts | null;
+  /**
    * Where a client half fetched from a daemon is kept, and the crypto its signed plugin list is verified with
    * (`loading/`). Absent, this browser's IndexedDB keeps them (nothing is kept where it is refused) and the platform's
    * WebCrypto verifies.
@@ -193,6 +199,9 @@ export class ShellRuntime {
   readonly #grants: GrantsCache;
   readonly #shape: ShapeMemory | undefined;
   readonly #held: HeldStores | undefined;
+  readonly #syncPorts: SyncPorts | undefined;
+  /** Each connected machine's one Device Sync (`shell/device-sync.ts`). */
+  readonly #syncs = new Map<string, DeviceSync>();
   /** Every route a compiled manifest declares, by key: what `authorityOf` reads a capability from. */
   readonly #routes: ReadonlyMap<string, RouteDecl>;
   readonly #places = new Map<string, { readonly version: number; readonly place: ViewPlace }>();
@@ -229,6 +238,7 @@ export class ShellRuntime {
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
     this.#held = options.held ?? undefined;
+    this.#syncPorts = options.sync ?? undefined;
     this.#grants = new GrantsCache(
       () => this.#changed(),
       (daemon, rows) => {
@@ -499,6 +509,11 @@ export class ShellRuntime {
   half(daemon: string, packageId: string): BuiltHalf | undefined {
     if (this.standing(daemon, packageId).state !== 'allowed') return undefined;
     return this.#halves.get(daemon, packageId);
+  }
+
+  /** The machine's one Device Sync (`shell/device-sync.ts`), or `undefined` while it is not connected or none was configured. */
+  deviceSync(daemon: string): DeviceSync | undefined {
+    return this.#syncs.get(daemon);
   }
 
   /**
@@ -803,6 +818,23 @@ export class ShellRuntime {
       ...(this.#held === undefined ? {} : { heldStore: this.#held.for(paired.daemon) }),
       personActing: () => this.#personActing(),
     });
+    if (this.#syncPorts !== undefined) {
+      const held = this.#held?.for(paired.daemon);
+      this.#syncs.set(
+        paired.daemon,
+        createDeviceSync({
+          daemonId: paired.daemon,
+          ports: this.#syncPorts,
+          socket: listeners => {
+            const opened = client.forPackage('kernel').socket;
+            if (opened === undefined) throw new TypeError('this client opens no sockets');
+            return opened('GET /v1/sync', {}, listeners);
+          },
+          needsUnlock: refusal => handler?.need(refusal, paired.daemon)?.kind === 'unlock',
+          ...(held === undefined ? {} : { wiped: listener => held.onWipe(listener) }),
+        }),
+      );
+    }
     // An inventory change (start, a reconnect, `kernel.plugins-changed`) rebuilds the halves and hooks ONLY when some
     // package's standing moved: a re-read that answered the same keeps them, so no view remounts (a rebuilt half is a
     // new component type to React). The clients stay either way. It is also a re-read trigger for the machine's
@@ -862,6 +894,7 @@ export class ShellRuntime {
       }
       if (live !== drawnStandings) {
         drawnStandings = live;
+        this.#syncs.get(paired.daemon)?.standingChanged();
         this.#halves.clearDaemon(paired.daemon);
         this.#hooks.clearDaemon(paired.daemon);
       }
@@ -884,7 +917,10 @@ export class ShellRuntime {
     // Best effort: the handler's own change (a prompt settled) re-reads the machines that wait on their unlock.
     if (handler !== undefined && !this.#handlerWatched) {
       this.#handlerWatched = true;
-      handler.subscribe(() => this.#grants.refreshLocked());
+      handler.subscribe(() => {
+        this.#grants.refreshLocked();
+        for (const sync of this.#syncs.values()) sync.unlocked();
+      });
     }
     this.#connections.set(paired.daemon, { kind: 'connected', client, transport });
     this.#changed();
@@ -903,6 +939,7 @@ export class ShellRuntime {
   #refuse(daemon: string, held: Extract<Connection, { kind: 'connected' }>, why: RefusedWhy): void {
     held.client.stop();
     held.transport.close?.();
+    void this.#syncs.get(daemon)?.stop();
     this.#connections.set(daemon, why === 'replaced' ? { kind: 'refused', replaced: true } : { kind: 'refused' });
     this.#shape?.clear(daemon);
     // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
@@ -943,6 +980,8 @@ export class ShellRuntime {
       connection.transport.close?.();
     }
     this.#connections.delete(daemon);
+    void this.#syncs.get(daemon)?.forget();
+    this.#syncs.delete(daemon);
     this.#shape?.clear(daemon);
     // Unpair, forget, remove, eviction by the machine limit, and a re-pair (before the new pairing is visible).
     void this.#held?.forget(daemon);
