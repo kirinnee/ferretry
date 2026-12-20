@@ -281,14 +281,6 @@ export class GitWorktreeGateway {
     if (execution.stdoutTruncated) throw new WorktreeError('unsafe_remove', 'ignored-file listing is too long');
     const valuable = valuableIgnoredName(raw);
     if (valuable !== undefined) throw new WorktreeError('unsafe_remove', `kept: ignored entry ${valuable}`);
-    const stash = await runGit(
-      this.runner,
-      cwd,
-      ['for-each-ref', '--format=%(refname)', 'refs/stash'],
-      'git stash check',
-    );
-    if (stash.stdoutTruncated || decodeGitOutput(stash) !== '')
-      throw new WorktreeError('unsafe_remove', 'kept: repository has stashed work');
     return { ...status, ignored: false };
   }
 

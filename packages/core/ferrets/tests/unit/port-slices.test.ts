@@ -144,7 +144,15 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ?
 /** Pins the pre-split interface, excluding the explicitly additive seven-day trash lifecycle methods. */
 const composedIsTheBaseInterface: Equal<
   FerretsApiAtBase,
-  Omit<FerretsApi, 'checkWorktreeTrash' | 'trashWorktree' | 'listTrashed' | 'restoreWorktree' | 'purgeTrashed'>
+  Omit<
+    FerretsApi,
+    | 'worktreeTrashCandidates'
+    | 'checkWorktreeTrash'
+    | 'trashWorktree'
+    | 'listTrashed'
+    | 'restoreWorktree'
+    | 'purgeTrashed'
+  >
 > = true;
 
 test('FerretsApi is the interface it was before it was split into slices', () => {

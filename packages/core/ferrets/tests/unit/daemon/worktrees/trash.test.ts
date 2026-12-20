@@ -17,6 +17,7 @@ const initial: ManagedWorktree = {
   createdAt: at,
   initialHead: 'a'.repeat(40),
   branchPreexisted: false,
+  ownerSessionId: 'ended',
   sourceCwd: '/repo',
   relativeCwd: '',
 };
@@ -30,7 +31,14 @@ function world() {
   let now = at;
   let use: boolean | undefined = false;
   let sessions: readonly WorktreeSessionFact[] | undefined = [
-    { id: 'ended', cwd: initial.path, status: 'stopped', finishedAt: '2026-11-13T00:00:00.000Z' },
+    {
+      id: 'ended',
+      cwd: initial.path,
+      status: 'stopped',
+      finishedAt: '2026-11-01T00:00:00.000Z',
+      mode: 'auto',
+      birth: 'agent',
+    },
   ];
   let location: 'held' | 'original' = 'held';
   let moves = 0;
@@ -240,7 +248,9 @@ test.each(['missing', 'unknown', 'live', 'shared', 'no-date', 'recent', 'future'
       id: 'ended',
       cwd: initial.path,
       status: 'stopped',
-      finishedAt: '2026-11-13T00:00:00.000Z',
+      finishedAt: '2026-11-01T00:00:00.000Z',
+      mode: 'auto',
+      birth: 'agent',
     };
     w.setSessions(
       kind === 'missing'
@@ -248,7 +258,7 @@ test.each(['missing', 'unknown', 'live', 'shared', 'no-date', 'recent', 'future'
         : kind === 'unknown'
           ? undefined
           : kind === 'shared'
-            ? [row, { ...row, id: 'second' }]
+            ? [row, { ...row, id: 'second', status: 'running' }]
             : [
                 {
                   ...row,
@@ -264,7 +274,7 @@ test.each(['missing', 'unknown', 'live', 'shared', 'no-date', 'recent', 'future'
                 },
               ],
     );
-    await expect(w.guard.trash(request)).rejects.toThrow('24 hours');
+    await expect(w.guard.trash(request)).rejects.toThrow('seven days');
     expect(w.moves).toBe(0);
   },
 );
@@ -336,4 +346,51 @@ test('a registry row replaced just before the durable intent cannot authorize a 
   });
   await expect(guard.trash(request)).rejects.toThrow('checkout record changed');
   expect(w.moves).toBe(0);
+});
+
+test('the candidate read starts at managed owners and excludes unsettled or occupied rows', async () => {
+  const w = world();
+  expect(await w.guard.candidates()).toEqual([
+    { path: initial.path, owner: 'ended', endedAt: '2026-11-01T00:00:00.000Z' },
+  ]);
+  const base = w.state.worktrees[0]!;
+  w.state = {
+    ...w.state,
+    worktrees: [
+      { ...base, path: '/work', ownerSessionId: 'ended' },
+      { ...base, path: '/outside/a' },
+      { ...base, removedAt: at },
+      { ...base, removalStartedAt: at },
+      { ...base, pendingMove: {} as never },
+      { ...base, ownerSessionId: undefined },
+    ],
+  };
+  expect(await w.guard.candidates()).toEqual([]);
+  w.state = { ...w.state, worktrees: [base], intents: [{ path: initial.path } as never] };
+  expect(await w.guard.candidates()).toEqual([]);
+  w.state = { ...w.state, intents: [] };
+  await w.guard.trash(request);
+  expect(await w.guard.candidates()).toEqual([]);
+});
+test('a kept purge row logs once and cannot starve a later row', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  const first = w.state.worktrees[0]!;
+  w.state = { ...w.state, worktrees: [first, { ...first, path: '/work/later' }] };
+  w.setNow('2026-11-24T00:00:00.000Z');
+  const kept: string[] = [];
+  const guard = new WorktreeTrash({
+    ...w.deps,
+    kept: path => kept.push(path),
+    disk: {
+      ...w.deps.disk,
+      purge: async entry => {
+        if (entry.path === initial.path) throw new Error('unreadable');
+      },
+    },
+  });
+  await guard.purge();
+  expect(kept).toEqual([initial.path]);
+  expect(w.state.worktrees[0]!.trash?.phase).toBe('held');
+  expect(w.state.worktrees[1]!.removedAt).toBeString();
 });
