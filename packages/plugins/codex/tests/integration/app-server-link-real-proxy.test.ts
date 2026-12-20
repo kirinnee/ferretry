@@ -1,9 +1,9 @@
 import { afterEach, describe, it } from 'bun:test';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import { CodexAppServerLink } from '../../daemon/adapters/app-server-link.ts';
+import { CodexAppServerLink, type CodexLinkLogEntry } from '../../daemon/adapters/app-server-link.ts';
 import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { FakeAppServer } from '../support/fake-app-server.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
@@ -19,6 +19,10 @@ import { realClock, realSpawn } from '../support/ports.ts';
  */
 const BRIDGE = `
 import { connect } from 'node:net';
+import { writeSync } from 'node:fs';
+writeSync(2, 'WARNING: SYNTHETIC_PROXY_WARNING\\n');
+const burst = Buffer.alloc(1024 * 1024, 'w');
+for (let offset = 0; offset < burst.length;) offset += writeSync(2, burst.subarray(offset));
 const socket = connect(process.argv.at(-1));
 process.stdin.on('data', chunk => socket.write(chunk));
 socket.on('data', chunk => process.stdout.write(chunk));
@@ -34,7 +38,60 @@ afterEach(async () => {
 });
 
 describe('the app-server link on a real proxy child', () => {
-  it('should stream a long reply through a real pipe, then stop the proxy and leave the server running', async () => {
+  it.skipIf(process.platform !== 'linux')(
+    'should release retired stderr readers across reconnects when descendants keep the real pipe open',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'fyl-retired-'));
+      const pids = join(dir, 'holders');
+      const holder = join(dir, 'holder.ts');
+      writeFileSync(holder, 'setInterval(() => {}, 1000);');
+      const bridge = join(dir, 'bridge.ts');
+      writeFileSync(
+        bridge,
+        `import { appendFileSync } from 'node:fs';
+const holder = Bun.spawn([process.execPath, ${JSON.stringify(holder)}], { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' });
+appendFileSync(${JSON.stringify(pids)}, holder.pid + '\\n');
+process.exit(0);
+`,
+      );
+      const wrapper = join(dir, 'codex');
+      writeFileSync(wrapper, `#!/bin/sh\nexec '${process.execPath}' '${bridge}' "$@"\n`, { mode: 0o755 });
+      const spawned = realSpawn();
+      const link = new CodexAppServerLink({
+        spawn: spawned.port,
+        clock: realClock(),
+        binary: wrapper,
+        socketPath: join(dir, 'unused.sock'),
+        threadId: THREAD,
+        clientName: 'ferretry',
+        clientVersion: '5.0.0',
+        backoff: { baseMs: 10, capMs: 10 },
+      });
+      cleanups.push(async () => {
+        await link.stop();
+        const holders = existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : [];
+        for (const pid of holders) {
+          if (!existsSync(`/proc/${pid}/cwd`)) continue;
+          should(readlinkSync(`/proc/${pid}/cwd`)).equal(process.cwd());
+          process.kill(pid, 'SIGTERM');
+        }
+        rmSync(dir, { recursive: true, force: true });
+      });
+      const until = async (condition: () => boolean): Promise<void> => {
+        for (let i = 0; i < 2000 && !condition(); i += 1) await new Promise(resolve => setTimeout(resolve, 5));
+        should(condition()).equal(true);
+      };
+      link.start();
+      await until(() => existsSync(pids) && readFileSync(pids, 'utf8').trim().split('\n').length >= 3);
+      await link.stop();
+      await Promise.all(spawned.children.map(child => child.exited));
+      // The holders are still alive: an EOF from their stderr cannot be what releases these readers.
+      await until(() => spawned.children.every(child => !(child.stderr as ReadableStream<Uint8Array>).locked));
+      should(readFileSync(pids, 'utf8').trim().split('\n').length).be.aboveOrEqual(3);
+    },
+  );
+
+  it('should drain warnings and a large stderr burst before handshake, then stream and stop only the proxy', async () => {
     // Arrange
     const dir = mkdtempSync(join(tmpdir(), 'fyl-real-'));
     const server = await FakeAppServer.start(join(dir, 'app.sock'));
@@ -45,6 +102,7 @@ describe('the app-server link on a real proxy child', () => {
     writeFileSync(wrapper, `#!/bin/sh\nexec '${process.execPath}' '${bridge}' "$@"\n`);
     chmodSync(wrapper, 0o755);
     const spawned = realSpawn();
+    const log: CodexLinkLogEntry[] = [];
     const link = new CodexAppServerLink({
       spawn: spawned.port,
       clock: realClock(),
@@ -53,6 +111,7 @@ describe('the app-server link on a real proxy child', () => {
       threadId: THREAD,
       clientName: 'ferretry',
       clientVersion: '5.0.0',
+      log: entry => log.push(entry),
     });
     cleanups.push(async () => {
       await link.stop();
@@ -72,6 +131,7 @@ describe('the app-server link on a real proxy child', () => {
     // Act
     link.start();
     await until(() => link.state === 'ready');
+    should(spawned.children).have.length(1);
     const pieces = Array.from({ length: 600 }, (_, i) => `word${i} `);
     server.streamReply(THREAD, pieces);
     await until(() => seen.some(event => event.type === 'turn-completed'));
@@ -79,6 +139,7 @@ describe('the app-server link on a real proxy child', () => {
 
     // Assert
     should(seen.filter(event => event.type === 'agent-delta')).have.length(600);
+    should(JSON.stringify(log)).not.containEql('SYNTHETIC_PROXY_WARNING');
     const child = spawned.children[0];
     await child?.exited;
     should(child?.signalCode ?? child?.exitCode).not.equal(undefined);

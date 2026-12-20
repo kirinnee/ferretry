@@ -223,6 +223,12 @@ export type ObserveResult<F extends InputTargetFacts = InputTargetFacts> =
       readonly names?: readonly string[];
       readonly codeProgram?: true;
       readonly profileProgram?: ProfileProgram;
+      /**
+       * The target is a page that is NOT on the machine's shared browser profile (a secure ferret's throwaway page, an incognito
+       * page): no saved sign-in may be offered for it, typed by name, or filled under a plan line or a standing rule. Only the
+       * owner's own typing reaches it. Set by the browser from the page's profile scope, never from anything the agent said.
+       */
+      readonly noSavedSignIns?: true;
       /** A re-find only: several elements could be the field, so these facts are what the card SHOWS and are never typed into. */
       readonly ambiguous?: true;
     }
@@ -342,6 +348,11 @@ export interface InputTargetAdapter {
     surfaces: readonly string[],
   ): Promise<{ readonly navigationId: string; readonly host: string } | undefined>;
   text?(ferret: FerretId, key: string, surfaces: readonly string[]): Promise<string | undefined>;
+  /**
+   * A terminal's screen and the rows above it, for the daemon's own look only (Accounts' device codes): never published, and
+   * pinned to `surfaces` as the others are. Offered by a terminal adapter alone.
+   */
+  screen?(ferret: FerretId, key: string, surfaces: readonly string[]): Promise<string | undefined>;
   promptLine?(ferret: FerretId, key: string, surfaces: readonly string[]): Promise<string | undefined>;
   probe?(
     ferret: FerretId,

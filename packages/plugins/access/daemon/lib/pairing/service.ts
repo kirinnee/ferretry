@@ -1,3 +1,5 @@
+import type { HostEnroller } from '@ferretry/core-gate/contract';
+import { hostNameFits, pairHost } from './host-grant.ts';
 import {
   type Advertisement,
   type CapabilityGrants,
@@ -292,8 +294,11 @@ export interface PairingGrant {
   readonly deviceName: string;
   readonly carrier: PairingCarrierKind;
   readonly createdAt: string;
-  /** A `worker` registered, or a `device` paired: the audit line and the alert say which. */
-  readonly kind: PairingKind;
+  /**
+   * A `worker` registered, a `device` paired, or a `host` linked: the audit line and the alert say which. A host has no
+   * device record, so `deviceId` is then its host id, and Gate's registry has already written its own `host.paired` row.
+   */
+  readonly kind: PairingKind | 'host';
 }
 
 /**
@@ -419,6 +424,8 @@ interface PairingServiceOptions {
   readonly connections?: DeviceConnectionRevoker;
   /** See {@link PairingGrantObserver}. */
   readonly onGranted?: PairingGrantObserver;
+  /** Gate's host registry: where a `--host` code's redemption pairs the host instead of a device. */
+  readonly hosts?: HostEnroller;
   /**
    * Where a revocation somebody ASKED for is written down, in the owner's grant journal.
    *
@@ -461,7 +468,12 @@ interface PairingServiceOptions {
 }
 
 export type PairingRedemption =
-  | { readonly kind: 'paired'; readonly response: PairingResponse }
+  | {
+      readonly kind: 'paired';
+      readonly response: PairingResponse;
+      /** A host key was paired, not a device: the session must not let its redeemer name an unnamed machine. */
+      readonly host?: true;
+    }
   | { readonly kind: 'refused' };
 
 /**
@@ -576,8 +588,9 @@ export class PairingService {
       daemonName: this.daemonName,
       ...this.#link(code),
       grants: minted,
-      // A worker has no form: nothing is promised to the caller that the record will not hold.
-      ...(kind === 'worker' ? {} : { form }),
+      // A worker has no form, and neither has a host (not a device: no record, no unlock): nothing is promised to the
+      // caller that no record will hold.
+      ...(kind === 'worker' || minted === 'host' ? {} : { form }),
       kind,
     });
   }
@@ -984,6 +997,9 @@ export class PairingService {
     // A name that would read as one of the log's fixed actors is refused AFTER the guess is judged,
     // so a wrong code still spends the budget whatever name it carries. The code survives.
     if (isReservedActorPhrase(parsed.data.deviceName)) return REFUSED;
+    // A host name Gate would refuse (longer than a host name may be) is refused HERE, with the code still live, rather
+    // than after the code is consumed: the redeemer can correct the name and try again.
+    if (active.grants === 'host' && !hostNameFits(parsed.data.deviceName)) return REFUSED;
     // Bounds on how many devices exist and how fast they arrive, checked after the guess is judged and
     // before the code is consumed: a refusal here leaves the code live for when there is room.
     if (this.options.credentials.all().length >= PAIRING_MAX_DEVICES) return REFUSED;
@@ -1012,6 +1028,8 @@ export class PairingService {
     // concurrent call therefore sees no active code and cannot enter the successful branch.
     this.active = undefined;
     this.liveWindow.close(active.pairingId);
+    const hostId = active.grants === 'host' ? await pairHost(this.options.hosts, deviceName, publicKey) : undefined;
+    if (active.grants === 'host' && hostId === undefined) return REFUSED;
     const createdAt = instant(now);
     const record: PairingDeviceRecord = {
       id: this.options.cryptography.deviceId(),
@@ -1037,8 +1055,8 @@ export class PairingService {
     };
 
     try {
-      await this.options.devices.add(record);
-      this.options.credentials.add(record);
+      if (hostId === undefined) await this.options.devices.add(record);
+      if (hostId === undefined) this.options.credentials.add(record);
     } catch {
       this.expire(active);
       return REFUSED;
@@ -1053,21 +1071,26 @@ export class PairingService {
     });
     // After the grant is persisted, and unable to undo it: see {@link PairingGrantObserver}.
     try {
-      await this.options.onGranted?.({ deviceId: record.id, deviceName, carrier, createdAt, kind: active.kind });
+      // A host key is not a device: its id is the host's, and the observer says so (its log row is Gate's own).
+      await this.options.onGranted?.({
+        deviceId: hostId ?? record.id,
+        deviceName,
+        carrier,
+        createdAt,
+        kind: hostId === undefined ? active.kind : 'host',
+      });
     } catch {
       // The observer reports its own failures; the device is paired either way.
     }
     return {
       kind: 'paired',
+      ...(hostId === undefined ? {} : { host: true as const }),
       response: PairingResponseSchema.parse({
-        deviceId: record.id,
+        deviceId: hostId ?? record.id,
         daemonId: this.daemonId,
         daemonName: this.daemonName,
         capabilities: this.capabilities,
-        // The one set this daemon resolved at boot, projected for the wire — the same reference the
-        // refresh route holds, so a device's first answer and its next one cannot disagree. It cannot
-        // fail this parse: the constructor already refused a set this schema would reject, which is
-        // what keeps a bad carrier from being discovered after the code has been spent.
+        // The one set resolved at boot, the same reference the refresh route holds; the constructor already checked it.
         carriers: this.options.carriers.current(),
         idleExpiryDays: this.options.idleExpiryDays?.() ?? DEVICE_IDLE_EXPIRY_DAYS,
       }),

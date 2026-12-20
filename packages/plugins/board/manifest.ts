@@ -1,5 +1,5 @@
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
-import { type ConfigDef, defineConfig, defineState, neverLoosens } from '@ferretry/kernel/contract';
+import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
 import {
   appAction,
   definePlugin,
@@ -22,6 +22,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
   BOARD_SKIPPED_AUDIT,
@@ -30,6 +31,7 @@ import {
   BoardConfigSchema,
   BoardFileSchema,
   BoardPort,
+  workLoosenings,
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
   TASK_STARTED_AUDIT,
@@ -37,6 +39,8 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
+  RoundRoles,
+  WorkDispatch,
   cap,
   formerPath,
   GithubFileSchema,
@@ -66,12 +70,15 @@ const ANSWERS = defineState({
   schema: AnswersFileSchema,
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
+/** `state/board/planning-skill/ferretry-planning/SKILL.md`: the planning skill's folder, written from the text in the binary and shared with every launch. Opaque to the kernel. */
+const PLANNING_SKILL = defineState({ name: 'planning-skill', path: 'planning-skill/*', store: 'opaque', format: 1 });
 
 const BOARD_CONFIG = defineConfig({
   file: 'board.yaml',
   schema: BoardConfigSchema,
   axis: 'configure',
-  loosens: neverLoosens,
+  // Nothing in the file widens authority except the Work limits: a higher cap or a lifted spend limit is held for the owner.
+  loosens: (before, after) => workLoosenings(before?.work, after.work),
 }) as ConfigDef;
 
 /** A route about one task, and the same route under its former path: one descriptor, so the guard, grant and audit are one. */
@@ -118,7 +125,8 @@ export default definePlugin({
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): reopen and done delivery, nudges, alerts and the transcript tail. Off: held with a warning.
-  uses: { projects: ProjectsPort, conversation: ConversationPort },
+  // Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
+  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
   provides: { board: BoardPort },
 
   actions: {
@@ -142,6 +150,41 @@ export default definePlugin({
         guard: taskText,
       }),
       route('GET /v1/board/merge-gate', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // What the scheduler would do with the board now: a reading, it writes nothing (`fy board plan`).
+      route('GET /v1/board/work/plan', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // Which tasks one agent builds on one branch: a reading, it writes nothing (`fy board units`).
+      route('GET /v1/board/work/units', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // Which ready units merge together, in what order: a reading, it writes nothing (`fy board trains`).
+      route('GET /v1/board/work/trains', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      route('GET /v1/board/work/join/:taskId', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
@@ -289,6 +332,15 @@ export default definePlugin({
         // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
         idempotent: { via: 'kernel', reconcile: 'GET /v1/board/projects/:projectId/lanes' },
       }),
+      // Task counts and a task id: the same grant as the Board's own reads (`GET /v1/board/counts`). A ferret reads the tasks alone.
+      route('GET /v1/board/projects/:projectId/needs', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: { none: 'two counts and the id of one task or ask' },
+      }),
       route('GET /v1/board/projects/:projectId/switch', {
         minimum: 'operator',
         caller: 'any',
@@ -353,6 +405,33 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--md', help: 'render the board as markdown' },
+        ],
+      }),
+      verb('board plan', {
+        summary: 'what the scheduler would start, pause or leave waiting now; it changes nothing',
+        args: [],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('board units', {
+        summary: 'which tasks one agent builds on one branch (tasks sharing a file or a wait); it changes nothing',
+        args: [],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('board trains', {
+        summary: 'which ready units merge together in each train, and why a unit waits; it changes nothing',
+        args: [],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('board join', {
+        summary: 'preview how a shaped intent fits into the work graph; it changes nothing',
+        args: [{ name: 'id', help: 'the shaped intent task, like &F21' }],
+        options: [
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '--replaces <ids>',
+            help: 'propose replacements as the verified lead or owner (comma-separated ids)',
+          },
+          { flag: '--reason <text>', help: 'why this intent replaces their goal' },
         ],
       }),
       verb('board status', {
@@ -922,7 +1001,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -949,7 +1028,9 @@ export default definePlugin({
       // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
       { hook: LaunchParts },
     ],
-    offers: [{ hook: CardMoving, timeoutMs: 200 }],
+    // The live ferrets of a task's rounds, for the planner's capacity, and the takers of the scheduler's orders for work no single
+    // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
+    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }, { hook: WorkDispatch }],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
@@ -961,5 +1042,6 @@ export default definePlugin({
   doctor: ['board-store'],
   // The cards' database runs on this thread: `fyd --check` starts and stops it.
   workers: ['board-db'],
-  permissions: { roots: [], network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
+  // `shareTrees`: the planning skill's folder is shared with every launch (`roots.share`).
+  permissions: { roots: [], shareTrees: true, network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
 });

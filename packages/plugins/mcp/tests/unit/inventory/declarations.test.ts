@@ -7,6 +7,7 @@ import {
   codexServers,
   codexTrusted,
   displayAddress,
+  displayTarget,
   isFerretryLocalEntry,
 } from '../../../daemon/lib/inventory/declarations.ts';
 import {
@@ -184,6 +185,15 @@ describe('MCP declarations', () => {
   it('should show an address without its credentials, query or fragment', () => {
     should(displayAddress('https://user:pw@h.example:8443/mcp?key=1#x')).equal('https://h.example:8443/mcp');
     should(displayAddress('not a url')).equal('an address that does not parse');
+  });
+  it('shows only a web origin for inventory; invalid and non-web addresses disclose nothing', () => {
+    // Arrange
+    const input = (url: string) => ({ name: 'remote', transport: 'http' as const, url, headers: {} });
+
+    // Act / Assert
+    should(displayTarget(input('https://user:pw@h.example:8443/private/mcp?key=1#x'))).equal('https://h.example:8443');
+    should(displayTarget(input('not a url'))).equal('an address that does not parse');
+    should(displayTarget(input('data:text/plain,private'))).equal('an address that does not parse');
   });
 });
 

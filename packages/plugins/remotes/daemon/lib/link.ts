@@ -1,6 +1,13 @@
 import type { Clock, Log, SocketDownstream, SocketEnded, SocketFrame, SocketHandler } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { HELLO_DEADLINE_MS, LINK_CLOSES, REMOTES_PROTOCOL, type Welcome, parseHello } from '../../contract/index.ts';
+import {
+  HELLO_DEADLINE_MS,
+  LaneMux,
+  LINK_CLOSES,
+  REMOTES_PROTOCOL,
+  type Welcome,
+  parseHello,
+} from '../../contract/index.ts';
 import type { LinkClose, WorkerRegistry } from './registry.ts';
 import { StreamByteLink } from './stream-link.ts';
 
@@ -31,12 +38,15 @@ const bytesOf = (frame: Exclude<SocketFrame, string>): Uint8Array =>
  */
 export class WorkerLink implements SocketHandler {
   readonly #stream: StreamByteLink;
+  readonly #lanes: LaneMux;
   #phase: Phase = 'hello';
   #cancelDeadline: (() => void) | undefined;
   #release: (() => void) | undefined;
 
   constructor(private readonly deps: WorkerLinkDeps) {
     this.#stream = new StreamByteLink(deps.downstream, deps.clock);
+    // A frame no lane can read ends the whole link: the bytes after it cannot be told from anything.
+    this.#lanes = new LaneMux(this.#stream, sentence => this.#refuse(LINK_CLOSES.badChannel, sentence));
   }
 
   async open(): Promise<void> {
@@ -80,11 +90,17 @@ export class WorkerLink implements SocketHandler {
         ...(parsed.hello.counts === undefined ? {} : { counts: parsed.hello.counts }),
         linkedAt: String(this.deps.clock.now()),
         bytes: this.#stream,
+        lane: name => this.#lanes.lane(name),
         end: close => this.#end(close),
       },
       () => {
         this.#phase = 'linked';
-        const welcome: Welcome = { t: 'welcome', protocol: REMOTES_PROTOCOL, worker: this.deps.workerId };
+        const welcome: Welcome = {
+          t: 'welcome',
+          protocol: REMOTES_PROTOCOL,
+          worker: this.deps.workerId,
+          ...(parsed.notes === undefined ? {} : { notes: [...parsed.notes] }),
+        };
         this.deps.downstream.send(JSON.stringify(welcome));
       },
     );
@@ -93,6 +109,8 @@ export class WorkerLink implements SocketHandler {
       return;
     }
     this.#release = admitted.release;
+    for (const note of parsed.notes ?? [])
+      this.deps.log.warn('a worker hello was clipped', { worker: this.deps.workerId, note });
     this.deps.log.info('a worker linked', {
       worker: this.deps.workerId,
       capabilities: parsed.hello.capabilities.join(','),

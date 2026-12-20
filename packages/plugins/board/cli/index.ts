@@ -2,6 +2,10 @@ import { implementCli, type TerminalIo, type VerbHandler, type VerbInvocation } 
 import manifest from '../manifest.ts';
 import { BoardController } from './lib/board-controller.ts';
 import { checkMergeGate } from './lib/merge-gate.ts';
+import { boardPlan } from './lib/plan-command.ts';
+import { boardUnits } from './lib/units-command.ts';
+import { boardTrains } from './lib/trains-command.ts';
+import { boardJoin } from './lib/join-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientLaneGateway } from './lib/gateway.ts';
@@ -294,6 +298,22 @@ export default implementCli(manifest, {
           await board.file(first(invocation), invocation.args[1] ?? '', {
             json: json(invocation),
             remove: on(invocation, 'remove'),
+            reason: text(invocation, 'reason'),
+          });
+        }),
+        'board plan': verb(async invocation => {
+          await boardPlan(client, output, { json: json(invocation) });
+        }),
+        'board units': verb(async invocation => {
+          await boardUnits(client, output, { json: json(invocation) });
+        }),
+        'board trains': verb(async invocation => {
+          await boardTrains(client, output, { json: json(invocation) });
+        }),
+        'board join': verb(async invocation => {
+          return await boardJoin(client, output, first(invocation), {
+            json: json(invocation),
+            replaces: text(invocation, 'replaces'),
             reason: text(invocation, 'reason'),
           });
         }),

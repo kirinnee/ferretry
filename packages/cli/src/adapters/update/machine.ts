@@ -1,5 +1,4 @@
 /** Production composition copied from today's bin/program.ts: package managers, verified releases and lifecycle. */
-import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
@@ -16,6 +15,7 @@ import type { IDaemonUpdateViewPort } from '../../lib/update/ports.ts';
 import { NixProfileSwitch } from '../../lib/update/profile-switch.ts';
 import { PlainProgress } from '../../lib/update/progress.ts';
 import type { DaemonUpdaterDeps } from '../../lib/update/updater.ts';
+import { executable } from '../daemon/executable.ts';
 import { ServingSchema } from '../daemon/health.ts';
 import { readDaemonRunDocument, readHomePort } from '../daemon/run-file.ts';
 import { FileDaemonLifecycleLock } from '../daemon/lifecycle-lock.ts';
@@ -29,6 +29,7 @@ import { HostInstallFacts } from './install-facts.ts';
 import { GitHubLatestRelease } from './latest-release.ts';
 import { CommandPackageManagers } from './package-managers.ts';
 import { StandaloneRelease } from './standalone-release.ts';
+import { verifyIsolatedDaemon } from './isolated-probe.ts';
 
 export interface UpdateMachineInputs {
   readonly environment: Environment;
@@ -38,20 +39,15 @@ export interface UpdateMachineInputs {
   readonly clientName: string;
   readonly daemonName: string;
   readonly binaries: readonly string[];
+  /** Binaries swapped only where already installed beside the client (see `StandaloneReleaseOptions.alongside`). */
+  readonly alongside?: readonly string[];
   readonly io: TerminalIo;
   readonly selfPath: string;
   /** The platform whose service manager is driven; the host's own unless a test names another. */
   readonly platform?: string | undefined;
 }
 
-export function executable(path: string): boolean {
-  try {
-    const state = statSync(path);
-    return state.isFile() && (state.mode & 0o111) !== 0;
-  } catch {
-    return false;
-  }
-}
+export { executable };
 
 /** Bounded exactly as today's composition: a hung wrapper cannot hang an invocation forever. */
 export function versionOf(path: string): string | undefined {
@@ -135,6 +131,8 @@ export function buildUpdateMachine(
     },
     versionOf,
     executable,
+    verifyIsolated: (path, version, timeoutMs) =>
+      verifyIsolatedDaemon(path, version, timeoutMs, environment.PATH ?? ''),
     health: async () => {
       try {
         // Always this home's own listener, as the kernel recorded it. FY_URL may name a forwarded or remote daemon.
@@ -160,6 +158,10 @@ export function buildUpdateMachine(
   const packages = new CommandPackageManagers((argv, onLine) => processes.runStreaming(argv, onLine));
   return {
     deps: {
+      home: inputs.home,
+      lifecycleForHome: home =>
+        buildUpdateMachine({ ...inputs, home, environment: { ...environment, FY_HOME: home } }, updateView).deps
+          .lifecycle,
       facts,
       latest: new GitHubLatestRelease(product),
       packages,
@@ -168,6 +170,7 @@ export function buildUpdateMachine(
         platform: inputs.platform ?? process.platform,
         arch: process.arch,
         binaries: inputs.binaries,
+        ...(inputs.alongside === undefined ? {} : { alongside: inputs.alongside }),
         keys: DAEMON_RELEASE_KEYS,
         run: argv => processes.run(argv),
       }),

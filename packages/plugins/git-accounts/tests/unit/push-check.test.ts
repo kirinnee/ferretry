@@ -6,6 +6,7 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
 import { remoteRepository } from '../../contract/repository.ts';
 import { GitSshCheck } from '../../daemon/features/push-check/check.ts';
+import { UNREAD_FOR_GOOD } from '../../daemon/features/push-check/default-branch.ts';
 import { gitRemoteCommand, gitSshInvocation, projectWriteRefusal } from '../../daemon/features/push-check/policy.ts';
 import { ghWriteRefusal } from '../../daemon/features/push-check/gh-write.ts';
 import { gitEnvironment } from '../../daemon/features/launch/environment.ts';
@@ -466,7 +467,11 @@ describe('gh writes use the project fence', () => {
 
 describe('a push to the default branch needs the owner’s merge grant (Q4)', () => {
   const PUSH = { argv: ['git@github.com', "git-receive-pack 'Acme/App.git'"] };
-  const without = (options: { granted?: boolean | Error; branch?: string | undefined | Error; asked?: unknown[] }) =>
+  const without = (options: {
+    granted?: boolean | Error;
+    branch?: string | undefined | typeof UNREAD_FOR_GOOD | Error;
+    asked?: unknown[];
+  }) =>
     new GitSshCheck({
       commonDirectory: fakeCheckouts([project]),
       accounts: { list: async () => [account, other] },
@@ -504,12 +509,36 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
     expect(asked).toEqual([['grant', 'mine', project.id]]);
   });
 
-  test('when GitHub cannot say which branch is the default, the usual names are all protected', async () => {
+  test('when GitHub cannot say which branch is the default, a ferret without the grant may only create branches, and is told to retry', async () => {
     for (const branch of [undefined, new Error('GitHub down'), 'has space', '', 'x'.repeat(300)]) {
-      expect(await without({ branch }).check('mine', PUSH)).toMatchObject({
-        protect: ['refs/heads/main', 'refs/heads/master', 'refs/heads/trunk', 'refs/heads/develop'],
+      const answer = await without({ branch }).check('mine', PUSH);
+      expect(answer).toMatchObject({
+        pushed: true,
+        createOnly:
+          'Refused: Ferretry could not read which branch is acme/app’s default, so a push may only create new branches, not change one. Try again in a moment.',
       });
+      expect(answer).not.toHaveProperty('protect');
+      expect(answer).not.toHaveProperty('refused');
     }
+  });
+
+  test('a 401, 403 or 404 on the default branch is permanent: the sentence says to reconnect the account, not to try again', async () => {
+    const answer = await without({ branch: UNREAD_FOR_GOOD }).check('mine', PUSH);
+    expect(answer).toMatchObject({ pushed: true });
+    const said = (answer as { createOnly: string }).createOnly;
+    expect(said).toContain('Reconnect the Git account');
+    expect(said).toContain('can see the repository');
+    expect(said).not.toContain('Try again');
+  });
+
+  test('an unreadable default branch refuses nothing else: a granted ferret and a fetch go on', async () => {
+    const granted = await without({ granted: true, branch: undefined }).check('mine', PUSH);
+    expect(granted).toMatchObject({ pushed: true });
+    expect(granted).not.toHaveProperty('createOnly');
+    const fetch = await without({ branch: undefined }).check('mine', {
+      argv: ['git@github.com', "git-upload-pack 'acme/app.git'"],
+    });
+    expect(fetch).not.toHaveProperty('refused');
   });
 
   test('a grant that cannot be read is no grant', async () => {
@@ -552,6 +581,29 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
     await verb(invocation);
     await verb(invocation);
     expect(runs).toEqual([{ protect: ['refs/heads/main'] }, undefined]);
+  });
+
+  test('a create-only answer reaches the runner as its sentence, with or without a protected ref', async () => {
+    const runs: unknown[] = [];
+    const base = { program: '/usr/bin/ssh', argv: ['-F', 'none', 'git@github.com', PUSH.argv[1]] };
+    const answers = [
+      { ...base, createOnly: 'Refused: only new branches.' },
+      { ...base, protect: ['refs/heads/main'], createOnly: 'Refused: only new branches.' },
+    ];
+    const verb = gitSshVerb(
+      { client: { call: async () => answers.shift() }, io: { err: () => undefined } } as never,
+      async (_program, _argv, options) => {
+        runs.push(options);
+        return 0;
+      },
+    );
+    const invocation = { words: ['--', ...PUSH.argv], args: [], options: {} };
+    await verb(invocation);
+    await verb(invocation);
+    expect(runs).toEqual([
+      { createOnly: 'Refused: only new branches.' },
+      { protect: ['refs/heads/main'], createOnly: 'Refused: only new branches.' },
+    ]);
   });
 });
 

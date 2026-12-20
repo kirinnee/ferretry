@@ -10,6 +10,7 @@
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { ProjectInfoSchema } from '../../../../contract/index.ts';
+import { projectPageRoutes } from './project-page-routes.ts';
 import type { ProjectsClient } from '../../../../app/lib/client.ts';
 import { devicePins, useProjectPins } from '../../../../app/features/project-switch/pins-store.ts';
 import { pinKey } from '../../../../app/features/project-switch/switch-model.ts';
@@ -36,6 +37,9 @@ const PROJECTS = Array.from({ length: count }, (_, index) =>
     path: `/fake/work/${NAMES[index] ?? `project-${index + 1}`}`,
     source: 'existing-folder',
     createdAt: '2026-08-01T10:00:00.000Z',
+    ...(index < 4
+      ? { lastActivity: new Date(Date.parse('2026-09-20T10:00:00.000Z') - (index + 1) * 5 * 3_600_000).toISOString() }
+      : {}),
     ...(index % 3 === 0
       ? { repos: [{ path: '.', remote: `https://github.com/fake-org/repo-${index}`, provider: 'github' }] }
       : {}),
@@ -51,6 +55,13 @@ const client = {
   call: async <Answer,>(route: string): Promise<Answer> => {
     if (route === 'GET /v1/projects') return PROJECTS as Answer;
     if (route === 'GET /v1/ferrets') return [] as Answer;
+    const answer = projectPageRoutes({
+      id: id(1),
+      name: PROJECTS[0]?.name ?? 'site',
+      path: PROJECTS[0]?.path ?? '/fake',
+    })[route];
+    if (answer !== undefined)
+      return (typeof answer === 'function' ? (answer as (call: object) => unknown)({}) : answer) as Answer;
     throw new Error(`no route ${route}`);
   },
 } as unknown as ProjectsClient;

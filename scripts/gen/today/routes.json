@@ -10,19 +10,19 @@
     },
     {
       "table": "member",
-      "key": "GET /v1/shared/catalogs/:catalogId/items/:itemId/:version",
+      "key": "GET /v1/shared/registries/:registryId/items/:itemId/:version",
       "from": "packages/daemon/src/lib/catalog-members/shared-routes.ts:299",
       "member": "unlocked"
     },
     {
       "table": "member",
-      "key": "GET /v1/shared/catalogs/:catalogId/items/:itemId/versions",
+      "key": "GET /v1/shared/registries/:registryId/items/:itemId/versions",
       "from": "packages/daemon/src/lib/catalog-members/shared-routes.ts:279",
       "member": "unlocked"
     },
     {
       "table": "member",
-      "key": "GET /v1/shared/catalogs/:catalogId/manifest",
+      "key": "GET /v1/shared/registries/:registryId/manifest",
       "from": "packages/daemon/src/lib/catalog-members/shared-routes.ts:263",
       "member": "unlocked"
     },
@@ -112,8 +112,8 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalog-installs/project/:installId",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:254",
+      "key": "DELETE /v1/registry-installs/project/:installId",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:254",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -124,8 +124,8 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalog-installs/runtime/:installId",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:263",
+      "key": "DELETE /v1/registry-installs/runtime/:installId",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:263",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -136,7 +136,7 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalog-links/:linkId",
+      "key": "DELETE /v1/registry-links/:linkId",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:233",
       "minimum": "operator",
       "caller": "person",
@@ -149,7 +149,7 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalog-members/:memberId",
+      "key": "DELETE /v1/registry-members/:memberId",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:235",
       "minimum": "operator",
       "caller": "person",
@@ -161,7 +161,7 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalog-members/:memberId/catalogs/:catalogId",
+      "key": "DELETE /v1/registry-members/:memberId/registries/:registryId",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:262",
       "minimum": "operator",
       "caller": "person",
@@ -173,7 +173,7 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalog-members/:memberId/keys/:keyId",
+      "key": "DELETE /v1/registry-members/:memberId/keys/:keyId",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:248",
       "minimum": "operator",
       "caller": "person",
@@ -185,7 +185,7 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalog-shares/:shareId",
+      "key": "DELETE /v1/registry-shares/:shareId",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:196",
       "minimum": "operator",
       "caller": "person",
@@ -197,7 +197,7 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalog-shares/:shareId/new-passkey",
+      "key": "DELETE /v1/registry-shares/:shareId/new-passkey",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:174",
       "minimum": "operator",
       "caller": "person",
@@ -209,7 +209,7 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalogs/:id",
+      "key": "DELETE /v1/registries/:id",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:324",
       "minimum": "operator",
       "caller": "person",
@@ -221,7 +221,7 @@
     },
     {
       "table": "route",
-      "key": "DELETE /v1/catalogs/:id/items/:itemId",
+      "key": "DELETE /v1/registries/:id/items/:itemId",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:379",
       "minimum": "operator",
       "caller": "person",
@@ -709,8 +709,8 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-installs",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:245",
+      "key": "GET /v1/registry-installs",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:245",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -721,7 +721,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-items",
+      "key": "GET /v1/registry-items",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:184",
       "minimum": "operator",
       "caller": "any",
@@ -733,7 +733,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-items/:itemId",
+      "key": "GET /v1/registry-items/:itemId",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:194",
       "minimum": "operator",
       "caller": "any",
@@ -745,7 +745,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-items/:itemId/changes",
+      "key": "GET /v1/registry-items/:itemId/changes",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:224",
       "minimum": "operator",
       "caller": "any",
@@ -757,7 +757,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-items/:itemId/versions/:version",
+      "key": "GET /v1/registry-items/:itemId/versions/:version",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:208",
       "minimum": "operator",
       "caller": "any",
@@ -769,7 +769,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-links",
+      "key": "GET /v1/registry-links",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:138",
       "minimum": "operator",
       "caller": "any",
@@ -781,7 +781,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-links/:linkId",
+      "key": "GET /v1/registry-links/:linkId",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:165",
       "minimum": "operator",
       "caller": "any",
@@ -793,7 +793,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-links/store",
+      "key": "GET /v1/registry-links/store",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:116",
       "minimum": "operator",
       "caller": "any",
@@ -805,7 +805,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-members",
+      "key": "GET /v1/registry-members",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:209",
       "minimum": "operator",
       "caller": "any",
@@ -817,7 +817,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalog-shares",
+      "key": "GET /v1/registry-shares",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:187",
       "minimum": "operator",
       "caller": "any",
@@ -829,7 +829,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/catalogs",
+      "key": "GET /v1/registries",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:174",
       "minimum": "operator",
       "caller": "any",
@@ -2274,8 +2274,8 @@
     },
     {
       "table": "route",
-      "key": "PATCH /v1/catalog-installs/project/:installId",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:272",
+      "key": "PATCH /v1/registry-installs/project/:installId",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:272",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -2286,8 +2286,8 @@
     },
     {
       "table": "route",
-      "key": "PATCH /v1/catalog-installs/runtime/:installId",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:281",
+      "key": "PATCH /v1/registry-installs/runtime/:installId",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:281",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -2298,7 +2298,7 @@
     },
     {
       "table": "route",
-      "key": "PATCH /v1/catalog-items/:itemId/versions/:version",
+      "key": "PATCH /v1/registry-items/:itemId/versions/:version",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:282",
       "minimum": "operator",
       "caller": "person",
@@ -2310,7 +2310,7 @@
     },
     {
       "table": "route",
-      "key": "PATCH /v1/catalog-links/:linkId",
+      "key": "PATCH /v1/registry-links/:linkId",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:193",
       "minimum": "operator",
       "caller": "person",
@@ -2323,7 +2323,7 @@
     },
     {
       "table": "route",
-      "key": "PATCH /v1/catalog-members/:memberId",
+      "key": "PATCH /v1/registry-members/:memberId",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:221",
       "minimum": "operator",
       "caller": "person",
@@ -2335,7 +2335,7 @@
     },
     {
       "table": "route",
-      "key": "PATCH /v1/catalogs/:id",
+      "key": "PATCH /v1/registries/:id",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:310",
       "minimum": "operator",
       "caller": "person",
@@ -2744,8 +2744,8 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-installs/project",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:227",
+      "key": "POST /v1/registry-installs/project",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:227",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -2756,8 +2756,8 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-installs/project/preview",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:209",
+      "key": "POST /v1/registry-installs/project/preview",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:209",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -2768,8 +2768,8 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-installs/runtime",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:236",
+      "key": "POST /v1/registry-installs/runtime",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:236",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -2780,8 +2780,8 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-installs/runtime/preview",
-      "from": "packages/daemon/src/lib/runtime/mounts/catalog-installs.ts:218",
+      "key": "POST /v1/registry-installs/runtime/preview",
+      "from": "packages/daemon/src/lib/runtime/mounts/registry-installs.ts:218",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -2792,7 +2792,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-items/:itemId/versions",
+      "key": "POST /v1/registry-items/:itemId/versions",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:254",
       "minimum": "operator",
       "caller": "person",
@@ -2804,7 +2804,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-items/:itemId/versions/preview",
+      "key": "POST /v1/registry-items/:itemId/versions/preview",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:241",
       "minimum": "operator",
       "caller": "any",
@@ -2816,7 +2816,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-items/quick-add",
+      "key": "POST /v1/registry-items/quick-add",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:393",
       "minimum": "operator",
       "caller": "person",
@@ -2828,7 +2828,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-items/quick-add/undo",
+      "key": "POST /v1/registry-items/quick-add/undo",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:409",
       "minimum": "operator",
       "caller": "person",
@@ -2840,7 +2840,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-links",
+      "key": "POST /v1/registry-links",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:150",
       "minimum": "operator",
       "caller": "person",
@@ -2852,7 +2852,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-links/:linkId/copy",
+      "key": "POST /v1/registry-links/:linkId/copy",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:220",
       "minimum": "operator",
       "caller": "person",
@@ -2865,7 +2865,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-links/preview",
+      "key": "POST /v1/registry-links/preview",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:125",
       "minimum": "operator",
       "caller": "person",
@@ -2877,7 +2877,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalog-shares",
+      "key": "POST /v1/registry-shares",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:142",
       "minimum": "operator",
       "caller": "person",
@@ -2889,7 +2889,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalogs",
+      "key": "POST /v1/registries",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:297",
       "minimum": "operator",
       "caller": "person",
@@ -2901,7 +2901,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalogs/:id/export",
+      "key": "POST /v1/registries/:id/export",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:422",
       "minimum": "operator",
       "caller": "person",
@@ -2913,7 +2913,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalogs/:id/items",
+      "key": "POST /v1/registries/:id/items",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:350",
       "minimum": "operator",
       "caller": "person",
@@ -2925,7 +2925,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalogs/:id/items/:itemId/versions",
+      "key": "POST /v1/registries/:id/items/:itemId/versions",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:364",
       "minimum": "operator",
       "caller": "person",
@@ -2937,7 +2937,7 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/catalogs/:id/items/preview",
+      "key": "POST /v1/registries/:id/items/preview",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:337",
       "minimum": "operator",
       "caller": "any",
@@ -4414,7 +4414,7 @@
     },
     {
       "table": "route",
-      "key": "PUT /v1/catalog-items/:itemId/current",
+      "key": "PUT /v1/registry-items/:itemId/current",
       "from": "packages/daemon/src/lib/runtime/mounts/shared-catalogs.ts:268",
       "minimum": "operator",
       "caller": "person",
@@ -4426,7 +4426,7 @@
     },
     {
       "table": "route",
-      "key": "PUT /v1/catalog-links/:linkId/version",
+      "key": "PUT /v1/registry-links/:linkId/version",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-links.ts:177",
       "minimum": "operator",
       "caller": "person",
@@ -4439,7 +4439,7 @@
     },
     {
       "table": "route",
-      "key": "PUT /v1/catalog-shares/:shareId/new-passkey",
+      "key": "PUT /v1/registry-shares/:shareId/new-passkey",
       "from": "packages/daemon/src/lib/runtime/mounts/catalog-members.ts:157",
       "minimum": "operator",
       "caller": "person",

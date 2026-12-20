@@ -27,11 +27,17 @@ export const TAIL_LOG_SCHEMA: readonly string[] = [
   `CREATE TABLE tail_view (
      ferret TEXT PRIMARY KEY, epoch INTEGER NOT NULL, v INTEGER NOT NULL, registers TEXT NOT NULL, cursors TEXT NOT NULL,
      bytes INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
+  'ALTER TABLE tail_view ADD COLUMN format INTEGER NOT NULL DEFAULT 1',
 ];
+
+/** Earlier logs can hold missing or misordered rows and must be replayed into a fresh epoch. */
+export const TAIL_LOG_FORMAT = 2;
 
 /** Where a read of one page of one ferret's records goes: `(ferret, epoch, v > n) LIMIT 50`, by the unique index. */
 export const PAGE_RECORDS = 50;
 /** The body one record may carry: a page of 50 may be refused by the worker's 256 KiB answer cap, but one record never is. */
 export const MAX_BODY_BYTES = 128 * 1024;
+/** The writer and runtime weigh the final serialized row in exactly the same units. */
+export const bodyBytes = (body: string): number => Buffer.byteLength(body, 'utf8');
 /** What one ferret keeps (N3): past it the oldest rows go. */
 export const RETAIN_BYTES = 256 * 1024 * 1024;

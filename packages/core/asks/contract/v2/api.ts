@@ -101,6 +101,17 @@ export interface AsksApiV2 {
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */
   close(ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void>;
+  /**
+   * Closes ONLY IF the ask is open at exactly `revision` (the `version` the caller read with `show`), and says whether THIS
+   * call consumed that revision. The check and the close are one step: an edit in between (an agenda patch, a standing re-word)
+   * moves the version, so the stale close is `{ consumed: false }` and the ask stays open. Same authority as {@link close}.
+   */
+  closeIfRevision(
+    ref: AskRef,
+    revision: number,
+    input: CloseInput,
+    meta: RequestMeta,
+  ): Promise<{ readonly consumed: boolean }>;
   /** Snooze until a future instant; `until: null` brings it back. The owner's, or a lead's over its sub-ferret's ask. */
   snooze(ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void>;
   /** One page of summary rows. `key` finds the ask a raise key made. */

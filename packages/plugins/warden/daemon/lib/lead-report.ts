@@ -105,9 +105,48 @@ export type LeadCause =
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
+    }
+  | {
+      /** The done check: the ferret finished (its task says so) and idled, did not answer "are you done?"; the Warden stopped it. */
+      readonly kind: 'finished';
+      /** The task or PR fact that showed it done, as a clause ("its PR #12 is merged"). */
+      readonly fact: string;
+      /** It ended while the Warden was stopping it, and whose end it was is not known: the Warden does not claim it. */
+      readonly unproven?: true;
+    }
+  | {
+      /** A permission prompt of an autonomous ferret that has stood and that the Warden cannot answer (no pane text: fixed words). */
+      readonly kind: 'prompt_stuck';
+      readonly why: { readonly code: 'standing' };
+    }
+  | {
+      /** The stop check's end (piece 32): a ferret was stopped and was still running after the grace, and the Warden's one more stop did not happen or did not take. */
+      readonly kind: 'stop_unfinished';
+      readonly why: StopUnfinishedWhy;
     };
 
+/** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
+type StopUnfinishedWhy =
+  | { readonly code: 'held'; readonly reason: string }
+  | { readonly code: 'failed'; readonly reason: string };
+
 export type LeadCauseKind = LeadCause['kind'];
+
+/** The part of a cause that tells one occurrence from another: what a cause key is made unique by. */
+export const causeDetail = (cause: LeadCause): unknown => {
+  switch (cause.kind) {
+    case 'died':
+      return cause.outcome;
+    case 'unanswered':
+      return cause.stopped;
+    case 'finished':
+      return cause.fact;
+    case 'move_rejected':
+    case 'cannot_move':
+    case 'stop_unfinished':
+      return cause.why;
+  }
+};
 
 /** One thing the lead may do: what it is, and the command(s) that do it (none: a wait or a decision). */
 interface LeadOption {
@@ -408,6 +447,61 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       };
 }
 
+/** The done check's message: a finished ferret was stopped, and its work is saved. */
+function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'finished' }>): LeadReport {
+  return {
+    kind: 'finished',
+    ferret,
+    happened:
+      cause.unproven === true
+        ? `${ferret.name} looked done (${cause.fact}) and has ended; its work is saved. Warden was about to stop it, and cannot tell whether it did.`
+        : `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
+    why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
+    options: [
+      { label: 'Start it again if you need more from it', commands: [resume(ferret)] },
+      { label: 'Nothing else is needed if its work is done', commands: [] },
+    ],
+  };
+}
+
+function promptStuckReport(ferret: LeadFerret): LeadReport {
+  return {
+    kind: 'prompt_stuck',
+    ferret,
+    happened: `${ferret.name} has sat on a permission prompt for a while, and the Warden cannot answer it.`,
+    why: 'The Warden says Yes to a plain read-only shell command and declines the rest. This prompt is one it cannot answer: a tool it does not handle, a screen it could not read, a hold on its screen that lasts (someone has it open), or a key that did not land after three tries. Nothing was put on the list of the person who owns the work.',
+    options: [
+      { label: 'Open its terminal and answer the prompt, or tell it to send a plain command instead', commands: [] },
+      { label: 'Stop it if it is stuck for good', commands: [stop(ferret)] },
+    ],
+  };
+}
+
+function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'stop_unfinished' }>): LeadReport {
+  const { why } = cause;
+  return why.code === 'held'
+    ? {
+        kind: 'stop_unfinished',
+        ferret,
+        happened: `${ferret.name} was stopped but is still running. The Warden did not stop it again.`,
+        why: `Someone is using its screen (${why.reason}), and the Warden never stops a ferret a person holds.`,
+        options: [
+          { label: 'Stop it once the screen is free', commands: [stop(ferret)] },
+          { label: 'Leave it running if it is still wanted', commands: [] },
+        ],
+      }
+    : {
+        kind: 'stop_unfinished',
+        ferret,
+        happened: `${ferret.name} was stopped but is still running, and the Warden's second stop did not end it.`,
+        why: `The Warden checked after its stop and stopped it once more; that did not take: ${why.reason}. It tries no third time.`,
+        options: [
+          { label: 'Stop it yourself, and look at its pane if that fails', commands: [stop(ferret)] },
+          { label: 'Leave it running if it is still wanted', commands: [] },
+        ],
+      };
+}
+
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
@@ -419,6 +513,12 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return cannotMoveReport(ferret, cause);
     case 'unanswered':
       return unansweredReport(ferret, cause);
+    case 'finished':
+      return finishedReport(ferret, cause);
+    case 'prompt_stuck':
+      return promptStuckReport(ferret);
+    case 'stop_unfinished':
+      return stopUnfinishedReport(ferret, cause);
   }
 }
 

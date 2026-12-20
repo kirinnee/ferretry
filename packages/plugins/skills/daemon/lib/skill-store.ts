@@ -98,7 +98,7 @@ export const usableSkillName = (name: string): boolean =>
   SKILL_NAME.test(name) && name !== '..' && !name.includes('..');
 
 /**
- * Why a set of paths cannot be written as one folder, or `undefined` (today's `CatalogSkillSchema` rules): two paths that
+ * Why a set of paths cannot be written as one folder, or `undefined` (today's `RegistrySkillSchema` rules): two paths that
  * differ only in case land on ONE file on a Mac or on Windows, so what the review listed is not what is written; and a
  * path that is both a file and a folder (`a` and `a/b`) would fail part-way, after the installed skill was removed.
  * The paths are already distinct: `installRefusal` refuses a path given twice before it asks.

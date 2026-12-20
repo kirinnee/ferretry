@@ -700,13 +700,13 @@ describe('StepUpService', () => {
       registry.forgetDevice(phone.deviceId);
 
       // Act
-      await service.stepUpOptions(remote(), ORIGIN, STEP_UP_ACTS.catalogInstall);
+      await service.stepUpOptions(remote(), ORIGIN, STEP_UP_ACTS.registryInstall);
       await service.stepUp(remote(), await assertionBody(authenticator));
 
       // Assert
       should(service.claimFresh(phone, STEP_UP_ACTS.loosenConfig)).be.false();
-      should(service.claimFresh(phone, STEP_UP_ACTS.catalogInstall)).be.true();
-      should(service.claimFresh(phone, STEP_UP_ACTS.catalogInstall)).be.false();
+      should(service.claimFresh(phone, STEP_UP_ACTS.registryInstall)).be.true();
+      should(service.claimFresh(phone, STEP_UP_ACTS.registryInstall)).be.false();
     });
 
     it('should leave a proof asked for no act unstamped, so no named act claims it', async () => {
@@ -721,7 +721,7 @@ describe('StepUpService', () => {
       await service.stepUp(remote(), await assertionBody(authenticator));
 
       // Assert
-      should(service.claimFresh(phone, STEP_UP_ACTS.catalogInstall)).be.false();
+      should(service.claimFresh(phone, STEP_UP_ACTS.registryInstall)).be.false();
       should(service.claimFresh(phone)).be.true();
     });
 
@@ -1112,7 +1112,7 @@ describe('StepUpService unlock on opening (B6)', () => {
 
     // Assert
     should(service.held(phone)).be.true();
-    should(service.claimFresh(phone, STEP_UP_ACTS.catalogInstall)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.registryInstall)).be.false();
     should(service.claimFresh(phone)).be.false();
   });
 
@@ -2048,7 +2048,7 @@ describe('StepUpService stored proofs (approve-sign-in-rule: a derived challenge
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveSignInRule, STAGE, new Uint8Array(33)),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.addTwoFactorKey, BOUND, DERIVED),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveTaskPlan, BOUND, DERIVED),
-      await ask(remote(), ORIGIN, STEP_UP_ACTS.catalogInstall, undefined, DERIVED),
+      await ask(remote(), ORIGIN, STEP_UP_ACTS.registryInstall, undefined, DERIVED),
       await ask(remote(), ORIGIN, undefined, undefined, DERIVED),
     ];
 

@@ -43,6 +43,8 @@ import { BoardError, BoardUnavailableError } from '../board/errors.ts';
 import { taskCategory, BoardIndex } from '../board/graph.ts';
 import { helperRefusal, NO_HELPERS } from '../board/helper-limits.ts';
 import type { BoardWrite, WriteOptions, WriteStamp } from '../board/ports.ts';
+import { queueMoved } from '../board/queue-view.ts';
+import { heldThenFollowed, type FollowUps } from '../board/section-followups.ts';
 import { DEPENDENCY_SECTION, type BoardServiceDependencies } from '../board/service.ts';
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
@@ -50,7 +52,14 @@ import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
-import { stagedWork, triageChildOf, triagedWork, type TriageChild, type WorkRefusal } from './stage-rules.ts';
+import {
+  NEEDS_UNBLOCKED,
+  stagedWork,
+  triageChildOf,
+  triagedWork,
+  type TriageChild,
+  type WorkRefusal,
+} from './stage-rules.ts';
 
 /** The block kind of every wait a parent holds on what its triage or discovery made (frees when that task is done). */
 const WORK_WAIT_KIND = 'done-after';
@@ -69,6 +78,8 @@ export interface WorkHost {
   ): Promise<T>;
   /** Settles the board's clash queue (it takes the dependency section itself: never call it from inside one). */
   settleAfterWrite(): Promise<void>;
+  /** Inside the dependency section: settles the queue first when a write there left it owed (a refusal if that fails). */
+  settlePending(follow: FollowUps): Promise<void>;
   /** The task as a view; `after` are tasks a write in flight is about to store, which the view reads instead of the stored rows. */
   view(id: TaskId, after?: readonly Task[]): Promise<TaskResponse>;
   standing(caller: BoardCaller, task: Task): Promise<BoardStanding>;
@@ -221,6 +232,7 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
+    let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
       this.host.write(
@@ -246,6 +258,7 @@ export class WorkService {
           // The task fanned out waits on each of them in this same write: it is not finished while one is not.
           for (const child of fannedInto) written = this.waitingOn(written, child.id, now, actor);
           const stored = this.ports.valid(written);
+          queued = queueMoved(held, stored);
           const response = await this.responseOf(stored, [], { made: [] });
           return { task: stored, result: { task: stored, response }, answer: { response } };
         },
@@ -257,8 +270,18 @@ export class WorkService {
     // the cycle check and the write are one step. The write is told it is inside (it would wait for the section it is in)
     // and the queue settles once the section is let go.
     const fanning = request.discovery?.outcome?.outcome === 'fanned-out';
-    const next = fanning ? await this.ports.serial.run(DEPENDENCY_SECTION, () => write(true)) : await write(false);
-    if (fanning && !replayed) await this.host.settleAfterWrite();
+    // A move into a stage that needs every wait cleared reads the STORED clash waits, so it takes the same section the watcher's
+    // batch holds from its first cache write to its settle, and settles first when a write there left the queue owed: it can
+    // never be admitted on waits the queue has not stored yet.
+    const admitting = NEEDS_UNBLOCKED.includes(request.stage);
+    const next =
+      fanning || admitting
+        ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+            await this.host.settlePending(follow);
+            return await write(true);
+          })
+        : await write(false);
+    if ((fanning || (admitting && queued)) && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
     return next.response;

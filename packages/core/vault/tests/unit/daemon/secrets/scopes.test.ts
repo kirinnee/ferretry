@@ -228,7 +228,7 @@ describe('every lookup by name goes through the one resolver', () => {
     for (const path of readers) should(await stripped(path)).match(/\b(?:lookupFor|resolveSecret)\(/u);
     const composition = await stripped('daemon/index.ts');
     // The use child, the launch environment, the kernel's own resolver: each reads through lookupFor.
-    should([...composition.matchAll(/lookupFor\(await vault\.values\(\)/gu)]).have.length(2);
+    should([...composition.matchAll(/lookupFor\((?:await vault\.values\(\)|held)/gu)]).have.length(2);
     should(await stripped('daemon/lib/secrets/authorizer.ts')).match(
       /resolveSecret\(secretName, caller, await this\.vault\.values\(\)/u,
     );

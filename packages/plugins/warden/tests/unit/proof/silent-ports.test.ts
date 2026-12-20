@@ -62,8 +62,8 @@ describe('a scenario cannot hand the sweep a silent owner port', () => {
     sleep: async () => {},
     journal: { record: () => {} },
   });
-  const died = (): WardenFleetSession =>
-    session({ id: 's1', status: 'failed', state: { finishedAt: iso(NOW - 20_000) } });
+  const died = (id = 's1'): WardenFleetSession =>
+    session({ id, status: 'failed', state: { finishedAt: iso(NOW - 20_000) } });
 
   scene(
     'should hear the quiet notice of a revive breaker that opened, which a silent notifyOwner never said',
@@ -71,9 +71,17 @@ describe('a scenario cannot hand the sweep a silent owner port', () => {
       // Arrange
       const subject = harness({
         config: enabled(),
-        fleet: [died()],
+        // Two ferrets revived and dead again inside two minutes are a storm; one is its own backoff's.
+        fleet: [died(), died('s2')],
         revive: revivePorts(),
-        state: { revive: { sessions: { s1: { revivedAt: iso(NOW - 100_000), attempts: 1, crashRevives: 0 } } } },
+        state: {
+          revive: {
+            sessions: {
+              s1: { revivedAt: iso(NOW - 100_000), attempts: 1, crashRevives: 0 },
+              s2: { revivedAt: iso(NOW - 100_000), attempts: 1, crashRevives: 0 },
+            },
+          },
+        },
       });
 
       // Act
@@ -364,6 +372,7 @@ describe('a scenario cannot end with the owner still to be told (round 4)', () =
       stopJobs: async () => ({ stopped: [], survivors: [] }),
       move: async () => undefined,
       resume: async () => undefined,
+      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async () => 'claude-a-wrapper',
       ledger: {
         read: async () => memory,

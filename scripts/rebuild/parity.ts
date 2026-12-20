@@ -15,7 +15,6 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseSync } from 'oxc-parser';
 import { CHECK_NONE_YET, CHECK_NOT_APPLICABLE } from '../validate/parity-ticks.ts';
-
 type Kind = 'R' | 'V' | 'T' | 'S' | 'J' | 'F';
 interface Row {
   id: string;
@@ -41,7 +40,10 @@ const outputDirectory = resolve(option('--out-dir', join(root, 'docs/design')));
 const markdownPath = join(outputDirectory, 'rebuild-parity.md');
 const tsvPath = join(outputDirectory, 'rebuild-parity.tsv');
 const sourceHead = execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const files = execFileSync('git', ['-C', sourceRoot, 'ls-files', 'packages'], { encoding: 'utf8' })
+const files = execFileSync('git', ['-C', sourceRoot, 'ls-files', 'packages'], {
+  encoding: 'utf8',
+  maxBuffer: 256 * 1024 * 1024,
+})
   .split('\n')
   .filter(file => /\.[cm]?tsx?$/.test(file) && !/(\/tests?\/|\.test\.|\.spec\.|\.d\.ts$|\/vendor\/)/.test(file))
   .sort();
@@ -82,7 +84,7 @@ const owners = [
   'usage',
   'lessons',
   'voice',
-  'catalogs',
+  'registry',
   'mcp',
   'skills',
   'shells',
@@ -104,7 +106,6 @@ const moduleName = (file: string) =>
   file.match(/\/runtime\/mounts\/([^/.]+)/)?.[1] ??
   file.match(/\/(?:lib|adapters|modules|features)\/([^/]+)/)?.[1]?.replace(/\.tsx?$/, '') ??
   'host';
-
 /** Ordered source/semantic ownership rules, transcribed from redesign §8 and split responsibilities in §2.3. */
 function ownerOf(file: string, what = ''): string {
   const text = `${what} ${file}`.toLowerCase();
@@ -128,8 +129,8 @@ function ownerOf(file: string, what = ''): string {
     ],
     [/task[_. -]|\/board|board-|merge-gate|workflow|lane[-/ ]|tasks\.json/, 'board'],
     [
-      /\/v1\/shared\/|\/catalog|catalog[_ -]|shared-catalog|catalog-members|catalog-links|catalog-install|catalog-share/,
-      'catalogs',
+      /\/v1\/shared\/|\/registry|registry[_ -]|shared-registry|registry-members|registry-links|registry-install|registry-share/,
+      'registry',
     ],
     [/\bmcp\b|mcp[_-]/, 'mcp'],
     [/lesson|learning/, 'lessons'],
@@ -165,8 +166,8 @@ function ownerOf(file: string, what = ''): string {
   if (/\/fleet\/setup/.test(semantic)) return 'onboarding';
   if (/\/diagnostics\/profile/.test(semantic)) return 'usage';
   if (/\/skill-installs/.test(semantic)) return 'skills';
-  // The Add skills page lists the skills of the catalogs this device subscribes to: Catalogs' page, reached from Skills' slot.
-  if (/add-skills-page\.tsx/.test(file) || what === "screen 'add-skills'") return 'catalogs';
+  // The Add skills page lists the skills of the catalogs this device subscribes to: Registry' page, reached from Skills' slot.
+  if (/add-skills-page\.tsx/.test(file) || what === "screen 'add-skills'") return 'registry';
   if (/agent-pins\.json/.test(semantic)) return 'ferrets';
   if (/\bboard(?:[ ._-]|$)|boardimporter|cardstarts|unfiledrefiler/.test(semantic)) return 'board';
   if (/sweepdeadlines/.test(semantic)) return 'asks';
@@ -236,7 +237,6 @@ function ownerOf(file: string, what = ''): string {
   if (file.startsWith('packages/cli/')) return 'cli';
   return 'UNPLACED';
 }
-
 function renamed(what: string): string {
   return (
     what
@@ -258,7 +258,7 @@ function renamed(what: string): string {
 }
 /**
  * Owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0, with the "from this machine" group of the Add
- * skills page. The page itself stays, as Catalogs' (its catalogs group), so only the machine group's file is removed.
+ * skills page. The page itself stays, as Registry' (its catalogs group), so only the machine group's file is removed.
  */
 const REMOVED_BY_OWNER = 'removed by design (owner decision !A466, 2026-11-08: the local skill copy is gone)';
 const OWNER_REMOVED = /local-skill-install|machine-skills-group\.tsx/;
@@ -393,9 +393,9 @@ const REOWNED: Readonly<Record<string, string>> = {
   'J-0019': 'board',
   'J-0025': 'board',
   'J-0065': 'board',
-  // The catalog members' sweep and the member join gate's timer are Catalogs'.
-  'J-0022': 'catalogs',
-  'J-0136': 'catalogs',
+  // The catalog members' sweep and the member join gate's timer are Registry'.
+  'J-0022': 'registry',
+  'J-0136': 'registry',
   // The agent clearer's sweep and the agenda's nudge timer are Agenda's.
   'J-0009': 'agenda',
   'J-0134': 'agenda',
@@ -415,7 +415,7 @@ const REOWNED: Readonly<Record<string, string>> = {
   'S-0370': 'app',
   'S-0381': 'app',
   'S-0371': 'conversation',
-  'S-0382': 'catalogs',
+  'S-0382': 'registry',
   'S-0373': 'onboarding',
   'V-0241': 'onboarding',
   // Parity rows filed under Ferrets whose 5.0 code is another owner's (Ferrets may not import it): re-owned, none removed

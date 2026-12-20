@@ -19,6 +19,7 @@ import {
   WardenFailoverPolicySchema,
   WardenGuardConfigSchema,
   WardenJevActsSchema,
+  WardenLadderStepSchema,
   WardenLayerStatusSchema,
   WardenLayersSchema,
   WardenLeaveDurationSchema,
@@ -109,6 +110,9 @@ const LivenessLedgerSchema = z.object({
   lastSubprocessAt: InstantSchema.optional(),
   lastPaneChangeAt: InstantSchema.optional(),
   lastMeaningfulPaneAt: InstantSchema.optional(),
+  lastActiveWorkAt: InstantSchema.optional(),
+  lastFooterOnlyAt: InstantSchema.optional(),
+  lastRealChildAt: InstantSchema.optional(),
   subprocessSince: InstantSchema.optional(),
   subprocessKey: z.string().min(1).optional(),
 });
@@ -505,6 +509,7 @@ export const WardenStatusViewSchema = z.object({
   history: z.array(WardenDayStatsSchema).optional(),
   actionTotals: z.array(WardenActionTallySchema).optional(),
   reviveTotals: WardenReviveResultsSchema.optional(),
+  ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
 });
 export type WardenStatusView = z.infer<typeof WardenStatusViewSchema>;

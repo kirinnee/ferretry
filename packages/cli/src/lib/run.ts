@@ -2,50 +2,13 @@
  * The router: one `fy` invocation, from argv to an exit code. The shell holds no feature: it resolves a verb line
  * against the manifests' declarations, opens the guarded client, and hands the plugin's own `cli` half the call.
  */
-import { skeletonSentence } from '@ferretry/kernel/contract';
 import type { VerbHandler } from '@ferretry/kernel/manifest';
 import { declaredSwitches, parseArgs } from './argv.ts';
+import { runAddedCommand } from './added-commands.ts';
 import { renamedPointer } from './renamed-verbs.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
 import { AS_OWNER_NOTE, inPane } from './credential.ts';
-import { askVerb } from './commands/ask.ts';
-import {
-  daemonInstall,
-  daemonLogs,
-  daemonReset,
-  daemonRestart,
-  daemonStart,
-  daemonStatus,
-  daemonStop,
-  daemonUninstall,
-  daemonWhich,
-} from './commands/daemon.ts';
-import {
-  configCheckVerb,
-  configConfirmVerb,
-  configGuideVerb,
-  configPathVerb,
-  configSchemaVerb,
-  configShowVerb,
-  configStatusVerb,
-  configWriteVerb,
-} from './commands/config.ts';
-import { daemonName } from './commands/daemon-name.ts';
-import { daemonSimple } from './commands/daemon-simple.ts';
-import { doctorVerb } from './commands/doctor.ts';
-import { pluginInstall, pluginList, pluginOff, pluginOn, pluginShow } from './commands/plugin.ts';
-import {
-  machineCloneVerb,
-  machineExportVerb,
-  machineInstallVerb,
-  machineSetVerb,
-  machineShowVerb,
-} from './commands/machine.ts';
-import { setupVerb } from './commands/setup.ts';
-import { statuslineVerb } from './commands/statusline.ts';
-import { purgeVerb } from './commands/purge.ts';
-import { wordsVerb } from './commands/words.ts';
-import { updateVerb } from './commands/update.ts';
+import { leadingFlags } from './entry/leading.ts';
 import { EXIT, reportFailure, ShellError } from './errors.ts';
 import { lazyClient } from './lazy-client.ts';
 import { undeclaredOption } from './option-guard.ts';
@@ -57,71 +20,51 @@ import { forwardNewToLink } from './forwards.ts';
 import { buildVerbTable, expandAlias, resolveVerb, type VerbEntry, type VerbTable } from './verbs.ts';
 import type { CliWorld } from './world.ts';
 
-/** The shell's own verb lines and their handlers. The line is the key, exactly as `shellVerbLines` (verbs.ts) spells it. */
-const SHELL_HANDLERS: Readonly<Record<string, ShellVerb>> = {
-  'plugin list': pluginList,
-  'plugin show': pluginShow,
-  'plugin on': pluginOn,
-  'plugin off': pluginOff,
-  'plugin add': pluginInstall,
-  'plugin remove': pluginInstall,
-  'plugin check': pluginInstall,
-  words: wordsVerb,
-  purge: purgeVerb,
-  doctor: doctorVerb,
-  'config check': configCheckVerb,
-  'config path': configPathVerb,
-  'config schema': configSchemaVerb,
-  'config status': configStatusVerb,
-  'config show': configShowVerb,
-  'config write': configWriteVerb,
-  'config confirm': configConfirmVerb,
-  'config guide': configGuideVerb,
-  'daemon status': daemonStatus,
-  'daemon start': daemonStart,
-  'daemon stop': daemonStop,
-  'daemon restart': daemonRestart,
-  'daemon install': daemonInstall,
-  'daemon uninstall': daemonUninstall,
-  'daemon logs': daemonLogs,
-  'daemon which': daemonWhich,
-  'daemon reset': daemonReset,
-  'daemon name': daemonName,
-  'daemon simple': daemonSimple,
-  ask: askVerb,
-  machine: machineShowVerb,
-  'machine set': machineSetVerb,
-  'machine install': machineInstallVerb,
-  'machine export': machineExportVerb,
-  'machine clone': machineCloneVerb,
-  setup: setupVerb,
-  update: updateVerb,
-  statusline: statuslineVerb,
+/**
+ * The shell's own verb lines and the loaders of their handlers. The line is the key, exactly as `shellVerbLines`
+ * (verbs.ts) spells it. Each handler is imported only when its verb runs: the shell's verbs reach the daemon controller,
+ * the config files and the kernel's contracts, and a `fy send` must not evaluate any of them.
+ */
+const SHELL_HANDLERS: Readonly<Record<string, () => Promise<ShellVerb>>> = {
+  'plugin list': async () => (await import('./commands/plugin.ts')).pluginList,
+  'plugin show': async () => (await import('./commands/plugin.ts')).pluginShow,
+  'plugin on': async () => (await import('./commands/plugin.ts')).pluginOn,
+  'plugin off': async () => (await import('./commands/plugin.ts')).pluginOff,
+  'plugin add': async () => (await import('./commands/plugin.ts')).pluginInstall,
+  'plugin remove': async () => (await import('./commands/plugin.ts')).pluginInstall,
+  'plugin check': async () => (await import('./commands/plugin.ts')).pluginInstall,
+  words: async () => (await import('./commands/words.ts')).wordsVerb,
+  purge: async () => (await import('./commands/purge.ts')).purgeVerb,
+  doctor: async () => (await import('./commands/doctor.ts')).doctorVerb,
+  'config check': async () => (await import('./commands/config.ts')).configCheckVerb,
+  'config path': async () => (await import('./commands/config.ts')).configPathVerb,
+  'config schema': async () => (await import('./commands/config.ts')).configSchemaVerb,
+  'config status': async () => (await import('./commands/config.ts')).configStatusVerb,
+  'config show': async () => (await import('./commands/config.ts')).configShowVerb,
+  'config write': async () => (await import('./commands/config.ts')).configWriteVerb,
+  'config confirm': async () => (await import('./commands/config.ts')).configConfirmVerb,
+  'config guide': async () => (await import('./commands/config.ts')).configGuideVerb,
+  'daemon status': async () => (await import('./commands/daemon.ts')).daemonStatus,
+  'daemon start': async () => (await import('./commands/daemon.ts')).daemonStart,
+  'daemon stop': async () => (await import('./commands/daemon.ts')).daemonStop,
+  'daemon restart': async () => (await import('./commands/daemon.ts')).daemonRestart,
+  'daemon install': async () => (await import('./commands/daemon.ts')).daemonInstall,
+  'daemon uninstall': async () => (await import('./commands/daemon.ts')).daemonUninstall,
+  'daemon logs': async () => (await import('./commands/daemon.ts')).daemonLogs,
+  'daemon which': async () => (await import('./commands/daemon.ts')).daemonWhich,
+  'daemon reset': async () => (await import('./commands/daemon.ts')).daemonReset,
+  'daemon name': async () => (await import('./commands/daemon-name.ts')).daemonName,
+  'daemon simple': async () => (await import('./commands/daemon-simple.ts')).daemonSimple,
+  ask: async () => (await import('./commands/ask.ts')).askVerb,
+  machine: async () => (await import('./commands/machine.ts')).machineShowVerb,
+  'machine set': async () => (await import('./commands/machine.ts')).machineSetVerb,
+  'machine install': async () => (await import('./commands/machine.ts')).machineInstallVerb,
+  'machine export': async () => (await import('./commands/machine.ts')).machineExportVerb,
+  'machine clone': async () => (await import('./commands/machine.ts')).machineCloneVerb,
+  setup: async () => (await import('./commands/setup.ts')).setupVerb,
+  update: async () => (await import('./commands/update.ts')).updateVerb,
+  statusline: async () => (await import('./commands/statusline.ts')).statuslineVerb,
 };
-
-/** Flags before the verb. `--help` and `--version` anywhere in the leading flags answer at once. */
-interface Leading {
-  readonly asOwner: boolean;
-  readonly help: boolean;
-  readonly version: boolean;
-  readonly rest: readonly string[];
-}
-
-function leadingFlags(argv: readonly string[]): Leading | string {
-  let asOwner = false;
-  let help = false;
-  let version = false;
-  let index = 0;
-  for (; index < argv.length; index += 1) {
-    const token = argv[index] as string;
-    if (!token.startsWith('-')) break;
-    if (token === '--as-owner') asOwner = true;
-    else if (token === '--help' || token === '-h') help = true;
-    else if (token === '--version' || token === '-v') version = true;
-    else return token;
-  }
-  return { asOwner, help, version, rest: argv.slice(index) };
-}
 
 /**
  * Whether the words after a verb ask for its help: `--help` or `-h` anywhere before `--`, with or without a value
@@ -233,8 +176,6 @@ export async function runFy(argv: readonly string[], world: CliWorld): Promise<n
 
 async function dispatch(argv: readonly string[], world: CliWorld): Promise<number> {
   const { io, identity } = world;
-  const table = buildVerbTable(world.registry);
-  const surfaces = surfacesOf(world.registry);
   const leading = leadingFlags(argv);
   if (typeof leading === 'string') {
     io.err(`unknown option ${leading}; try \`${identity.binary} --help\`\n`);
@@ -244,10 +185,15 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     io.out(`${identity.version}\n`);
     return EXIT.ok;
   }
+  // Built after the version answer: `fy --version` needs neither.
+  const table = buildVerbTable(world.registry);
+  const surfaces = surfacesOf(world.registry);
   if (leading.help || leading.rest.length === 0) {
     io.out(`${renderRootHelp(identity.binary, table, { ...surfaces.titles })}\n`);
     return EXIT.ok;
   }
+  if (/^x-[a-z][a-z0-9-]{0,39}$/u.test(leading.rest[0] ?? ''))
+    return await runAddedCommand(leading.rest, world, leading.asOwner, surfaces);
   const asked = helpRequest(table, leading.rest);
   if (asked !== undefined) {
     if (asked.kind === 'unknown') return unknownVerb(world, asked.resolution);
@@ -319,7 +265,7 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   };
 
   if (entry.owner === 'shell') {
-    const handler = SHELL_HANDLERS[entry.line];
+    const handler = await SHELL_HANDLERS[entry.line]?.();
     if (handler === undefined) throw new ShellError(`${identity.binary} has no handler for "${entry.line}"`);
     const context: ShellContext = {
       world,
@@ -361,13 +307,14 @@ async function runPluginVerb(
   const { io, identity } = world;
   const plugin = world.registry.plugins.find(candidate => candidate.id === entry.owner);
   if (plugin === undefined) throw new ShellError(`no plugin "${entry.owner}" declares "${entry.line}"`);
-  const half = await plugin.load();
+  const [half, manifest] = await Promise.all([plugin.load(), plugin.manifest()]);
   if (half.skeleton === true || half.build === undefined) {
-    io.err(`${skeletonSentence(plugin.manifest.title)}\n`);
+    const { skeletonSentence } = await import('@ferretry/kernel/contract');
+    io.err(`${skeletonSentence(plugin.facts.title)}\n`);
     return EXIT.unavailable;
   }
   const built = half.build({
-    manifest: plugin.manifest,
+    manifest,
     // The client opens lazily: a verb that never calls the daemon never reads a credential.
     client: lazyClient(deps, plugin.id, surfaces, inPane(world.environment)),
     io,
@@ -380,13 +327,13 @@ async function runPluginVerb(
     stdin: () => world.host.stdin(),
     ...(world.promptHidden === undefined ? {} : { promptHidden: world.promptHidden }),
     env: pluginEnvironment(world.environment, world.host.cwd()),
-    readEnvironment: names => declaredEnvironment(world.environment, plugin.manifest.permissions?.cliEnvReads, names),
-    ownState: world.host.ownState(plugin.manifest),
+    readEnvironment: names => declaredEnvironment(world.environment, plugin.facts.cliEnvReads, names),
+    ownState: world.host.ownState(manifest),
   });
   const handler = (built.verbs as Readonly<Record<string, VerbHandler | undefined>>)[entry.line];
   if (handler === undefined)
     throw new ShellError(
-      `${plugin.manifest.title} declares "${entry.line}" but its ${identity.binary} half implements none`,
+      `${plugin.facts.title} declares "${entry.line}" but its ${identity.binary} half implements none`,
     );
   return await handler(invocation);
 }

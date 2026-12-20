@@ -8,7 +8,7 @@ import {
 import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { KEPT_WORDS_MAX_BYTES, type KeptFragment, type KeptWords, utf8Bytes } from '../../../contract/index.ts';
 import type { StreamRegistry } from './registry.ts';
-import type { SendMessage } from './deliver.ts';
+import type { SendMessage } from './send-now.ts';
 
 /**
  * KEPT WORDS (V-5, PLAN §3.5). A turn cancelled because the phone went silent at send time is KEPT for 10 minutes for that

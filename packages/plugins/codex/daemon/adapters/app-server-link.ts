@@ -130,8 +130,9 @@ interface Connection {
   cancelBeat: (() => void) | undefined;
   phase: Phase;
   head: Uint8Array;
-  /** Events heard before the resume answered: they come AFTER the snapshot that re-states the thread, in order. */
+  /** Events held while opening. The reply's wire position separates older events from newer ones. */
   readonly held: CodexEvent[];
+  snapshotAt: number;
 }
 
 interface Subscription {
@@ -267,10 +268,11 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
       phase: 'upgrading',
       head: new Uint8Array(0),
       held: [],
+      snapshotAt: 0,
     };
     this.#connection = connection;
     // The proxy's own words are not read: it is a byte pipe, and what it says on stderr may name a path.
-    void this.#discard(child.stderr);
+    void this.#discard(child);
     const gone = (): void => this.#lost(connection, 'the proxy exited');
     child.exited.then(gone, gone);
     void this.#pump(connection);
@@ -280,12 +282,29 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     );
   }
 
-  /** Let go of a stream nobody reads; a stream that cannot be cancelled is already finished. */
-  async #discard(stream: ReadableStream<Uint8Array>): Promise<void> {
+  /** Drain without retaining or logging diagnostics. Closing this pipe can kill a proxy that writes a warning. */
+  async #discard(child: ChildHandle): Promise<void> {
+    const reader = child.stderr.getReader();
+    let done = false;
+    let cancelGrace: (() => void) | undefined;
+    const afterExit = (): void => {
+      if (done) return;
+      // A descendant can inherit fd 2 after the proxy exits. Drain its final bytes, then release our retired pipe.
+      cancelGrace = this.#options.clock.after(milliseconds(REAP_GRACE_MS), () => {
+        void reader.cancel().catch(() => undefined);
+      });
+    };
+    void child.exited.then(afterExit, afterExit);
     try {
-      await stream.cancel();
+      while (!(await reader.read()).done) {
+        // Discard each chunk as it arrives; even an unbounded diagnostic stream uses bounded memory.
+      }
     } catch {
-      // Nothing to release.
+      // The proxy's diagnostics cannot break its protocol connection.
+    } finally {
+      done = true;
+      cancelGrace?.();
+      reader.releaseLock();
     }
   }
 
@@ -345,10 +364,13 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     this.#attempts = 0;
     this.#state = 'ready';
     this.#log({ event: 'ready' });
-    // The stream's gap marker comes BEFORE the snapshot: the view ends its open drafts on the first and re-states the
-    // thread on the second.
+    // Older handshake events cannot overwrite the authoritative snapshot. A reply and NEW events can share one read,
+    // so use the reply's wire position, rather than the later async handshake continuation, as the boundary.
+    // The gap belongs to the old socket: it must precede EVERY event heard on this one, including before resume replied.
     if (this.#everReady) this.#emit({ type: 'reconnected', threadId });
     this.#everReady = true;
+    const older = connection.held.splice(0, connection.snapshotAt);
+    for (const event of older) this.#emit(event);
     this.#emit(snapshot);
     for (const event of connection.held.splice(0)) this.#emit(event);
   }
@@ -408,6 +430,8 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
           this.#log({ event: 'late-reply', id: outcome.id });
           return;
         }
+        if (connection.phase === 'handshaking' && connection.waiters.get(outcome.id)?.method === 'thread/resume')
+          connection.snapshotAt = connection.held.length;
         this.#settle(
           connection,
           outcome.id,
@@ -444,8 +468,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
         // An event. The server writes every thread's notifications to every client, so only this ferret's thread (and
         // the account's own `threadId: null` events) go on.
         if (message.threadId !== null && message.threadId !== this.#options.threadId) return;
-        // Behind the resume reply in the same read, an event can arrive before the handshake has finished: it waits for
-        // the snapshot (bounded by the connect deadline), so the stream always reads snapshot first.
+        // The handshake emits events on the correct side of its snapshot, even when they share the reply's read.
         if (connection.phase === 'ready') this.#emit(message);
         else connection.held.push(message);
     }

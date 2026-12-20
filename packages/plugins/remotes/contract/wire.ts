@@ -11,7 +11,7 @@ import { z } from 'zod';
 export const REMOTES_PROTOCOL = 'ferretry-remotes/1';
 
 /** What a worker may offer to run. A name not in this list is refused at the hello, never stored. */
-export const REMOTE_CAPABILITIES = ['android', 'ios', 'watchos', 'browser', 'proxy'] as const;
+export const REMOTE_CAPABILITIES = ['android', 'ios', 'ipados', 'watchos', 'browser', 'proxy'] as const;
 export type RemoteCapability = (typeof REMOTE_CAPABILITIES)[number];
 
 /** A hello is a name and a short list; anything bigger is not a hello. */
@@ -19,6 +19,8 @@ export const HELLO_MAX_BYTES = 2_048;
 export const WORKER_NAME_MAX = 64;
 /** The most of one capability a worker can say it has (phones on one machine): a bound, not a promise. */
 export const MAX_COUNT = 64;
+/** The most a hello's count may SAY before it is not a count at all: a number past `MAX_COUNT` but within this is clipped to it, with a note. */
+export const MAX_COUNT_SAID = 1_000_000;
 
 const NO_CONTROL_CHARACTERS = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u;
 
@@ -35,8 +37,11 @@ export const HelloShape = z.strictObject({
     .array(z.string().max(64))
     .min(1)
     .max(REMOTE_CAPABILITIES.length * 2),
-  /** How many of each it can run (`android` × 3), for names it also offered. Optional: a worker with one of each says nothing. */
-  counts: z.record(z.string().max(64), z.number().int().min(1).max(MAX_COUNT)).optional(),
+  /**
+   * How many of each it can run (`android` × 3), for names it also offered. Optional: a worker with one of each says nothing.
+   * A count past {@link MAX_COUNT} is CAPPED by `parseHello` (and said so), never refused: a big phone farm still links.
+   */
+  counts: z.record(z.string().max(64), z.number().int().min(1).max(MAX_COUNT_SAID)).optional(),
 });
 
 export interface Hello {
@@ -48,10 +53,22 @@ export interface Hello {
 export type Counts = Readonly<Partial<Record<RemoteCapability, number>>>;
 
 export type HelloParse =
-  | { readonly ok: true; readonly hello: Hello }
+  | { readonly ok: true; readonly hello: Hello; readonly notes?: readonly string[] }
   | { readonly ok: false; readonly sentence: string };
 
 const refuse = (sentence: string): HelloParse => ({ ok: false, sentence });
+
+/**
+ * The shape of a paired device's id. Access owns it (`PairedDeviceIdSchema`); a plugin contract may not import another's, so this
+ * copy is pinned to that schema by `tests/unit/hello.test.ts`, which fails the moment the two disagree.
+ */
+const DEVICE_ID_SHAPE = /^fy_device_id_[A-Za-z0-9_-]{22}$/u;
+
+/**
+ * Whether a machine reference is SHAPED like a paired device's id. Such a reference names a worker by the id its session proved
+ * and never by anything a worker said, so a worker may not call itself one and a lookup never reads one as a name.
+ */
+export const isDeviceIdShaped = (text: string): boolean => DEVICE_ID_SHAPE.test(text);
 
 /** Reads a worker's first text frame. Every failure is ONE sentence the worker's log can print; nothing here throws. */
 export function parseHello(text: string): HelloParse {
@@ -67,6 +84,10 @@ export function parseHello(text: string): HelloParse {
     return refuse(
       `The first message must be a hello: {"t":"hello","protocol":"${REMOTES_PROTOCOL}","name":"…","capabilities":[…]}.`,
     );
+  if (isDeviceIdShaped(parsed.data.name))
+    return refuse(
+      'A worker cannot call itself by a device id: its identity is the device id its session proved, never a name it says.',
+    );
   const known: RemoteCapability[] = [];
   for (const offered of parsed.data.capabilities) {
     const capability = REMOTE_CAPABILITIES.find(name => name === offered);
@@ -78,14 +99,20 @@ export function parseHello(text: string): HelloParse {
     known.push(capability);
   }
   const counts: Partial<Record<RemoteCapability, number>> = {};
+  const notes: string[] = [];
   for (const [named, count] of Object.entries(parsed.data.counts ?? {})) {
     const capability = known.find(name => name === named);
     if (capability === undefined) return refuse(`This worker counts ${JSON.stringify(named)}, which it did not offer.`);
-    counts[capability] = count;
+    counts[capability] = Math.min(count, MAX_COUNT);
+    if (count > MAX_COUNT)
+      notes.push(
+        `This worker said ${count} for ${capability}; Ferretry lists at most ${MAX_COUNT}, so it shows ${MAX_COUNT}.`,
+      );
   }
   return {
     ok: true,
     hello: { name: parsed.data.name, capabilities: known, ...(Object.keys(counts).length === 0 ? {} : { counts }) },
+    ...(notes.length === 0 ? {} : { notes }),
   };
 }
 
@@ -95,6 +122,8 @@ export const WelcomeSchema = z.strictObject({
   protocol: z.literal(REMOTES_PROTOCOL),
   /** The worker's own id: its device id, as the owner's Machines list names it. */
   worker: z.string().min(1),
+  /** Sentences for the worker's own log: what the daemon changed about its hello (a count clipped). Absent when nothing was. */
+  notes: z.array(z.string().max(200)).max(8).optional(),
 });
 export type Welcome = z.infer<typeof WelcomeSchema>;
 

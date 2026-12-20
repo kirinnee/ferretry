@@ -159,9 +159,11 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
     return cut;
   }, scope);
 
+// `dev` is a shell a ferret is using, so its tab carries the in-use dot (role img, "in use") and the tab's name is "dev in use".
+const DEV_TAB = 'dev in use';
 /** Shows a tab by its label: every tab is in the one row, which scrolls sideways, so a press brings it into view. */
 const instanceLabel = (label: string): string =>
-  label === 'Terminals' ? 'dev' : label === 'Browser' ? 'Invoice 88' : label;
+  label === 'Terminals' ? DEV_TAB : label === 'Browser' ? 'Invoice 88' : label;
 const pickTab = async (tab: Page, label: string): Promise<void> => {
   await tab.getByRole('tab', { name: instanceLabel(label), exact: true }).click();
 };
@@ -679,15 +681,27 @@ describe('open instances replace the kind row', () => {
             .locator('[data-instance-pill="conversation.queue"] [data-close-instance]')
             .boundingBox();
           const plusBox = await tab.locator('[data-phone-new-tab]').boundingBox();
+          // The phone grid button (T6) sits between the list and +; the gap is to whichever control comes first.
+          const grid = tab.locator('[data-side-tab-row] [data-instance-grid-open]');
+          const gridBox = (await grid.count()) === 0 ? null : await grid.first().boundingBox();
           if (listBox === null || closeBox === null || plusBox === null) throw new Error('instance controls missing');
+          const nextBox = gridBox ?? plusBox;
           expect(closeBox.x).toBeGreaterThanOrEqual(listBox.x);
           expect(closeBox.x + closeBox.width, 'selected × stays inside the scroller').toBeLessThanOrEqual(
             listBox.x + listBox.width + 0.5,
           );
-          expect(plusBox.x - listBox.x - listBox.width, 'gap before pinned +').toBeGreaterThanOrEqual(4);
-          expect(plusBox.x - listBox.x - listBox.width).toBeLessThanOrEqual(6.5);
+          expect(
+            nextBox.x - listBox.x - listBox.width,
+            'gap before the first control after the list',
+          ).toBeGreaterThanOrEqual(4);
+          expect(nextBox.x - listBox.x - listBox.width).toBeLessThanOrEqual(6.5);
+          // The + still sits right after the grid button when there is one.
+          if (gridBox !== null)
+            expect(plusBox.x - gridBox.x - gridBox.width, 'the pinned + follows the grid button').toBeLessThanOrEqual(
+              6.5,
+            );
           if (viewport.phone) {
-            // The glyph is small but the hit area is a thumb: every × is at least 44 x 44, and the bar did not grow for it.
+            // The glyph is small and so is the slot (owner, 19 Dec: "the tab × much smaller"): every × keeps a box of at least 24 x 24 (WCAG 2.5.8), and the row is one slim line.
             const boxes = await tab.locator('[data-side-tab-row] [data-close-instance]').evaluateAll(nodes =>
               nodes.map(node => {
                 const box = node.getBoundingClientRect();
@@ -696,31 +710,35 @@ describe('open instances replace the kind row', () => {
             );
             expect(boxes.length).toBeGreaterThan(0);
             for (const box of boxes) {
-              expect(box.width, '× hit area width').toBeGreaterThanOrEqual(44);
-              expect(box.height, '× hit area height').toBeGreaterThanOrEqual(44);
+              expect(box.width, '× hit area width').toBeGreaterThanOrEqual(24);
+              expect(box.height, '× hit area height').toBeGreaterThanOrEqual(24);
             }
             const bar = await tab.locator('[data-side-tab-row]').boundingBox();
-            // 49px at 390 before the 44px hit area, and still 49px with it.
-            expect(bar?.height ?? 99, 'the 44px hit area does not grow the bar').toBeLessThanOrEqual(49.5);
+            // 49px at 390 before the density pass, 33px after it.
+            expect(bar?.height ?? 99, 'the slim tab row').toBeLessThanOrEqual(36);
           }
           await shot(tab, viewport, mode, 'many-instances');
-          // INTERIM (T3): a shell asks before it ends. Declining keeps the tab; accepting closes it.
-          const asked: string[] = [];
-          let answer = false;
-          tab.on('dialog', dialog => {
-            asked.push(dialog.message());
-            void (answer ? dialog.accept() : dialog.dismiss());
-          });
+          // A terminal a ferret is using asks before it closes (the shared in-app ask); keeping it leaves the tab.
+          const ask = tab.getByRole('dialog', { name: 'Close dev?' });
           await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
-          await tab.waitForTimeout(300);
-          expect(asked[0], 'asks before ending the shell').toContain('This ends its shell process');
-          expect(await tab.getByRole('tab', { name: 'dev', exact: true }).count(), 'declined: the tab stays').toBe(1);
-          answer = true;
+          await ask.waitFor();
+          expect(await ask.textContent(), 'says who is using it').toContain(
+            'Kit is using this terminal. Closing stops its command.',
+          );
+          await ask.locator('[data-close-ask-keep]').click();
+          await ask.waitFor({ state: 'detached' });
+          expect(await tab.getByRole('tab', { name: DEV_TAB, exact: true }).count(), 'kept: the tab stays').toBe(1);
           await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
-          await tab.getByRole('tab', { name: 'dev', exact: true }).waitFor({ state: 'detached' });
+          await ask.waitFor();
+          await ask.locator('[data-close-ask-close]').click();
+          await tab.getByRole('tab', { name: DEV_TAB, exact: true }).waitFor({ state: 'detached' });
+          // An idle shell closes at once, with no question.
+          await tab.getByRole('button', { name: 'Close logs', exact: true }).click();
+          await tab.getByRole('tab', { name: 'logs', exact: true }).waitFor({ state: 'detached' });
+          expect(await tab.getByRole('dialog').count(), 'no question for an idle shell').toBe(0);
           await tab.getByRole('button', { name: 'Close Invoice 88', exact: true }).click();
           await tab.getByRole('tab', { name: 'Invoice 88', exact: true }).waitFor({ state: 'detached' });
-          expect(await tab.getByRole('tab', { name: 'logs', exact: true }).count()).toBe(1);
+          expect(await tab.getByRole('tab', { name: 'logs', exact: true }).count()).toBe(0);
         } finally {
           await close();
         }

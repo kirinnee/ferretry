@@ -317,6 +317,10 @@ function serviceOf(
         seen.push(`check ${subject.id}`);
         return statusOf(subject.id);
       },
+      renewCodex: async subject => {
+        seen.push(`renew ${subject.id}`);
+        return 'advanced';
+      },
     },
     email: async () => undefined,
     machineName: () => 'box',
@@ -367,6 +371,22 @@ describe('FleetCredentialsService — listing', () => {
         reason: '"glm" is authenticated by its environment variables, so there is nothing to sign in to.',
       },
     });
+  });
+
+  it('should publish a dead host login as "Signed out — sign in again" and every other login that needs sign-in as before', async () => {
+    const { service } = serviceOf({
+      status: {
+        view: async subject => statusOf(subject.id, subject.id === 'codex-team' ? 'ready' : 'needs_sign_in'),
+        observe: async subject => statusOf(subject.id),
+        checkNow: async subject => statusOf(subject.id),
+        renewCodex: async () => 'unchanged',
+      },
+    });
+    const list = await service.list();
+    const label = (id: string) => list.logins.find(login => login.id === id)?.status.label;
+    should(label('claude-you')).equal('Signed out — sign in again');
+    should(label('claude-work')).equal('Needs sign-in');
+    should(label('codex-team')).equal('Ready');
   });
 
   it('should carry the health job’s sign-in counter and ended level on a row, and nothing for a login it holds none for', async () => {
@@ -429,6 +449,7 @@ describe('FleetCredentialsService — listing', () => {
         },
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        renewCodex: async () => 'unchanged',
       },
     });
     const outcomes = await Promise.allSettled([service.list(), service.list()]);
@@ -592,6 +613,21 @@ describe('FleetCredentialsService — the usage pass and Check now', () => {
   });
 });
 
+describe('FleetCredentialsService — the refresher’s renewal', () => {
+  it('should renew through the status service and answer its closed word, and never a harness launch of its own', async () => {
+    const { service, seen } = serviceOf();
+    should(await service.renewAhead('claude-work')).equal('advanced');
+    should(seen).eql(['renew claude-work']);
+  });
+
+  it('should say unavailable for a login that does not exist or has nothing to renew, never throw', async () => {
+    const { service } = serviceOf();
+    should(await service.renewAhead('nobody')).equal('unavailable');
+    should(await service.renewAhead('glm')).equal('unavailable');
+    should(await serviceOf({}, NO_PATHS).service.renewAhead('claude-work')).equal('unavailable');
+  });
+});
+
 describe('FleetCredentialsService — signing out', () => {
   const afterLogout = (word: 'ready' | 'needs_sign_in', code: number | string = 0) => {
     let signedOut = false;
@@ -601,6 +637,7 @@ describe('FleetCredentialsService — signing out', () => {
         view: async subject => statusOf(subject.id, signedOut ? word : 'ready'),
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        renewCodex: async () => 'unchanged',
       },
       run: async spec => {
         ran.push(spec);

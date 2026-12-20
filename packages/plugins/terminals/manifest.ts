@@ -10,6 +10,7 @@ import {
   Runners,
   TerminalRoots,
 } from '@ferretry/core-ferrets/contract';
+import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import {
   AUDIT,
@@ -29,6 +30,7 @@ import {
   TerminalsConfigSchema,
   terminalsLoosens,
   PlacementPort,
+  HeldPipesPort,
   TerminalsPort,
   TerminalsStateSchema,
   TerminalWaitInputSchema,
@@ -44,6 +46,18 @@ export const JobAttachments = defineState({
   format: 1,
   schema: AttachmentsStateSchema,
   onDamaged: { narrower: 'no attachment is known; a running attach carries on and re-registers nothing' },
+});
+
+/**
+ * Held pipes (docs/security/held-pipes-same-user.md): `<ferret>/{in,out.jsonl,err.log,pid,start,exit,lock}`. The pipe and the
+ * folder are made by the daemon; the shell in the pane writes the rest.
+ */
+export const HeldPipeFolders = defineState({
+  name: 'held-pipes',
+  path: 'held-pipes/*',
+  store: 'opaque',
+  format: 1,
+  onDamaged: { narrower: 'a held child is not found again and a new one is started; none is ended by this' },
 });
 
 const GUARD_NONE_JOBS = {
@@ -77,7 +91,7 @@ export default definePlugin({
   kinds: ['tool', 'runner', 'command', 'view'],
   words: TERMINALS_WORDS,
 
-  provides: { terminals: TerminalsPort, placement: PlacementPort },
+  provides: { terminals: TerminalsPort, placement: PlacementPort, heldPipes: HeldPipesPort },
   /** Who holds terminals and where a ferret works (Ferrets); input cards a ferret raises (Vault). */
   needs: { ferrets: FerretsPort, vault: VaultPort },
   /**
@@ -85,7 +99,7 @@ export default definePlugin({
    * Agent control (core Ferrets, bound by the kernel): the owner's "What agents may control › Terminals" switch, read on
    * every terminal tool call; unbound, every agent terminal tool is refused (fail closed).
    */
-  uses: { conversation: ConversationPort, agentControl: AgentControlPort },
+  uses: { conversation: ConversationPort, agentControl: AgentControlPort, proxies: ProxiesPort },
 
   actions: {
     routes: [
@@ -643,6 +657,8 @@ export default definePlugin({
       JobFiles,
       /** The live `fy job attach` clients, so a move can ask a ferret's attachments to let go. */
       JobAttachments,
+      /** A held child's folder: its pipe, its output file, its pid and its exit. */
+      HeldPipeFolders,
     ],
     config: [
       defineConfig({
@@ -705,6 +721,9 @@ export default definePlugin({
       'ps',
       'stty',
       'getent',
+      /** Held pipes: `mkfifo` makes the pipe, `flock` execs the one cancellable writer (docs/security/held-pipes-same-user.md). */
+      'mkfifo',
+      'flock',
       'lsof',
       '/usr/bin/dscl',
     ],

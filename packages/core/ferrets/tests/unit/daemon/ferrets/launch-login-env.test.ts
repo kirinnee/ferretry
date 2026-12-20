@@ -32,6 +32,10 @@ function fixture(options: {
   readonly unknownSecrets?: readonly string[];
   readonly harness?: string;
   readonly subscriptionRefused?: boolean;
+  /** The Vault refuses the launch on a resolved secret's own program limit, with this sentence. */
+  readonly secretLimited?: string;
+  /** The Vault admitted the program it was first told; the program asked again at the final start must be that one. */
+  readonly admitsOnly?: boolean;
 }) {
   const registry = new FerretRegistry([]);
   const tokens = new FerretTokenDirectory();
@@ -43,6 +47,8 @@ function fixture(options: {
       : new FakeHarness(key);
   const runner = new FakeRunner();
   const asked: Env[] = [];
+  const programs: (string | undefined)[] = [];
+  const rechecked: string[] = [];
   let next = 0;
   const ports: FerretsPorts = {
     now: () => T0,
@@ -67,18 +73,31 @@ function fixture(options: {
     ...(options.loginEnv === undefined ? {} : { loginEnv: options.loginEnv }),
     ...(options.loginLaunchEnv === undefined ? {} : { loginLaunchEnv: options.loginLaunchEnv }),
     vault: {
-      childEnvironment: async (_ferret, env, refuseSubscription) => {
+      childEnvironment: async (_ferret, env, refuseSubscription, program) => {
+        programs.push(program);
         // Told to refuse a subscription exactly when the harness declares its refusal sentence.
         expect(refuseSubscription).toBe((harness as Harness).subscriptionRefusal !== undefined);
         asked.push({ ...env });
         if (options.subscriptionRefused) return err({ unknown: [], code: 'subscription_login' });
+        if (options.secretLimited !== undefined)
+          return err({ unknown: [], code: 'secret_limited', sentence: options.secretLimited });
         const unknown = options.unknownSecrets ?? [];
         return unknown.length > 0 ? err({ unknown: [...unknown] }) : ok(emptyChildEnvironment());
       },
     },
     asks: NO_ASKS,
   };
-  return { asked, harness, runner, ports, service: new FerretsService(registry, tokens, ports) };
+  if (options.admitsOnly === true)
+    ports.vault = {
+      ...ports.vault,
+      stillAdmitted: async (_env, program) => {
+        rechecked.push(program);
+        return program === programs[0]
+          ? undefined
+          : `API_KEY (project shop) may only be given to ${programs[0]}; ${program} is not it (the secret's program limit)`;
+      },
+    };
+  return { asked, programs, rechecked, harness, runner, ports, service: new FerretsService(registry, tokens, ports) };
 }
 
 const env =
@@ -388,6 +407,96 @@ describe('a ferret launch carries its login’s environment', () => {
     expect(started.error.reason).toBe('unknown secrets: MISSING');
   });
 
+  test('the Vault is told the program the launch runs, and a secret refused on its program limit refuses the launch with the Vault’s sentence', async () => {
+    const sentence =
+      'API_KEY (project shop) may only be given to curl; /usr/bin/fake-harness is not one of them (the secret’s program limit)';
+    const f = fixture({ loginEnv: env({ ANTHROPIC_AUTH_TOKEN: '${secret:API_KEY}' }), secretLimited: sentence });
+
+    const started = await f.service.start(
+      { folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+
+    expect(started.ok).toBe(false);
+    if (started.ok) return;
+    expect(started.error.code).toBe('refused');
+    expect(started.error.reason).toBe(sentence);
+    expect(f.programs).toEqual(['/usr/bin/fake-harness']);
+    expect(f.harness.launched).toHaveLength(0);
+  });
+
+  test('the program is read AGAIN at the final start: one that changed since admission is refused before the harness starts', async () => {
+    const f = fixture({ loginEnv: env({ TOKEN: '${secret:API_KEY}' }), admitsOnly: true });
+    let reads = 0;
+    f.harness.discover = (async () => ({
+      found: true,
+      binary: reads++ === 0 ? '/usr/bin/admitted' : '/home/other/replaced',
+      version: '1.0.0',
+    })) as unknown as typeof f.harness.discover;
+
+    const started = await f.service.start(
+      { folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+
+    expect(started.ok).toBe(false);
+    if (started.ok) return;
+    expect(started.error.code).toBe('refused');
+    expect(started.error.reason).toContain('/home/other/replaced is not it');
+    expect(f.programs).toEqual(['/usr/bin/admitted']);
+    expect(f.rechecked).toEqual(['/home/other/replaced']);
+    expect(f.harness.launched).toHaveLength(0);
+  });
+
+  test('an unchanged program is asked again and launches', async () => {
+    const f = fixture({ loginEnv: env({ TOKEN: '${secret:API_KEY}' }), admitsOnly: true });
+
+    const started = await f.service.start(
+      { folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+
+    expect(started.ok).toBe(true);
+    expect(f.rechecked).toEqual(['/usr/bin/fake-harness']);
+    expect(f.harness.launched).toHaveLength(1);
+  });
+
+  test('a launch that references no secret names no program, so nothing is discovered for it', async () => {
+    const f = fixture({ loginEnv: env({ PLAIN: 'value' }) });
+
+    const started = await f.service.start(
+      { folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+
+    expect(started.ok).toBe(true);
+    expect(f.programs).toEqual([undefined]);
+    expect(f.rechecked).toEqual([]);
+  });
+
+  test('a harness that cannot say where its program is names none the Vault can prove: an empty program', async () => {
+    const f = fixture({ loginEnv: env({ TOKEN: '${secret:API_KEY}' }) });
+    f.harness.discover = (async () => ({
+      found: false,
+      reason: 'not installed',
+    })) as unknown as typeof f.harness.discover;
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.programs).toEqual(['']);
+  });
+
+  test('a harness whose discovery throws names an empty program too, and the launch still reaches the Vault', async () => {
+    const f = fixture({ loginEnv: env({ TOKEN: '${secret:API_KEY}' }) });
+    f.harness.discover = (async () => {
+      throw new Error('probe failed');
+    }) as unknown as typeof f.harness.discover;
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.programs).toEqual(['']);
+  });
+
   test('the port is asked with the ferret’s own harness, so a codex ferret gets the codex half', async () => {
     const seen: string[] = [];
     const f = fixture({
@@ -483,5 +592,79 @@ describe('a ferret launch carries the environment Ferretry sets for its login’
     await f.service.start({ folder: '/work', harness: 'claude-code', by: 'owner' }, PERSON_ORIGIN);
 
     expect(asks).toBe(0);
+  });
+});
+
+describe('a harness that names the variables only its login may set', () => {
+  /** Copilot's rule in miniature: every provider variable, and the model, belong to the login alone. */
+  const PROVIDER_ONLY = (name: string): boolean => name.startsWith('COPILOT_PROVIDER') || name === 'COPILOT_MODEL';
+  const owning = (f: ReturnType<typeof fixture>) => {
+    Object.assign(f.harness, { loginOwnedEnv: PROVIDER_ONLY });
+  };
+  const start = (f: ReturnType<typeof fixture>) =>
+    f.service.start({ folder: '/work', harness: 'claude-code', login: 'own', by: 'owner' }, PERSON_ORIGIN);
+
+  test('an env or shell part cannot add a provider variable, nor override the login’s own value', async () => {
+    const f = fixture({
+      loginEnv: env({ COPILOT_MODEL: 'glm-5.4', COPILOT_PROVIDER_API_KEY: '${secret:ZAI_API_KEY}', KEEP: 'login' }),
+      parts: [
+        { kind: 'env', env: { COPILOT_MODEL: 'part-model', COPILOT_PROVIDER_BEARER_TOKEN: 'part-bearer', OTHER: '1' } },
+        {
+          kind: 'shell',
+          name: 'devshell',
+          env: { COPILOT_PROVIDER_API_KEY: 'shell-key', COPILOT_PROVIDER_TYPE: 'azure' },
+        },
+      ],
+    });
+    owning(f);
+    expect((await start(f)).ok).toBe(true);
+    expect(f.asked[0]).toMatchObject({ COPILOT_MODEL: 'glm-5.4', COPILOT_PROVIDER_API_KEY: '${secret:ZAI_API_KEY}' });
+    expect(f.asked[0]).not.toHaveProperty('COPILOT_PROVIDER_BEARER_TOKEN');
+    expect(f.asked[0]).not.toHaveProperty('COPILOT_PROVIDER_TYPE');
+    // Everything else of the login and the parts still arrives.
+    expect(f.asked[0]).toMatchObject({ KEEP: 'login', OTHER: '1' });
+  });
+
+  test('a pane-env part cannot add one either, and a login with none gives the child none', async () => {
+    const f = fixture({
+      loginEnv: env({ KEEP: 'login' }),
+      parts: [{ kind: 'pane-env', plugin: 'x', env: { COPILOT_MODEL: 'pane-model' } }],
+    });
+    owning(f);
+    expect((await start(f)).ok).toBe(true);
+    expect(f.asked[0]).not.toHaveProperty('COPILOT_MODEL');
+  });
+
+  test('a harness that names none leaves a part’s variables alone', async () => {
+    const f = fixture({ parts: [{ kind: 'env', env: { COPILOT_MODEL: 'part-model' } }] });
+    expect((await start(f)).ok).toBe(true);
+    expect(f.asked[0]?.COPILOT_MODEL).toBe('part-model');
+  });
+});
+
+describe('OpenCode’s provider variables are its login’s alone', () => {
+  /** OpenCode's rule in miniature: its own selectors and every provider key variable. */
+  const OWNED = (name: string): boolean => name.startsWith('OPENCODE_') || /_API_KEY$/u.test(name);
+  const start = (f: ReturnType<typeof fixture>) =>
+    f.service.start({ folder: '/work', harness: 'claude-code', login: 'own', by: 'owner' }, PERSON_ORIGIN);
+
+  test('no env, shell or pane part can override the login’s key, add another provider’s, or set a selector', async () => {
+    const f = fixture({
+      loginEnv: env({ ZHIPU_API_KEY: '${secret:ZAI_API_KEY}', KEEP: 'login' }),
+      parts: [
+        { kind: 'env', env: { ZHIPU_API_KEY: 'part-key', DEEPSEEK_API_KEY: 'part-deepseek', OPENCODE_CONFIG: '/x' } },
+        {
+          kind: 'shell',
+          name: 'devshell',
+          env: { ZHIPU_API_KEY: 'shell-key', OPENCODE_SERVER: 'http://x', OTHER: '1' },
+        },
+        { kind: 'pane-env', plugin: 'x', env: { ZHIPU_API_KEY: 'pane-key', NEWCO_API_KEY: 'pane' } },
+      ],
+    });
+    Object.assign(f.harness, { loginOwnedEnv: OWNED });
+    expect((await start(f)).ok).toBe(true);
+    expect(f.asked[0]).toMatchObject({ ZHIPU_API_KEY: '${secret:ZAI_API_KEY}', KEEP: 'login', OTHER: '1' });
+    for (const name of ['DEEPSEEK_API_KEY', 'OPENCODE_CONFIG', 'OPENCODE_SERVER', 'NEWCO_API_KEY'])
+      expect(f.asked[0]).not.toHaveProperty(name);
   });
 });

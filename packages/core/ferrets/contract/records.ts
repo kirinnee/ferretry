@@ -1,5 +1,5 @@
-import { KEBAB_NAME } from '@ferretry/std';
 import { z } from 'zod';
+import { HarnessKeySchema } from './harness-key.ts';
 import {
   isRecordedHarness,
   type OpenRecordedHarness,
@@ -36,11 +36,7 @@ export const StoredSessionIdSchema = z
 export const RecordedHarnessSchema = z.enum(RECORDED_FAMILIES);
 
 /** A session document's harness (see {@link OpenRecordedHarness}): a family, or a third harness's own key. */
-export const OpenRecordedHarnessSchema = z
-  .string()
-  .regex(KEBAB_NAME, 'a harness is lowercase letters, digits and -')
-  .max(40)
-  .transform(value => value as OpenRecordedHarness);
+export const OpenRecordedHarnessSchema = HarnessKeySchema.transform(value => value as OpenRecordedHarness);
 
 /** A plugin key the family table has a row for, as a wire value: any other key is refused at the boundary that uses it. */
 export const RecordedHarnessKeySchema = z.enum(RECORDED_HARNESS_KEYS);

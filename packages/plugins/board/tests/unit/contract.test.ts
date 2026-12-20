@@ -7,6 +7,7 @@ import {
   CardCreateRequestSchema,
   CardIdSchema,
   CardSchema,
+  DEFAULT_WORK_CONFIG,
   LaneSetActionRequestSchema,
   ProgressSchema,
 } from '../../contract/index.ts';
@@ -53,6 +54,7 @@ describe('board wire schemas', () => {
     expect(BoardConfigSchema.parse({})).toEqual({
       github: { watch: true },
       projectRoots: ['~/Workspace', '~/.config'],
+      work: DEFAULT_WORK_CONFIG,
     });
   });
 });

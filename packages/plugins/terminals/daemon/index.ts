@@ -56,7 +56,7 @@ import {
   type TerminalsConfig,
   TerminalWaitInputSchema,
 } from '../contract/index.ts';
-import manifest, { JobAttachments, JobFiles } from '../manifest.ts';
+import manifest, { HeldPipeFolders, JobAttachments, JobFiles } from '../manifest.ts';
 import { WorktreeGuard } from './lib/terminal/worktree-guard.ts';
 import { maskedInk, maskedText } from './lib/terminal/redacted-capture.ts';
 import { hostPlatform, hostUserId, readText, realpath, signalProcess, stat } from './adapters/host/fs.ts';
@@ -86,7 +86,7 @@ import { KernelTmuxProcess, TMUX_PROGRAM } from './adapters/tmux/kernel-tmux-pro
 import { ServerScopedTmuxProcess } from './adapters/tmux/server-scoped-tmux-process.ts';
 import { TmuxServerScopeSlot } from './lib/cgroups/tmux-server.ts';
 import { TmuxRunner, ferretTmuxSession } from './adapters/tmux/tmux-runner.ts';
-import { TypingHold } from './lib/session/console/index.ts';
+import { ConsoleWatch, TypingHold } from './lib/session/console/index.ts';
 import { paneProcessHost } from './adapters/tmux/pane-process-host.ts';
 import { tmuxAvailabilityDoctor } from './adapters/tmux/tmux-availability-check.ts';
 import { RealHarnessLaunchGuard } from './adapters/tmux/harness-launch-guard.ts';
@@ -131,13 +131,16 @@ import { JobService, JobServiceError } from './adapters/jobs/job-service.ts';
 import { executableIdentityOf, trustedExecutables } from './adapters/jobs/executable-identity.ts';
 import { harnessAncestor } from './adapters/jobs/harness-ancestry.ts';
 import type { JobKeeperSource } from '@ferretry/core-ferrets/contract';
+import { HeldFiles } from './adapters/held-pipes/files.ts';
+import { HostProcessProof } from './adapters/held-pipes/process-proof.ts';
+import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
+import { HeldPipes } from './adapters/held-pipes/service.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
 import { LimitsPlacement } from './adapters/cgroups/index.ts';
-import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 
 /** Today's idle timeout: a terminal nobody touched for an hour is closed. */
 const TERMINAL_IDLE_TIMEOUT_MS = 60 * 60_000;
@@ -381,6 +384,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     : ferrets.effectiveLimits?.bind(ferrets);
   // ONE hold for the daemon: the Console's keys stamp it, the runner's pane look reads it (the draft guard's `typing`).
   const typing = new TypingHold(nowMs);
+  // ...and the Console's polling lease: a live read of a ferret's pane is the only trace an open Console leaves.
+  const consoleWatch = new ConsoleWatch(nowMs);
   const processes = buildProcesses({
     kernel,
     tmux,
@@ -388,6 +393,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     serverScope,
     socketPath,
     typing,
+    watch: consoleWatch,
     ferrets,
     ...(effectiveLimits === undefined ? {} : { limits: effectiveLimits }),
     paneOf: async ferret => await panes.of(ferret),
@@ -403,9 +409,35 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     message => log.warn(message),
   );
   const config = terminalsConfig(kernel);
+  /** The machine proxy's environment for what an agent opens (Proxies' port; unbound, or switch off, adds nothing). */
+  const agentEnvironment = async (): Promise<Readonly<Record<string, string>>> =>
+    (await ctx.uses.proxies.current()?.ferretEnvironment()) ?? {};
+  /**
+   * When the proxy environment cannot be built the open is refused, and the refusal says why in a sentence the agent (and the
+   * app) reads: a bare forwarder error would reach the agent as "The tool failed.". `refuse` picks the error taxonomy
+   * the route already translates (terminal or job).
+   */
+  const refusedAround =
+    (what: string, refuse: (message: string) => Error) => async (): Promise<Readonly<Record<string, string>>> => {
+      try {
+        return await agentEnvironment();
+      } catch (error) {
+        const reason = error instanceof Error && error.message !== '' ? ` (${error.message})` : '';
+        throw refuse(
+          `The machine proxy is on but its forwarder is not running${reason}, so this ${what} was not opened. The owner can check Settings › Proxies.`,
+        );
+      }
+    };
   const runtime: TerminalRuntimePort =
     overrides.runtime ??
-    new TmuxTerminalRuntime(tmux, nowMs, loginShell, processes.limits, () => liveTerminalEnvironment(kernel));
+    new TmuxTerminalRuntime(
+      tmux,
+      nowMs,
+      loginShell,
+      processes.limits,
+      () => liveTerminalEnvironment(kernel),
+      refusedAround('terminal', message => new TerminalRuntimeError(message)),
+    );
   // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
   const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
   const worktrees = new WorktreeGuard(overrides.realPath ?? realpath);
@@ -625,6 +657,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const inputTarget: InputTargetAdapter = {
     masking: 'cells',
     observe: async (ferret, at: InputTarget, _fields: readonly InputTargetField[]) => await target.observe(ferret, at),
+    screen: async (ferret, key, surfaces) => await target.screen(ferret, key, surfaces),
     type: async (
       ferret,
       at: InputTarget,
@@ -721,7 +754,14 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const jobService = new JobService(
     overrides.jobs?.files ?? new StateJobFiles(kernel.state, JobFiles),
     overrides.jobs?.runtime ??
-      new TmuxJobRuntime(tmux, loginShell, processes.limits, () => liveTerminalEnvironment(kernel)),
+      new TmuxJobRuntime(
+        tmux,
+        loginShell,
+        processes.limits,
+        () => liveTerminalEnvironment(kernel),
+        undefined,
+        refusedAround('job', message => new JobRuntimeError(message)),
+      ),
     attachmentStore,
     {
       // Which process a pid is, by its start: undefined when none runs, 'unknown' when the host cannot say.
@@ -900,6 +940,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     // The Warden's looks at a ferret's own pane: read only, through the attach proof (`lib/session/pane-look.ts`).
     liveness: async ferret => await processes.look.liveness(ferret).catch(() => ({})),
     paneBrowsers: async ferret => await processes.look.browsers(ferret),
+    // Who has the ferret's OWN pane open: the Console's polling lease and any person's tmux client (read only).
+    paneWatchers: async ferret => await processes.look.watchers(ferret),
     // Re-proved fresh just before Browsers signals one: anything it cannot prove is not that browser.
     paneBrowserStill: async (ferret, browser) =>
       await processes.look.still(ferret, browser).catch(() => ({ still: false as const, why: 'not-proved' as const })),
@@ -907,6 +949,19 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
 
   /** The ferret limits as a port (docs/ferret-limits.md): the ACP runner puts its children in the ferret's own slice through it. */
   const placement = new LimitsPlacement(processes.limits);
+
+  // Held pipes: a child in a pane of its own on a pipe it holds, for a plugin whose agent must outlive this daemon (the ACP runner).
+  const heldPipes = new HeldPipes(
+    kernel.spawn,
+    kernel.clock,
+    tmux,
+    new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
+    new HostProcessProof(),
+    hostPlatform === 'linux',
+    undefined,
+    process.execPath,
+    async name => await kernel.paths.which(name),
+  );
 
   const routes = terminalRouteHandlers(subsystem);
   return {
@@ -918,6 +973,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
           capture: async (ferret, extent, ink) => {
+            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts).
+            consoleWatch.read(ferret);
             const pane = await panes.of(ferret as FerretId);
             if (pane === undefined) return undefined;
             const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {
@@ -979,7 +1036,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       terminal_ask_owner: tool('terminal_ask_owner'),
       terminal_request_input: tool('terminal_request_input'),
     },
-    provides: { terminals: provided, placement },
+    provides: { terminals: provided, placement, heldPipes },
     // At boot, before listeners: a tmux server an earlier daemon started inside a ferret's pane may still hold that
     // ferret's identity. Best effort — a failure is never a boot failure, and no value is read or logged. Each client is
     // killed at its bound, and a server that does not answer one is asked nothing more (one line says so).

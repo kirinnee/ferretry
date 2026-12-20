@@ -2,8 +2,8 @@
 
 `proxies.yaml` holds **a pool of proxies** and **one switch for the machine**. The plugin (`packages/plugins/proxies`)
 owns the file and resolves it; other plugins read the pool through its port. Design:
-<https://ferretry-surfaces.pages.dev/proxies/>. Browser identities that pick from the pool are
-[below](#browser-identities); the machine forwarder (X4) is built on this and is not part of it.
+<https://ferretry-surfaces.pages.dev/proxies/>. Browser identities that pick from the pool (X3) are
+[below](#browser-identities); the machine forwarder ([below](#the-machine-forwarder)) is built on this.
 
 ```yaml
 pool:
@@ -66,7 +66,7 @@ direct), whatever `proxies.yaml` holds. Writing `proxyMode` or `pool` is the opt
 
 | Written                         | The identity                                                                                          |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `proxyMode: sticky` (or `pool`) | **sticky**: the proxy it used last (`proxy-last.json`), else the named one, else the first that works |
+| `proxyMode: sticky` (or `pool`) | **sticky**: the named one, else the proxy it used last (`proxy-last.json`), else the first that works |
 | `proxyMode: rotate`             | **rotate**: a different proxy from the last, round the pool in name order                             |
 
 - **A dead sticky proxy waits and tells.** If it is gone from the pool (an emptied pool included), Proxies is off, missing a secret or not answering, the launch is
@@ -93,11 +93,90 @@ closed on it and the rest of the pool stays usable.
 A plugin that `uses` this port may call `reveal()` on any proxy's credentials: that is the point of the port, and it
 stays inside the daemon. Nothing but a plugin's own build can reach it.
 
+## The machine forwarder
+
+While `machine.via` names a proxy and `scope` holds `ferrets`, every ferret the daemon starts, **and every terminal and
+job an agent opens**, gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and the lower-case spellings) pointed at a **loopback forwarder** of
+the daemon, and `NO_PROXY=127.0.0.1,localhost`. The forwarder signs in to the proxy for the caller (so no credential is ever
+in a pane's environment or a process list) and **splices bytes both ways as they arrive**: no buffering, so a server-sent
+event or a long poll reaches the tool as written. This is the **soft route**: it covers tools that honour the variables
+(`curl`, `git`, `gh`, Node, Python, Claude Code); a program that ignores them is not stopped here (hard enforcement is
+the next piece).
+
+| Switch                       | A connection to the forwarder                                                            |
+| ---------------------------- | ---------------------------------------------------------------------------------------- |
+| `via` a proxy that works     | goes through that proxy                                                                  |
+| proxy down, `onDown: stop`   | refused with a sentence (502); the target is never dialled                               |
+| proxy down, `onDown: direct` | dialled direct (a loosening, so held for the owner)                                      |
+| `via: off`                   | dialled direct: a pane that kept the variables keeps working. New panes get no variables |
+
+"Down" is: the proxy cannot be reached, refuses the sign-in, or a secret it names is not usable. A refused sign-in is never
+a reason to go direct under `stop`. A proxy that is **up** and refuses one target (a `403`, a SOCKS ruleset refusal, a host it
+cannot reach) is **not down**: that request is answered 502 under `stop` and `direct` alike, so the proxy's own block is never
+bypassed.
+
+**Terminals and jobs.** A terminal or job is started by the daemon's tmux server, not as a child of the ferret, so it does not
+inherit the ferret's environment. Terminals asks Proxies' port (`ferretEnvironment()`, the same answer the ferret's own launch
+part gets) at every open and adds it to the pane, **only when an agent opened it** (the opener the daemon derived from the
+credential, recorded on the pane). A terminal the **owner** opens from the app is the person's own shell and is not routed:
+`scope: ferrets` is the ferrets' work. If the forwarder cannot start, the agent's open is **refused**, never started around
+the proxy. Panes that already exist keep the environment they were opened with (turning the switch on or off applies to the next
+open).
+
+**Who may use it.** It binds `127.0.0.1` only, drops any other peer, and answers only a caller that presents the machine's
+forwarder token (`state/proxies/forwarder.json`, `0600`; the panes the daemon started carry it in their proxy URL). Another
+user of the box, a browser page or the LAN cannot use it as an open proxy. The token only opens this listener: it is not a
+proxy credential, and it is never forwarded. The port and token outlive a daemon restart so running panes keep working; if the
+saved port is taken the forwarder takes another and panes started before must be restarted. A damaged file is replaced.
+
+**What does NOT go through it.** SSH, the relay link, the tunnel and WebRTC, and the daemon's own traffic: they never
+connect to the forwarder, and nothing here sets a variable on the daemon. `scope` is the one place "daemon traffic too" is
+added later. Plain `http://` requests are sent on through a `CONNECT` tunnel to port 80, so an HTTP proxy that allows
+`CONNECT` only to 443 refuses them; HTTPS is unaffected.
+
+**Claude Code and repo settings.** A repo's own `.claude/settings*.json` `env` can still set `HTTPS_PROXY` for that Claude
+(the `*_PROXY` refusal in `claude-code/daemon/lib/harness/launch.ts` is a declared follow-up, not code: the pin list leaves
+the proxy variables alone on purpose, for the TLS reason written there). That is a soft-route gap, closed only by hard
+enforcement; with TLS verified a hostile proxy sees `CONNECT host:443`, not the bearer token.
+
+A launch that needs the forwarder and cannot start it is **refused** ("required" launch part), never started around the proxy.
+
 ## Seeing it
 
 `fy proxies` (`GET /v1/proxies`, a person's read, `fleet.configure`) prints the switch and each proxy's address, whether it
 signs in and whether it is usable now. An unusable one names the secret and why; no value is in the answer. There is no
 screen yet: the settings UI (X7) reads the same route.
+
+## Hard enforcement: plan, not built
+
+**Status: parked.** Nothing here is built and nothing is built until the owner agrees to the one step below. Until then
+the route is the soft one above.
+
+**What it would do.** Make the soft route a hard one for Linux: a program that ignores `HTTP(S)_PROXY` still leaves
+through the forwarder, because the network itself sends it there.
+
+**The plan.**
+
+1. One network rule (nftables) redirects outgoing TCP from the ferret slice (the cgroup every ferret starts in) to the
+   forwarder's loopback port.
+2. SSH, the daemon and the link to your devices are not in that slice, so they stay direct by construction. A dead proxy
+   still cannot lock you out.
+3. Rule text is generated by the daemon from `scope` and the forwarder port, so `scope` gaining a word later (daemon
+   traffic too) is one more generated rule and no redo.
+4. The forwarder needs a second, transparent listener: it must recover the original destination of a redirected
+   connection. Today's listener expects authenticated HTTP proxy requests and cannot serve a redirected raw connection.
+5. The doctor says one of two lines: **enforced** or **soft only** (the rule is missing, or it is not the one this
+   machine would write now).
+
+**The owner's one-time step.** The daemon never holds root. It prints the exact rule and a single command; the owner reads
+it and runs it once with `sudo` at the machine, the same way the CPU-priority step in
+[ferret-limits.md](ferret-limits.md) is done. Removing the rule is one more command, and the page prints it too. It is
+never run from CI or from a preview install.
+
+**Not covered.** macOS (browser profiles only, see the design page), UDP and anything that already runs outside the slice.
+
+**Test plan.** Unit: the generated rule text. Integration (Linux only, skipped elsewhere): a process in the slice that
+ignores the variables still exits through the proxy.
 
 ## Secret names: the prefix
 

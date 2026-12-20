@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { daemonHomeHref, HOME_HREF } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
+import { usePluginMenuItems } from '../hooks/use-plugin-menu.ts';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '../ui/context-menu.tsx';
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
@@ -113,7 +114,10 @@ export function MachineItem({ daemon, rail }: { readonly daemon: string | undefi
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const { touchAffected } = useInputModality();
-  const { name, items } = useMachineChoices(daemon);
+  const { name, items: machineItems } = useMachineChoices(daemon);
+  // What the plugins of this machine add to its menu (the 'daemon' menu hook): the app draws them, below the machines.
+  const pluginItems = usePluginMenuItems(daemon, 'daemon', daemon);
+  const items = pluginItems.length === 0 ? machineItems : [...machineItems, ...pluginItems];
   const goesByHostName = useGoesByHostName(daemon);
   const reach = useReach(daemon);
   const machines = runtime.daemons.groups().flatMap(group => group.daemons).length;

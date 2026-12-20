@@ -208,6 +208,9 @@ export class ScriptedPairGateway implements IPairGateway {
   /** The kind each mint asked for. */
   readonly mintedKinds: string[] = [];
   readonly polled: string[] = [];
+  /** The relay of the owner's own the daemon publishes, and how often it was asked for. */
+  relay: string | undefined;
+  relayReads = 0;
 
   constructor(
     private readonly answers: ReadonlyArray<PairingCodeStatusResponse | Error> = [
@@ -227,6 +230,11 @@ export class ScriptedPairGateway implements IPairGateway {
     this.mintedKinds.push(kind);
     if (this.mint_ instanceof Error) throw this.mint_;
     return await Promise.resolve(this.mint_);
+  }
+
+  async ownRelay(): Promise<string | undefined> {
+    this.relayReads += 1;
+    return await Promise.resolve(this.relay);
   }
 
   async status(pairingId: PairingId): Promise<PairingCodeStatusResponse> {
@@ -281,6 +289,9 @@ export const LIMITED_MINT: PairingCodeMintResponse = PairingCodeMintResponseSche
   ...MINT,
   grants: 'limited',
 });
+
+/** A mint whose daemon echoes that the code pairs a Tail host, and so carries a link for the host's machine. */
+export const HOST_MINT: PairingCodeMintResponse = PairingCodeMintResponseSchema.parse({ ...MINT, grants: 'host' });
 
 /** A sweeper that counts how often it was asked, and records what the pairing had done by then. */
 export class RecordingRedirectSweeper implements IPairRedirectSweeper {
