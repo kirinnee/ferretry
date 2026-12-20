@@ -11,7 +11,10 @@
  */
 import { z } from 'zod';
 import { BoardProjectIdSchema, CardIdSchema } from './refs.ts';
-import { WorkUnitIdSchema } from './work-units.ts';
+import { WorkUnitSchema } from './work-units.ts';
+
+/** The id of a unit, as the units contract spells it (one place). */
+const WorkUnitIdSchema = WorkUnitSchema.shape.id;
 
 /** The most tasks one train carries by default (a unit larger than the cap rides alone). */
 export const DEFAULT_TRAIN_CAP = 12;
