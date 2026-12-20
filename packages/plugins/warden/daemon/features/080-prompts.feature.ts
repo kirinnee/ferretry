@@ -14,7 +14,7 @@ import { DialogLearnRefused } from '../lib/dialog-learn.ts';
 import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } from '../lib/command-prompt.ts';
 import { decideCommand } from '../lib/command-decide.ts';
 import { fyRmFolder } from '../adapters/fy-rm-folder.ts';
-import { FY_RM_HINT_REF, FyRmHints } from '../lib/fy-rm-hint.ts';
+import { FyRmHints } from '../lib/fy-rm-hint.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -81,7 +81,6 @@ function register({
     folder: fyRmFolder(ferrets),
     live: async () => (await ferrets.list({ live: true })).map(ferret => ferret.id),
     fingerprint,
-    memory: new StateMachineMembers(kernel.state, FY_RM_HINT_REF),
   });
   const commandPrompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets, conversation),

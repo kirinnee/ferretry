@@ -81,4 +81,5 @@ test('fy rm takes -r and -f, from habit, and says they are not needed', async ()
   const flags = rm?.options?.map(option => [option.flag, option.help]);
   expect(flags).toContainEqual(['-r', 'accepted, not needed']);
   expect(flags).toContainEqual(['-f', 'accepted, not needed']);
+  expect(flags).toContainEqual(['-rf', 'accepted, not needed']);
 });

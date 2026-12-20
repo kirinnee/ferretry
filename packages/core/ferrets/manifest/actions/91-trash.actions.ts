@@ -22,6 +22,7 @@ export default fragment({
         { flag: '--json', help: 'print the moved paths and refusals as JSON' },
         { flag: '-r', help: 'accepted, not needed' },
         { flag: '-f', help: 'accepted, not needed' },
+        { flag: '-rf', help: 'accepted, not needed' },
       ],
     }),
   ],

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fyRmPaths, deletionPaths } from '../../daemon/lib/fy-rm-command.ts';
-import { FyRmHints, FY_RM_NUDGE, type FyRmHintPorts } from '../../daemon/lib/fy-rm-hint.ts';
+import { FyRmHints, FY_RM_HINT_KEEP, FY_RM_NUDGE, type FyRmHintPorts } from '../../daemon/lib/fy-rm-hint.ts';
 import { isAllowedRun } from '../../daemon/lib/run-allowlist.ts';
 import { judgeCommand, refusalNudge } from '../../daemon/lib/command-judge.ts';
 
@@ -67,9 +67,7 @@ test('plain deletion syntax accepts only known flags and literal paths', () => {
   expect(fyRmPaths(`fy rm ${Array.from({ length: 101 }, () => 'a').join(' ')}`)).toBeUndefined();
 });
 function fixture() {
-  let memory: Readonly<Record<string, readonly string[]>> = {};
   const digest = new Map<string, string>();
-  const written: unknown[] = [];
   const ports: FyRmHintPorts = {
     folder: async () => '/work',
     live: async () => ['s1', 's2'],
@@ -77,30 +75,30 @@ function fixture() {
       if (!digest.has(command)) digest.set(command, `opaque-${digest.size}`);
       return digest.get(command)!;
     },
-    memory: {
-      read: async () => memory,
-      write: async next => {
-        memory = next;
-        written.push(next);
-      },
-    },
   };
-  return { ports, written, memory: () => memory };
+  return { ports };
 }
-test('a named hint is given once per exact command and ferret, across restarts and concurrent looks', async () => {
+test('a named hint is given once per exact command and ferret, also for concurrent looks; a restart may name it again', async () => {
   const f = fixture();
   const hints = new FyRmHints(f.ports);
   expect(await Promise.all([hints.hint('s1', 'rm -rf build'), hints.hint('s1', 'rm -rf build')])).toEqual([
     FY_RM_NUDGE,
     refusalNudge('delete'),
   ]);
-  expect(await new FyRmHints(f.ports).hint('s1', 'rm -rf build')).toBe(refusalNudge('delete'));
+  expect(await new FyRmHints(f.ports).hint('s1', 'rm -rf build')).toBe(FY_RM_NUDGE);
   expect(await hints.hint('s1', 'rm -fr build')).toBe(FY_RM_NUDGE);
   expect(await hints.hint('s2', 'rm -rf build')).toBe(FY_RM_NUDGE);
-  expect(JSON.stringify(f.memory())).not.toContain('rm');
-  expect(f.written).toHaveLength(3);
 });
-test('outside, unknown or protected paths keep the existing generic hint and record no claim', async () => {
+test('only the last 500 hints are remembered: the oldest is dropped and may be named once more', async () => {
+  const f = fixture();
+  const hints = new FyRmHints(f.ports);
+  for (let n = 0; n < FY_RM_HINT_KEEP; n++) expect(await hints.hint('s1', `rm a${n}`)).toBe(FY_RM_NUDGE);
+  expect(await hints.hint('s1', 'rm a0')).toBe(refusalNudge('delete'));
+  expect(await hints.hint('s1', 'rm extra')).toBe(FY_RM_NUDGE);
+  expect(await hints.hint('s1', 'rm a0')).toBe(FY_RM_NUDGE);
+  expect(await hints.hint('s1', 'rm a499')).toBe(refusalNudge('delete'));
+});
+test('outside, unknown or protected paths keep the existing generic hint', async () => {
   const f = fixture();
   const hints = new FyRmHints(f.ports);
   for (const command of [undefined, 'rm /other/a', 'rm /work-other/a', 'rm .git/config', 'rm ../a', 'rm "a"'])
@@ -108,27 +106,15 @@ test('outside, unknown or protected paths keep the existing generic hint and rec
   expect(await new FyRmHints({ ...f.ports, folder: async () => undefined }).hint('s1', 'rm a')).toBe(
     refusalNudge('delete'),
   );
+  // A ferret this machine does not hold live (another machine's, or ended) gets the generic words.
   expect(await hints.hint('ended', 'rm a')).toBe(refusalNudge('delete'));
-  expect(f.written).toEqual([]);
+  expect(await hints.hint('s1', 'rm a')).toBe(FY_RM_NUDGE);
 });
-test('failed folder, fleet, digest, memory reads or memory writes fail closed', async () => {
+test('failed folder, fleet or digest reads fail closed', async () => {
   const f = fixture();
   const failed = async (): Promise<never> => {
     throw new Error('unknown');
   };
-  for (const patch of [
-    { folder: failed },
-    { live: failed },
-    { fingerprint: failed },
-    { memory: { ...f.ports.memory, read: failed } },
-    { memory: { ...f.ports.memory, write: failed } },
-  ])
+  for (const patch of [{ folder: failed }, { live: failed }, { fingerprint: failed }])
     expect(await new FyRmHints({ ...f.ports, ...patch }).hint('s1', 'rm a')).toBe(refusalNudge('delete'));
-  expect(f.written).toEqual([]);
-});
-test('an ended ferret’s claims are pruned only after a complete live-fleet read', async () => {
-  const f = fixture();
-  await new FyRmHints(f.ports).hint('s1', 'rm a');
-  expect(await new FyRmHints({ ...f.ports, live: async () => ['s2'] }).hint('s2', 'rm a')).toBe(FY_RM_NUDGE);
-  expect(Object.keys(f.memory())).toEqual(['s2']);
 });

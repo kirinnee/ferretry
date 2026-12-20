@@ -26,6 +26,8 @@
  * This reads the argv, not the repository. A repository whose own `.git/config` or attributes name an external diff or
  * a fsmonitor, a symlink that points out of the folder, or a relative file that already holds a secret are outside what
  * the text can show. A command is judged as sent; what then runs is the ferret's own working folder's doing.
+ * The program is named by its bare name, as `git` and `ls` are: a `fy` earlier on the ferret's PATH than the real one is outside what
+ * the text can show (`fy rm` itself refuses what it cannot prove, and runs no `rm`).
  *
  * Pure and total: text in, a yes or no out.
  */

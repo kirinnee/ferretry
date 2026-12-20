@@ -1,10 +1,10 @@
 import { codeReferenceRelativePath } from '@ferretry/core-ferrets/contract';
 import { refusalNudge } from './command-judge.ts';
 import { deletionPaths } from './fy-rm-command.ts';
-import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
 
-export const FY_RM_HINT_REF = 'warden:fy-rm-hints';
+/** The named hints remembered at once; the oldest is dropped. Never written to disk: a restart may name `fy rm` once more. */
+export const FY_RM_HINT_KEEP = 500;
 export const FY_RM_NUDGE =
   'Warden declined your last command prompt (it did not run). Use fy rm <paths> to move them to your own work folder’s seven-day trash. If it refuses, use mv <path> somewhere inside the work folder, or ask your lead.';
 
@@ -13,12 +13,12 @@ export interface FyRmHintPorts {
   folder(ferret: string): Promise<string | undefined>;
   live(): Promise<readonly string[]>;
   fingerprint(command: string): Promise<string>;
-  readonly memory: MachineMembersStore;
 }
 
-/** One named hint per exact command and ferret. Persist the claim before returning a hint to the existing nudge path. */
+/** One named hint per exact command and ferret, remembered in memory only (bounded), for a ferret this machine holds live. */
 export class FyRmHints {
   private readonly queue = new SerialQueue();
+  private readonly told = new Set<string>();
   constructor(private readonly ports: FyRmHintPorts) {}
 
   hint(ferret: string, command: string | undefined): Promise<string> {
@@ -33,14 +33,13 @@ export class FyRmHints {
           return generic;
         const live = new Set(await this.ports.live());
         if (!live.has(ferret)) return generic;
-        const memory = await this.ports.memory.read();
-        const fingerprint = await this.ports.fingerprint(command);
-        if (memory[ferret]?.includes(fingerprint) === true) return generic;
-        const next = Object.fromEntries(Object.entries(memory).filter(([id]) => live.has(id)));
-        await this.ports.memory.write({ ...next, [ferret]: [...(memory[ferret] ?? []), fingerprint] });
+        const key = `${ferret}\0${await this.ports.fingerprint(command)}`;
+        if (this.told.has(key)) return generic;
+        this.told.add(key);
+        if (this.told.size > FY_RM_HINT_KEEP) this.told.delete(this.told.values().next().value as string);
         return FY_RM_NUDGE;
       } catch {
-        // Failed reads and failed claims never invent availability or repeat the named hint after a restart.
+        // A failed read never invents availability.
         return generic;
       }
     });

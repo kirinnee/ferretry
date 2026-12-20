@@ -1348,6 +1348,10 @@
         {
           "flag": "-f",
           "help": "accepted, not needed"
+        },
+        {
+          "flag": "-rf",
+          "help": "accepted, not needed"
         }
       ],
       "summary": "move paths in your own Ferretry-made work folder to trash for seven days",

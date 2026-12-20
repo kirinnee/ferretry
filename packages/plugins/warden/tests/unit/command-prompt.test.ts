@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import type { GuardedKey } from '../../daemon/lib/guarded-key.ts';
 import should from 'should';
 import type { FormKey } from '@ferretry/core-ferrets/contract';
 import {
@@ -136,6 +137,8 @@ interface Setup {
   frameUnreadable: boolean;
   /** The pane cannot be read after a key was written. */
   afterKeyUnreadable?: boolean;
+  /** The launch Ferrets reports for the ferret (read and key must agree). */
+  launch?: string;
 }
 
 function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<typeof WardenCommandPrompts>[0]> = {}) {
@@ -154,6 +157,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   let reads = 0;
   let writes = 0;
   const pressed: FormKey[] = [];
+  const keys: (GuardedKey | undefined)[] = [];
+  const keyOnly = false;
   const nudges: { sessionId: string; text: string }[] = [];
   const acts: { action: string; outcome: string; detail: string; by?: string }[] = [];
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
@@ -184,6 +189,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       ...(setup.detail === undefined ? {} : { detail: setup.detail }),
       ...(setup.selected === 'none' ? {} : { selected: setup.selected ?? setup.cursor }),
       firstKind: setup.firstKind,
+      ...(setup.launch === undefined ? {} : { launch: setup.launch }),
     };
   };
   const prompts = new WardenCommandPrompts({
@@ -193,8 +199,12 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       setup.onFrame?.(setup, reads);
       return currentFrame();
     },
-    key: async (_session, key, stillOn) => {
+    key: async (_session, key, stillOn, only) => {
       setup.beforeKey?.(setup);
+      keys.push(only);
+      // As Ferrets' conditional key: the launch must still be the judged one and the caller's check must say yes.
+      if (only !== undefined && (only.launch !== setup.launch || !(await only.confirm()))) return false;
+      if (only === undefined && keyOnly) return false;
       const live = currentFrame();
       if (live === undefined || !stillOn(live)) return false;
       pressed.push(key);
@@ -228,6 +238,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     setup,
     prompts,
     pressed,
+    keys,
     nudges,
     acts,
     events,
@@ -240,12 +251,54 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
 }
 
 describe('safe trash commands and managed-folder hints', () => {
-  it('presses Yes for the exact trusted self-checking fy rm command', async () => {
-    const run = stand({ command: 'fy rm build' });
+  it('presses Yes for the exact trusted self-checking fy rm command, only through the launch-bound key', async () => {
+    const run = stand({ command: 'fy rm build', launch: 'L1' });
     await run.prompts.handle([watched()]);
     should(run.pressed).eql(['Enter']);
     should(run.nudges).eql([]);
     should(run.acts[0]?.action).equal('approve_command');
+    should(run.keys).have.length(1);
+    should(run.keys[0]?.launch).equal('L1');
+    should(run.keys[0]?.required).equal(true);
+  });
+  it('types nothing for fy rm when the launch is unknown (never the unbound key)', async () => {
+    const run = stand({ command: 'fy rm build' });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+    should(run.keys).eql([]);
+  });
+  it('types nothing when the launch is replaced between the read and the key', async () => {
+    const run = stand({
+      command: 'fy rm build',
+      launch: 'L1',
+      beforeKey: setup => {
+        setup.launch = 'L2';
+      },
+    });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+  });
+  it('types nothing when a person takes the screen just before the key is confirmed', async () => {
+    let held = false;
+    const run = stand(
+      {
+        command: 'fy rm build',
+        launch: 'L1',
+        beforeKey: () => {
+          held = true;
+        },
+      },
+      { screenState: async () => (held ? 'held' : 'idle') },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+  });
+  it('gives no Yes for fy rm to a ferret the owner drives, however idle it is', async () => {
+    const run = stand({ command: 'fy rm build', launch: 'L1' });
+    const result = await run.prompts.handle([watched({ mode: 'interactive' })]);
+    should(run.pressed).eql([]);
+    should(run.nudges).eql([]);
+    should(result.pressed).equal(0);
   });
   for (const result of ['named', 'unknown', 'failed'] as const)
     it(`uses the optional delete hint only after a successful refusal (${result})`, async () => {
