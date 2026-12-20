@@ -73,7 +73,7 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     memoryFails: false,
     auditFails: false,
     /** The roster the fresh read answers; `undefined` is an incomplete one. */
-    roster: 'complete' as 'complete' | 'incomplete',
+    roster: 'complete' as 'complete' | 'incomplete' | 'throws',
     /** Facts the NEXT reads answer instead (one per read): the live read right before an act differing from the look's. */
     factsQueue: [] as (DoneFerret | undefined)[],
   };
@@ -90,7 +90,10 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
       if (state.fleetFails) throw new Error('fleet unreadable');
       return state.sessions;
     },
-    fresh: async () => (state.roster === 'complete' ? state.sessions : undefined),
+    fresh: async () => {
+      if (state.roster === 'throws') throw new Error('roster unreadable');
+      return state.roster === 'complete' ? state.sessions : undefined;
+    },
     facts: async s => {
       factReads.push(s.config.id);
       if (state.factsQueue.length > 0) return state.factsQueue.shift();
@@ -558,6 +561,26 @@ describe('the done check: proof before every act', () => {
     should(phaseWhileDeclined).equal('asked');
     should(w.stopCalls).have.length(DONE_STOP_ATTEMPTS + 2);
     should(w.stopped).have.length(1);
+  });
+
+  it('should not stop when the last look itself fails, and stop once it reads again', async () => {
+    // Arrange
+    const w = await asked();
+    w.advance(DONE_REPLY_MS);
+    w.state.roster = 'throws';
+
+    // Act
+    await w.look();
+    const whileFailing = [...w.stopped];
+    const phaseWhileFailing = w.phase('f1');
+    w.state.roster = 'complete';
+    w.advance(6 * MIN);
+    await w.look();
+
+    // Assert
+    should(whileFailing).eql([]);
+    should(phaseWhileFailing).equal('asked');
+    should(w.stopped).eql(['f1']);
   });
 
   it('should forget the episode when Ferrets says the ferret moved to another launch', async () => {
