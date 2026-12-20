@@ -7,7 +7,6 @@ import { IdentityAccounts } from './features/accounts/identity-accounts.tsx';
 import { DeviceRuleNote } from './features/secure-copy/device-rule-note.tsx';
 import { CopyRulesSurface } from './features/secure-copy/copy-rules-surface.tsx';
 import { SignInRuleOffer } from './features/secure-copy/sign-in-rule-offer.tsx';
-import { SignInRuleSuggestionHost } from './features/secure-copy/sign-in-rule-suggestion-host.tsx';
 import { SignInRulesSurface } from './features/secure-copy/sign-in-rules-surface.tsx';
 import { TaskPlanHost } from './features/secure-copy/task-plan-host.tsx';
 import { TaskPlansSurface } from './features/secure-copy/task-plans-surface.tsx';
@@ -124,7 +123,7 @@ const PLAIN_FALLBACK = 'Answer it with fy.';
 
 /**
  * `ask:sign-in-approval`: the daemon's own approval cards, drawn only from the daemon-set ref. A staged 2FA seed is the
- * owner's seed card; a task plan, a ferret's rule suggestion, an approve-on-phone push and a ferret's recipe proposal
+ * owner's seed card; a task plan, an approve-on-phone push and a ferret's recipe proposal
  * (Approve / Decline, pinned to the text drawn) each have their card, read from the daemon by id (never from the ask's text).
  * A suspended rule is shown as the daemon's words and where to act, as today's agenda showed it. A ref this half does not know draws plain.
  */
@@ -172,16 +171,6 @@ export function signInApprovalCard(
           planId={card.planId}
           agentName={ferret}
           {...(asks === undefined ? {} : { askPasskey: asks.taskPlan })}
-        />
-      );
-    if (card.kind === 'rule-suggestion')
-      return (
-        <SignInRuleSuggestionHost
-          client={client}
-          suggestionId={card.suggestion}
-          ferret={ferret}
-          agentName={ferret}
-          {...(asks === undefined ? {} : { askPasskey: asks.signInRule })}
         />
       );
     if (card.kind === 'phone-approval')

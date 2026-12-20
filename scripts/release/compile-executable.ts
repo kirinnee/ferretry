@@ -54,7 +54,8 @@
  * (pinned by `packages/cli/tests/integration/compile-autoload.test.ts`).
  */
 import { createRequire } from 'node:module';
-import { basename, dirname, join, normalize } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BunPlugin } from 'bun';
 import { installedPrebuild, nodeDataChannelPrebuild } from './node-datachannel-prebuild.ts';
@@ -183,6 +184,26 @@ for (const line of stamp.stdout.toString().split('\n')) {
  * root below; spelling alone is insufficient under Bun 1.4.4. Bun 1.3 normalised them itself.
  */
 const entry = normalize(options.entry);
+/**
+ * Whether this entry is the `fy` CLI's own (the first `bin` entry of `packages/cli`, read, never spelled). That one is
+ * compiled SPLIT, as ES modules with bytecode: its entry loads exactly one composition root by dynamic import
+ * (`packages/cli/bin/fy.ts`), and in one unsplit bundle every root's code is still parsed by every call, measured at
+ * ~0.1 CPU-s and ~35 MB of a `fy --version` that otherwise prints one line. Split, each call parses only the chunks its
+ * root imports; bytecode then skips most of that parse (measured on Bun 1.4.4: `fy --version` 0.01 CPU-s / 23 MB,
+ * `fy ps` 0.14 / 68 MB, against 0.74 / 207 MB unsplit with the eager registry). Bytecode is tied to the Bun that built
+ * it: a runtime that cannot use it parses the embedded source instead, so a mismatch costs time, never correctness.
+ * Bun cross-compiles bytecode since 1.4.1. Only the CLI: the daemon's entries embed worker programs resolved by their
+ * flat file names, and Bun's bytecode does not reach a Worker.
+ */
+function isCliEntry(entry: string): boolean {
+  const repo = join(import.meta.dir, '..', '..');
+  const cli = JSON.parse(readFileSync(join(repo, 'packages/cli/package.json'), 'utf8')) as {
+    readonly bin?: Readonly<Record<string, string>>;
+  };
+  const own = Object.values(cli.bin ?? {})[0];
+  return own !== undefined && resolve(entry) === resolve(repo, 'packages/cli', own);
+}
+const split = isCliEntry(entry);
 /** Every worker program beside the entry, in a stable order. */
 const workers = [...new Bun.Glob('*.worker.ts').scanSync({ cwd: dirname(entry) })]
   .sort()
@@ -206,6 +227,8 @@ const result = await Bun.build({
   root: dirname(entry),
   // Flat: the entry and every worker program land beside each other as `<root>/<name>.js`, whatever package they came from.
   naming: { entry: '[name].[ext]' },
+  // The CLI alone: split ES modules with bytecode (`isCliEntry` says why and what was measured).
+  ...(split ? { splitting: true, bytecode: true, format: 'esm' as const } : {}),
   compile: {
     outfile: options.outfile,
     // A compiled binary is not a Bun project: it must never run a working directory's files. Bun loads a
