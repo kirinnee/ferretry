@@ -4,6 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { ScreenHrefProvider } from '@ferretry/app';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { agendaLogEntry, topicLogLines } from '../../../../app/features/agenda/topic-log.tsx';
@@ -19,6 +20,8 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
 });
+
+const NOW = Date.parse('2026-12-20T12:00:00.000Z');
 
 const draw = async (world: ReturnType<typeof topicWorld>) => {
   mounted = await mountShell(
@@ -115,13 +118,34 @@ describe('the Log tab', () => {
     world.history[''] = { entries: [moved('F1', '2026-12-19T12:00:00.000Z')], next: 'cursor-1' };
     world.history['cursor-1'] = { entries: [moved('F2', '2026-12-16T09:00:00.000Z')], next: null };
     const root = await draw(world);
-    expect(rows(root)).toEqual(['task:F1', 'A3']);
+    // A3 is older than the history page's last row, which has more behind it: it waits for that page.
+    expect(rows(root)).toEqual(['task:F1']);
     await click(root, { text: 'Earlier' });
     expect(rows(root)).toEqual(['task:F1', 'A3', 'task:F2', 'A2']);
     expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
     expect(
-      world.asked.find(each => each.route === 'GET /v1/board/history' && each.init?.query?.before === 'cursor-1'),
+      world.asked.find(
+        each =>
+          each.route === 'GET /v1/board/history' &&
+          (each.init as { query?: { before?: string } } | undefined)?.query?.before === 'cursor-1',
+      ),
     ).toBeDefined();
+  });
+
+  it('opens the task of a history line on the board screen when a board is installed', async () => {
+    const world = topicWorld();
+    world.history[''] = { entries: [moved('F1', '2026-12-19T12:00:00.000Z')], next: null };
+    mounted = await mountShell(
+      <ScreenHrefProvider
+        href={(_daemon, plugin, screen, params) =>
+          plugin === 'board' && screen === 'card' ? `/board/card/${params?.id ?? ''}` : undefined
+        }
+      >
+        <TopicPage now={NOW} onBack={() => undefined} runtime={world.runtime} tab="log" topic="A1" />
+      </ScreenHrefProvider>,
+    );
+    const root = mounted.container as HTMLElement;
+    expect(root.querySelector('[data-task="F1"] a')?.getAttribute('href')).toBe('/board/card/F1');
   });
 
   it('says nothing has happened when neither source has anything', async () => {

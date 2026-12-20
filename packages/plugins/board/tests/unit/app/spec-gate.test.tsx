@@ -98,7 +98,7 @@ const approveButton = (root: HTMLElement): HTMLButtonElement | null =>
 describe('the spec gate', () => {
   it('shows the version and an Approve when the daemon says the owner’s yes is awaited, and claims the agenda’s own approve option', async () => {
     const scene = await draw({ [SPEC]: stateOf() });
-    expect(scene.root.querySelector('[data-spec-gate="F1"]')?.textContent).toContain('Spec version 2 of F1');
+    expect(scene.root.querySelector('[data-spec-gate="F1"]')?.textContent).toContain('Spec version 2 of &F1');
     expect(approveButton(scene.root)?.textContent).toContain('Approve version 2');
     expect(scene.claims.at(-1)).toEqual([SPEC_APPROVE]);
     expect(scene.calls[0]).toMatchObject({ route: SPEC, init: { params: { taskId: 'F1' } } });
@@ -175,7 +175,7 @@ describe('the spec gate', () => {
       },
       ['F1', 'F2'],
     );
-    expect(scene.root.querySelector('[data-spec-gate="F2"]')?.textContent).toContain('Spec version 5 of F2');
+    expect(scene.root.querySelector('[data-spec-gate="F2"]')?.textContent).toContain('Spec version 5 of &F2');
     await view?.unmount();
     view = null;
     const none = await draw({ [SPEC]: stateOf() }, []);

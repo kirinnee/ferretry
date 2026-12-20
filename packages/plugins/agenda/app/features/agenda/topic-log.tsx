@@ -15,7 +15,7 @@ import { useTaskHistory } from '../../hooks/use-places.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
-import { type LogEntry, logHasMore, mergeLog } from '../../lib/places-log.ts';
+import { type LogEntry, mergeLog } from '../../lib/places-log.ts';
 import { endedAgendas } from '../../lib/topic-model.ts';
 import { type AgendaSummaryRead, readClosedAgendas } from '../../lib/topic-read.ts';
 import { Button, RouteLink } from '../../shell.ts';
