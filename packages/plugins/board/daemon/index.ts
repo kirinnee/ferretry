@@ -41,6 +41,7 @@ import { ConversationMessages } from './adapters/messages.ts';
 import { boardTell, workPlanner } from './work-wiring.ts';
 import { dispatchLine } from './lib/work/dispatch.ts';
 import { KickGate } from './lib/work/kick-gate.ts';
+import { projectHistoryRoutes } from './routes/project-history.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
@@ -281,6 +282,7 @@ export default implementDaemon(manifest, {
           history: (id, query) => world.find.history(id, query),
         }),
         ...topicRoutes(world.topics),
+        ...projectHistoryRoutes({ page: query => world.projectHistory.page(query) }),
         ...lanes,
         ...workPlanRoutes(planner),
         ...workUnitsRoutes(units),

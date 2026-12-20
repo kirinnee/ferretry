@@ -3,7 +3,7 @@ import type { Statement } from '@ferretry/kernel/worker-db';
 import type { RaiseParsed, StoredRequest } from '../../../contract/v2/index.ts';
 import { insertRequest } from '../requests/statements.ts';
 import type { Plan } from '../store/queries.ts';
-import { MAX_VERSIONS, insertAsk, insertKey } from '../store/statements.ts';
+import { MAX_VERSIONS, insertAsk, insertKey, pruneVersions } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
 
 /** What the two objects write: the ask row's own columns, and the document the row has no column for. */
@@ -124,7 +124,7 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite):
         JSON.stringify({ title: write.title, why: write.premise, context: write.context, document: write.document }),
       ],
     },
-    { sql: 'DELETE FROM ask_versions WHERE ask_id = ? AND v <= ?', params: [id, version - MAX_VERSIONS] },
+    pruneVersions(id),
   ];
 }
 

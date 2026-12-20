@@ -203,9 +203,29 @@ The topic page owns NO topic route: the tree, to-do list and counts are E7b's `G
 
 Gaps: a form agenda is answered with the CLI (`--values`), not on the page; the Log holds the ended agendas and the watch checks, and the task history (what changed on the topic's tasks) arrives with E20b, which builds the one history read (task history across a project, newest first, paged, with an optional `topic` filter) and wires it into this tab and the Agenda's Log place (E21); a failed task keeps a topic Off track until it is dropped or superseded; Approve in place for spec gates waits for the spec gate asks (E3').
 
+## What changed
+
+Every whole write stores the words it wrote as one version row, in the same transaction as the write. So **the previous stored version
+is already kept**: the second-newest row of `ask_versions` (no second copy, no extra table, no format step). The rule is the plainest one:
+the CURRENT document against the PREVIOUS STORED version of the same object. There is no per-device "last read", no read receipt and no
+state a device keeps.
+
+- A read of a topic or an agenda carries `previous: {etag, at}` (no body) once the object has been written twice. `GET /v1/topics/:id/previous`
+  and `GET /v1/agendas/:id/previous` return that version's body with its `etag`, `at` and `of`: the etag of the version it precedes, so a
+  reader that holds a newer document knows the pair moved. Both are governed exactly like the read.
+- An archive or an un-archive moves `asks.version` without writing a version row, so the previous version is always the row before the
+  NEWEST row, whatever the version numbers say. A rewrite that changes nothing is a no-op (no version, no row) and keeps the older previous
+  version. An object written once, and an old item read as a topic or agenda, has none (404).
+- Which parts differ is one pure rule, `topicChanges` / `agendaChanges` in `contract/v2/changes.ts` (a part is a title, premise, context, one
+  tab, where we are, one round or the links; blocks are cut at blank lines, fences kept whole). Fields and ordered lists are
+  compared before they are drawn: a link's title and ref, and a tab's type, read before and after, and a tab that changed place
+  says "moved from N to M". The CLI prints it as text
+  (`fy topic show <id> --changes`, `fy topic agenda show <id> --changes`); the app draws the same parts as rendered prose, old beside new.
+- Bounded by what is already bounded: a version row is the object's own body (at most 768 KiB once stored) and the store keeps the last 20.
+
 ## Routes and verbs
 
-`POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `POST /v1/agendas/:id/answer`; Requests: `GET /v1/requests`, `POST /v1/agendas/:id/promote`, `POST /v1/requests/:id/end`.
+`POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `GET /v1/topics/:id/previous`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `GET /v1/agendas/:id/previous`, `POST /v1/agendas/:id/answer`; Requests: `GET /v1/requests`, `POST /v1/agendas/:id/promote`, `POST /v1/requests/:id/end`.
 `fy topic new|show|put|ls` and `fy topic agenda new|show|put|ls|answer` (a file, YAML or JSON; `show --yaml` prints the file `put` takes back).
 
 ## Declared gaps

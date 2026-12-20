@@ -118,4 +118,7 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   'CREATE INDEX tasks_work_assignee ON tasks (assignee, id) WHERE assignee IS NOT NULL AND stage IS NOT NULL',
   // Asks' topic pruning (appended): the tasks that name a topic, found by the ask id alone (the ferret in the key is whoever wrote it).
   `CREATE INDEX tasks_topic_ask ON tasks (${TOPIC_ASK_SQL}) WHERE topic IS NOT NULL`,
+  // The project-wide history (E20b, appended): the STRUCTURAL events of every task, newest first by (at, task, seq), so a page is one
+  // index walk from the cursor and never a sort. The bulk pile of notes is not in it.
+  'CREATE INDEX card_events_at ON card_events (at DESC, card_id DESC, seq DESC) WHERE bulk = 0',
 ];

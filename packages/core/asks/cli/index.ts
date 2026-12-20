@@ -47,11 +47,13 @@ export default implementCli(manifest, {
     return {
       verbs: {
         'topic new': topics((c, v) => c.newTopic(word(v, 'file'))),
-        'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true)),
+        'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
         'topic put <id>': topics((c, v) => c.putTopic(id(v), word(v, 'file'))),
         'topic ls': topics(c => c.listTopics()),
         'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'))),
-        'topic agenda show <id>': topics((c, v) => c.showAgenda(id(v), v.options.yaml === true)),
+        'topic agenda show <id>': topics((c, v) =>
+          c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true),
+        ),
         'topic agenda put <id>': topics((c, v) => c.putAgenda(id(v), word(v, 'file'))),
         'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
         'topic agenda answer <id>': topics((c, v) =>

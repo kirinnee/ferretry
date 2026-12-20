@@ -105,6 +105,16 @@ export const insertTabs = (id: number, input: RaiseParsed): Statement[] =>
 
 export const deleteTabs = (id: number): Statement => ({ sql: 'DELETE FROM ask_tabs WHERE ask_id = ?', params: [id] });
 
+/**
+ * The prune that keeps the newest {@link MAX_VERSIONS} version ROWS of one ask. It counts rows, not version numbers: `asks.version`
+ * also moves with no row (later, a snooze wake, an archive, an answer), so a prune by number could delete the very version a
+ * rewrite just replaced. Fewer than that many rows: the sub-select is NULL and nothing goes.
+ */
+export const pruneVersions = (id: number): Statement => ({
+  sql: `DELETE FROM ask_versions WHERE ask_id = ? AND v < (SELECT v FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1 OFFSET ${String(MAX_VERSIONS - 1)})`,
+  params: [id, id],
+});
+
 /** One version row (the words as they stood) and the prune that keeps the last {@link MAX_VERSIONS}. */
 export const insertVersion = (id: number, version: number, at: string, input: RaiseParsed): Statement[] => [
   {
@@ -126,7 +136,7 @@ export const insertVersion = (id: number, version: number, at: string, input: Ra
       }),
     ],
   },
-  { sql: 'DELETE FROM ask_versions WHERE ask_id = ? AND v <= ?', params: [id, version - MAX_VERSIONS] },
+  pruneVersions(id),
 ];
 
 /** The ferret re-worded its standing ask: replace the words in place, one version up, only if nobody moved it first. */

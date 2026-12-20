@@ -9,6 +9,7 @@ import {
   type AgendaReplyInput,
   AgendaReplyInputSchema,
   type AgendaRound,
+  type AgendaPreviousRead,
   type AgendaSummary,
   type AgendaAction,
   type AgendaClosedAs,
@@ -32,6 +33,7 @@ import {
   type TopicBody,
   type TopicCreate,
   TopicCreateSchema,
+  type TopicPreviousRead,
   type TopicRead,
   type TopicReplace,
   TopicReplaceSchema,
@@ -72,6 +74,7 @@ import {
   projectionOfTopic,
   isExisting,
 } from './existing.ts';
+import { planPreviousBody, planPreviousStamp, previousAgenda, previousOf, previousTopic } from './previous.ts';
 import {
   type ObjectDb,
   type ObjectWrite,
@@ -552,6 +555,7 @@ export class TopicsService {
     return {
       id: idText(row.id),
       etag: etagOf(idText(row.id), row.version),
+      ...snapshot.previous,
       state: row.state === 'archived' ? 'archived' : 'open',
       ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
       topic: { title: row.title, premise: row.why, context: row.context ?? '', tabs: stored.tabs },
@@ -559,6 +563,29 @@ export class TopicsService {
       updatedAt: listed.updatedAt,
       ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
     };
+  }
+
+  /** The topic as its last whole write found it (`undefined`: written once, or no such topic). */
+  async previousTopic(ref: AskRef): Promise<TopicPreviousRead | undefined> {
+    const id = numberOf(ref);
+    const [rows, previous] = await this.deps.store.together([planAskRow(id), planPreviousBody(id)]);
+    const row = (rows as readonly AskDb[])[0];
+    return row?.kind === 'topic' ? previousTopic(row, previous as readonly unknown[]) : undefined;
+  }
+
+  /** The agenda as its last whole write found it (`undefined`: written once, or no such agenda). */
+  async previousAgenda(ref: AskRef): Promise<AgendaPreviousRead | undefined> {
+    const id = numberOf(ref);
+    const [rows, previous, objects] = await this.deps.store.together([
+      planAskRow(id),
+      planPreviousBody(id),
+      planObject(id),
+    ]);
+    const row = (rows as readonly AskDb[])[0];
+    const object = (objects as readonly ObjectDb[])[0];
+    return row?.kind === 'agenda' && object?.topic_id != null
+      ? previousAgenda(row, object.topic_id, previous as readonly unknown[])
+      : undefined;
   }
 
   /** An agenda: its words, thread and links, and the current action. An old ask reads as an agenda too (its own topic). */
@@ -590,6 +617,7 @@ export class TopicsService {
     return {
       id: idText(row.id),
       etag: etagOf(idText(row.id), row.version),
+      ...snapshot.previous,
       state: row.state,
       waiting: waitingOf(row, this.deps.clock.now()),
       // A reply to the current round is being applied by its raiser: the agenda takes no whole write until it is recorded.
@@ -907,21 +935,24 @@ export class TopicsService {
     | {
         readonly row: AskDb;
         readonly object: ObjectDb | undefined;
+        /** What the row says of the version it replaced ({@link previousOf}). */
+        readonly previous: ReturnType<typeof previousOf>;
         readonly listing: readonly (readonly unknown[])[] | undefined;
       }
     | undefined
   > {
     // The row, its document and (a topic read) the pages of its agendas are ONE read transaction on the worker: one moment.
-    const [rows, objects, ...pages] = (await this.deps.store.together([
+    const [rows, objects, stamps, ...pages] = (await this.deps.store.together([
       planAskRow(id),
       planObject(id),
+      planPreviousStamp(id),
       ...(listing ? listPlans(id) : []),
-    ])) as [readonly AskDb[], readonly ObjectDb[], ...(readonly unknown[])[]];
+    ])) as [readonly AskDb[], readonly ObjectDb[], readonly unknown[], ...(readonly unknown[])[]];
     const row = rows[0];
     if (row === undefined) return undefined;
     const object = objects[0];
     if ((row.kind === 'topic' || row.kind === 'agenda') && object === undefined) throw noDocument(id);
-    return { row, object, listing: listing ? pages : undefined };
+    return { row, object, previous: previousOf(idText(id), stamps), listing: listing ? pages : undefined };
   }
 
   /** The stored Request of a create: who may set the place, and that its expiry, default and match fit the round (the pure rules are the contract's). */

@@ -1,13 +1,33 @@
 import {
+  AgendaBodySchema,
+  AgendaRoundSchema,
   AgendaCreateSchema,
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
   MAX_OBJECT_FILE_BYTES,
   TopicCreateSchema,
+  TopicBodySchema,
   TopicReplaceSchema,
+  agendaChanges,
+  changesText,
+  topicChanges,
 } from '@ferretry/core-asks/contract/v2';
 import { documentYaml, readConfigText } from '@ferretry/std/yaml';
-import type { z } from 'zod';
+import { z } from 'zod';
+
+const ChangeReadSchema = z.object({
+  etag: z.string(),
+  previous: z.object({ at: z.string() }).optional(),
+  topic: z.unknown().optional(),
+  agenda: z.unknown().optional(),
+});
+const ChangePreviousSchema = z.object({
+  of: z.string(),
+  at: z.string(),
+  topic: z.unknown().optional(),
+  agenda: z.unknown().optional(),
+});
+const ReadAgendaSchema = AgendaBodySchema.omit({ rounds: true }).extend({ rounds: z.array(AgendaRoundSchema) });
 
 /** The daemon calls the two objects' verbs need; the controller never sees a status code. */
 export interface TopicsClient {
@@ -44,7 +64,8 @@ export class TopicsController {
     this.#made('topic', await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
   }
 
-  async showTopic(id: string, yaml: boolean): Promise<void> {
+  async showTopic(id: string, yaml: boolean, changes = false): Promise<void> {
+    if (changes) return await this.#changes(id, 'topic');
     const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as { etag: string; topic: unknown };
     this.io.success(
       yaml
@@ -54,6 +75,28 @@ export class TopicsController {
           ])
         : JSON.stringify(read, null, 2),
     );
+  }
+
+  /** `show <id> --changes`: this version against the one it replaced (the daemon's previous stored version), as plain text. */
+  async #changes(id: string, kind: 'topic' | 'agenda'): Promise<void> {
+    const route = kind === 'topic' ? 'GET /v1/topics/:id' : 'GET /v1/agendas/:id';
+    // A rewrite between these reads may make /previous newer than the current document we hold.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = ChangeReadSchema.parse(await this.client.call(route, { params: { id } }));
+      if (current.previous === undefined) {
+        this.io.success(`${id} has no earlier version: it has been written once`);
+        return;
+      }
+      const previous = ChangePreviousSchema.parse(await this.client.call(`${route}/previous`, { params: { id } }));
+      if (previous.of !== current.etag) continue;
+      const changes =
+        kind === 'topic'
+          ? topicChanges(TopicBodySchema.parse(previous.topic), TopicBodySchema.parse(current.topic))
+          : agendaChanges(ReadAgendaSchema.parse(previous.agenda), ReadAgendaSchema.parse(current.agenda));
+      this.io.success([`${id}: changed since ${previous.at}`, changesText(changes)].join('\n\n'));
+      return;
+    }
+    throw new Error(`${id} is being rewritten right now, try again`);
   }
 
   async putTopic(id: string, file: string | undefined): Promise<void> {
@@ -74,7 +117,8 @@ export class TopicsController {
     this.#made('agenda', await this.#send('POST /v1/agendas', this.#parse(AgendaCreateSchema, wrapped, file)));
   }
 
-  async showAgenda(id: string, yaml: boolean): Promise<void> {
+  async showAgenda(id: string, yaml: boolean, changes = false): Promise<void> {
+    if (changes) return await this.#changes(id, 'agenda');
     const read = (await this.client.call('GET /v1/agendas/:id', { params: { id } })) as {
       etag: string;
       agenda: unknown;

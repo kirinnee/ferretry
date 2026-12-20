@@ -125,7 +125,8 @@ test('the released list ends at the work-assignee index, and Asks’ topic index
   const at = (needle: string) => BOARD_DB_SCHEMA.findIndex(statement => statement.includes(needle));
   expect(at('CREATE INDEX tasks_work_assignee')).toBeGreaterThan(at('CREATE INDEX tasks_dropped'));
   expect(at('CREATE INDEX tasks_topic_ask')).toBe(at('CREATE INDEX tasks_work_assignee') + 1);
-  expect(at('CREATE INDEX tasks_topic_ask')).toBe(BOARD_DB_SCHEMA.length - 1);
+  // Later features append after it (E20b's card_events_at): only the order of the two released statements is pinned.
+  expect(at('CREATE INDEX card_events_at')).toBeGreaterThan(at('CREATE INDEX tasks_topic_ask'));
   for (const statement of BOARD_DB_SCHEMA.slice(at('CREATE INDEX tasks_work_assignee')))
     expect(statement.trimStart()).toMatch(/^CREATE\s+(TABLE|(UNIQUE\s+)?INDEX|VIEW|TRIGGER)\b/i);
 });

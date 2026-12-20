@@ -31,3 +31,11 @@ export const WORK_SEARCH = 'GET /v1/search';
 export const AGENDA_ONE = 'GET /v1/agendas/:id';
 /** The owner's reply to an agenda's current round, exactly once (Asks'). */
 export const AGENDA_ANSWER = 'POST /v1/agendas/:id/answer';
+
+/** The version a topic's last whole write replaced (Asks'): what the "What changed" control compares the topic with. */
+export const TOPIC_PREVIOUS = 'GET /v1/topics/:id/previous';
+/** The version an agenda's last whole write replaced (Asks'). */
+export const AGENDA_PREVIOUS = 'GET /v1/agendas/:id/previous';
+
+/** What happened to tasks across a project, or one topic's tasks, newest first (Board's): the Log's task history. */
+export const BOARD_HISTORY = 'GET /v1/board/history';

@@ -80,6 +80,10 @@ export function topicRoutes(
       const read = await service.readTopic(pathId(call) as never, { existing: existing(call) });
       return read === undefined ? notThere() : jsonResponse(read);
     }),
+    'GET /v1/topics/:id/previous': guarded(async call => {
+      const read = await service.previousTopic(pathId(call) as never);
+      return read === undefined ? notThere() : jsonResponse(read);
+    }),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
       return jsonResponse(
@@ -114,6 +118,10 @@ export function topicRoutes(
     }),
     'GET /v1/agendas/:id': guarded(async call => {
       const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) });
+      return read === undefined ? notThere() : jsonResponse(read);
+    }),
+    'GET /v1/agendas/:id/previous': guarded(async call => {
+      const read = await service.previousAgenda(pathId(call) as never);
       return read === undefined ? notThere() : jsonResponse(read);
     }),
     'PUT /v1/agendas/:id': guarded(async call => {

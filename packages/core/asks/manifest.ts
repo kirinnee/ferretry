@@ -95,6 +95,8 @@ export default definePlugin({
       }),
       route('GET /v1/topics', read),
       route('GET /v1/topics/:id', read),
+      // The version a topic's last whole write replaced (E20b): the same read, the same grants.
+      route('GET /v1/topics/:id/previous', read),
       route('PUT /v1/topics/:id', {
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
@@ -105,6 +107,7 @@ export default definePlugin({
       }),
       route('GET /v1/agendas', read),
       route('GET /v1/agendas/:id', read),
+      route('GET /v1/agendas/:id/previous', read),
       route('PUT /v1/agendas/:id', {
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },

@@ -12,7 +12,7 @@ import { z } from 'zod';
 import type { AskRow } from '../../contract/index.ts';
 import { boardOf } from './ask-answer.ts';
 
-type LogKind = 'closed' | 'archived' | 'audit';
+type LogKind = 'closed' | 'archived' | 'audit' | 'task';
 
 export interface LogEntry {
   /** Unique across sources. */
@@ -25,6 +25,8 @@ export interface LogEntry {
   readonly detail?: string;
   /** The ask to open, for a closed agenda or an archived topic; an audit record opens nothing. */
   readonly open?: { readonly ask: string; readonly ferret: string };
+  /** The task to open, for a line of task history. */
+  readonly card?: string;
 }
 
 /** One source as read so far: its entries and whether more wait behind them. */

@@ -8,6 +8,10 @@ import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
 
 const ID: VerbArgDecl = { name: 'id', help: 'the topic or agenda, like A12' };
 const FILE: VerbOptionDecl = { flag: '-f, --file <path>', help: 'the document, YAML or JSON, or - for stdin' };
+const CHANGES: VerbOptionDecl = {
+  flag: '--changes',
+  help: 'print what the last rewrite changed (this version against the one it replaced), as text',
+};
 const AS_FILE: VerbOptionDecl = { flag: '--yaml', help: 'print the whole document as the file `put` takes back' };
 
 export default manifestFragment({
@@ -17,7 +21,11 @@ export default manifestFragment({
       args: [],
       options: [FILE],
     }),
-    verb('topic show <id>', { summary: 'print a topic and the agendas open on it', args: [ID], options: [AS_FILE] }),
+    verb('topic show <id>', {
+      summary: 'print a topic and the agendas open on it (--changes: what its last rewrite changed)',
+      args: [ID],
+      options: [AS_FILE, CHANGES],
+    }),
     verb('topic put <id>', {
       summary:
         'replace the whole topic with the edited file `topic show <id> --yaml` printed (refused if it changed since)',
@@ -31,9 +39,10 @@ export default manifestFragment({
       options: [FILE],
     }),
     verb('topic agenda show <id>', {
-      summary: 'print an agenda: its thread of rounds, links and current action',
+      summary:
+        'print an agenda: its thread of rounds, links and current action (--changes: what its last rewrite changed)',
       args: [ID],
-      options: [AS_FILE],
+      options: [AS_FILE, CHANGES],
     }),
     verb('topic agenda put <id>', {
       summary:
