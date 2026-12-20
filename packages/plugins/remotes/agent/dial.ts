@@ -1,10 +1,11 @@
 import { directDial, SessionTransport, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
 import type { HostedRelayFallback } from '@ferretry/plugin-connections/discovery';
-import type { RemoteCapability } from '../contract/index.ts';
+import { type ByteLink, LaneMux, type RemoteCapability } from '../contract/index.ts';
 import type { Advertisement } from './advertise.ts';
 import { deviceKeyHandle } from './device-key.ts';
 import { identityPath, KeyFileError, loadIdentity } from './key-file.ts';
 import { openLink, type RunningLink } from './link.ts';
+import { linkPipe } from './pipe.ts';
 import { FileKeyRotation } from './rotate.ts';
 
 /** What one dial needs from the world. `main.ts` names the real ones; the integration tests name a real rendezvous. */
@@ -24,6 +25,8 @@ export interface DialConfig {
   readonly now: () => number;
   /** The daemon welcomed this worker: a line for the log. */
   readonly onLinked?: (daemonName: string) => void;
+  /** Serves what the daemon sends on the link's `processes` lane (channels). Returns what to call when the link ends. */
+  readonly serve?: (lane: ByteLink) => () => void;
 }
 
 /**
@@ -56,6 +59,16 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
         after: config.after,
       }),
     });
+    const wire =
+      config.serve === undefined
+        ? undefined
+        : linkPipe(
+            bytes => link.send(bytes),
+            () => link.leave(),
+          );
+    // The link after the welcome is cut into lanes, as the daemon cuts it: a frame no lane can read ends the link.
+    const lanes = wire === undefined ? undefined : new LaneMux(wire.pipe, () => link.leave());
+    let stop = (): void => undefined;
     const link = openLink({
       transport,
       name: config.name,
@@ -63,8 +76,20 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
       counts: advertised.counts,
       now: config.now,
       after: config.timer,
-      onWelcome: () => config.onLinked?.(identity.daemonName),
+      ...(wire === undefined ? {} : { onBinary: wire.feed }),
+      onWelcome: () => {
+        if (lanes !== undefined) stop = config.serve?.(lanes.lane('processes')) ?? stop;
+        config.onLinked?.(identity.daemonName);
+      },
     });
-    return { leave: link.leave, ended: link.ended.finally(() => transport.close()) };
+    return {
+      leave: link.leave,
+      send: link.send,
+      ended: link.ended.finally(() => {
+        wire?.end();
+        stop();
+        transport.close();
+      }),
+    };
   };
 }
