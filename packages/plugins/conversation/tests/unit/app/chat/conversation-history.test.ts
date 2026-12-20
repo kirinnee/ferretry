@@ -28,6 +28,14 @@ const page = (ids: string[], next: string | null = null) => ({
 });
 
 describe('log history joined with the shared sync store', () => {
+  test('a wiped object clears its held timestamp along with its rows', () => {
+    const history = new ConversationHistory({ page: async () => page([]) });
+    history.accept({ ...view(['a']), status: 'stale' });
+    expect(history.get().heldAt).toBe(100);
+    history.accept({ ...view([], 0, 1), status: 'gone', value: undefined });
+    expect(history.get().rows).toEqual([]);
+    expect(history.get().heldAt).toBeUndefined();
+  });
   test('an ended ferret opens from the newest log page without a live window', async () => {
     const queries: unknown[] = [];
     const history = new ConversationHistory({

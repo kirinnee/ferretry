@@ -126,7 +126,7 @@ export class ConversationHistory {
     if (reconnected) for (const id of this.#holes.keys()) void this.fillGap(id);
     if (object.value === undefined || object.status === 'gone') {
       if (object.status === 'gone') this.#reset();
-      this.#say({ status: object.status, heldAt: object.asOf });
+      this.#say({ status: object.status, heldAt: this.#view.rows.length === 0 ? undefined : object.asOf });
       return;
     }
     if (
