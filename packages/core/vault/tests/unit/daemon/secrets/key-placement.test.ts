@@ -396,3 +396,18 @@ describe('where is the key', () => {
     expect((await pending.value.report()).rule).toContain('has not completed');
   });
 });
+
+describe('a new key and a keychain that keeps something else', () => {
+  test('a mint that does not read back stays in the file, and the report says why', async () => {
+    const files = folder();
+    const k = keychain();
+    k.state.keep = OTHER;
+    const { value } = placement({ files, source: k.source });
+
+    await value.writeKey(`${KEY}\n`);
+
+    expect(files.text.get('key')).toBe(`${KEY}\n`);
+    expect(files.text.has('moved')).toBe(false);
+    expect((await value.report()).problem).toContain('did not read back');
+  });
+});
