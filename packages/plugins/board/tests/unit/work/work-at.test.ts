@@ -49,5 +49,5 @@ test('a quarantined row omitted by the join refuses the entire W2 read, includin
   const { port } = store(rowsOf(27));
   await expect(
     readWorkAt({ ...port, join: async rows => await join(rows.filter(row => row.idk !== '0027')) }),
-  ).rejects.toThrow('could not be read whole');
+  ).rejects.toMatchObject({ name: 'BoardUnavailableError', detail: 'a Work row could not be read whole' });
 });

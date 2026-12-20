@@ -6,6 +6,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { type CardPhase, type CardStage, type Task, type TaskId, type WorkBlock } from '../../../contract/index.ts';
+import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
 import { OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -132,5 +133,5 @@ it('refuses the W2 eligible set when a closed proven bridge is quarantined, inst
   });
 
   // Act / Assert
-  await should(read()).be.rejectedWith('a Work row could not be read whole');
+  await should(read()).be.rejectedWith(BoardUnavailableError, { detail: 'a Work row could not be read whole' });
 });
