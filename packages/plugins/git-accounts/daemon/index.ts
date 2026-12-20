@@ -44,6 +44,7 @@ import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
 import { TokenConnect } from './lib/token-connect.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
+import { defaultBranchReader } from './features/push-check/default-branch.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
 import type { ProjectId } from '@ferretry/plugin-projects/contract';
 
@@ -271,11 +272,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         kit: (account, project) => keyService.launchKit(account, project),
         ssh: async () => (await sshPrograms.ssh()).program,
         mayPushDefault: async (ferret, project) => await consent.mayPushDefault(ferret, project),
-        defaultBranch: async (account, repository) => {
-          const answer = await service.api(account, { method: 'GET', path: `/repos/${repository}` });
-          const branch = (answer.body as { default_branch?: unknown } | null)?.default_branch;
-          return answer.status === 200 && typeof branch === 'string' ? branch : undefined;
-        },
+        defaultBranch: defaultBranchReader(service, kernel.clock),
         poke: async request => await pulls.current()?.poke(request),
       });
       // The optional backup of project settings (owner Q6): a person's switch, then one commit a minute after the last change.

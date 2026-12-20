@@ -46,6 +46,7 @@ const RecordSchema = z.object({
   effort: z.string().min(1).optional(),
   fast: z.boolean().optional(),
   title: z.string().min(1).optional(),
+  secureBrowser: z.boolean().optional(),
 });
 
 export interface ImporterDeps {
@@ -368,6 +369,7 @@ export class Importer {
         ...(record.effort === undefined ? {} : { effort: record.effort }),
         ...(record.fast === undefined ? {} : { fast: record.fast }),
         ...(record.title === undefined ? {} : { title: record.title }),
+        ...(record.secureBrowser === true ? { secureBrowser: true } : {}),
       },
     };
   }

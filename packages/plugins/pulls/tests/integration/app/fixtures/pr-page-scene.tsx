@@ -3,6 +3,7 @@
  * login or account). Cases: `?case=long|merged|draft|paused|hostile|flood`. `?pixel=<url>` plants a remote image in the description so
  * a test can prove the page never requests it. `?theme=<family>-<mode>`.
  */
+import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { PullPageAnswerSchema } from '../../../../contract/index.ts';
 import type { PullsClient } from '../../../../app/lib/client.ts';
@@ -196,10 +197,18 @@ const client: PullsClient = {
 };
 
 createRoot(document.getElementById('root') as HTMLElement).render(
-  <PullPageView
-    address={{ project: '11111111-1111-4111-8111-111111111111', owner: 'octo-fake', name: 'ferretry-demo', number: 42 }}
-    client={client}
-    daemon="workstation"
-    onNavigate={() => undefined}
-  />,
+  // The real app always has a router, and the CI tab's run list reads it: without one the page threw and blanked.
+  <RouterProvider>
+    <PullPageView
+      address={{
+        project: '11111111-1111-4111-8111-111111111111',
+        owner: 'octo-fake',
+        name: 'ferretry-demo',
+        number: 42,
+      }}
+      client={client}
+      daemon="workstation"
+      onNavigate={() => undefined}
+    />
+  </RouterProvider>,
 );
