@@ -160,8 +160,15 @@ export const FerretRecordSchema = z.strictObject({
    * machine. A record written before the field existed reads unchanged, as a ferret on this machine.
    */
   machine: TailHostIdSchema.optional(),
-  /** The folder it was started in: the one `WorkFolders` lets it work in. */
-  folder: z.string().min(1).max(4_096),
+  /**
+   * The folder it was started in: the one `WorkFolders` lets it work in. Absent exactly when `machine` is set: a ferret
+   * on another machine has NO folder here, so nothing on this machine may read one.
+   */
+  folder: z.string().min(1).max(4_096).optional(),
+  /** On a linked machine: the NAME its owner allowed the folder under. Never a path. */
+  machineFolder: z.string().min(1).max(64).optional(),
+  /** On a linked machine: which launch ledger there was asked to start it. Another ledger cannot say that it ended. */
+  machineLedger: z.string().min(1).max(64).optional(),
   state: FerretStateSchema,
   /** The harness's own conversation id, for `resume`. */
   harnessConversation: z.string().min(1).max(256).optional(),
