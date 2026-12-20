@@ -48,3 +48,22 @@ test('metadata reads are bounded and final aliases or special files cannot becom
   await writeFile(join(w.root, 'held-pipes', w.ferret, 'generations'), 'malformed');
   expect(await w.files.create(w.ferret, token(2))).toEqual({ ok: false, error: 'no-folder' });
 });
+
+test('refuses unreadable generation metadata before any cleanup', async () => {
+  const w = await world();
+  await w.files.create(w.ferret, token(1));
+  await writeFile(join(w.folder(token(1)), 'unfamiliar'), 'invented sentinel');
+  await writeFile(join(w.root, 'held-pipes', w.ferret, 'generations'), 'x'.repeat(257));
+  expect(await w.files.create(w.ferret, token(2))).toEqual({ ok: false, error: 'no-folder' });
+  expect(await readFile(join(w.folder(token(1)), 'unfamiliar'), 'utf8')).toBe('invented sentinel');
+});
+test('a broken parent folder refuses creation and output requires a checked directory and regular file', async () => {
+  const w = await world();
+  await writeFile(join(w.root, 'held-pipes'), 'invented obstruction');
+  expect(await w.files.create(w.ferret, token(1))).toEqual({ ok: false, error: 'no-folder' });
+  await rm(join(w.root, 'held-pipes'));
+  await expect(w.files.output(`${w.ferret}/${token(1)}`)).rejects.toThrow('folder');
+  await w.files.create(w.ferret, token(1));
+  await mkdir(join(w.folder(token(1)), 'out.jsonl'));
+  await expect(w.files.output(`${w.ferret}/${token(1)}`)).rejects.toThrow('regular');
+});

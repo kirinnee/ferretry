@@ -29,7 +29,7 @@ export class HeldPipes implements HeldPipesApi {
     readonly supported: boolean,
     private readonly limits: HeldPipeLimits = HELD_PIPE_LIMITS,
     private readonly executable = 'bun',
-    private readonly which: (program: string) => Promise<string | undefined> = async program => program,
+    private readonly which?: (program: string) => Promise<string | undefined>,
   ) {}
 
   #serial<T>(ferret: FerretId, work: () => Promise<T>): Promise<T> {
@@ -54,7 +54,7 @@ export class HeldPipes implements HeldPipesApi {
       ? isAbsolute(command)
         ? command
         : resolve(launch.cwd, command)
-      : await this.which(command);
+      : await this.which?.(command);
     if (program === undefined) return err('not-started');
     const generation = randomBytes(12).toString('hex');
     const name = `${launch.ferret}/${generation}`;
@@ -121,7 +121,11 @@ export class HeldPipes implements HeldPipesApi {
     const pid = await this.files.number(name, HELD_FILES.pid);
     const start = await this.files.number(name, HELD_FILES.start);
     if (pid !== undefined) return start === undefined || !(await this.proof.gone(pid, start));
-    return (await this.#pane(ferret, generation)) !== undefined;
+    // A daemon interrupted during startup may have a pane before its child writes proof. Unknown is never a relaunch permit.
+    return (
+      (await this.#pane(ferret, generation)) !== undefined ||
+      (await this.files.number(name, HELD_FILES.exit)) === undefined
+    );
   }
   async #child(
     ferret: FerretId,
