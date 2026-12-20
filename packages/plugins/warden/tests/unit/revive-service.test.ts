@@ -100,6 +100,7 @@ const harness = (
     spendHeld?: (login: string) => string | undefined;
     ownerHold?: (id: string) => string | undefined;
     withoutGuard?: 'spend' | 'hold';
+    cutCommand?: () => { program: string } | undefined;
     owed?: boolean;
     owedIds?: Set<string>;
     rows?: Map<string, BootRecoveryRow>;
@@ -186,6 +187,7 @@ const harness = (
         }),
     ...(options.withoutGuard === 'spend' ? {} : { spendHeld: async (login: string) => options.spendHeld?.(login) }),
     ...(options.withoutGuard === 'hold' ? {} : { ownerHold: async (id: string) => options.ownerHold?.(id) }),
+    ...(options.cutCommand === undefined ? {} : { cutCommand: async () => options.cutCommand?.() }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -1254,6 +1256,25 @@ describe('the card a revived ferret carries on', () => {
   });
 });
 
+describe('reporting an interrupted command on reboot revival', () => {
+  it('should add a proved command only to the revive message and omit a command it cannot read', async () => {
+    for (const readable of [true, false]) {
+      const h = rebootHarness(
+        { a: [gone()] },
+        {
+          cutCommand: () => {
+            if (!readable) throw new Error('transcript unreadable');
+            return { program: 'make' };
+          },
+        },
+      );
+      await run(h, [rebootView('a')]);
+      should(h.resumed).have.length(1);
+      should(h.resumed[0]?.message.includes('A shell call to make was open')).equal(readable);
+      should(JSON.stringify([h.journal, h.emitted, h.notices])).not.containEql('make the-project');
+    }
+  });
+});
 describe('durable reboot obligations, never timestamp guesses', () => {
   for (const event of [gone(), { type: 'session.exited', time: ago(60), data: { status: 'failed', signal: 9 } }])
     for (const rollback of [false, true])

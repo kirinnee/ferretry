@@ -1,3 +1,4 @@
+import { readCutProgram } from './cut-command.ts';
 import { StateBootRecovery } from './adapters/boot-recovery.ts';
 import type { AutoResumeDecideInput } from '@ferretry/core-ferrets/contract';
 import type { HookDecision } from '@ferretry/kernel/contract';
@@ -438,6 +439,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
     startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true,
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await facts.facts(), login),
+    cutCommand: async id => await readCutProgram(conversation, kernel, id),
     ownerHold: async id => {
       if (host.accounts?.()?.ownerHold?.(id) !== false)
         return 'a person holds it, or the owner-hold check is unavailable';

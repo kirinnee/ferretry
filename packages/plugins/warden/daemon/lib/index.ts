@@ -49,6 +49,7 @@ export * from './inbox-stuck.ts';
 export * from './report-overdue.ts';
 export * from './report-names.ts';
 export * from './reports.ts';
+export * from './cut-command.ts';
 export * from './reboot.ts';
 export * from './revive.ts';
 export * from './revive-backoff.ts';

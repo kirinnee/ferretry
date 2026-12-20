@@ -55,6 +55,7 @@ for (const mode of [
     const byWarden = mode === 'enabled' || retryPhase !== undefined;
     let releaseLate: (() => void) | undefined;
     let subsystem: WardenSubsystem | undefined;
+    const conversation = fakeConversation();
     let asks = wardenAsks().asks;
     let machineBoot = 'boot-1';
     const hostFacts = {
@@ -127,7 +128,7 @@ for (const mode of [
           const mounted = createWardenSubsystem({
             kernel: { ...fake.kernel, state, clock: ctx.kernel.clock },
             ferrets: ctx.needs.ferrets,
-            conversation: fakeConversation(),
+            conversation,
             asks,
             usage: () => undefined,
             board: () => undefined,
@@ -160,6 +161,20 @@ for (const mode of [
       });
       expect(start.status).toBe(201);
       const { id } = start.json<{ id: FerretId }>();
+      conversation.setEvents(id, [
+        { kind: 'tool-call', role: 'assistant', messageId: 'before', call: { id: 'before', name: 'Read', input: {} } },
+        { kind: 'tool-result', role: 'tool', result: { callId: 'before', content: 'done', isError: false } },
+        {
+          kind: 'tool-call',
+          role: 'assistant',
+          messageId: 'cut',
+          call: {
+            id: 'cut',
+            name: 'Bash',
+            input: { command: 'bun run build --token canary-value\nprintf private-script-body' },
+          },
+        },
+      ]);
       const launches = runner.starts;
       await h.settle();
       machineBoot = 'boot-2';
@@ -212,6 +227,13 @@ for (const mode of [
       const causes = await h.provided(FerretsPort, 'warden').causes?.(id);
       expect(causes?.kind).toBe('read');
       if (causes?.kind === 'read') expect(causes.causes.at(-1)?.actor.kind).toBe(byWarden ? 'warden' : 'daemon');
+      expect(history).not.toContain('canary-value');
+      expect(history).not.toContain('private-script-body');
+      expect(history).not.toContain('run build --token');
+      expect(history.includes('A shell call to bun was open')).toBe(byWarden);
+      const turns = await (await h.provided(FerretsPort, 'warden').turns?.(id))?.list();
+      if (byWarden) expect(turns?.at(-1)?.text).toContain('A shell call to bun was open');
+      expect(JSON.stringify(turns)).not.toContain('canary-value');
       releaseLate?.();
       await h.settle();
       await subsystem.run(false);
