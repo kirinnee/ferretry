@@ -25,6 +25,15 @@ export interface Masker {
    * logs nothing and keeps its place. A text it was not told is never returned as it came (fail closed). Absent: `mask` is local.
    */
   prepare?(texts: readonly string[]): Promise<boolean>;
+  /**
+   * The ingest is over (stored, failed or abandoned): what was asked for it is let go, so a quiet ferret holds no text of its last batch.
+   */
+  done?(): void;
+  /**
+   * The length of the ORIGINAL text when what `mask` returns for it is only the safe part of a prefix of it (the text was too large
+   * to mask whole); `undefined` when it was masked whole. The record is then stored marked as shortened.
+   */
+  cutLength?(text: string): number | undefined;
   /** Whether masks are available right now; `false` means no stored text may be shown (absent: always). */
   ready?(): boolean;
   /** Tells `listener` when `ready` becomes true. */
