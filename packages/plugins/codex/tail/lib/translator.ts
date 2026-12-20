@@ -80,7 +80,9 @@ function fromRollout(
     const read = interpretLine(parsed, input.from + line.offset, context, file);
     if (read === undefined) continue;
     context = read.context;
-    records.push(...read.records);
+    // Every record of a line says where the line is: where it starts in the file and its own bytes.
+    const place = { via: 'transcript' as const, offset: input.from + line.offset, length: line.length };
+    records.push(...read.records.map(record => ({ ...record, source: place })));
     proofs.push(...read.proofs);
     if (read.at !== undefined) latest = read.at;
     if (read.turn !== undefined) turn = { ...read.turn, at: read.turn.at ?? latest };

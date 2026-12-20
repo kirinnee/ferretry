@@ -90,6 +90,36 @@ function textOf(content: unknown, types: readonly string[]): string | undefined 
 const outputText = (output: unknown): string | undefined =>
   typeof output === 'string' ? asString(output) : textOf(output, ['input_text', 'output_text', 'text']);
 
+/** The media type a picture block names in its data URL (`data:image/png;base64,...`); a picture that does not say is still counted, as `image/unknown`. */
+function mediaTypeOf(url: unknown): string {
+  const found = typeof url === 'string' ? /^data:(image\/[a-z0-9][a-z0-9.+-]{0,39})[;,]/u.exec(url) : null;
+  return found?.[1] ?? 'image/unknown';
+}
+
+/** The media types of the pictures among a content list's blocks, in order (the position is the handle's ordinal within the line). */
+function picturesOf(content: unknown): readonly string[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap(block => {
+    const object = asObject(block);
+    const type = asString(object?.type);
+    return type === 'image' || type === 'input_image' || type === 'output_image'
+      ? [mediaTypeOf(object?.image_url)]
+      : [];
+  });
+}
+
+/** A notice of the harness itself (a warning, a background event): a note, and nothing about the turn. */
+function notice(frame: Frame): Interpreted | undefined {
+  const text = asString(frame.payload.message);
+  if (text === undefined) return undefined;
+  return {
+    records: [{ recordId: positional(frame), kind: 'note', by: 'harness', text, ...stamp(frame.at) }],
+    proofs: [],
+    ...stamp(frame.at),
+    context: frame.context,
+  };
+}
+
 /** The words of a Codex error: its `message` or `text`, or the nested `error`'s; `undefined` when there are none. */
 function errorWords(payload: Json): string | undefined {
   const nested = asObject(payload.error);
@@ -156,8 +186,9 @@ function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted
 /** An older user message: a record, and the turn-id proof when no earlier message of the turn supplied one. */
 function userMessage(frame: Frame): Interpreted | undefined {
   const text = asString(frame.payload.message);
-  if (text === undefined) return undefined;
-  return userRecord(frame, text, positional(frame), 'event');
+  const images = Array.isArray(frame.payload.images) ? frame.payload.images.map(mediaTypeOf) : [];
+  if (text === undefined && images.length === 0) return undefined;
+  return userRecord(frame, text, positional(frame), 'event', undefined, images);
 }
 
 /** The completed UserMessage is the authoritative user record in newer rollouts; response_item is its copy. */
@@ -166,13 +197,21 @@ function completedUser(frame: Frame): Interpreted | undefined {
   if (item?.type !== 'UserMessage') return undefined;
   const recordId = usableTurnId(item.id);
   const text = textOf(item.content, ['text']);
-  if (recordId === undefined || text === undefined) return undefined;
+  const images = picturesOf(item.content);
+  if (recordId === undefined || (text === undefined && images.length === 0)) return undefined;
   const turn = usableTurnId(frame.payload.turn_id);
   const context = turn === undefined || turn === frame.context.turn ? frame.context : { turn, proved: false };
-  return userRecord({ ...frame, context }, text, recordId, 'item', usableTurnId(item.client_id));
+  return userRecord({ ...frame, context }, text, recordId, 'item', usableTurnId(item.client_id), images);
 }
 
-function userRecord(frame: Frame, text: string, id: string, source: 'event' | 'item', clientId?: string): Interpreted {
+function userRecord(
+  frame: Frame,
+  text: string | undefined,
+  id: string,
+  source: 'event' | 'item',
+  clientId?: string,
+  images: readonly string[] = [],
+): Interpreted {
   const { turn, proved, user } = frame.context;
   // A repeated completed item adds neither a record nor a proof, even after a checkpoint.
   if (source === 'item' && user?.itemId === id) return { records: [], proofs: [], context: frame.context };
@@ -185,7 +224,16 @@ function userRecord(frame: Frame, text: string, id: string, source: 'event' | 'i
   return {
     records: copy
       ? []
-      : [{ recordId, kind: 'user', text, ...(turn === undefined ? {} : { turnId: turn }), ...stamp(frame.at) }],
+      : [
+          {
+            recordId,
+            kind: 'user',
+            ...(text === undefined ? {} : { text }),
+            ...(images.length === 0 ? {} : { images }),
+            ...(turn === undefined ? {} : { turnId: turn }),
+            ...stamp(frame.at),
+          },
+        ],
     proofs: key === undefined ? [] : [{ key, recordId, via: 'transcript' }],
     ...stamp(frame.at),
     context: {
@@ -300,7 +348,13 @@ function toolCall(kind: string, frame: Frame): Interpreted | undefined {
 function toolOutput(frame: Frame): Interpreted | undefined {
   const callId = asString(frame.payload.call_id) ?? asString(frame.payload.id);
   if (callId === undefined) return undefined;
-  const body = outputText(frame.payload.output ?? frame.payload.result ?? frame.payload.content);
+  const output = frame.payload.output ?? frame.payload.result ?? frame.payload.content;
+  // An output may be an object `{ content, success }`: the words and the verdict are inside it.
+  const wrapped = asObject(output);
+  const inner = wrapped?.content ?? output;
+  const body = outputText(inner);
+  const images = picturesOf(inner);
+  const failed = frame.payload.success === false || wrapped?.success === false;
   return working(frame, [
     {
       recordId: asString(frame.payload.id) ?? `${callId}:result`,
@@ -308,6 +362,8 @@ function toolOutput(frame: Frame): Interpreted | undefined {
       // The rollout names a tool only on its call: a result is matched to its call by `tool.id`.
       tool: { name: '', id: callId },
       ...(body === undefined ? {} : { text: body }),
+      ...(images.length === 0 ? {} : { images }),
+      ...(failed ? { failed: true as const } : {}),
       ...stamp(frame.at),
     },
   ]);
@@ -331,6 +387,7 @@ function eventMessage(kind: string | undefined, frame: Frame): Interpreted | und
   if (kind === 'agent_reasoning') return working(frame, []);
   if (kind === 'token_count') return tokenCount(frame);
   if (kind === 'error' || kind === 'stream_error') return errorLine(frame.payload, frame);
+  if (kind === 'warning' || kind === 'background_event') return notice(frame);
   return undefined;
 }
 

@@ -441,7 +441,7 @@ describe('Codex rollout: what a line is', () => {
       expect<unknown>(nothing(one(unnamed))).toEqual([[], [], []]);
     const noWords = one(item('function_call_output', { call_id: 'c1', output: [{ type: 'input_image' }] }));
     expect<unknown>(noWords.records).toEqual([
-      { recordId: 'c1:result', kind: 'tool-result', tool: { name: '', id: 'c1' }, at: AT },
+      { recordId: 'c1:result', kind: 'tool-result', tool: { name: '', id: 'c1' }, images: ['image/unknown'], at: AT },
     ]);
     expect<unknown>(
       one(item('mcp_call_output', { id: 'r1', call_id: 'c1', result: 'found it' })).records[0],
