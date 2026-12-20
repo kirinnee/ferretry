@@ -199,7 +199,7 @@ test('a crash after backing up fy leaves it callable so the next updater can rec
     const adapter = new StandaloneRelease({ clientName: 'fy', platform: 'linux', arch: 'x64',
       binaries: ${JSON.stringify(names)}, keys: [], run: async () => ({ code: 0, stdout: '', stderr: '' }),
       rename: async (from, to) => {
-        if (from.endsWith('/fy.new')) process.exit(23);
+        if (String(from).endsWith('/fy.new')) process.exit(23);
         await rename(from, to);
       } });
     await adapter.swap({ directory: ${JSON.stringify(directory)}, names: ${JSON.stringify(names)} });
@@ -507,7 +507,8 @@ for (const failures of [1, 2])
     const directory = await fixture();
     let attempts = 0;
     const real = adapter(async (from, to) => {
-      const committing = from.endsWith('.json.tmp') && JSON.parse(await readFile(from, 'utf8')).phase === 'committed';
+      const committing =
+        String(from).endsWith('.json.tmp') && JSON.parse(await readFile(from, 'utf8')).phase === 'committed';
       await rename(from, to);
       if (committing && ++attempts <= failures) throw new Error('directory sync after committing rename');
     });
@@ -525,7 +526,7 @@ test('an undo which cannot durably publish swapping touches no executable or bac
   const directory = await fixture();
   let undo = false;
   const real = adapter(async (from, to) => {
-    const phase = from.endsWith('.json.tmp') ? JSON.parse(await readFile(from, 'utf8')).phase : undefined;
+    const phase = String(from).endsWith('.json.tmp') ? JSON.parse(await readFile(from, 'utf8')).phase : undefined;
     if (undo && phase === 'swapping') throw new Error('cannot record undo');
     await rename(from, to);
     if (phase === 'committed') throw new Error('commit sync failed');
@@ -551,7 +552,7 @@ for (let crash = 1; crash <= 6; crash += 1)
       let undo = false, step = 0;
       const adapter = new StandaloneRelease({ clientName: 'fy', platform: 'linux', arch: 'x64', binaries: ${JSON.stringify(names)}, keys: [], run: async () => ({ code: 0, stdout: '', stderr: '' }),
         rename: async (from, to) => {
-          const committed = from.endsWith('.json.tmp') && JSON.parse(await readFile(from, 'utf8')).phase === 'committed';
+          const committed = String(from).endsWith('.json.tmp') && JSON.parse(await readFile(from, 'utf8')).phase === 'committed';
           await rename(from, to);
           if (committed) throw new Error('sync after commit');
           if (undo && ++step === ${crash}) process.exit(23);

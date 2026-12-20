@@ -1,5 +1,5 @@
 import { lockPrivateFile } from '@ferretry/kernel/host';
-import { chmod, mkdtemp, rename, rm, stat } from 'node:fs/promises';
+import { mkdtemp, open, rename, rm, stat, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { releaseDownloadBase } from '@ferretry/plugin-updates/contract';
 import type { CommandOutcome } from '../../lib/update/machine.ts';
@@ -41,6 +41,8 @@ export interface StandaloneReleaseOptions {
   readonly timeoutMs?: number;
   /** Filesystem rename seam, including journal commits and recovery. */
   readonly rename?: ReleaseRename;
+  /** Descriptor sync seam; production syncs both extracted contents and the executable mode. */
+  readonly syncFile?: (file: FileHandle) => Promise<void>;
 }
 
 const DOWNLOAD_TIMEOUT_MS = 300_000;
@@ -236,11 +238,23 @@ export class StandaloneRelease implements IStandaloneReleasePort {
       }
       for (const name of names) {
         const source = join(scratch, name);
-        await chmod(source, 0o755);
-        await rename(source, join(directory, `${name}${NEW}`));
+        const file = await open(source, 'r+');
+        const sync = this.options.syncFile ?? ((handle: FileHandle) => handle.sync());
+        try {
+          await sync(file);
+          await file.chmod(0o755);
+          await sync(file);
+        } finally {
+          await file.close();
+        }
       }
+      for (const name of names) await rename(join(scratch, name), join(directory, `${name}${NEW}`));
       if (names.length === 0) return { refused: 'the release archive carries none of the expected binaries' };
       return { directory, names };
+    } catch (error: unknown) {
+      return {
+        refused: `could not stage the release durably: ${error instanceof Error ? error.message : String(error)}; nothing changed`,
+      };
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }

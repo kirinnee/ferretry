@@ -6,7 +6,7 @@ import should from 'should';
 import { boundedRun, HostInstallFacts } from '../../../src/adapters/update/install-facts.ts';
 import { GitHubLatestRelease, type ReleaseFetch } from '../../../src/adapters/update/latest-release.ts';
 import { CommandPackageManagers } from '../../../src/adapters/update/package-managers.ts';
-import { StandaloneRelease } from '../../../src/adapters/update/standalone-release.ts';
+import { StandaloneRelease, type StandaloneReleaseOptions } from '../../../src/adapters/update/standalone-release.ts';
 import type { UpdateActivity } from '../../../src/lib/update/activity.ts';
 import { signedReleaseMessage } from '../../../src/lib/update/release-files.ts';
 
@@ -387,6 +387,7 @@ describe('verifying and swapping in a standalone release', () => {
       alongside?: string[];
       binaries?: string[];
       nonRegular?: string;
+      syncFile?: StandaloneReleaseOptions['syncFile'];
     } = {},
   ) {
     const dir = await temp();
@@ -412,6 +413,7 @@ describe('verifying and swapping in a standalone release', () => {
         binaries: options.binaries ?? ['fy', 'fyd'],
         alongside: options.alongside,
         keys,
+        syncFile: options.syncFile,
         fetcher: async url => {
           urls.push(url);
           if (behaviour.fail) throw new Error('offline');
@@ -425,12 +427,46 @@ describe('verifying and swapping in a standalone release', () => {
           const scratch = argv.at(-1) as string;
           for (const name of options.unpack ?? ['fy', 'fyd']) {
             if (name === options.nonRegular) await mkdir(join(scratch, name));
-            else await writeFile(join(scratch, name), `new ${name}`);
+            else await writeFile(join(scratch, name), `new ${name}`, { mode: 0o600 });
           }
           return { code: behaviour.tar, stdout: '', stderr: behaviour.stderr };
         },
       });
     return { dir, files, ran, urls, behaviour, subject, signer, checksums };
+  }
+
+  for (const failure of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+    it(`should sync every staged binary's contents then mode before any live replacement (failure ${failure})`, async () => {
+      const names = ['fy', 'fyd', 'fyw', 'fyd-browser-worker'];
+      const modes: number[] = [];
+      let directory = '';
+      const f = await fixture({
+        unpack: names,
+        alongside: names.slice(2),
+        syncFile: async file => {
+          modes.push((await file.stat()).mode & 0o777);
+          // This callback observes and performs real descriptor syncs, including an injected failure.
+          for (const name of names) should(await readFile(join(directory, name), 'utf8')).equal(`old ${name}`);
+          await file.sync();
+          if (modes.length === failure) throw new Error('staged executable sync failed');
+        },
+      });
+      directory = f.dir;
+      for (const name of names) await writeFile(join(directory, name), `old ${name}`);
+      const adapter = f.subject();
+      const staged = await adapter.stage('5.0.1', directory);
+      should(modes).eql(Array.from({ length: failure || 8 }, (_, index) => (index % 2 === 0 ? 0o600 : 0o755)));
+      if (failure !== 0) {
+        should(staged).match({
+          refused: /could not stage the release durably: staged executable sync failed; nothing changed/u,
+        });
+        should((await readdir(directory)).sort()).eql(['.update.lock', ...names].sort());
+      } else {
+        if ('refused' in staged) throw new Error(staged.refused);
+        await adapter.swap(staged);
+        for (const name of names) should(await readFile(join(directory, name), 'utf8')).equal(`new ${name}`);
+      }
+    });
   }
 
   it('should verify, stage, swap and roll back inside a temporary install', async () => {

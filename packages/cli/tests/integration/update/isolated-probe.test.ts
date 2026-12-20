@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildUpdateMachine } from '../../../src/adapters/update/machine.ts';
@@ -75,7 +75,7 @@ for (const behavior of ['healthy', 'ignore-term', 'version-only', 'wrong', 'no-r
     expect(seen.argv.slice(-4)).toEqual(['--host', '127.0.0.1', '--port', '0']);
     expect(await Bun.file(join(h.home, 'sentinel')).text()).toBe('owner files');
     expect(await Bun.file(join(h.home, 'run/daemon.json')).exists()).toBe(false);
-    expect(await Bun.file(seen.env.FY_HOME).exists()).toBe(false);
+    await expect(stat(seen.env.HOME)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(() => process.kill(seen.pid, 0)).toThrow();
   });
 }

@@ -331,7 +331,7 @@ export class DaemonUpdater {
     if (unfinished !== undefined) {
       const next =
         unfinished === 'restored'
-          ? 'the previous binaries are restored; the running daemon still needs reconciliation'
+          ? 'the previous binaries are restored; daemon reconciliation is still pending'
           : unfinished === 'unreadable'
             ? 'the journal is unreadable; recovery cannot yet be determined'
             : `the next ${this.deps.clientName} update puts the previous binaries back first and reconciles the daemon (${unfinished})`;
