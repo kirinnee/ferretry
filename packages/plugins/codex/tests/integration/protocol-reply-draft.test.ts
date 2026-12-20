@@ -82,6 +82,42 @@ test('production wiring joins only the proved launch thread, streams drafts and 
   }
 }, 15_000);
 
+test('cold daemon recovery attaches a live launch but refuses its stopped record', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-draft-recover-'));
+  const server = await FakeAppServer.start(join(dir, 'app.sock'));
+  const proxy = fakeProxy(server);
+  const box = registeredCodex(proxy.port.start);
+  const threadId = 'native-recovered';
+  server.addThread(threadId);
+  try {
+    box.channel('protocol');
+    const spec = box.spec();
+    await box.build().resume(spec, box.runner, {} as RunSpec['env'], threadId);
+    box.files.set(
+      `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
+      JSON.stringify({
+        type: 'session_meta',
+        payload: { id: threadId, cwd: spec.folder },
+      }) + '\n',
+    );
+    await box.stopDaemon();
+    const signal = new AbortController().signal;
+    await box.build().replyDraft!(spec.ferret, signal);
+    await until(() => server.resumed.includes(threadId));
+    expect(proxy.proxies).toHaveLength(1);
+    await box.stopDaemon();
+    await until(() => server.clients === 0);
+    box.live(false);
+    expect(await box.build().replyDraft!(spec.ferret, signal)).toBeUndefined();
+    expect(proxy.proxies).toHaveLength(1);
+  } finally {
+    await box.stopDaemon();
+    box.cleanup();
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
 test.each(['stop', 'credential'] as const)(
   '%s fences late draft reads, including cold recovery, and resume attaches a new launch',
   async how => {

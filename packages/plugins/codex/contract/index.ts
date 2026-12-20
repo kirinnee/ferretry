@@ -167,6 +167,8 @@ const SectionDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
  */
 export const CodexLaunchSettingsRecordSchema = z.strictObject({
   format: z.literal(1),
+  /** One launch generation, changed even when a resume reuses the same native thread and settings. */
+  launchId: z.string().uuid().optional(),
   sections: z.strictObject({
     'permission-mode': SectionDigestSchema,
     'fixed-layer': SectionDigestSchema,

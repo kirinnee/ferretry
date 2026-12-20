@@ -12,6 +12,8 @@ interface Binding {
 }
 
 interface Options {
+  /** Recorded launch identity, including before its thread can be proved. Undefined means no protocol launch. */
+  generation(ferret: FerretId): Promise<string | undefined>;
   /** Undefined for a typed launch or while its thread is not proved yet. */
   resolve(ferret: FerretId): Promise<Binding | undefined>;
   open(binding: Binding, ferret: FerretId): CodexLink<CodexEvent> & { start(): void };
@@ -21,6 +23,7 @@ type Thread = CodexProtocolThread<CodexEvent, CodexView>;
 interface Entry {
   active: boolean;
   pending: Promise<Thread | undefined>;
+  readonly fence: Promise<string | undefined | null> | undefined;
 }
 
 /**
@@ -30,6 +33,7 @@ interface Entry {
 export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent, CodexView> {
   readonly #options: Options;
   readonly #entries = new Map<FerretId, Entry>();
+  readonly #released = new Map<FerretId, Promise<string | undefined | null>>();
   #closed = false;
 
   constructor(options: Options) {
@@ -41,7 +45,11 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
     let entry = this.#entries.get(ferret);
     if (entry === undefined) {
       // Resolution begins after the entry is installed, so even a synchronous refusal cannot leave a dead entry behind.
-      const fresh: Entry = { active: true, pending: Promise.resolve(undefined) };
+      const fresh: Entry = {
+        active: true,
+        pending: Promise.resolve(undefined),
+        fence: this.#released.get(ferret),
+      };
       this.#entries.set(ferret, fresh);
       fresh.pending = this.#connect(ferret, fresh);
       entry = fresh;
@@ -54,8 +62,13 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
   async #connect(ferret: FerretId, entry: Entry): Promise<Thread | undefined> {
     let opened: CodexLink<CodexEvent> | undefined;
     try {
+      const generation = await this.#options.generation(ferret);
+      const released = await entry.fence;
+      if (generation === undefined || released === null || generation === released || !entry.active) return undefined;
       const binding = await this.#options.resolve(ferret);
       if (binding === undefined || !entry.active) return undefined;
+      // A launch may change while proving its rollout/locating Codex. Never attach that proof to a newer process.
+      if ((await this.#options.generation(ferret)) !== generation || !entry.active) return undefined;
       const link = this.#options.open(binding, ferret);
       opened = link;
       let view = emptyView;
@@ -87,12 +100,20 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
   }
 
   async release(ferret: FerretId): Promise<void> {
+    // Install the fence before any await, including when no reader ever created an entry. If state cannot be read,
+    // fail closed until the next explicit release/launch can establish its generation.
+    const fence = this.#options.generation(ferret).catch(() => null);
+    this.#released.set(ferret, fence);
     const entry = this.#entries.get(ferret);
-    if (entry === undefined) return;
+    if (entry === undefined) {
+      await fence;
+      return;
+    }
     entry.active = false;
     this.#entries.delete(ferret);
     const thread = await entry.pending;
     await thread?.link.stop();
+    await fence;
   }
 
   async close(): Promise<void> {
