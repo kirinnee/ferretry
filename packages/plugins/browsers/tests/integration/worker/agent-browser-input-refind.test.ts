@@ -61,8 +61,8 @@ const RERENDER = `const old = document.querySelector('#code'); const next = old.
 const swap = (stale: string): string =>
   `() => { ${RERENDER} next.value = ${JSON.stringify(stale)}; old.replaceWith(next); return true; }`;
 const SWAP_TWO = `() => { ${RERENDER} old.replaceWith(next); next.after(next.cloneNode(false)); return true; }`;
-const swapOther = (attribute: string, value: string): string =>
-  `() => { ${RERENDER} next.setAttribute(${JSON.stringify(attribute)}, ${JSON.stringify(value)}); old.replaceWith(next); return true; }`;
+const swapOther = (attribute: string, value: string, selector = '#code'): string =>
+  `() => { const old = document.querySelector(${JSON.stringify(selector)}); const next = old.cloneNode(false); next.setAttribute(${JSON.stringify(attribute)}, ${JSON.stringify(value)}); old.replaceWith(next); return true; }`;
 const valuesAre = (expected: readonly string[]): string =>
   '() => JSON.stringify(Array.from(document.querySelectorAll("#code")).map(n => n.value)) === ' +
   JSON.stringify(JSON.stringify(expected));
@@ -70,6 +70,7 @@ const INPUTS = `() => Number(document.body.dataset.inputs)`;
 
 const pointer = (id: string, selector: string) => ({ id, target: { kind: 'selector' as const, selector } });
 const CODE = [pointer('code', '#code')];
+const WHO = [pointer('who', '#who')];
 
 /** Runs `source` in the page and reads what it returned. */
 async function run(source: string): Promise<unknown> {
@@ -84,8 +85,8 @@ async function look(pointers = CODE): Promise<BrowserInputFacts> {
   });
 }
 
-const refind = async (card: BrowserInputFacts) =>
-  await onPage(async (driver, pageId) => await driver.inputRefind(pageId, card, CODE));
+const refind = async (card: BrowserInputFacts, pointers = CODE) =>
+  await onPage(async (driver, pageId) => await driver.inputRefind(pageId, card, pointers));
 
 const type = async (facts: BrowserInputFacts) =>
   await onPage(async (driver, pageId) => await driver.inputType(pageId, facts, [{ field: 'code', text: TEXT }], false));
@@ -331,18 +332,42 @@ describe.if(process.platform === 'linux')('a field the page re-rendered under th
     should(await run(INPUTS)).equal(0);
   }, 60_000);
 
+  // A CODE box the page redrew with other attributes is found by what it is for (code-boxes.ts): the redrawn box is the ONE
+  // candidate, found and not ambiguous, and nothing is typed by the re-find itself.
   for (const [what, attribute, value] of [
     ['its maxlength', 'maxlength', '8'],
     ['its autocomplete', 'autocomplete', 'off'],
     ['its name', 'name', 'password'],
   ] as const)
-    it(`should not call a replacement the same field when ${what} is not what the card showed`, async () => {
+    it(`should find a redrawn CODE box by what it is for when ${what} is not what the card showed`, async () => {
       const shown = await card();
       await run(swapOther(attribute, value));
 
       const found = await refind(shown);
 
-      should(found).eql({ ok: false, missing: 'code' });
+      should(found.ok && found.ambiguous).not.equal(true);
+      should(found.ok && found.facts.fields.length).equal(1);
+      should(found.ok && found.facts.fields[0]?.field[attribute]).equal(value);
+      should(found.ok && found.facts.fields[0]?.field.label).equal('Verification code');
+      should(found.ok && found.facts.fields[0]?.backendNodeId).not.equal(shown.fields[0]?.backendNodeId);
+      should(await run(INPUTS)).equal(0);
+    }, 60_000);
+
+  // A field that is NOT a code box keeps the strict rule: a replacement with other attributes is not the same field, even
+  // with a code box elsewhere on the page.
+  for (const [what, attribute, value] of [
+    ['its maxlength', 'maxlength', '8'],
+    ['its autocomplete', 'autocomplete', 'off'],
+    ['its name', 'name', 'password'],
+  ] as const)
+    it(`should not call a replacement the same NON-code field when ${what} is not what the card showed`, async () => {
+      await browser.openPage('s1', 'verify', { url: `${base}/` });
+      const shown = await look(WHO);
+      await run(swapOther(attribute, value, '#who'));
+
+      const found = await refind(shown, WHO);
+
+      should(found).eql({ ok: false, missing: 'who' });
       should(await run(INPUTS)).equal(0);
     }, 60_000);
 });

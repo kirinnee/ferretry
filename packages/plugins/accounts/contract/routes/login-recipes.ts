@@ -209,6 +209,39 @@ export function foldObservation(
   return [...kept.filter(other => other.at !== seen.at), entry].slice(-LOGIN_OBSERVED_MAX);
 }
 
+/** Most exact origins one recipe is bound to. */
+export const RECIPE_HOSTS_MAX = 8;
+
+/** A plain web host: letters, digits, dots and hyphens, so `*`, `%`, brackets and the like are never one. */
+const PLAIN_ORIGIN = /^https?:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/u;
+
+/** Whether `text` is exactly an origin as the URL standard writes it: scheme, a plain host, non-default port, nothing else. */
+const isOrigin = (text: string): boolean => {
+  if (!PLAIN_ORIGIN.test(text)) return false;
+  try {
+    return new URL(text).origin === text;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * ONE EXACT HOST A RECIPE MAY RUN ON: an origin (`https://accounts.google.com`, `http://localhost:3000`), scheme and host and
+ * port, in the one spelling the URL standard gives it. No path, no wildcard, no parent domain: a step runs where the live page's
+ * origin is exactly this string (W1-15).
+ */
+export const RecipeOriginSchema = z
+  .string()
+  .max(300)
+  .refine(isOrigin, 'an exact origin like https://app.example.com: scheme, host and port, nothing else');
+
+/** The hosts a recipe is bound to: at least one, each once. */
+export const RecipeHostsSchema = z
+  .array(RecipeOriginSchema)
+  .min(1)
+  .max(RECIPE_HOSTS_MAX)
+  .refine(hosts => new Set(hosts).size === hosts.length, 'each host once');
+
 /** A proposal's handle. */
 export const LoginRecipeProposalIdSchema = z.string().regex(/^rp_[0-9a-f]{16}$/u);
 
@@ -243,6 +276,8 @@ export const LoginRecipeProposalSchema = z.strictObject({
   id: LoginRecipeProposalIdSchema,
   recipe: LoginRecipeSchema,
   base: LoginRecipeSchema.optional(),
+  /** The hosts the recipe would be bound to once approved; absent: the recipe's hosts stay as they are. */
+  hosts: RecipeHostsSchema.optional(),
   why: oneLine(LOGIN_PROPOSAL_WHY_MAX_LENGTH),
   sessionId: z.string().min(1).max(128),
   agendaItemId: z.string().min(1).max(32).optional(),
@@ -259,6 +294,7 @@ export type LoginRecipeProposal = z.infer<typeof LoginRecipeProposalSchema>;
 /** What a ferret sends to propose a recipe (`account_propose`, `POST /v1/secrets/logins/:id/recipe/proposals`). */
 export const LoginRecipeProposeRequestSchema = z.strictObject({
   recipe: LoginRecipeSchema,
+  hosts: RecipeHostsSchema.optional(),
   why: oneLine(LOGIN_PROPOSAL_WHY_MAX_LENGTH),
 });
 

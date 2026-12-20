@@ -7,9 +7,10 @@ import {
   type Place,
   SignInChainSchema,
   SignInTreeSchema,
+  SignInTreesViewSchema,
 } from '../../../contract/routes/index.ts';
 import { signInApprovalRefOfKey } from '../../../contract/sign-in-approval-keys.ts';
-import { chainAsk, signInChain, signInTree } from '../../../daemon/lib/identity-graph.ts';
+import { chainAsk, signInChain, signInTree, signInTrees } from '../../../daemon/lib/identity-graph.ts';
 
 /**
  * THE SIGN-IN TREE PER PROFILE (W1-6), on the pure functions only. The world: Google (root, `google.example`), GitHub
@@ -306,5 +307,19 @@ describe('the one approval for a chain (chainAsk)', () => {
 
   it('should ask nothing when the site is already signed in', () => {
     should(chainAsk(chainOf([link(3, 'work')], 'vercel.example'))).be.undefined();
+  });
+});
+
+describe('every profile’s tree (signInTrees)', () => {
+  it('should draw one tree per profile that holds a sign-in, in profile key order, and skip a sign-in the listing lacks', () => {
+    const links = [link(3, 'work'), link(1, 'home'), link(99, 'ghost')];
+    const trees = signInTrees(links, WORLD);
+    should(trees.map(tree => tree.profile)).eql(['home', 'work']);
+    should(trees.every(tree => SignInTreesViewSchema.safeParse({ v: 1, trees: [tree] }).success)).be.true();
+    should(ids(trees[1]?.nodes ?? [])).eql([SI(1), SI(2), SI(3)]);
+  });
+
+  it('should answer no trees when nothing is linked', () => {
+    should(signInTrees([], WORLD)).eql([]);
   });
 });

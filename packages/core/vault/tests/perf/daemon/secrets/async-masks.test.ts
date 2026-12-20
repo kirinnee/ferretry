@@ -73,4 +73,34 @@ describe('a capture and a transcript never hold the main thread for long', () =>
     expect(many.ticks).toBeGreaterThan(5);
     expect(holdProblems(many.gaps, 60)).toEqual([]);
   }, 120_000);
+
+  it('redactData() of a million numbers and of a 100,000-key object (nodes that are not text): p99 gap under 60 ms', async () => {
+    const redactor = new SecretRedactor(source(apiKey()));
+    const numbers = Array.from({ length: 1_000_000 }, (_, index) => index);
+    const wide: Record<string, number> = {};
+    for (let index = 0; index < 100_000; index++) wide[`key${index}`] = index;
+    await redactor.redactData(numbers.slice(0, 1000));
+    const list = await gapsOfRepeated(async () => await redactor.redactData(numbers));
+    const object = await gapsOfRepeated(async () => await redactor.redactData(wide));
+    console.log(
+      `1,000,000 numbers: ${describeGaps(list.gaps, 60)} (${list.ticks} ticks, ${list.runs} runs); 100,000 keys: ${describeGaps(object.gaps, 60)} (${object.ticks} ticks, ${object.runs} runs)`,
+    );
+    expect(list.ticks).toBeGreaterThan(5);
+    expect(holdProblems(list.gaps, 60)).toEqual([]);
+    expect(object.ticks).toBeGreaterThan(5);
+    expect(holdProblems(object.gaps, 60)).toEqual([]);
+  }, 120_000);
+
+  it('building the matcher for one 2 MiB multi-line secret (every other spelling of it too): p99 gap under 60 ms', async () => {
+    const pem = `${Array.from({ length: (2 << 20) / 64 }, (_, index) => `line ${index} ${'x'.repeat(50)}`).join('\r\n')}\n`;
+    await KeyedMatcher.build(new Map([['PEM', pem.slice(0, 4000)]]));
+    const { gaps, total, ticks, runs } = await gapsOfRepeated(
+      async () => await KeyedMatcher.build(new Map([['PEM', pem]])),
+    );
+    console.log(
+      `build 2 MiB multi-line: ${describeGaps(gaps, 60)}, total ${total.toFixed(0)} ms, ${ticks} ticks, ${runs} runs`,
+    );
+    expect(ticks).toBeGreaterThan(5);
+    expect(holdProblems(gaps, 60)).toEqual([]);
+  }, 120_000);
 });

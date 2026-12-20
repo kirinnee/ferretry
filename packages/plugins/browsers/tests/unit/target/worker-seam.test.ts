@@ -58,7 +58,7 @@ describe('the worker side of the page input seam', () => {
   test('reads answer the document, the text and the fields of the page they name', async () => {
     const { serve, pageId } = loginWorld();
     expect(await serve('inputDocument', { pageId })).toEqual({
-      document: { navigationId: 'loader-1', host: 'localhost:3000', pairingSeen: 0 },
+      document: { navigationId: 'loader-1', host: 'localhost:3000', origin: 'http://localhost:3000', pairingSeen: 0 },
     });
     expect(((await serve('inputText', { pageId })) as { text: string }).text).toContain('Welcome back');
     const facts = await pageFacts(serve, pageId);

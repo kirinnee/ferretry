@@ -114,9 +114,18 @@ contract is [relay-protocol.md](relay-protocol.md) §13.
 
 **A newly paired device can do anything on this machine — once it unlocks it with its passkey**
 (owner decision 2026-10-14; [design/zero-trust.md](design/zero-trust.md) B1 and B5; [grants.md](grants.md)).
-Before its first unlock it can do nothing but unlock and register its first passkey. Every unlock lasts the
+Before its first unlock it can do nothing but unlock and register its first passkey (a device paired as a **phone** is asked for no unlock at all, [below](#what-a-new-device-may-do)). Every unlock lasts the
 machine's unlock period (8 hours unless the owner changed it), for every page of that device, and a revoke
 ends it at once.
+
+**Phone or laptop** (owner ruling 2026-12-17). The person who mints a code says what the device is — `POST /v1/pair/code`
+takes `{ "form": "phone" | "laptop" }`, and a mint that says nothing is a `laptop`. The machine cannot tell them apart and
+what a redeeming device says about itself is untrusted, so the choice is the minter's, held with the code (the QR and the
+link carry nothing extra). A **phone** starts with the machine unlock OFF (its own screen lock is the check); a **laptop**
+with it ON. The mint answers `form`, so the host's screen says which it drew. Turning the unlock off later is a loosening
+that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). Add a device asks "Phone or laptop?" (prefilled from the minting browser, one sentence each) and `fy pair --phone|--laptop`
+says it at a terminal (default `--laptop`); each paired device's row in Settings › Devices holds its own unlock switch, and
+turning it off asks for the passkey.
 
 **`fy pair --limited`** mints a code whose redemption gives the device `fleet.use` only: it can read the
 fleet and work with sessions (send, stop, resume, rename, signal, pin), and terminals, files, the browser, secrets,
@@ -656,6 +665,34 @@ the revoke — and turning it back on is a local act. See [grants.md](grants.md)
 Revoking the credential **you are currently using** is legitimate — handing a laptop back is exactly that
 — so it is offered rather than blocked. What is not acceptable is being surprised by it, which is why each
 row states what its revoke will do before the press.
+
+## Pairing a host
+
+A **Tail host** on another machine is paired with the same two-minute, single-use code, but it is not a device. `fy pair --host` mints
+a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
+what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
+
+1. **Mint.** `fy pair --host` prints a link and a code. The link carries this daemon's address, the code and its fingerprint (as the QR does), so
+   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server.
+2. **Redeem.** On the other machine the host generates an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
+   daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
+   same refusal a wrong code gets.
+3. **Link.** The host opens a `link` session (relay-protocol §18) as that id. A hello from a host on another build is refused with a
+   sentence that tells the owner to update that machine; there is one build, never a negotiation.
+4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**
+   (`4403`); it cannot renew a lease it no longer holds.
+
+The Tail host on **this** machine is paired by the admin token over the local listener (`POST /v1/hosts/local`, decided only by
+`arrivedOnHost`: how the call arrived, never a peer address or a header). The same key answers the host already paired.
+
+A linked host holds exactly one grant, `tails.link`: no fleet, terminal, browser, filesystem, warden, pairing or secrets. A link
+session carries process-bus frames only, so a `link` principal reaches no route at all, and the bus stamps its requests
+`{ kind: 'host', hostId }`. The log names it `linked-host` (never "this computer") and records `host.paired`, `host.linked` and
+`host.revoked`.
+
+**Key at rest.** The host's private key is an Ed25519 key in a `0600` file inside a `0700` folder on its own machine. That is weaker than a
+phone's non-extractable key (a process running as the same user can read it); the gap is listed in [known gaps](security/known-gaps.md).
+A key file others can read is refused, not used.
 
 ## Where it lives
 

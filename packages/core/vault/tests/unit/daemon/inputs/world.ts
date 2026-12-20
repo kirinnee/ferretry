@@ -89,6 +89,8 @@ export interface WorldOptions {
   /** What the target shows; the default is a sudo prompt. A function is asked at every look. */
   readonly facts?: InputTargetFacts | (() => InputTargetFacts);
   readonly observe?: () => ObserveResult;
+  /** The browser says the page has no shared profile (a secure ferret's throwaway page): `noSavedSignIns` on every look. */
+  readonly noSavedSignIns?: boolean;
   /** The target's second look (`refind`); absent, the target has none (a look again returns the first look). */
   readonly refind?: () => ObserveResult;
   readonly accounts?: Pick<AccountList, 'accounts' | 'signIns'>;
@@ -101,6 +103,8 @@ export interface WorldOptions {
   readonly scripts?: { scriptedOrigins(): ScriptedOriginsView };
   /** Whether the ferret ran a page script / acted since (the login observer's `tainted`); never by default. */
   readonly tainted?: boolean;
+  /** What the login observer says of the card's page (`pageSteer`): the ferret acted or scripted, or nothing. Absent: it cannot be asked. */
+  readonly pageSteer?: (since: number) => 'scripted' | 'acted' | undefined;
   readonly history?: readonly InputEvent[];
   readonly sessions?: readonly string[];
   readonly withObserver?: boolean;
@@ -246,6 +250,7 @@ export function world(options: WorldOptions = {}) {
         facts,
         names: facts.kind === 'page' ? ['page-1'] : ['dev'],
         ...(state.codeProgram ? { codeProgram: true as const } : {}),
+        ...(options.noSavedSignIns === true ? { noSavedSignIns: true as const } : {}),
       };
     },
     shoot: async () => state.shot,
@@ -369,6 +374,9 @@ export function world(options: WorldOptions = {}) {
               delivered.push(delivery);
             },
             tainted: () => state.tainted,
+            ...(options.pageSteer === undefined
+              ? {}
+              : { pageSteer: (_session: string, _page: unknown, since: number) => options.pageSteer?.(since) }),
             codeTyped: async (typed: unknown) => {
               codesChecked.push(typed);
               await state.codeGate;

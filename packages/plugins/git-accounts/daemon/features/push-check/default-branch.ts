@@ -1,0 +1,126 @@
+/**
+ * WHICH REFS A FERRET MAY NOT PUSH TO (owner Q4: "helpers never merge; only a lead, with the owner's grant"). A push that
+ * changes the default branch IS a merge with no pull request, so it needs the same grant a merge does.
+ *
+ * The SSH helper sees the repository a push goes to, never the branches in it; the pushed refs travel inside git's own
+ * stream. So the daemon decides WHICH refs are off limits here and the helper (`cli/adapters/ssh.ts`) enforces it by
+ * reading the command list git sends first, before ssh sends a byte.
+ */
+import { milliseconds } from '@ferretry/std';
+import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import type { GitAccount, GitApiAnswer, GitApiCall } from '../../../contract/index.ts';
+
+/** A branch name worth putting in a protected ref: no NUL, no whitespace, a bounded length (GitHub's own bound is 255). */
+const USABLE = /^[^\0\s]{1,250}$/u;
+
+/** How long a push waits for GitHub to name the default branch before it is refused (the API's own wait is a minute). */
+export const DEFAULT_BRANCH_TIMEOUT_MS = 3_000;
+/** How long one answer is kept per repository. A rename of the default branch is unprotected for at most this long. */
+export const DEFAULT_BRANCH_TTL_MS = 3 * 60_000;
+/** The most repositories remembered at once; the oldest answer goes first. */
+const MAX_REMEMBERED = 256;
+
+export interface DefaultBranchDeps {
+  readonly mayPushDefault: (ferret: string, project: ProjectInfo['id']) => Promise<boolean>;
+  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<string | undefined>;
+}
+
+/** What a push by this ferret may not touch: nothing (granted), these refs, or "cannot say yet" (refuse the push). */
+export type DefaultBranchRefs =
+  | { readonly kind: 'free' }
+  | { readonly kind: 'protect'; readonly refs: readonly string[] }
+  | { readonly kind: 'unknown' };
+
+/**
+ * The refs this push may not change. Never throws: a failure to read the grant is "no grant", and a failure to read the
+ * default branch is `unknown`, which the check turns into a refusal (a push fails closed while GitHub cannot be asked, as it
+ * would anyway; guessing main/master/trunk/develop left a repository with another default open).
+ */
+export async function defaultBranchRefs(
+  deps: DefaultBranchDeps,
+  ferret: string,
+  project: ProjectInfo['id'],
+  account: GitAccount['id'],
+  repository: string,
+): Promise<DefaultBranchRefs> {
+  const granted = await deps.mayPushDefault(ferret, project).catch(() => false);
+  if (granted) return { kind: 'free' };
+  const named = await deps.defaultBranch(account, repository).catch(() => undefined);
+  if (named === undefined || !USABLE.test(named)) return { kind: 'unknown' };
+  return { kind: 'protect', refs: [`refs/heads/${named}`] };
+}
+
+export interface DefaultBranchReaderDeps {
+  /** `GitAccountsApi.api` (the daemon's own GitHub seam). */
+  readonly api: (account: GitAccount['id'], call: GitApiCall) => Promise<GitApiAnswer>;
+  readonly nowMs: () => number;
+  /** Resolves after `ms`; a timer, never a read. */
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly timeoutMs?: number;
+  readonly ttlMs?: number;
+}
+
+/**
+ * The repository's default branch as GitHub says it, quickly: a read that outlasts `timeoutMs` is "cannot say", and a good
+ * answer is kept for `ttlMs` per account and repository. Only an answer GitHub gave is kept; a failure is asked again next
+ * push. Simultaneous pushes to one repository share one read. A kept answer protects the branch that WAS the default at
+ * the last read, which is never less than the unread state.
+ */
+export class DefaultBranchReader {
+  readonly #kept = new Map<string, { readonly branch: string; readonly until: number }>();
+  readonly #reading = new Map<string, Promise<string | undefined>>();
+
+  constructor(private readonly deps: DefaultBranchReaderDeps) {}
+
+  read = async (account: GitAccount['id'], repository: string): Promise<string | undefined> => {
+    const key = `${account}\0${repository.toLowerCase()}`;
+    const now = this.deps.nowMs();
+    const kept = this.#kept.get(key);
+    if (kept !== undefined && kept.until > now) return kept.branch;
+    const running = this.#reading.get(key);
+    if (running !== undefined) return await running;
+    const asked = this.#ask(account, repository)
+      .then(branch => {
+        if (branch !== undefined) this.#remember(key, branch);
+        return branch;
+      })
+      .finally(() => this.#reading.delete(key));
+    this.#reading.set(key, asked);
+    return await asked;
+  };
+
+  async #ask(account: GitAccount['id'], repository: string): Promise<string | undefined> {
+    const timeout = this.deps.sleep(this.deps.timeoutMs ?? DEFAULT_BRANCH_TIMEOUT_MS).then(() => undefined);
+    const answer = this.deps.api(account, { method: 'GET', path: `/repos/${repository}` }).then(
+      done => {
+        const branch = (done.body as { default_branch?: unknown } | null)?.default_branch;
+        return done.status === 200 && typeof branch === 'string' && USABLE.test(branch) ? branch : undefined;
+      },
+      () => undefined,
+    );
+    return await Promise.race([answer, timeout]);
+  }
+
+  #remember(key: string, branch: string): void {
+    const now = this.deps.nowMs();
+    for (const [each, value] of this.#kept) if (value.until <= now) this.#kept.delete(each);
+    while (this.#kept.size >= MAX_REMEMBERED) {
+      const oldest = this.#kept.keys().next();
+      if (oldest.done === true) break;
+      this.#kept.delete(oldest.value);
+    }
+    this.#kept.set(key, { branch, until: now + (this.deps.ttlMs ?? DEFAULT_BRANCH_TTL_MS) });
+  }
+}
+
+/** The reader the daemon wires: GitHub through the account seam, time from the kernel clock. */
+export function defaultBranchReader(
+  accounts: { api: DefaultBranchReaderDeps['api'] },
+  clock: { nowMs(): number; after(delay: ReturnType<typeof milliseconds>, run: () => void): unknown },
+): DefaultBranchDeps['defaultBranch'] {
+  return new DefaultBranchReader({
+    api: (account, call) => accounts.api(account, call),
+    nowMs: () => clock.nowMs(),
+    sleep: ms => new Promise<void>(done => void clock.after(milliseconds(ms), done)),
+  }).read;
+}
