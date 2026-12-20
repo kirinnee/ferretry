@@ -13,6 +13,7 @@ export class EventRetry {
   private stopped = false;
   private warned = false;
   private overflow = false;
+  private recovering = false;
   private delay = 1_000;
   private cancel: Cancel | undefined;
 
@@ -20,7 +21,13 @@ export class EventRetry {
     private readonly clock: Pick<Clock, 'after'>,
     private readonly warn: () => void,
     private readonly recover: () => Promise<void>,
+    private readonly drained?: () => Promise<void>,
   ) {}
+
+  /** Public work includes the head; the event doing its own work only waits for later arrivals. */
+  hasPending(insideEvent: boolean): boolean {
+    return this.events.length > (insideEvent ? 1 : 0) || this.overflow || this.recovering;
+  }
 
   enqueue(work: (retrying: boolean) => Promise<void>): void {
     if (this.stopped) return;
@@ -43,26 +50,37 @@ export class EventRetry {
   }
 
   private async drain(): Promise<void> {
+    let active: Event | undefined;
     try {
-      while (!this.stopped && (this.events.length > 0 || this.overflow)) {
+      while (!this.stopped) {
+        if (this.events.length === 0 && !this.overflow) {
+          await this.drained?.();
+          if (this.events.length === 0 && !this.overflow) break;
+          continue;
+        }
         const event = this.events[0];
         if (event === undefined) {
           this.overflow = false;
+          this.recovering = true;
           try {
             await this.recover();
           } catch (error) {
             this.overflow = true;
             throw error;
+          } finally {
+            this.recovering = false;
           }
         } else {
+          active = event;
           await event.work(event.retrying);
           this.events.shift();
+          active = undefined;
         }
         this.delay = 1_000;
       }
     } catch {
       if (this.stopped) return;
-      if (this.events[0] !== undefined) this.events[0].retrying = true;
+      if (active !== undefined) active.retrying = true;
       if (!this.warned) {
         this.warned = true;
         try {

@@ -32,7 +32,7 @@ for (const restart of [false, true])
         },
         store,
       ));
-    open();
+    current = open();
     try {
       const hand = async (sendId: string) => {
         await current.ledger.send({ sendId, text: raw, matchWords: wordKey(masked), order: ['typed'] });
@@ -53,7 +53,7 @@ for (const restart of [false, true])
         const store = current.store;
         const at = current.clock.nowMs();
         current.ledger.dispose();
-        open(store);
+        current = open(store);
         await current.clock.advance(at - current.clock.nowMs());
         await current.ledger.recover();
       }

@@ -128,3 +128,30 @@ test('disposing during an awaited event owns a later rejection without rearming'
   await flush();
   expect(warnings).toBe(0);
 });
+
+test('a new event arriving during the empty-queue callback is also drained', async () => {
+  const clock = fixedClock();
+  const calls: string[] = [];
+  let added = false;
+  const queue = new EventRetry(
+    clock,
+    () => {},
+    async () => {},
+    async () => {
+      calls.push('empty');
+      if (!added) {
+        added = true;
+        queue.enqueue(async () => {
+          calls.push('second');
+        });
+      }
+    },
+  );
+  queue.enqueue(async () => {
+    calls.push('first');
+  });
+  await flush();
+  expect(calls).toEqual(['first', 'empty', 'second', 'empty']);
+  expect(queue.hasPending(false)).toBe(false);
+  queue.dispose();
+});

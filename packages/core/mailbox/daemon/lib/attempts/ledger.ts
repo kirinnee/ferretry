@@ -175,12 +175,22 @@ export class AttemptLedger {
   private readonly persistedProofs = new Map<string, BufferedProof>();
   private readonly unsubscribe: readonly (() => void)[];
   private readonly events: EventRetry;
+  private insideEvent = false;
+  private readonly deferredOvertaking = new Map<string, BufferedProof>();
 
   constructor(private readonly deps: AttemptLedgerDeps) {
     this.events = new EventRetry(
       deps.clock,
       () => deps.onAnomaly?.('an attempt ledger event could not be committed; it remains queued for retry'),
-      () => this.recover(),
+      async () => {
+        await this.run(async () => {
+          const until = instantFromEpochMs(deps.clock.nowMs() + deps.proofWindowMs);
+          await deps.store.putGroup([], undefined, undefined, until);
+          this.proofGapUntil = until;
+        });
+        await this.recover();
+      },
+      () => this.recheckOvertaken(),
     );
     this.unsubscribe = [
       deps.port.onSettled(settled => this.events.enqueue(retrying => this.settled(settled, retrying))),
@@ -495,7 +505,7 @@ export class AttemptLedger {
             ...('key' in result && typeof result.key === 'string' ? { key: result.key } : {}),
           }),
         );
-    });
+    }, true);
   }
 
   /** S-4: the next channel, same send. When none is left the send is refused and nothing is kept of its words. */
@@ -560,12 +570,14 @@ export class AttemptLedger {
   // ---- what the harness shows ------------------------------------------------------------------------------------
 
   private proof(proof: BufferedProof, receivedAt: number, beforeReplay: boolean): Promise<void> {
-    return this.run(async () =>
-      this.cache(
-        { ...proof, seenOrder: (proof.seenOrder ?? 0) + (beforeReplay ? (this.sequenceBase ?? 0) : 0) },
-        false,
-        receivedAt,
-      ),
+    return this.run(
+      async () =>
+        this.cache(
+          { ...proof, seenOrder: (proof.seenOrder ?? 0) + (beforeReplay ? (this.sequenceBase ?? 0) : 0) },
+          false,
+          receivedAt,
+        ),
+      true,
     );
   }
 
@@ -767,6 +779,12 @@ export class AttemptLedger {
   }
 
   private async closeOvertaken(entry: SendEntry, proof: SendProof): Promise<void> {
+    if (this.events.hasPending(this.insideEvent)) {
+      this.deferredOvertaking.set(entry.sendId, { ...proof, ...this.source(proof) });
+      if (this.deferredOvertaking.size > SEEN_LIMIT)
+        this.deferredOvertaking.delete(this.deferredOvertaking.keys().next().value as string);
+      return;
+    }
     // A proof heard before its mirrored words may still be the older send's own receipt.
     if (
       this.seen.length >= SEEN_LIMIT ||
@@ -866,6 +884,17 @@ export class AttemptLedger {
       const last = entry === undefined ? undefined : lastAttempt(entry);
       if (entry === undefined || last?.n !== n || last.phase !== 'acked') return;
       await this.move(entry, n, 'unconfirmed', { reason: NO_PROOF });
+    }, true);
+  }
+
+  private recheckOvertaken(): Promise<void> {
+    if (this.deferredOvertaking.size === 0) return Promise.resolve();
+    return this.run(async () => {
+      for (const [sendId, proof] of [...this.deferredOvertaking]) {
+        const entry = await this.deps.store.get(sendId);
+        if (entry !== undefined) await this.closeOvertaken(entry, proof);
+        if (!this.events.hasPending(false)) this.deferredOvertaking.delete(sendId);
+      }
     });
   }
 
@@ -909,7 +938,7 @@ export class AttemptLedger {
     this.dirty = false;
   }
 
-  private run<T>(work: () => Promise<T>): Promise<T> {
+  private run<T>(work: () => Promise<T>, event = false): Promise<T> {
     return this.deps.serial.runExclusive(async () => {
       if (!this.restored) {
         const snapshot = await this.deps.store.snapshot();
@@ -940,11 +969,16 @@ export class AttemptLedger {
         this.dirty = snapshot.proofs.length > 0;
         this.restored = true;
       }
-      const result = await work();
-      await this.drainProofs();
-      await this.finishDrained();
-      if (this.dirty) await this.syncProofs();
-      return result;
+      this.insideEvent = event;
+      try {
+        const result = await work();
+        await this.drainProofs();
+        await this.finishDrained();
+        if (this.dirty) await this.syncProofs();
+        return result;
+      } finally {
+        this.insideEvent = false;
+      }
     });
   }
 
