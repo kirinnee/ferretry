@@ -20,11 +20,15 @@ interface Options {
 }
 
 type Thread = CodexProtocolThread<CodexEvent, CodexView>;
+/** A sampler must get another ask even when the server refuses resume indefinitely. */
+const READER_READY_TIMEOUT_MS = 1_000;
 interface Entry {
   active: boolean;
   pending: Promise<Thread | undefined>;
   link: CodexLink<CodexEvent> | undefined;
   readonly fence: Promise<string | undefined | null> | undefined;
+  ready: { readonly thread: Thread | undefined } | undefined;
+  readonly readers: Set<(thread: Thread | undefined) => void>;
 }
 
 /**
@@ -51,14 +55,36 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
         pending: Promise.resolve(undefined),
         link: undefined,
         fence: this.#released.get(ferret),
+        ready: undefined,
+        readers: new Set(),
       };
       this.#entries.set(ferret, fresh);
-      fresh.pending = this.#connect(ferret, fresh);
+      fresh.pending = this.#connect(ferret, fresh).then(thread => {
+        fresh.ready = { thread };
+        if (thread === undefined && this.#entries.get(ferret) === fresh) this.#entries.delete(ferret);
+        for (const finish of fresh.readers) finish(thread);
+        return thread;
+      });
       entry = fresh;
     }
-    const thread = await entry.pending;
-    if (thread === undefined && this.#entries.get(ferret) === entry) this.#entries.delete(ferret);
+    const thread = entry.ready === undefined ? await this.#read(entry, signal) : entry.ready.thread;
     return signal.aborted || !entry.active ? undefined : thread;
+  }
+
+  /** Only the reader gives up. Expired readers leave no callbacks on the potentially never-settling shared promise. */
+  #read(entry: Entry, signal: AbortSignal): Promise<Thread | undefined> {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(READER_READY_TIMEOUT_MS)]);
+    return new Promise(resolve => {
+      const finish = (thread: Thread | undefined): void => {
+        entry.readers.delete(finish);
+        bounded.removeEventListener('abort', abort);
+        resolve(thread);
+      };
+      const abort = (): void => finish(undefined);
+      entry.readers.add(finish);
+      bounded.addEventListener('abort', abort, { once: true });
+      if (bounded.aborted) abort();
+    });
   }
 
   async #connect(ferret: FerretId, entry: Entry): Promise<Thread | undefined> {

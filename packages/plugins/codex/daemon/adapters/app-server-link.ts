@@ -349,10 +349,11 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     this.#log({ event: 'ready' });
     // Older handshake events cannot overwrite the authoritative snapshot. A reply and NEW events can share one read,
     // so use the reply's wire position, rather than the later async handshake continuation, as the boundary.
-    const older = connection.held.splice(0, connection.snapshotAt);
-    for (const event of older) this.#emit(event);
+    // The gap belongs to the old socket: it must precede EVERY event heard on this one, including before resume replied.
     if (this.#everReady) this.#emit({ type: 'reconnected', threadId });
     this.#everReady = true;
+    const older = connection.held.splice(0, connection.snapshotAt);
+    for (const event of older) this.#emit(event);
     this.#emit(snapshot);
     for (const event of connection.held.splice(0)) this.#emit(event);
   }
