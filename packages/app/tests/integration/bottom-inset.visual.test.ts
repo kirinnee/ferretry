@@ -183,7 +183,7 @@ describe('every other surface that meets the bottom edge pays the home indicator
         }
       });
 
-      it(`390, inset ${inset}, ${mode}: the open drawer reaches the edge and its dock sits one inset (plus 8px) above it`, async () => {
+      it(`390, inset ${inset}, ${mode}: the open drawer reaches the edge and its dock sits one inset (plus the density pass's 6px small gap) above it`, async () => {
         const { tab, close } = await open(VIEWPORTS[0], inset, mode, '/d/ws/agenda?relay=0', 'main');
         try {
           await tab.click('button[aria-label="Menu"]');
@@ -198,7 +198,7 @@ describe('every other surface that meets the bottom edge pays the home indicator
             };
           });
           expect(seen.drawer, 'the drawer surface reaches the screen edge').toBeCloseTo(seen.window, 0);
-          expect(seen.drawer - seen.dock, 'its foot is clear of the indicator, once').toBeCloseTo(inset + 8, 0);
+          expect(seen.drawer - seen.dock, 'its foot is clear of the indicator, once').toBeCloseTo(inset + 6, 0);
           await shot(tab, `E54-390-${mode}-inset-${inset}-drawer`);
         } finally {
           await close();

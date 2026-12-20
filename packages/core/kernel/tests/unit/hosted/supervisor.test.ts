@@ -703,3 +703,63 @@ describe('a declaration that cannot be read', () => {
     expect(states(supervisor)).toBe('up');
   });
 });
+
+describe('the state hook', () => {
+  test('a hook that throws changes nothing: the process still starts, serves and stops', async () => {
+    const clock = clockAt();
+    const spawn = new FakeSpawn(wellBehaved(clock));
+    const supervisor = new HostedSupervisor({
+      kind: TAILS,
+      owner: OWNER,
+      instance: INSTANCE,
+      build: BUILD,
+      clock,
+      spawn,
+      planFor,
+      declaration: () => ({ hostMethods: ['state.read'] }),
+      onState: () => {
+        throw new Error('the listener failed');
+      },
+    });
+    await supervisor.start();
+    await settle(8);
+    expect(states(supervisor)).toBe('up');
+    await supervisor.stop();
+    expect(states(supervisor)).toBe('stopped');
+  });
+
+  test('hears each move once, in order, through a crash, a restart and a stop', async () => {
+    const clock = clockAt();
+    const spawn = new FakeSpawn(started => {
+      if (spawn.starts.length === 1) {
+        void settle(2).then(() => started.exit(1));
+        return;
+      }
+      wellBehaved(clock)(started);
+    });
+    const heard: ProcessState[] = [];
+    const supervisor = new HostedSupervisor({
+      kind: TAILS,
+      owner: OWNER,
+      instance: INSTANCE,
+      build: BUILD,
+      clock,
+      spawn,
+      planFor,
+      declaration: () => ({ hostMethods: ['state.read'] }),
+      onState: state => heard.push(state),
+    });
+
+    await supervisor.start();
+    await settle(8);
+    await run(clock, backoffMs(1));
+    await settle();
+    await supervisor.stop();
+
+    expect(heard[0]).toBe('starting');
+    expect(heard).toContain('restarting');
+    expect(heard).toContain('up');
+    expect(heard.at(-1)).toBe('stopped');
+    expect(heard.some((state, index) => index > 0 && heard[index - 1] === state)).toBe(false);
+  });
+});

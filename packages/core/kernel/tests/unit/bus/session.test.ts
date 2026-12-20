@@ -277,7 +277,7 @@ describe('drain, unwell and close', () => {
     rig.hostT.receive({ t: 'drained' });
     await settle();
     expect(calls).toEqual(['d']);
-    expect(rig.procT.sent.filter(sent => sent.t === 'drained').length).toBe(2);
+    expect(rig.procT.sent.filter(sent => sent.t === 'drained').length).toBe(1); // the first one says it; a repeated ask is not answered twice
   });
 
   test('`unwell` reaches the host with its sentence and the bus closes', async () => {
