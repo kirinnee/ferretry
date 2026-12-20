@@ -18,7 +18,7 @@ const client = (calls: Call[] = []): ProjectsClient =>
     },
     calls,
   );
-const OTHER_ID = '99999999-9999-4999-8999-999999999999';
+const OTHER_ID = '99999999-9999-4999-8999-999999999999' as typeof PROJECT.id;
 
 function At({ url, children }: { readonly url: string; readonly children: ReactNode }) {
   useState(() => window.history.replaceState(null, '', url));
@@ -189,7 +189,7 @@ describe('the project page, what it opens and what it reads', () => {
     }
     const hooks = { [PROJECTS_BOARD_HOOK]: { title: 'Board', panel: Probe } };
     const one = client();
-    let go: (id: string) => void = () => undefined;
+    let go: (id: typeof PROJECT.id) => void = () => undefined;
     function Switch() {
       const [id, setId] = useState(PROJECT.id);
       go = setId;
