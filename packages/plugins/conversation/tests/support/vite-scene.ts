@@ -91,7 +91,11 @@ const zodJitless = resolve(conversation, '../../app/src/security/zod-jitless.ts'
  * The parts scene (`hypermedia-parts-scene.tsx`) with the Conversation stylesheet import (`hypermedia-vite-scene.tsx`), built
  * with the zod setting as its own FIRST script, which is how the app's page orders it.
  */
-export const buildViteScene = async (): Promise<ViteScene> => {
+export const buildViteScene = async (
+  options: { readonly entry?: string; readonly runs?: string } = {},
+): Promise<ViteScene> => {
+  const entry = options.entry ?? resolve(conversation, 'tests/integration/app/fixtures/hypermedia-vite-scene.tsx');
+  const runs = options.runs ?? 'hypermedia-parts-scene.tsx';
   const output = await productionBuild({
     root: conversation,
     plugins: [
@@ -106,7 +110,7 @@ export const buildViteScene = async (): Promise<ViteScene> => {
           source: string,
           importer?: string,
         ) {
-          if (!source.endsWith('hypermedia-parts-scene.tsx')) return null;
+          if (!source.endsWith(runs)) return null;
           const resolved = await this.resolve(source, importer, { skipSelf: true });
           return resolved === null ? null : { ...resolved, moduleSideEffects: true };
         },
@@ -121,7 +125,7 @@ export const buildViteScene = async (): Promise<ViteScene> => {
       rollupOptions: {
         input: {
           first: zodJitless,
-          scene: resolve(conversation, 'tests/integration/app/fixtures/hypermedia-vite-scene.tsx'),
+          scene: entry,
         },
         output: { entryFileNames: '[name].js' },
       },
