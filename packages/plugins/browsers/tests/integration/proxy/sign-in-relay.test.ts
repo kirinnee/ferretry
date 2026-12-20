@@ -112,6 +112,112 @@ afterEach(async () => {
   for (const server of servers.splice(0)) server.close();
 });
 
+for (const [name, headers] of [
+  ['duplicate length', 'Content-Length: 0\r\nContent-Length: 0\r\n'],
+  ['transfer encoding', 'Content-Length: 0\r\nTransfer-Encoding: chunked\r\n'],
+  ['non-decimal length', 'Content-Length: 1e2\r\n'],
+  ['unsafe length', 'Content-Length: 9007199254740992\r\n'],
+  ['unframed body', ''],
+] as const)
+  it(`refuses ${name} before dialing any upstream`, async () => {
+    // Arrange
+    let attempted = 0;
+    const port = await listen(
+      createServer(socket => {
+        attempted++;
+        socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'));
+      }),
+    );
+    const started = await ProxySignInRelay.start({ scheme: 'http', host: '127.0.0.1', port }, undefined, 250, {
+      holder: noHolder,
+      onDown: 'direct',
+    });
+    relays.push(started);
+    // Act
+    const response = await exchange(started.port, `POST http://example.test/ HTTP/1.1\r\n${headers}\r\n`, undefined);
+    // Assert
+    should(response).containEql('400 Bad Request');
+    should(attempted).equal(0);
+  });
+
+it('ends an incomplete framed body at its intake deadline even after a final response starts', async () => {
+  // Arrange: the upstream starts its response, so its own header deadline no longer closes it.
+  const port = await listen(
+    createServer(socket =>
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+      }),
+    ),
+  );
+  const started = await ProxySignInRelay.start({ scheme: 'http', host: '127.0.0.1', port }, undefined, 100, {
+    holder: noHolder,
+    onDown: 'stop',
+  });
+  relays.push(started);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // Act
+    const response = await Promise.race([
+      exchange(started.port, 'POST http://example.test/ HTTP/1.1\r\nContent-Length: 2\r\n\r\na', undefined),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('The incomplete request was not stopped.')), 2000);
+      }),
+    ]);
+    // Assert: completion did not depend on the client or origin voluntarily closing.
+    should(response).containEql('200 OK');
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+for (const replay of [false, true])
+  it(`sends no target bytes when the client leaves while direct ${replay ? 'replay' : 'first delivery'} connects`, async () => {
+    // Arrange: observe the native connect continuation, not a stand-in for the relay's decision.
+    let bytes = 0;
+    let gone!: () => void;
+    const targetGone = new Promise<void>(resolve => {
+      gone = resolve;
+    });
+    const destination = await listen(
+      createServer(socket => {
+        socket.on('data', data => {
+          bytes += data.length;
+        });
+        socket.once('close', gone);
+      }),
+    );
+    const upstream = createServer(socket =>
+      socket.once('data', () => {
+        socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+      }),
+    );
+    const port = await listen(upstream);
+    if (!replay) await new Promise<void>(resolve => upstream.close(() => resolve()));
+    const started = await ProxySignInRelay.start({ scheme: 'http', host: '127.0.0.1', port }, undefined, undefined, {
+      holder: noHolder,
+      onDown: 'direct',
+    });
+    relays.push(started);
+    let client!: Socket;
+    (started as unknown as { server: Server }).server.prependOnceListener('connection', socket => {
+      client = socket;
+    });
+    let interrupted = false;
+    observeOutbound(started, (socket, number) => {
+      if (number === 2)
+        socket.once('connect', () => {
+          interrupted = true;
+          client.destroy();
+        });
+    });
+    // Act
+    should(await exchange(started.port, `GET http://127.0.0.1:${destination}/ HTTP/1.1\r\n\r\n`, undefined)).equal('');
+    await targetGone;
+    // Assert
+    should(interrupted).be.true();
+    should(bytes).equal(0);
+  });
+
 for (const direct of [false, true])
   it(`keeps a framed response alive beyond the request deadline (${direct ? 'direct fallback' : 'proxy'})`, async () => {
     // Arrange: headers arrive immediately; the body waits longer than the intake/handshake deadline.
