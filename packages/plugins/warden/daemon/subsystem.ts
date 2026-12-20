@@ -32,6 +32,7 @@ import {
   runtimesWardenAgents,
 } from './adapters/index.ts';
 import { WardenFleetFacts } from './adapters/fleet-facts.ts';
+import { harnessOfFerret, reviveMoveLogin } from './revive-move.ts';
 import {
   exchangeSends,
   limitedFerrets,
@@ -364,6 +365,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     resume: automaticResume,
     // Ferrets owns the runner and refuses a resume it cannot start; there is no separate tmux server to wait for.
     tmuxReady: async () => true,
+    // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
+    moveLogin: reviveMoveLogin({
+      harnessOf: harnessOfFerret(id => ferrets.get(id), recordedFamilyOfKey),
+      mover: () => autoMoveService,
+    }),
     // The machine's "Auto-resume after restart" switch, Runtimes' to answer (no per-ferret switch exists). Runtimes off, or
     // unable to say, is no: the revive then does nothing, as a hold that cannot be checked is a hold.
     autoResume: async () => await host.runtimes?.()?.autoResume(),

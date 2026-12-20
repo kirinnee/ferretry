@@ -48,6 +48,7 @@ export * from './report-overdue.ts';
 export * from './report-names.ts';
 export * from './reports.ts';
 export * from './revive.ts';
+export * from './revive-backoff.ts';
 export * from './revive-service.ts';
 export * from './revive-watch.ts';
 export * from './runtime.ts';
