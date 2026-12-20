@@ -2,10 +2,12 @@ import { ApiError, jsonResponse, type FerretId } from '@ferretry/kernel/contract
 import { ferretOf } from '@ferretry/core-gate/contract';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { TrashPathsRequestSchema } from '../../contract/trash.ts';
+import { milliseconds } from '@ferretry/std';
+import { TrashPathsRequestSchema, type TrashPathsAnswer } from '../../contract/trash.ts';
 import { parseBody } from '../lib/http/body.ts';
 import { StateManagedWorktreeRegistry } from '../adapters/worktrees/state-registry.ts';
 import { kernelTrash } from '../adapters/safe-trash.ts';
+import { trashCollection } from '../adapters/trash-collection.ts';
 import { trashPaths } from '../lib/trash-paths.ts';
 import type { FerretsFeature } from './types.ts';
 
@@ -13,6 +15,8 @@ export default {
   id: 'trash',
   register({ kernel, registry, ready }) {
     const worktrees = new StateManagedWorktreeRegistry(kernel.state);
+    const collection = trashCollection();
+    kernel.lifecycle.onStop(async () => await collection.idle());
     const remove = async (ferret: FerretId, paths: readonly string[]) => {
       await ready();
       const recorded = registry.get(ferret);
@@ -47,12 +51,23 @@ export default {
         nowMs: () => kernel.clock.nowMs(),
         batch: () => `${String(kernel.clock.nowMs())}-${randomUUID().replaceAll('-', '')}`,
         skippedCollection: () => kernel.log?.info('ferrets.trash_collection_skipped'),
+        pause: async () => await kernel.clock.sleep(milliseconds(0)),
+        stopping: () => kernel.lifecycle.stopping(),
       });
+      let answer: TrashPathsAnswer;
       try {
-        return await trashPaths(ports, paths);
-      } finally {
+        answer = await trashPaths(ports, paths);
+      } catch (error) {
         await ports.close();
+        throw error;
       }
+      // The answer goes first; old trash is collected after it, off this request (the ports close when it ends).
+      collection.start(
+        managed.path,
+        async () => await ports.collect(),
+        async () => await ports.close(),
+      );
+      return answer;
     };
     return {
       port: { trashPaths: remove },

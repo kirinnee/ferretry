@@ -96,6 +96,8 @@ async function fresh() {
     current: async () => {},
     nowMs: () => made,
     batch: () => batch,
+    pause: async () => {},
+    stopping: () => false,
   };
   return { ...input, input, folder, source, parent };
 }
@@ -412,7 +414,15 @@ test('a whole ignored folder with 20,000 files is moved without walking it; expi
     },
   };
   const started = performance.now();
-  const answer = await withPorts(f, async ports => await trashPaths(ports, ['bulk']), { root });
+  const answer = await withPorts(
+    f,
+    async ports => {
+      const moved = await trashPaths(ports, ['bulk']);
+      await ports.collect();
+      return moved;
+    },
+    { root },
+  );
   const elapsedMs = performance.now() - started;
   expect(answer.refused).toEqual([]);
   expect(await readdir(answer.moved[0]!.trash)).toHaveLength(20_000);
@@ -433,17 +443,25 @@ test('one failed expired batch does not block a move or the next expired batch; 
     ...f.root,
     remove: async (path, options) => {
       expect(await Bun.file(`${f.folder}/clean`).exists()).toBe(false);
-      if (String(path).endsWith(old)) throw new Error('unreadable old batch');
+      if (String(path).endsWith(`${old}/a`)) throw new Error('unreadable old batch');
       await f.root.remove(path, options);
     },
   };
-  const answer = await withPorts(f, async ports => await trashPaths(ports, ['clean']), {
-    root,
-    skippedCollection: () => {
-      skipped++;
-      throw new Error('logger off');
+  const answer = await withPorts(
+    f,
+    async ports => {
+      const moved = await trashPaths(ports, ['clean']);
+      await ports.collect();
+      return moved;
     },
-  });
+    {
+      root,
+      skippedCollection: () => {
+        skipped++;
+        throw new Error('logger off');
+      },
+    },
+  );
   expect(answer.moved).toHaveLength(1);
   expect(skipped).toBe(1);
   expect(await readFile(`${f.folder}/.fy-trash/${old}/a`, 'utf8')).toBe('retained');
@@ -455,17 +473,31 @@ test('a failed trash listing is logged once and never breaks a successful move',
   let skipped = 0;
   const root: RootHandle = {
     ...f.root,
-    entries: async (path, options) => {
-      if (String(path) === `${f.folder}/.fy-trash`) throw new Error('listing failed');
-      return await f.root.entries(path, options);
+    pin: async (...args) => {
+      const pin = await f.root.pin(...args);
+      return {
+        ...pin,
+        open: async (path, options) => {
+          if (path === '.fy-trash') throw new Error('listing failed');
+          return await pin.open(path, options);
+        },
+      };
     },
   };
-  const answer = await withPorts(f, async ports => await trashPaths(ports, ['clean']), {
-    root,
-    skippedCollection: () => {
-      skipped++;
+  const answer = await withPorts(
+    f,
+    async ports => {
+      const moved = await trashPaths(ports, ['clean']);
+      await ports.collect();
+      return moved;
     },
-  });
+    {
+      root,
+      skippedCollection: () => {
+        skipped++;
+      },
+    },
+  );
   expect(answer.moved).toHaveLength(1);
   expect(skipped).toBe(1);
 });
@@ -510,6 +542,7 @@ test('the real route gets its work folder only from the session credential and r
   let live = true;
   let currentFolder = f.folder;
   let workRoot = f.root;
+  const stops: (() => Promise<void>)[] = [];
   const served = trashFeature.register({
     ready: async () => {},
     registry: {
@@ -522,7 +555,8 @@ test('the real route gets its work folder only from the session credential and r
           kind === 'work' ? workRoot : f.imports(scope.subfolder!),
       },
       spawn: f.spawn,
-      clock: { nowMs: () => made },
+      clock: { nowMs: () => made, sleep: async () => {} },
+      lifecycle: { onStop: (fn: () => Promise<void>) => stops.push(fn), stopping: () => false },
     },
   } as never);
   const route = served.routes['POST /v1/worktrees/trash'];
@@ -562,6 +596,66 @@ test('the real route gets its work folder only from the session credential and r
   workRoot = { ...f.root, resolve: path => f.root.resolve(path === '' ? 'src' : path) };
   await expect(call({ paths: [`${f.folder}/src/other`] })).rejects.toThrow('whole work folder');
   expect(await readFile(`${f.folder}/src/other`, 'utf8')).toBe('keep');
+  await stops[0]!();
+});
+
+test('the answer of fy rm comes before old trash is collected, and two requests share one collector', async () => {
+  const f = await fresh();
+  const state = new MemoryStateFolder().port([WorktreesFile]);
+  await state.write(WorktreesFile, { worktrees: [f.managed], intents: [] });
+  const id = 'f1' as FerretId;
+  const old = `${made - TRASH_MAX_AGE_MS - 1}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
+  await mkdir(`${f.folder}/.fy-trash/${old}`, { recursive: true, mode: 0o700 });
+  await writeFile(`${f.folder}/.fy-trash/${old}/a`, 'retained');
+  await writeFile(`${f.folder}/other`, 'second');
+  let open!: () => void;
+  const gate = new Promise<void>(resolve => (open = resolve));
+  let removes = 0;
+  const workRoot: RootHandle = {
+    ...f.root,
+    remove: async (path, options) => {
+      removes++;
+      await gate;
+      return await f.root.remove(path, options);
+    },
+  };
+  const stops: (() => Promise<void>)[] = [];
+  const served = trashFeature.register({
+    ready: async () => {},
+    registry: { get: (asked: string) => (asked === id ? { id, folder: f.folder, state: 'working' } : undefined) },
+    kernel: {
+      state,
+      roots: {
+        root: (kind: string, scope: { subfolder?: string }) =>
+          kind === 'work' ? workRoot : f.imports(scope.subfolder!),
+      },
+      spawn: f.spawn,
+      clock: { nowMs: () => made, sleep: async () => {} },
+      lifecycle: { onStop: (fn: () => Promise<void>) => stops.push(fn), stopping: () => false },
+    },
+  } as never);
+  const call = (paths: string[]) =>
+    served.routes['POST /v1/worktrees/trash']!({
+      ...ferretStanding(id),
+      params: {},
+      request: {
+        method: 'POST',
+        path: '/v1/worktrees/trash',
+        query: new Map(),
+        headers: new Map(),
+        arrival: { kind: 'local' },
+        text: async () => JSON.stringify({ paths }),
+      },
+    } as never);
+  const first = TrashPathsAnswerSchema.parse(JSON.parse((await call(['clean'])).body));
+  expect(first.moved).toHaveLength(1);
+  expect(await readFile(`${f.folder}/.fy-trash/${old}/a`, 'utf8')).toBe('retained');
+  const second = TrashPathsAnswerSchema.parse(JSON.parse((await call(['other'])).body));
+  expect(second.moved).toHaveLength(1);
+  open();
+  await stops[0]!();
+  expect(removes).toBe(2);
+  await expect(readdir(`${f.folder}/.fy-trash/${old}`)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test('an existing public trash directory is refused without changing its permissions or moving a file', async () => {
@@ -590,12 +684,12 @@ test('a private trash folder whose batch cannot be created gives a plain refusal
   expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('committed');
 });
 
-test('collection removes an expired batch above the inspection bound without enumerating its children', async () => {
+test('collection removes at most 500 entries a run, goes on where the disk stands and never lists children through the work root', async () => {
   const f = await fresh();
   await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
-  for (let at = 0; at < 2_001; at += 64)
+  for (let at = 0; at < 1_200; at += 64)
     await Promise.all(
-      Array.from({ length: Math.min(64, 2_001 - at) }, (_, n) =>
+      Array.from({ length: Math.min(64, 1_200 - at) }, (_, n) =>
         writeFile(`${f.folder}/.fy-trash/${batch}/${at + n}`, 'retained'),
       ),
     );
@@ -606,6 +700,85 @@ test('collection removes an expired batch above the inspection bound without enu
       return await f.root.entries(path, options);
     },
   };
-  await withPorts(f, async ports => await ports.collect(), { root, nowMs: () => made + TRASH_MAX_AGE_MS + 1 });
+  const left: number[] = [];
+  for (let run = 0; run < 5; run++) {
+    await withPorts(f, async ports => await ports.collect(), { root, nowMs: () => made + TRASH_MAX_AGE_MS + 1 });
+    const rest = await readdir(`${f.folder}/.fy-trash/${batch}`).catch(() => undefined);
+    if (rest === undefined) break;
+    left.push(rest.length);
+  }
+  expect(left).toHaveLength(2);
+  expect(left[0]!).toBeGreaterThanOrEqual(700);
+  expect(left[0]!).toBeLessThan(1_200);
+  expect(left[1]!).toBeLessThan(left[0]! - 400);
   await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('a stop in the middle ends collection cleanly between two entries and the next run goes on', async () => {
+  const f = await fresh();
+  await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
+  for (let n = 0; n < 40; n++) await writeFile(`${f.folder}/.fy-trash/${batch}/${n}`, 'retained');
+  let pauses = 0;
+  let skipped = 0;
+  const old = { nowMs: () => made + TRASH_MAX_AGE_MS + 1 };
+  await withPorts(f, async ports => await ports.collect(), {
+    ...old,
+    pause: async () => {
+      pauses++;
+    },
+    stopping: () => pauses >= 10,
+    skippedCollection: () => {
+      skipped++;
+    },
+  });
+  expect(pauses).toBe(10);
+  expect(skipped).toBe(0);
+  expect(await readdir(`${f.folder}/.fy-trash/${batch}`)).toHaveLength(30);
+  await withPorts(f, async ports => await ports.collect(), old);
+  await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('a link inside an old batch goes as a link; what it points at, in or out of the folder, is untouched', async () => {
+  const f = await fresh();
+  await mkdir(`${f.parent}/elsewhere`);
+  await writeFile(`${f.parent}/elsewhere/keep`, 'outside');
+  await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
+  await symlink(`${f.parent}/elsewhere`, `${f.folder}/.fy-trash/${batch}/out`);
+  await symlink(`${f.folder}/clean`, `${f.folder}/.fy-trash/${batch}/in`);
+  await withPorts(f, async ports => await ports.collect(), { nowMs: () => made + TRASH_MAX_AGE_MS + 1 });
+  await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await readFile(`${f.parent}/elsewhere/keep`, 'utf8')).toBe('outside');
+  expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('committed');
+});
+
+test('an unsafe name in an old batch is skipped, not followed', async () => {
+  const f = await fresh();
+  await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
+  await writeFile(`${f.folder}/.fy-trash/${batch}/a`, 'keep');
+  let skipped = 0;
+  await withPorts(f, async ports => await ports.collect(), {
+    nowMs: () => made + TRASH_MAX_AGE_MS + 1,
+    root: {
+      ...f.root,
+      pin: async (...args) => {
+        const pin = await f.root.pin(...args);
+        return {
+          ...pin,
+          open: async (path, options) => {
+            const opened = await pin.open(path, options);
+            return path === '.fy-trash'
+              ? opened
+              : Object.assign(opened, {
+                  list: async () => ({ entries: [{ name: '..', type: 'dir' as const }], truncated: false }),
+                });
+          },
+        };
+      },
+    },
+    skippedCollection: () => {
+      skipped++;
+    },
+  });
+  expect(skipped).toBe(1);
+  expect(await readFile(`${f.folder}/.fy-trash/${batch}/a`, 'utf8')).toBe('keep');
 });

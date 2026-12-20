@@ -55,12 +55,7 @@ export async function trashPaths(ports: TrashPathsPorts, given: readonly string[
       }
     }
   }
-  // Old trash can be unreadable or busy. Collection never prevents a fresh move or turns its success into a failure.
-  try {
-    await ports.collect();
-  } catch {
-    /* The adapter records each skipped batch. */
-  }
+  // Old trash is collected after this answer, off the request (trash-collection.ts); it never changes the answer.
   return { moved, refused, ...(uncertain.length === 0 ? {} : { uncertain }) };
 }
 

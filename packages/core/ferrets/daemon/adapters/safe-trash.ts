@@ -3,7 +3,14 @@ import type { RootHandle, RootIdentity, SpawnPort } from '@ferretry/kernel/contr
 import type { ManagedWorktree } from '../lib/worktrees/types.ts';
 import { KernelGitRunner } from './git/runner.ts';
 import { createRepoWorktreeAccess } from './worktrees/repo-access.ts';
-import { expiredTrash, TRASH_ENTRY_LIMIT, TRASH_FOLDER, trashGit, trashGitRefusal } from '../lib/safe-trash.ts';
+import {
+  expiredTrash,
+  TRASH_COLLECT_LIMIT,
+  TRASH_ENTRY_LIMIT,
+  TRASH_FOLDER,
+  trashGit,
+  trashGitRefusal,
+} from '../lib/safe-trash.ts';
 import type { TrashPathsPorts } from '../lib/trash-paths.ts';
 
 const fail = (why: string): never => {
@@ -21,6 +28,10 @@ export async function kernelTrash(input: {
   readonly nowMs: () => number;
   readonly batch: () => string;
   readonly skippedCollection?: () => void;
+  /** Yields between two removals of old trash, so a long collection never holds the daemon. */
+  readonly pause: () => Promise<void>;
+  /** True once the daemon is stopping: collection ends cleanly between two entries. */
+  readonly stopping: () => boolean;
 }): Promise<TrashPathsPorts & { close(): Promise<void> }> {
   const { root, managed } = input;
   const at = (name: string) => {
@@ -144,23 +155,61 @@ export async function kernelTrash(input: {
         };
         try {
           if (!(await trashFolder())) return;
-          const entries = await root.entries(at(TRASH_FOLDER), { strict: true });
-          for (const entry of entries) {
-            if (entry.kind !== 'directory' || !expiredTrash(entry.name, input.nowMs())) continue;
+          // At most this many entries of expired batches go per run; the next fy rm goes on where the disk stands.
+          let left = TRASH_COLLECT_LIMIT;
+          const more = () => left > 0 && !input.stopping();
+          const list = async (path: string) => {
+            const opened = await pin.open(path, { wantDirectory: true });
+            try {
+              return await opened.list(left, { expired: () => !more() });
+            } finally {
+              await opened.close();
+            }
+          };
+          /** Removes one entry, children first; false when the run is out of budget or the daemon is stopping. */
+          const walk = async (path: string, batch: string, batchIdentity: RootIdentity): Promise<boolean> => {
+            if (!more()) return false;
+            left--;
+            await input.current();
+            const stat = await root.lstat(at(path));
+            if (stat === undefined) return true;
+            const identity = (await root.fileIdentity(at(path))) ?? fail('the old trash changed');
+            if (stat.kind === 'directory') {
+              const children = await list(path);
+              for (const child of children.entries) {
+                if (/^\.{1,2}$|[/\\\0]/u.test(child.name)) fail('the old trash changed');
+                if (!(await walk(`${path}/${child.name}`, batch, batchIdentity))) return false;
+              }
+              if (children.truncated) return false;
+            }
+            // A link goes as a link: the kernel never follows the leaf, and a link is never listed as a folder.
+            await root.remove(at(path), {
+              onlyIfEmpty: true,
+              ...(stat.kind === 'directory' ? { expectedIdentity: identity } : {}),
+              beforeDelete: async () => {
+                await input.current();
+                await parents(path);
+                if (
+                  !(await trashFolder()) ||
+                  !same(await root.fileIdentity(at(batch)), batchIdentity) ||
+                  !same(await root.fileIdentity(at(path)), identity)
+                )
+                  fail('the old trash changed');
+              },
+            });
+            await input.pause();
+            return true;
+          };
+          const batches = await list(TRASH_FOLDER);
+          for (const entry of batches.entries) {
+            if (!more()) break;
+            if (entry.type !== 'dir' || !expiredTrash(entry.name, input.nowMs())) continue;
             try {
               const path = `${TRASH_FOLDER}/${entry.name}`;
               await parents(path);
               if ((await root.lstat(at(path)))?.kind !== 'directory') fail('the old trash changed');
               const identity = (await root.fileIdentity(at(path))) ?? fail('the old trash changed');
-              await root.remove(at(path), {
-                expectedIdentity: identity,
-                beforeDelete: async () => {
-                  // Each removal is identity-bound; parents must still be plain and inside this work folder.
-                  await input.current();
-                  if (!(await trashFolder()) || !same(await root.fileIdentity(at(path)), identity))
-                    fail('the old trash changed');
-                },
-              });
+              await walk(path, path, identity);
             } catch {
               skipped();
             }

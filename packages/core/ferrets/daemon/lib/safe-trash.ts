@@ -1,5 +1,7 @@
 /** Local rules for `fy rm`. Unknown facts refuse; all surviving bytes stay in the work folder's trash for seven days. */
 export const TRASH_ENTRY_LIMIT = 2_000;
+/** Entries of expired batches one run of collection removes. */
+export const TRASH_COLLECT_LIMIT = 500;
 export const TRASH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 export const TRASH_FOLDER = '.fy-trash';
 

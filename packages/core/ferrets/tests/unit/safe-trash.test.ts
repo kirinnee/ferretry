@@ -119,7 +119,6 @@ test('every selection is checked before moving, and retained locations are print
     'prepare:batch',
     'move:a:batch:proof:a',
     'move:src/b:batch:proof:src/b',
-    'collect',
   ]);
 });
 test('protected, duplicate and overlapping selections never reach the disk', async () => {
@@ -127,7 +126,7 @@ test('protected, duplicate and overlapping selections never reach the disk', asy
   const answer = await trashPaths(f.ports, ['..', 'a', 'a/b', 'c', 'c']);
   expect(answer.moved).toEqual([]);
   expect(answer.refused).toHaveLength(5);
-  expect(f.calls).toEqual(['collect']);
+  expect(f.calls).toEqual([]);
 });
 test('each inspection and move refusal names its own path; successful siblings remain retained', async () => {
   const f = fixture();
@@ -150,14 +149,14 @@ test('each inspection and move refusal names its own path; successful siblings r
   expect(answer.refused[1]?.reason).toContain('could not prove');
   expect(answer.moved).toEqual([{ path: 'safe', trash: '/work/.fy-trash/batch/safe' }]);
 });
-test('an unreadable old trash never fails a new move; a failed preparation still refuses before moving', async () => {
+test('fy rm never collects old trash itself; a failed preparation still refuses before moving', async () => {
   const f = fixture();
   expect(
     await trashPaths(
       {
         ...f.ports,
         collect: async () => {
-          throw new Error('unreadable');
+          throw new Error('collection belongs after the answer');
         },
       },
       ['a'],
