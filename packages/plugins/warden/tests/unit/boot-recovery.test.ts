@@ -19,14 +19,12 @@ test('only a durable runtime handoff refuses core; tokens survive mount and all 
   const ledger = new StateBootRecovery(state, clock);
   expect(await ledger.owed()).toEqual([]);
   expect(await ledger.take({ ask: 'switch' }, true, at, 'boot')).toEqual({ allow: true });
-  for (const boot of [undefined, 'unknown']) expect(await ledger.take(input, true, at, boot)).toEqual({ allow: true });
-  expect(await ledger.take(input, false, at, 'boot')).toEqual({ allow: true });
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
   const old = (await ledger.owed())[0]!;
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
   expect((await ledger.owed())[0]).toEqual(old);
-  expect((await ledger.take(input, true, at, 'next-boot')).allow).toBe(false);
   const restarted = new StateBootRecovery(state, clock);
+  expect((await restarted.take(input, true, at, 'next-boot')).allow).toBe(false);
   const row = (await restarted.owed())[0]!;
   expect(row).toMatchObject({ ferret: 'lost', askedAt: at, bootId: 'next-boot', phase: 'owed' });
   expect(row.token).not.toBe(old.token);
@@ -260,9 +258,10 @@ test('the real state port reports narrower damage once, refuses overwrite and re
   fs.seed(path, JSON.stringify({ format: 1, owed: [row, other] }));
   // Core took this ferret while the file was damaged, so only the other's row is Warden's again in this process.
   expect(await ledger.owed()).toEqual([other]);
-  expect(await new StateBootRecovery(state, clock).owed()).toEqual([row, other]);
-  expect((await ledger.take(input, true, at, 'next-boot')).allow).toBe(false);
-  expect((await ledger.owed()).map(item => item.bootId)).toEqual(['boot', 'next-boot']);
+  const next = new StateBootRecovery(state, clock);
+  expect(await next.owed()).toEqual([row, other]);
+  expect((await next.take(input, true, at, 'next-boot')).allow).toBe(false);
+  expect((await next.owed()).map(item => item.bootId)).toEqual(['boot', 'next-boot']);
 });
 
 test('asked again behind a hanging write, a confirmed handoff stays Warden’s; once closed it is asked afresh', async () => {
@@ -300,4 +299,64 @@ test('a row of an earlier process is left alone once the new ask for it went to 
   await clock.advance(2000);
   expect(await Promise.all(both)).toEqual([{ allow: true }, { allow: true }]);
   expect(await ledger.owed()).toEqual([]);
+});
+
+for (const [why, allowed, boot] of [
+  ['an unknown boot', () => true, undefined],
+  ['a boot id that says unknown', () => true, 'unknown'],
+  ['no permission', () => false, 'boot'],
+  ['unreadable settings', () => Promise.reject(new Error('settings')), 'boot'],
+] as const)
+  test(`a runtime ask that went to core for ${why} hides the rows other boots and processes left, and stands`, async () => {
+    for (const left of ['boot', 'earlier-boot']) {
+      const state = wardenState();
+      const clock = fixedClock(at);
+      expect((await new StateBootRecovery(state, clock).take(input, true, at, left)).allow).toBe(false);
+      const ledger = new StateBootRecovery(state, clock);
+      expect(await ledger.owed()).toHaveLength(1);
+      expect(await ledger.take(input, allowed(), at, boot)).toEqual({ allow: true });
+      expect(await ledger.owed()).toEqual([]);
+      expect(await ledger.take(input, true, at, 'boot')).toEqual({ allow: true });
+      expect(await ledger.owed()).toEqual([]);
+    }
+  });
+
+test('settings that never answer count towards the two seconds, and grant nothing when they answer late', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  const ledger = new StateBootRecovery(state, clock);
+  let answer!: (allowed: boolean) => void;
+  const taking = ledger.take(input, new Promise<boolean>(resolve => (answer = resolve)), at, 'boot');
+  await tick();
+  expect(await new StateBootRecovery(state, clock).owed()).toEqual([]);
+  await clock.advance(2000);
+  expect(await taking).toEqual({ allow: true });
+  answer(true);
+  await tick();
+  expect(await new StateBootRecovery(state, clock).owed()).toEqual([]);
+});
+
+test('a removal that landed and then failed leaves no answer behind: asked again, a new row is written', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  let fail = false;
+  const ledger = new StateBootRecovery(
+    {
+      ...state,
+      update: async (...args: Parameters<StatePort['update']>) => {
+        const saved = await state.update(...args);
+        if (fail) throw new Error('directory sync failed');
+        return saved;
+      },
+    } as StatePort,
+    clock,
+  );
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
+  const [row] = await ledger.owed();
+  fail = true;
+  await expect(ledger.close(row!)).rejects.toThrow('directory sync failed');
+  fail = false;
+  expect(await ledger.owed()).toEqual([]);
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
+  expect(await ledger.owed()).toHaveLength(1);
 });

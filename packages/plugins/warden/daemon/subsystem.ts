@@ -981,13 +981,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
 
   return {
     takeBootRecovery: async input => {
-      const { config } = parseStoredWardenConfig(await configStore.read());
-      return await bootRecovery.take(
-        input,
-        config.enabled && config.revive.enabled && config.mayActAlone.resume,
-        nowIso(),
-        bootId,
-      );
+      const allowed = configStore.read().then(stored => {
+        const { config } = parseStoredWardenConfig(stored);
+        return config.enabled && config.revive.enabled && config.mayActAlone.resume;
+      });
+      return await bootRecovery.take(input, allowed, nowIso(), bootId);
     },
     status: async scope => {
       const due = loop.nextDueAtMs();

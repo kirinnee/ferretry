@@ -281,7 +281,8 @@ test('old decisions cannot start or erase a newer handoff', async () => {
   (w.ports as { spendHeld: WardenRevivePorts['spendHeld'] }).spendHeld = async () => {
     if (!once) {
       once = true;
-      await (w.ports.recovery as StateBootRecovery).take(
+      // The newer row is another process's: a boot never changes under a running daemon.
+      await new StateBootRecovery(w.state, w.clock).take(
         { ask: 'runtime', ferret: ferretId('a'), harness: 'claude-code', runtime: 'work' },
         true,
         at(),
