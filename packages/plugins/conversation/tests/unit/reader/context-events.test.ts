@@ -1,0 +1,375 @@
+import { describe, expect, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
+import { type HarnessTranscriptBytes, HarnessTranscriptReplaced } from '@ferretry/core-ferrets/contract';
+import { registerReader } from '../../../daemon/reader/index.ts';
+import {
+  CONTEXT_PAGE_BYTES,
+  ContextEventReads,
+  type ContextEventStream,
+  type ContextStreamResult,
+  targetOf,
+} from '../../../daemon/reader/lib/context-events.ts';
+import { MAX_EVENTS_WINDOW_BYTES, readTranscriptEventsFrom } from '../../../daemon/reader/lib/session/events-stream.ts';
+import type { TranscriptEvent } from '../../../daemon/reader/lib/transcript/types.ts';
+
+/**
+ * The context read of a transcript: numbers and short masked names, read forward a bounded page at a time. Fixtures are
+ * invented records shaped like Claude's and Codex's own; the vault is one fixture secret.
+ */
+
+const SECRET = 'hunter2';
+const mask = (text: string): string => text.replaceAll(SECRET, '[redacted]');
+const stamp = (n: number): string => new Date(Date.UTC(2026, 1, 1) + n * 1_000).toISOString();
+
+const user = (n: number, text: string): string =>
+  JSON.stringify({
+    type: 'user',
+    uuid: `u-${String(n)}`,
+    timestamp: stamp(n),
+    sessionId: 's1',
+    message: { role: 'user', content: text },
+  });
+
+const assistant = (n: number, id: string, blocks: readonly object[], usage?: object): string =>
+  JSON.stringify({
+    type: 'assistant',
+    uuid: `a-${String(n)}`,
+    timestamp: stamp(n),
+    sessionId: 's1',
+    message: { id, role: 'assistant', model: 'claude-sonnet-5-5', content: blocks, ...(usage ? { usage } : {}) },
+  });
+
+const toolResult = (n: number, callId: string, output: string): string =>
+  JSON.stringify({
+    type: 'user',
+    uuid: `r-${String(n)}`,
+    timestamp: stamp(n),
+    sessionId: 's1',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: callId, content: output }] },
+  });
+
+const USAGE = {
+  input_tokens: 12,
+  output_tokens: 340,
+  cache_read_input_tokens: 40_000,
+  cache_creation_input_tokens: 5_000,
+  cache_creation: { ephemeral_5m_input_tokens: 5_000, ephemeral_1h_input_tokens: 0 },
+};
+
+const conversation = (): string[] => [
+  user(1, 'please run the deploy'),
+  assistant(2, 'm-1', [{ type: 'text', text: 'running it' }]),
+  assistant(
+    3,
+    'm-1',
+    [{ type: 'tool_use', id: 'tool-1', name: 'Bash', input: { command: `deploy --token ${SECRET}\nsecond line` } }],
+    USAGE,
+  ),
+  toolResult(4, 'tool-1', `deployed using ${SECRET}`),
+  assistant(
+    5,
+    'm-2',
+    [{ type: 'tool_use', id: 'tool-2', name: 'Read', input: { file_path: '/work/app/handlers.ts' } }],
+    USAGE,
+  ),
+  JSON.stringify({
+    type: 'system',
+    subtype: 'compact_boundary',
+    timestamp: stamp(6),
+    sessionId: 's1',
+    compactMetadata: { trigger: 'auto', preTokens: 168_000, postTokens: 61_000 },
+  }),
+];
+
+const encode = (lines: readonly string[]): Uint8Array => new TextEncoder().encode(`${lines.join('\n')}\n`);
+
+class Disk {
+  #current: { readonly token: string; readonly bytes: Uint8Array } | undefined;
+  #opened = 0;
+  offers = true;
+  broken = false;
+  put(lines: readonly string[]): void {
+    this.#opened += 1;
+    this.#current = { token: `file-${String(this.#opened)}`, bytes: encode(lines) };
+  }
+  readonly open = async (): Promise<HarnessTranscriptBytes | undefined | 'unsupported'> => {
+    if (!this.offers) return 'unsupported';
+    const opened = this.#current;
+    if (opened === undefined) return undefined;
+    const still = (): boolean => this.#current === opened;
+    return {
+      format: 'claude',
+      file: opened.token,
+      size: opened.bytes.byteLength,
+      mtimeMs: 1,
+      read: async (offset, length) => {
+        if (this.broken) throw new Error('read failed');
+        if (!still()) throw new HarnessTranscriptReplaced();
+        return opened.bytes.slice(offset, offset + length);
+      },
+      stat: async () => (still() ? { size: opened.bytes.byteLength, mtimeMs: 1 } : undefined),
+      close: async () => undefined,
+    };
+  };
+}
+
+const reader = (disk: Disk) =>
+  registerReader({
+    bytes: disk.open,
+    transcripts: async () => undefined,
+    exists: async () => true,
+    codec: {
+      tag: async input => new Uint8Array(createHmac('sha256', 'k').update(input).digest()),
+      matches: async () => true,
+    },
+    redactor: {
+      redact: async text => mask(text),
+      batch: async work => work({ text: async value => mask(value), data: async value => value }),
+    },
+    now: () => 0,
+  });
+
+const refusal = async (promise: Promise<unknown>) =>
+  await promise.then(
+    () => undefined,
+    (error: unknown) => error as { failure: string },
+  );
+
+describe('the context events of a transcript', () => {
+  test('carry numbers and short masked names, never message text or result content', async () => {
+    const disk = new Disk();
+    disk.put(conversation());
+    const page = await reader(disk).contextEvents.page('lead');
+
+    expect(page.file).toBe('file-1');
+    expect(page.from).toBe(0);
+    expect(page.end).toBe(page.size);
+    const raw = JSON.stringify(page);
+    expect(raw).not.toContain(SECRET);
+    expect(raw).not.toContain('please run the deploy');
+    expect(raw).not.toContain('deployed using');
+
+    const kinds = page.events.map(event => event.kind);
+    expect(kinds).toContain('message');
+    expect(kinds).toContain('tool-call');
+    expect(kinds).toContain('tool-result');
+    expect(kinds).toContain('usage');
+    expect(kinds).toContain('compaction');
+
+    const call = page.events.find(event => event.kind === 'tool-call' && event.tool === 'Bash');
+    expect(call).toMatchObject({ target: 'deploy --token [redacted]', callId: 'tool-1' });
+    const read = page.events.find(event => event.kind === 'tool-call' && event.tool === 'Read');
+    expect(read).toMatchObject({ target: '/work/app/handlers.ts' });
+    const result = page.events.find(event => event.kind === 'tool-result');
+    expect(result).toMatchObject({ callId: 'tool-1', isError: false });
+    expect((result as { bytes: number }).bytes).toBeGreaterThan(0);
+    const usage = page.events.find(event => event.kind === 'usage');
+    expect(usage).toMatchObject({
+      input: 12,
+      output: 340,
+      cacheRead: 40_000,
+      cacheWrite: 5_000,
+      cacheWrite5m: 5_000,
+      cacheWrite1h: 0,
+      contextTokens: 45_012,
+      model: 'claude-sonnet-5-5',
+      messageId: 'm-1',
+    });
+    const compaction = page.events.find(event => event.kind === 'compaction');
+    expect(compaction).toMatchObject({ trigger: 'auto', tokensBefore: 168_000, tokensAfter: 61_000 });
+    const message = page.events.find(event => event.kind === 'message' && event.role === 'user');
+    expect(message).toMatchObject({ harness: false });
+  });
+
+  test('read on from a page’s end, in pages the byte bound cuts, and miss no record', async () => {
+    const disk = new Disk();
+    disk.put(conversation());
+    const { contextEvents } = reader(disk);
+    const whole = await contextEvents.page('lead');
+
+    const seen: number[] = [];
+    let from = 0;
+    let file: string | undefined;
+    for (let pages = 0; pages < 20 && from < whole.size; pages += 1) {
+      const page = await contextEvents.page('lead', { from, maxBytes: 300, ...(file === undefined ? {} : { file }) });
+      expect(page.end).toBeGreaterThan(from);
+      seen.push(...page.events.map(event => event.offset));
+      from = page.end;
+      file = page.file;
+    }
+    expect(from).toBe(whole.size);
+    expect(seen).toEqual(whole.events.map(event => event.offset));
+  });
+
+  test('refuse a file that is not the one the offsets came from, and an offset past its end', async () => {
+    const disk = new Disk();
+    disk.put(conversation());
+    const { contextEvents } = reader(disk);
+    const first = await contextEvents.page('lead');
+    disk.put(conversation());
+
+    expect(await refusal(contextEvents.page('lead', { from: first.end, file: first.file }))).toMatchObject({
+      failure: 'log_cursor_stale',
+    });
+    expect(await refusal(contextEvents.page('lead', { from: first.size + 10 }))).toMatchObject({
+      failure: 'log_cursor_stale',
+    });
+  });
+
+  test('say when there is no transcript, when the harness offers no bytes and when a read fails', async () => {
+    const disk = new Disk();
+    const { contextEvents } = reader(disk);
+    expect(await refusal(contextEvents.page('lead'))).toMatchObject({ failure: 'no_transcript' });
+
+    disk.put(conversation());
+    disk.broken = true;
+    expect(await refusal(contextEvents.page('lead'))).toMatchObject({ failure: 'transcript_unreadable' });
+
+    const entriesOnly = new Disk();
+    entriesOnly.offers = false;
+    expect(await refusal(reader(entriesOnly).contextEvents.page('lead'))).toMatchObject({ failure: 'unsupported' });
+  });
+
+  test('a file replaced under the read is refused as stale, never read as a short page', async () => {
+    const replaced = {
+      window: () => ({
+        next: async () => ({
+          batch: { reset: true, events: [], cursor: { byteOffset: 0, pendingBytes: 0 } },
+          more: false,
+        }),
+      }),
+    };
+    expect(await readTranscriptEventsFrom(replaced as never, 'f', 's', 0, 100)).toBeUndefined();
+  });
+
+  test('a record wider than the bound is retried once with the widest window, then reported as stuck', async () => {
+    const asked: number[] = [];
+    const stuck = {
+      window: (_file: string, options: { end?: number }) => {
+        asked.push(options.end ?? 0);
+        return { next: async () => ({ batch: undefined, more: false }) };
+      },
+    };
+    const read = await readTranscriptEventsFrom(stuck as never, 'f', 's', 10, 100);
+    expect(read).toEqual({ events: [], end: 10 });
+    expect(asked).toEqual([110, 10 + MAX_EVENTS_WINDOW_BYTES]);
+
+    asked.length = 0;
+    await readTranscriptEventsFrom(stuck as never, 'f', 's', 10, MAX_EVENTS_WINDOW_BYTES);
+    expect(asked).toEqual([10 + MAX_EVENTS_WINDOW_BYTES]);
+  });
+});
+
+const at = (extra: object): TranscriptEvent =>
+  ({ harness: 'codex', role: 'assistant', byteOffset: 7, byteLength: 9, timestamp: stamp(1), ...extra }) as never;
+
+const projecting = async (events: readonly TranscriptEvent[], maxBytes?: number) => {
+  const asked: { from: number; maxBytes: number; file?: string }[] = [];
+  const stream: ContextEventStream = {
+    events: async (_ferret, query): Promise<ContextStreamResult> => {
+      asked.push(query);
+      return { kind: 'read', events, from: 0, end: 50, size: 50, file: 'f' };
+    },
+  };
+  const reads = new ContextEventReads(stream, {
+    redact: async text => mask(text),
+    batch: async work => work({ text: async value => mask(value), data: async value => value }),
+  });
+  return { page: await reads.page('lead', maxBytes === undefined ? {} : { maxBytes }), asked };
+};
+
+describe('what each kind of transcript event is reduced to', () => {
+  test('names what a call acted on, from a path, a URL, a pattern, a command or an argv', () => {
+    expect(targetOf({ file_path: '/a/b.ts' })).toBe('/a/b.ts');
+    expect(targetOf({ url: 'https://example.test/x\nrest' })).toBe('https://example.test/x');
+    expect(targetOf({ pattern: 'TODO' })).toBe('TODO');
+    expect(targetOf({ command: '  ls -la\nnext' })).toBe('ls -la');
+    expect(targetOf({ cmd: 'bun test' })).toBe('bun test');
+    expect(targetOf({ command: ['bun', 'test'] })).toBe('bun test');
+    expect(targetOf({ command: [1, 2] })).toBeUndefined();
+    expect(targetOf({ command: 5 })).toBeUndefined();
+    expect(targetOf({ other: 'x' })).toBeUndefined();
+    expect(targetOf('text')).toBeUndefined();
+    expect(targetOf(['a'])).toBeUndefined();
+    expect(targetOf(null)).toBeUndefined();
+    expect(targetOf({ file_path: '   ' })).toBeUndefined();
+  });
+
+  test('keeps every figure a usage record states, a Codex one with no cache write split', async () => {
+    const { page } = await projecting([
+      at({
+        kind: 'usage',
+        turnId: 't-1',
+        usage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          cachedInputTokens: 900,
+          reasoningTokens: 5,
+          contextTokens: 1_000,
+          contextWindow: 200_000,
+          model: 'gpt-6.2-sol',
+          sessionTotalTokens: 1_020,
+        },
+      }),
+      at({ kind: 'usage', usage: {} }),
+    ]);
+    expect(page.events[0]).toMatchObject({
+      kind: 'usage',
+      turnId: 't-1',
+      input: 100,
+      cacheRead: 900,
+      reasoning: 5,
+      contextWindow: 200_000,
+      sessionTotal: 1_020,
+      offset: 7,
+      length: 9,
+    });
+    expect(page.events[0]).not.toHaveProperty('cacheWrite');
+    expect(page.events[1]).not.toHaveProperty('model');
+  });
+
+  test('sizes a call’s input, a result’s text or content, and a message, and flags harness text', async () => {
+    const { page } = await projecting([
+      at({ kind: 'tool-call', call: { id: 'c1', name: 'exec_command', input: { cmd: `echo ${SECRET}` } } }),
+      at({ kind: 'tool-call', call: { id: 'c2', name: 'mcp__srv__tool', input: { n: 1 } } }),
+      at({ kind: 'tool-result', result: { callId: 'c1', content: 'ignored', text: 'abcd', isError: true } }),
+      at({ kind: 'tool-result', result: { callId: 'c2', content: { a: 1 }, isError: false } }),
+      at({ kind: 'message', role: 'user', text: 'héllo', inputSource: 'harness' }),
+      at({ kind: 'reasoning', text: 'thinking', format: 'thinking' }),
+    ]);
+    expect(page.events).toHaveLength(5);
+    expect(page.events[0]).toMatchObject({ tool: 'exec_command', target: 'echo [redacted]' });
+    expect(page.events[1]).not.toHaveProperty('target');
+    expect(page.events[2]).toMatchObject({ bytes: 4, isError: true });
+    expect(page.events[3]).toMatchObject({ bytes: 7, isError: false });
+    expect(page.events[4]).toMatchObject({ role: 'user', bytes: 6, harness: true });
+  });
+
+  test('keeps compaction, settings and turn markers, and a record with no timestamp or offset', async () => {
+    const { page } = await projecting([
+      { harness: 'claude', role: 'system', kind: 'compaction' } as never,
+      at({ kind: 'compaction', trigger: 'manual', tokensBefore: 9, tokensAfter: 3 }),
+      at({ kind: 'settings', settings: { model: 'm', reasoningEffort: 'high', serviceTier: 'priority' } }),
+      at({ kind: 'settings', settings: {} }),
+      at({ kind: 'turn', state: 'started', turnId: 'x' }),
+      at({ kind: 'turn', state: 'completed' }),
+    ]);
+    expect(page.events[0]).toMatchObject({ kind: 'compaction', offset: 0, length: 0 });
+    expect(page.events[0]).not.toHaveProperty('at');
+    expect(page.events[1]).toMatchObject({ trigger: 'manual', tokensBefore: 9, tokensAfter: 3 });
+    expect(page.events[2]).toMatchObject({ model: 'm', effort: 'high', tier: 'priority' });
+    expect(page.events[3]).toMatchObject({ kind: 'settings' });
+    expect(page.events[4]).toMatchObject({ state: 'started', turnId: 'x' });
+    expect(page.events[5]).not.toHaveProperty('turnId');
+  });
+
+  test('cuts a name to 80 characters after masking and never reads more than a page may', async () => {
+    const long = 'x'.repeat(300);
+    const { page, asked } = await projecting(
+      [at({ kind: 'tool-call', call: { id: 'c', name: 'Read', input: { file_path: long } } })],
+      CONTEXT_PAGE_BYTES * 4,
+    );
+    expect((page.events[0] as { target: string }).target).toHaveLength(80);
+    expect(asked[0]?.maxBytes).toBe(CONTEXT_PAGE_BYTES);
+  });
+});
