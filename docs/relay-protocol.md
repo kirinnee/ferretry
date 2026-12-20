@@ -4396,11 +4396,50 @@ The host owns reconnection. Each attempt owns its cancellation signal and deadli
 that returns a carrier later is closed before a handshake. Old attempts cannot clear a restarted walk's deadline.
 It walks the carriers in order, **direct first, then the relay**, gives each ten seconds to dial, handshake and be
 accepted, and after a failed walk waits 0.5 s, doubling to 30 s, before the next. A link that opens resets the wait.
+A walk that fails says why for each carrier that can tell. A link that is on the relay stays there until it drops (the
+twelve-hour cap at the latest); the next walk tries direct first again.
 
 Each connection is a **new session and a new bus** with the **same hello**: same identity, same epoch. The epoch is the process's, not the
 connection's, so a stream the daemon follows resumes from the last version it holds (`docs/process-bus.md`, "Streams"), a request replayed with
 its first id is answered from the daemon's ledger, and nothing is lost or repeated by the drop itself. A session never resumes: a bad tag, a gap
 or a replayed record ends it (§7), and the answer to every end is a new session.
+
+### Over a relay
+
+The host dials the rendezvous's client route (§5), `/v1/rendezvous/<daemonId>/client`: the same path and the same socket
+code as the direct carrier, so the handshake, the records and the Worker are unchanged. The daemon sees the arrival as
+`relay`. A link session carries bus bytes and builds no request, so a relayed link has no on-host standing to gain: it
+reaches the bus's table for `tails.link` and nothing else.
+
+**Where the rendezvous is.** `--relay <address>` names the owner's own (`https` or `wss`; plaintext only on loopback).
+Without it the host asks the hosted directory (§13) at **every** dial, so a relay its operator moves or switches off is
+followed. Only during the five-minute hold below does a dial ask nobody. No relay address is compiled in. No advertisement
+is said in a sentence and asked again on the backoff above.
+
+**What a discovered address may be.** The directory's fetch follows no redirect, and what it answers is dialled only when
+it is `https` or `wss` to a public host **name**: no plaintext, no IP literal, no `localhost`, `.local` or `.internal`.
+`--relay` is the owner's own word and keeps the wider rule. Declared gap: the name is not resolved before dialling, so a
+public name pointing inside is dialled; TLS still has to prove the name, and the advertisement is Ferretry's own.
+
+**Pairing** walks the same two carriers. The code is sent only on a session whose daemon proved the typed fingerprint, so a
+carrier that fails before that spends nothing; once sent, the answer is final. On the relay it spends §14's relay budget.
+
+**Liveness.** The host sends `fy-ping` every 15 s and drops a relayed socket that delivered nothing since the last one
+(`4408`), so a dead path is found within 30 s.
+
+**What a full bus frame costs.** A record carries at most 49,101 bytes of a frame, so a 1 MiB bus frame is **22 frames**,
+about **1.40 MB** on the wire (1.33 times). That fits one credit window (32), so it does not wait for credit. Against the
+hosted ceilings of §13, per daemon: 512 MiB a minute is about **380** such frames and 20 GiB a day about **15,300**, shared
+with everything the owner's own devices send.
+
+**What a linked host takes from the rendezvous.** One of its **8 session slots** and one of the hosted **16 sockets** for
+that daemon, for as long as it is linked. A host that cannot link arrives at most twice a minute once backed off, against
+30 client arrivals a minute (§9).
+
+**At a limit.** A full rendezvous (`4429`) is asked again on the backoff. At a hosted connection or byte ceiling
+(`4432`, `4433`) the relay ends **every** socket of that daemon, the owner's devices included (§13); the host then leaves
+the relay alone for five minutes, as it does when the relay is switched off (`4431`), and keeps trying direct. Its bus
+resumes on the next link as after any drop.
 
 ### Request ids across the link
 
@@ -4446,8 +4485,9 @@ more legible than a request session's; nothing about a frame's content, kind or 
 
 - **Built** — the `link` record and its proofs, the daemon's session mode (`link-opened`, lease, renewal, revocation, buffer bound), a Bun
   session client over the kernel's own wire, the host's side of opening a link, the host's reconnecting link and the direct carrier, the byte link and the forwarder.
-- **GAP — no relay dial.** The walk takes any carrier a caller supplies and tries them in order, and the direct carrier exists; a relay carrier
-  for a host (claim-less client side of §5) is not written, so today a link reaches the daemon only where the direct address does.
+- **Built — the relay dial.** A host that cannot reach the daemon's address pairs and links through the rendezvous the daemon
+  is on: the hosted one, found through the directory, or the owner's own, named with `--relay`. Proven against the real
+  rendezvous code in process; **never run against a deployed relay**.
 - **Built — who a host is.** Gate provides the `link` mode: a host is paired with a `--host` pairing code, holds `tails.link` only, is named
   `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
   folder (a declared gap against a phone's non-extractable key).

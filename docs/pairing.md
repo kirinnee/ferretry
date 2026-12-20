@@ -672,12 +672,20 @@ A **Tail host** on another machine is paired with the same two-minute, single-us
 a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
 what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
 
-1. **Mint.** `fy pair --host` prints a command and a code. The command carries this daemon's address, the code and its fingerprint (the QR's facts), so
-   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server. **GAP: another machine cannot link yet.** The
-   host link has no relay dial, and the daemon takes direct connections from its own machine only, so with such an address the command says that in one
-   sentence, shows no code and exits with a failure. The command and code are printed when the daemon publishes an address another machine can dial.
-   A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
-2. **Redeem.** On the other machine that command (`fyd tails link <code> --url … --fingerprint …`) makes the host generate an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
+1. **Mint.** `fy pair --host` prints a command and a code to paste on the other machine. The command carries the code and the
+   daemon's fingerprint, so the host can PIN the daemon; there is no QR, because nobody can point a camera at a server. How the
+   host finds the daemon:
+   - `--url` is printed only when the daemon publishes an address another machine may dial (a loopback one would dial the host
+     itself).
+   - On the hosted relay nothing more is printed: the host reads the same directory the daemon read.
+   - On a relay the owner wrote into this daemon's carriers, `--relay <address>` is printed, only when no hosted relay
+     address came with the code. A relay on the daemon's own loopback is of use to a host on that same machine only.
+   - With none of the three, the command says so in one sentence, shows no code and exits with a failure.
+     A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
+2. **Redeem.** On the other machine that command (`fyd tails link <code> --fingerprint …`) makes the host generate an Ed25519 key, then
+   tries the daemon's address and then the relay (relay-protocol §18), proves the daemon holds the fingerprint, and sends the
+   ordinary `pair` record (§14) with its PUBLIC half. A new code is a new pairing: only the flags typed with it count, and they
+   replace what an earlier pairing kept. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
    same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is
    spent, so a corrected name still redeems it. A host never names this machine: a `machineName` sent beside a host code is ignored.

@@ -427,7 +427,15 @@ export const SecretResolverPort = defineBoundPort<SecretResolver>('secret-resolv
 
 /** Who may link a Tail host from another machine, and what its hello is answered with (FT-7b): the kernel builds the link's bus from it. */
 export const HostLinkPort = defineBoundPort<HostLinkAdmitter>('host-link', 'gate');
-export type { HostLinkAdmission, HostLinkAdmitter, HostLinkHello, HostLinkOptions } from './host-link.ts';
+export type {
+  HostLinkAdmission,
+  HostLinkAdmitter,
+  HostLinkHello,
+  HostLinkOptions,
+  LinkRelayAdvertised,
+  LinkRelayDirectory,
+  LinkRelayDirectoryFactory,
+} from './host-link.ts';
 
 /**
  * Kernel-bound ports no half may hold, not even through `needs` or `uses`: the kernel binds them into its own
