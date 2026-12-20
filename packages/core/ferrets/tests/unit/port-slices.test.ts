@@ -136,6 +136,8 @@ interface FerretsApiAtBase {
   forks?: ForksApi['forks'];
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
+  readonly tailPage?: TailApi['tailPage'];
+  readonly tailRecord?: TailApi['tailRecord'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
 }
 

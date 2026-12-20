@@ -150,7 +150,7 @@ describe('tails.page: the rows before a version, from the log', () => {
       tailRig({}, reader => ({ ...reader, before: async () => Promise.reject(new Error('x')) })),
     );
     expect(errorOf(await page(throws.peer, null))).toBe('refused:log-unreadable');
-    const masks = await connected(tailRig({ masker: { mask: text => text, ready: () => false } as never }));
+    const masks = await connected(tailRig({ masker: { mask: (text: string) => text, ready: () => false } as never }));
     expect(errorOf(await page(masks.peer, null))).toBe('refused:masks-unavailable');
   });
 
@@ -256,6 +256,21 @@ describe('tails.record: one whole record by id', () => {
     expect(rig.files.reads).toEqual([]);
   });
 
+  test('a stored body that is not JSON has no source to name, and a reader that throws is an unreadable log', async () => {
+    const odd = await connected();
+    await odd.rig.writer.append(entry({ n: 1, body: 'not json at all' }));
+    await odd.rig.writer.flush();
+    const found = await odd.peer.call(nextId(), 'tails.record', { ferretId: 'oak', recordId: 'r1' });
+    expect(found.ok && found.value).toMatchObject({ record: { recordId: 'r1' } });
+    expect(found.ok && found.value.shortened).toBeUndefined();
+    const throws = await connected(
+      tailRig({}, reader => ({ ...reader, byId: async () => Promise.reject(new Error('x')) })),
+    );
+    expect(errorOf(await throws.peer.call(nextId(), 'tails.record', { ferretId: 'oak', recordId: 'r1' }))).toBe(
+      'refused:log-unreadable',
+    );
+  });
+
   test('a record too big to carry, an unreadable log, bad requests and masks that are not ready are each said', async () => {
     const big = await connected(
       tailRig({}, reader => ({
@@ -285,7 +300,7 @@ describe('tails.record: one whole record by id', () => {
     expect(errorOf(await broken.peer.call(nextId(), 'tails.record', { ferretId: 'oak', recordId: '' } as never))).toBe(
       'refused:bad-request',
     );
-    const masks = await connected(tailRig({ masker: { mask: text => text, ready: () => false } as never }));
+    const masks = await connected(tailRig({ masker: { mask: (text: string) => text, ready: () => false } as never }));
     expect(errorOf(await masks.peer.call(nextId(), 'tails.record', { ferretId: 'oak', recordId: 'r1' }))).toBe(
       'refused:masks-unavailable',
     );

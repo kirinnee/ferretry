@@ -101,6 +101,13 @@ describe('GET /v1/ferrets/:ferretId/conversation-rows', () => {
     await host.stop();
   });
 
+  test('a ferret id that cannot be decoded is a 400, and nothing is read', async () => {
+    const { host, asked } = await scrolled();
+    expect((await ask(host, '/v1/ferrets/%E0%A4%A/conversation-rows')).status).toBe(400);
+    expect(asked).toEqual([]);
+    await host.stop();
+  });
+
   test('a query that is not what the route takes is a 400 before anything is read', async () => {
     const { host, asked } = await scrolled();
     for (const query of [
