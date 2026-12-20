@@ -189,19 +189,23 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     return { ok: true, value: head.value?.version ?? null };
   };
 
-  const detach = async (ferret: string): Promise<void> => {
+  const detach = async (ferret: string): Promise<BusResult<HeadWire | null>> => {
     const tail = tails.get(ferret);
-    if (tail === undefined) return;
-    tails.delete(ferret);
-    // What the tail still waits on is told unknown BEFORE its listeners end, so the daemon hears it.
-    delivery.release(ferret);
-    // One turn of the clock, so the runtime has passed those answers on before its listeners end.
-    await deps.clock.sleep(milliseconds(0));
-    tail.tap.stop();
-    await tail.tap.settled();
-    await tail.runtime.flush();
-    for (const stop of tail.unhook) stop();
-    sync.detach(ferret);
+    if (tail !== undefined) {
+      tails.delete(ferret);
+      // What the tail still waits on is told unknown BEFORE its listeners end, so the daemon hears it.
+      delivery.release(ferret);
+      // One turn of the clock, so the runtime has passed those answers on before its listeners end.
+      await deps.clock.sleep(milliseconds(0));
+      tail.tap.stop();
+      await tail.tap.settled();
+      await tail.runtime.flush();
+      for (const stop of tail.unhook) stop();
+      sync.detach(ferret);
+    }
+    // Read after the tap settled and the runtime flushed. A retry gets the same durable head without retaining a tombstone.
+    const head = await sync.head(ferret);
+    return head.ok ? { ok: true, value: head.value ?? null } : refused('log-unreadable');
   };
 
   const serial = (
@@ -236,12 +240,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         stopped ? Promise.resolve(refused('stopped')) : attach(body.ferretId, body.harness, body.file),
       ),
     ),
-    'tails.detach': handle(FerretOnlySchema, body =>
-      serial(body.ferretId, 'detach', async () => {
-        await detach(body.ferretId);
-        return { ok: true, value: null };
-      }),
-    ),
+    'tails.detach': handle(FerretOnlySchema, body => serial(body.ferretId, 'detach', () => detach(body.ferretId))),
     'tails.resume': async () => {
       const ferrets: ResumeWire['ferrets'][number][] = [];
       const unreadable: string[] = [];
@@ -309,12 +308,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       for (const stop of stops) stop();
       stops = [];
       await Promise.all(
-        [...new Set([...tails.keys(), ...lanes.keys()])].map(ferret =>
-          serial(ferret, 'detach', async () => {
-            await detach(ferret);
-            return { ok: true, value: null };
-          }),
-        ),
+        [...new Set([...tails.keys(), ...lanes.keys()])].map(ferret => serial(ferret, 'detach', () => detach(ferret))),
       );
       await deps.writer.flush();
     },

@@ -135,7 +135,10 @@ describe('the Tail host over the bus', () => {
     await attach(peer);
     await catchUp();
     expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'ghost' })).toEqual({ ok: true, value: null });
-    expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' })).toEqual({ ok: true, value: null });
+    expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' })).toEqual({
+      ok: true,
+      value: { epoch: 1, seq: 1 },
+    });
     rig.files.append(FILE, line('b'));
     await catchUp();
     expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 1 });

@@ -93,6 +93,7 @@ interface Link {
 interface Gone {
   sealed?: number;
   told: boolean;
+  head?: HeadWire | null;
 }
 
 interface Followed {
@@ -321,6 +322,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       const answer = await rpc(link, 'tails.detach', { ferretId: ferret });
       if (gone.get(ferret) !== token) return;
       token.told = answer.ok;
+      if (answer.ok) token.head = answer.value;
       token.sealed = ++tick;
     });
 
@@ -329,18 +331,20 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
    * empty (at most {@link LAST_WORDS_PAGES}). Each page is taken only while the window's head is exactly the one it was read from:
    * a revive that moved the window meanwhile (its catch-up brings everything after it) is never taken back. Never throws.
    */
-  const lastWords = async (link: Link, ferret: string, window: TailWindow): Promise<void> => {
-    let from = window.head();
+  const lastWords = async (link: Link, ferret: string, window: TailWindow, head?: HeadWire | null): Promise<void> => {
+    let held = window.head();
+    let from = held ?? (head == null ? undefined : { epoch: head.epoch, seq: 0 });
     for (let page = 0; from !== undefined && page < LAST_WORDS_PAGES; page += 1) {
       const read = await rpc(link, 'tails.read', { ferretId: ferret, epoch: from.epoch, after: from.seq });
       const parsed = read.ok ? ReadShape.safeParse(read.value) : undefined;
       if (parsed === undefined || !parsed.success || parsed.data.records.length === 0) return;
       const now = window.head();
-      if (now?.epoch !== from.epoch || now.seq !== from.seq) return;
+      if (current !== link || now?.epoch !== held?.epoch || now?.seq !== held?.seq) return;
       const records = parsed.data.records.map(fromWire);
       if (parsed.data.gapBefore) window.reset(records);
       else for (const record of records) window.push(record);
       from = window.head();
+      held = from;
     }
   };
 
@@ -652,7 +656,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       }
       await sendDetach(link, ferret, token);
       // The host settled the tap and flushed before it answered: its last rows are in the log, not on the stream any more.
-      if (token.told && window.followed()) await lastWords(link, ferret, window);
+      if (token.told && window.followed()) await lastWords(link, ferret, window, token.head);
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     linked: () => current !== undefined,

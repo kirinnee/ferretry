@@ -1192,3 +1192,34 @@ describe('the tail mirror: the last words of a stopped ferret (round 3)', () => 
     expect(heard).not.toContain('reset');
   });
 });
+
+test('an open empty window sees its first row committed during detach', async () => {
+  const { tailRig, memoryFiles, line } = await import('./support.ts');
+  const files = memoryFiles();
+  const gate = Promise.withResolvers<void>();
+  const rig = tailRig({
+    files: {
+      ...files,
+      read: async (...args) => {
+        await gate.promise;
+        return await files.read(...args);
+      },
+    },
+  });
+  files.append('/h/oak.jsonl', line('only'));
+  const conn = await rig.connect();
+  const mirror = createTailMirror({ newId: nextId, clock: rig.time });
+  await mirror.link(conn.peer);
+  await mirror.attach('oak', 'fake', '/h/oak.jsonl');
+  const cancel = new AbortController();
+  const iterator = mirror.feed.subscribe('oak' as FerretId, 'end', { signal: cancel.signal })[Symbol.asyncIterator]();
+  const reading = iterator.next();
+  const detaching = mirror.detach('oak');
+  await settle();
+  gate.resolve();
+  await detaching;
+  cancel.abort();
+  const event = await reading;
+  expect(event.done ? 'done' : event.value.type).toBe('record');
+  await rig.host.stop();
+});

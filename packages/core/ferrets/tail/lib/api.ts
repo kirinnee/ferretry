@@ -113,7 +113,7 @@ export interface TailsApi extends BusApi {
     };
     readonly 'tails.detach': {
       readonly request: z.infer<typeof FerretOnlySchema>;
-      readonly response: null;
+      readonly response: HeadWire | null;
       readonly effect: 'none';
     };
     readonly 'tails.resume': { readonly request: null; readonly response: ResumeWire; readonly effect: 'none' };
