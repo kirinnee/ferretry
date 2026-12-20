@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { type McpInventory, type McpInventoryServer, sha256Hex } from '@ferretry/plugin-mcp/contract';
 import { foundFromInventory, scanFromInventory } from '../../../daemon/lib/mcp-sources.ts';
-import { renderScan } from '../../../cli/lib/mcp-first-run.ts';
+import { renderScan, runMcpScan } from '../../../cli/lib/mcp-first-run.ts';
+import type { PluginClient } from '@ferretry/kernel/manifest';
 import { McpScanViewSchema } from '../../../contract/index.ts';
 
 const server = (over: Partial<McpInventoryServer>): McpInventoryServer => ({
@@ -49,6 +50,32 @@ describe('foundFromInventory', () => {
 });
 
 describe('scanFromInventory', () => {
+  test('oversized server names, aliases and program targets still render through the CLI', async () => {
+    // Arrange
+    const input: McpInventory = {
+      servers: [
+        server({ name: 'n'.repeat(257), target: 'x'.repeat(2049) }),
+        server({ name: 'a'.repeat(257), target: 'x'.repeat(2049) }),
+      ],
+      problems: [],
+    };
+    const reports: string[] = [];
+    const actual = scanFromInventory(input);
+    const client = { call: async () => actual } as unknown as PluginClient;
+
+    // Act
+    const code = await runMcpScan(
+      { client, out: { report: text => reports.push(text), warn: () => undefined } },
+      { json: false },
+    );
+
+    // Assert
+    expect(code).toBe(0);
+    expect(actual.rows[0]?.name).toHaveLength(256);
+    expect(actual.rows[0]?.otherNames[0]).toHaveLength(256);
+    expect(actual.rows[0]?.target).toHaveLength(2048);
+    expect(reports[0]).toContain('omitted or shortened');
+  });
   test('two npx packages with the same name remain separate', () => {
     // Arrange
     const input: McpInventory = {

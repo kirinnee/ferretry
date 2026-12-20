@@ -17,12 +17,18 @@ export const MCP_SCAN_LIMITS = {
   sentence: 512,
   file: 512,
   repo: 256,
+  name: 256,
+  target: 2048,
+  harness: 64,
 } as const;
 
 /** Where a server was found: one file of one harness (or of one repo) on this machine. */
 export const McpFoundWhereSchema = z.strictObject({
   /** The harness whose list it is (`claude-code`, `codex`, …), or `repo` for a file committed in a repository. */
-  harness: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u),
+  harness: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]*$/u)
+    .max(MCP_SCAN_LIMITS.harness),
   /** The file as the person knows it: `~/.claude.json`, `infra/.mcp.json`. Never an absolute path under another user's home. */
   file: z.string().min(1).max(MCP_SCAN_LIMITS.file),
   /** `harness`: the harness's own setup on this machine. `repo`: a file in a repository. */
@@ -43,15 +49,15 @@ export const McpListRowSchema = z.strictObject({
   /** Full opaque MCP identity: stable within one daemon process, independent of which alias is found first. */
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,127}$/u),
   /** The name the first source gave it. */
-  name: z.string().min(1).max(256),
+  name: z.string().min(1).max(MCP_SCAN_LIMITS.name),
   /** Other names the same address or command is known by (one entry, many names). */
-  otherNames: z.array(z.string().min(1).max(256)).max(MCP_SCAN_LIMITS.aliases),
+  otherNames: z.array(z.string().min(1).max(MCP_SCAN_LIMITS.name)).max(MCP_SCAN_LIMITS.aliases),
   kind: z.enum(['command', 'address']),
   /** The program or web origin only. URL paths, arguments, environment and headers never leave the daemon. */
-  target: z.string().min(1).max(2048),
+  target: z.string().min(1).max(MCP_SCAN_LIMITS.target),
   foundIn: z.array(McpFoundWhereSchema).min(1).max(MCP_SCAN_LIMITS.locations),
   /** Names of the variables or headers that hold a key. */
-  keyNames: z.array(z.string().min(1).max(256)).max(MCP_SCAN_LIMITS.keys),
+  keyNames: z.array(z.string().min(1).max(MCP_SCAN_LIMITS.name)).max(MCP_SCAN_LIMITS.keys),
   /** Where the pick lands unless the person says otherwise: a server only a repo file has stays in the repo. */
   suggestedLayer: McpLayerSchema,
 });

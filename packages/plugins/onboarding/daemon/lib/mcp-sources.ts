@@ -5,7 +5,12 @@
  * Claude Code / Codex host import (Runtimes, the only plugin that may read a harness home) files those keys.
  */
 import type { McpInventory, McpInventoryServer } from '@ferretry/plugin-mcp/contract';
-import { MCP_SCAN_LIMITS as LIMIT, type McpScanView } from '../../contract/index.ts';
+import {
+  MCP_SCAN_LIMITS as LIMIT,
+  McpFoundWhereSchema,
+  McpListRowSchema,
+  type McpScanView,
+} from '../../contract/index.ts';
 import { type FoundServer, listServers } from './mcp-list.ts';
 
 /** The harness's own file for a user-scope server, as the person knows it. */
@@ -47,27 +52,48 @@ export function scanFromInventory(inventory: McpInventory | undefined): McpScanV
 }
 
 /** Keep a large valid inventory readable, with a reserved problem slot for the disclosure. */
-function boundScan(view: McpScanView): McpScanView {
+export function boundScan(view: McpScanView): McpScanView {
   let limited = false;
   const take = <T>(values: readonly T[], max: number): T[] => {
     if (values.length > max) limited = true;
     return values.slice(0, max);
   };
-  const shorten = (value: string, max: number): string => {
+  const display = (value: string, max: number, empty: string): string => {
+    if (value.length === 0) {
+      limited = true;
+      return empty;
+    }
     if (value.length > max) limited = true;
     return value.slice(0, max);
   };
-  const rows = take(view.rows, LIMIT.rows).map(row => ({
-    ...row,
-    otherNames: take(row.otherNames, LIMIT.aliases),
-    keyNames: take(row.keyNames, LIMIT.keys),
-    foundIn: take(row.foundIn, LIMIT.locations).map(where => ({
-      ...where,
-      file: shorten(where.file, LIMIT.file),
-      ...(where.repo === undefined ? {} : { repo: shorten(where.repo, LIMIT.repo) }),
-    })),
-  }));
-  const problems = take(view.problems, LIMIT.problems).map(problem => shorten(problem, LIMIT.sentence));
+  const rows = take(view.rows, LIMIT.rows).flatMap(row => {
+    const foundIn = take(row.foundIn, LIMIT.locations).flatMap(where => {
+      const parsed = McpFoundWhereSchema.safeParse({
+        ...where,
+        harness: display(where.harness, LIMIT.harness, 'unknown'),
+        file: display(where.file, LIMIT.file, 'Unspecified source'),
+        ...(where.repo === undefined ? {} : { repo: display(where.repo, LIMIT.repo, 'Unnamed repository') }),
+      });
+      if (parsed.success) return [parsed.data];
+      limited = true;
+      return [];
+    });
+    const parsed = McpListRowSchema.safeParse({
+      ...row,
+      // An opaque id is kept whole. If it is invalid, omit the row rather than change its identity.
+      name: display(row.name, LIMIT.name, 'Unnamed server'),
+      otherNames: take(row.otherNames, LIMIT.aliases).map(name => display(name, LIMIT.name, 'Unnamed server')),
+      target: display(row.target, LIMIT.target, 'Unspecified target'),
+      keyNames: take(row.keyNames, LIMIT.keys).map(name => display(name, LIMIT.name, 'Unnamed key')),
+      foundIn,
+    });
+    if (parsed.success) return [parsed.data];
+    limited = true;
+    return [];
+  });
+  const problems = take(view.problems, LIMIT.problems).map(problem =>
+    display(problem, LIMIT.sentence, 'Unspecified problem'),
+  );
   if (limited) {
     problems.splice(LIMIT.problems - 1);
     problems.push(
