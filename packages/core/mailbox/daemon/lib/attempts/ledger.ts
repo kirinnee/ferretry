@@ -387,13 +387,15 @@ export class AttemptLedger {
       ...(words === undefined ? {} : { words }),
       ...source,
     };
+    const handed = pending.some(entry => lastAttempt(entry)?.phase === 'handed');
     if (
       !(
         owned !== undefined &&
         lastAttempt(owned)?.key === proof.key &&
         ['acked', 'unknown', 'unconfirmed'].includes(lastAttempt(owned)?.phase ?? '')
       ) &&
-      !this.relevant(cached, pending)
+      !this.relevant(cached, pending) &&
+      !handed
     )
       return;
     const seenOrder = prior?.seenOrder ?? (restored ? (proof.seenOrder ?? 0) : ++this.sequence);
@@ -609,9 +611,10 @@ export class AttemptLedger {
   /** Only unresolved partial cohorts need disk proofs. A new proof appends a delta, never the whole buffer. */
   private async syncProofs(): Promise<void> {
     const pending = await this.deps.store.pending();
+    const handed = pending.some(entry => lastAttempt(entry)?.phase === 'handed');
     for (let at = this.seen.length - 1; at >= 0; at -= 1) {
       const proof = this.seen[at] as BufferedProof;
-      if (this.records.has(proof.recordId) || !this.relevant(proof, pending)) this.seen.splice(at, 1);
+      if (this.records.has(proof.recordId) || (!handed && !this.relevant(proof, pending))) this.seen.splice(at, 1);
     }
     const wanted = new Map<string, BufferedProof>();
     if (this.wordsUntrusted === null) {

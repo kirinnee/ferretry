@@ -27,3 +27,34 @@ test('a keyless protocol attempt that ended unknown fences identical typed words
   expect((await r.ledger.status('typed'))?.state).toBe('awaiting-proof');
   expect((await r.ledger.status('protocol'))?.state).toBe('unconfirmed');
 });
+
+for (const text of [undefined, '[masked invented words]', 'clipped\n…\nwords']) {
+  for (const result of ['acked', 'unknown'] as const) {
+    test(`a keyed ${result} can follow its proof with ${text === undefined ? 'unavailable' : 'different'} text`, async () => {
+      const r = rig();
+      await send(r, 'keyed', ['app-server'], 'the complete invented words');
+      if (text !== undefined) r.texts.set('record-1', text);
+      r.port.proof(proofOf('client-1', 'record-1'));
+      await flush();
+      expect(r.store.proofWrites).toBe(0); // An unassigned early proof lives in memory only.
+      const answer =
+        result === 'acked'
+          ? { result, key: 'client-1' }
+          : { result, key: 'client-1', reason: 'answer lost after handover' };
+      r.port.settle(r.port.requests[0]!, answer);
+      await flush();
+      expect((await r.ledger.status('keyed'))?.state).toBe('proven');
+    });
+  }
+}
+
+test('unowned early proofs leave memory without a disk write once all handovers settle', async () => {
+  const r = rig();
+  await send(r, 'keyed', ['app-server'], 'invented words');
+  r.port.proof(proofOf('foreign', 'foreign-record'));
+  await flush();
+  r.port.settle(r.port.requests[0]!, { result: 'refused', reason: 'nothing left' });
+  await flush();
+  expect(r.store.proofWrites).toBe(0);
+  expect(r.store.proofs).toHaveLength(0);
+});

@@ -102,12 +102,11 @@ describe('AttemptStateStore', () => {
     should(lineCount(folder)).equal(3);
     const group = (folder.raw(AttemptsFile, subject) ?? '').slice(before.length).trim();
     should(JSON.parse(group).entries.length).equal(2);
+    const complete = await AttemptStateStore.open(state, subject);
+    should((await complete.snapshot()).entries.map(entry => entry.attempts[0]?.phase)).eql(['proven', 'proven']);
     folder.plant(AttemptsFile, before + group.slice(0, group.length - 4), subject);
     const torn = await AttemptStateStore.open(state, subject);
     should((await torn.pending()).map(entry => entry.sendId)).eql(['a', 'b']);
-    await torn.putGroup([proven('a'), proven('b')]);
-    const reopened = await AttemptStateStore.open(state, subject);
-    should((await reopened.snapshot()).entries.map(entry => entry.attempts[0]?.phase)).eql(['proven', 'proven']);
   });
 
   it('should preserve unresolved candidates, proof buffers and the trust barrier through compaction and reopen', async () => {

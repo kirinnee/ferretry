@@ -16,6 +16,7 @@ for (const seed of [13, 29, 71]) {
     const proofQueue: string[] = [];
     let processId = 'process-0';
     let position = 0;
+    let keyedReceipts = 0;
     let r = rig({ process: { id: processId, orderedTyped: true } });
     const counts = {
       hostDown: 0,
@@ -29,6 +30,8 @@ for (const seed of [13, 29, 71]) {
       ambiguous: 0,
       arrivedUnconfirmed: 0,
       uniqueArrivedUnconfirmed: 0,
+      proofBeforeSettlement: 0,
+      earlyTextUnavailable: 0,
     };
     const configure = () => {
       for (const [id, receipt] of receipts) {
@@ -61,6 +64,14 @@ for (const seed of [13, 29, 71]) {
           r.texts.set(`record-${request.sendId}`, receipt.text);
           r.sources.set(`record-${request.sendId}`, { processId, position });
           proofQueue.push(request.sendId);
+          if (keyed && ++keyedReceipts % 5 === 0) {
+            counts.proofBeforeSettlement += 1;
+            if (counts.proofBeforeSettlement % 2 === 0) {
+              counts.earlyTextUnavailable += 1;
+              r.texts.delete(`record-${request.sendId}`);
+            }
+            r.port.proof(proofOf(key, `record-${request.sendId}`));
+          }
         }
         if (unknown) counts.unknown += 1;
         else if (!takes) counts.refused += 1;
@@ -145,7 +156,16 @@ for (const seed of [13, 29, 71]) {
         }
       }
     }
-    for (const name of ['hostDown', 'daemonRestart', 'lateProof', 'duplicateProof', 'refused', 'unknown'] as const)
+    for (const name of [
+      'hostDown',
+      'daemonRestart',
+      'lateProof',
+      'duplicateProof',
+      'refused',
+      'unknown',
+      'proofBeforeSettlement',
+      'earlyTextUnavailable',
+    ] as const)
       expect(counts[name]).toBeGreaterThan(0);
     expect(counts.uniqueArrivedUnconfirmed).toBe(0);
     console.log(
