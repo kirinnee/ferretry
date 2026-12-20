@@ -410,6 +410,27 @@ test('an unsubscribe, a re-subscribe or a close while waiting leaves nothing beh
   expect(down.frames).toEqual([]);
 });
 
+test('a source is waited on once per socket however often its objects are asked for and dropped; a grant lost while waiting ends the wait with gone', async () => {
+  const source = slowSource();
+  let reads = 0;
+  const first = source.ready;
+  source.ready = () => {
+    reads += 1;
+    return first();
+  };
+  const { down, send } = await attach({ sources: () => [source] });
+  for (let at = 0; at < 100; at += 1) {
+    send(sub('thing:' + at));
+    send({ t: 'sync-unsubscribe', objects: ['thing:' + at] });
+  }
+  send(sub('thing:keep'));
+  expect(reads).toBe(1);
+  source.allowed = false;
+  source.open();
+  await settle();
+  expect(down.frames).toEqual([{ t: 'sync-gone', object: 'thing:keep' }]);
+});
+
 test('an unsubscribe alone drops only that wait', async () => {
   const source = slowSource();
   const { down, send } = await attach({ sources: () => [source] });

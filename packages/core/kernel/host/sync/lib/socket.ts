@@ -54,7 +54,9 @@ class SyncHandler implements SocketHandler {
   /** Objects asked for whose catch-up has not started: it starts when the queue has room. In ask order. */
   readonly #pending = new Map<string, SyncVersion | 'none'>();
   /** Objects asked for whose source is not ready (its first load is not in): nothing is said of them until it is. */
-  readonly #waiting = new Map<string, object>();
+  readonly #waiting = new Map<string, { readonly source: SyncSource; readonly from: SyncVersion | 'none' }>();
+  /** One reaction to each source's first load per socket, however often its objects are asked for and dropped. */
+  readonly #readyOf = new Set<SyncSource>();
   readonly #queue: Outgoing[] = [];
   #queued = 0;
   readonly #drained: ((listener: () => void) => () => void) | undefined;
@@ -112,18 +114,20 @@ class SyncHandler implements SocketHandler {
    * is, the guard is asked with the grants of that moment. A drop, a close or a new ask for the object ends the wait.
    */
   #await(source: SyncSource, id: string, from: SyncVersion | 'none'): void {
-    const token = {};
-    this.#waiting.set(id, token);
+    this.#waiting.set(id, { source, from });
+    if (this.#readyOf.has(source)) return;
+    this.#readyOf.add(source);
     const ready = new Promise<void>(resolve => resolve(source.ready?.())).catch(() => undefined);
     void ready.then(() => {
-      if (this.#closed || this.#waiting.get(id) !== token) return;
-      this.#waiting.delete(id);
-      if (this.#allowed(source, id)) {
-        this.#pending.set(id, from);
-        this.#advance();
-      } else {
-        this.#gone(id);
+      this.#readyOf.delete(source);
+      if (this.#closed) return;
+      for (const [id, wait] of [...this.#waiting]) {
+        if (wait.source !== source) continue;
+        this.#waiting.delete(id);
+        if (this.#allowed(source, id)) this.#pending.set(id, wait.from);
+        else this.#gone(id);
       }
+      this.#advance();
     });
   }
 
@@ -137,6 +141,7 @@ class SyncHandler implements SocketHandler {
     this.#feeds.clear();
     this.#pending.clear();
     this.#waiting.clear();
+    this.#readyOf.clear();
     this.#queue.length = 0;
     this.#queued = 0;
   }
