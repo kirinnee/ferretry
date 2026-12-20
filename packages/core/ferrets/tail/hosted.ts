@@ -14,6 +14,7 @@ import { openLocalWorkerDb } from '@ferretry/kernel/worker-db';
 import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
 import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
 import { createMaskSupply, type MaskTransport } from './lib/remote-masker.ts';
+import { withOffer } from './lib/offer.ts';
 import { createTailProcess } from './lib/process.ts';
 import { transcriptRootsOf } from './lib/roots.ts';
 import { TAIL_MASK_DEADLINE_MS, TAIL_STATE_FILE } from './lib/names.ts';
@@ -72,9 +73,10 @@ const program: HostedProgramFactory = {
         proof: event => context.announce('tails.proof', event as unknown as BusPayload),
       },
     });
+    const served = withOffer(host, context.offer);
     return {
-      methods: host.methods,
-      handlers: host.handlers as never,
+      methods: served.methods,
+      handlers: served.handlers as never,
       sources: host.sources as never,
       start: () => {
         host.start();

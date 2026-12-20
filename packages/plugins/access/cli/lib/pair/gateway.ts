@@ -1,3 +1,4 @@
+import { CarriersViewSchema } from '@ferretry/plugin-connections/contract';
 import {
   type DeviceForm,
   type PairingCodeMintResponse,
@@ -42,6 +43,9 @@ export const PAIRING_ROUTES = {
   redirect: 'POST /v1/pair/redirect',
 } as const;
 
+/** Connections' published carriers: read for one thing, a relay of the owner's own to name in a host's command. */
+export const CARRIERS_ROUTE = 'GET /v1/carriers';
+
 /**
  * Speaks the pairing routes through the plugin client.
  *
@@ -85,6 +89,18 @@ export class ProtocolPairingGateway implements IPairGateway {
     return PairingRedirectResponseSchema.parse(
       await callDaemon(this.client, PAIRING_ROUTES.redirect, { body: { page } }),
     ).directory;
+  }
+
+  /** A read that fails is "there is none to name": the screen then says another machine cannot be given a command. */
+  async ownRelay(): Promise<string | undefined> {
+    try {
+      const view = CarriersViewSchema.parse(await callDaemon(this.client, CARRIERS_ROUTE));
+      return view.carriers.flatMap(carrier =>
+        carrier.kind === 'relay' && carrier.source === 'configured' ? [carrier.url] : [],
+      )[0];
+    } catch {
+      return undefined;
+    }
   }
 
   /** The pairing id travels as a path parameter (`pairingCodePath`'s shape); the code never does. */
