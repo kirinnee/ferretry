@@ -21,7 +21,10 @@ function world(status: 'idle' | 'active' | 'unknown' = 'idle', turnId?: string) 
         });
   if (turnId !== undefined) view = reduce(view, { type: 'turn-started', threadId: 'thread-main', turnId });
   const calls: { method: string; params: unknown }[] = [];
-  let answer: CodexRequestResult = { ok: true, result: { turn: { id: 'turn-new' } } };
+  let answer: CodexRequestResult = {
+    ok: true,
+    result: { queuedSubmission: { id: 'queued-1', clientUserMessageId: 'user-msg-1' } },
+  };
   let ready = true;
   const thread: CodexProtocolThread<CodexEvent, CodexView> = {
     threadId: 'thread-main',
@@ -54,26 +57,49 @@ function world(status: 'idle' | 'active' | 'unknown' = 'idle', turnId?: string) 
 }
 
 describe('Codex protocol turns', () => {
-  test('idle starts with the exact text and proves the returned turn id', async () => {
+  test('idle queues the exact text because another writer can start before dispatch', async () => {
     const w = world();
     expect(await sendProtocol(w.thread, { text: '--hello\n[agent banner]' })).toEqual({
-      kind: 'started',
-      turnId: 'turn-new',
+      kind: 'queued',
+      submissionId: 'queued-1',
     });
     expect(w.calls).toEqual([
       {
-        method: 'turn/start',
+        method: 'thread/queue/add',
         params: {
           threadId: 'thread-main',
           input: [{ type: 'text', text: '--hello\n[agent banner]', text_elements: [] }],
+          clientUserMessageId: expect.any(String),
         },
       },
     ]);
   });
 
+  test('a stale idle view never merges a send into the other writer’s active turn', async () => {
+    // Arrange: the server already has a turn, while our view has not seen its notification.
+    const w = world('idle');
+    const calls: string[] = [];
+    const thread = {
+      ...w.thread,
+      link: {
+        ...w.thread.link,
+        request: async (method: string) => {
+          calls.push(method);
+          return method === 'turn/start'
+            ? { ok: true as const, result: { turn: { id: 'other-writer-turn', status: 'inProgress' } } }
+            : { ok: true as const, result: { queuedSubmission: { id: 'next', clientUserMessageId: 'msg-next' } } };
+        },
+      },
+    };
+
+    // Act + Assert: only the queue can preserve a separate turn at the server.
+    expect(await sendProtocol(thread, { text: 'next turn' })).toEqual({ kind: 'queued', submissionId: 'next' });
+    expect(calls).toEqual(['thread/queue/add']);
+  });
+
   test('busy queues for the next turn, never turn/start or steer', async () => {
     const w = world('active', 'turn-busy');
-    w.answer({ ok: true, result: { queuedSubmission: { id: 'queued-1' } } });
+    w.answer({ ok: true, result: { queuedSubmission: { id: 'queued-1', clientUserMessageId: 'user-msg-1' } } });
     expect(await sendProtocol(w.thread, { text: 'next please', expectedTurnId: 'turn-busy' })).toEqual({
       kind: 'queued',
       submissionId: 'queued-1',
@@ -118,7 +144,13 @@ describe('Codex protocol turns', () => {
     expect(w.calls).toEqual([]);
   });
 
-  for (const result of [{}, { turn: { id: '' } }, { turn: { id: 12 } }])
+  for (const result of [
+    {},
+    { turn: { id: 'already-active', status: 'inProgress' } },
+    { queuedSubmission: { id: '', clientUserMessageId: 'user-msg-1' } },
+    { queuedSubmission: { id: 12, clientUserMessageId: 'user-msg-1' } },
+    { queuedSubmission: { id: 'queued-1' } },
+  ])
     test(`an unproved successful send is unconfirmed: ${JSON.stringify(result)}`, async () => {
       const w = world();
       w.answer({ ok: true, result });
@@ -131,13 +163,13 @@ describe('Codex protocol turns', () => {
   for (const reason of ['timeout', 'link-down', 'stopped'] as const)
     test(`${reason} after dispatch is unconfirmed, never safe to type twice`, async () => {
       const w = world();
-      w.answer({ ok: false, reason, method: 'turn/start' });
+      w.answer({ ok: false, reason, method: 'thread/queue/add' });
       expect(await sendProtocol(w.thread, { text: 'hello' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
     });
 
   test('server refusal is unavailable, without copying its message', async () => {
     const w = world();
-    w.answer({ ok: false, reason: 'refused', method: 'turn/start', message: 'PRIVATE_TEXT' });
+    w.answer({ ok: false, reason: 'refused', method: 'thread/queue/add', message: 'PRIVATE_TEXT' });
     expect(await sendProtocol(w.thread, { text: 'hello' })).toEqual({ kind: 'unavailable', reason: 'refused' });
   });
 
@@ -158,7 +190,7 @@ describe('Codex protocol turns', () => {
   test('the shared turns port queues and interrupts the current turn, then refuses a reconnect gap', async () => {
     const w = world('active', 'turn-busy');
     const turns = protocolTurns(w.thread);
-    w.answer({ ok: true, result: { queuedSubmission: { id: 'next-1' } } });
+    w.answer({ ok: true, result: { queuedSubmission: { id: 'next-1', clientUserMessageId: 'user-msg-1' } } });
     expect(await turns.send({ text: 'next', expectedTurnId: 'turn-busy' })).toEqual({
       kind: 'queued',
       submissionId: 'next-1',
@@ -222,7 +254,7 @@ describe('Codex protocol turns', () => {
     const part = injected(w.thread);
     expect(await part.inject('hello')).toBe('handed');
     expect(part.cancelled()).toBe(true);
-    expect(w.calls[0]?.method).toBe('turn/start');
+    expect(w.calls[0]?.method).toBe('thread/queue/add');
   });
 
   test('an expired connection deadline cannot dispatch a send', async () => {
@@ -240,13 +272,13 @@ describe('Codex protocol turns', () => {
 
   test('unconfirmed protocol injection must not be typed a second time', async () => {
     const w = world();
-    w.answer({ ok: false, reason: 'timeout', method: 'turn/start' });
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/add' });
     expect(await injected(w.thread).inject('hello')).toBe('uncertain');
   });
 
   test('refused protocol injection allows the existing typed fallback', async () => {
     const w = world();
-    w.answer({ ok: false, reason: 'refused', method: 'turn/start', message: 'no' });
+    w.answer({ ok: false, reason: 'refused', method: 'thread/queue/add', message: 'no' });
     expect(await injected(w.thread).inject('hello')).toBe('unavailable');
   });
 });

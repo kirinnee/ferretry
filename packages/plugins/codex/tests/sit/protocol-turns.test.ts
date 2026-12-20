@@ -22,7 +22,7 @@ const binary = process.env.CODEX_SIT_BINARY;
 const q = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
 test.skipIf(binary === undefined)(
-  'M15: busy send stays queued until the shared turn ends; stop compares the exact turn',
+  'M15: a stale idle send stays queued behind another client’s gated turn; idle queue drains and stop compares the exact turn',
   async () => {
     if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name the pinned release');
     expect(Bun.spawnSync([binary, '--version']).stdout.toString().trim()).toBe('codex-cli 0.170.0');
@@ -48,7 +48,9 @@ test.skipIf(binary === undefined)(
           ? gates[2]!
           : prompt.includes('QUEUED_P7_SYNTHETIC')
             ? gates[1]!
-            : gates[0]!;
+            : prompt.includes('FIRST_P7_SYNTHETIC')
+              ? gates[0]!
+              : undefined;
         const id = `msg-${n}`;
         const item = {
           type: 'message',
@@ -87,7 +89,7 @@ test.skipIf(binary === undefined)(
                   content_index: 0,
                   delta: 'synthetic reply',
                 });
-                await gate.promise;
+                await gate?.promise;
                 emit({ type: 'response.output_item.done', output_index: 0, item });
                 emit({ type: 'response.completed', response });
                 controller.close();
@@ -148,6 +150,7 @@ trust_level = "trusted"
       }
     };
     let link: CodexAppServerLink | undefined;
+    let writer: CodexAppServerLink | undefined;
     let reading: Promise<void> | undefined;
     let made = false;
     try {
@@ -183,11 +186,11 @@ trust_level = "trusted"
         '--dangerously-bypass-approvals-and-sandbox',
         '-m',
         'fake-model',
-        'FIRST_P7_SYNTHETIC',
+        'SEED_P7_SYNTHETIC',
       );
       await until(
-        'first model request from the shared TUI',
-        () => prompts.some(prompt => prompt.includes('FIRST_P7_SYNTHETIC')),
+        'seed model request from the shared TUI',
+        () => prompts.some(prompt => prompt.includes('SEED_P7_SYNTHETIC')),
         45_000,
       );
       const rollouts = readdirSync(join(home, 'sessions'), { recursive: true })
@@ -247,13 +250,41 @@ trust_level = "trusted"
       })();
       link.start();
       await until(
-        'active thread snapshot',
-        () => link?.state === 'ready' && threadView(view, threadId)?.activeTurnId !== undefined,
+        'idle thread snapshot',
+        () => link?.state === 'ready' && threadView(view, threadId)?.status === 'idle',
+      );
+      writer = new CodexAppServerLink({
+        spawn: port,
+        clock: realClock(),
+        binary: wrapper,
+        socketPath: sock,
+        threadId,
+        clientName: 'other-writer-p7-sit',
+        clientVersion: '0',
+        env: { CODEX_HOME: home },
+      });
+      writer.start();
+      await until('other client ready', () => writer?.state === 'ready');
+      // Arrange the reviewer's race: our last observed snapshot is idle, but another client starts work.
+      // Freeze only the caller's view; the real link continues to read replies and the server enforces queue semantics.
+      const staleIdle = view;
+      expect(isIdle(threadView(staleIdle, threadId)!)).toBe(true);
+      expect(
+        await writer.request('turn/start', {
+          threadId,
+          input: [{ type: 'text', text: 'FIRST_P7_SYNTHETIC', text_elements: [] }],
+        }),
+      ).toMatchObject({ ok: true });
+      await until(
+        'other client’s gated provider request and active turn',
+        () =>
+          prompts.some(prompt => prompt.includes('FIRST_P7_SYNTHETIC')) &&
+          threadView(view, threadId)?.activeTurnId !== undefined,
       );
       const thread = { threadId, link, view: () => view };
       const firstTurn = threadView(view, threadId)!.activeTurnId!;
       const preQueueModelRequests = prompts.length;
-      const sent = await sendProtocol(thread, { text: 'QUEUED_P7_SYNTHETIC', expectedTurnId: firstTurn });
+      const sent = await sendProtocol({ ...thread, view: () => staleIdle }, { text: 'QUEUED_P7_SYNTHETIC' });
       expect(sent.kind).toBe('queued');
       expect(threadView(view, threadId)?.activeTurnId).toBe(firstTurn);
       expect(prompts.filter(prompt => prompt.includes('QUEUED_P7_SYNTHETIC'))).toHaveLength(0);
@@ -280,7 +311,7 @@ trust_level = "trusted"
         return current !== undefined && isIdle(current);
       });
       const started = await sendProtocol(thread, { text: 'IDLE_P7_SYNTHETIC' });
-      expect(started.kind).toBe('started');
+      expect(started.kind).toBe('queued');
       gates[1]!.resolve();
       gates[2]!.resolve();
       await until('idle turn reaches model', () => prompts.some(prompt => prompt.includes('IDLE_P7_SYNTHETIC')));
@@ -290,6 +321,7 @@ trust_level = "trusted"
           version: '0.170.0',
           choice: 'thread/queue/add',
           queued: sent,
+          callerStatusAtSend: threadView(staleIdle, threadId)?.status,
           firstTurn,
           secondTurn,
           wrongInterruptRefused: !wrong.ok,
@@ -301,6 +333,7 @@ trust_level = "trusted"
       );
     } finally {
       for (const gate of gates) gate.resolve();
+      await writer?.stop();
       await link?.stop();
       await reading;
       if (made) {

@@ -9,7 +9,7 @@ import { emptyView, reduce, threadView } from '../../daemon/lib/app-server/view.
 import { FakeAppServer, fakeProxy } from '../support/fake-app-server.ts';
 import { realClock } from '../support/ports.ts';
 
-test('shared protocol: idle start, busy queue, stale send and compare-and-set interrupt over the real socket', async () => {
+test('shared protocol: idle and busy queue, stale send and compare-and-set interrupt over the real socket', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fy-p7-'));
   const server = await FakeAppServer.start(join(dir, 'app.sock'));
   server.addThread('thread-main');
@@ -39,7 +39,7 @@ test('shared protocol: idle start, busy queue, stale send and compare-and-set in
     link.start();
     await until(() => link.state === 'ready' && threadView(view, 'thread-main')?.status === 'idle');
     const thread = { threadId: 'thread-main', link, view: () => view };
-    expect(await sendProtocol(thread, { text: 'first' })).toEqual({ kind: 'started', turnId: 'turn-1' });
+    expect(await sendProtocol(thread, { text: 'first' })).toEqual({ kind: 'queued', submissionId: 'queued-1' });
     server.notify('turn/started', { threadId: 'thread-main', turn: { id: 'turn-1', status: 'inProgress' } });
     await until(() => threadView(view, 'thread-main')?.activeTurnId === 'turn-1');
     expect(await sendProtocol(thread, { text: 'next', expectedTurnId: 'turn-1' })).toEqual({
@@ -60,7 +60,7 @@ test('shared protocol: idle start, busy queue, stale send and compare-and-set in
       ['turn/start', 'thread/queue/add', 'turn/interrupt'].includes(message.method ?? ''),
     );
     expect(requests.map(request => request.method)).toEqual([
-      'turn/start',
+      'thread/queue/add',
       'thread/queue/add',
       'turn/interrupt',
       'turn/interrupt',

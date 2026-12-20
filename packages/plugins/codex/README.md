@@ -23,8 +23,9 @@ A Codex ferret follows its runtime's `channel` at **every** launch (a start, a r
   ends the draft; an item whose start was missed is left to the rollout. Typed launches keep the pane draft. Live replies
   off reads neither source. Relaunch, stop, credential release and daemon shutdown dispose only the daemon's proxy.
 - `CodexHarnessOptions.protocol.threads` is the shared link/view seam for drafts and protocol turn operations; the route
-  types live in `contract/protocol-route.ts`. Idle sends use `turn/start`, proved by its returned turn id; busy sends use
-  `thread/queue/add` for a separate next turn. A stale expected turn is unavailable, and a lost acknowledgement is uncertain
+  types live in `contract/protocol-route.ts`. All sends use `thread/queue/add` for a separate next turn, including while
+  idle: another client can start a turn before dispatch, and `turn/start` would merge the message into that turn on 0.170.
+  The remote TUI drains the queue while idle too. A stale expected turn is unavailable, and a lost acknowledgement is uncertain
   so the message is never typed twice. Typed launches keep their existing `codex queue` hand-over.
 - The Codex-specific `protocolTurns` / `stopProtocol` port interrupts the exact active turn through `turn/interrupt`.
   It accepts a proved turn-started event before the separate active-status notification. The shared harness Stop action

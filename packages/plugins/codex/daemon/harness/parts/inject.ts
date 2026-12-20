@@ -1,22 +1,17 @@
 import { seconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { HarnessPart } from './context.ts';
-import { z } from 'zod';
 import type {
   CodexProtocolSend,
   CodexProtocolSendResult,
   CodexProtocolThread,
   CodexProtocolTurns,
 } from '../../../contract/protocol-route.ts';
-import type { TurnStartParams } from '../../../contract/app-server/generated/0.174.0/v2/TurnStartParams.ts';
 import type { ThreadQueueAddParams } from '../../../contract/app-server/generated/0.174.0/v2/ThreadQueueAddParams.ts';
-import type { CodexEvent } from '../../lib/app-server/events.ts';
+import { parseQueueAddReply, type CodexEvent } from '../../lib/app-server/events.ts';
 import { isBusy, isIdle, threadView, type CodexView } from '../../lib/app-server/view.ts';
 import { CODEX_LAUNCH_SETTINGS } from '../../../contract/index.ts';
 import { stopProtocol } from './stop.ts';
-
-const startProof = z.object({ turn: z.object({ id: z.string().min(1) }) });
-const queueProof = z.object({ queuedSubmission: z.object({ id: z.string().min(1) }) });
 
 /** Both operations share the same thread owner and read its view afresh on each call. */
 export function protocolTurns(thread: CodexProtocolThread<CodexEvent, CodexView>): CodexProtocolTurns {
@@ -27,7 +22,9 @@ export function protocolTurns(thread: CodexProtocolThread<CodexEvent, CodexView>
 }
 
 /**
- * Send on the shared, proved thread. Busy means NEXT turn (D5), never `turn/start`'s implicit steer.
+ * Always queue on the shared, proved thread (D5). Even an idle view can lag another client's turn/start;
+ * turn/start has no idle precondition and would merge our message into that turn on Codex 0.170.
+ * Queue/add preserves next-turn semantics atomically, and the remote TUI drains it even when idle (M15).
  * An acknowledgement lost after dispatch is unconfirmed: the harness must not type the message a second time.
  */
 export async function sendProtocol(
@@ -41,16 +38,7 @@ export async function sendProtocol(
   if (input.expectedTurnId !== undefined && input.expectedTurnId !== view.activeTurnId)
     return { kind: 'unavailable', reason: 'stale-turn' };
   const text = [{ type: 'text' as const, text: input.text, text_elements: [] }];
-  if (isIdle(view)) {
-    const params = { threadId: thread.threadId, input: text } satisfies TurnStartParams;
-    const answer = await thread.link.request('turn/start', params, { timeoutMs: INJECT_TIMEOUT });
-    if (!answer.ok) return { kind: 'unavailable', reason: answer.reason === 'refused' ? 'refused' : 'unconfirmed' };
-    const proof = startProof.safeParse(answer.result);
-    return proof.success
-      ? { kind: 'started', turnId: proof.data.turn.id }
-      : { kind: 'unavailable', reason: 'unconfirmed' };
-  }
-  if (!isBusy(view)) return { kind: 'unavailable', reason: 'unproved-view' };
+  if (!isIdle(view) && !isBusy(view)) return { kind: 'unavailable', reason: 'unproved-view' };
   const params = {
     threadId: thread.threadId,
     input: text,
@@ -58,9 +46,9 @@ export async function sendProtocol(
   } satisfies ThreadQueueAddParams;
   const answer = await thread.link.request('thread/queue/add', params, { timeoutMs: INJECT_TIMEOUT });
   if (!answer.ok) return { kind: 'unavailable', reason: answer.reason === 'refused' ? 'refused' : 'unconfirmed' };
-  const proof = queueProof.safeParse(answer.result);
-  return proof.success
-    ? { kind: 'queued', submissionId: proof.data.queuedSubmission.id }
+  const proof = parseQueueAddReply(answer.result);
+  return proof.type === 'queued' && proof.submissionId.length > 0
+    ? { kind: 'queued', submissionId: proof.submissionId }
     : { kind: 'unavailable', reason: 'unconfirmed' };
 }
 
@@ -84,7 +72,7 @@ export const injectPart: HarnessPart<'inject'> = ({
 }) => {
   return {
     /**
-     * A protocol launch uses its shared, proved thread: idle starts a turn, busy queues the next one. An absent or
+     * A protocol launch uses its shared, proved thread: idle and busy both queue a separate next turn. An absent or
      * stale link is unavailable, so Ferrets types the message; an acknowledgement lost after dispatch is uncertain,
      * so it is never typed twice. The global Live replies switch does not disable an explicit protocol launch's send.
      *
