@@ -64,20 +64,24 @@ function hearingRefusal(
 
 /**
  * THE PROCESS END OF A HOST THAT RAN ITSELF: the same program `fyd tails` runs under the daemon, with its bus carried by a link
- * to a daemon on another machine instead of by its stdio. The program is built ONCE and kept for the life of the process; each
+ * to a daemon on another machine instead of by its stdio. The program is built ONCE, started at the first welcome, and kept
+ * for the life of the process; each
  * connection gets a fresh process-side engine that says the SAME hello (same identity, same epoch), so a drop and a return
  * resume where the host stood and a request it repeats is answered from the daemon's ledger. A bus that closes does not end the
  * host: the link walks again after a backoff (`HostLink`); only the operator's stop does. `0` after a stop, `64` when the
  * program could not be built.
  */
 export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
+  // The current connection's bus, and the same once the daemon welcomed it: only that one is spoken through.
   let engine: BusEngine | undefined;
+  let live: BusEngine | undefined;
+  let started = false;
   const host: BusPeer<HostApi>['call'] = (id, method, body, ...rest) =>
-    engine === undefined
+    live === undefined
       ? Promise.resolve({ ok: false, error: { code: 'closed', sentence: BUS_ERROR_SENTENCES.closed } })
-      : engine.peer<HostApi>({ caller: ports.identity.owner }).call(id, method, body, ...rest);
+      : live.peer<HostApi>({ caller: ports.identity.owner }).call(id, method, body, ...rest);
   const announce = (topic: string, body: BusPayload): void =>
-    (engine?.emitter() as { emit(topic: string, body: BusPayload): void } | undefined)?.emit(topic, body);
+    (live?.emitter() as { emit(topic: string, body: BusPayload): void } | undefined)?.emit(topic, body);
   const built = await ports.program.build({
     host,
     announce,
@@ -108,19 +112,24 @@ export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
     engine = next;
     next.onClosed(closed => {
       if (engine === next) engine = undefined;
+      if (live === next) live = undefined;
       if (refusal === undefined) ports.say(closed.sentence);
       else if (refusal !== told) ports.say(refusal);
       told = refusal ?? told;
     });
     void next.ready.then(welcome => {
-      if (welcome === undefined) return;
+      if (welcome === undefined || engine !== next) return;
+      live = next;
       told = undefined;
       runner.welcomed();
+      // The program starts once, at the first welcome: what it asks of the daemon at its start has someone to answer.
+      if (started) return;
+      started = true;
+      built.start?.();
     });
     next.start();
   });
   runner.start();
-  built.start?.();
   await ports.stopped;
   runner.stop();
   engine?.close('ended');
