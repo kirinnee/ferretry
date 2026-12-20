@@ -140,7 +140,7 @@ describe('DOM tests: the Skills panel of a ferret', () => {
   it('offers the skills.row slot on every skill’s row, with that skill’s own data', async () => {
     const { Panel } = panelFor({ [INVENTORY]: ferretInventory(SKILLS, { harness: 'codex' }) });
     const placed = {
-      plugin: 'catalogs',
+      plugin: 'registry',
       id: 'skills-row',
       view: (props: Record<string, unknown>) => <i data-test-row={JSON.stringify(props)} />,
     };
@@ -169,7 +169,7 @@ describe('DOM tests: the Skills panel of a ferret', () => {
   it('offers no row slot to a client the shell did not bind to a daemon', async () => {
     const world = scripted({ [INVENTORY]: ferretInventory([skill('review')]) });
     const Panel = asView(createSkillsPanel({ call: world.client.call }));
-    const placed = { plugin: 'catalogs', id: 'skills-row', view: () => <i data-test-row="" /> };
+    const placed = { plugin: 'registry', id: 'skills-row', view: () => <i data-test-row="" /> };
     await show(
       <WithSlotPanels slots={{ [SKILLS_ROW_SLOT]: [placed] }}>
         <Panel subject="f1" />

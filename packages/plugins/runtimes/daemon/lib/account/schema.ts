@@ -30,6 +30,7 @@ import {
 } from '../../../contract/index.ts';
 import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
+import { installOrigin } from '@ferretry/std';
 import { z } from 'zod';
 import { ITEM_NAME_PATTERN } from '../../../contract/config.ts';
 import { AliasSchema, EnvSchema, SafeNameSchema, UsageSchema } from '../config.ts';
@@ -211,7 +212,7 @@ const CLONE_ORIGIN_SHAPE = {
 };
 
 /**
- * Set by a catalog install (docs/catalogs.md): where an MCP server or a skills component came from, as
+ * Set by a registry install (docs/registry.md): where an MCP server or a skills component came from, as
  * this machine VERIFIED it — the publisher's signature and the item's digest, checked here, never taken
  * from the caller. Display and provenance only; nothing is matched against it but the next install of the
  * same item. Editing the component by hand drops it, because the component is no longer what was published.
@@ -219,8 +220,8 @@ const CLONE_ORIGIN_SHAPE = {
 const InstalledFromSchema = z.strictObject({
   publisher: NonEmptyString,
   publisherName: NonEmptyString,
-  catalogId: NonEmptyString,
-  catalogName: NonEmptyString,
+  registryId: NonEmptyString,
+  registryName: NonEmptyString,
   itemId: NonEmptyString,
   kind: z.enum(['skill', 'mcp']),
   name: NonEmptyString,
@@ -436,7 +437,7 @@ const McpComponentSchema = z
     oauth: McpOAuthClientSchema.optional(),
     harness: HarnessKindSchema.optional(),
     ...CLONE_ORIGIN_SHAPE,
-    installedFrom: InstalledFromSchema.optional(),
+    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
   })
   .check(ctx => {
     const server = ctx.value;
@@ -491,7 +492,7 @@ const SkillsComponentSchema = z
     items: z.array(SafeNameSchema).min(1),
     harness: HarnessKindSchema.optional(),
     ...CLONE_ORIGIN_SHAPE,
-    installedFrom: InstalledFromSchema.optional(),
+    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
   })
   .check(ctx => {
     const seen = new Set<string>();
