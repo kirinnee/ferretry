@@ -1,5 +1,5 @@
 /**
- * `packages/app/public/oauth/mcp-callback.{html,js}`: the page an MCP server's sign-in provider sends the browser back
+ * `packages/app/public/oauth/mcp-callback/index.html` and `mcp-callback.js`: the page an MCP server's sign-in provider sends the browser back
  * to (docs/mcp-oauth.md).
  *
  * It is a static classic script served unbundled from `public/`, so nothing imports or typechecks it and
@@ -19,7 +19,7 @@ import { MCP_OAUTH_CHANNEL } from '../../../app/lib/sign-in-model.ts';
 // The page is the shell's static file (`packages/app/public/oauth/`); MCP owns the facts it restates.
 const publicDir = join(import.meta.dir, '../../../../../app/public');
 const script = readFileSync(join(publicDir, 'oauth/mcp-callback.js'), 'utf8');
-const page = readFileSync(join(publicDir, 'oauth/mcp-callback.html'), 'utf8');
+const page = readFileSync(join(publicDir, 'oauth/mcp-callback/index.html'), 'utf8');
 const redirects = readFileSync(join(publicDir, '_redirects'), 'utf8');
 
 const ORIGIN = 'https://ferretry.pages.dev';
@@ -262,6 +262,6 @@ describe('the MCP callback page — how it is served', () => {
 
   it('is what Pages answers MCP’s callback path with: the shell’s redirects are pinned to the contract’s path', () => {
     // If the contract's path moves, this fails, rather than every provider redirect landing on the app's fallback.
-    expect(redirects.split('\n')).toContain(`${MCP_OAUTH_CALLBACK_PATH}/* ${MCP_OAUTH_CALLBACK_PATH}.html 200`);
+    expect(redirects.split('\n')).toContain(`${MCP_OAUTH_CALLBACK_PATH}/* ${MCP_OAUTH_CALLBACK_PATH}/ 200`);
   });
 });
