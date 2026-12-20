@@ -111,6 +111,12 @@ export interface StatePort {
   /** Adds one record on a line of its own, and says where the line landed (a torn last line is cut off first). */
   append<Shape>(file: StateFileDef<string, Shape>, entry: Shape, name?: string): Promise<StateAppended>;
   /**
+   * Explicitly flushes an existing declared file and its directory chain through the state root. Creates nothing when
+   * absent; any failure rejects without marking the whole subsystem damaged. A store that needs durable names calls
+   * this before exposing its first handle in a daemon boot, rather than charging every ordinary append.
+   */
+  makeDurable(file: StateFileDef, name?: string): Promise<void>;
+  /**
    * Each record in order. A line that does not parse or check is SKIPPED and reading goes on (today's journal read);
    * `records()` says how many were skipped. Only an io fault or a missing `required` file is damage.
    * The file is read a piece at a time, as the reader asks, and a record is handed out as soon as its line is complete:

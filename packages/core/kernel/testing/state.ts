@@ -287,6 +287,14 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
     folder.landed();
   };
   return {
+    async makeDurable(file, name) {
+      guard(file);
+      const path = pathOf(file, name);
+      await serial(path, async () => {
+        guard(file);
+        if (folder.symlinks.has(path) || directory(path)) throw new Error('not a regular file');
+      });
+    },
     read,
     write,
     async stat(file, name) {

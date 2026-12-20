@@ -126,6 +126,10 @@ export class AttemptStores {
     const purged = await this.deps.purgeDone(ferret);
     if (purged !== false) throw new Error('the ferret is purged or its purge status is unavailable');
     live(handle);
+    // A failed creation flush may have left a readable name. Establish its durability once per checked open before
+    // any prepared/handed attempt can reach the executor. A failure evicts this promise and the next send retries.
+    await this.deps.state.makeDurable(AttemptsFile, ferret);
+    live(handle);
     const read = await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES });
     if (!read.ok || (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0))
       throw new Error('the attempt ledger has unreadable records');

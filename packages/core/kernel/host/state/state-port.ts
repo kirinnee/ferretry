@@ -657,6 +657,11 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       });
     },
 
+    async makeDurable(def, name) {
+      const at = locate(def, name);
+      await serial.run(at.path, async () => await fs.makeDurable(at.path, `${home}/state`));
+    },
+
     async *lines<Shape>(def: StateFileDef<string, Shape>, name?: string): AsyncIterable<Shape> {
       // Today's journal read, as a stream: the file is read a piece at a time and a record is handed out as soon as its
       // line is complete, so a journal of any size costs one piece. A bad line is skipped and the rest still read

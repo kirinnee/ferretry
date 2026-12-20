@@ -1,4 +1,4 @@
-import { type HostDirEntry, type HostFileInfo, type HostFs, isCompleteRecord } from './host-fs.ts';
+import { type HostDirEntry, type HostFileInfo, type HostFs, isCompleteRecord, stateDirectoryChain } from './host-fs.ts';
 
 interface Entry {
   readonly bytes: Uint8Array;
@@ -131,6 +131,10 @@ export function createMemoryHostFs(clock: () => number = () => 0): MemoryHostFs 
       const existing = files.get(path);
       const current = existing === undefined ? '' : decoder.decode(existing.bytes);
       put(path, `${current}${text}`, existing === undefined ? mode : existing.mode);
+    },
+    async makeDurable(path, stateRoot) {
+      stateDirectoryChain(path, stateRoot);
+      if (!files.has(path) && isDirectory(path)) throw new Error('not a regular file');
     },
     async ensureDirectory(path, mode) {
       if (!directories.has(path)) directories.set(path, mode);

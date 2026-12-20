@@ -99,6 +99,55 @@ test('a failed existing-name flush rejects without changing the journal and can 
   });
 });
 
+test('an append of the same member waits behind its first-open durability step', async () => {
+  await withTempRoot(async home => {
+    await createStatePort({ home, pluginId: 'invented', files: [log], fs: createNodeHostFs() }).append(
+      log,
+      { value: 1 },
+      'one',
+    );
+    let entered!: () => void;
+    let finish!: () => void;
+    const syncing = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const files = new (class extends NodeFileOperations {
+      override async syncDirectory(path: string): Promise<void> {
+        entered();
+        await gate;
+        await super.syncDirectory(path);
+      }
+    })();
+    const state = createStatePort({ home, pluginId: 'invented', files: [log], fs: createNodeHostFs({ files }) });
+    const opening = state.makeDurable(log, 'one');
+    await syncing;
+    let appended = false;
+    const append = state.append(log, { value: 2 }, 'one').then(() => {
+      appended = true;
+    });
+    const target = `${home}/state/invented/one/attempts.jsonl`;
+    expect(
+      (await readFile(target, 'utf8'))
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line).value),
+    ).toEqual([1]);
+    expect(appended).toBe(false);
+    finish();
+    await opening;
+    await append;
+    expect(
+      (await readFile(target, 'utf8'))
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line).value),
+    ).toEqual([1, 2]);
+  });
+});
+
 test('first-open durability refuses a leaf link, an out-of-root path, and a name replaced during directory sync', async () => {
   await withTempRoot(async home => {
     const parent = `${home}/state/invented/one`;
