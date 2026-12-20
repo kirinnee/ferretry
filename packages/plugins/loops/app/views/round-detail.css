@@ -66,3 +66,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* A link is a real tap target on a phone: the shared floor, centred on its text. */
+.fy-round-detail__link {
+  display: inline-flex;
+  min-height: var(--target-floor, 36px);
+  align-items: center;
+}

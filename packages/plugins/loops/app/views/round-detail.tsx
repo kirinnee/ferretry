@@ -1,4 +1,5 @@
 import { AskIdSchema, askBuzzPath } from '@ferretry/core-asks/contract/v2';
+import { useOptionalRouter } from '@ferretry/app';
 import { RouteLink, useNow } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -38,6 +39,27 @@ function Findings({ title, lines }: { readonly title: string; readonly lines: re
         ))}
       </ul>
     </>
+  );
+}
+
+/** `/d/<daemon>` for the machine the address bar is under (the page this panel is drawn on), or '' where it is under none. */
+const inMachine = (path: string): string => {
+  const pathname = (globalThis as { readonly location?: { readonly pathname?: string } }).location?.pathname ?? '';
+  const match = /^\/d\/([^/]+)(?:\/|$)/u.exec(pathname);
+  return match === null ? path : `/d/${match[1]}${path}`;
+};
+
+/** The breaker's Inbox item on THIS machine: a tap goes through the shell's router (a plain `RouteLink` with no router is inert). */
+function InboxLink({ askId }: { readonly askId: string }): ReactNode {
+  const router = useOptionalRouter();
+  return (
+    <RouteLink
+      className="fy-round-detail__link"
+      onNavigate={to => router?.navigate(to)}
+      to={inMachine(askBuzzPath('', AskIdSchema.parse(askId.slice(1))))}
+    >
+      {askId}
+    </RouteLink>
   );
 }
 
@@ -124,11 +146,7 @@ export function RoundDetailSections({
                   'The Inbox decision is being prepared.'
                 ) : (
                   <>
-                    Choose in Inbox{' '}
-                    <RouteLink to={askBuzzPath('', AskIdSchema.parse(breaker.askId.slice(1)))}>
-                      {breaker.askId}
-                    </RouteLink>
-                    .
+                    Choose in Inbox <InboxLink askId={breaker.askId} />.
                   </>
                 )}
               </p>

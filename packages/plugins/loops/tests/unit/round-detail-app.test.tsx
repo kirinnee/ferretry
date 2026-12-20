@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, type Mounted, RouterProvider } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createRoundsPanel, RoundDetailSections } from '../../app/views/round-detail.tsx';
@@ -86,6 +86,39 @@ describe('the loops-owned rounds panel', () => {
     expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(4);
     expect(root.querySelector('a')?.getAttribute('href')).toBe('/agenda?ask=A12');
     expect(root.querySelector('.fy-work-tag')).toBeNull();
+  });
+
+  test('the breaker link opens the Inbox decision on THIS machine through the router, and is a real tap target', async () => {
+    const detail = projectRoundDetail(
+      detailFacts({
+        run: { ...RUN, state: 'tripped', reason: 'deadline' },
+        round: { ...ROUND, missed: true },
+        deadlineMs: 5,
+        judgement: judgement({ deadlineMs: 5 }),
+        askId: '^A12',
+      }),
+    );
+    const here = window.location.pathname;
+    window.history.pushState(null, '', '/d/lap/board/F4');
+    try {
+      mounted = await mount(
+        <RouterProvider
+          browser={window}
+          newEntryKey={() => 'k'}
+          parseRoute={path => ({ path }) as never}
+          trailStorage={{ read: () => null, write: () => undefined } as never}
+        >
+          <RoundDetailSections detail={detail} now={10} />
+        </RouterProvider>,
+      );
+      const link = mounted.container.querySelector('a') as HTMLAnchorElement;
+      expect(link.getAttribute('href')).toBe('/d/lap/agenda?ask=A12');
+      expect(link.className).toContain('fy-round-detail__link');
+      await interact(() => link.click());
+      expect(window.location.pathname + window.location.search).toBe('/d/lap/agenda?ask=A12');
+    } finally {
+      window.history.pushState(null, '', here);
+    }
   });
 
   test('watch-only and current judge gaps, waiting reads and missing Inbox decisions stay visible', async () => {
