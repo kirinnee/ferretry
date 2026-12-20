@@ -1,4 +1,5 @@
-import { useNow } from '@ferretry/app/ui';
+import { AskIdSchema, askBuzzPath } from '@ferretry/core-asks/contract/v2';
+import { RouteLink, useNow } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
 import { type Finding, type RoundDetail, classifyWithReason } from '../../contract/index.ts';
@@ -119,7 +120,17 @@ export function RoundDetailSections({
             <section aria-label="Breaker choices">
               <h4 className="fy-round-detail__subheading">The breaker needs a choice</h4>
               <p>
-                {breaker.askId === null ? 'The Inbox decision is being prepared.' : `Choose in Inbox ${breaker.askId}.`}
+                {breaker.askId === null ? (
+                  'The Inbox decision is being prepared.'
+                ) : (
+                  <>
+                    Choose in Inbox{' '}
+                    <RouteLink to={askBuzzPath('', AskIdSchema.parse(breaker.askId.slice(1)))}>
+                      {breaker.askId}
+                    </RouteLink>
+                    .
+                  </>
+                )}
               </p>
               <ul className="fy-round-detail__list">
                 {breaker.choices.map(choice => (

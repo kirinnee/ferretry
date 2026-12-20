@@ -84,6 +84,7 @@ describe('the loops-owned rounds panel', () => {
     ])
       expect(root.textContent).toContain(text);
     expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(4);
+    expect(root.querySelector('a')?.getAttribute('href')).toBe('/agenda?ask=A12');
     expect(root.querySelector('.fy-work-tag')).toBeNull();
   });
 
