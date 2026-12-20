@@ -42,6 +42,7 @@ for (const by of callers)
 test.each([
   ['disk', 'The disk is nearly full'],
   ['memory', 'Memory is low'],
+  ['daemon-memory', 'Ferretry itself is using a lot of memory'],
   ['load', 'The machine is overloaded'],
   ['delay', 'The machine is overloaded'],
 ] as const)('%s has a retryable plain-language refusal', (reason, sentence) => {

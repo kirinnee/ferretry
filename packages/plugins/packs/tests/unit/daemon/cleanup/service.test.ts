@@ -86,6 +86,7 @@ function build(
     readonly unknownRuntime?: string;
     readonly stopFails?: boolean;
     readonly routingSource?: 'file' | 'default';
+    readonly held?: boolean;
   } = {},
 ) {
   const runs = new MemoryRuns();
@@ -97,6 +98,7 @@ function build(
   let ids = 0;
   let clock = 0;
   const service = new CleanUpService({
+    startHeld: () => options.held === true,
     inventory: async () =>
       inventory(
         options.runtimes ?? [runtimeRow('claude-kirin', { quota: LOW }), runtimeRow('claude-atomi')],
@@ -148,6 +150,24 @@ function finish(subject: ReturnType<typeof build>, text: string): void {
 }
 
 describe('CleanUpService.start', () => {
+  it('should refuse a held start before probing or recording a job, and accept the same request later', async () => {
+    const options = { held: true };
+    const { service, probes, starts, runs } = build(options);
+    const request = { prompt: 'keep my place' };
+    should(await service.start(request)).deepEqual({
+      outcome: 'refused',
+      message: 'The machine is busy; try again in a few minutes. Nothing was started.',
+    });
+    should(probes).be.empty();
+    should(starts).be.empty();
+    should(runs.runs.size).equal(0);
+    should(runs.files.size).equal(0);
+    options.held = false;
+    should((await service.start(request)).outcome).equal('started');
+    should(probes).have.length(1);
+    should(starts).have.length(1);
+  });
+
   it('should probe the ready runtime with the most headroom, then start a hidden ferret whose brief carries what it was given', async () => {
     // Arrange
     const { service, runs, probes, starts } = build();

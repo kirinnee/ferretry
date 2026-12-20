@@ -20,8 +20,10 @@ export function machineStartRefusal(
       ? 'The disk is nearly full'
       : hold.reason === 'memory'
         ? 'Memory is low'
-        : hold.reason === 'load' || hold.reason === 'delay'
-          ? 'The machine is overloaded'
-          : undefined;
+        : hold.reason === 'daemon-memory'
+          ? 'Ferretry itself is using a lot of memory'
+          : hold.reason === 'load' || hold.reason === 'delay'
+            ? 'The machine is overloaded'
+            : undefined;
   return why === undefined ? undefined : { code: 'runner_unavailable', reason: `${why}; try again in a few minutes.` };
 }
