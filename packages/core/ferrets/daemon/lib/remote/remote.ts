@@ -1,0 +1,197 @@
+/**
+ * A FERRET ON ANOTHER MACHINE, from the daemon's side (FT-24 part a): which linked Tail host a ferret lives on, how a send, a
+ * stop and a restart reach it, what the host may say about it, and what a revoked host leaves behind.
+ *
+ * THE MACHINE IS THE RECORD'S, never the host's word. `record.machine` is the host id the host KEY proved (Gate's), written by
+ * the daemon when it places a ferret; a host never names a machine, so it can never claim a ferret that is another host's or
+ * this machine's. {@link RemoteFerrets.claims} is that rule: a host's report (its resume heads, a settled attempt, a proof) is
+ * read only for ferrets whose record says they are ITS ferrets, and dropped, with a line for the operator, for any other.
+ *
+ * NOTHING HERE WIDENS WHAT A DEVICE MAY DO. A stop, a restart and a send to a remote ferret reach the host only through the
+ * same service entry points a local ferret's do, so the grants and the passkey step-up those routes already carry apply
+ * unchanged; the host has no route of its own (its grant is `tails.link`, nothing else).
+ *
+ * A stop or restart is never held for a link that is down (an owner who pressed Stop must be told it did not happen); a send is
+ * (link-state holds it `prepared`, H18).
+ */
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
+import type { ProcessState } from '@ferretry/kernel/contract/bus';
+import type { Instant } from '@ferretry/std';
+import type {
+  DeliverRequest,
+  FerretId,
+  HandOutcome,
+  HostReturn,
+  LinkChip,
+  TailHostId,
+} from '../../../contract/index.ts';
+import type { LinkState } from '../link-state/index.ts';
+import type { HostBus } from './host-bus.ts';
+
+/** The bus name of the process a linked host runs: the kernel's `linkedKind` (host/link/lib/link-bus.ts), spelled again here because Ferrets imports no kernel internals. */
+export const kindOfHost = (host: TailHostId): string => `tails@${host}`;
+
+export interface RemoteDeps {
+  readonly link: LinkState;
+  readonly bus: HostBus;
+  /** The machine a ferret's RECORD names, or nothing for a ferret on this machine. */
+  readonly machineOf: (ferret: FerretId) => TailHostId | undefined;
+  /** Every machine some record names. */
+  readonly machines: () => readonly TailHostId[];
+  /**
+   * Whether a host's process is on the bus now (`kernel.hosted.peer(kind) !== undefined`). Asked on every {@link RemoteFerrets.tick}
+   * and not only heard: the kernel drops a link's registry entry, listeners with it, when the link ends, and a host that links
+   * again gets a fresh one, so a listener alone would go deaf after the first drop.
+   */
+  readonly present: (host: TailHostId) => boolean;
+  /** Hears the state of a hosted process kind now and at every change (`kernel.hosted.onState`): the fast path to a drop. */
+  readonly onState: (kind: string, listener: (state: ProcessState) => void) => Cancel;
+  readonly clock: Pick<Clock, 'now'>;
+  readonly say: (line: string) => void;
+}
+
+/** What a stop or a restart of a remote ferret came to; `since` is the instant an unreachable machine went away. */
+export type RemoteOutcome =
+  | { readonly outcome: 'done' }
+  /** The machine was revoked: it will not answer again, so the caller settles the record itself. */
+  | { readonly outcome: 'removed' }
+  | { readonly outcome: 'unreachable'; readonly since?: Instant }
+  /** The host cannot do it (it does not serve the method yet, or said no): the sentence says why. */
+  | { readonly outcome: 'refused'; readonly reason: string };
+
+export interface RemoteFerrets {
+  /** The machine this ferret lives on, or nothing. */
+  machineOf(ferret: FerretId): TailHostId | undefined;
+  /** Whether the host may speak for this ferret: only when the ferret's own record names that host. */
+  claims(host: TailHostId, ferret: FerretId): boolean;
+  /** One attempt for a ferret on another machine, through the host's link: handed, held while the link is down, or refused. */
+  send(ferret: FerretId, request: DeliverRequest): Promise<HandOutcome>;
+  stop(ferret: FerretId, how: 'polite' | 'now'): Promise<RemoteOutcome>;
+  restart(ferret: FerretId): Promise<RemoteOutcome>;
+  /** The chip for this ferret's row. */
+  chip(ferret: FerretId): LinkChip;
+  /** Looks at the link of every machine a record names and tells link-state each change, once. Call it on a timer and when records change. */
+  tick(): void;
+  /** Gate revoked this host: its held sends are refused, its chip goes, and nothing is asked of it again. */
+  revoked(host: TailHostId): Promise<void>;
+  /** The daemon is stopping. */
+  close(): void;
+}
+
+export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
+  const listening = new Map<TailHostId, Cancel>();
+  /** What link-state was last told per host, so a repeat is not told again. */
+  const told = new Map<TailHostId, boolean>();
+  /** One host's changes are applied one at a time, in the order they were heard. */
+  const chains = new Map<TailHostId, Promise<void>>();
+  const removed = new Set<TailHostId>();
+  /** Hosts that are up but could not say what they hold: said once, tried again on the next look. */
+  const mute = new Set<TailHostId>();
+
+  /** What the host holds, cut down to the ferrets its own record claims: it cannot report on any other. */
+  const claimed = (host: TailHostId, back: HostReturn): HostReturn => {
+    const resume = back.resume.filter(item => {
+      if (deps.machineOf(item.ferretId) === host) return true;
+      deps.say(`remote: host ${host} reported on a ferret that is not its own (${item.ferretId}); dropped`);
+      return false;
+    });
+    return { boot: back.boot, resume };
+  };
+
+  const apply = async (host: TailHostId, up: boolean): Promise<void> => {
+    if (removed.has(host)) return;
+    if (!up) return await deps.link.linkDown(host);
+    const back = await deps.bus.returned(host);
+    // A host that is up but cannot say what it holds is not yet a link: it is asked again on the next look.
+    if (back === undefined) {
+      told.delete(host);
+      if (!mute.has(host)) deps.say(`remote: host ${host} is up but did not say what it holds`);
+      mute.add(host);
+      return;
+    }
+    mute.delete(host);
+    await deps.link.linkUp(host, claimed(host, back));
+  };
+
+  /** Tells link-state one change of one host, after the changes already heard for it. */
+  const change = (host: TailHostId, up: boolean): void => {
+    told.set(host, up);
+    chains.set(
+      host,
+      (chains.get(host) ?? Promise.resolve())
+        .then(async () => await apply(host, up))
+        .catch(error => deps.say(`remote: host ${host}: ${error instanceof Error ? error.message : String(error)}`)),
+    );
+  };
+
+  const control = async (
+    ferret: FerretId,
+    method: 'tails.stop' | 'tails.restart',
+    body: { readonly ferretId: string; readonly how?: 'polite' | 'now' },
+  ): Promise<RemoteOutcome> => {
+    const host = deps.machineOf(ferret);
+    if (host === undefined) return { outcome: 'refused', reason: 'this ferret is on this machine' };
+    if (removed.has(host)) return { outcome: 'removed' };
+    if (deps.link.reach(host).state !== 'up') return unreachable(host);
+    const answer = await deps.bus.control(host, method, body as never);
+    if (answer.outcome === 'done') return { outcome: 'done' };
+    if (answer.outcome === 'unreachable') return unreachable(host);
+    if (answer.outcome === 'unsupported')
+      return { outcome: 'refused', reason: 'that machine cannot run or stop ferrets yet' };
+    return { outcome: 'refused', reason: answer.reason };
+  };
+
+  const unreachable = (host: TailHostId): RemoteOutcome => {
+    const chip = deps.link.chip(host);
+    return chip.show === 'unreachable' ? { outcome: 'unreachable', since: chip.since } : { outcome: 'unreachable' };
+  };
+
+  return {
+    machineOf: deps.machineOf,
+    claims: (host, ferret) => deps.machineOf(ferret) === host,
+    send: async (ferret, request) => {
+      const host = deps.machineOf(ferret);
+      if (host === undefined) return { outcome: 'refused', reason: 'this ferret is on this machine' };
+      return await deps.link.deliver(host, ferret, request);
+    },
+    stop: async (ferret, how) => await control(ferret, 'tails.stop', { ferretId: ferret, how }),
+    restart: async ferret => await control(ferret, 'tails.restart', { ferretId: ferret }),
+    chip: ferret => {
+      const host = deps.machineOf(ferret);
+      return host === undefined ? { show: 'none' } : deps.link.chip(host);
+    },
+    tick: () => {
+      for (const host of new Set(deps.machines())) {
+        if (removed.has(host)) continue;
+        const here = deps.present(host);
+        if (told.get(host) !== here) change(host, here);
+        // A fresh registry entry has no listener of ours: listen again for the fast word of its end.
+        if (here && !listening.has(host))
+          listening.set(
+            host,
+            deps.onState(kindOfHost(host), state => {
+              if (state === 'up') return;
+              listening.get(host)?.();
+              listening.delete(host);
+              if (told.get(host) !== false) change(host, false);
+            }),
+          );
+        if (!here) {
+          listening.get(host)?.();
+          listening.delete(host);
+        }
+      }
+    },
+    revoked: async host => {
+      removed.add(host);
+      listening.get(host)?.();
+      listening.delete(host);
+      told.delete(host);
+      await deps.link.forget(host);
+    },
+    close: () => {
+      for (const cancel of listening.values()) cancel();
+      listening.clear();
+    },
+  };
+}

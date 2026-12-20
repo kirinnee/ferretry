@@ -2,6 +2,7 @@ import type { TailImplementation } from '@ferretry/kernel/contract';
 import type { Translator } from './translator.ts';
 
 export * from './channel.ts';
+export * from './control-wire.ts';
 export * from './feed.ts';
 export * from './link.ts';
 export * from './registers.ts';

@@ -38,6 +38,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
+import type { RemoteFerrets } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
 import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
@@ -166,6 +167,8 @@ const DEFAULT_STOP_REASON = 'stopped by client';
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
 export interface FerretsPorts {
   readonly mutationAllowed?: (ferret: FerretId) => void;
+  /** Ferrets that live on another machine (FT-24): a stop and a restart of one go to its machine, never to a local pane. Unbound: there are none. */
+  readonly remote?: RemoteFerrets;
   /** Resolves once the held ferret records are loaded (a read before then would see no ferret). */
   ready?(): Promise<void>;
   /** Whether the held records have finished loading AND every one was read whole: a synchronous flag, `false` until the load settles (never waits). Unbound: it is. */
@@ -609,6 +612,13 @@ const START_ASKERS = {
 const START_ASKER_REFUSAL =
   'a start is asked for by the owner, a ferret, a pack, the board, a loop or the Warden; a resume is asked for through resume';
 
+/** Why a start on another machine is refused until the host runs ferrets (FT-24 part b). */
+export const REMOTE_START_REFUSAL = 'starting a ferret on another machine is not available yet';
+
+/** "That machine is unreachable since 3:42 PM; nothing was stopped": the instant is the owner's to read in their own zone. */
+const unreachableSentence = (since: Instant | undefined, act: 'stopped' | 'restarted'): string =>
+  `that machine is unreachable${since === undefined ? '' : ` since ${since}`}; nothing was ${act}`;
+
 const failed = (code: StartFailure['code'], reason: string): Result<never, StartFailure> =>
   err({ code, reason } as StartFailure);
 
@@ -1005,6 +1015,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     // `by` is closed by the port's type only, and a plugin's cast is not checked by it. A start that reached
     // `start.decide` as `by: 'resume'` would be answered without Packs' limits, so any other `by` is refused here.
     if (!Object.hasOwn(START_ASKERS, request.by)) return failed('refused', START_ASKER_REFUSAL);
+    if (request.machine !== undefined) return failed('refused', REMOTE_START_REFUSAL);
     if (!FerretRecordSchema.shape.harnessConversation.safeParse(request.harnessConversation).success)
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
@@ -1386,6 +1397,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     this.ports.stopping?.(ferret);
+    if (record.machine !== undefined) return await this.stopOnMachine(record, how, reason, cause);
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(ferret);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
@@ -1405,6 +1417,44 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     // resume asks for it. Best effort: a stop never fails over it.
     const stopped = this.registry.get(ferret);
     if (stopped !== undefined) await this.withProvedConversation(stopped).catch(() => undefined);
+  }
+
+  /**
+   * A stop of a ferret that lives on another machine (FT-24): asked of that machine's Tail host, never done to a local pane. A
+   * machine that cannot be reached is not waited for: the owner who pressed Stop is told it did not happen. A machine Gate
+   * revoked will never answer, so its ferret is settled here, the only way the owner can clear it.
+   */
+  private async stopOnMachine(
+    record: FerretRecord,
+    how: 'polite' | 'now',
+    reason: string | undefined,
+    cause: FerretEndCause,
+  ): Promise<void> {
+    const outcome = await this.remoteOf().stop(record.id, how);
+    if (outcome.outcome === 'unreachable')
+      throw new ApiError(503, unreachableSentence(outcome.since, 'stopped'), 'machine_unreachable');
+    if (outcome.outcome === 'refused') throw new ApiError(409, outcome.reason, 'machine_refused');
+    await this.settle(record, 'stopped', 'stopped', cause);
+    await this.ports.history?.(record.id, 'session.stopped', { reason: reason?.trim() || DEFAULT_STOP_REASON });
+  }
+
+  /** A restart of a ferret on another machine: its Tail host starts it again there, on the logins that live there. */
+  private async restartOnMachine(record: FerretRecord): Promise<Result<FerretId, StartFailure>> {
+    const outcome = await this.remoteOf().restart(record.id);
+    if (outcome.outcome === 'done') {
+      await this.write({ ...record, state: 'starting', stateAt: this.ports.now() }, record.state, 'started');
+      return ok(record.id);
+    }
+    if (outcome.outcome === 'unreachable') return failed('refused', unreachableSentence(outcome.since, 'restarted'));
+    if (outcome.outcome === 'removed')
+      return failed('refused', 'that machine was removed, so this ferret cannot be restarted');
+    return failed('refused', outcome.reason);
+  }
+
+  private remoteOf(): RemoteFerrets {
+    if (this.ports.remote === undefined)
+      throw new ApiError(503, 'ferrets on other machines are not available on this daemon', 'plugin_unavailable');
+    return this.ports.remote;
   }
 
   /**
@@ -1644,6 +1694,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     const found = this.registry.get(ferret);
     if (found === undefined) return failed('refused', `no ferret ${ferret}`);
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
+    if (found.machine !== undefined) return await this.restartOnMachine(found);
     const unconfirmed = await this.stopUnconfirmedRefusal(ferret);
     if (unconfirmed !== undefined) return failed('refused', unconfirmed);
     // A plain resume of a running ferret is the send shortcut: nothing to relaunch. Only a move gives it up, and then
