@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 export const WARDEN_OVERRULED_AUDIT = policyRef('audit', 'warden.command-overruled');
 export const CommandOverruleRequestSchema = z.strictObject({ refusal: z.string().uuid() });
-export const CommandRefusalViewSchema = z.strictObject({
+const CommandRefusalViewSchema = z.strictObject({
   id: z.string().uuid(),
   ferret: z.string().min(1),
   command: z.string(),

@@ -52,3 +52,15 @@ test('only own port members count, matching the feature composer', () => {
   const port = Object.create({ arm: () => {} });
   expect(composeWardenFeatures([{ id: 'inherited', register: () => ({ port }) }], {}).port).toEqual({});
 });
+
+test('a declared feature route is required at build and preserves its key in the merged type', () => {
+  const merged = mergeWardenRoutes({}, { 'POST /new': route }, ['POST /new']);
+  expect(merged['POST /new']).toBe(route);
+  expect(() => mergeWardenRoutes({}, {}, ['POST /missing'])).toThrow('no feature serves required route POST /missing');
+  expect(() => mergeWardenRoutes({}, Object.create({ 'POST /inherited': route }), ['POST /inherited'])).toThrow(
+    'no feature serves required route POST /inherited',
+  );
+  expect(() => mergeWardenRoutes({}, { 'POST /invalid': undefined } as never, ['POST /invalid'])).toThrow(
+    'no feature serves required route POST /invalid',
+  );
+});

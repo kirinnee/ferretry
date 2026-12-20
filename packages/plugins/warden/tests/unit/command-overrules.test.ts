@@ -60,7 +60,7 @@ test('a refusal retains only its digest and masked display text and exposes neit
   expect(f.rows()[id!]!.masked).toBe('git push [masked]');
   const shown = await f.service.list();
   expect(shown).toEqual([
-    { id, ferret: 'ferret-1', command: 'git push [masked]', at: 1_800_000_000_000, state: 'refused' },
+    { id: id!, ferret: 'ferret-1', command: 'git push [masked]', at: 1_800_000_000_000, state: 'refused' },
   ]);
   expect(JSON.stringify(shown)).not.toContain('digest:');
 });
