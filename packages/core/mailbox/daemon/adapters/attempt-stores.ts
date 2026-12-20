@@ -116,7 +116,7 @@ export class AttemptStores {
       throw new Error('the attempt ledger has unreadable records');
     live(handle);
     const state: AttemptState = {
-      lines: (file, name) => this.deps.state.lines(file, name),
+      lines: this.deps.state.lines.bind(this.deps.state),
       append: (file, entry, name) =>
         handle.io.runExclusive(async () => {
           live(handle);
