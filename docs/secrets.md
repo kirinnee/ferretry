@@ -405,7 +405,7 @@ daemon at all.
 - **A tmux server older than this change.** The server outlives daemon restarts in its own scope, so one started by a daemon
   from before this change keeps its old limit until it restarts, and ferrets it starts are not covered until then.
 - **Chrome's crash reporter.** Crashpad minidumps do not depend on `RLIMIT_CORE`, and Chrome is not started with
-  `--disable-crash-reporter`; proxy credentials live in that process.
+  `--disable-crash-reporter`; browser-held page and session data can appear there. Proxy sign-ins stay in the relay and are not sent to Chrome.
 - **macOS crash reports.** ReportCrash `.ips` reports (stack and registers, not full memory) are written whatever the limit.
 - **Anyone who can read the daemon's memory without a crash**: `root`, or a same-user process on a host where `ptrace` is
   allowed (the daemon stays dumpable and ptrace-able by the same user).

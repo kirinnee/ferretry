@@ -210,7 +210,7 @@ describe('the worker proxy switch, daemon side', () => {
     expect(r.audits).toEqual([]);
   });
 
-  test('a changed switch is opened before the old channel is closed; off closes it', async () => {
+  test('a changed switch closes its old channel; off publishes an explicit off policy', async () => {
     const r = rig();
     await r.pusher.syncAll();
     r.state.machine = { via: 'us1', onDown: 'direct', scope: ['ferrets'], workerApprovals: [approval] };

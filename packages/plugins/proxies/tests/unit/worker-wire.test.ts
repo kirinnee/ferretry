@@ -51,3 +51,26 @@ describe('the worker switch command', () => {
     expect(WorkerSwitchSentDetailSchema.safeParse({ worker: 'mac-mini' }).success).toBe(false);
   });
 });
+
+test('held worker consent uses the same visible-name grammar as the worker hello', async () => {
+  const { HelloShape } = await import('@ferretry/plugin-remotes/contract');
+  const { ProxiesFileSchema } = await import('../../contract/index.ts');
+  const signIn = { url: 'http://proxy.example:8080' };
+  for (const name of [
+    'Mac mini',
+    'Ubuntu workstation',
+    'worker 🤖',
+    'Mac\nmini',
+    `Mac${String.fromCodePoint(0x202e)}mini`,
+    'x'.repeat(65),
+  ]) {
+    const input = {
+      pool: { us1: signIn },
+      machine: {
+        via: 'off',
+        workerApprovals: [{ worker: `fy_device_id_${'w'.repeat(22)}`, workerName: name, proxy: 'us1', signIn }],
+      },
+    };
+    expect(ProxiesFileSchema.safeParse(input).success).toBe(HelloShape.shape.name.safeParse(name).success);
+  }
+});

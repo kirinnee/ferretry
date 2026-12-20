@@ -62,7 +62,13 @@ export const ApprovedWorkerIdSchema = z.string().regex(/^fy_device_id_[A-Za-z0-9
 /** Consent names a device AND the exact pool sign-in; these are secret references, never their values. */
 export const WorkerApprovalSchema = z.strictObject({
   worker: ApprovedWorkerIdSchema,
-  workerName: z.string().min(1).max(64),
+  /** Display only. Kept in agreement with the worker hello by the contract parity test. */
+  workerName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u),
   proxy: z.string().regex(PROXY_NAME),
   signIn: PoolEntrySchema,
 });
