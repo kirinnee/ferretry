@@ -333,7 +333,12 @@ const WITH_REASON = new Set([
   'registry_install_edited',
 ]);
 
+/** The machine itself could not be reached (not refused): nothing queues, so the person is told what to do. */
+export const MACHINE_OFFLINE = 'Your machine is offline. Connect it, then install.';
+
 export function installRefusal(error: unknown): InstallRefusal {
+  if (error instanceof DaemonCallError && error.carrier === true)
+    return { sentence: MACHINE_OFFLINE, previewAgain: false, olderOffered: false, editedOffered: false };
   const code = error instanceof DaemonCallError ? error.code : undefined;
   const known = code === undefined ? undefined : INSTALL_REFUSALS[code];
   const reason =

@@ -272,6 +272,11 @@ describe('installRefusal', () => {
     should(refuse('registry_install_conflict', '  ').sentence).not.match(/ {2}$/u);
     should(refuse('registry_signature_invalid', 'detail').sentence).not.match(/detail/u);
   });
+  it('says what to do when the machine itself cannot be reached, and offers nothing else', () => {
+    const offline = installRefusal(new DaemonCallError(0, 'carrier', 'closed', undefined, true));
+    should(offline.sentence).equal('Your machine is offline. Connect it, then install.');
+    should([offline.previewAgain, offline.olderOffered, offline.editedOffered]).eql([false, false, false]);
+  });
   it('words every refusal the installer can answer', () => {
     for (const code of [
       'registry_signature_invalid',
