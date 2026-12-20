@@ -79,6 +79,8 @@ export interface KeywordHost {
   readonly began: () => number | undefined;
   /** Whether the speaker lock is locked on the caller: a voice nobody has judged yet is not allowed to cut on its own. */
   readonly speakerLocked: () => boolean;
+  /** Whether a window of the caller covers the audio of a stop heard from uplink unit `onsetUnit` to `endUnit` (exclusive): only then may it cut. */
+  readonly vouches: (onsetUnit: number, endUnit: number) => boolean;
   /**
    * While a turn is open ('hearing'): the uplink unit (fractional, as the stream places a sample) of the last sample of the audio that belongs
    * to it now: its last speech plus the margin the recogniser is given. A keyword that began after it is not the turn's. `undefined` when
@@ -90,6 +92,15 @@ export interface KeywordHost {
    * words now; with none open they are a turn of their own (a bare stop).
    */
   readonly keyword: (words: string, onsetUnit: number) => void;
+}
+
+interface Hit {
+  readonly turn: number;
+  readonly words: string;
+  readonly onsetUnit: number;
+  readonly endUnit: number;
+  /** A locked stream shows a hit's words only once a window of the caller covers it. */
+  vouched: boolean;
 }
 
 /** Whether the recogniser's words are a message (not nothing, a backchannel, a lone stop word or a fragment): then they are the person's own. */
@@ -109,7 +120,9 @@ export class ReplyKeywords {
   private quietUntil = 0;
   /** Where the newest turn's audio ended (EXCLUSIVE, an uplink unit, as the session cut it): a keyword that began there or later is not that turn's. */
   private end: { readonly turn: number; readonly unit: number } | undefined;
-  private hit: { readonly turn: number; readonly words: string; readonly onsetUnit: number } | undefined;
+  private hit: Hit | undefined;
+  /** The hit the final words were taken from (a stop the recogniser wrote nothing for), whose window must vouch for it. */
+  private used: Hit | undefined;
 
   constructor(
     private readonly port: KeywordPort,
@@ -120,6 +133,7 @@ export class ReplyKeywords {
   onUnit(samples: Int16Array, unit: number): void {
     const { host } = this;
     if (host.ended()) return;
+    this.vouch();
     const at = host.capture.at(unit);
     const live = at !== undefined && (host.replyOut.playingAt(at) || host.replyOut.playingAt(at - TAIL_MS));
     if (!live) {
@@ -153,12 +167,32 @@ export class ReplyKeywords {
     const hit = this.hit;
     return hit === undefined ||
       hit.turn !== this.host.turn() ||
-      (!final && this.host.speakerLocked()) || // while locked the hit is only the FINAL words' (the lock's gate vouches for it there)
+      (!final && !hit.vouched) || // while locked the hit shows as live words only once a window of the caller covers it
       hasStopWord(text) ||
       carriesMessage(text) ||
       (final && !isStopWordOnly(hit.words))
       ? text
-      : hit.words;
+      : this.take(hit, final);
+  }
+
+  /** The hit's words are the turn's; a final read records it, so the gate can ask a window to vouch for it. */
+  private take(hit: Hit, final: boolean): string {
+    if (final) this.used = hit;
+    return hit.words;
+  }
+
+  /** The hit the final words of `turn` were taken from: where the stop was said (uplink units), or `undefined` when none was. */
+  usedFor(turn: number): { readonly onsetUnit: number; readonly endUnit: number } | undefined {
+    return this.used?.turn === turn ? this.used : undefined;
+  }
+
+  /** A hit kept while locked is shown once a window of the caller covers it. */
+  private vouch(): void {
+    const hit = this.hit;
+    if (hit === undefined || hit.vouched || hit.turn !== this.host.turn() || this.host.phase() !== 'hearing') return;
+    if (!this.host.vouches(hit.onsetUnit, hit.endUnit)) return;
+    hit.vouched = true;
+    this.host.keyword(hit.words, hit.onsetUnit);
   }
 
   close(): void {
@@ -188,12 +222,14 @@ export class ReplyKeywords {
     if (!quiet.loud || echo) return;
     // A turn finishing ('working') takes the keyword too: its final words are read through withKeyword after the decode.
     if (phase === 'hearing' || phase === 'working') {
-      if (!this.inTurn(onsetUnit, unit)) return;
+      // Locked, only a stop-class hit is kept (a "no" is ignored and starts no quiet window), and it is shown as live words only once a
+      // window of the caller covers it (the page cuts on words before the gate has judged the voice).
+      const locked = host.speakerLocked();
+      if ((locked && !isStopWordOnly(words)) || !this.inTurn(onsetUnit, unit)) return;
       this.quietUntil = host.clock.nowMs() + QUIET_MS;
-      this.hit = { turn: host.turn(), words, onsetUnit };
-      // While the speaker lock is locked the hit is kept but not published as interim words (the page cuts on words before the gate has
-      // judged the voice): it is the turn's FINAL words, so it is judged like any decoder-written stop (the caller's windows must vouch).
-      if (!host.speakerLocked()) host.keyword(words, onsetUnit);
+      this.hit = { turn: host.turn(), words, onsetUnit, endUnit: unit + 1, vouched: !locked };
+      if (locked) this.vouch();
+      else host.keyword(words, onsetUnit);
       return;
     }
     // With none open only a stop-class word is a turn of its own ("no" is an answer, never a cut by itself), never while the speaker

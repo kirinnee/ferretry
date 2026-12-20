@@ -62,6 +62,8 @@ async function rig(setup: Setup = {}) {
     turn: 3,
     began: 'began' in setup ? setup.began : -10,
     locked: false,
+    /** Whether a window of the caller covers the stop heard (a locked stream shows the hit only then). */
+    vouched: false,
     /** The last unit of the audio that belongs to the open turn now (its speech plus the margin); far ahead unless a test says. */
     speechEnd: 1_000 as number | undefined,
   };
@@ -76,6 +78,7 @@ async function rig(setup: Setup = {}) {
     turn: () => state.turn,
     began: () => state.began,
     speakerLocked: () => state.locked,
+    vouches: () => state.vouched,
     speechEnd: () => state.speechEnd,
     keyword: (words, onsetUnit) => void heard.push({ words, onsetUnit }),
   };
@@ -346,9 +349,13 @@ describe('the guards on a hit', () => {
       open.port.next = STOP;
       await open.hear(LOUD);
       expect(open.heard).toHaveLength(0);
-      // The hit is KEPT for the turn's final words (the lock's gate judges it there like any stop), never shown as live words.
+      // The hit is KEPT for the turn's final words (the lock's gate judges it there like any stop), never shown as live words until a
+      // window of the caller covers it.
       expect(open.keywords.withKeyword('.')).toBe('.');
+      expect(open.keywords.usedFor(3)).toBeUndefined();
       expect(open.keywords.withKeyword('S.', true)).toBe('Stop.');
+      expect(open.keywords.usedFor(3)).toMatchObject({ onsetUnit: expect.any(Number), endUnit: expect.any(Number) });
+      expect(open.keywords.usedFor(4)).toBeUndefined();
       expect(open.keywords.withKeyword('Check the build.', true)).toBe('Check the build.');
       // Unlocked, the same hit is published as live words at once.
       const free = await rig({ phase });
@@ -356,6 +363,28 @@ describe('the guards on a hit', () => {
       await free.hear(LOUD);
       expect(free.heard.map(item => item.words)).toEqual(['Stop.']);
     }
+  });
+
+  test('while locked a hit is shown as live words once a window of the caller covers it, not before', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP;
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+    r.state.vouched = true;
+    await r.hear(LOUD);
+    expect(r.heard.map(item => item.words)).toEqual(['Stop.']);
+    expect(r.keywords.withKeyword('.')).toBe('Stop.');
+  });
+
+  test('while locked a "no" is ignored and starts no quiet window: the owner\'s "Stop." right after it is still heard', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = { keyword: 'NO', agoS: 0.2 };
+    await r.hear(LOUD);
+    r.port.next = STOP;
+    await r.hear(LOUD);
+    expect(r.keywords.withKeyword('S.', true)).toBe('Stop.');
   });
 
   test('while a turn is open a keyword must lie inside the audio that belongs to it now: its last speech plus the margin', async () => {

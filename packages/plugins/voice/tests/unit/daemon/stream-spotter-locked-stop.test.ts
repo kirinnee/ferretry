@@ -64,3 +64,52 @@ describe('a spotter-only "stop" over the reply while locked', () => {
     expect(stops()).toHaveLength(0);
   });
 });
+
+describe('a spotter-only "stop" is vouched by the window that covers it', () => {
+  test('a turn with no speaker window at all (the embedder never answers): the work is not stopped', async () => {
+    const { r, fake, said, spotter, stops } = await locked();
+    said.text = 'S.';
+    fake.voice = CALLER;
+    fake.hangFrom = fake.calls.length + 1;
+    await r.talk(800, 'strong');
+    spotter.hit = { keyword: 'STOP', agoS: 0.04 };
+    await r.talk(400, 'strong');
+    await r.talk(8_000);
+    expect(r.logs.some(entry => entry.message === 'voice.stream.kws')).toBe(true);
+    expect(stops()).toHaveLength(0);
+  });
+
+  test("an earlier window of the caller's does not vouch for another voice's stop later in the turn", async () => {
+    const { r, fake, said, spotter, stops } = await locked();
+    said.text = 'S.';
+    fake.voice = CALLER;
+    await r.talk(2_400, 'strong'); // the caller speaks first
+    fake.voice = OTHER; // then a television, and the spotter hears its "stop"
+    await r.talk(2_400, true);
+    spotter.hit = { keyword: 'STOP', agoS: 0.04 };
+    await r.talk(400, true);
+    await r.talk(4_000);
+    expect(r.logs.some(entry => entry.message === 'voice.stream.kws')).toBe(true);
+    expect(stops()).toHaveLength(0);
+  });
+
+  test("the caller's stop in a turn another voice opened cuts the reply audio too: live words and a `me` verdict arrive together", async () => {
+    const { r, fake, said, spotter, stops } = await locked();
+    said.text = 'S.';
+    fake.voice = OTHER; // the television opens the turn
+    await r.talk(2_400, true);
+    fake.voice = CALLER;
+    await r.talk(1_600, 'strong');
+    spotter.hit = { keyword: 'STOP', agoS: 0.04 };
+    await r.talk(1_600, 'strong');
+    await r.talk(4_000);
+    expect(stops()).toHaveLength(1);
+    const cut = r
+      .snapshots()
+      .some(
+        snapshot =>
+          snapshot.words?.final === false && /stop/iu.test(snapshot.words.text) && snapshot.speaker?.verdict === 'me',
+      );
+    expect(cut).toBe(true);
+  });
+});
