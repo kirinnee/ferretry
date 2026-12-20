@@ -174,6 +174,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the model-feed signer the workflow's `sign` job runs with plain node and no installed package (it reads the key from stdin and writes the signed site); it never runs inside a daemon",
     },
     {
+      pkg: 'ferrets',
+      folder: 'tail/adapters/transcript-files.ts',
+      reason:
+        "the Tail host's transcript reader: the Tail host is its own process (fyd tails, possibly on another machine), outside any kernel; it reads a harness transcript by position through the kernel's descriptor walk over its own harness homes, and watches the file with fs.watch",
+    },
+    {
       pkg: 'kernel',
       folder: 'worker-db/local.ts',
       reason:
