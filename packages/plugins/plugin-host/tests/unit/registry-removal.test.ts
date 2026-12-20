@@ -94,6 +94,24 @@ test('forgetting a folderless origin holds the mutation turn until its marker is
   await rig.host.stop();
 });
 
+test('an install retry ahead of a folderless uninstall keeps its source and origin', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  const original = rig.source.folders.get('standup')!;
+  rig.source.folders.clear();
+  const operation = await rig.provider.prepareRemove(receipt);
+  const mutate = rig.host.mutate.bind(rig.host);
+  rig.host.mutate = async (id, action) =>
+    mutate(id, async () => {
+      rig.source.folders.set(id, original);
+      return await action();
+    });
+  await expect(operation.apply()).rejects.toThrow('changed before removal');
+  expect((await rig.origins.all()).standup).toBeDefined();
+  expect(rig.source.folders.get('standup')).toEqual(original);
+  await rig.host.stop();
+});
+
 test('failed rollback cannot give registry ownership to an identical local replacement', async () => {
   const rig = registryRig();
   const receipt = await rig.install();

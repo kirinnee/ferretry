@@ -51,6 +51,8 @@ export async function pluginRemoval(
       else {
         await deps.host.mutate(id, async () => {
           if (!(await owns())) return;
+          if ((await deps.folders.read(id)) !== undefined || (await deps.approvals.all())[id] !== undefined)
+            throw new Error(`${id}: the plugin changed before removal; review it again.`);
           touched = true;
           await deps.origins.delete(id);
         });
