@@ -134,6 +134,8 @@ describe('target-aware converging dependency conditions', () => {
   });
   test('unknown targets and manual holds remain independent; mismatched identities refuse', () => {
     expect(convergeWaits(wait('by-hand'), wait('built'), make)).toHaveLength(2);
+    expect(convergeWaits(wait('constructor'), wait('built'), make)).toHaveLength(2);
+    expect(convergeWaits(wait('built'), wait('constructor'), make)).toHaveLength(2);
     expect(convergeWaits(wait('by-hand'), wait('by-hand'), make)).toHaveLength(2);
     expect(convergeWaits(wait('released'), wait('built'), undefined)).toHaveLength(2);
     expect(convergeWaits({ task: { id: 'F3' }, until: 'shipped' }, wait('built'), undefined)).toHaveLength(2);

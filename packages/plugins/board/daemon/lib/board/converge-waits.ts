@@ -63,7 +63,7 @@ export function convergeWaits(
           ? MAKE_IMPLIES
           : OTHER_WORK_IMPLIES;
   const hasPr = (target?.links.prs.length ?? 0) > 0;
-  if (implies[first]?.includes(second) && (second !== 'merged' || hasPr)) return [a];
-  if (implies[second]?.includes(first) && (first !== 'merged' || hasPr)) return [b];
+  if (Object.hasOwn(implies, first) && implies[first]!.includes(second) && (second !== 'merged' || hasPr)) return [a];
+  if (Object.hasOwn(implies, second) && implies[second]!.includes(first) && (first !== 'merged' || hasPr)) return [b];
   return pair;
 }
