@@ -21,6 +21,8 @@ export interface StoredAttempt extends AttemptRecord {
   readonly processIdentity?: string;
   readonly handedAt?: Instant;
   readonly idleFences?: readonly ProcessFence[];
+  readonly sourceDrained?: true;
+  readonly sourceClosedAfter?: number;
   readonly orderedTyped?: boolean;
 }
 

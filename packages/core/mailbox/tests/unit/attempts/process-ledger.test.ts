@@ -112,6 +112,24 @@ test('an inherited queued record before B hand proves A first, and B needs its o
   w.f.ledger.dispose();
 });
 
+test('an old source drain keeps a queued claim that the next process may still inherit', async () => {
+  const w = world();
+  await w.hand('a');
+  await w.f.ledger.drained(w.process.id);
+  expect((await w.f.ledger.status('a'))?.state).toBe('unconfirmed');
+  expect((await w.f.store.get('a'))?.words).toBeDefined();
+  w.state.identity = 'invented-new-process';
+  w.process.id = 'invented-new-file';
+  await w.hand('b');
+  await w.record('inherited-or-b');
+  expect((await w.f.ledger.status('a'))?.state).toBe('unconfirmed');
+  expect((await w.f.ledger.status('b'))?.state).toBe('awaiting-proof');
+  await w.record('other-own-record');
+  expect((await w.f.ledger.status('a'))?.state).toBe('proven');
+  expect((await w.f.ledger.status('b'))?.state).toBe('proven');
+  w.f.ledger.dispose();
+});
+
 test('an idle look after an ambiguous record never gives that record backwards to B', async () => {
   const w = world();
   await w.hand('a');

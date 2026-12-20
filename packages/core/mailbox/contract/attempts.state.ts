@@ -32,6 +32,8 @@ const SendEntrySchema = z.object({
           .array(z.object({ processIdentity: z.string(), at: InstantSchema }))
           .readonly()
           .optional(),
+        sourceDrained: z.literal(true).optional(),
+        sourceClosedAfter: z.number().finite().optional(),
         orderedTyped: z.boolean().optional(),
         execution: z.object({ started: z.literal(true) }).optional(),
       }),

@@ -90,3 +90,15 @@ test('invalid times are unknown; an invalid idle time never excludes an old cand
   const prior = [{ processIdentity: 'new', at: at(150) }];
   expect(withIdleFence(prior, { processIdentity: 'other', at: invalid })).toBe(prior);
 });
+
+test('a FIFO border excludes only later positions of the same source AND real process', () => {
+  const candidate = { ...a, processId: 'invented-source', sourceClosedAfter: 5 };
+  const own = { processIdentity: 'old', at: at(200), processId: 'invented-source', position: 6 };
+  expect(compatibleProcess(candidate, own)).toBe(false);
+  expect(compatibleProcess(candidate, { ...own, position: 5 })).toBe(true);
+  expect(compatibleProcess(candidate, { ...own, processIdentity: 'new' })).toBe(true);
+  expect(compatibleProcess(candidate, { ...own, processIdentity: undefined })).toBe(true);
+  expect(compatibleProcess(candidate, { ...own, processId: 'another-source' })).toBe(true);
+  expect(compatibleProcess(candidate, { ...own, position: undefined })).toBe(true);
+  expect(compatibleProcess({ ...candidate, processId: undefined }, own)).toBe(true);
+});

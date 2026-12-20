@@ -62,7 +62,8 @@ for (const unanswered of [false, true])
     r.port.proof(proofOf('uuid-c', 'record-c'));
     await flush();
     expect((await r.ledger.status('c'))?.state).toBe('proven');
-    expect(r.store.entries.get('a')?.words).toBeUndefined();
+    expect(r.store.entries.get('a')?.words).toBeDefined();
+    expect(r.store.entries.get('a')?.attempts.at(-1)?.sourceClosedAfter).toBe(3);
     r.ledger.dispose();
   });
 

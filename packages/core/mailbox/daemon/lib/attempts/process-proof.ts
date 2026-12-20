@@ -10,12 +10,16 @@ export interface ProcessCandidate {
   readonly processIdentity?: string;
   readonly handedAt?: Instant;
   readonly idleFences?: readonly ProcessFence[];
+  readonly processId?: string;
+  readonly sourceClosedAfter?: number;
 }
 
 export interface ProcessRecord {
   readonly processIdentity?: string;
   /** The record's OWN time, never the time it was read or copied into another file. */
   readonly at?: Instant;
+  readonly processId?: string;
+  readonly position?: number;
 }
 
 /** Different launches may inherit queued words. Only a prior positive idle border separates their later records. */
@@ -26,6 +30,16 @@ export function compatibleProcess(candidate: ProcessCandidate, record: ProcessRe
   if (
     candidate.handedAt !== undefined &&
     (!Number.isFinite(epochMs(candidate.handedAt)) || at < epochMs(candidate.handedAt))
+  )
+    return false;
+  if (
+    candidate.processIdentity !== undefined &&
+    candidate.processIdentity === record.processIdentity &&
+    candidate.processId !== undefined &&
+    candidate.processId === record.processId &&
+    candidate.sourceClosedAfter !== undefined &&
+    record.position !== undefined &&
+    record.position > candidate.sourceClosedAfter
   )
     return false;
   if (

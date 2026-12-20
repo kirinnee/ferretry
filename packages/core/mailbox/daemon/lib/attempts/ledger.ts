@@ -129,6 +129,7 @@ const COULD_NOT_TELL = 'could not tell whether the message left';
 const PROVEN_ABSENT = 'proven absent';
 const WORDS_UNTRUSTED = 'too many unanswered messages to tell which one this is';
 const COHORT_LIMIT = 256;
+const DRAINED_SOURCE = 'the harness stopped and its transcript was read to the end';
 
 /**
  * The attempt ledger for ONE ferret (FT-13): hands each send to the ferret's tail one attempt at a time over the Send
@@ -212,29 +213,49 @@ export class AttemptLedger {
   drained(processId: string): Promise<void> {
     return this.run(async () => {
       const snapshot = await this.deps.store.snapshot();
-      const closed = snapshot.entries.filter(
-        entry =>
-          entry.words !== undefined &&
-          lastAttempt(entry)?.channel === 'typed' &&
-          lastAttempt(entry)?.processId === processId,
-      );
-      const barrier = this.wordsUntrusted;
-      const laterOtherProcess = snapshot.entries.some(entry => {
+      const marked = snapshot.entries
+        .filter(
+          entry =>
+            lastAttempt(entry)?.sourceDrained !== true &&
+            lastAttempt(entry)?.channel === 'typed' &&
+            ['handed', 'acked', 'unknown', 'unconfirmed'].includes(lastAttempt(entry)?.phase ?? '') &&
+            lastAttempt(entry)?.processId === processId,
+        )
+        .map(entry => ({
+          ...entry,
+          attempts: entry.attempts.map((attempt, index) =>
+            index === entry.attempts.length - 1 ? { ...attempt, sourceDrained: true as const } : attempt,
+          ),
+        }));
+      if (marked.length > 0) {
+        await this.deps.store.putGroup(marked);
+        this.dirty = true;
+      }
+    });
+  }
+
+  private async finishDrained(): Promise<void> {
+    const pending = await this.deps.store.pending();
+    const sources = new Set(
+      pending.flatMap(entry =>
+        lastAttempt(entry)?.sourceDrained === true && lastAttempt(entry)?.processId !== undefined
+          ? [lastAttempt(entry)!.processId!]
+          : [],
+      ),
+    );
+    for (const source of sources) {
+      const settled = pending.filter(entry => {
         const last = lastAttempt(entry);
         return (
-          last?.channel === 'typed' &&
-          last.processId !== processId &&
-          Math.max(last.handedOrder ?? 0, last.ackedOrder ?? 0) >= (barrier ?? Infinity)
+          last?.processId === source &&
+          last.sourceDrained === true &&
+          (last.phase === 'acked' ||
+            last.phase === 'unknown' ||
+            (last.phase === 'unconfirmed' && last.reason !== DRAINED_SOURCE))
         );
       });
-      await this.closeCandidates(
-        closed,
-        processId,
-        Infinity,
-        'the harness stopped and its transcript was read to the end',
-        barrier !== null && !laterOtherProcess,
-      );
-    });
+      await this.closeCandidates(settled, source, Infinity, DRAINED_SOURCE);
+    }
   }
 
   /** The positive look is a border for later records; it never reassigns an earlier possible receipt. */
@@ -568,7 +589,13 @@ export class AttemptLedger {
             ? 'too many compatible sends to attribute their records exactly'
             : ambiguousReason(members.length, group.recordIds.length);
         const revised = members
-          .filter(entry => lastAttempt(entry)?.phase === 'unconfirmed' && lastAttempt(entry)?.reason !== reason)
+          .filter(
+            entry =>
+              lastAttempt(entry)?.phase === 'unconfirmed' &&
+              lastAttempt(entry)?.sourceDrained !== true &&
+              lastAttempt(entry)?.sourceClosedAfter === undefined &&
+              lastAttempt(entry)?.reason !== reason,
+          )
           .map(entry => this.withReason(entry, reason));
         if (revised.length > 0) await this.deps.store.putGroup(revised);
       }
@@ -639,6 +666,7 @@ export class AttemptLedger {
       return (
         older.words !== undefined &&
         attempt?.channel === 'typed' &&
+        attempt.sourceDrained !== true &&
         attempt?.processId === source.processId &&
         attempt.ackedOrder !== undefined &&
         attempt.ackedOrder < (last.handedOrder ?? 0)
@@ -649,7 +677,6 @@ export class AttemptLedger {
       source.processId,
       source.position,
       'a later typed message was seen in the same transcript',
-      this.wordsUntrusted !== null && (last.handedOrder ?? 0) > this.wordsUntrusted,
     );
   }
 
@@ -673,49 +700,36 @@ export class AttemptLedger {
     processId: string,
     position: number,
     reason: string,
-    clearTrust: boolean,
   ): Promise<void> {
-    const words = new Set(entries.map(entry => entry.words));
-    const discarded = this.seen
-      .filter(proof => {
-        const source = this.source(proof);
-        return (
-          !this.keys.has(proof.key) &&
-          proof.words !== undefined &&
-          words.has(proof.words) &&
-          source?.processId === processId &&
-          source.position <= position
-        );
-      })
-      .map(proof => proof.recordId);
-    const closed = entries.map(entry => {
-      const { words: _words, ...rest } = entry;
+    const closed = entries.flatMap(entry => {
       const last = lastAttempt(entry) as StoredAttempt;
-      if (last.phase === 'unconfirmed') return this.withReason(rest, reason);
-      const result = moveAttempt(rest, last.n, 'unconfirmed', this.now(), { reason });
-      if (!result.ok) throw new Error(result.error);
-      return result.value;
-    });
-    if (closed[0] !== undefined)
-      closed[0] = {
-        ...closed[0],
-        discardedRecords: [...new Set([...(closed[0].discardedRecords ?? []), ...discarded])],
+      const sourceClosedAfter =
+        Number.isFinite(position) && last.processId === processId
+          ? Math.min(last.sourceClosedAfter ?? position, position)
+          : last.sourceClosedAfter;
+      if (last.phase === 'unconfirmed' && last.reason === reason && sourceClosedAfter === last.sourceClosedAfter)
+        return [];
+      const marked = {
+        ...entry,
+        attempts: entry.attempts.map(attempt =>
+          attempt === last
+            ? { ...attempt, ...(sourceClosedAfter === undefined ? {} : { sourceClosedAfter }) }
+            : attempt,
+        ),
       };
-    if (closed.length > 0 || clearTrust) {
-      await this.deps.store.putGroup(closed, clearTrust ? null : undefined);
+      if (last.phase === 'unconfirmed') return [this.withReason(marked, reason)];
+      const result = moveAttempt(marked, last.n, 'unconfirmed', this.now(), { reason });
+      if (!result.ok) throw new Error(result.error);
+      return [result.value];
+    });
+    if (closed.length > 0) {
+      await this.deps.store.putGroup(closed);
       this.dirty = true;
     }
     for (const entry of closed) {
       this.awaited.delete(entry.sendId);
       this.cancel(entry.sendId);
     }
-    // Only discard records when the durable closure also fenced them across a restart.
-    if (closed.length > 0) {
-      for (const recordId of discarded) this.noteRecord(recordId);
-      for (let at = this.seen.length - 1; at >= 0; at -= 1)
-        if (this.records.has((this.seen[at] as SendProof).recordId)) this.seen.splice(at, 1);
-    }
-    if (clearTrust) this.wordsUntrusted = null;
   }
 
   private async expire(sendId: string, n: number): Promise<void> {
@@ -779,6 +793,7 @@ export class AttemptLedger {
       }
       const result = await work();
       await this.drainProofs();
+      await this.finishDrained();
       if (this.dirty) await this.syncProofs();
       return result;
     });
