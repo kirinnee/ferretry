@@ -24,12 +24,27 @@ export interface TailLogRow {
   readonly atMs: number;
   /** Where in the source this record ends. */
   readonly sourceOffset: number;
+  /** The row is stored but too big for the store to carry in one answer: `body` is empty and only its place is told. */
+  readonly oversize?: true;
 }
 
 /** A page of records after a version. `gapBefore`: records right after `after` are gone (kept-size retention swept them). */
 export interface TailLogPage {
   readonly rows: readonly TailLogRow[];
   readonly gapBefore: boolean;
+}
+
+/**
+ * What lies below the oldest row of an earlier page. `more`: rows to read. `start`: this is where the log begins, its very
+ * first record. `gone`: nothing is below, but the log does not begin at its first record (retention swept the older rows, or a
+ * format rebuild deleted them): that is NOT "the beginning", and a reader says so.
+ */
+export type TailLogBelow = 'more' | 'start' | 'gone';
+
+/** The rows before a version: the newest of them, oldest first. */
+export interface TailLogEarlier {
+  readonly rows: readonly TailLogRow[];
+  readonly below: TailLogBelow;
 }
 
 /** A ferret's head: its newest version, its registers and translator cursors (JSON text) and the body bytes it holds. */
@@ -40,9 +55,50 @@ export interface TailLogHead {
   readonly bytes: number;
 }
 
+/** The rows around the line that starts at a place: `hit` is the first record of that line (`undefined`: the place is not in the log). */
+export interface TailLogAround {
+  /** Oldest first: the rows below the hit, the hit and every row of its line, and the rows above. */
+  readonly rows: readonly TailLogRow[];
+  readonly hit: string | undefined;
+  readonly below: TailLogBelow;
+  /** `more`: rows newer than the last one given exist; `head`: the last one given is the newest. */
+  readonly above: 'more' | 'head';
+}
+
+/** The rows after a version. */
+export interface TailLogLater {
+  readonly rows: readonly TailLogRow[];
+  readonly above: 'more' | 'head';
+}
+
 export interface TailLogReader {
   /** Up to 50 records of `epoch` after version `after` (0 = from the start). */
   page(ferret: FerretId, epoch: number, after: number): Promise<DbResult<TailLogPage>>;
+  /**
+   * Up to `max` (at most 50) records BEFORE a version, across epochs: the newest of them, listed oldest first. No version asks
+   * for the newest. A version above the head is the head. A row too big to carry alone is returned without its body, marked.
+   */
+  before(ferret: FerretId, before: TailVersion | undefined, max: number): Promise<DbResult<TailLogEarlier>>;
+  /**
+   * The line of file `identity` that STARTS at byte `start`, with up to `before` rows below it and `after` rows above. By
+   * (ferret, identity, start): offsets repeat in every file of a ferret, and the file is named, never guessed.
+   */
+  around(
+    ferret: FerretId,
+    identity: string,
+    start: number,
+    before: number,
+    after: number,
+  ): Promise<DbResult<TailLogAround>>;
+  /**
+   * Up to `max` (at most 50) records AFTER a version, across epochs, oldest first: the mirror image of {@link TailLogReader.before}
+   * on the same index. `above`: `more` when newer rows exist beyond the ones given.
+   */
+  after(ferret: FerretId, after: TailVersion, max: number): Promise<DbResult<TailLogLater>>;
+  /** Where one record sits (its version), without its body; `undefined` when that id was never stored for this ferret. */
+  placeOf(ferret: FerretId, recordId: string): Promise<DbResult<TailVersion | undefined>>;
+  /** The stored row of one record id; `undefined` when that id was never stored for this ferret. */
+  byId(ferret: FerretId, recordId: string): Promise<DbResult<TailLogRow | undefined>>;
   head(ferret: FerretId): Promise<DbResult<TailLogHead | undefined>>;
   /** Where a source reader resumes: the offset and version of the ferret's newest row; `undefined` when it has none. */
   resume(
@@ -60,6 +116,7 @@ const RowShape = z.object({
   at: count,
   src_offset: count,
 });
+const CursorShape = z.object({ epoch: count, v: count });
 const HeadShape = z.object({ epoch: count, v: count, registers: z.string(), cursors: z.string(), bytes: count });
 const ResumeShape = z.object({ epoch: count, v: count, src_offset: count });
 
@@ -68,10 +125,126 @@ const PAGE_SQL = `SELECT epoch, v, record_id, kind, CAST(body AS TEXT) AS body, 
   AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = tail_log.ferret AND format = ${TAIL_LOG_FORMAT})
   ORDER BY v LIMIT ?`;
 
+const FORMAT_OK = `EXISTS (SELECT 1 FROM tail_view WHERE ferret = tail_log.ferret AND format = ${TAIL_LOG_FORMAT})`;
+const COLUMNS = 'epoch, v, record_id, kind, at, src_offset';
+/** The rows below a version, newest first, by the unique (ferret, epoch, v) index walked backwards. */
+const BEFORE_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log
+  WHERE ferret = ? AND (epoch, v) < (?, ?) AND ${FORMAT_OK}
+  ORDER BY epoch DESC, v DESC LIMIT ?`;
+/** The same row's place, with no body: what a row too big to carry is told as. */
+const BEFORE_PLACE_SQL = `SELECT ${COLUMNS}, '' AS body FROM tail_log
+  WHERE ferret = ? AND (epoch, v) < (?, ?) AND ${FORMAT_OK}
+  ORDER BY epoch DESC, v DESC LIMIT 1`;
+const HIT_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log
+  WHERE ferret = ? AND src_identity = ? AND src_start = ? AND ${FORMAT_OK} ORDER BY g LIMIT 1`;
+const HIT_PLACE_SQL = `SELECT ${COLUMNS}, '' AS body FROM tail_log
+  WHERE ferret = ? AND src_identity = ? AND src_start = ? AND ${FORMAT_OK} ORDER BY g LIMIT 1`;
+/** The rows above a version, oldest first, by the same unique index walked forwards. */
+const AFTER_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log
+  WHERE ferret = ? AND (epoch, v) > (?, ?) AND ${FORMAT_OK}
+  ORDER BY epoch, v LIMIT ?`;
+const AFTER_PLACE_SQL = `SELECT ${COLUMNS}, '' AS body FROM tail_log
+  WHERE ferret = ? AND (epoch, v) > (?, ?) AND ${FORMAT_OK}
+  ORDER BY epoch, v LIMIT 1`;
+const BELOW_SQL = `SELECT 1 AS one FROM tail_log WHERE ferret = ? AND (epoch, v) < (?, ?) AND ${FORMAT_OK} LIMIT 1`;
+const OLDEST_SQL = `SELECT epoch, v FROM tail_log WHERE ferret = ? AND ${FORMAT_OK} ORDER BY epoch, v LIMIT 1`;
+const BY_ID_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log WHERE ferret = ? AND record_id = ? AND ${FORMAT_OK}`;
+const BY_ID_PLACE_SQL = `SELECT ${COLUMNS}, '' AS body FROM tail_log WHERE ferret = ? AND record_id = ? AND ${FORMAT_OK}`;
+/** No version at all: above every epoch and every sequence the log can hold. */
+const TOP = Number.MAX_SAFE_INTEGER;
+
+const rowOf = (row: z.infer<typeof RowShape>, oversize: boolean): TailLogRow => ({
+  version: { epoch: row.epoch, seq: row.v },
+  recordId: row.record_id,
+  kind: row.kind,
+  body: row.body,
+  atMs: row.at,
+  sourceOffset: row.src_offset,
+  ...(oversize ? { oversize: true as const } : {}),
+});
+
 const unreadable = (what: string) =>
   err({ kind: 'failed' as const, message: `the tail log has an unreadable ${what}` });
 
 export function createTailLogReader(db: Pick<WorkerDb, 'page' | 'read'>): TailLogReader {
+  const reader = build(db);
+  return {
+    ...reader,
+    after: async (ferret, after, max) => {
+      const limit = Math.max(1, Math.min(PAGE_RECORDS, Math.floor(max)));
+      const later = await afterRows(db, ferret, after, limit + 1);
+      return later.ok
+        ? ok({
+            rows: later.value.slice(0, limit),
+            above: later.value.length > limit ? ('more' as const) : ('head' as const),
+          })
+        : later;
+    },
+    around: async (ferret, identity, start, before, after) => {
+      const found = await db.read<unknown>(HIT_SQL, [ferret, identity, start]);
+      const oversize = !found.ok && found.error.kind === 'too-large';
+      const result = oversize ? await db.read<unknown>(HIT_PLACE_SQL, [ferret, identity, start]) : found;
+      if (!result.ok) return result;
+      const [row] = result.value;
+      if (row === undefined) return ok({ rows: [], hit: undefined, below: 'start' as const, above: 'head' as const });
+      const parsed = RowShape.safeParse(row);
+      if (!parsed.success) return unreadable('row');
+      const hit = rowOf(parsed.data, oversize);
+      const earlier = await reader.before(ferret, hit.version, Math.max(0, before));
+      if (!earlier.ok) return earlier;
+      const limit = Math.max(0, Math.min(PAGE_RECORDS, Math.floor(after))) + 1;
+      const later = await afterRows(db, ferret, hit.version, limit);
+      if (!later.ok) return later;
+      const above = later.value.length >= limit ? ('more' as const) : ('head' as const);
+      return ok({
+        rows: [...earlier.value.rows, hit, ...later.value.slice(0, limit - 1)],
+        hit: hit.recordId,
+        below: earlier.value.below,
+        above,
+      });
+    },
+  };
+}
+
+/** The rows above a version, oldest first (at most `limit`); a page the worker will not carry is halved, one that cannot be carried stands in. */
+async function afterRows(
+  db: Pick<WorkerDb, 'page' | 'read'>,
+  ferret: FerretId,
+  at: TailVersion,
+  limit: number,
+): Promise<DbResult<readonly TailLogRow[]>> {
+  const ask = async (
+    size: number,
+  ): Promise<DbResult<{ readonly rows: readonly unknown[]; readonly oversize: boolean }>> => {
+    const result = await db.page<unknown>(AFTER_SQL, [ferret, at.epoch, at.seq, size]);
+    if (result.ok) return ok({ rows: result.value, oversize: false });
+    if (result.error.kind !== 'too-large') return result;
+    if (size > 1) return await ask(Math.floor(size / 2));
+    const place = await db.read<unknown>(AFTER_PLACE_SQL, [ferret, at.epoch, at.seq]);
+    return place.ok ? ok({ rows: place.value, oversize: true }) : place;
+  };
+  const asked = await ask(limit);
+  if (!asked.ok) return asked;
+  const parsed = z.array(RowShape).safeParse(asked.value.rows);
+  return parsed.success ? ok(parsed.data.map(row => rowOf(row, asked.value.oversize))) : unreadable('record');
+}
+
+function build(db: Pick<WorkerDb, 'page' | 'read'>): Omit<TailLogReader, 'around' | 'after'> {
+  /**
+   * A page the worker will not carry in one answer is asked for again with half the rows, down to one. The answer is the
+   * rows, or `too-large` for ONE row (the caller tells it as an oversize row); any other failure is the store's own.
+   */
+  const rowsFor = async (
+    sql: string,
+    params: readonly unknown[],
+    limit: number,
+  ): Promise<DbResult<DbResult<readonly unknown[]>>> => {
+    const result = await db.page<unknown>(sql, params);
+    if (result.ok) return ok(result);
+    if (result.error.kind !== 'too-large') return result;
+    if (limit <= 1) return ok(result);
+    return await rowsFor(sql, [...params.slice(0, -1), Math.floor(limit / 2)], Math.floor(limit / 2));
+  };
   /** A page the worker will not carry in one answer (256 KiB) is asked for again with fewer rows; one row always fits. */
   const rowsOf = async (
     ferret: FerretId,
@@ -84,6 +257,59 @@ export function createTailLogReader(db: Pick<WorkerDb, 'page' | 'read'>): TailLo
     return await rowsOf(ferret, epoch, after, Math.floor(limit / 2));
   };
   return {
+    before: async (ferret, before, max) => {
+      const at = before ?? { epoch: TOP, seq: TOP };
+      const limit = Math.max(1, Math.min(PAGE_RECORDS, Math.floor(max)));
+      const params = [ferret, at.epoch, at.seq] as const;
+      const asked = await rowsFor(BEFORE_SQL, [...params, limit], limit);
+      if (!asked.ok) return asked;
+      let found = asked.value;
+      let oversize = false;
+      // One row the store will not carry alone: its place is read without its body, so a page can step over it.
+      if (!found.ok && found.error.kind === 'too-large') {
+        const place = await db.read<unknown>(BEFORE_PLACE_SQL, params);
+        if (!place.ok) return place;
+        found = ok(place.value);
+        oversize = true;
+      }
+      if (!found.ok) return found;
+      const parsed = z.array(RowShape).safeParse(found.value);
+      if (!parsed.success) return unreadable('record');
+      const rows = parsed.data.map(row => rowOf(row, oversize)).reverse();
+      const oldest = rows[0];
+      if (oldest?.version.epoch === 1 && oldest.version.seq === 1) return ok({ rows, below: 'start' as const });
+      if (oldest !== undefined) {
+        const probe = await db.read<unknown>(BELOW_SQL, [ferret, oldest.version.epoch, oldest.version.seq]);
+        if (!probe.ok) return probe;
+        return ok({ rows, below: probe.value.length > 0 ? ('more' as const) : ('gone' as const) });
+      }
+      // No row below the cursor: the log either holds nothing or begins at its first record, or the rows below are gone.
+      const first = await db.read<unknown>(OLDEST_SQL, [ferret]);
+      if (!first.ok) return first;
+      const [row] = first.value;
+      if (row === undefined) return ok({ rows, below: 'start' as const });
+      const place = CursorShape.safeParse(row);
+      if (!place.success) return unreadable('row');
+      return ok({ rows, below: place.data.epoch === 1 && place.data.v === 1 ? ('start' as const) : ('gone' as const) });
+    },
+    placeOf: async (ferret, recordId) => {
+      const found = await db.read<unknown>(BY_ID_PLACE_SQL, [ferret, recordId]);
+      if (!found.ok) return found;
+      const [row] = found.value;
+      if (row === undefined) return ok(undefined);
+      const parsed = RowShape.safeParse(row);
+      return parsed.success ? ok({ epoch: parsed.data.epoch, seq: parsed.data.v }) : unreadable('row');
+    },
+    byId: async (ferret, recordId) => {
+      const found = await db.read<unknown>(BY_ID_SQL, [ferret, recordId]);
+      const oversize = !found.ok && found.error.kind === 'too-large';
+      const result = oversize ? await db.read<unknown>(BY_ID_PLACE_SQL, [ferret, recordId]) : found;
+      if (!result.ok) return result;
+      const [row] = result.value;
+      if (row === undefined) return ok(undefined);
+      const parsed = RowShape.safeParse(row);
+      return parsed.success ? ok(rowOf(parsed.data, oversize)) : unreadable('row');
+    },
     page: async (ferret, epoch, after) => {
       const result = await rowsOf(ferret, epoch, after, PAGE_RECORDS);
       if (!result.ok) return result;
