@@ -624,6 +624,17 @@ export class LoginObserver {
     }
   }
 
+  /**
+   * THE OWNER SAID YES TO THIS FORM'S PICTURE (W1-12c): the form's identity is kept as seen at the sign-in's own place, in
+   * the same history a tap writes to, but as `shown`, never as a tap. A form that has no identity keeps nothing.
+   */
+  async shown(signIn: SignInId, facts: InputTargetFacts, matchKey: string | undefined): Promise<void> {
+    const place = placeOf(facts, matchKey);
+    const identity = place === undefined ? undefined : identityOf(facts, place);
+    if (place === undefined || identity === undefined || facts.kind !== 'page') return;
+    await this.record(signIn, { at: place, surface: 'page', identity, shown: true });
+  }
+
   private async record(signIn: SignInId, seen: LoginObservation): Promise<void> {
     await this.ports.sink.observeSignIn(signIn, seen).catch(() => undefined);
   }

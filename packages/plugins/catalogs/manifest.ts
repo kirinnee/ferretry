@@ -18,6 +18,7 @@ import {
   CatalogsPort,
   ShareWindowPort,
   CatalogItems,
+  CatalogParts,
   CONFIGURE,
   GUARD_NONE,
   NARROW,
@@ -86,6 +87,42 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('POST /v1/catalog-installs/machine/preview', {
+        naturallyIdempotent: 'only holds a bounded, expiring review for its caller; it never applies any part',
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/catalog-installs/machine', {
+        naturallyIdempotent: 'a successful apply consumes its caller-bound preview; repeating it cannot install twice',
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.fleet,
+        noStore: true,
+        audit: { record: AUDIT.fleetConfigured },
+        guard: GUARD_NONE,
+      }),
+      route('DELETE /v1/catalog-installs/machine/:installId', {
+        naturallyIdempotent: 'removing an install that is gone answers 404; no part is removed twice',
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.fleet,
+        noStore: true,
+        audit: { record: AUDIT.fleetConfigured },
+        guard: GUARD_NONE,
+      }),
+      route('PATCH /v1/catalog-installs/machine/:installId', {
+        naturallyIdempotent: 'sets stay or skip for one install; repeating the same choice leaves the same preference',
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+      }),
       route('GET /v1/catalog-installs', {
         minimum: 'operator',
         caller: 'any',
@@ -562,6 +599,7 @@ export default definePlugin({
         summary: 'install one skill or MCP setup from a signed catalog file, after you review all of it',
         args: [{ name: 'file', help: 'a catalog file' }],
         options: [
+          { flag: '--machine', help: 'install all package parts for this whole machine' },
           { flag: '--item <name>', help: 'which item to install (needed when the file carries several)' },
           { flag: '--project <root>', help: 'install into this project folder' },
           { flag: '--harness <harness>', help: 'claude or codex: which agent CLI the project is for' },
@@ -820,7 +858,7 @@ export default definePlugin({
   },
 
   hooks: {
-    offers: [{ hook: CatalogItems }],
+    offers: [{ hook: CatalogItems }, { hook: CatalogParts }],
     takes: [
       { hook: Credentials, key: 'member' },
       { hook: SessionModes, key: 'member' },

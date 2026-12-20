@@ -24,11 +24,11 @@ const HOSTNAME = 'pebox-hostname';
 
 /** The plugin lines a daemon of this very build answers: the guard needs every one, with its hash, before any call. */
 const generated = readFileSync(join(dirname(import.meta.path), '..', '..', 'src', 'generated', 'commands.ts'), 'utf8');
-const kernelContract = /^\s*kernel: \{ manifest: \w+, contract: "([0-9a-f]+)" \}/mu.exec(generated)?.[1];
+const kernelContract = /^\s*kernel: \{ contract: "([0-9a-f]+)"/mu.exec(generated)?.[1];
 if (kernelContract === undefined) throw new Error('the generated registry has no kernel line: regenerate it');
 const PLUGINS = [
   { id: 'kernel', on: true, contract: kernelContract },
-  ...[...generated.matchAll(/\{ id: "([^"]+)", manifest: \w+, contract: "([0-9a-f]+)"/gu)].map(([, id, contract]) => ({
+  ...[...generated.matchAll(/\{ id: "([^"]+)", contract: "([0-9a-f]+)"/gu)].map(([, id, contract]) => ({
     id,
     on: true,
     contract,

@@ -191,33 +191,20 @@ describe('what to deliver next, and when', () => {
     should(ids(plan([ferret('n', 0, 'action', { interrupt: true })], 1))).eql(['n']);
   });
 
-  it('should not let FYIs alone revive a stopped session, and say why', () => {
-    should(plan([ferret('f', 0, 'fyi')], 700, { status: 'stopped' })).eql({ kind: 'hold', reason: 'stopped' });
-    should(ids(plan([ferret('f', 0, 'fyi'), ferret('a', 10, 'blocker')], 700, { status: 'stopped' }))).eql(['f', 'a']);
-  });
-
-  it('should not let an expired FYI hold a Warden alert behind it on a stopped session', () => {
-    const queue = [ferret('f', 0, 'fyi'), message('warden', 'daemon', 650)];
+  it('should hand each message to a stopped session alone, in order, so each is refused and goes back to its sender', () => {
     const stopped = { status: 'stopped' } as const;
+    const queue = [ferret('f', 0, 'fyi'), ferret('a', 10, 'blocker'), message('warden', 'daemon', 20)];
 
-    should(ids(plan(queue, 700, stopped))).eql(['warden']);
-    should(plan([ferret('f', 0, 'fyi')], 700, stopped)).eql({ kind: 'hold', reason: 'stopped' });
+    should(plan([ferret('f', 0, 'fyi')], 700, stopped)).have.property('kind', 'single');
+    should(ids(plan(queue, 700, stopped, { batchMax: 3 }))).eql(['f']);
+    should(ids(plan(queue.slice(1), 700, stopped, { batchMax: 3 }))).eql(['a']);
+    should(ids(plan([message('warden', 'daemon', 20)], 700, stopped))).eql(['warden']);
   });
 
-  it('should drain FYIs capped at batchMax so a blocker, action or reply behind them is not held forever on a stopped session', () => {
-    const fyis = ['f1', 'f2', 'f3'].map((id, index) => ferret(id, index, 'fyi'));
-    const later: Readonly<Record<string, QueuedMessage>> = {
-      blocker: ferret('later', 10, 'blocker'),
-      action: ferret('later', 10, 'action'),
-      reply: ferret('later', 10, 'action', { from: 'peer-1' }),
-    };
-    for (const [name, last] of Object.entries(later)) {
-      const target = { status: 'stopped', ...(name === 'reply' ? { waiting: { peer: 'peer-1' } } : {}) } as const;
-      const queue = [...fyis, last];
+  it('should still start a stopped session for the owner', () => {
+    const queue = [ferret('f', 0, 'fyi'), message('owner', 'human', 5)];
 
-      should(ids(plan(queue, 700, target, { batchMax: 3 }))).eql(['f1', 'f2', 'f3']);
-      should(ids(plan([last], 700, target, { batchMax: 3 }))).eql(['later']);
-    }
+    should(ids(plan(queue, 700, { status: 'stopped' }))).eql(['owner']);
   });
 
   it('should cap one turn at batchMax and leave the rest for the next', () => {

@@ -5,7 +5,7 @@
  * "Approve" sends the PIN of the proposal it drew, so what is approved is exactly what was shown.
  */
 
-import type { AccountList, SignInId } from '../../contract/routes/index.ts';
+import { type AccountList, type SignInId, stepWords } from '../../contract/routes/index.ts';
 import { accountTitle, placeTitle } from './accounts-screen.ts';
 
 export const RECIPE_CARD_WORDS = {
@@ -33,6 +33,8 @@ export type RecipeCardModel =
       readonly recipe: string;
       /** The hosts approving would bind the recipe to; absent: the hosts stay as they are. */
       readonly hosts: readonly string[] | undefined;
+      /** The order of steps approving would record (W1-16), in words; absent: the recorded order stays. */
+      readonly steps: readonly string[] | undefined;
       readonly pin: string;
     };
 
@@ -55,6 +57,7 @@ export function recipeCardModel(list: AccountList, signIn: SignInId, proposal: s
     base: waiting.base,
     recipe: waiting.recipe,
     hosts: waiting.hosts,
+    steps: waiting.steps?.map(stepWords),
     pin: waiting.pin,
   };
 }

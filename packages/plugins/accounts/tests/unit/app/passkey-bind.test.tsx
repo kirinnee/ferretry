@@ -25,9 +25,9 @@ import { accountsTab, secureCopyTab, signInApprovalRenderer } from '../../../app
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
 import { click, settle, typeInto } from '../../support/app/dom-form.ts';
 import { answeredClient, fakeClient } from '../../support/app/fake-client.ts';
-import { list } from '../../support/app/accounts-fixtures.ts';
+import { list, withSudoSignIn } from '../../support/app/accounts-fixtures.ts';
 import { ruleClient, type RuleWorld } from '../../support/app/sign-in-rule-client.ts';
-import { machineStage, pageRule, ruleList, STAGE_ID, suspendedRule } from '../../support/app/sign-in-rule-fixtures.ts';
+import { machineStage, handRule, ruleList, STAGE_ID, suspendedRule } from '../../support/app/sign-in-rule-fixtures.ts';
 import { DAEMON, installShellAsk, onMachine, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
 import {
   approvedPlan,
@@ -319,7 +319,7 @@ describe('a standing sign-in rule', () => {
 
   it('G105 renewing an expired rule: confirmed → asked, then one commit', async () => {
     promptAnswers('yes');
-    const { q, rules } = await secureCopyWith({ list: ruleList({ rules: [pageRule({ status: 'expired' })] }) });
+    const { q, rules } = await secureCopyWith({ list: ruleList({ rules: [handRule({ status: 'expired' })] }) });
 
     await click(q('[data-rule-renew]'));
     await click(q('[data-rule-approve]'));
@@ -402,14 +402,14 @@ describe('the Accounts tab', () => {
     const rules = ruleClient({ list: ruleList() });
     const client = onMachine({
       call: async (route: string, init?: never) => {
-        if (route === 'GET /v1/accounts') return list();
+        if (route === 'GET /v1/accounts') return withSudoSignIn(list());
         if (route === 'GET /v1/accounts/look-alike') return { v: 1, groups: [] };
         return await rules.client.call(route, init);
       },
     });
     const Tab = accountsTab(client as never);
     const screen = await draw(<Tab />);
-    await click(screen.q('[data-accounts-row="GITHUB"] button'));
+    await click(screen.q('[data-accounts-row="SUDO_BOX"] button'));
     return { ...screen, rules };
   };
 

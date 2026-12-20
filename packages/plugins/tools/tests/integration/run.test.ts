@@ -17,9 +17,10 @@ import { bootHost, realAdapters, type RunningHost } from '@ferretry/kernel/host'
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { owner, testArrival } from '@ferretry/kernel/testing';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import toolsDaemon from '../../daemon/index.ts';
 import { manifest, skill } from '../unit/support.ts';
-import { ferretsStandIn, launchHooks, vaultStandIn } from './stand-ins.ts';
+import { asksStandIn, ferretsStandIn, launchHooks, vaultStandIn } from './stand-ins.ts';
 
 const PROJECT = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
 /** Built at run time: no secret-looking literal sits in this file. */
@@ -101,6 +102,7 @@ async function boot(): Promise<RunningHost> {
       }),
       vaultStandIn(vault, new Map([['WORK_PROFILE' as SecretName, VALUE]])),
       ferretsStandIn(PROJECT.path),
+      asksStandIn(new StubAsksV2Store()),
       toolsDaemon,
     ],
     adapters: realAdapters(home, () => {}, {

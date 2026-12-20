@@ -87,16 +87,35 @@ export function McpServersPanel({
       return next;
     });
 
+  const repoFilesBanner = (
+    <RepoFilesBanner
+      client={client}
+      ferretId={ferretId}
+      canControl={canControl}
+      machineName={MACHINE_NAME}
+      onApproved={refresh}
+    />
+  );
+
   if (load.kind === 'failed')
     return (
-      <ContextFailure
-        machineName={MACHINE_NAME}
-        what="read this ferret’s MCP servers"
-        reason={load.reason}
-        onRetry={reload}
-      />
+      <div className="flex min-w-0 flex-col gap-sm" data-mcp-panel="">
+        {repoFilesBanner}
+        <ContextFailure
+          machineName={MACHINE_NAME}
+          what="read this ferret’s MCP servers"
+          reason={load.reason}
+          onRetry={reload}
+        />
+      </div>
     );
-  if (load.kind !== 'ready') return <Loading kind="page" label="Reading MCP servers…" />;
+  if (load.kind !== 'ready')
+    return (
+      <div className="flex min-w-0 flex-col gap-sm" data-mcp-panel="">
+        {repoFilesBanner}
+        <Loading kind="page" label="Reading MCP servers…" />
+      </div>
+    );
 
   const nowMs = now();
   const inventory = load.value;
@@ -108,13 +127,7 @@ export function McpServersPanel({
 
   return (
     <div className="flex min-w-0 flex-col gap-sm" data-mcp-panel="">
-      <RepoFilesBanner
-        client={client}
-        ferretId={ferretId}
-        canControl={canControl}
-        machineName={MACHINE_NAME}
-        onApproved={refresh}
-      />
+      {repoFilesBanner}
       <ContextFilterBar
         searchLabel={MCP_SEARCH_LABEL}
         query={query}

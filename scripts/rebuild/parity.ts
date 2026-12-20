@@ -41,7 +41,10 @@ const outputDirectory = resolve(option('--out-dir', join(root, 'docs/design')));
 const markdownPath = join(outputDirectory, 'rebuild-parity.md');
 const tsvPath = join(outputDirectory, 'rebuild-parity.tsv');
 const sourceHead = execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const files = execFileSync('git', ['-C', sourceRoot, 'ls-files', 'packages'], { encoding: 'utf8' })
+const files = execFileSync('git', ['-C', sourceRoot, 'ls-files', 'packages'], {
+  encoding: 'utf8',
+  maxBuffer: 256 * 1024 * 1024,
+})
   .split('\n')
   .filter(file => /\.[cm]?tsx?$/.test(file) && !/(\/tests?\/|\.test\.|\.spec\.|\.d\.ts$|\/vendor\/)/.test(file))
   .sort();
