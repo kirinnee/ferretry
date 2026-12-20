@@ -56,6 +56,7 @@ function mover(
   const because: string[] = [];
   const service = new WardenAutoMoveService({
     facts: async () => options.facts ?? fleet,
+    launchOf: async () => ({ model: 'exact-model' }),
     ownerHold: async () => options.hold,
     blockingJobs: async () => [],
     stopJobs: async () => ({ stopped: [], survivors: [] }),

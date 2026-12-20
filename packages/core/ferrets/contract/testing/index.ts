@@ -979,6 +979,12 @@ export class FakeFerrets implements FerretsApi {
   async get(ferret: FerretId) {
     return this.#ferrets.get(ferret);
   }
+  async launchFacts(ferret: FerretId) {
+    const found = await this.get(ferret);
+    return found?.model === undefined
+      ? undefined
+      : { model: found.model, ...(found.effort === undefined ? {} : { effort: found.effort }) };
+  }
   /** An exact id, else the one ferret holding the name (case-insensitive, a leading `:` dropped); two holders are ambiguous. */
   async resolve(reference: string): Promise<FerretAddress> {
     const exact = reference.trim();
