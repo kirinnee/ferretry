@@ -18,6 +18,7 @@ import {
   type LoginHealthPorts,
 } from '../../../daemon/lib/health/health.ts';
 import { renewalBackoffMs } from '../../../daemon/lib/health/renewal.ts';
+import type { RenewOutcome } from '../../../daemon/lib/credentials/credential-status.ts';
 import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
 
 const DAY = 24 * 60 * 60 * 1_000;
@@ -27,7 +28,7 @@ function harness(logins: readonly HealthLogin[], override: Partial<LoginHealthPo
   const readings = new Map<string, HealthReading | undefined>();
   const reads: string[] = [];
   const refreshes: string[] = [];
-  const releases = new Map<string, () => void>();
+  const releases = new Map<string, (outcome?: RenewOutcome) => void>();
   const marks: string[] = [];
   const changed: string[] = [];
   const live = new Map<string, number | undefined>();
@@ -43,9 +44,9 @@ function harness(logins: readonly HealthLogin[], override: Partial<LoginHealthPo
     },
     liveFerrets: async id => (live.has(id) ? live.get(id) : 0),
     refresh: id =>
-      new Promise<void>(resolve => {
+      new Promise<RenewOutcome>(resolve => {
         refreshes.push(id);
-        releases.set(id, resolve);
+        releases.set(id, (outcome = 'advanced') => resolve(outcome));
       }),
     marks: {
       ended: async (id, signIn, reason) => {
@@ -215,7 +216,7 @@ describe('the counter is monotonic per login id for ever', () => {
         logins: async () => list,
         read: async () => alive(),
         liveFerrets: async () => 0,
-        refresh: async () => undefined,
+        refresh: async () => 'advanced',
         store: { load: async () => h.saved.at(-1) ?? {}, save: async () => undefined },
         changed: () => undefined,
         warn: () => undefined,
@@ -504,7 +505,7 @@ describe('a renewal that changed nothing is not repeated every pass (L4)', () =>
     h.readings.set('cx', due(h.clock.nowMs()));
     await h.pass();
     should(h.refreshes).eql(['cx']);
-    h.releases.get('cx')?.();
+    h.releases.get('cx')?.('unchanged');
     await tick();
     await tick();
     await h.pass();

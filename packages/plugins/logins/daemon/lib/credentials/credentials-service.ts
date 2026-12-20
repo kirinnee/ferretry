@@ -55,6 +55,7 @@ import {
   type CredentialSubject,
   type CredentialUsage,
   type CredentialViewOptions,
+  type RenewOutcome,
 } from './credential-status.ts';
 import type { Credential } from '../shared/credential.ts';
 import {
@@ -118,6 +119,7 @@ interface CredentialStatusReader {
   view(subject: CredentialSubject, options?: CredentialViewOptions): Promise<CredentialStatusView>;
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
+  renewCodex(subject: CredentialSubject): Promise<RenewOutcome>;
 }
 
 /** Where a credential's display email is recorded. A file the harness writes, or its Codex store. */
@@ -825,6 +827,18 @@ export class FleetCredentialsService {
     if (!act.available) throw new FleetCredentialRefusal('fleet_credential_unavailable', act.reason);
     const view = await this.deps.status.checkNow(subjectOf(entry)).finally(() => this.#forgetLists());
     return this.#row(entry, view, await this.#emails(entries), entries);
+  }
+
+  /**
+   * Inside Logins only: the refresher's renewal of one Codex login. The harness's own refresh under the same per-credential
+   * lock as Check now, and nothing else (no usage read). The closed word it came to; a login that cannot be renewed this way
+   * is `unavailable`, and nothing here throws for it.
+   */
+  async renewAhead(id: string): Promise<RenewOutcome> {
+    const { entries } = await this.deps.catalog.entries();
+    const entry = entries.find(candidate => candidate.id === id);
+    if (entry === undefined || !checkAct(entry).available) return 'unavailable';
+    return await this.deps.status.renewCodex(subjectOf(entry)).finally(() => this.#forgetLists());
   }
 
   /**

@@ -618,6 +618,19 @@ export function foldCodexRefresh(
   return { ...head, lastCheck: { at, conclusive: false } };
 }
 
+/**
+ * What one renewal came to, closed: `advanced` (the file moved), `unchanged` (the harness ran and judged nothing due, or the
+ * call joined another refresh), `refused` (the provider refused the refresh token), `unavailable` (the harness could not be run).
+ */
+export type RenewOutcome = 'advanced' | 'unchanged' | 'refused' | 'unavailable';
+
+/** One observed Codex refresh as a {@link RenewOutcome}. A transient failure is a refresh that ran and moved nothing. */
+function renewOutcomeOf(observation: CodexRefreshObservation): RenewOutcome {
+  if (observation.kind === 'advanced') return 'advanced';
+  if (observation.kind === 'not_run') return 'unavailable';
+  return observation.failure === 'transient' ? 'unchanged' : 'refused';
+}
+
 /** Whether the canonical file moved between two reads: a newer `last_refresh` or another digest. */
 export function codexFileAdvanced(
   before: { readonly facts: CodexAuthFacts; readonly fingerprint?: string },
@@ -864,6 +877,23 @@ export class CredentialStatusService {
     });
   }
 
+  /**
+   * The refresher's renewal of a Codex login: the SAME refresh as {@link checkNow} (the harness's own command, under the
+   * same per-credential flight) and NOTHING else: no usage read, so no token is sent anywhere by Ferretry. Returns what the
+   * refresh came to, as one closed word: it never says why, and never carries output. A call that joins a refresh already
+   * running (a person's Check now) did not run one itself and reports `unchanged`.
+   */
+  async renewCodex(subject: CredentialSubject): Promise<RenewOutcome> {
+    const resolution = stored(subject.resolution);
+    if (resolution === undefined || !isHarness(resolution, 'codex')) return 'unavailable';
+    let outcome: RenewOutcome = 'unchanged';
+    await this.#flight.run(subject.id, async () => {
+      outcome = renewOutcomeOf(await this.#codexRefresh(subject.id, resolution));
+      return await this.#view(subject, false);
+    });
+    return outcome;
+  }
+
   /** The free read, folded into the head. The facts of the material it read, when the read happened. */
   async #activeRead(id: string, resolution: StoredCredentialResolution): Promise<LocalCredentialFacts | undefined> {
     let read: ActiveUsageRead | undefined;
@@ -891,7 +921,7 @@ export class CredentialStatusService {
     return read?.local;
   }
 
-  async #codexRefresh(id: string, resolution: StoredCredentialResolution): Promise<void> {
+  async #codexRefresh(id: string, resolution: StoredCredentialResolution): Promise<CodexRefreshObservation> {
     // Every read here is FRESH: the refresh is judged by the file before and after, and a kept answer
     // could hide the very write that proves it worked.
     const before = await this.#codexLocal(resolution, true);
@@ -917,6 +947,7 @@ export class CredentialStatusService {
         : { kind: 'not_run' };
     const head = (await this.ports.heads.read(id)) ?? {};
     await this.ports.heads.write(id, foldCodexRefresh(head, observation, this.ports.now(), after));
+    return observation;
   }
 
   /** The status and usage, decided from `known` facts when a read just produced them, else the port's. */

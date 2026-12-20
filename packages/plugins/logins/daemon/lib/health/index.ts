@@ -3,7 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { LoginChanged, type LoginId } from '../../../contract/index.ts';
 import type manifest from '../../../manifest.ts';
 import type { CredentialEntry, FleetCredentialCatalog } from '../credentials/credentials-service.ts';
-import type { CredentialStatusService } from '../credentials/credential-status.ts';
+import type { CredentialStatusService, RenewOutcome } from '../credentials/credential-status.ts';
 import {
   type HealthLogin,
   type HealthReading,
@@ -27,8 +27,8 @@ const LOGIN_HEALTH_FIRST_JOB = 'logins.health-first';
 export interface HealthDeps {
   readonly catalog: Pick<FleetCredentialCatalog, 'entries' | 'entry'>;
   readonly status: Pick<CredentialStatusService, 'healthRead'>;
-  /** Renews one login with its harness's own command, to its end (`checkForLaunch`): shares the per-credential lock. */
-  readonly renew: (id: string) => Promise<unknown>;
+  /** Renews one login with its harness's own command, to its end, and says what it came to (`renewAhead`): shares the per-credential lock. */
+  readonly renew: (id: string) => Promise<RenewOutcome>;
   /** Drops the kept logins list, so the next read shows the counter and ended level just stored. */
   readonly forgetLists: () => void;
   /** Where the counter and ended level are kept (an adapter over the kernel's state port, built by `build`). */
@@ -104,9 +104,7 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
         if (api === undefined) return undefined;
         return await liveFerretsOn(api, id);
       },
-      refresh: async id => {
-        await deps.renew(id);
-      },
+      refresh: id => deps.renew(id),
       marks: {
         ended: async (loginId, signIn, reason) => {
           await ferrets()?.markLoginEnded?.(loginId, signIn, reason);

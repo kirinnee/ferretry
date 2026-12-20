@@ -113,6 +113,7 @@ function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins'] 
     } as never,
     renew: async id => {
       renewed.push(id);
+      return 'advanced';
     },
     forgetLists: () => {
       forgotten += 1;

@@ -13,6 +13,7 @@ import {
   LoginHealth,
   type RenewalGroup,
 } from '../../../daemon/lib/health/health.ts';
+import type { RenewOutcome } from '../../../daemon/lib/credentials/credential-status.ts';
 import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
 import {
   RENEW_BACKOFF_BASE_MS,
@@ -87,29 +88,35 @@ const SECRET = 'sk-ant-oat01-THE-TOKEN-VALUE';
 
 function build(
   logins: readonly HealthLogin[],
-  options: { groups?: readonly RenewalGroup[]; refresh?: (id: string) => Promise<void> } = {},
+  options: { groups?: readonly RenewalGroup[]; refresh?: (id: string) => Promise<RenewOutcome> } = {},
 ) {
   const clock = fixedClock('2026-12-19T20:00:00.000Z');
   const readings = new Map<string, HealthReading | undefined>();
   const refreshes: string[] = [];
-  const releases = new Map<string, () => void>();
+  const releases = new Map<string, (outcome?: RenewOutcome) => void>();
   const warns: string[] = [];
   const changed: string[] = [];
   const live = new Map<string, number | undefined>();
+  let gate: Promise<void> | undefined;
   const ports: LoginHealthPorts = {
     logins: async () => logins,
-    read: async id => readings.get(id),
+    read: async id => {
+      // an armed gate holds ONE read until it is opened: a pass that is mid-read when something else happens
+      const held = gate;
+      if (held !== undefined) await held;
+      return readings.get(id);
+    },
     liveFerrets: async id => (live.has(id) ? live.get(id) : 0),
     refresh:
       options.refresh === undefined
         ? id =>
-            new Promise<void>(resolve => {
+            new Promise<RenewOutcome>(resolve => {
               refreshes.push(id);
-              releases.set(id, resolve);
+              releases.set(id, (outcome = 'advanced') => resolve(outcome));
             })
         : id => {
             refreshes.push(id);
-            return (options.refresh as (id: string) => Promise<void>)(id);
+            return (options.refresh as (id: string) => Promise<RenewOutcome>)(id);
           },
     store: { load: async () => ({}), save: async () => undefined },
     changed: id => changed.push(id),
@@ -132,6 +139,17 @@ function build(
     warns,
     changed,
     live,
+    /** Holds every read from now until the returned function is called. */
+    hold: (): (() => void) => {
+      let open: () => void = () => undefined;
+      gate = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      return () => {
+        gate = undefined;
+        open();
+      };
+    },
     pass: () => health.pass(new AbortController().signal),
     /** A Codex reading whose token was issued `ago` ms back and expires in `left` ms. */
     codex: (ago: number, left: number): HealthReading => ({
@@ -358,5 +376,97 @@ describe('the groups run in order: agent logins, then the rest', () => {
     const h = build([], { groups: [{ id: 'tools', pass: async () => void order.push('tools') }] });
     await h.pass();
     should(order).eql(['tools']);
+  });
+});
+
+describe('a pass that is already reading when the child ends never starts a second one', () => {
+  for (const outcome of ['unavailable', 'refused', 'unchanged', 'advanced'] as const) {
+    it(`the child ends ${outcome} while a pass is mid-read: no new child`, async () => {
+      const h = build(CODEX);
+      h.readings.set('cx', h.codex(9 * DAY, DAY));
+      await h.pass();
+      should(h.refreshes).eql(['cx']);
+      // the next pass starts and is held at its read (the file still says: due)
+      const open = h.hold();
+      await h.clock.advance(MIN);
+      const second = h.pass();
+      await tick();
+      // the child ends while that pass is still reading (a moment later than the read began)
+      await h.clock.advance(1_000);
+      h.releases.get('cx')?.(outcome);
+      await tick();
+      open();
+      await second;
+      await tick();
+      should(h.refreshes).eql(['cx']);
+    });
+  }
+});
+
+describe('what a renewal came to is what the login shows', () => {
+  const cases = [
+    ['advanced', 'renewed', false],
+    ['unchanged', 'no_change', false],
+    ['refused', 'failed', true],
+    ['unavailable', 'failed', true],
+  ] as const;
+  for (const [outcome, result, warned] of cases) {
+    it(`${outcome} is shown as ${result}${warned ? ' with a name-only warning' : ''}, and a moved-nothing or failed one backs off`, async () => {
+      const h = build(CODEX);
+      h.readings.set('cx', h.codex(9 * DAY, DAY));
+      await h.pass();
+      h.releases.get('cx')?.(outcome);
+      await tick();
+      await tick();
+      const renewal = h.health.peek('cx')?.renewal;
+      should(renewal?.last?.result).equal(result);
+      should(h.warns.length > 0).equal(warned);
+      should(h.warns.every(warn => warn.includes('"login":"cx"'))).be.true();
+      if (outcome !== 'advanced') {
+        should(renewal?.nextAt).equal(new Date(h.clock.nowMs() + 5 * MIN).toISOString());
+        // the back-off holds: the next minute starts nothing
+        await h.clock.advance(MIN);
+        await h.pass();
+        should(h.refreshes).have.length(1);
+      }
+    });
+  }
+});
+
+describe('Claude needs you once for each expiry, not once for the daemon’s life', () => {
+  const claude = (h: ReturnType<typeof build>, left: number): HealthReading => ({
+    observation: { kind: 'alive' },
+    expiresAt: h.clock.nowMs() + left,
+  });
+
+  it('remind, no spam within the expiry, signed back in clears it, the next due time reminds once more', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', claude(h, 9 * MIN));
+    await h.pass();
+    const first = h.health.peek('cl')?.renewal?.last;
+    should(first?.result).equal('needs_you');
+    // more passes on the SAME expiry: nothing new is said
+    const said = h.changed.length;
+    await h.clock.advance(MIN);
+    h.readings.set('cl', { observation: { kind: 'alive' }, expiresAt: h.clock.nowMs() + 8 * MIN });
+    await h.pass();
+    await h.pass();
+    should(h.changed.length).equal(said);
+    should(h.health.peek('cl')?.renewal?.last).eql(first);
+    // signed back in: a new expiry far away. The old reminder no longer shows.
+    h.readings.set('cl', claude(h, 8 * HOUR));
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.last).be.undefined();
+    // the new expiry's due time: ONE new reminder
+    await h.clock.advance(8 * HOUR - 5 * MIN);
+    h.readings.set('cl', { observation: { kind: 'alive' }, expiresAt: h.clock.nowMs() + 5 * MIN });
+    await h.pass();
+    const second = h.health.peek('cl')?.renewal?.last;
+    should(second?.result).equal('needs_you');
+    should(second?.at).not.equal(first?.at);
+    const again = h.changed.length;
+    await h.pass();
+    await h.pass();
+    should(h.changed.length).equal(again);
   });
 });

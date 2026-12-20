@@ -948,6 +948,65 @@ describe('CredentialStatusService', () => {
     should(one).equal(two);
   });
 
+  describe('renewCodex: the refresher’s renewal', () => {
+    it('should run the harness refresh and NOTHING else, and say advanced when the file moved', async () => {
+      const world = harness({
+        refresh: async () => {
+          world.set({ material: found(codexBlob({ last_refresh: new Date(NOW).toISOString() })) });
+          return { outcome: 'ran' };
+        },
+      });
+
+      const outcome = await new CredentialStatusService(world.ports).renewCodex(subject(CODEX));
+
+      should(outcome).equal('advanced');
+      // no usage read: no token is sent anywhere
+      should(world.calls).deepEqual({ active: 0, refresh: 1 });
+    });
+
+    it('should say refused for a provider refusal, unchanged for a harness that moved nothing, unavailable when it could not run', async () => {
+      const cases: readonly [() => Promise<FleetTokenRefreshAttempt>, string][] = [
+        [
+          async () => ({ outcome: 'ran', evidence: { codes: ['refresh_token_expired'], unauthorized: false } }),
+          'refused',
+        ],
+        [async () => ({ outcome: 'ran' }), 'unchanged'],
+        [async () => ({ outcome: 'unavailable', reason: 'no codex' }), 'unavailable'],
+        [
+          async () => {
+            throw new Error('spawn failed');
+          },
+          'unavailable',
+        ],
+      ];
+      for (const [refresh, expected] of cases) {
+        const world = harness({ refresh });
+        should(await new CredentialStatusService(world.ports).renewCodex(subject(CODEX))).equal(expected);
+      }
+    });
+
+    it('should be unavailable for a Claude login, and report unchanged when it only joined a refresh already running', async () => {
+      should(await new CredentialStatusService(harness().ports).renewCodex(subject(CLAUDE))).equal('unavailable');
+      let release: () => void = () => {};
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const world = harness({
+        refresh: async () => {
+          await gate;
+          return { outcome: 'ran' };
+        },
+      });
+      const service = new CredentialStatusService(world.ports);
+      const first = service.checkNow(subject(CODEX));
+      const joined = service.renewCodex(subject(CODEX));
+      release();
+      await first;
+      should(await joined).equal('unchanged');
+      should(world.calls.refresh).equal(1);
+    });
+  });
+
   it('should read an unreadable Codex file as unreadable, never as signed out', async () => {
     // Arrange
     const world = harness({ material: 'throw', local: { state: 'unreadable' } });
