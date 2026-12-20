@@ -142,7 +142,9 @@ const SLEW_GAIN = 0.5;
  * trust (192 ms) the delay is measured at full rate over the last {@link FOLLOW_WINDOW} samples (all after the step by then), within
  * {@link FINE_REACH} (40 ms) of where it was believed to be, and a delay that moved more than {@link JUMP} samples is jumped to:
  * the reference is read at the new delay and the filter kept (shifted with it). The long search window still mostly holds the old
- * delay for a second after a step, so it is not the one that follows.
+ * delay for a second after a step, so it is not the one that follows. The measurement is of a snapshot and ends some 128 ms
+ * later, and the person talking (a pitched voice over a pitched reply correlates a pitch period away) can be all the snapshot
+ * heard: so a jump is made only where the audio heard SINCE the snapshot agrees, and a follow is dropped once trust is back.
  */
 const FINE_REACH = 640;
 const FOLLOW_WINDOW = 3072;
@@ -150,10 +152,12 @@ const FOLLOW_WINDOW = 3072;
 const FOLLOW_WAIT = FOLLOW_WINDOW / BLOCK;
 const FOLLOW_RETRY = 16;
 const FOLLOW_STRIDE = 4;
-/** Candidate delays a follow scores per block: a whole one (1,281) takes 8 blocks, about the search's work a block. */
+/** Candidate delays a follow scores per block: a whole one (1,281) takes 9 blocks, about the search's work a block. */
 const FOLLOW_LAGS_PER_BLOCK = 160;
 /** A follow must find the reply this plainly: a short window over 80 ms of lags matches the person by chance more easily. */
 const FOLLOW_SCORE = 0.5;
+/** The newest samples (64 ms) a jump must also agree with: a sound that ended since the snapshot is not where the echo is now. */
+const CONFIRM_NEWEST = 1024;
 /** A measured move larger than this (32 samples) is a step: jumped to, never slewed. */
 const JUMP = 32;
 /** Measurements kept for the slope (6 s of them), and how far apart (1 s) they must reach before a slope is believed. */
@@ -584,6 +588,12 @@ export function createEchoCanceller(): EchoCanceller {
     const last = Math.min(scored - 1, fineNext + (following ? FOLLOW_LAGS_PER_BLOCK : FINE_LAGS_PER_BLOCK) - 1);
     for (let candidate = fineNext; candidate <= last; candidate += 1) {
       const delay = fineCentre - span + candidate;
+      // A follow reaches under 0 when the delay is short, where `index - delay` is past the end of what is written (the ring
+      // hands back sound from 2 s ago there); and no echo is heard before it is played, which the search never scores either.
+      if (following && delay < 0) {
+        fineScores[candidate] = 0;
+        continue;
+      }
       let dot = 0;
       let refEnergy = 0;
       for (let index = fineEnd - window; index < fineEnd; index += stride) {
@@ -605,6 +615,32 @@ export function createEchoCanceller(): EchoCanceller {
     const after = fineScores[best + 1] as number;
     const bend = before - 2 * peak + after;
     return fineCentre - span + best + (bend < 0 ? (0.5 * (before - after)) / bend : 0);
+  };
+
+  /**
+   * Does the audio heard SINCE the follow's snapshot (which the measurement never saw, some 128 ms) agree with its jump? The
+   * new delay must correlate as plainly as a follow demands, and better than the delay believed now, both over all of it and
+   * over the newest {@link CONFIRM_NEWEST} samples.
+   */
+  const confirmed = (next: number): boolean => {
+    const score = (delay: number, start: number): number => {
+      let dot = 0;
+      let heard = 0;
+      let played = 0;
+      for (let index = start; index < written; index += FOLLOW_STRIDE) {
+        const m = micRing[index & (RING - 1)] as number;
+        const r = ring[(index - delay) & (RING - 1)] as number;
+        dot += m * r;
+        heard += m * m;
+        played += r * r;
+      }
+      return Math.abs(dot) / Math.sqrt(heard * played + 1e-12);
+    };
+    const agrees = (start: number): boolean => {
+      const there = score(Math.round(next), start);
+      return there >= FOLLOW_SCORE && there > score(Math.round(lag), start);
+    };
+    return agrees(fineEnd) && agrees(written - CONFIRM_NEWEST);
   };
 
   /** One more measurement of the delay (as of the measurement's start): follow it, and from its slope over seconds learn the drift. */
@@ -1004,7 +1040,7 @@ export function createEchoCanceller(): EchoCanceller {
         // A follow that found a step (more than any drift could move it): jumped to, the filter kept. Anything under a step is the
         // drift tracker's, from its own long measurements: a short window's reading would bend the drift line.
         if (!following) track(found);
-        else if (Math.abs(found - lag) > JUMP) {
+        else if (Math.abs(found - lag) > JUMP && confirmed(found)) {
           jumpTo(found);
           if (!trusted) seed(found);
           // What the search had heard is of the old delay: it starts from the step, and any search under way is dropped.
@@ -1087,6 +1123,8 @@ export function createEchoCanceller(): EchoCanceller {
     if (found === 'missing') trusted = false;
     foundRun = found === 'found' && lagKnown ? foundRun + 1 : 0;
     if (foundRun >= TRUST_EARN) trusted = true;
+    // The path the filter holds is back: a follow still being scored measured what was heard while it was not.
+    if (trusted && following) measuring = false;
     if (trusted && !learned) {
       // A real path: the back-off is over.
       learned = true;

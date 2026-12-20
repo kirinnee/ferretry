@@ -816,3 +816,130 @@ describe('echo canceller: follows a delay that steps (c60: the MediaStream hop t
     expect(unfiltered(7.5, 10)).toBe(0);
   });
 });
+
+/**
+ * Review 3445 r1: a path that never moves, and the person talking over the reply. A follow measured while they talked jumped to
+ * a delay of their making and was late to filter again. The blocks asked for are what the canceller without follows does.
+ */
+describe('echo canceller: a follow on a steady path, the person talking over the reply', () => {
+  /** A voiced sound: a fundamental and its harmonics (`second` and `third` set its colour). */
+  const voiced = (index: number, pitch: number, second: number, third: number): number => {
+    const angle = (2 * Math.PI * pitch * index) / ECHO_RATE;
+    return (
+      0.16 *
+      (Math.sin(angle) +
+        second * Math.sin(2 * angle + 0.1) +
+        third * Math.sin(3 * angle + 0.4) +
+        0.18 * Math.sin(6 * angle - 0.2) +
+        0.14 * Math.sin(11 * angle + 0.2))
+    );
+  };
+  const swell = (index: number): number => 0.7 + 0.3 * Math.sin(index * 0.001_45);
+  /** The block the other sound starts at: the filter has long been trusted. */
+  const ONSET = 135;
+
+  /** Per 16 ms block: the dB taken out of the microphone, and the delay believed. */
+  function listen(ref: Float32Array, heard: (at: number, block: number) => number) {
+    const canceller = createEchoCanceller();
+    const taken: number[] = [];
+    const delays: number[] = [];
+    for (let block = 0; block < 240; block += 1) {
+      const from = block * 256;
+      const mic = Float32Array.from({ length: 256 }, (_, index) => heard(from + index, block));
+      const { out } = canceller.process(mic, ref.subarray(from, from + 256));
+      taken.push(db(rms(mic) / rms(out)));
+      delays.push(canceller.stats().delayMs);
+    }
+    return { taken, delays };
+  }
+  /** The first block from `from` on with more than 6 dB taken out. */
+  const filteredAgain = (taken: number[], from: number): number =>
+    taken.findIndex((value, block) => block >= from && value > 6);
+  /** How far the believed delay ever strayed from `delayMs`, once it was long known. */
+  const strayed = (delays: number[], delayMs: number): number =>
+    Math.max(...delays.slice(100).map(value => Math.abs(value - delayMs)));
+
+  /** A reply of noise with one voiced stretch, `delay` samples late, the person's voice of nearly its pitch over that stretch. */
+  function doubleTalk(delay: number, talk: number, phase: number) {
+    let state = 42;
+    const random = (): number => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return state / 2 ** 31;
+    };
+    const stop = ONSET + talk;
+    let low = 0;
+    let high = 0;
+    const ref = Float32Array.from({ length: 240 * 256 }, (_, index) => {
+      low = 0.91 * low + 0.09 * random();
+      high = 0.45 * high + 0.55 * random();
+      if (index >= ONSET * 256 - delay && index < stop * 256 - delay)
+        return voiced(index, 124, 0.52, 0.33) * swell(index);
+      return 0.25 * (low + high) * swell(index);
+    });
+    const { taken, delays } = listen(ref, (index, block) => {
+      const person =
+        block >= ONSET && block < stop
+          ? 0.65 * voiced(index + (phase * ECHO_RATE) / (2 * Math.PI * 124), 124.5, 0.33, 0.58) * swell(4100 - index)
+          : 0;
+      return 0.6 * (ref[index - delay] ?? 0) + person;
+    });
+    return { again: filteredAgain(taken, stop), strayed: strayed(delays, (delay / ECHO_RATE) * 1000) };
+  }
+
+  test('60 ms: a jump measured while they talked is not made on audio that no longer agrees', () => {
+    // It jumped to 51.85 ms (a pitch period short) after they stopped, and filtered again 18 blocks (288 ms) late.
+    const result = doubleTalk(960, 13, 4.1);
+    expect(result.strayed).toBeLessThan(1);
+    expect(result.again).toBeLessThanOrEqual(160);
+  });
+
+  test('20 ms: no jump to a delay under zero, and filtering again as soon as without follows', () => {
+    // It took -4.23 ms and filtered again 22 blocks (352 ms) late.
+    const result = doubleTalk(320, 13, 5.5);
+    expect(result.strayed).toBeLessThan(1);
+    expect(result.again).toBeLessThanOrEqual(156);
+  });
+
+  test('a follow still being scored when trust comes back is dropped', () => {
+    const result = doubleTalk(320, 24, 4);
+    expect(result.strayed).toBeLessThan(1);
+    expect(result.again).toBeLessThanOrEqual(170);
+  });
+
+  test('a sound that sat elsewhere for 288 ms and was gone 32 ms before the jump is not jumped to', () => {
+    // Most of what was heard since the snapshot still agrees with the jump: only the newest of it says the sound has moved on.
+    const ref = speechLike((240 * 256) / ECHO_RATE, 5);
+    const { taken, delays } = listen(ref, (index, block) => {
+      const delay = block >= ONSET && block < ONSET + 18 ? 1280 : 960;
+      return 0.6 * (ref[index - delay] ?? 0);
+    });
+    expect(strayed(delays, 60)).toBeLessThan(1);
+    expect(filteredAgain(taken, ONSET + 18)).toBeLessThanOrEqual(175);
+  });
+
+  test('a sound that repeats every 64 ms steps 30 ms: the follow never takes a repeat from before it was played', () => {
+    // 20 ms to 50 ms, someone talking for 14 blocks from the step. A delay of -14 ms matches the repeat exactly as well, and
+    // the samples it would need are not yet written.
+    let state = 7;
+    let other = 99;
+    const next = (value: number): number => {
+      let mixed = value ^ (value << 13);
+      mixed ^= mixed >>> 17;
+      return mixed ^ (mixed << 5);
+    };
+    const loop = Float32Array.from({ length: 1024 }, () => {
+      state = next(state);
+      return (0.3 * state) / 2 ** 31;
+    });
+    const ref = Float32Array.from({ length: 240 * 256 }, (_, index) => loop[index % 1024] as number);
+    const { delays } = listen(ref, (index, block) => {
+      other = next(other);
+      const person = block >= ONSET && block < ONSET + 14 ? (0.3 * other) / 2 ** 31 : 0;
+      return 0.6 * (ref[index - (block < ONSET ? 320 : 800)] ?? 0) + person;
+    });
+    expect(Math.min(...delays)).toBeGreaterThanOrEqual(0);
+    expect(delays.at(-1) ?? 0).toBeCloseTo(50, 0);
+  });
+});
