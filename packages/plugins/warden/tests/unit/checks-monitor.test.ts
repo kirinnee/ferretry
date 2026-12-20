@@ -1,124 +1,121 @@
-import { describe, it } from 'bun:test';
-import should from 'should';
-import { type LivenessTarget, WardenLivenessMonitor } from '../../daemon/lib/liveness-monitor.ts';
-import type { LivenessSample } from '../../daemon/lib/liveness.ts';
-import { GRACE_AFTER_COMPACTION_SECONDS, GRACE_AFTER_LAUNCH_SECONDS } from '../../daemon/lib/checks.ts';
-
-const NOW = Date.parse('2026-12-19T20:00:00.000Z');
-const TICK_MS = 30_000;
-
-const target = (overrides: Partial<LivenessTarget> = {}): LivenessTarget => ({
-  id: 's1',
-  status: 'running',
-  turn: 1,
-  mode: 'auto',
-  waiting: false,
-  ...overrides,
-});
-
-/** A monitor over a fleet and a transcript the test controls, on a clock it moves. */
-function subject(options: { targets?: () => readonly LivenessTarget[] } = {}) {
-  let now = NOW;
-  let transcript = 't0';
-  const monitor = new WardenLivenessMonitor(
-    {
-      targets: async () => options.targets?.() ?? [target()],
-      sample: async (): Promise<LivenessSample> => ({ paneHash: 'same', transcriptHash: transcript }),
-      nowMs: () => now,
-    },
-    TICK_MS / 1000,
-  );
-  monitor.arm();
-  return {
-    monitor,
-    /** One tick, then the clock moves on; the kinds it found. */
-    step: async (grew = false) => {
-      if (grew) transcript = `t${now}`;
-      const kinds = (await monitor.tick({ nudgeAllowed: true })).map(event => event.kind);
-      now += TICK_MS;
-      return kinds;
-    },
+import { expect, test } from 'bun:test';
+import { WardenLivenessMonitor, type LivenessTarget } from '../../daemon/lib/liveness-monitor.ts';
+import type { PaceTrack } from '../../daemon/lib/checks.ts';
+const NOW = Date.parse('2026-12-20T01:00:00Z');
+const target: LivenessTarget = { id: 'f', status: 'running', turn: 1, mode: 'auto', waiting: false };
+function subject() {
+  const w = {
+    now: NOW,
+    mono: 1000,
+    hash: 'baseline',
+    held: false,
+    present: true,
+    target: { ...target },
+    monitor: undefined as unknown as WardenLivenessMonitor,
   };
+  w.monitor = new WardenLivenessMonitor(
+    {
+      targets: async () => (w.present ? [w.target] : []),
+      sample: async () => ({ paneHash: 'same', transcriptHash: w.hash }),
+      ownerHold: async () => (w.held ? 'owner holds it' : undefined),
+      nowMs: () => w.now,
+      monotonicMs: () => w.mono,
+    },
+    30,
+  );
+  const step = async (grew = false) => {
+    if (grew) w.hash = `t${w.now}`;
+    const kinds = (await w.monitor.tick({ nudgeAllowed: true })).map(e => e.kind);
+    w.now += 30000;
+    w.mono += 30000;
+    return kinds;
+  };
+  const pace = () => (w.monitor as unknown as { paces: ReadonlyMap<string, PaceTrack> }).paces.get('f')?.pace;
+  return { w, step, pace };
 }
 
-describe('the monitor learns each ferret’s own pace', () => {
-  it('should hang a slow thinker at three of its own gaps, later than the fixed default', async () => {
-    // Arrange: the transcript grows every 16 ticks (8 minutes): six signs, five gaps — enough to be believed.
-    const { monitor, step } = subject();
-    for (let tick = 0; tick <= 96; tick += 1) await step(tick % 16 === 0);
-    should(monitor.checks('s1').progress.hungAfterSeconds).equal(1440);
-
-    // Act: then total silence.
-    const events: string[] = [];
-    for (let tick = 97; tick <= 160; tick += 1) events.push(...(await step()).map(kind => `${tick}:${kind}`));
-
-    // Assert: nudged on the quiet minutes as before, frozen only at 24 minutes without a sign (tick 144, believed on 145), never at the default 15.
-    should(events).deepEqual(['106:nudge', '145:frozen']);
-  });
-
-  it('should keep the fixed settings for a ferret whose pace is not learned', async () => {
-    // Arrange / Act
-    const { monitor, step } = subject();
-    const events: string[] = [];
-    for (let tick = 0; tick <= 42; tick += 1) events.push(...(await step()).map(kind => `${tick}:${kind}`));
-
-    // Assert
-    should(events).deepEqual(['10:nudge', '31:frozen']);
-    should(monitor.checks('s1').progress.hungAfterSeconds).be.undefined();
-  });
+test('a learned slow thinker is frozen at three of its own gaps, later than the existing default', async () => {
+  const { w, step, pace } = subject();
+  for (let tick = 0; tick <= 96; tick++) await step(tick % 16 === 0);
+  expect(pace()?.gapSeconds).toBe(480);
+  const events: string[] = [];
+  for (let tick = 97; tick <= 160; tick++) for (const kind of await step()) events.push(`${tick}:${kind}`);
+  expect(events).toEqual(['106:nudge', '145:frozen']);
+  expect(w.monitor.frozenAt('f')).toBeDefined();
 });
-
-describe('the grace window of the started check', () => {
-  it('should not nudge a ferret inside its grace after a launch, and nudge it once the window is over', async () => {
-    // Arrange: a ferret whose own nudge time (60 s) is shorter than the grace.
-    const { monitor, step } = subject({ targets: () => [target({ nudgeAfterSeconds: 60 })] });
-    monitor.launched('s1');
-    const events: string[] = [];
-
-    // Act
-    for (let tick = 0; tick <= 8; tick += 1) events.push(...(await step()).map(kind => `${tick}:${kind}`));
-
-    // Assert
-    should(events).deepEqual([`${GRACE_AFTER_LAUNCH_SECONDS / 30}:nudge`]);
-  });
-
-  it('should open a window after a compaction, in which the ferret is quiet on purpose and is not ready', async () => {
-    // Arrange
-    const { monitor, step } = subject({ targets: () => [target({ nudgeAfterSeconds: 60 })] });
-    for (let tick = 0; tick < 3; tick += 1) await step();
-    should(monitor.isCompacting('s1')).be.false();
-
-    // Act
-    monitor.compacted('s1');
-    const events: string[] = [];
-    for (let tick = 3; tick <= 12; tick += 1) events.push(...(await step()).map(kind => `${tick}:${kind}`));
-
-    // Assert: the clocks started again at tick 3, and nothing happened inside the two minutes (4 ticks) that followed.
-    should(events[0]).equal(`${3 + GRACE_AFTER_COMPACTION_SECONDS / 30}:nudge`);
-  });
-
-  it('should answer the three checks of a ferret together, and report a compaction as not ready until it ends', async () => {
-    // Arrange
-    const { monitor, step } = subject();
-    monitor.launched('s1');
+test.each(['launch', 'compaction'] as const)('%s grants its grace even with a one-minute nudge setting', async kind => {
+  const { w, step } = subject();
+  w.target.nudgeAfterSeconds = 60;
+  if (kind === 'launch') w.monitor.launched('f');
+  else w.monitor.compacted('f');
+  const events: string[] = [];
+  for (let tick = 0; tick <= 8; tick++) for (const e of await step()) events.push(`${tick}:${e}`);
+  expect(events).toEqual([kind === 'launch' ? '6:nudge' : '4:nudge']);
+  expect(w.monitor.inGrace('f')).toBe(false);
+});
+test('repeated start/done compaction signals cannot hold grace open beyond ten consecutive minutes', async () => {
+  const { w, step } = subject();
+  w.target.nudgeAfterSeconds = 60;
+  const events: string[] = [];
+  for (let tick = 0; tick <= 80; tick++) {
+    w.monitor.compacted('f');
+    for (const e of await step()) events.push(`${tick}:${e}`);
+  }
+  expect(events).toEqual(['20:nudge', '31:frozen']);
+  expect(w.monitor.isCompacting('f')).toBe(false);
+  expect(w.monitor.inGrace('f')).toBe(false);
+});
+test('a genuinely separate compaction opens a fresh bounded episode after a quiet gap', async () => {
+  const { w, step } = subject();
+  for (let tick = 0; tick <= 21; tick++) {
+    w.monitor.compacted('f');
+    await step();
+  }
+  expect(w.monitor.isCompacting('f')).toBe(false);
+  for (let tick = 0; tick < 5; tick++) await step();
+  w.monitor.compacted('f');
+  expect(w.monitor.isCompacting('f')).toBe(true);
+  expect(w.monitor.inGrace('f')).toBe(true);
+});
+test.each(['held', 'waiting', 'working', 'grace', 'late', 'clock'] as const)(
+  'a %s look never teaches the ferret a pace',
+  async kind => {
+    const { w, step, pace } = subject();
+    for (let tick = 0; tick <= 20; tick++) await step(true);
+    const before = pace();
+    expect(before?.samples).toBe(19);
+    if (kind === 'held') w.held = true;
+    if (kind === 'waiting') w.target.waiting = true;
+    if (kind === 'working') w.target.workingUntil = new Date(w.now + 3600000).toISOString();
+    if (kind === 'grace') w.monitor.compacted('f');
+    if (kind === 'late') {
+      w.now += 3 * 3600000;
+      w.mono += 3 * 3600000;
+    }
+    if (kind === 'clock') {
+      w.now += 15000;
+      w.mono -= 15000;
+    }
     await step(true);
-    await step(true);
-
-    // Act / Assert: inside the launch window.
-    should(monitor.checks('s1').started.state).equal('grace');
-    should(monitor.checks('s1').ready).deepEqual({ ready: true });
-
-    // A compaction under way.
-    monitor.compacted('s1');
-    should(monitor.isCompacting('s1')).be.true();
-    should(monitor.checks('s1').ready).deepEqual({ ready: false, reason: 'it is compacting its conversation' });
-    should(monitor.checks('s1', { dialog: {} }).ready.ready).be.false();
-
-    // Long after both windows: started, and ready again.
-    for (let tick = 0; tick < 12; tick += 1) await step();
-    should(monitor.isCompacting('s1')).be.false();
-    should(monitor.checks('s1').started).deepEqual({ state: 'started' });
-    should(monitor.checks('s1').ready).deepEqual({ ready: true });
-    should(monitor.checks('nobody').started).deepEqual({ state: 'not-started' });
-  });
+    expect(pace()).toEqual(before);
+  },
+);
+test('learning a faster pace cannot shorten an explicit frozen setting', async () => {
+  const { w, step, pace } = subject();
+  w.target.killAfterSeconds = 7200;
+  for (let tick = 0; tick <= 6; tick++) await step(true);
+  expect(pace()?.samples).toBe(5);
+  const events: string[] = [];
+  for (let tick = 7; tick <= 248; tick++) for (const e of await step()) events.push(`${tick}:${e}`);
+  expect(events).toEqual(['16:nudge', '247:frozen']);
+});
+test('leaving the watched fleet forgets its grace and learned pace', async () => {
+  const { w, step, pace } = subject();
+  for (let i = 0; i < 7; i++) await step(true);
+  expect(pace()).toBeDefined();
+  w.monitor.compacted('f');
+  w.present = false;
+  await step();
+  expect(pace()).toBeUndefined();
+  expect(w.monitor.inGrace('f')).toBe(false);
 });

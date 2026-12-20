@@ -30,13 +30,12 @@ import type { SessionTurnState } from './protocol.ts';
 import { ACTIVE_MONITORED } from './detect.ts';
 import {
   compactionOpen,
-  ferretChecks,
   foldPace,
+  graceUntilMs,
   hungAfterSeconds,
-  startedCheck,
-  type FerretChecks,
+  GRACE_AFTER_COMPACTION_SECONDS,
+  type GraceMarks,
   type PaceTrack,
-  type ReadyInput,
 } from './checks.ts';
 import {
   foldLivenessSample,
@@ -163,7 +162,7 @@ export class WardenLivenessMonitor {
   /** The last launch announced for each ferret, ever this run: a gate refuses an act planned before it. */
   private readonly lastLaunch = new Map<string, number>();
   private readonly paces = new Map<string, PaceTrack>();
-  private readonly marks = new Map<string, { launchedAtMs?: number; compactedAtMs?: number }>();
+  private readonly marks = new Map<string, GraceMarks>();
   /**
    * Valid observation of silence since the resume words were delivered, per ferret: milliseconds on the monotonic clock, KEYED to
    * the episode (`pressedAt`) — a window of one episode is never another's.
@@ -204,18 +203,24 @@ export class WardenLivenessMonitor {
     this.marks.set(sessionId, { launchedAtMs: nowMs });
   }
 
-  /** Sign-in/compaction grace only delays the existing clocks. It never ends a ladder episode. */
+  /** A burst of reports is ONE compaction episode, with at most ten minutes of continuous grace. */
   compacted(sessionId: string): void {
-    this.marks.set(sessionId, { ...this.marks.get(sessionId), compactedAtMs: this.ports.nowMs() });
+    const now = this.ports.nowMs(),
+      before = this.marks.get(sessionId);
+    const continuous =
+      before?.compactedAtMs !== undefined &&
+      now >= before.compactedAtMs &&
+      now - before.compactedAtMs <= GRACE_AFTER_COMPACTION_SECONDS * 1000;
+    this.marks.set(sessionId, {
+      ...before,
+      compactedAtMs: now,
+      compactionBeganAtMs: continuous ? (before.compactionBeganAtMs ?? before.compactedAtMs) : now,
+    });
   }
 
-  checks(sessionId: string, ready: ReadyInput = {}): FerretChecks {
-    return ferretChecks(
-      { nowMs: this.ports.nowMs(), ...this.marks.get(sessionId), firstSign: false },
-      this.ledger(sessionId),
-      this.paces.get(sessionId)?.pace,
-      ready,
-    );
+  inGrace(sessionId: string): boolean {
+    const end = graceUntilMs(this.marks.get(sessionId) ?? {});
+    return end !== undefined && this.ports.nowMs() < end;
   }
 
   isCompacting(sessionId: string): boolean {
@@ -288,6 +293,12 @@ export class WardenLivenessMonitor {
     const nowMs = this.ports.nowMs();
     const mono = this.ports.monotonicMs?.() ?? nowMs;
     // Late by EITHER clock: a starved host (monotonic) and a clock that was set (wall) both leave time nobody observed.
+    const wallGap = this.lastTickMs === undefined ? undefined : nowMs - this.lastTickMs;
+    const monoGap = this.lastMono === undefined ? undefined : mono - this.lastMono;
+    const clockJumped =
+      (wallGap !== undefined && wallGap < 0) ||
+      (monoGap !== undefined && monoGap < 0) ||
+      (wallGap !== undefined && monoGap !== undefined && Math.abs(wallGap - monoGap) >= LIVENESS_LAG_MS);
     const late =
       (this.lastTickMs !== undefined && nowMs - this.lastTickMs - this.tickSeconds * 1000 >= LIVENESS_LAG_MS) ||
       (this.lastMono !== undefined && mono - this.lastMono - this.tickSeconds * 1000 >= LIVENESS_LAG_MS);
@@ -325,19 +336,25 @@ export class WardenLivenessMonitor {
       // A launch announced since the last look: the clock began then, not at this look.
       const folded = launchMs === undefined ? looked : { ...looked, anchorAt: new Date(launchMs).toISOString() };
       const anchored = late ? { ...folded, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : folded;
-      this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn));
       // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
       // their conversation. (Its helpers used to look like a live subprocess and hid this.)
       const handedBack = target.waiting || target.mode === 'interactive';
-      const grace = startedCheck({ nowMs, ...this.marks.get(target.id), firstSign: true }).state === 'grace';
+      const grace = this.inGrace(target.id);
       const ownerHeld = await this.held(target.id);
+      const lookWall = this.ports.nowMs() - nowMs;
+      const lookMono = (this.ports.monotonicMs?.() ?? this.ports.nowMs()) - mono;
+      const timely = lookWall >= 0 && lookMono >= 0 && lookWall < LIVENESS_LAG_MS && lookMono < LIVENESS_LAG_MS;
       const suspended =
         late ||
+        !timely ||
         handedBack ||
         waitingOnOwner(target.turnState, false) ||
         declaredLongWork(target, nowMs) ||
         grace ||
         ownerHeld;
+      const normal =
+        !suspended && !clockJumped && (sample.paneHash !== undefined || sample.transcriptHash !== undefined);
+      this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn, normal));
       const step = reflexStep(anchored, nowMs, this.settings(target), {
         nudgeAllowed: options.nudgeAllowed,
         suspended,

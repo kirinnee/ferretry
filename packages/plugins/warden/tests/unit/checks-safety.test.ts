@@ -57,56 +57,6 @@ test.each(['held', 'unreadable'] as const)('%s stays protected throughout a quie
   expect(events).toEqual([]);
 });
 
-test('a learned fast pace cannot shorten a configured frozen wait', async () => {
-  let now = NOW,
-    transcript = 'first';
-  const monitor = new WardenLivenessMonitor(
-    {
-      targets: async () => [{ ...target, killAfterSeconds: 1800 }],
-      sample: async (): Promise<LivenessSample> => ({ paneHash: 'same', transcriptHash: transcript }),
-      nowMs: () => now,
-    },
-    30,
-  );
-  for (let i = 0; i <= 6; i++) {
-    transcript = `t${i}`;
-    await monitor.tick({ nudgeAllowed: true });
-    now += 30000;
-  }
-  expect(monitor.checks('f').progress.hungAfterSeconds).toBe(600);
-  const events: string[] = [];
-  for (let i = 7; i <= 67; i++) {
-    for (const e of await monitor.tick({ nudgeAllowed: true })) events.push(`${i}:${e.kind}`);
-    now += 30000;
-  }
-  expect(events).toEqual(['16:nudge', '67:frozen']);
-});
-
-test('pace and grace are forgotten when a ferret leaves the watched fleet', async () => {
-  let now = NOW,
-    present = true,
-    hash = 'first';
-  const monitor = new WardenLivenessMonitor(
-    {
-      targets: async () => (present ? [target] : []),
-      sample: async () => ({ paneHash: 'same', transcriptHash: hash }),
-      nowMs: () => now,
-    },
-    30,
-  );
-  monitor.launched('f');
-  for (let i = 0; i < 7; i++) {
-    hash = `t${i}`;
-    await monitor.tick({ nudgeAllowed: true });
-    now += 30000;
-  }
-  expect(monitor.checks('f').progress.hungAfterSeconds).toBe(600);
-  present = false;
-  await monitor.tick({ nudgeAllowed: true });
-  expect(monitor.checks('f').progress.hungAfterSeconds).toBeUndefined();
-  expect(monitor.checks('f').started.state).toBe('not-started');
-});
-
 test('renewed sign-in/compaction grace is wired onto the internal subsystem port', async () => {
   const { createWardenSubsystem } = await import('../../daemon/subsystem.ts');
   const { FakeFerrets } = await import('@ferretry/core-ferrets/contract/testing');
@@ -137,7 +87,8 @@ test('a failed sample leaves no invented progress in the three checks', async ()
     30,
   );
   expect(await monitor.tick({ nudgeAllowed: true })).toEqual([]);
-  expect(monitor.checks('f').progress).toEqual({ hung: false });
+  expect(monitor.inGrace('f')).toBe(false);
+  expect(monitor.ledger('f')).toEqual({});
 });
 
 test('an unreadable queued-nudge receipt cannot advance the ladder', async () => {
@@ -165,5 +116,5 @@ test('an unreadable queued-nudge receipt cannot advance the ladder', async () =>
   }
   expect(events.some(event => event.kind === 'interrupt')).toBe(false);
   expect(monitor.ladderStep('f')).toBeUndefined();
-  expect(monitor.checks('f').started.state).toBe('not-started');
+  expect(monitor.inGrace('f')).toBe(false);
 });

@@ -1,195 +1,110 @@
-import { describe, it } from 'bun:test';
-import should from 'should';
+import { expect, test } from 'bun:test';
 import {
   compactionOpen,
-  ferretChecks,
   foldPace,
-  GRACE_AFTER_COMPACTION_SECONDS,
-  GRACE_AFTER_LAUNCH_SECONDS,
   graceUntilMs,
-  HUNG_FLOOR_SECONDS,
   hungAfterSeconds,
-  MIN_PACE_SAMPLES,
   notReadyReason,
-  type Pace,
-  type PaceTrack,
-  startedCheck,
   strongStamp,
+  GRACE_AFTER_LAUNCH_SECONDS,
+  GRACE_AFTER_COMPACTION_SECONDS,
+  MAX_COMPACTION_GRACE_SECONDS,
+  HUNG_FLOOR_SECONDS,
+  HUNG_CEILING_SECONDS,
+  MAX_PACE_GAP_SECONDS,
+  MIN_PACE_SAMPLES,
+  type PaceTrack,
 } from '../../daemon/lib/checks.ts';
+const NOW = Date.parse('2026-12-20T01:00:00Z'),
+  at = (s: number) => new Date(NOW + s * 1000).toISOString();
 
-const NOW = Date.parse('2026-12-19T20:00:00.000Z');
-const at = (seconds: number): string => new Date(NOW + seconds * 1000).toISOString();
-
-describe('the strongest life sign of a ledger', () => {
-  it('should be the newest of the transcript, token and counter stamps, and none when there are none', () => {
-    // Act / Assert
-    should(strongStamp({})).be.undefined();
-    should(strongStamp({ lastTranscriptAt: at(10), lastTokenAdvanceAt: at(30), lastCounterAdvanceAt: at(20) })).equal(
-      at(30),
-    );
-    // A screen change and a subprocess are not strong signs.
-    should(strongStamp({ lastPaneChangeAt: at(50), lastSubprocessAt: at(60) })).be.undefined();
-    should(strongStamp({ lastTranscriptAt: 'not a time' })).be.undefined();
-  });
+test('only the newest valid transcript, token or counter stamp is a strong sign', () => {
+  expect(strongStamp({})).toBeUndefined();
+  expect(strongStamp({ lastTranscriptAt: at(10), lastTokenAdvanceAt: at(30), lastCounterAdvanceAt: at(20) })).toBe(
+    at(30),
+  );
+  expect(strongStamp({ lastPaneChangeAt: at(50), lastSubprocessAt: at(60) })).toBeUndefined();
+  expect(strongStamp({ lastTranscriptAt: 'invalid' })).toBeUndefined();
 });
-
-describe("a ferret's own pace", () => {
-  it('should learn a gap from two strong life signs of the same turn, and average the next ones', () => {
-    // Arrange
-    const first = foldPace(undefined, { lastTranscriptAt: at(0) }, 1);
-
-    // Act
-    const second = foldPace(first, { lastTranscriptAt: at(100) }, 1);
-    const third = foldPace(second, { lastTranscriptAt: at(300) }, 1);
-
-    // Assert
-    should(first).deepEqual({ turn: 1, lastStrongAt: at(0) });
-    should(second.pace).deepEqual({ gapSeconds: 100, samples: 1 });
-    should(third.pace?.samples).equal(2);
-    should(third.pace?.gapSeconds).be.approximately(130, 0.001);
-  });
-
-  it('should keep the pace and measure nothing across a turn, where the idle time is the owner’s', () => {
-    // Arrange
-    const learned: PaceTrack = { turn: 1, lastStrongAt: at(0), pace: { gapSeconds: 60, samples: 3 } };
-
-    // Act
-    const next = foldPace(learned, { lastTranscriptAt: at(3600) }, 2);
-
-    // Assert
-    should(next).deepEqual({ turn: 2, lastStrongAt: at(3600), pace: { gapSeconds: 60, samples: 3 } });
-  });
-
-  it('should change nothing when no new sign arrived or the ledger holds none', () => {
-    // Arrange
-    const learned: PaceTrack = { turn: 1, lastStrongAt: at(100), pace: { gapSeconds: 60, samples: 3 } };
-
-    // Act / Assert
-    should(foldPace(learned, { lastTranscriptAt: at(100) }, 1)).deepEqual(learned);
-    should(foldPace(learned, { lastTranscriptAt: at(40) }, 1)).deepEqual(learned);
-    should(foldPace(learned, {}, 1)).deepEqual(learned);
-    should(foldPace(learned, {}, 2)).deepEqual({ turn: 2, pace: learned.pace });
-    should(foldPace(undefined, {}, 1)).deepEqual({ turn: 1 });
-    should(foldPace({ turn: 1 }, { lastTranscriptAt: at(5) }, 1)).deepEqual({ turn: 1, lastStrongAt: at(5) });
-  });
-
-  it('should preserve a slow ferret’s measured gap without an invented ceiling', () => {
-    // Arrange
-    const first = foldPace(undefined, { lastTranscriptAt: at(0) }, 1);
-
-    // Act
-    const stalled = foldPace(first, { lastTranscriptAt: at(10 * 3600) }, 1);
-
-    // Assert
-    should(stalled.pace?.gapSeconds).equal(10 * 3600);
-  });
-
-  it('should call a ferret hung only on a pace it has learned, at three gaps with a ten minute floor', () => {
-    // Arrange
-    const pace = (gapSeconds: number, samples = MIN_PACE_SAMPLES): Pace => ({ gapSeconds, samples });
-
-    // Act / Assert
-    should(hungAfterSeconds(undefined)).be.undefined();
-    should(hungAfterSeconds(pace(60, MIN_PACE_SAMPLES - 1))).be.undefined();
-    should(hungAfterSeconds(pace(30))).equal(HUNG_FLOOR_SECONDS);
-    should(hungAfterSeconds(pace(15 * 60))).equal(45 * 60);
-    should(hungAfterSeconds(pace(50 * 60))).equal(150 * 60);
-  });
+test('normal observed strong signs learn gaps within the same turn', () => {
+  const first = foldPace(undefined, { lastTranscriptAt: at(0) }, 1),
+    second = foldPace(first, { lastTranscriptAt: at(100) }, 1),
+    third = foldPace(second, { lastTranscriptAt: at(300) }, 1);
+  expect(first).toEqual({ turn: 1, lastStrongAt: at(0) });
+  expect(second.pace).toEqual({ gapSeconds: 100, samples: 1 });
+  expect(third.pace?.gapSeconds).toBeCloseTo(130);
+  expect(third.pace?.samples).toBe(2);
 });
-
-describe('the started check', () => {
-  it('should be in grace for three minutes after a launch and two after a compaction, the later window winning', () => {
-    // Act / Assert
-    should(graceUntilMs({})).be.undefined();
-    should(graceUntilMs({ launchedAtMs: NOW })).equal(NOW + GRACE_AFTER_LAUNCH_SECONDS * 1000);
-    should(graceUntilMs({ compactedAtMs: NOW })).equal(NOW + GRACE_AFTER_COMPACTION_SECONDS * 1000);
-    should(graceUntilMs({ launchedAtMs: NOW, compactedAtMs: NOW + 120_000 })).equal(NOW + 240_000);
-    should(startedCheck({ nowMs: NOW + 60_000, launchedAtMs: NOW, firstSign: false })).deepEqual({
-      state: 'grace',
-      untilMs: NOW + 180_000,
-    });
-    should(startedCheck({ nowMs: NOW + 60_000, launchedAtMs: NOW, firstSign: true }).state).equal('grace');
+test('a new turn retains pace but never learns the idle interval', () => {
+  const previous: PaceTrack = { turn: 1, lastStrongAt: at(0), pace: { gapSeconds: 60, samples: 3 } };
+  expect(foldPace(previous, { lastTranscriptAt: at(3600) }, 2)).toEqual({
+    turn: 2,
+    lastStrongAt: at(3600),
+    pace: previous.pace,
   });
-
-  it('should say started once the window passed and the ferret showed life, and not started when it never did', () => {
-    // Act / Assert
-    should(startedCheck({ nowMs: NOW + 181_000, launchedAtMs: NOW, firstSign: true })).deepEqual({ state: 'started' });
-    should(startedCheck({ nowMs: NOW + 181_000, launchedAtMs: NOW, firstSign: false })).deepEqual({
-      state: 'not-started',
-    });
-    // A launch this run never heard of has no window.
-    should(startedCheck({ nowMs: NOW, firstSign: true })).deepEqual({ state: 'started' });
-  });
+  expect(foldPace(previous, {}, 2)).toEqual({ turn: 2, pace: previous.pace });
 });
-
-describe('the ready check', () => {
-  it('should be ready with nothing asked, and say why it is not for a prompt, a dialog, a permission or a question', () => {
-    // Act / Assert
-    should(notReadyReason({ turnState: 'working' })).be.undefined();
-    should(notReadyReason({})).be.undefined();
-    const waiting = 'it is waiting on a prompt, a dialog or a permission';
-    should(notReadyReason({ turnState: 'needs-input' })).equal(waiting);
-    should(notReadyReason({ permissionRequest: {} })).equal(waiting);
-    should(notReadyReason({ dialog: {} })).equal(waiting);
-    should(notReadyReason({ prompt: 'Yes/No' })).equal(waiting);
-  });
-
-  it('should not be ready while a compaction runs, and be ready again once its window ends', () => {
-    // Act / Assert
-    should(notReadyReason({ compacting: true })).equal('it is compacting its conversation');
-    should(compactionOpen({ nowMs: NOW })).be.false();
-    should(compactionOpen({ nowMs: NOW + 60_000, compactedAtMs: NOW })).be.true();
-    should(compactionOpen({ nowMs: NOW + 121_000, compactedAtMs: NOW })).be.false();
-  });
+test('missing, unchanged and backwards evidence cannot teach a gap', () => {
+  const previous: PaceTrack = { turn: 1, lastStrongAt: at(100), pace: { gapSeconds: 60, samples: 3 } };
+  expect(foldPace(previous, { lastTranscriptAt: at(100) }, 1)).toEqual(previous);
+  expect(foldPace(previous, { lastTranscriptAt: at(40) }, 1)).toEqual(previous);
+  expect(foldPace(previous, {}, 1)).toEqual(previous);
+  expect(foldPace(undefined, {}, 1)).toEqual({ turn: 1 });
+  expect(foldPace({ turn: 1 }, { lastTranscriptAt: at(5) }, 1)).toEqual({ turn: 1, lastStrongAt: at(5) });
 });
-
-describe('all three checks of one ferret', () => {
-  it('should answer started, progress and ready together, a ferret with progress still not being ready', () => {
-    // Arrange
-    const pace: Pace = { gapSeconds: 60, samples: MIN_PACE_SAMPLES };
-
-    // Act
-    const checks = ferretChecks({ nowMs: NOW, firstSign: false }, { lastTranscriptAt: at(-60) }, pace, {
-      dialog: {},
-    });
-
-    // Assert
-    should(checks).deepEqual({
-      started: { state: 'started' },
-      progress: { quietSeconds: 60, hungAfterSeconds: HUNG_FLOOR_SECONDS, hung: false },
-      ready: { ready: false, reason: 'it is waiting on a prompt, a dialog or a permission' },
-    });
-  });
-
-  it('should call a ferret hung past its own limit, and hold judgement without a learned pace or a sign', () => {
-    // Arrange
-    const pace: Pace = { gapSeconds: 60, samples: MIN_PACE_SAMPLES };
-
-    // Act
-    const hung = ferretChecks({ nowMs: NOW, firstSign: true }, { lastTranscriptAt: at(-700) }, pace, {});
-    const unlearned = ferretChecks({ nowMs: NOW, firstSign: true }, { lastTranscriptAt: at(-700) }, undefined, {});
-    const blank = ferretChecks({ nowMs: NOW, firstSign: false }, undefined, undefined, {});
-
-    // Assert
-    should(hung.progress.hung).be.true();
-    should(unlearned.progress).deepEqual({ quietSeconds: 700, hung: false });
-    should(blank).deepEqual({
-      started: { state: 'not-started' },
-      progress: { hung: false },
-      ready: { ready: true },
-    });
-  });
-
-  it('should read a compaction in grace as not ready, unless the caller says otherwise', () => {
-    // Act
-    const during = ferretChecks({ nowMs: NOW, compactedAtMs: NOW - 30_000, firstSign: true }, undefined, undefined, {});
-    const said = ferretChecks({ nowMs: NOW, compactedAtMs: NOW - 30_000, firstSign: true }, undefined, undefined, {
-      compacting: false,
-    });
-
-    // Assert
-    should(during.ready).deepEqual({ ready: false, reason: 'it is compacting its conversation' });
-    should(during.started.state).equal('grace');
-    should(said.ready).deepEqual({ ready: true });
-  });
+test('an abnormal look breaks learning until a new strong sign establishes another baseline', () => {
+  const previous: PaceTrack = { turn: 1, lastStrongAt: at(0), pace: { gapSeconds: 100, samples: 5 } };
+  const blocked = foldPace(previous, { lastTranscriptAt: at(1000) }, 1, false);
+  expect(blocked).toEqual({ turn: 1, skipThrough: at(1000), pace: previous.pace });
+  expect(foldPace(blocked, {}, 1)).toEqual(blocked);
+  expect(foldPace(blocked, { lastTranscriptAt: at(900) }, 1)).toEqual(blocked);
+  expect(foldPace(blocked, { lastTranscriptAt: at(1000) }, 1)).toEqual(blocked);
+  const fresh = foldPace(blocked, { lastTranscriptAt: at(2000) }, 1);
+  expect(fresh).toEqual({ turn: 1, lastStrongAt: at(2000), pace: previous.pace });
+  expect(foldPace(fresh, { lastTranscriptAt: at(2100) }, 1).pace).toEqual({ gapSeconds: 100, samples: 6 });
+  expect(foldPace(undefined, {}, 1, false)).toEqual({ turn: 1 });
+});
+test('one three-hour gap after twenty short ones cannot teach more than twenty minutes or exceed the one-hour limit', () => {
+  let track: PaceTrack | undefined;
+  for (let i = 0; i <= 20; i++) track = foldPace(track, { lastTranscriptAt: at(i * 30) }, 1);
+  const after = foldPace(track, { lastTranscriptAt: at(600 + 3 * 3600) }, 1);
+  expect(after.pace!.gapSeconds).toBeLessThanOrEqual(MAX_PACE_GAP_SECONDS);
+  expect(hungAfterSeconds(after.pace)!).toBeLessThanOrEqual(HUNG_CEILING_SECONDS);
+  expect(after.pace!.samples).toBe(21);
+});
+test('only a learned pace contributes a limit, bounded by ten and sixty minutes', () => {
+  const pace = (gapSeconds: number, samples = MIN_PACE_SAMPLES) => ({ gapSeconds, samples });
+  expect(hungAfterSeconds(undefined)).toBeUndefined();
+  expect(hungAfterSeconds(pace(60, 4))).toBeUndefined();
+  expect(hungAfterSeconds(pace(30))).toBe(HUNG_FLOOR_SECONDS);
+  expect(hungAfterSeconds(pace(900))).toBe(2700);
+  expect(hungAfterSeconds(pace(10000))).toBe(HUNG_CEILING_SECONDS);
+});
+test('launch and compaction grace use the later deadline, with a hard cap on consecutive compaction reports', () => {
+  expect(graceUntilMs({})).toBeUndefined();
+  expect(graceUntilMs({ launchedAtMs: NOW })).toBe(NOW + GRACE_AFTER_LAUNCH_SECONDS * 1000);
+  expect(graceUntilMs({ compactedAtMs: NOW })).toBe(NOW + GRACE_AFTER_COMPACTION_SECONDS * 1000);
+  expect(graceUntilMs({ launchedAtMs: NOW, compactedAtMs: NOW + 120000 })).toBe(NOW + 240000);
+  expect(graceUntilMs({ compactionBeganAtMs: NOW, compactedAtMs: NOW + 590000 })).toBe(
+    NOW + MAX_COMPACTION_GRACE_SECONDS * 1000,
+  );
+});
+test('readiness holds only inside the bounded compaction window, never for launch grace alone', () => {
+  expect(compactionOpen({ nowMs: NOW })).toBe(false);
+  expect(compactionOpen({ nowMs: NOW, launchedAtMs: NOW })).toBe(false);
+  expect(compactionOpen({ nowMs: NOW + 60000, compactedAtMs: NOW })).toBe(true);
+  expect(compactionOpen({ nowMs: NOW + 121000, compactedAtMs: NOW })).toBe(false);
+  expect(compactionOpen({ nowMs: NOW + 600000, compactedAtMs: NOW + 590000, compactionBeganAtMs: NOW })).toBe(false);
+});
+test('a prompt, dialog, permission or question refuses readiness before any ladder message', () => {
+  expect(notReadyReason({})).toBeUndefined();
+  expect(notReadyReason({ turnState: 'working' })).toBeUndefined();
+  for (const input of [
+    { turnState: 'needs-input' as const },
+    { permissionRequest: {} },
+    { dialog: {} },
+    { prompt: 'Yes/No' },
+  ])
+    expect(notReadyReason(input)).toBe('it is waiting on a prompt, a dialog or a permission');
+  expect(notReadyReason({ compacting: true })).toBe('it is compacting its conversation');
 });
