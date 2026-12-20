@@ -174,9 +174,10 @@ export class SessionSpendReader {
         ...(whole
           ? {}
           : {
-              note: read.stalled
-                ? (read.note ?? 'Reading paused at an incomplete or oversized record.')
-                : `Read ${String(Math.min(99, Math.floor((fold.offset / Math.max(1, fold.size)) * 100)))}% of its transcript so far; the rest is being read.`,
+              note:
+                read.stalled || fold.incompleteUsage
+                  ? (read.note ?? 'Reading paused at an incomplete or oversized record.')
+                  : `Read ${String(Math.min(99, Math.floor((fold.offset / Math.max(1, fold.size)) * 100)))}% of its transcript so far; the rest is being read.`,
             }),
         turns: fold.totals.turns,
         calls: fold.totals.calls,

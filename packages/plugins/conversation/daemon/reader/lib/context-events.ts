@@ -29,6 +29,7 @@ export type ContextStreamResult =
   | { readonly kind: 'stale' }
   | {
       readonly kind: 'read';
+      readonly incompleteUsage?: boolean;
       readonly events: readonly TranscriptEvent[];
       readonly from: number;
       readonly end: number;
@@ -333,6 +334,7 @@ export class ContextEventReads {
       end: read.end,
       size: read.size,
       events,
+      ...(read.incompleteUsage ? { incompleteUsage: true } : {}),
       ...(read.spendFromOffset === undefined ? {} : { spendFromOffset: read.spendFromOffset }),
       ...(read.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: read.ownerCreatedAt }),
       ...(read.checkpoint === undefined ? {} : { checkpoint: read.checkpoint }),

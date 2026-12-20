@@ -349,6 +349,8 @@ export class CodexTranscriptParser implements TranscriptParser {
     }
 
     if (recordType === 'event_msg' && itemType === 'token_count') {
+      // Rate-limit-only notifications carry no usage record to account for.
+      if (payload.info === null || payload.info === undefined) return { events, issues, recognized: true };
       const info = transcriptObject(payload.info) ?? {};
       const last = transcriptObject(info.last_token_usage) ?? {};
       const sessionTotalTokens = transcriptNumber(transcriptObject(info.total_token_usage)?.total_tokens);
@@ -371,7 +373,7 @@ export class CodexTranscriptParser implements TranscriptParser {
         cacheCreationInputTokens,
         reasoningTokens,
       ].filter((value): value is number => value !== undefined);
-      if (tokenValues.length === 0 || tokenValues.every(value => value === 0)) {
+      if ([grossInputTokens, outputTokens, cachedInputTokens, reasoningTokens].every(value => value === 0)) {
         return { events, issues, recognized: true };
       }
       const contextParts = [grossInputTokens, outputTokens].filter((value): value is number => value !== undefined);

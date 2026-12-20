@@ -566,3 +566,18 @@ describe('names a transcript chooses are never trusted as keys', () => {
     expect(Object.keys(fold.pending)).toEqual([]);
   });
 });
+
+for (const harness of ['claude-code', 'codex']) {
+  test(`${harness}: incomplete required counters are never priced as zero beside a good request`, () => {
+    // Arrange
+    const subject = emptyFold();
+    const good = usage(1, { harness, reasoning: 0, messageId: 'good' });
+    const bad = usage(2, { harness, input: undefined, reasoning: 0, messageId: 'incomplete' });
+    // Act
+    foldEvents(subject, [good, bad], CATALOG);
+    // Assert
+    expect(subject.incompleteUsage).toBe(true);
+    expect(subject.totals.calls).toBe(1);
+    expect(Object.keys(subject.requests)).toEqual(['request:good']);
+  });
+}

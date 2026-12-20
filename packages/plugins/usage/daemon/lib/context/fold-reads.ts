@@ -164,6 +164,7 @@ export class FoldReads {
         };
       fold.spendFromOffset = read.spendFromOffset;
       fold.ownerCreatedAt = read.ownerCreatedAt;
+      fold.incompleteUsage ||= read.incompleteUsage === true;
       foldEvents(fold, read.events, catalog);
       const moved = read.end - read.from;
       budget.bytes -= moved;
@@ -183,10 +184,11 @@ export class FoldReads {
       if (read.end >= read.size)
         return {
           fold,
-          status: 'read',
+          status: fold.incompleteUsage ? 'partial' : 'read',
           limited: false,
-          note:
-            fold.carriedCalls === 0
+          note: fold.incompleteUsage
+            ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
+            : fold.carriedCalls === 0
               ? undefined
               : `${String(fold.carriedCalls)} earlier calls came with this conversation and are not counted as tokens or cost spent by this ferret.`,
         };

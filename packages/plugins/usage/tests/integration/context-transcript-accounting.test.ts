@@ -96,7 +96,7 @@ const CATALOGS: readonly ModelPriceCatalog[] = [
 ];
 
 async function boot(
-  records: readonly object[],
+  records: readonly (object | string)[],
   format = 'codex',
   spendFromOffset?: number,
   birth = stamp(0),
@@ -107,12 +107,14 @@ async function boot(
   const fake = new FakeFerrets();
   const add = (
     name: FerretId,
-    lines: readonly object[],
+    lines: readonly (object | string)[],
     ownerCreatedAt: Instant,
     parent?: FerretId,
     offset?: number,
   ) => {
-    const bytes = new TextEncoder().encode(`${lines.map(r => JSON.stringify(r)).join('\n')}\n`);
+    const bytes = new TextEncoder().encode(
+      `${lines.map(r => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')}\n`,
+    );
     handles.set(name, {
       format,
       file: `invented-file-${name}`,
@@ -459,3 +461,46 @@ describe('real transcript records through Conversation and both Usage views', ()
     }
   });
 });
+
+for (const format of ['claude', 'codex']) {
+  for (const invalidJson of [false, true]) {
+    test(`${format}: a good request beside ${invalidJson ? 'invalid JSON' : 'missing usage'} stays a visible floor in both views`, async () => {
+      // Arrange
+      const good = format === 'claude' ? [human(0), reply(1, 'complete', 100, 900, 0, 20)] : CODEX.slice(0, 4);
+      const incomplete =
+        format === 'claude'
+          ? {
+              ...reply(4, 'missing', 10, 20, 0, 5),
+              message: { ...reply(4, 'missing', 10, 20, 0, 5).message, usage: { input_tokens: 10 } },
+            }
+          : record(4, 'event_msg', {
+              type: 'token_count',
+              info: {
+                total_token_usage: { total_tokens: 2040 },
+                last_token_usage: { input_tokens: 1000, output_tokens: 20, reasoning_output_tokens: 5 },
+              },
+            });
+      const { h, id } = await boot([...good, invalidJson ? '{broken complete JSON' : incomplete], format);
+      try {
+        // Act
+        const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+        const view = response.json<ContextAnalysis>();
+        const api = h.provided(UsagePort);
+        let spend = (await api.sessionSpend([id])).get(id);
+        for (let n = 0; n < 200 && spend?.status === 'pending'; n++) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          spend = (await api.sessionSpend([id])).get(id);
+        }
+        // Assert
+        expect(response.status).toBe(200);
+        expect(view.kpis).toMatchObject({ calls: 1, tokensIn: 1000, tokensOut: 20 });
+        expect(view.partial?.why.toLowerCase()).toContain('incomplete usage records');
+        expect(view.members[0]?.status).toBe('partial');
+        expect(spend).toMatchObject({ status: 'partial', calls: 1, cost: view.kpis.cost });
+        if (spend?.status === 'partial') expect(spend.note?.toLowerCase()).toContain('incomplete usage records');
+      } finally {
+        await h.stop();
+      }
+    });
+  }
+}

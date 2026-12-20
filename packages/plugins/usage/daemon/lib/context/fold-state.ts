@@ -130,6 +130,7 @@ export interface FerretFold {
   spendFromOffset: number | undefined;
   ownerCreatedAt: string | undefined;
   accountingDoubt: string | undefined;
+  incompleteUsage: boolean;
   sawOwnedUsage: boolean;
   carriedCalls: number;
   hasUnnamedUsage: boolean;
@@ -177,6 +178,7 @@ export const emptyFold = (): FerretFold => ({
   spendFromOffset: 0,
   ownerCreatedAt: undefined,
   accountingDoubt: undefined,
+  incompleteUsage: false,
   sawOwnedUsage: false,
   carriedCalls: 0,
   hasUnnamedUsage: false,

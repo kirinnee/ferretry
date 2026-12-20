@@ -157,12 +157,12 @@ describe('the context events of a transcript', () => {
     expect(kinds).toContain('compaction');
 
     const call = page.events.find(event => event.kind === 'tool-call' && event.tool === 'Bash');
+    const callId = (call as { callId: string }).callId;
     expect(call).toMatchObject({ target: 'deploy', callId: expect.any(String) });
     const read = page.events.find(event => event.kind === 'tool-call' && event.tool === 'Read');
     expect(read).toMatchObject({ target: 'handlers.ts' });
     const result = page.events.find(event => event.kind === 'tool-result');
-    expect(result).toMatchObject({ callId: expect.any(String), isError: false });
-    expect((result as { callId: string }).callId).toBe((call as { callId: string }).callId);
+    expect(result).toMatchObject({ callId, isError: false });
     expect(raw).not.toContain('tool-1');
     expect(raw).not.toContain('m-1');
     expect((result as { bytes: number }).bytes).toBeGreaterThan(0);

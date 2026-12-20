@@ -143,17 +143,19 @@ export class ContextAnalyzer {
       const limited = reads.filter(read => read.limited).length;
       const uncertain = reads.filter(read => read.status === 'unreadable').length;
       const stalled = reads.filter(read => read.stalled).length;
+      const incomplete = reads.some(read => read.fold.incompleteUsage);
       return assembleContext({
         ferret: root,
         scope,
         now: this.deps.nowMs(),
         folded,
         partial:
-          limited === 0 && uncertain === 0 && stalled === 0
+          limited === 0 && uncertain === 0 && stalled === 0 && !incomplete
             ? null
             : {
-                why:
-                  uncertain > 0
+                why: incomplete
+                  ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
+                  : uncertain > 0
                     ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage figures; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}${stalled > 0 ? ' Some readers are paused at an incomplete or oversized record.' : ''}`
                     : stalled > 0
                       ? 'Reading is paused at an incomplete or oversized record. Figures cover only the validated prefixes; a later request retries after a minute.'

@@ -133,5 +133,7 @@ export interface ContextEventPage {
   readonly end: number;
   /** The file's size when the page was read: `end < size` means more is owed. */
   readonly size: number;
+  /** A complete malformed accounting record was skipped; figures are a floor. */
+  readonly incompleteUsage?: boolean;
   readonly events: readonly ContextEvent[];
 }

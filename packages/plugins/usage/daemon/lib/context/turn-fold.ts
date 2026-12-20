@@ -178,6 +178,17 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
     return;
   }
   const event = { ...raw, model: raw.model ?? fold.settings.model, harness: raw.harness ?? fold.settings.harness };
+  const required = [
+    event.input,
+    event.output,
+    event.cacheRead,
+    ...(event.cachePolicy === 'write-ttl' ? [event.cacheWrite] : []),
+    ...(event.cachePolicy === 'read-only' ? [event.reasoning] : []),
+  ];
+  if (required.some(value => value === undefined || !Number.isSafeInteger(value) || value < 0)) {
+    fold.incompleteUsage = true;
+    return;
+  }
   const inherited = inheritedCall(fold, event);
   if (fold.accountingDoubt !== undefined) return;
   if (event.sessionTotal !== undefined) {
