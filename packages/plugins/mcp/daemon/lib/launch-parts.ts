@@ -427,11 +427,18 @@ function errorKind(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }
 
-/** Where it was thrown: the stack's first frame (a function and a path, no values), so the host log points at the cause. */
+/**
+ * Where it was thrown: the stack's first frame (a function and a path, no values), so the host log points at the cause. The stack
+ * BEGINS with the error's own header (its type and its message, which can be several lines and can hold a line that reads
+ * `at <value>`), so the header is cut off first; a stack that does not begin with it is not read at all.
+ */
 function errorSite(error: unknown): string | undefined {
-  if (!(error instanceof Error)) return undefined;
+  if (!(error instanceof Error) || error.stack === undefined) return undefined;
+  const header = error.message === '' ? error.name : `${error.name}: ${error.message}`;
+  if (!error.stack.startsWith(header)) return undefined;
   return error.stack
-    ?.split('\n')
+    .slice(header.length)
+    .split('\n')
     .find(line => line.trimStart().startsWith('at '))
     ?.trim();
 }

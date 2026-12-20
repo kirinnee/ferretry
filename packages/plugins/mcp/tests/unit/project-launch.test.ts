@@ -802,6 +802,57 @@ describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
     expect(JSON.stringify(lines)).not.toContain('fixture-private-text');
   });
 
+  test('a message with a line that reads `at SECRET` is never taken for the throw site', async () => {
+    const lines: Array<Record<string, unknown> | undefined> = [];
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw new TypeError('read failed\n    at SECRET-VALUE (/repo/.mcp.json:1:1)\nat SECRET-TWO');
+        },
+      },
+      log: { warn: (_message, fields) => void lines.push(fields) },
+    });
+
+    await launch.parts(spec(REPO, 'codex')).catch(() => undefined);
+
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0]?.at)).toStartWith('at ');
+    expect(String(lines[0]?.at)).not.toContain('SECRET');
+    expect(JSON.stringify(lines)).not.toContain('SECRET');
+  });
+
+  test('a stack that does not begin with the error’s own header is read for no site at all', async () => {
+    const lines: Array<Record<string, unknown> | undefined> = [];
+    const failure = new TypeError('first');
+    failure.message = 'changed\nat SECRET-VALUE';
+    failure.stack = 'unrelated\nat SECRET-VALUE (/repo/.mcp.json:1:1)';
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw failure;
+        },
+      },
+      log: { warn: (_message, fields) => void lines.push(fields) },
+    });
+
+    await launch.parts(spec(REPO, 'codex')).catch(() => undefined);
+
+    expect(lines).toEqual([expect.objectContaining({ error: 'TypeError', at: undefined })]);
+    expect(JSON.stringify(lines)).not.toContain('SECRET');
+  });
+
   test('a thrown non-Error is logged by its type alone, with no throw site', async () => {
     const lines: Array<Record<string, unknown> | undefined> = [];
     const launch = new McpLaunchParts({
