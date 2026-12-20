@@ -93,6 +93,24 @@ describe('the list over a copy', () => {
     expect(ids(root)).toEqual(['a-1']);
   });
 
+  it('a locked machine offers Unlock whatever the list shows: with no saved copy, and after the old read is refused too', async () => {
+    const fake = fakeSync();
+    fake.setLink('locked');
+    const daemon = listDaemon([]);
+    const root = await draw(fake, daemon);
+    expect(root.querySelector('[role="progressbar"]')).toBeNull();
+    expect(root.querySelector('[data-sbar-link="locked"] p')?.textContent).toBe('Locked. Unlock to update.');
+    await click(root.querySelector('[data-sbar-unlock]'), 'the Unlock button');
+    expect(fake.calls.unlock).toBe(1);
+    // The stream gives up waiting and the old read is refused: still the one Unlock, never a bare error.
+    daemon.failWith = new Error('This machine is locked');
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(root.querySelectorAll('[data-sbar-unlock]')).toHaveLength(1);
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('says the older stopped ferrets are not shown, and reads them only when asked', async () => {
     const fake = fakeSync();
     fake.setFleet([F('a-1'), F('s-1', { state: 'stopped' })], { more: true });

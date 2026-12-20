@@ -16,7 +16,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 import type { DeviceSync } from '@ferretry/app';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import type { ListedFerret } from '../../../contract/index.ts';
-import { useFleetRows } from './use-fleet-rows.ts';
+import { useFleetRows, useLinkState } from './use-fleet-rows.ts';
 import { usePolledList } from './use-polled-list.ts';
 import { useListDaemon } from './use-list-daemon.ts';
 import { type Timers, useAfter, useLatched } from './use-timed.ts';
@@ -48,6 +48,8 @@ export interface UseFerretList {
   readonly read: FerretListRead;
   /** The Retry button: reads again, from the stream or the old way. */
   readonly retry: () => void;
+  /** The machine wants its unlock first: said whatever the list shows (rows, a wait or a failed read). */
+  readonly locked: boolean;
   /** The Unlock button beside a locked list: the shell's own passkey step for this machine; the stream dials again by itself. */
   readonly unlock: () => void;
   /** The Retry button as the person's own press, so the passkey prompt can open. */
@@ -76,6 +78,7 @@ export function useFerretList(
   const daemon = useListDaemon();
   const sync = useDeviceSync(daemon);
   const mode = useMode(sync);
+  const locked = useLinkState(sync) === 'locked';
   const syncOn = sync !== undefined && mode === 'sync';
   const fleet = useFleetRows(sync, syncOn, wanted);
   const overflow = syncOn && fleet.kind === 'ready' && !fleet.holdsLive;
@@ -133,6 +136,7 @@ export function useFerretList(
           ? kept.read
           : read,
       retry,
+      locked,
       unlock,
       press,
       reread,

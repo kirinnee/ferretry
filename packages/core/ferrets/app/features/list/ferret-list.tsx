@@ -95,7 +95,7 @@ export function FerretListBody({
     () => [...(openFerret === undefined ? [] : [openFerret]), ...needing.keys()],
     [openFerret, needing],
   );
-  const { read, unlock, press, reread } = useFerretList(client, wanted);
+  const { read, locked, unlock, press, reread } = useFerretList(client, wanted);
   const extras = useListExtras(client, read);
   const freeze = useListFreeze();
   const ferrets = useSettledRows(extras.ferrets, freeze.frozen);
@@ -118,7 +118,16 @@ export function FerretListBody({
 
   // A VISIBLE wait, not the thin top bar: the list is drawn in the phone's overlay drawer, where the bar can be covered (the test
   // instance banner, the scrim), and an empty drawer reads as "no ferrets" (owner, OB-S2). The loader keeps the one 300 ms gate.
-  if (read.kind === 'loading') return <Loading kind="page" compact label="Reading ferrets…" />;
+  const lockedLine = (
+    <div className="fy-sbar__empty" data-sbar-link="locked" role="status">
+      <p className="m-0">Locked. Unlock to update.</p>
+      <button className="kt-btn mt-2" data-sbar-unlock="" onClick={unlock} type="button">
+        Unlock
+      </button>
+    </div>
+  );
+  if (read.kind === 'loading') return locked ? lockedLine : <Loading kind="page" compact label="Reading ferrets…" />;
+  if (read.kind === 'failed' && locked) return lockedLine;
   if (read.kind === 'failed')
     return (
       <div className="fy-sbar__empty" role="alert">
@@ -303,14 +312,7 @@ export function FerretListBody({
           Can’t reach this machine. Retrying.
         </p>
       ) : null}
-      {read.link === 'locked' ? (
-        <div className="fy-sbar__empty" data-sbar-link="locked" role="status">
-          <p className="m-0">Locked. Unlock to update.</p>
-          <button className="kt-btn mt-2" data-sbar-unlock="" onClick={unlock} type="button">
-            Unlock
-          </button>
-        </div>
-      ) : null}
+      {locked ? lockedLine : null}
       {showStopped && extras.olderOffered ? (
         <div className="fy-sbar__empty" data-sbar-older="">
           <p className="m-0">Older stopped ferrets are not shown.</p>

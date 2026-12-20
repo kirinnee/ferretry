@@ -12,7 +12,7 @@
  * object (`ferret:<id>`), at most {@link MAX_EXTRA}.
  */
 
-import type { DeviceSync, ObjectView } from '@ferretry/app';
+import type { DeviceSync, LinkState, ObjectView } from '@ferretry/app';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { FerretSummarySchema, type ListedFerret, listedOf } from '../../../contract/index.ts';
 import { type FleetRead, holdsEveryLive, readFleet, stableRows } from './fleet-rows.ts';
@@ -66,6 +66,16 @@ function extrasOf(views: readonly (ObjectView | undefined)[]): readonly ListedFe
   });
 }
 
+/** Where the machine's stream stands (`locked`: it wants its unlock first), for the lines a list draws whatever it shows. */
+export function useLinkState(sync: DeviceSync | undefined): LinkState {
+  const subscribe = useSubscribe(sync);
+  return useSyncExternalStore(
+    subscribe,
+    () => sync?.store.link() ?? 'stopped',
+    () => 'stopped',
+  );
+}
+
 export function useFleetRows(sync: DeviceSync | undefined, enabled: boolean, wanted: readonly string[]): FleetState {
   const subscribe = useSubscribe(sync);
   const wantedKey = wanted.join('\n');
@@ -100,11 +110,7 @@ export function useFleetRows(sync: DeviceSync | undefined, enabled: boolean, wan
     return fleet?.more === true ? ids.filter(id => !inside.has(id)).slice(0, MAX_EXTRA) : [];
   }, [parsed, fleet?.more, wantedKey]);
   const outsideKey = outside.join('\n');
-  const link = useSyncExternalStore(
-    subscribe,
-    () => sync?.store.link() ?? 'stopped',
-    () => 'stopped',
-  );
+  const link = useLinkState(sync);
   useEffect(() => {
     if (!enabled || sync === undefined) return undefined;
     // What this screen can read, before the first follow: a document that fails it never moves the resume version.
