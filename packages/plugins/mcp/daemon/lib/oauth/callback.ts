@@ -36,6 +36,10 @@ export interface CallbackExpectation {
   readonly issuer: string;
   /** The provider advertised `authorization_response_iss_parameter_supported`: `iss` must be present. */
   readonly requireIss: boolean;
+  /** The MCP server's address: its site is a page a person may be stuck on (its own consent page). */
+  readonly serverUrl: string;
+  /** The page the sign-in link opens: its host is the provider's own. */
+  readonly authorizeUrl: string;
 }
 
 /** What became of a callback address: the code to redeem, or why not — never the address. */
@@ -53,11 +57,37 @@ const ERROR_KEYS: ReadonlySet<string> = new Set(['error', 'error_description', '
 const TOKEN_SHAPE = /^[\x21-\x7e]{1,2048}$/u;
 
 /** The provider's error codes this flow says something specific about (RFC 6749 §4.1.2.1). */
-const PROVIDER_ERRORS: Readonly<Record<string, string>> = {
-  access_denied: 'The sign-in was declined at the provider. Start again if that was a mistake.',
-  invalid_scope: 'The provider would not grant the access this server asks for.',
-  unauthorized_client: 'The provider does not let Ferretry sign in this way.',
+const PROVIDER_ERRORS: Readonly<Record<string, (provider: string) => string>> = {
+  access_denied: () => 'The sign-in was declined at the provider. Start again if that was a mistake.',
+  invalid_scope: () => 'The provider would not grant the access this server asks for.',
+  unauthorized_client: provider =>
+    `${provider} does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through a localhost address.`,
 };
+
+const hostOf = (raw: string): string | undefined => (URL.canParse(raw) ? new URL(raw).hostname : undefined);
+
+/**
+ * A host's site, read as its last two labels. ONLY A SENTENCE TURNS ON IT, never a decision: under a two-label public
+ * suffix (`co.uk`) it is too wide, and then a stranger's page is merely called by its own host name.
+ */
+const siteOf = (host: string): string => host.split('.').slice(-2).join('.');
+
+/**
+ * What to say about an address that is not this flow's callback, when its host is one the sign-in passes through —
+ * the provider's page, or the MCP server's own site (a consent page). A person who copied THAT page was stuck on it,
+ * so the sentence names the host (never the rest of the address) and says what finishes the sign-in.
+ */
+function waypointRefusal(url: URL, expected: CallbackExpectation, redirect: URL): CallbackCheck | undefined {
+  const host = url.hostname;
+  const provider = [hostOf(expected.authorizeUrl), hostOf(expected.issuer)];
+  const server = hostOf(expected.serverUrl);
+  const ownSite = server !== undefined && host.includes('.') && siteOf(host) === siteOf(server);
+  if (!provider.includes(host) && !ownSite) return undefined;
+  const after = isLoopbackHost(redirect.hostname)
+    ? 'the page it ends on will fail to load — paste that page’s address here.'
+    : 'when it says done, it sends you back to Ferretry by itself.';
+  return refused(`This is ${host}’s page, not the address Ferretry waits for. Finish signing in there; ${after}`);
+}
 
 /**
  * Check a pasted or delivered address against the flow, and answer the code.
@@ -74,7 +104,10 @@ export function checkCallback(pasted: string, expected: CallbackExpectation): Ca
   const url = new URL(value);
   const redirect = new URL(expected.redirectUri);
   if (url.origin !== redirect.origin || url.pathname !== redirect.pathname) {
-    return refused(`That address is not the one this sign-in is waiting for. It starts with ${expected.redirectUri}.`);
+    return (
+      waypointRefusal(url, expected, redirect) ??
+      refused(`That address is not the one this sign-in is waiting for. It starts with ${expected.redirectUri}.`)
+    );
   }
   if (url.username !== '' || url.password !== '' || url.hash !== '') {
     return refused('That address has parts a sign-in never has. Copy it again, exactly as the browser shows it.');
@@ -93,7 +126,11 @@ export function checkCallback(pasted: string, expected: CallbackExpectation): Ca
   if (error !== null) {
     if (!keys.every(key => ERROR_KEYS.has(key)))
       return refused('That address has parts a sign-in never has. Copy it again, exactly as the browser shows it.');
-    return refused(PROVIDER_ERRORS[error] ?? 'The provider says that sign-in did not finish. Start again.');
+    const said = Object.hasOwn(PROVIDER_ERRORS, error) ? PROVIDER_ERRORS[error] : undefined;
+    return refused(
+      said?.(hostOf(expected.authorizeUrl) ?? 'The provider') ??
+        'The provider says that sign-in did not finish. Start again.',
+    );
   }
   if (!keys.every(key => CALLBACK_KEYS.has(key))) {
     return refused('That address has parts a sign-in never has. Copy it again, exactly as the browser shows it.');
