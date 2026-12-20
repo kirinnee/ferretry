@@ -6,36 +6,38 @@
 import { z } from 'zod';
 import { BoardInstantSchema, CardIdSchema } from './refs.ts';
 import { WorkUnitSchema } from './work-units.ts';
+import { WorkTrainSchema } from './work-trains.ts';
 
 const WorkUnitIdSchema = WorkUnitSchema.shape.id;
+const WorkTrainIdSchema = WorkTrainSchema.shape.id;
 
-export const WorkJoinWaitSchema = z.strictObject({
+const WorkJoinWaitSchema = z.strictObject({
   task: CardIdSchema,
   on: CardIdSchema,
   reason: z.enum(['dependency', 'file']),
 });
 export type WorkJoinWait = z.infer<typeof WorkJoinWaitSchema>;
 
-export const WorkJoinClashSchema = z.strictObject({
+const WorkJoinClashSchema = z.strictObject({
   task: CardIdSchema,
   on: CardIdSchema,
   ours: z.string().min(1),
   theirs: z.string().min(1),
 });
 
-export const WorkJoinInvalidationSchema = z.strictObject({
+const WorkJoinInvalidationSchema = z.strictObject({
   unit: WorkUnitIdSchema,
   task: CardIdSchema,
   by: CardIdSchema,
   reason: z.string().trim().min(1),
   source: z.enum(['spec', 'lead', 'owner']),
-  /** A running victim needs the owner's yes; merely reading this never stops it. */
+  /** An invalidated unit with any running step needs the owner's yes; reading this never stops it. */
   running: z.boolean(),
 });
 export type WorkJoinInvalidation = z.infer<typeof WorkJoinInvalidationSchema>;
 
 /** The caller explicitly proposes which goal replaces which task; file overlap alone never means supersession. */
-export const WorkJoinReplacementSchema = z.strictObject({
+const WorkJoinReplacementSchema = z.strictObject({
   task: CardIdSchema,
   by: CardIdSchema,
   reason: z.string().trim().min(1),
@@ -43,15 +45,15 @@ export const WorkJoinReplacementSchema = z.strictObject({
 });
 export type WorkJoinReplacement = z.infer<typeof WorkJoinReplacementSchema>;
 
-export const WorkJoinTrainMoveSchema = z.strictObject({
+const WorkJoinTrainMoveSchema = z.strictObject({
   unit: WorkUnitIdSchema,
   /** null means no train (new, blocked, unready or removed). */
-  before: z.string().min(1).nullable(),
-  after: z.string().min(1).nullable(),
+  before: WorkTrainIdSchema.nullable(),
+  after: WorkTrainIdSchema.nullable(),
 });
 export type WorkJoinTrainMove = z.infer<typeof WorkJoinTrainMoveSchema>;
 
-export const WorkJoinImpactSchema = z.strictObject({
+const WorkJoinImpactSchema = z.strictObject({
   intent: CardIdSchema,
   /** No graph changes are proposed if any member is missing or still unshaped. */
   refused: z.array(z.strictObject({ task: CardIdSchema, reason: z.enum(['missing', 'unshaped']) })),

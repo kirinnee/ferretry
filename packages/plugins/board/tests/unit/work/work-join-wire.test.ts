@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { WorkJoinReportSchema } from '../../../contract/work-join.ts';
+import { type WorkJoinReport, WorkJoinReportSchema } from '../../../contract/work-join.ts';
 
 describe('the work join contract', () => {
-  const report = {
+  const report: WorkJoinReport = {
     at: '2026-12-20T10:00:00.000Z',
     intent: 'F3',
     refused: [],
@@ -10,14 +10,18 @@ describe('the work join contract', () => {
     invalidations: [{ unit: 'unit-F1', task: 'F1', by: 'F3', reason: 'new goal', source: 'spec', running: true }],
     waits: [{ task: 'F3', on: 'F1', reason: 'file' }],
     clashes: [{ task: 'F3', on: 'F1', ours: 'src', theirs: 'src/a.ts' }],
-    trains: [{ unit: 'unit-F1', before: 'train-F1', after: null }],
+    trains: [{ unit: 'unit-F1', before: 'train-1', after: null }],
     approval: 'owner',
   };
   test('accepts the preview without granting an apply', () => {
+    // Arrange + Act
+    // Assert
     expect(WorkJoinReportSchema.parse(report)).toEqual(report);
     expect(WorkJoinReportSchema.safeParse({ ...report, apply: true }).success).toBe(false);
   });
   test('refuses unknown sources, empty reasons, bad task ids and bad instants', () => {
+    // Arrange + Act
+    // Assert
     expect(WorkJoinReportSchema.safeParse({ ...report, intent: 'unknown' }).success).toBe(false);
     expect(WorkJoinReportSchema.safeParse({ ...report, at: 'yesterday' }).success).toBe(false);
     expect(

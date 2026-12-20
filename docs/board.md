@@ -13,6 +13,7 @@ subject; the pages it links own their own facts.
 | `&F412` and `^A48` references   | [reference-standard.md](reference-standard.md) |
 | The agenda and its items        | [agenda.md](agenda.md)                         |
 | Who may call the board's routes | [grants.md](grants.md)                         |
+| Joining a shaped intent         | [work-join.md](work-join.md)                   |
 
 Where the board is on, most of it is automatic: a start makes the task, a PR and a release move it. The sections
 below are the whole contract; the last ones are the part a ferret must do itself, and the backstop that catches it
