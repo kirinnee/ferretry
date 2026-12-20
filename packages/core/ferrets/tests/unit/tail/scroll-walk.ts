@@ -32,11 +32,11 @@ export async function scrolled(
   await mirror.link(conn.peer);
   let rowsRead = 0;
   const page = rig.db.page;
-  rig.db.page = async (sql, params) => {
+  rig.db.page = (async (sql: string, params?: readonly unknown[]) => {
     const answer = await page(sql, params);
     if (answer.ok) rowsRead += answer.value.length;
     return answer;
-  };
+  }) as typeof page;
   let arrived = 0;
   const walk = async (ferret = 'oak'): Promise<Walk> => {
     const seen: string[] = [];
