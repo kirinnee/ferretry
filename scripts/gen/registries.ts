@@ -48,6 +48,7 @@ import {
 } from './lib/hashes.ts';
 import { type ImportEdge, importsOf, scannedImportsOf } from './lib/imports.ts';
 import { clientHalfHash } from './lib/client-hashes.ts';
+import { clientConsumesLiteral, clientHalfHashesLiteral } from './lib/client-literals.ts';
 import { factsOf } from '../../packages/cli/src/lib/facts.ts';
 import { harnessCommandWords } from './lib/harness-words.ts';
 import { readPendingApps } from './lib/pending-apps.ts';
@@ -202,31 +203,14 @@ function halfRegistry(
     '/** Canonical and effective contract hash per package, and the member-surface hash where it has member routes (§9.6). */',
     `export const contractHashes: Readonly<Record<string, { readonly canonical: string; readonly effective: string; readonly member?: string }>> = ${hashesLiteral(model, startOrder(model))};`,
     '',
-    ...(half === 'daemon' ? [clientHalfHashesLiteral(model), '', clientConsumesLiteral(model), ''] : []),
-  ].join('\n');
-}
-
-/** The hash of every plugin's client half as this release compiled it (the daemon lists it in its signed plugin list). */
-function clientHalfHashesLiteral(model: Model): string {
-  const lines = startOrder(model).flatMap(id => {
-    const pkg = model.ws.byId(id);
-    const hash = pkg === undefined ? undefined : clientHalfHash(pkg);
-    return hash === undefined ? [] : [`  ${JSON.stringify(id)}: ${JSON.stringify(hash)},`];
-  });
-  return [
-    "/** SHA-256 of each plugin's client half (`app/**`) as this release compiled it, by plugin id. */",
-    `export const clientHalfHashes: Readonly<Record<string, string>> = {\n${lines.join('\n')}\n};`,
-  ].join('\n');
-}
-
-/** What each package consumes (§9.6), the same set the app is compiled with: the daemon's signed list describes it. */
-function clientConsumesLiteral(model: Model): string {
-  const lines = startOrder(model).map(
-    id => `  ${JSON.stringify(id)}: ${JSON.stringify([...(model.consumed.get(id) ?? [])].sort())},`,
-  );
-  return [
-    '/** The packages each package consumes, by id. */',
-    `export const clientConsumes: Readonly<Record<string, readonly string[]>> = {\n${lines.join('\n')}\n};`,
+    ...(half === 'daemon'
+      ? [
+          clientHalfHashesLiteral(model.ws, startOrder(model)),
+          '',
+          clientConsumesLiteral(model.consumed, startOrder(model)),
+          '',
+        ]
+      : []),
   ].join('\n');
 }
 
