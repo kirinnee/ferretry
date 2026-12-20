@@ -1,0 +1,186 @@
+import { dirname, resolve } from 'node:path';
+import type { Area, ImportEdge } from '../gen/lib/imports.ts';
+import { acpSeamExemption } from './acp-seam-exemption.ts';
+import { boardPerfExemption } from './board-perf-exemption.ts';
+import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { identityJourneyExemption } from './identity-journey-exemption.ts';
+import { kiroLoginExemption } from './kiro-login-exemption.ts';
+import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
+import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
+import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
+import { tailFenceExemption } from './tail-fence-exemption.ts';
+import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
+
+/**
+ * THE NARROW TEST-IMPORT EXEMPTIONS of `context-imports`, as a table. Each row is one named, reasoned exception: a test (or one
+ * named file) that may reach into another package for a proof only the real half can give. `context-imports.ts` asks the table
+ * once; a new lane adds ONE ROW here and never grows that script (its declared size limit may not). A row sees an edge whose
+ * target is another package (the script has already judged the rest).
+ */
+interface Edge {
+  readonly edge: ImportEdge;
+  readonly from: ImportEdge['fromArea'];
+  readonly to: Area;
+  readonly toPkg: NonNullable<ImportEdge['toPkg']>;
+}
+type Row = (it: Edge) => boolean;
+
+/** The packages whose tests drive Onboarding's real setup flow (see the second row). */
+const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
+  '@ferretry/plugin-claude-code',
+  '@ferretry/plugin-codex',
+  '@ferretry/plugin-warden',
+  '@ferretry/plugin-voice',
+]);
+
+/** A file's path inside its own package. */
+const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
+
+const ROWS: readonly Row[] = [
+  // ONE EXEMPTION: the send path is one path split by ownership (Conversation keeps the files, the Mailbox the rules), and
+  // its integration proof drives the real halves together. Only Conversation's tests may reach the Mailbox's daemon half.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    toPkg.name === '@ferretry/core-mailbox' &&
+    to === 'daemon',
+
+  // SECOND EXEMPTION: a step page's behaviour (a skip is recorded on the machine and drops the page for the run; Back, Later and
+  // busy live in the frame) exists only in Onboarding's setup flow, so the Claude Code and Codex import pages' tests
+  // drive the real flow screen. Only those two packages' tests may reach Onboarding's app half and its manifest, and only for that.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    FLOW_DRIVING_TESTS.has(edge.fromPkg.name) &&
+    toPkg.name === '@ferretry/plugin-onboarding' &&
+    (to === 'app' || to === 'manifest'),
+
+  // THIRD EXEMPTION: Gate's loosening judge decides what a remote device's import may put into effect, and the proof that one
+  // import is ONE act on one passkey (C59 O5-10b) needs that judge over the REAL halves that write (Runtimes, Claude Code).
+  // Only Gate's tests may load halves, and only through the generated daemon registry, never a half's own path.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-gate' &&
+    toPkg.id === 'kernel' &&
+    to === 'generated' &&
+    /\/src\/generated\/plugins\.ts$/u.test(edge.specifier),
+
+  // FOURTH EXEMPTION: the same proof needs Gate's PRODUCTION admission over Access's REAL step-up service, and a stand-in
+  // witness could not tell a passkey proved for the named act from any other, nor a spent window from a held one (C59 O5-10b
+  // R1). Only Gate's tests may reach exactly two Access files: the witness adapter Access itself provides to Gate, and the
+  // step-up fixture Access's own tests build the real service with.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-gate' &&
+    toPkg.id === 'access' &&
+    /\/access\/(daemon\/step-up-provider|tests\/support\/daemon\/step-up-fixture)\.ts$/u.test(edge.specifier),
+
+  // FIFTH EXEMPTION: Projects' "where it works" panel hands the New ferret page ONE value (the folder a start sends), and the
+  // proof that what the panel SHOWS is what the page SENDS needs the REAL page around the REAL panel: a stand-in page
+  // cannot tell a folder left over from the other mode from the one the person sees (O9-9). Only Projects' tests may reach
+  // exactly two Ferrets app files: the page and the client type it takes. Runtimes' tests are the same case for the runtime
+  // field: the page keeps what the picker proposes in state, and only the REAL page around the REAL picker can show that the
+  // two settle (a picker that proposed a new object on every draw drew the page for ever, U6b).
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    (edge.fromPkg.name === '@ferretry/plugin-projects' || edge.fromPkg.name === '@ferretry/plugin-runtimes') &&
+    toPkg.name === '@ferretry/core-ferrets' &&
+    to === 'app' &&
+    /\/app\/(features\/new-ferret\/new-ferret-page|lib\/client)\.ts(x)?$/u.test(edge.specifier),
+
+  // SIXTH EXEMPTION: a question card is the Agenda's own record, and whether it survives a refused answer (Asks applies the
+  // source BEFORE it records, inside its board mutation, and leaves the card open when the source refuses) exists only in the
+  // real Asks half. Only Conversation's tests may reach the one harness Asks' own tests mount that half with.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    toPkg.id === 'asks' &&
+    /\/asks\/tests\/support\/daemon\/asks-half\.ts$/u.test(edge.specifier),
+
+  // SEVENTH EXEMPTION: E-276's import goldens and threading proof must use the REAL harness kits, just as the settings
+  // sources supply them. Only these named Runtimes tests may import exactly the two kit entry points; no other half.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-runtimes' &&
+    [
+      'tests/unit/golden/host-import.golden.test.ts',
+      'tests/unit/golden/setup-import.golden.test.ts',
+      'tests/unit/golden/consumers.golden.test.ts',
+      'tests/unit/lib/import-kit-threading.test.ts',
+      'tests/unit/daemon/host-harness-scan.test.ts',
+      'tests/unit/daemon/host-harness-scan-projects.test.ts',
+      'tests/integration/host-harness-scan.test.ts',
+      'tests/integration/daemon/host-harness-scan-roots.test.ts',
+      'tests/integration/daemon/file-deps.test.ts',
+      'tests/unit/daemon/composed-daemon.test.ts',
+      'tests/unit/daemon/generic-runtime.test.ts',
+      'tests/unit/daemon/import-fresh-home.test.ts',
+      'tests/unit/lib/account-import.test.ts',
+      'tests/unit/lib/account-import-skip.test.ts',
+      'tests/unit/lib/account-import-retry.test.ts',
+      'tests/unit/lib/account-import-login-env.test.ts',
+      'tests/unit/lib/account-import-branches.test.ts',
+      'tests/unit/daemon/setup-service.test.ts',
+      'tests/unit/golden/credentials.golden.test.ts',
+      'tests/unit/golden/support/world.ts',
+      'tests/support/real-kits.ts',
+    ].includes(inside(edge)) &&
+    to === 'daemon' &&
+    ['@ferretry/plugin-claude-code', '@ferretry/plugin-codex'].includes(toPkg.name) &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/runtimes-kit/index.ts'),
+
+  // EIGHTH EXEMPTION: E-276 PR 12 moved three Codex-only modules into the Codex plugin, and the two frozen Runtimes goldens
+  // that exercise them still do. Only these two named golden tests may import only these named modules, by path; no glob.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-runtimes' &&
+    to === 'daemon' &&
+    toPkg.name === '@ferretry/plugin-codex' &&
+    (
+      {
+        'tests/unit/golden/supervision.golden.test.ts': [
+          'daemon/lib/runtimes-kit/codex-runtime.ts',
+          'daemon/lib/runtimes-kit/runtime-end-supervision.ts',
+        ],
+        'tests/unit/golden/mcp.golden.test.ts': ['daemon/lib/runtimes-kit/model-catalog.ts'],
+      } as Readonly<Record<string, readonly string[]>>
+    )[inside(edge)]?.some(module => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, module)) ===
+      true,
+
+  // NINTH EXEMPTION: E-276 PR 15 made Ferrets read a harness's transcript format, history pool and footer flag from its
+  // own `HarnessFacts`, and the one frozen Ferrets golden that pins those answers must be given the REAL facts of the two
+  // shipped harnesses (not copies that could drift). Only that one named test may import exactly those two facts files.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/golden/transcript-harness.test.ts' &&
+    to === 'daemon' &&
+    [
+      ['@ferretry/plugin-claude-code', 'daemon/lib/harness/facts.ts'],
+      ['@ferretry/plugin-codex', 'daemon/lib/facts.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+
+  // Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
+  ({ edge, from }) =>
+    from === 'tests' &&
+    edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&
+    /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier),
+
+  // The exemptions named in their own files, each with its own reason.
+  ({ edge }) => identityJourneyExemption(edge),
+  ({ edge }) => isMoveRelayFixtureImport(edge),
+  ({ edge }) => copilotDeliveryExemption(edge), // the eleventh exemption
+  ({ edge }) => kiroLoginExemption(edge), // Kiro's launch SIT login
+  ({ edge }) => acpSeamExemption(edge), // the fy acp slim root's seam
+  ({ edge }) => mcpCodexRealExemption(edge), // MCP's real-Codex proof
+  ({ edge }) => tailFenceExemption(edge), // The Tail host fences its own harness homes with the kernel's pinner
+  ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
+  ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
+  ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
+];
+
+/** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */
+export const exemptTestImport = (edge: ImportEdge, to: Area, toPkg: Edge['toPkg']): boolean =>
+  ROWS.some(row => row({ edge, from: edge.fromArea, to, toPkg }));
