@@ -38,7 +38,7 @@ beforeEach(async () => {
   await mkdir(`${parent}/state/registry`, { recursive: true, mode: 0o700 });
   port = state.createStatePort({
     home: parent,
-    pluginId: 'registries',
+    pluginId: 'registry',
     files: manifest.data.state,
     fs: state.createNodeHostFs(),
   });
@@ -156,7 +156,7 @@ describe('blobStore', () => {
       const strict = defineState({ name: 'strict-blobs', path: 'strict-blobs/*', store: 'opaque', format: 1 });
       const strictPort = state.createStatePort({
         home: parent,
-        pluginId: 'registries',
+        pluginId: 'registry',
         files: [...manifest.data.state, strict],
         fs: state.createNodeHostFs(),
       });
