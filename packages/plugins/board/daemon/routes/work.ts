@@ -54,6 +54,22 @@ const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
   return key === '' ? undefined : key;
 };
 
+/** The Work writes of a task: the stage moves are the Work service's, the spec's three writes the spec service's. */
+export const workSubsystem = (
+  work: Pick<WorkSubsystem, 'triage' | 'move'>,
+  spec: {
+    write: WorkSubsystem['writeSpec'];
+    approve: WorkSubsystem['approve'];
+    supersede: WorkSubsystem['supersede'];
+  },
+): WorkSubsystem => ({
+  triage: (id, request, caller, requestId) => work.triage(id, request, caller, requestId),
+  move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
+  writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
+  approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),
+  supersede: (id, request, caller, requestId) => spec.supersede(id, request, caller, requestId),
+});
+
 /**
  * `operator` throughout, plus the `fleet` capability (the manifest), like every other write of a task. WHO may write WHICH
  * task is the board's decision, made inside the service: the caller comes from the credential, never from the body.

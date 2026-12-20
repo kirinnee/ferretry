@@ -26,7 +26,7 @@ import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
-import { workRoutes } from './routes/work.ts';
+import { workRoutes, workSubsystem } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
@@ -227,13 +227,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...workRoutes({
-          triage: (id, request, caller, requestId) => world.work.triage(id, request, caller, requestId),
-          move: (id, request, caller, requestId) => world.work.move(id, request, caller, requestId),
-          writeSpec: (id, request, caller, requestId) => world.spec.write(id, request, caller, requestId),
-          approve: (id, request, caller, requestId) => world.spec.approve(id, request, caller, requestId),
-          supersede: (id, request, caller, requestId) => world.spec.supersede(id, request, caller, requestId),
-        }),
+        ...workRoutes(workSubsystem(world.work, world.spec)),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),

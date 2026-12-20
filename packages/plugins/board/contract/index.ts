@@ -20,7 +20,6 @@ export * from './work-plan.ts';
 export * from './work-events.ts';
 export * from './work-lanes.ts';
 export * from './work-moves.ts';
-export * from './work-spec-wire.ts';
 export * from './work-window.ts';
 export * from './work-wire.ts';
 export * from './wire-keys.ts';

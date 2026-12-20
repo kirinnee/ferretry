@@ -1,4 +1,4 @@
-import { type ApplyingAnswer, type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import {
   FerretIdSchema,
   type FerretsApi,
@@ -25,7 +25,6 @@ import {
   type OrphanedTasks,
   BoardQuerySchema,
   parseGateReference,
-  parseLaneProposalReference,
   type SweepFile,
   type AnswersFile,
 } from '../contract/index.ts';
@@ -130,7 +129,6 @@ import {
   LaneSetService,
   ProjectAdoption,
   expandProjectRoots,
-  LANE_PROPOSAL_SOURCE,
   LaneProposalAcceptance,
 } from './lib/lanes/index.ts';
 
@@ -753,7 +751,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
    * sentence the owner is told. A replay finds the task gone from that gate and moves nothing.
    */
   const proposalAcceptance = new LaneProposalAcceptance(lanes);
-  const appliedProposals = new Set<string>();
   type Applied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
   const refusal = (refused: string, kind: 'gone' | 'transient' | 'final'): Applied => ({ refused, kind });
   /** `committed`: Asks has recorded the answer (the feed); the apply hook runs BEFORE it does, and a spec's agenda writes nothing then. */
@@ -766,23 +763,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     const specAnswer = await specs.apply(entry, answer, committed);
     if (specAnswer !== undefined) return specAnswer;
     // A lane proposal's Accept (a daemon ask whose key names the project and version), once per answer id.
-    if (parseGateReference(entry) === undefined) {
-      if (parseLaneProposalReference(entry) === undefined)
-        return refusal('that question is not a task’s gate, so nothing was moved', 'final');
-      // Only the owner accepts a lane change: a lead may answer its sub-ferret's ask, but never as the owner (H1).
-      if (!isOwner(answer.by)) return refusal('only the owner accepts a lane change', 'final');
-      if (appliedProposals.has(answer.answerId)) return 'applied';
-      const written = await proposalAcceptance.answered({
-        source: LANE_PROPOSAL_SOURCE,
-        entry,
-        effect: answer.answer.effect,
-        choice: answer.answer.choice,
-      });
-      // Applied only when the write happened: a failed one is tried again (the feed counts the tries), never lost.
-      if (!written) return refusal('the lanes could not be written, so nothing was moved', 'transient');
-      appliedProposals.add(answer.answerId);
-      return 'applied';
-    }
+    if (parseGateReference(entry) === undefined) return await proposalAcceptance.applyAnswer(entry, answer);
     // Any other act of the owner (a dismissal, a done, an approve) is not an answer to a gate: nothing to apply.
     if (!isGateEffect(answer.answer.effect)) return 'applied';
     const shaped = await gateAnswerOf(asks, answer);
