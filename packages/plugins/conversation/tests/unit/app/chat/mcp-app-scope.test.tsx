@@ -46,17 +46,17 @@ const mount = async (element: ReactElement): Promise<ReactTestRenderer> => {
 describe('useMcpAppScope', () => {
   test('refreshes an open chat when its launch bindings become available', async () => {
     let notify: () => void = () => undefined;
-    let servers: { server: string; on: boolean; approved: boolean }[] = [];
+    let servers: { server: string; serverId: string; revision: string; on: boolean; approved: boolean }[] = [];
     const client: Client = {
       call: (async () => ({ servers })) as never,
       subscribe: (_event, receive) => {
-        notify = () => receive({} as never);
+        notify = () => receive({ ferretId: 'f1' } as never);
         return () => undefined;
       },
     };
     await mount(<Probe client={client} status="running" />);
     should(seen.scope?.enabled).be.false();
-    servers = [{ server: 'chart', on: true, approved: true }];
+    servers = [{ server: 'chart', serverId: '1'.repeat(64), revision: 'a'.repeat(16), on: true, approved: true }];
     run(() => notify());
     await settle();
     should(seen.scope?.enabledServers.has('chart')).be.true();
@@ -65,7 +65,9 @@ describe('useMcpAppScope', () => {
   test('reads per-server switches, defaults off and never borrows another server’s yes', async () => {
     await mount(
       <Probe
-        client={clientSaying(async () => ({ servers: [{ server: 'chart', on: true, approved: true }] }))}
+        client={clientSaying(async () => ({
+          servers: [{ server: 'chart', serverId: '1'.repeat(64), revision: 'a'.repeat(16), on: true, approved: true }],
+        }))}
         status="running"
       />,
     );
@@ -75,8 +77,19 @@ describe('useMcpAppScope', () => {
     for (const answer of [
       { servers: [] },
       { state: 'ok', text: 'mcpApps: true' },
-      { servers: [{ server: 'chart', on: false, approved: true }] },
-      { servers: [{ server: 'chart', on: true, approved: true, changed: true }] },
+      { servers: [{ server: 'chart', serverId: '1'.repeat(64), revision: 'a'.repeat(16), on: false, approved: true }] },
+      {
+        servers: [
+          {
+            server: 'chart',
+            serverId: '1'.repeat(64),
+            revision: 'a'.repeat(16),
+            on: true,
+            approved: true,
+            changed: true,
+          },
+        ],
+      },
     ]) {
       await mount(<Probe client={clientSaying(async () => answer)} status="running" />);
       should(seen.scope?.enabled).be.false();

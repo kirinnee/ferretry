@@ -39,7 +39,9 @@ let on = false;
 let approved = view === 'approved';
 const client = scriptedClient(
   {
-    'GET /v1/mcp/screens/status': () => ({ servers: [{ server: 'Charts', on, approved }] }),
+    'GET /v1/mcp/screens/status': () => ({
+      servers: [{ server: 'Charts', serverId: '1'.repeat(64), revision: 'a'.repeat(16), on, approved }],
+    }),
     'POST /v1/mcp/screens/read': {
       id: 'charts',
       server: 'Charts',
@@ -85,7 +87,7 @@ const client = scriptedClient(
     },
     'POST /v1/mcp/screens/switch': (call: { body?: unknown }) => {
       on = (call.body as { on: boolean }).on;
-      return { server: 'Charts', on };
+      return { server: 'Charts', serverId: '1'.repeat(64), revision: 'a'.repeat(16), on };
     },
   },
   calls,

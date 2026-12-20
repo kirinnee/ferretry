@@ -26,7 +26,7 @@ setDefaultTimeout(60_000);
 
 const PAGE = `<!doctype html>
 <html><head><title>app</title></head>
-<body><p id="status">app</p>
+<body><p id="status">app</p><input id="draft" aria-label="Screen draft">
 <script>
 const pending = new Map();
 let nextId = 1;
@@ -352,3 +352,43 @@ for (const change of ['off', 'removed pin'] as const)
       await page.close();
     }
   });
+
+for (const change of ['another ferret', 'another server', 'same approval', 'unreadable status'] as const)
+  test(`a mounted screen keeps its typed text after ${change}`, async () => {
+    const page = await newPage();
+    try {
+      await show(page, { screensOn: true });
+      const frame = await ready(page);
+      await frame.locator('#draft').fill('Keep my unfinished form');
+      await page.evaluate(value => {
+        if (value === 'another ferret') window.__mount.notifyChange({ ferretId: 'another-ferret' });
+        else if (value === 'another server') window.__mount.notifyChange({ serverId: '2'.repeat(64) });
+        else if (value === 'same approval') window.__mount.notifyChange({ ferretId: 'ferret-1' });
+        else window.__mount.changeScreens(true, false, true);
+      }, change);
+      await page.waitForTimeout(50);
+      expect(frame.isDetached()).toBe(false);
+      expect(await frame.locator('#draft').inputValue()).toBe('Keep my unfinished form');
+      expect(await page.locator('iframe').count()).toBe(1);
+    } finally {
+      await page.close();
+    }
+  });
+
+test('a new approval reloads only this screen under its new revision', async () => {
+  const page = await newPage();
+  try {
+    await show(page, { screensOn: true });
+    const previous = await ready(page);
+    await previous.locator('#draft').fill('Old approval form');
+    await page.evaluate(() => window.__mount.changeScreens(true));
+    await page.waitForFunction(
+      () => window.__mount.calls.filter(call => call.key === 'GET /v1/ferrets/:ferretId/apps/:sha256').length === 2,
+    );
+    const next = await ready(page);
+    expect(previous.isDetached()).toBe(true);
+    expect(await next.locator('#draft').inputValue()).toBe('');
+  } finally {
+    await page.close();
+  }
+});

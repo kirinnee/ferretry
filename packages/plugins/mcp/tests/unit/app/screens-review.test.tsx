@@ -65,7 +65,9 @@ test('the per-server switch calls the daemon, leaves other servers alone, and fo
   const calls: Call[] = [];
   const client = scriptedClient(
     {
-      'GET /v1/mcp/screens/status': () => ({ servers: [{ server: 'Charts', on, approved: true }] }),
+      'GET /v1/mcp/screens/status': () => ({
+        servers: [{ server: 'Charts', serverId: '1'.repeat(64), revision: 'a'.repeat(16), on, approved: true }],
+      }),
       'POST /v1/mcp/screens/switch': (call: Call) => {
         on = (call.body as { on: boolean }).on;
         return { server: 'Charts', on };
@@ -102,7 +104,11 @@ test('an older approved definition stays visibly on and can still be turned off'
   const calls: Call[] = [];
   const client = scriptedClient(
     {
-      'GET /v1/mcp/screens/status': () => ({ servers: [{ server: 'Charts', on, approved: true, changed: true }] }),
+      'GET /v1/mcp/screens/status': () => ({
+        servers: [
+          { server: 'Charts', serverId: '1'.repeat(64), revision: 'a'.repeat(16), on, approved: true, changed: true },
+        ],
+      }),
       'POST /v1/mcp/screens/switch': () => {
         on = false;
         return { server: 'Charts', on };

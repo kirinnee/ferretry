@@ -11,6 +11,7 @@ import {
 import type { McpCatalogStateFile } from '../../../contract/catalog-state.ts';
 import { McpInventoryRefusal } from '../../lib/inventory/service.ts';
 import type { McpCatalog } from '../../lib/catalog/service.ts';
+import { canonical } from '../../lib/catalog/digest.ts';
 import { screenHash, type ScreenSource } from './exchange.ts';
 
 export interface ScreenServer {
@@ -40,6 +41,7 @@ export interface ScreensDeps {
   readonly state: { read(): Promise<McpCatalogStateFile>; update: McpCatalog['update'] };
   readonly refusal: (html: string) => Promise<string | undefined>;
   readonly now: () => number;
+  readonly changed?: (serverId: string) => void;
 }
 const refuse = (sentence: string): never => {
   throw new McpInventoryRefusal(409, 'mcp_screens_review', sentence);
@@ -136,6 +138,7 @@ export class McpScreens {
         result: undefined,
       };
     });
+    this.deps.changed?.(server.serverId);
     return { server: server.name, count: review.screens.length };
   }
 
@@ -152,6 +155,14 @@ export class McpScreens {
     return {
       servers: entries.map(server => ({
         server: server.name,
+        serverId: server.serverId,
+        revision: screenHash(
+          canonical({
+            serverId: server.serverId,
+            definition: server.digest,
+            approval: file.screens[server.serverId] ?? null,
+          }),
+        ).slice(0, 16),
         on: file.screens[server.serverId]?.on === true,
         approved: Object.keys(file.screens[server.serverId]?.pins ?? {}).length > 0,
         changed:
@@ -174,6 +185,7 @@ export class McpScreens {
       if (approval !== undefined) screens[server.serverId] = { ...approval, on };
       return { file: { ...file, screens }, result: undefined };
     });
+    this.deps.changed?.(server.serverId);
     return { server: server.name, on };
   }
 

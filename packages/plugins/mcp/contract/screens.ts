@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import { defineEvent } from '@ferretry/kernel/contract';
 
-export const McpScreensChanged = defineEvent('mcp.screens-changed', z.strictObject({}));
-
 export const MCP_SCREEN_LIMITS = {
   count: 16,
   bytes: 2 * 1024 * 1024,
@@ -10,6 +8,12 @@ export const MCP_SCREEN_LIMITS = {
   snapshots: 32,
 } as const;
 export const McpScreenHashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
+export const McpScreensChangeSchema = z.union([
+  z.strictObject({ serverId: McpScreenHashSchema }),
+  z.strictObject({ ferretId: z.string().min(1).max(256) }),
+]);
+export type McpScreensChange = z.infer<typeof McpScreensChangeSchema>;
+export const McpScreensChanged = defineEvent('mcp.screens-changed', McpScreensChangeSchema);
 export const McpScreenUriSchema = z.string().min(6).max(2000).startsWith('ui://');
 export const McpScreenPinsSchema = z.record(McpScreenUriSchema, McpScreenHashSchema);
 export const McpScreenBindingSchema = z.strictObject({
@@ -65,6 +69,8 @@ export const McpScreensStatusSchema = z.strictObject({
     .array(
       z.strictObject({
         server: z.string().min(1).max(256),
+        serverId: McpScreenHashSchema,
+        revision: z.string().regex(/^[0-9a-f]{16}$/u),
         on: z.boolean(),
         approved: z.boolean(),
         changed: z.boolean().optional(),

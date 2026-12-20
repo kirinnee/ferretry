@@ -98,7 +98,7 @@ Someone who previously had that switch on starts with screens off for every serv
 `POST /v1/mcp/screens/read` is person-only and uses Check’s `terminal.use` gate, reach, secret handling and 10-second transport
 deadline. This daemon reads the server’s resources itself, never source text a publisher or list supplied. A server that has
 not passed its repository trust step cannot be read. At most 16 pages and 2 MiB of source fit one review; resource/tool pages,
-raw response bodies and the number and lifetime of in-memory snapshots are bounded too. Each line/event is assembled incrementally and parsed once; at most 64 unrelated messages and 1 MiB of unrelated traffic are allowed, and input processing yields between messages and while receiving fragmented pages. Riding repository commands use the same neutral launch as a ferret: one resolved entry supplies trust and probe configuration, with the neutral folder and stripped environment.
+raw response bodies and the number and lifetime of in-memory snapshots are bounded too. Each line/event is assembled incrementally and parsed once; at most 1,000 unrelated messages and 1 MiB of unrelated traffic are allowed, and input processing yields by a 4 ms time budget while receiving messages or fragmented pages. Riding repository commands use the same neutral launch as a ferret: one resolved entry supplies trust and probe configuration, with the neutral folder and stripped environment.
 
 The server’s page shows each page’s source in full, with hidden characters revealed, and one selected preview in the chat’s
 unchanged sealed shell. The preview has no conversation data, data reads, tool access, link opening or composer messages.
@@ -114,7 +114,7 @@ Audit answers contain names/counts/booleans, never source, arguments or credenti
 
 The MCP launch source records `screenBindings[ferret][harnessVisibleServerName] = { serverId, definition }` in that same
 document after composing the actual parts. Wrappers, neutral commands and repository prefixes therefore keep the identity
-that was reviewed. The gate requires the same logical server ID and approved definition before comparing the exact page bytes. A catalog change retires mounted frames and revalidates them, including when the server stays on but a page pin is removed. Token renewal does not replace it. Bindings survive daemon restarts, are replaced on relaunch, and are
+that was reviewed. The gate requires the same logical server ID and approved definition before comparing the exact page bytes. A targeted change event refreshes status. Only the frame whose own server or approval revision changed is retired, including when a server stays on but a page pin is removed. Unrelated launches and approvals preserve frames and typed form text; a failed status read also keeps them while the daemon continues to gate calls. Token renewal does not replace it. Bindings survive daemon restarts, are replaced on relaunch, and are
 removed on deletion/archive and for missing ferrets at boot; ended ferrets that can still be opened keep theirs.
 
 Both the HTML-serving and app-call routes ask MCP’s daemon policy before returning bytes or invoking the agent. Missing MCP,

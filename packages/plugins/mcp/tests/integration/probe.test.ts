@@ -519,3 +519,26 @@ it('assembles a JSON screen exchange arriving in literal one-byte body pieces', 
   );
   should(answer.screens?.[0]?.html).equal('\uFEFF<h1>Chart</h1>');
 });
+
+for (const format of ['application/json', 'text/event-stream'])
+  it(`ordinary Check accepts 500 unrelated notices before its ${format} answer`, async () => {
+    const origin = serve(async request => {
+      const message = (await request.json()) as Rpc;
+      const reply = answer(message);
+      if (reply === undefined) return new Response(null, { status: 202 });
+      const notices =
+        message.method === 'initialize'
+          ? Array.from({ length: 500 }, (_, value) => ({
+              jsonrpc: '2.0',
+              method: 'notifications/progress',
+              params: { value },
+            }))
+          : [];
+      if (format === 'application/json') return Response.json([...notices, reply]);
+      return new Response([...notices, reply].map(value => `data: ${JSON.stringify(value)}\n\n`).join(''), {
+        headers: { 'content-type': format },
+      });
+    });
+    const result = await probe.probe({ transport: 'http', url: origin, headers: {} }, deadline());
+    should(result).deepEqual({ serverName: 'fake', tools: ['first', 'second', 'third'] });
+  });

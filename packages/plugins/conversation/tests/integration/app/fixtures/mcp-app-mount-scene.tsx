@@ -11,6 +11,7 @@ import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { ToolGroup } from '../../../../app/chat/tool-group.tsx';
 import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import type { McpScreensChange } from '@ferretry/plugin-mcp/contract';
 import { useMcpAppScope } from '../../../../app/chat/mcp-app-scope.ts';
 import { McpAppMountScope, type McpAppMountContext } from '../../../../app/render/mcp-app-mount.tsx';
 
@@ -44,7 +45,8 @@ declare global {
       sent: number;
       show(config: Config): void;
       setStatus(status: string): void;
-      changeScreens(on: boolean, removePin?: boolean): void;
+      changeScreens(on: boolean, removePin?: boolean, unreadable?: boolean): void;
+      notifyChange(change: McpScreensChange): void;
       scope(): McpAppMountContext | undefined;
     };
   }
@@ -55,11 +57,12 @@ let root: Root | null = null;
 let current: Config | null = null;
 let latest: McpAppMountContext | undefined;
 let refuseScreen = false;
-const listeners = new Set<() => void>();
+let screenRevision = 0;
+const listeners = new Set<(change: McpScreensChange) => void>();
 
 const client = {
   subscribe: (_event: unknown, receive: (payload: never) => void) => {
-    const notify = () => receive({} as never);
+    const notify = (change: McpScreensChange) => receive(change as never);
     listeners.add(notify);
     return () => {
       listeners.delete(notify);
@@ -77,6 +80,8 @@ const client = {
         servers: [
           {
             server: 'chart',
+            serverId: '1'.repeat(64),
+            revision: screenRevision.toString(16).padStart(16, '0'),
             on: current?.screensOn === true,
             approved: current?.unreviewed !== true,
           },
@@ -153,10 +158,14 @@ window.__mount = {
   note: null,
   scope: () => latest,
   sent: 0,
-  changeScreens(on, removePin = false) {
-    if (current !== null) current = { ...current, screensOn: on };
+  changeScreens(on, removePin = false, unreadable = false) {
+    if (current !== null) current = { ...current, screensOn: on, unavailable: unreadable };
     refuseScreen = removePin;
-    for (const notify of listeners) notify();
+    screenRevision++;
+    for (const notify of listeners) notify({ serverId: '1'.repeat(64) });
+  },
+  notifyChange(change) {
+    for (const notify of listeners) notify(change);
   },
   setStatus(next) {
     status = next;
@@ -169,6 +178,7 @@ window.__mount = {
     root = createRoot(element);
     current = config;
     refuseScreen = false;
+    screenRevision = 0;
     status = config.status ?? 'running';
     render();
   },

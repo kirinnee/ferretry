@@ -31,11 +31,15 @@ function world() {
   };
   let screens = [source()];
   let available = true;
+  const notifications: string[] = [];
   let scans = 0;
   let writes = 0;
   let beforeWrite = () => {};
   const service = new McpScreens({
     now: () => now,
+    changed: serverId => {
+      notifications.push(serverId);
+    },
     refusal: async html => {
       scans++;
       return await screenHtmlRefusal(html);
@@ -58,6 +62,7 @@ function world() {
   });
   return {
     service,
+    notifications,
     get scans() {
       return scans;
     },
@@ -267,7 +272,16 @@ test('screen status is a body-free GET read and rejects ambiguous query paramete
     }) as unknown as CallContext;
   const response = await routes['GET /v1/mcp/screens/status'](call([['id', ['charts']]]));
   expect(JSON.parse(response.body as string)).toEqual({
-    servers: [{ server: 'Charts', on: false, approved: false, changed: false }],
+    servers: [
+      {
+        server: 'Charts',
+        serverId: w.server.serverId,
+        revision: expect.stringMatching(/^[0-9a-f]{16}$/u),
+        on: false,
+        approved: false,
+        changed: false,
+      },
+    ],
   });
   expect(w.state).toBe(before);
   await expect(routes['GET /v1/mcp/screens/status'](call([]))).rejects.toMatchObject({ status: 400 });
@@ -343,4 +357,31 @@ test('snapshot expiry is checked inside the serialized catalog write', async () 
   };
   await expect(w.service.approve(request)).rejects.toThrow('expired');
   expect(w.state.screens).toEqual({});
+});
+
+test('approval revisions stay stable for unrelated decisions and change for this server’s new approval', async () => {
+  const w = world();
+  const first = w.server;
+  await w.service.approve(approval(await w.service.read('charts')));
+  const initial = (await w.service.status('charts')).servers[0]?.revision;
+  w.server = { ...first, serverId: '2'.repeat(64) };
+  await w.service.approve(approval(await w.service.read('charts')));
+  await w.service.switch('charts', false);
+  w.server = first;
+  expect((await w.service.status('charts')).servers[0]?.revision).toBe(initial);
+  w.now = 2000;
+  await w.service.approve(approval(await w.service.read('charts')));
+  expect((await w.service.status('charts')).servers[0]?.revision).not.toBe(initial);
+});
+
+test('approve and Off routes publish only the changed logical server and keep replies names-only', async () => {
+  const w = world();
+  const review = await w.service.read('charts');
+  const routes = screenRoutes(w.service);
+  const call = (body: unknown) => ({ request: { text: async () => JSON.stringify(body) } }) as unknown as CallContext;
+  const yes = await routes['POST /v1/mcp/screens/approve'](call(approval(review)));
+  expect(JSON.parse(yes.body as string)).toEqual({ server: 'Charts', count: 1 });
+  const off = await routes['POST /v1/mcp/screens/switch'](call({ id: 'charts', on: false }));
+  expect(JSON.parse(off.body as string)).toEqual({ server: 'Charts', on: false });
+  expect(w.notifications).toEqual([w.server.serverId, w.server.serverId]);
 });

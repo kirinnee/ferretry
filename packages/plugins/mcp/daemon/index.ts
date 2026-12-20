@@ -309,7 +309,7 @@ export default implementDaemon(manifest, {
     });
     const screenBindings = new ScreenLaunchBindings({
       state: { read: () => stateStore.read(), update: change => catalog.update(change) },
-      changed: () => kernel.events.publish(McpScreensChanged, {}),
+      changed: ferretId => kernel.events.publish(McpScreensChanged, { ferretId }),
       warn: ferret =>
         kernel.log?.warn(
           'Screens are refused until the next launch: the launch binding could not be saved or cleared.',

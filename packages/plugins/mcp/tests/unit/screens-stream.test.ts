@@ -29,10 +29,11 @@ test('SSE event fields and CRLF split at any byte assemble once', async () => {
   ]);
 });
 
-test('unrelated notices are discarded and a review refuses the sixty-fifth', async () => {
+test('unrelated notices are discarded and a review refuses the thousand-and-first', async () => {
   const inbox = new ProbeInbox(() => Bun.sleep(1));
   inbox.expect(1);
-  for (let i = 0; i < 64; i++) await inbox.receive(JSON.stringify({ method: 'notifications/progress', params: { i } }));
+  for (let i = 0; i < 1000; i++)
+    await inbox.receive(JSON.stringify({ method: 'notifications/progress', params: { i } }));
   expect(inbox.answer(1)).toBeUndefined();
   await expect(inbox.receive('{}')).rejects.toThrow('too many unrelated');
 });

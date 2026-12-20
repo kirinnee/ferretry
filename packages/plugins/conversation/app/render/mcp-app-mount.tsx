@@ -22,7 +22,7 @@ export interface McpAppMountContext {
   /** Whether any server is enabled, with the server-specific allowlist below. */
   readonly enabled: boolean;
   /** A catalog change retires the current frame before its exact bytes are checked again. */
-  readonly screenRevision?: number;
+  readonly screenRevisions?: ReadonlyMap<string, string>;
   readonly enabledServers: ReadonlySet<string>;
   readonly unreviewedServers: ReadonlySet<string>;
   readonly reviewHref?: string;
@@ -90,7 +90,7 @@ export function McpAppMount({ call }: { readonly call: ToolCall }) {
   return (
     <Suspense fallback={<McpAppPlaceholder />}>
       <McpAppHost
-        key={scope.screenRevision ?? 0}
+        key={scope.screenRevisions?.get(app.server) ?? ''}
         app={app}
         appName={app.server}
         enabled

@@ -364,11 +364,11 @@ async function messagesOf(
   response: Reply,
   id: number | undefined,
   yieldInput: () => Promise<void>,
+  inbox: ProbeInbox,
 ): Promise<unknown[]> {
   const sse = (response.header('content-type') ?? '').includes('text/event-stream');
   const body = response.pieces();
   const input = new ProbeInput(sse, yieldInput);
-  const inbox = new ProbeInbox(yieldInput);
   if (id !== undefined) inbox.expect(id);
   let pieces: string[] = [];
   const blocks: string[] = [];
@@ -404,6 +404,7 @@ async function messagesOf(
 }
 
 async function probeHttp(ports: ProbePorts, secrets: ProbeSecrets | undefined, spec: RemoteSpec, signal: AbortSignal) {
+  const inbox = new ProbeInbox(() => ports.clock.sleep(1 as never));
   let session: string | undefined;
   let protocol: string | undefined;
   const carried = { secrets, credential: spec.credential };
@@ -436,7 +437,7 @@ async function probeHttp(ports: ProbePorts, secrets: ProbeSecrets | undefined, s
       await discard(response);
       return undefined;
     }
-    const found = responseFor(await messagesOf(response, id, () => ports.clock.sleep(1 as never)), id);
+    const found = responseFor(await messagesOf(response, id, () => ports.clock.sleep(1 as never), inbox), id);
     if (id === 1 && found !== undefined && typeof found.protocolVersion === 'string') protocol = found.protocolVersion;
     return found;
   }, spec.purpose);

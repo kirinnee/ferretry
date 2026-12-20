@@ -35,7 +35,7 @@ async function answer(work: () => Promise<unknown>): Promise<PlainApiResponse> {
     );
   }
 }
-export function screenRoutes(screens: McpScreens, changed: () => void = () => undefined) {
+export function screenRoutes(screens: McpScreens) {
   return {
     'GET /v1/mcp/screens/status': async (call: CallContext) => {
       const request = McpScreensStatusRequestSchema.safeParse(
@@ -51,11 +51,7 @@ export function screenRoutes(screens: McpScreens, changed: () => void = () => un
     },
     'POST /v1/mcp/screens/switch': async (call: CallContext) => {
       const request = await body(call, McpScreensSwitchRequestSchema);
-      return await answer(async () => {
-        const result = await screens.switch(request.id, request.on, request.ferretId);
-        changed();
-        return result;
-      });
+      return await answer(async () => await screens.switch(request.id, request.on, request.ferretId));
     },
     'POST /v1/mcp/screens/read': async (call: CallContext) => {
       const request = await body(call, McpScreensReadRequestSchema);
@@ -63,11 +59,7 @@ export function screenRoutes(screens: McpScreens, changed: () => void = () => un
     },
     'POST /v1/mcp/screens/approve': async (call: CallContext) => {
       const request = await body(call, McpScreensApproveRequestSchema);
-      return await answer(async () => {
-        const result = await screens.approve(request);
-        changed();
-        return result;
-      });
+      return await answer(async () => await screens.approve(request));
     },
   };
 }

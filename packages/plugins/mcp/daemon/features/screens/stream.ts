@@ -1,7 +1,7 @@
 import { McpProbeFailure } from '../../lib/inventory/check.ts';
 import { parseMessage, responseFor, sseEvents } from '../../lib/inventory/json-rpc.ts';
 
-const MAX_UNRELATED = 64;
+const MAX_UNRELATED = 1000;
 const MAX_UNRELATED_BYTES = 1024 * 1024;
 const MAX_LINE = 4 * 1024 * 1024;
 
@@ -76,6 +76,7 @@ export class ProbeInbox {
   #answer: unknown;
   #unrelated = 0;
   #unrelatedBytes = 0;
+  #lastYield = performance.now();
   expect(id: number): void {
     this.#expected = id;
     this.#answer = undefined;
@@ -99,7 +100,10 @@ export class ProbeInbox {
         if (this.#unrelated > MAX_UNRELATED || this.#unrelatedBytes > MAX_UNRELATED_BYTES)
           throw new McpProbeFailure('protocol', 'The server sent too many unrelated messages.');
       }
-      await this.yieldInput();
+      if (performance.now() - this.#lastYield >= 4) {
+        await this.yieldInput();
+        this.#lastYield = performance.now();
+      }
     }
   }
   answer(id: number): Record<string, unknown> | undefined {

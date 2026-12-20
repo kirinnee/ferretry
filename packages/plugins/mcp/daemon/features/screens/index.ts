@@ -30,6 +30,7 @@ export function screensFeature({
       },
     },
     refusal: screenHtmlRefusal,
+    changed: serverId => kernel.events.publish(McpScreensChanged, { serverId }),
     reader: {
       resolve: (id, ferret) => check.screenServer(id, ferret, false),
       read: (id, ferret) => check.readScreens(id, ferret),
@@ -47,5 +48,5 @@ export function screensFeature({
       },
     },
   });
-  return { service, routes: screenRoutes(service, () => kernel.events.publish(McpScreensChanged, {})) };
+  return { service, routes: screenRoutes(service) };
 }
