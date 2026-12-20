@@ -217,6 +217,7 @@ test('compaction beginning after confirmed Escape queues the parent resume words
     state: WardenRuntimeState = {},
     words = 0;
   const ladder = new WardenStuckLadder({
+    stopBaseline: async () => ({ count: 0, last: 'null' }),
     monotonicMs: () => NOW,
     present: async () => true,
     stop: async () => true,

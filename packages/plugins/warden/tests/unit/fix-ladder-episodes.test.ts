@@ -31,6 +31,7 @@ function world() {
     ended: 'live' as 'live' | 'ended' | 'unknown',
   };
   const ports: StuckLadderPorts = {
+    stopBaseline: async () => ({ count: 0, last: 'null' }),
     monotonicMs: () => w.now,
     remedies: {
       interrupt: async () => {

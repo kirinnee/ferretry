@@ -32,6 +32,7 @@ const InterruptEpisodeSchema = z
     lastActAt: Instant.optional(),
     restartAt: Instant.optional(),
     stopCause: z.string().min(1).optional(),
+    stopBefore: z.object({ count: z.number().int().nonnegative(), last: z.string().min(1) }).optional(),
     restartWhy: z.string().optional(),
     pressedAt: Instant.optional(),
     messaged: z.enum(['delivered', 'undelivered']).optional(),

@@ -304,7 +304,7 @@ test.each(['acknowledgement', 'saved-intent'] as const)(
             launch: judged!,
             phase: 'restarting',
             restartAt: iso(w.now),
-            stopBefore: JSON.stringify([1, old]),
+            stopBefore: { count: 1, last: JSON.stringify(old) },
           } as never,
         },
         recoveryRestarts: { f: [iso(w.now)] },

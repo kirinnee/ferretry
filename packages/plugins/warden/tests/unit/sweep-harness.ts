@@ -201,6 +201,7 @@ export function withGuardedRestart(subject: Harness): void {
   ports.remedies.handle = async id => `L${launches.get(id) ?? 1}`;
   Object.assign(ports, {
     ladder: new WardenStuckLadder({
+      stopBaseline: async () => ({ count: 0, last: 'null' }),
       monotonicMs: ports.nowMs,
       remedies: ports.remedies,
       present: async () => true,

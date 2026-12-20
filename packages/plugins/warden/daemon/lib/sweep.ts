@@ -2633,10 +2633,9 @@ export class WardenSweepService {
               state: this.recordAction(state, {
                 ...base,
                 outcome: pass?.act?.outcome ?? 'held',
-                detail: words.detail(
-                  'failed',
-                  pass?.act?.detail ?? 'The guarded restart was unavailable, stale or outside its budget.',
-                ),
+                detail:
+                  pass?.act?.detail ??
+                  'Refused restart: the guarded restart was unavailable, stale or outside its budget.',
               }),
               done: false,
             };

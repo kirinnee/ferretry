@@ -166,11 +166,7 @@ export function createWardenShared(host: WardenHost) {
   });
   const fleetNow = async () => {
     const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
-    launches.retain(
-      fleet
-        .filter(row => !['stopped', 'failed', 'completed', 'login_ended'].includes(row.state.status))
-        .map(row => row.config.id),
-    );
+    launches.retain(fleet.map(row => row.config.id));
     return fleet;
   };
   // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all

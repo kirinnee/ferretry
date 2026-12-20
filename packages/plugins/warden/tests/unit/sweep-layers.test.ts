@@ -630,6 +630,7 @@ describe('the liveness reflex', () => {
     // Arrange
     const done: string[] = [];
     const ladder = new WardenStuckLadder({
+      stopBaseline: async () => ({ count: 0, last: 'null' }),
       monotonicMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
       present: async () => true,
       stop: async () => true,
@@ -686,6 +687,7 @@ describe('the liveness reflex', () => {
     // Arrange: an episode whose stop was asked for, and a ladder that finds the ferret ended
     const told: string[] = [];
     const ladder = new WardenStuckLadder({
+      stopBaseline: async () => ({ count: 0, last: 'null' }),
       monotonicMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
       present: async () => true,
       stop: async () => true,

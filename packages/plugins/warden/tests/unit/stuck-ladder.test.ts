@@ -66,6 +66,7 @@ function world(): World {
     lead: 'lead',
     ladder: () =>
       new WardenStuckLadder({
+        stopBaseline: async () => ({ count: 0, last: 'null' }),
         monotonicMs: () => w.now,
         remedies: {
           ...(w.receipt === 'none'

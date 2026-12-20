@@ -37,6 +37,12 @@ export default {
       const causes = await ferrets.causes!(id as FerretId);
       if (causes.kind !== 'read') return { state: 'unknown' };
       const cause = causes.causes.at(-1);
+      const before = episode.stopBefore;
+      if (
+        before === undefined ||
+        (before.last === JSON.stringify(cause ?? null) && causes.causes.length <= before.count)
+      )
+        return { state: 'moved' };
       return cause?.act === 'stop' && cause.actor.kind === 'warden'
         ? { state: 'stopped', cause: JSON.stringify(cause) }
         : { state: 'unknown' };
@@ -90,6 +96,12 @@ export default {
       gate,
       launch: launchKey,
       present: async id => (await ferrets.get(id as FerretId)) !== undefined,
+      stopBaseline: async id => {
+        const read = await ferrets.causes!(id as FerretId);
+        return read.kind === 'read'
+          ? { count: read.causes.length, last: JSON.stringify(read.causes.at(-1) ?? null) }
+          : undefined;
+      },
       stop: async (id, reason, episode, act) => {
         const launch = launches.pane(episode.launch);
         if (launch === undefined || !launches.same(id, episode.launch)) return false;
@@ -108,7 +120,9 @@ export default {
           return confirmed;
         });
         if (stopped !== 'stopped' || !confirmed) return false;
-        if ((await stoppedReading(id, episode)).state !== 'stopped')
+        const reading = await stoppedReading(id, episode);
+        if (reading.state === 'moved') return 'moved';
+        if (reading.state !== 'stopped')
           throw new Error('the conditional stop result has no confirmed Warden cause for this launch');
         return true;
       },
