@@ -14,7 +14,7 @@ export const deviceRequest = (kind: SessionPrincipal['kind'] = 'device'): ApiReq
   }) as unknown as ApiRequest;
 
 /** The kernel's socket, written to by the real handler: it keeps every frame so a test can read what a device was told. */
-export class Wire implements SocketDownstream {
+class Wire implements SocketDownstream {
   readonly frames: Record<string, unknown>[] = [];
   send(frame: string | Uint8Array, permit?: () => boolean, onDenied?: () => void): number | undefined {
     if (permit !== undefined && !permit()) {
