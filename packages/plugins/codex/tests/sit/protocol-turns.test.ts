@@ -14,11 +14,19 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CodexAppServerLink } from '../../daemon/adapters/app-server-link.ts';
-import { sendProtocol } from '../../daemon/harness/parts/inject.ts';
+import { injectPart, sendProtocol } from '../../daemon/harness/parts/inject.ts';
+import type { HarnessContext } from '../../daemon/harness/parts/context.ts';
+import { FakeHarness, ferretId, ferretSummary } from '@ferretry/core-ferrets/contract/testing';
+import { FerretRecordSchema } from '@ferretry/core-ferrets/contract';
+import { createTailDelivery } from '../../../../core/mailbox/daemon/tail-delivery.ts';
+import { KeyedSerialExecutor } from '../../../../core/ferrets/daemon/lib/ferrets/serial.ts';
+import { openHarness } from '../../../../core/ferrets/daemon/lib/ferrets/harness-facade.ts';
+import { createCodexTranslator } from '../../tail/lib/translator.ts';
 import { stopProtocol } from '../../daemon/harness/parts/stop.ts';
 import { emptyView, isIdle, reduce, threadView } from '../../daemon/lib/app-server/view.ts';
 import { parseQueueAddReply } from '../../daemon/lib/app-server/events.ts';
 import type { CodexLink } from '../../contract/link.ts';
+import type { CodexProtocolThread } from '../../contract/protocol-route.ts';
 import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
 
@@ -310,7 +318,13 @@ trust_level = "trusted"
         },
       );
       const preQueueModelRequests = prompts.length;
-      const sent = await sendProtocol({ ...thread, view: () => staleIdle }, { text: 'QUEUED_P7_SYNTHETIC' });
+      const queuedClient = '00000000-0000-4000-8000-000000000001';
+      const idleClient = '00000000-0000-4000-8000-000000000002';
+      const sent = await sendProtocol(
+        { ...thread, view: () => staleIdle },
+        { text: 'QUEUED_P7_SYNTHETIC' },
+        queuedClient,
+      );
       expect(sent.kind).toBe('queued');
       expect(threadView(view, threadId)?.activeTurnId).toBe(firstTurn);
       expect(prompts.filter(prompt => prompt.includes('QUEUED_P7_SYNTHETIC'))).toHaveLength(0);
@@ -340,7 +354,11 @@ trust_level = "trusted"
       });
       // Reverse race: our caller still sees the busy turn, although the server just became idle.
       // Queue/add alone strands this item; queue/start must drain exactly it under a new turn id.
-      const started = await sendProtocol({ ...thread, view: () => staleBusy }, { text: 'IDLE_P7_SYNTHETIC' });
+      const started = await sendProtocol(
+        { ...thread, view: () => staleBusy },
+        { text: 'IDLE_P7_SYNTHETIC' },
+        idleClient,
+      );
       expect(started.kind).toBe('started');
       if (started.kind !== 'started') throw new Error('stale busy item did not start');
       expect(started.turnId).not.toBe(secondTurn);
@@ -352,10 +370,80 @@ trust_level = "trusted"
         return current !== undefined && isIdle(current) && current.lastTurn?.turnId === started.turnId;
       });
       const beforeIdleEvents = events.length;
-      const idle = await sendProtocol(thread, { text: 'PLAIN_IDLE_P7_SYNTHETIC' });
-      // The TUI can drain this item before our queue/start. An absent item is uncertain, never safe to send twice.
-      if (idle.kind === 'unavailable') expect(idle.reason).toBe('unconfirmed');
-      else expect(['started', 'queued']).toContain(idle.kind);
+      // The Tail's real executor holds the production non-reentrant lane, then opens the real harness facade.
+      // If either facade or provider acquires that lane again, this send never settles and the SIT fails.
+      const ferret = ferretId('p7-tail');
+      const serial = new KeyedSerialExecutor();
+      let lookups = 0;
+      let marked = 0;
+      let routedThread: CodexProtocolThread<CodexEvent, typeof view> = thread;
+      const context = {
+        options: {
+          protocol: {
+            threads: {
+              thread: async () => {
+                lookups += 1;
+                return routedThread;
+              },
+            },
+          },
+        },
+        kernel: {
+          state: { read: async () => ({ ok: true, value: { channel: 'protocol' } }) },
+          clock: realClock(),
+          log: { warn: () => {} },
+        },
+      } as unknown as HarnessContext;
+      const provider = Object.assign(new FakeHarness('codex', home), injectPart(context));
+      const record = FerretRecordSchema.parse({ format: 1, ...ferretSummary({ id: ferret, harness: 'codex' }) });
+      const delivery = createTailDelivery({
+        ferrets: {
+          exclusive: (id, work) => serial.run(id, work),
+          harness: (id, caller) =>
+            openHarness(
+              {
+                registry: { get: () => record },
+                requireMayTouch: () => {},
+                ports: {
+                  runner: () => undefined,
+                  harness: () => provider,
+                  delivered: () => {
+                    marked += 1;
+                  },
+                },
+              },
+              id,
+              caller,
+            ),
+        },
+        sleep: ms => Bun.sleep(ms),
+      });
+      const held = Promise.withResolvers<void>();
+      const entered = Promise.withResolvers<void>();
+      const holding = serial.run(ferret, async () => {
+        entered.resolve();
+        await held.promise;
+      });
+      await entered.promise;
+      const pendingDelivery = delivery.deliver({
+        ferretId: ferret,
+        sendId: 'p7-mailbox',
+        n: 1,
+        channel: 'app-server',
+        text: 'PLAIN_IDLE_P7_SYNTHETIC',
+      });
+      try {
+        await Bun.sleep(10);
+        expect(lookups).toBe(0);
+      } finally {
+        held.resolve();
+      }
+      await holding;
+      const idle = await pendingDelivery;
+      expect(idle.result).toBe('acked');
+      if (idle.result !== 'acked' || idle.key === undefined) throw new Error('Mailbox did not retain the client id');
+      expect(lookups).toBe(1);
+      expect(marked).toBe(1);
       await until('plain idle item reaches model', () =>
         prompts.some(prompt => prompt.includes('PLAIN_IDLE_P7_SYNTHETIC')),
       );
@@ -365,7 +453,6 @@ trust_level = "trusted"
       const idleTurns = events.slice(beforeIdleEvents).filter(event => event.type === 'turn-started');
       expect(idleTurns).toHaveLength(1);
       expect(idleTurns[0]?.turnId).not.toBe(started.turnId);
-      if (idle.kind === 'started') expect(idleTurns[0]?.turnId).toBe(idle.turnId);
       expect(prompts.filter(prompt => prompt.includes('PLAIN_IDLE_P7_SYNTHETIC'))).toHaveLength(1);
 
       // A successful start can lose its reply too. Resolve the exact client id from real turn history.
@@ -539,6 +626,29 @@ trust_level = "trusted"
           ]),
         },
       });
+      // Codex commits queue/add, but its answer is lost. The executor must keep the chosen key on UNKNOWN;
+      // the queued message's later transcript record is still able to prove exactly that send.
+      routedThread = {
+        ...thread,
+        link: {
+          ...lostStart,
+          request: async (method, params, options) => {
+            const actual = await link!.request(method, params, options);
+            return method === 'thread/queue/add' ? { ok: false, reason: 'timeout', method } : actual;
+          },
+        },
+      };
+      const uncertain = await delivery.deliver({
+        ferretId: ferret,
+        sendId: 'p7-uncertain',
+        n: 1,
+        channel: 'app-server',
+        text: 'UNCERTAIN_P7_SYNTHETIC',
+      });
+      expect(uncertain.result).toBe('unknown');
+      if (uncertain.result !== 'unknown' || uncertain.key === undefined)
+        throw new Error('the uncertain send lost its key');
+      routedThread = thread;
       gates[3]!.resolve();
       await until(
         'typed fallback and retained item delivered',
@@ -546,6 +656,7 @@ trust_level = "trusted"
           prompts.some(prompt => prompt.includes('LOST_DELETE_P7_SYNTHETIC')) &&
           prompts.some(prompt => prompt.includes('READ_FAILURE_P7_SYNTHETIC')) &&
           prompts.some(prompt => prompt.includes('OFFSET_RACE_P7_SYNTHETIC')) &&
+          prompts.some(prompt => prompt.includes('UNCERTAIN_P7_SYNTHETIC')) &&
           threadView(view, threadId)?.status === 'idle',
       );
       // A later provider request may repeat earlier user input as context. Count delivered user items, not HTTP
@@ -578,6 +689,48 @@ trust_level = "trusted"
         ok: true,
         result: { data: [], nextCursor: null },
       });
+      // Read only after all sends settled: inspection must not change the TUI/queue races above.
+      const rollout = readFileSync(join(home, 'sessions', rollouts[0]!), 'utf8');
+      const translated = await createCodexTranslator().translate({
+        input: { source: 'transcript', file: 'p7-rollout', from: 0, bytes: new TextEncoder().encode(rollout) },
+      });
+      const userLine = z.object({
+        type: z.literal('event_msg'),
+        payload: z.object({
+          type: z.literal('item_completed'),
+          item: z.object({
+            type: z.literal('UserMessage'),
+            id: z.string(),
+            client_id: z.string(),
+            content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+          }),
+        }),
+      });
+      for (const [marker, key] of [
+        ['QUEUED_P7_SYNTHETIC', queuedClient],
+        ['IDLE_P7_SYNTHETIC', idleClient],
+        ['PLAIN_IDLE_P7_SYNTHETIC', idle.key],
+        ['UNCERTAIN_P7_SYNTHETIC', uncertain.key],
+      ] as const) {
+        const matches = rollout
+          .split('\n')
+          .slice(0, -1)
+          .filter(Boolean)
+          .flatMap(raw => {
+            const parsed = userLine.safeParse(JSON.parse(raw));
+            return parsed.success &&
+              parsed.data.payload.item.content.some(part => part.type === 'text' && part.text === marker)
+              ? [{ raw, item: parsed.data.payload.item }]
+              : [];
+          });
+        expect(matches).toHaveLength(1);
+        const matched = matches[0]!;
+        expect(matched.item.client_id).toBe(key);
+        expect(translated.proofs.filter(proof => proof.recordId === matched.item.id)).toEqual([
+          { key, recordId: matched.item.id, via: 'transcript' },
+        ]);
+        console.log('FTG_RAW_USER', matched.raw);
+      }
       console.log(
         'M15',
         JSON.stringify({
