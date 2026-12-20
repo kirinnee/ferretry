@@ -16,7 +16,7 @@ import { PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { ACTIONS_ROW_SLOT, type ActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import { Copy, MessageSquare } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FerretSummary } from '../../../contract/index.ts';
+import type { ListedFerret } from '../../../contract/index.ts';
 import '../header/ferret-actions.css';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import { browserClipboardWriter, type MenuAnchor } from '../../ui.ts';
@@ -57,7 +57,7 @@ const rowEntries = (
 export interface FerretRowActionsHostProps {
   readonly client: LiveFerretsClient;
   /** The ferret the press landed on. */
-  readonly ferret: FerretSummary;
+  readonly ferret: ListedFerret;
   readonly anchor: MenuAnchor;
   /** A touch press: the menu is a bottom sheet. */
   readonly touch: boolean;

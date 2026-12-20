@@ -36,7 +36,7 @@ const everySummary = (): readonly FerretSummary[] => {
               state,
               ...(mode === undefined ? {} : { mode }),
               ...(birth === undefined ? {} : { birth }),
-              ...(waiting === undefined ? {} : { waiting }),
+              ...(waiting === undefined ? {} : { waiting: waiting as unknown as FerretSummary['waiting'] }),
               ...(at % 3 === 0 ? { title: `Task ${at}`, titleSource: 'owner' as const } : {}),
               ...(at % 5 === 0 ? { pinnedAt: '2026-01-02T00:00:00.000Z' as FerretSummary['pinnedAt'] } : {}),
               ...(at % 7 === 0 ? { parent: 'f0' as FerretSummary['parent'], login: 'claude-main' } : {}),

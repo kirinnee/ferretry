@@ -18,7 +18,7 @@ import {
   FERRET_LIST_ROW_MARK_SLOT,
   type FerretListRowMarkSlotProps,
   type FerretNeedsYou,
-  type FerretSummary,
+  type ListedFerret,
 } from '../../../contract/index.ts';
 import { ferretTitles } from '../../lib/ferret-title.ts';
 import { StatusMark } from '../../lib/status-mark.tsx';
@@ -30,7 +30,7 @@ import { useRowContextGesture } from './row-context-gesture.ts';
 import { RowMenuContext, type RowMenuTrigger } from './row-menu-context.ts';
 
 export interface FerretRowProps {
-  readonly ferret: FerretSummary;
+  readonly ferret: ListedFerret;
   readonly daemon: string;
   readonly active: boolean;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
@@ -79,7 +79,7 @@ export function FerretRow({
     });
   // Right-click, the Menu key, Shift+F10 and a held finger all open the same menu; `undefined` (no provider) leaves the
   // browser's own context menu and every key alone.
-  const gesture = useRowContextGesture<FerretSummary>(
+  const gesture = useRowContextGesture<ListedFerret>(
     openMenu === undefined ? undefined : (_ferret, x, y, by) => ask(x, y, by),
     ferret,
     setPressing,

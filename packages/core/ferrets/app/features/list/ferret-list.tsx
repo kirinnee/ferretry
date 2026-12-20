@@ -27,7 +27,7 @@ import {
   isFerretsNeedsYou,
 } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
-import type { FerretSummary } from '../../../contract/index.ts';
+import type { ListedFerret } from '../../../contract/index.ts';
 import { setFerretPinned } from '../header/ferret-operations.ts';
 import { folderBaseName } from '../new-ferret/recent-folders.ts';
 import { useListScope } from './use-list-scope.ts';
@@ -135,7 +135,7 @@ export function FerretListBody({
     scope?.snapshot,
   );
   const focused = scope?.snapshot.scope ?? null;
-  const pin = (ferret: FerretSummary) => (pinned: boolean) => {
+  const pin = (ferret: ListedFerret) => (pinned: boolean) => {
     setPinFailure(null);
     setFerretPinned(client, ferret.id, pinned).then(retry, (reason: unknown) =>
       setPinFailure(reason instanceof Error ? reason.message : String(reason)),
@@ -175,7 +175,7 @@ export function FerretListBody({
       </FerretRow>
     );
   };
-  const rows = (ferrets: readonly FerretSummary[]): ReactNode => nestRows(ferrets).map(node);
+  const rows = (ferrets: readonly ListedFerret[]): ReactNode => nestRows(ferrets).map(node);
   const empty = view.pinned.length === 0 && view.needsYou.length === 0 && view.groups.length === 0;
   return (
     <div className="fy-sbar__ferrets" data-ferret-list="" data-sbar-density={device.density ?? 'full'}>

@@ -208,7 +208,7 @@ describe('which ferrets the list lists', () => {
     expect(listTallies(ferrets, { mode: 'interactive', showStopped: false }).hiddenStopped).toBe(1);
     expect(listTallies(ferrets, SHOW_STOPPED).hiddenStopped).toBe(0);
 
-    const open = (row: (typeof ferrets)[number]) => row.id === 'agent-done';
+    const open = (row: { readonly id: string }) => row.id === 'agent-done';
     const kept = ferretListView(ferrets, ALL_KINDS, open);
     expect(kept.groups.flatMap(group => group.rows.map(row => String(row.id))).sort()).toEqual(['agent-done', 'live']);
     expect(kept.counts.all).toBe(2);
