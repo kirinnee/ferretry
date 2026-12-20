@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { z } from 'zod';
 import { maskHandler } from '../../../../kernel/host/hosted/lib/mask-handler.ts';
 import { VaultRedaction } from '../../../../vault/daemon/lib/secrets/read-scope.ts';
 import { createMaskSupply, type MaskTransport } from '../../../tail/lib/remote-masker.ts';
@@ -16,7 +17,14 @@ const paths = [
 const realMasks = () => {
   const redaction = new VaultRedaction({ values: async () => new Map([['INVENTED', SECRET]]) });
   const handler = maskHandler(redaction);
-  const transport: MaskTransport = { ask: (ferret, texts) => handler({ ferret, texts: [...texts] }, {} as never) };
+  const transport: MaskTransport = {
+    ask: async (ferret, texts) => {
+      const answer = await handler({ ferret, texts: [...texts] }, {} as never);
+      if (!answer.ok) return answer;
+      const value = z.object({ masked: z.array(z.string()), partial: z.array(z.string()) }).parse(answer.value);
+      return { ok: true, value };
+    },
+  };
   return createMaskSupply({ transport, clock: fixedClock() });
 };
 

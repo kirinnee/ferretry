@@ -283,12 +283,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;
   let flushTimer: Cancel | undefined;
+  const cancelFlush = (): void => {
+    flushTimer?.();
+    flushTimer = undefined;
+  };
   const flush = async (): Promise<void> => {
-    flushTimer?.();
-    flushTimer = undefined;
+    cancelFlush();
     while (translations.size > 0) await Promise.all(translations);
-    flushTimer?.();
-    flushTimer = undefined;
+    cancelFlush();
     if (!dirty) return;
     dirty = false;
     const saved = await deps.log.checkpoint({
