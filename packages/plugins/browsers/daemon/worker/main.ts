@@ -1494,4 +1494,8 @@ export async function startBrowserWorker(): Promise<void> {
   });
 }
 
-if (import.meta.main) await startBrowserWorker();
+// `--host`: a worker machine's browser host (host.ts), which starts Chrome and then runs this program as the worker.
+if (import.meta.main)
+  await (process.argv[2] === '--host'
+    ? (await import('./adapters/host-main.ts')).runBrowserHost()
+    : startBrowserWorker());

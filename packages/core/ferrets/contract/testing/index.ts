@@ -87,7 +87,9 @@ import type {
   Sitrep,
   StartFailure,
   StartRequest,
+  StopOnly,
 } from '../port.ts';
+import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
 
 /** 2026-11-07T12:00:00Z. */
@@ -1059,8 +1061,38 @@ export class FakeFerrets implements FerretsApi {
     this.#queues.set(ferret, result);
     return await result;
   }
-  async stop(ferret: FerretId, how: 'polite' | 'now' = 'polite', reason?: string) {
+  /** Each ferret's launch identity (the pane it holds): a relaunch is a new one. */
+  readonly #launches = new Map<FerretId, number>();
+  /** How many of a ferret's next stops fail the way a real one does: the harness stop throws and the ferret stays live. */
+  readonly #failing = new Map<FerretId, number>();
+  /** TEST ONLY: the launch the ferret is in now (what `ferret.stop_intent` carries as `launch`). */
+  launchOf(ferret: FerretId): string {
+    return `pane-${ferret}-${this.#launches.get(ferret) ?? 0}`;
+  }
+  /** TEST ONLY: a relaunch completed: the ferret is live again in a NEW launch. */
+  relaunch(ferret: FerretId): void {
+    this.#launches.set(ferret, (this.#launches.get(ferret) ?? 0) + 1);
+    this.setState(ferret, 'working');
+  }
+  /** TEST ONLY: the next `times` stops of this ferret reject, as Ferrets does when its harness stop fails, leaving it live. */
+  failStops(ferret: FerretId, times: number): void {
+    this.#failing.set(ferret, times);
+  }
+  async stop(ferret: FerretId, how: 'polite' | 'now' = 'polite', reason?: string, only?: StopOnly) {
+    const current = this.#ferrets.get(ferret);
+    if (only !== undefined) {
+      // The real conditional stop's order: a stopped ferret is left alone, then the launch, then the caller's own check.
+      if (current === undefined || current.state === 'stopped') return;
+      if (only.launch !== this.launchOf(ferret)) throw new ApiError(409, 'no longer in that launch', STOP_LAUNCH_MOVED);
+      if (only.confirm !== undefined && (await only.confirm().catch(() => false)) !== true)
+        throw new ApiError(409, 'the stop was called off', STOP_DECLINED);
+    }
     this.stops.push({ ferret, how, ...(reason === undefined ? {} : { reason }) });
+    const failing = this.#failing.get(ferret) ?? 0;
+    if (failing > 0) {
+      this.#failing.set(ferret, failing - 1);
+      throw new Error('the harness could not stop the ferret');
+    }
     this.setState(ferret, 'stopped');
   }
   async resume(
