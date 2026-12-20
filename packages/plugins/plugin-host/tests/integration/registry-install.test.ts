@@ -1,6 +1,6 @@
 /** The real daemon, fenced source root, bundled child and the open RegistryParts hook. */
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtemp, writeFile, mkdir, symlink, link, readFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, mkdir, symlink, link, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
