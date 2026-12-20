@@ -1403,22 +1403,85 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
     settle: async () => await service.settleAfterWrite(),
   });
 
-  it('should keep a later task that claims the same file at work, waiting on the earlier one, when both merge in one tick', async () => {
-    const first = x({
+  /** GPT r3 probe: F1 (earlier) holds #940 and #941, F2 holds #940 only; GitHub merges #940 green, #941 stays open: F2 must wait on F1. */
+  const pair = (second: Partial<Task> = {}): Task[] => [
+    x({
       id: 'F1',
       createdAt: '2026-10-30T07:00:00Z',
-      work: { kind: 'make', stage: 'work', triage: triage(), spec: MORE },
-    });
-    const second = x({ id: 'F2', createdAt: '2026-10-30T07:30:00Z' });
-    const subject = rig({ cards: [first, second], gh: new FakeGh(mergedGreen), board: settling });
-    const report = await subject.watcher.tick();
-    should(report.written).containEql('F2');
+      links: { prs: [link(940), link(941)], branch: null, commits: [], docs: [] },
+    }),
+    x({ id: 'F2', createdAt: '2026-10-30T07:30:00Z', ...second }),
+  ];
+  const half = repoAnswer({
+    prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }), 941: prNode(941) },
+    releases: [],
+  });
+  const waitsOnF1 = (subject: Rig): void => {
     should(subject.stored('F2').work?.stage).equal('work');
     should(subject.stored('F2').dependsOn.map(dependency => dependency.task.id)).deepEqual(['F1']);
     should(subject.stored('F1').work?.stage).equal('work');
+  };
+
+  it('should keep a later task that claims the same file at work, waiting on the earlier one, when both merge in one tick', async () => {
+    const subject = rig({ cards: pair(), gh: new FakeGh(half), board: settling });
+    await subject.watcher.tick();
+    waitsOnF1(subject);
   });
 
-  it('should write the tasks that only cache the poll before the one that may build, and settle between them', async () => {
+  it('should run no build check in a tick whose settle failed, and keep the wait once a later tick settles', async () => {
+    let failures = 1;
+    const subject = rig({
+      cards: pair(),
+      gh: new FakeGh(half),
+      board: service => ({
+        ...settling(service),
+        settle: async () => {
+          if (failures-- > 0) throw new Error('temporary error');
+          await service.settleAfterWrite();
+        },
+      }),
+    });
+    await subject.watcher.tick();
+    should(subject.stored('F2').work?.stage).equal('work');
+    should(subject.warnings).have.length(1);
+    subject.clock.ms += POLL_OPEN_MS * 2;
+    await subject.watcher.tick();
+    waitsOnF1(subject);
+  });
+
+  it('should judge a build on the live row: a task moved to work after the snapshot still waits', async () => {
+    const early = x({
+      id: 'F1',
+      createdAt: '2026-10-30T07:00:00Z',
+      links: { prs: [link(940), link(941)], branch: null, commits: [], docs: [] },
+    });
+    const late = x({
+      id: 'F2',
+      createdAt: '2026-10-30T07:30:00Z',
+      work: {
+        kind: 'make',
+        stage: 'spec',
+        triage: triage(),
+        spec: workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green\n' }),
+      },
+    });
+    const subject = rig({
+      cards: [early, late],
+      gh: new FakeGh(half),
+      board: service => ({
+        ...settling(service),
+        recordPullRequests: async (id, ...parameters) => {
+          // a concurrent write moves F2 to work after the tick read the board, before F1's cache write
+          if (id === 'F1') subject.store.cards.set('F2', x({ id: 'F2', createdAt: late.createdAt }));
+          return await service.recordPullRequests(id, ...parameters);
+        },
+      }),
+    });
+    await subject.watcher.tick();
+    waitsOnF1(subject);
+  });
+
+  it('should write every changed task cache-only first, settle, then ask the one that may build', async () => {
     const order: string[] = [];
     const subject = rig({
       cards: [x({ id: 'F1' }), withLinks([link(941)], { id: 'F2' })],
@@ -1430,9 +1493,9 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
       ),
       board: service => ({
         ...settling(service),
-        recordPullRequests: async (id, ...parameters) => {
-          order.push(`write ${id}`);
-          return await service.recordPullRequests(id, ...parameters);
+        recordPullRequests: async (id, update, seen, deferSettle) => {
+          order.push(`write ${id}${deferSettle === true ? ' (cache-only)' : ''}`);
+          return await service.recordPullRequests(id, update, seen, deferSettle);
         },
         settle: async () => {
           order.push('settle');
@@ -1441,6 +1504,7 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
       }),
     });
     await subject.watcher.tick();
-    should(order).deepEqual(['write F2', 'settle', 'write F1']);
+    should(order).deepEqual(['write F1 (cache-only)', 'write F2 (cache-only)', 'settle', 'write F1']);
+    should(subject.stored('F1').work?.stage).equal('built');
   });
 });

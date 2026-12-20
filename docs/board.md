@@ -1447,10 +1447,12 @@ boot migrations) moves its tasks on the first tick after boot, with no call to G
 
 A tick that writes many tasks costs by what it writes, not by the size of the board: each write judges its task by its neighbourhood (the
 task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE per tick instead of once per
-write, which read the whole open board once per task. The ORDER keeps every wait a stored row before a stage move reads it: the writes that
-only cache what GitHub said go first with the settle deferred (`recordPullRequests` takes `deferSettle`), the watcher's `settle()` follows,
-and only then the writes that may BUILD a task (a make task at work whose PRs are all merged and green, so its stage move waits on the stored
-queue), each settling itself. A settle that fails is owed: the next tick settles again, whether or not it writes. A query asks about at most 50
+write, which read the whole open board once per task. The ORDER keeps every wait a stored row before a stage move reads it: every changed task
+is written CACHE-ONLY first (`recordPullRequests` takes `deferSettle`: it caches what GitHub said and never moves a stage or runs a build
+check), the watcher's `settle()` follows, and only after a settle that SUCCEEDED does the watcher ask the tasks that may build (a make task at
+work whose PRs are all merged and green), each on the LIVE row re-read after the settle, so a write that landed since the tick's snapshot is
+seen. A settle that fails runs no build check that tick and is owed: the next tick settles again, whether or not it writes. Known cost: a
+build is a normal write and settles the whole board once (a build event is rare; a unit-scoped settle is a later perf item). A query asks about at most 50
 PRs of a repository and a tick polls at most 8 repositories, so a tick POLLS at most 400 PRs; that is a query window, not a write cap (several
 tasks may link one PR, and a cached lane move or a build writes without a poll). The perf rigs (`tests/perf/github`) answer only the PRs a query
 names, as GitHub does.

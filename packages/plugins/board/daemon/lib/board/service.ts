@@ -982,7 +982,7 @@ export class BoardService {
         const boardTask = this.requireCard(current, id);
         if (boardTask.work !== undefined) await refuseArchived(this.ports.archived, boardTask.projectId);
         const context = await this.context(boardTask, caller, undefined, [], false);
-        const applied = await githubUpdated(boardTask, update, context, this.ports);
+        const applied = await githubUpdated(boardTask, update, context, this.ports, deferSettle);
         const task = applied.task === null ? null : requireValidTask(applied.task);
         return { task, result: { ...applied, task } };
       },
