@@ -39,11 +39,17 @@ function rig(
   const warns: string[] = [];
   const fence = new Map<string, 'missing' | 'unreadable' | 'throws' | 'hang' | string>();
   const proofs: string[] = [];
+  /** A walk that answers only when the test lets it (a slow one). */
+  const gates = new Map<string, () => void>();
   const files: Pick<TranscriptFiles, 'read'> = {
     read: async file => {
       proofs.push(file);
       const verdict = fence.get(file) ?? `obj:${file}`;
       if (verdict === 'hang') return new Promise<never>(() => undefined);
+      if (verdict === 'gate') {
+        await new Promise<void>(release => gates.set(file, release));
+        return ok({ bytes: new Uint8Array(), size: 1, identity: `obj:${file}` });
+      }
       if (verdict === 'throws') throw new Error('walk failed');
       if (verdict === 'missing' || verdict === 'unreadable') return err(verdict);
       return ok({ bytes: new Uint8Array(), size: 1, identity: verdict });
@@ -116,7 +122,7 @@ function rig(
       timer.fn();
     }
   };
-  return { client, started, warns, advance, fence, proofs };
+  return { client, started, warns, advance, fence, proofs, release: (file: string) => gates.get(file)?.() };
 }
 const answer = (id: number, value: Extract<RowsReply, { ok: true }>['value']): RowsReply => ({ id, ok: true, value });
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -518,5 +524,76 @@ describe('the object a poll expects', () => {
     expect(r.started[0]?.posted[0]).toMatchObject({ op: 'poll', identity: 'obj:/db' });
     r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, { ok: true, rows: [], truncated: false, scan: {} }));
     expect((await answered).ok).toBe(true);
+  });
+});
+
+describe('the proof deadline is not the worker deadline (N1)', () => {
+  test('a slow proof (1,990 ms) and a healthy request at 1,500 ms: both answer, nothing is ended, nobody is left out', async () => {
+    const r = rig();
+    r.fence.set('/slow', 'gate');
+    const slow = r.client.source('/slow', descriptor);
+    const healthy = r.client.source('/ok', descriptor);
+    const a = slow.version();
+    await posted();
+    r.advance(1_500);
+    const b = healthy.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    expect(await b).toEqual({ ok: true, value: 1 });
+    r.advance(490);
+    r.release('/slow');
+    await posted();
+    // The slow one reached the thread at 1,990 ms; the thread answers 20 ms later (t = 2,010, past 2,000 from the call).
+    expect(r.started[0]?.posted.at(-1)).toMatchObject({ key: '1', op: 'version' });
+    r.advance(20);
+    r.started[0]?.reply(answer(r.started[0].posted.at(-1)?.id ?? 0, 2));
+    expect(await a).toEqual({ ok: true, value: 2 });
+    expect(r.started).toHaveLength(1);
+    expect(r.started[0]?.ended).toBe(0);
+    expect(r.warns).toEqual([]);
+    // Not held: the next look is posted at once.
+    const again = slow.version();
+    r.release('/slow');
+    await posted();
+    expect(r.started[0]?.posted.length).toBe(3);
+    await r.client.stop();
+    await again;
+  });
+
+  test('the worker deadline runs from the post: a request the thread never answers misses it 2 s after it was posted, not 2 s after the call', async () => {
+    const r = rig({ hangs: new Set(['1']) });
+    r.fence.set('/slow', 'gate');
+    const slow = r.client.source('/slow', descriptor);
+    const asked = slow.version();
+    await posted();
+    r.advance(1_990);
+    r.release('/slow');
+    await posted();
+    r.advance(ROWS_DEADLINE_MS - 1);
+    await tick();
+    expect(r.started[0]?.ended).toBe(0);
+    r.advance(1);
+    expect(await asked).toEqual({ ok: false, error: 'timeout' });
+    await tick();
+    expect(r.started[0]?.ended).toBe(1);
+  });
+
+  test('a request that waited behind a slower one is expired, and only the oldest post is ever blamed', async () => {
+    const r = rig({ hangs: new Set(['1']) });
+    const bad = r.client.source('/bad', descriptor);
+    const next = r.client.source('/next', descriptor);
+    const first = bad.version();
+    await posted();
+    r.advance(1_000);
+    const second = next.version();
+    await posted();
+    r.advance(1_000);
+    expect(await first).toEqual({ ok: false, error: 'timeout' });
+    await tick();
+    expect(r.started[0]?.ended).toBe(1);
+    // The one behind is read again on a fresh thread with a deadline of its own, and its key was not left out.
+    expect(r.started[1]?.posted[0]).toMatchObject({ key: '2' });
+    r.started[1]?.reply(answer(r.started[1].posted[0]?.id ?? 0, 5));
+    expect(await second).toEqual({ ok: true, value: 5 });
   });
 });

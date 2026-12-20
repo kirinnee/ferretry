@@ -5,14 +5,15 @@
  *   - THE PATH IS PROVED HERE, on the main thread, by the Tail host's own file reader (the kernel's descriptor walk: inside a harness
  *     home, no link at any level), before every request. It answers which object the name means (\`identity\`), which the worker only
  *     compares to know the file was replaced. What stays open is a gap between that proof and SQLite's open by path (declared in the PR).
- *   - Every request has a deadline ({@link ROWS_DEADLINE_MS}) that starts BEFORE the fence walk: a miss answers \`timeout\` and the tap tries
- *     again at its next look. A walk that never answers (a FIFO planted at the path, a stuck mount) is such a miss and only leaves that ferret
- *     out; nothing is running on the thread for it. A request posted again to a fresh thread proves its path again first.
- *     A statement already inside SQLite cannot be interrupted, and the thread answers IN ORDER, so the OLDEST unanswered request that
- *     misses its deadline is the one that hangs the thread: that ferret is LEFT OUT for {@link HOLD_FIRST_MS}, doubling each time it
+ *   - Every request has TWO deadlines of {@link ROWS_DEADLINE_MS}, one after the other. The PROOF's starts at the call: a walk that never
+ *     answers (a FIFO planted at the path, a stuck mount) is a miss that only leaves that ferret out for a while; nothing is running on the
+ *     thread for it. The WORKER's starts when the request is posted, so a slow proof is never taken for a slow thread. A miss answers
+ *     `timeout` and the tap tries again at its next look. A request posted again to a fresh thread proves its path again first.
+ *     A statement already inside SQLite cannot be interrupted, and the thread answers IN ORDER, so the first post to miss its worker
+ *     deadline is the oldest one waiting: that ferret is LEFT OUT for {@link HOLD_FIRST_MS}, doubling each time it
  *     happens again up to {@link HOLD_MAX_MS} (one reply forgives it), the thread is ended, and the requests of the others that were
  *     waiting behind it are posted again to a fresh thread. One bad database costs the others one deadline, once, and not a hang every
- *     second. A request that misses while an older one is still waiting is only late: nobody is blamed.
+ *     second.
  *   - A thread that exits (a crash included) answers everything it held \`timeout\` (the outcome is unknown) and the next request starts
  *     another. The tap's one-second look is the backoff.
  *   - At most {@link MAX_IN_FLIGHT} requests wait at once; one more answers \`busy\` at once. A close has room of its own and no leave.
@@ -137,10 +138,16 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
   /** Proves the path, then posts. The deadline (set by the caller) is already running, so a proof that never answers is a miss. */
   const send = (id: number, entry: Waiting): void => {
     entry.order = undefined;
+    entry.cancel();
+    // The PROOF has a deadline of its own: a walk that never answers is only that ferret's miss.
+    entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
     const post = (identity: string): void => {
       try {
         posts += 1;
         entry.order = posts;
+        // The WORKER's deadline starts when the request reaches the thread, never earlier: a slow proof is not a slow thread.
+        entry.cancel();
+        entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
         running().post({ ...entry.build(identity), id, key: entry.key });
       } catch {
         finish(id, undefined);
@@ -180,10 +187,8 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     for (const [id, entry] of [...waiting]) {
       // Not posted yet (its proof is still being made): it never reached the thread, and its deadline stands.
       if (entry.order === undefined) continue;
-      // A fresh deadline on the fresh thread: the others were not slow, they waited behind one that was. The path is proved
-      // again: the object it meant when the first post was made may be another one now.
-      entry.cancel();
-      entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
+      // The others were not slow, they waited behind one that was: they start again, with the proof first (the object it meant
+      // when the first post was made may be another one now) and fresh deadlines.
       send(id, entry);
     }
     await old?.terminate().catch(() => undefined);
@@ -199,19 +204,11 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
       leave(entry.key);
       return;
     }
-    // The thread answers in order: the one it is stuck inside is the OLDEST post still waiting, which is this one unless a proof
-    // made it start its deadline earlier than an older post.
-    let culprit = id;
-    let oldest = entry.order;
-    for (const [other, waited] of waiting)
-      if (waited.order !== undefined && waited.order < oldest) {
-        culprit = other;
-        oldest = waited.order;
-      }
-    const blamed = waiting.get(culprit) ?? entry;
-    finish(culprit, undefined);
-    leave(blamed.key);
-    void restart(blamed.key);
+    // The worker deadline runs from the post and the thread answers in post order, so the first post to miss it is the oldest one
+    // that is waiting: the thread is stuck inside it, and nobody else is blamed for the time it took before the post.
+    finish(id, undefined);
+    leave(entry.key);
+    void restart(entry.key);
   }
 
   const call = (
@@ -234,8 +231,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         build,
         resolve,
         order: undefined,
-        // The deadline starts BEFORE the proof: the walk is part of what may not take longer than ROWS_DEADLINE_MS.
-        cancel: deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id)),
+        cancel: () => undefined,
       };
       waiting.set(id, entry);
       send(id, entry);
