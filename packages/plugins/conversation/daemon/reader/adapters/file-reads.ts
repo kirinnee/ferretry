@@ -82,7 +82,29 @@ async function prefixCheckpoint(
           );
   if (bytes === undefined) return undefined;
   if (bytes === 'replaced' || bytes.byteLength !== offset - start) return 'replaced';
-  return `${String(generation)}:${Bun.hash(bytes).toString(16)}`;
+  const stat = await handle.stat();
+  if (stat === undefined || stat.size < offset) return 'replaced';
+  return JSON.stringify([generation, stat.size, stat.mtimeMs, Bun.hash(bytes).toString(16)]);
+}
+
+/** Only append growth may change a saved revision; same-size edits invalidate even outside the tail checkpoint. */
+function appendRevision(previous: string, current: string): boolean {
+  try {
+    const old = JSON.parse(previous) as unknown[];
+    const next = JSON.parse(current) as unknown[];
+    return (
+      old.length === 4 &&
+      next.length === 4 &&
+      old[0] === next[0] &&
+      old[3] === next[3] &&
+      typeof old[1] === 'number' &&
+      typeof next[1] === 'number' &&
+      next[1] >= old[1] &&
+      (next[1] > old[1] || next[2] === old[2])
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** The byte sources (one per parser id) and the index over them. */
@@ -375,7 +397,13 @@ export class FileTranscriptReads
   // read-scoped: none — returns raw events to `ContextEventReads`, which keeps only sizes and masks every name
   async events(
     ferret: string,
-    query: { readonly from: number; readonly file?: string; readonly checkpoint?: string; readonly maxBytes: number },
+    query: {
+      readonly from: number;
+      readonly file?: string;
+      readonly checkpoint?: string;
+      readonly maxBytes: number;
+      readonly validateOnly?: boolean;
+    },
   ): Promise<ContextStreamResult> {
     const where = await this.#located(ferret);
     if (where.kind !== 'found') return where;
@@ -391,14 +419,28 @@ export class FileTranscriptReads
     const before = await prefixCheckpoint(where.handle, query.from, generation).catch(() => undefined);
     if (before === 'replaced') return { kind: 'stale' };
     if (before === undefined) return { kind: 'unreadable' };
-    if (query.checkpoint !== undefined && query.checkpoint !== before) return { kind: 'stale' };
+    if (query.checkpoint !== undefined && !appendRevision(query.checkpoint, before)) return { kind: 'stale' };
+    if (this.runtime.released(ferret, generation)) return { kind: 'stale' };
+    if (query.validateOnly)
+      return {
+        kind: 'read',
+        events: [],
+        from: query.from,
+        end: query.from,
+        size: where.size,
+        file: where.token,
+        checkpoint: before,
+        ...(spendFromOffset === undefined ? {} : { spendFromOffset }),
+        ...(where.handle.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: where.handle.ownerCreatedAt }),
+      };
     const read = await readTranscriptEventsFrom(where.source, where.token, ferret, query.from, query.maxBytes).catch(
       () => 'unreadable' as const,
     );
     if (read === 'unreadable') return { kind: 'unreadable' };
     if (read === undefined) return { kind: 'stale' };
     const after = await prefixCheckpoint(where.handle, query.from, generation).catch(() => undefined);
-    if (after !== before || this.runtime.released(ferret, generation)) return { kind: 'stale' };
+    if (after === undefined || !appendRevision(before, after) || this.runtime.released(ferret, generation))
+      return { kind: 'stale' };
     const checkpoint = await prefixCheckpoint(where.handle, read.end, generation).catch(() => undefined);
     if (checkpoint === 'replaced') return { kind: 'stale' };
     if (checkpoint === undefined) return { kind: 'unreadable' };

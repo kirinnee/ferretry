@@ -86,26 +86,15 @@ const turnOf = (seconds: number, messageId: string): ContextEvent[] => [
 const analyze = (analyzer: ContextAnalyzer, root = 'lead', scope: 'pack' | 'self' = 'pack', fresh = false) =>
   analyzer.analyze(id(root), scope, { fresh, mayRead: () => true });
 
-test('an exact-accounting refusal rejects the analysis and releases its working set', async () => {
+test('a fold at its accounting capacity stays partial and does not invent financial totals', async () => {
   const h = new Harness();
   h.ferrets = [summary('lead')];
-  h.transcripts.set('lead', {
-    file: 'invented',
-    pages: [[usage(1, { requestIdentityUnavailable: true })]],
-  });
-  let released = false;
-  h.deps.pin = members => {
-    expect(members).toEqual(['lead']);
-    return () => {
-      released = true;
-    };
-  };
-  await expect(analyze(new ContextAnalyzer(h.deps))).rejects.toMatchObject({
-    status: 503,
-    code: 'context_unavailable',
-  });
-  expect(released).toBe(true);
-  expect(h.writes).toEqual([]);
+  h.transcripts.set('lead', { file: 'invented', pages: [[usage(1, { messageId: 'x'.repeat(600_000) })]] });
+  const answer = await analyze(new ContextAnalyzer(h.deps));
+  expect(answer.partial).not.toBeNull();
+  expect(answer.members[0]?.status).toBe('partial');
+  expect(answer.members[0]?.note).toContain('memory share');
+  expect(answer.kpis.calls).toBe(0);
 });
 
 describe('reading a ferret’s transcript into its numbers', () => {
@@ -123,7 +112,7 @@ describe('reading a ferret’s transcript into its numbers', () => {
     expect(h.asked.map(item => item.options.from)).toEqual([0, 100, 200]);
     expect(h.asked.every(item => item.options.maxBytes === CONTEXT_LIMITS.pageBytes)).toBe(true);
     expect(h.yields).toBe(2);
-    expect(h.writes).toEqual(['lead']);
+    expect(h.writes.at(-1)).toBe('lead');
   });
 
   test('a ferret read before is read on from where it stopped, with the file it came from', async () => {
@@ -142,10 +131,10 @@ describe('reading a ferret’s transcript into its numbers', () => {
     expect(h.asked).toEqual([
       { ferret: 'lead', options: { from: 200, file: 'f1', maxBytes: CONTEXT_LIMITS.pageBytes } },
     ]);
-    // Asked again with nothing new, it reads nothing and writes nothing.
+    // Asked again with nothing new, the memory LRU is refreshed after revision validation.
     h.writes.length = 0;
     await analyze(analyzer, 'lead', 'self');
-    expect(h.writes).toEqual([]);
+    expect(h.writes).toEqual(['lead']);
   });
 
   test('a fresh read ignores what was kept', async () => {
@@ -362,3 +351,44 @@ describe('which ferrets a pack holds', () => {
     await expect(analyze(analyzer, 'ghost')).rejects.toMatchObject({ status: 404 });
   });
 });
+
+test('a thrown member read is omitted while readable pack members remain available', async () => {
+  // Arrange
+  const subject = new Harness();
+  subject.ferrets = [summary('lead'), summary('bad', 'lead', 1)];
+  subject.transcripts.set('lead', { file: 'f', pages: [turnOf(0, 'good')] });
+  const events = subject.deps.events;
+  subject.deps.events = async (...args) => {
+    if (args[0] === id('bad')) throw new Error('invented read refusal');
+    return await events(...args);
+  };
+  // Act
+  const actual = await analyze(new ContextAnalyzer(subject.deps));
+  // Assert
+  expect(actual.kpis.calls).toBe(1);
+  expect(actual.partial).not.toBeNull();
+  expect(actual.members.find(member => member.id === id('bad'))).toMatchObject({
+    status: 'unreadable',
+    calls: 0,
+    note: expect.stringContaining('omitted'),
+  });
+});
+
+for (const cachePolicy of ['write-ttl', 'read-only'] as const) {
+  test(`${cachePolicy}: incomplete usage keeps a priced neighbor visible as a floor`, async () => {
+    // Arrange
+    const subject = new Harness();
+    subject.ferrets = [summary('lead')];
+    subject.transcripts.set('lead', {
+      file: 'f',
+      pages: [[usage(1, { cachePolicy }), usage(2, { cachePolicy, input: undefined })]],
+    });
+    // Act
+    const actual = await analyze(new ContextAnalyzer(subject.deps));
+    // Assert
+    expect(actual.kpis.calls).toBe(1);
+    expect(actual.kpis.cost.usdMicros).toBeGreaterThan(0);
+    expect(actual.members[0]?.status).toBe('partial');
+    expect(actual.partial?.why).toContain('incomplete usage records');
+  });
+}

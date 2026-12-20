@@ -20,6 +20,7 @@ const STEP_LIMIT = 16;
 
 export interface TranscriptEventsRead {
   readonly events: readonly TranscriptEvent[];
+  readonly incompleteUsage?: boolean;
   /** The byte after the last whole record read; equal to `from` only when nothing could be read. */
   readonly end: number;
 }
@@ -34,6 +35,7 @@ async function window(
   const reading = source.window(file, { sessionId, start: { at: 'offset', byteOffset: from }, end: from + span });
   const events: TranscriptEvent[] = [];
   let end = from;
+  let incompleteUsage = false;
   for (let step = 0; step < STEP_LIMIT; step += 1) {
     const { batch, more } = await reading.next();
     if (batch !== undefined) {
@@ -42,12 +44,13 @@ async function window(
       // A read the file could not serve is a failure, never a short page: the source reports it as an issue.
       if (batch.issues.some(issue => issue.code === 'source-read-failed' || issue.code === 'source-missing'))
         throw new Error('the transcript could not be read');
+      incompleteUsage ||= batch.issues.some(issue => issue.code === 'invalid-json' || issue.code === 'invalid-record');
       events.push(...batch.events);
       end = Math.max(end, batch.cursor.byteOffset - batch.cursor.pendingBytes);
     }
     if (!more) break;
   }
-  return { events, end };
+  return { events, end, ...(incompleteUsage ? { incompleteUsage: true } : {}) };
 }
 
 /** Every event of the whole records in `[from, from + maxBytes)`, or `undefined` when the file was replaced under the read. */

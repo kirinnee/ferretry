@@ -18,7 +18,6 @@ import { wireTails } from './modules/tails.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
-import { retentionStanding } from './lib/registry/retention-standing.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
@@ -1145,10 +1144,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.
     lineageStore: gatedLineageReads(lineageStore, lineageDurable),
     lineageFlush: async () => await lineageDurable.flush(),
-    retentionStanding: retentionStanding({
-      lineage: registry.lineage,
-      committed: () => hydrated && lineageDurable.known() && lineageDurable.pending() === 0,
-    }),
     pathFerret,
     mayAct,
     agentMayReach,

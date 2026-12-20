@@ -56,7 +56,7 @@ afterEach(async () => {
   await Promise.all(folders.splice(0).map(folder => rm(folder, { recursive: true, force: true })));
 });
 
-type Mode = 'real' | 'replaced-mid-read' | 'broken-read' | 'short-read';
+type Mode = 'real' | 'replaced-mid-read' | 'rewritten-mid-read' | 'broken-read' | 'short-read';
 
 async function world(mode: Mode = 'real', spendFromOffset?: number) {
   const folder = await mkdtemp('context-events-real-');
@@ -71,7 +71,14 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
     if (mode === 'real') return trusted;
     return {
       ...trusted,
-      read: async () => {
+      read: async (offset, length) => {
+        if (mode === 'rewritten-mid-read') {
+          const bytes = await trusted.read(offset, length);
+          const { utimes } = await import('node:fs/promises');
+          await writeFile(path, lines().replace('40000', '50000'));
+          await utimes(path, 2, 2);
+          return bytes;
+        }
         if (mode === 'short-read') return new Uint8Array();
         throw mode === 'replaced-mid-read' ? new HarnessTranscriptReplaced() : new Error('the disk failed');
       },
@@ -142,6 +149,12 @@ describe('the context events of a real transcript file', () => {
     expect(rest).toMatchObject({ events: [], end: page.size });
   });
 
+  test('discards a page rewritten through its real descriptor while it was being read', async () => {
+    const w = await world('rewritten-mid-read');
+    await w.put(lines());
+    expect(await refusal(w.contextEvents.page('lead'))).toMatchObject({ failure: 'log_cursor_stale' });
+  });
+
   test('refuses a same-inode rewrite with the same length and a longer replacement', async () => {
     const w = await world();
     const original = lines();
@@ -191,4 +204,29 @@ describe('the context events of a real transcript file', () => {
     const none = await world();
     expect(await refusal(none.contextEvents.page('lead'))).toMatchObject({ failure: 'no_transcript' });
   });
+});
+
+test('validation-only warm checks catch an early same-size edit while the last 4 KiB stay unchanged', async () => {
+  // Arrange
+  const { utimes } = await import('node:fs/promises');
+  const subject = await world();
+  const text =
+    lines() +
+    JSON.stringify({ type: 'user', timestamp: stamp(4), message: { role: 'user', content: 'padding'.repeat(2000) } }) +
+    '\n';
+  await subject.put(text);
+  await utimes(subject.path, 1, 1);
+  const first = await subject.contextEvents.page('lead');
+  // Act / Assert: warm budget/backoff checks validate without parsing another page.
+  const options = { from: first.end, file: first.file, checkpoint: first.checkpoint, validateOnly: true };
+  expect(await subject.contextEvents.page('lead', options)).toMatchObject({ end: first.end, events: [] });
+  for (const checkpoint of ['not-json', '[]'])
+    expect(await refusal(subject.contextEvents.page('lead', { ...options, checkpoint }))).toMatchObject({
+      failure: 'log_cursor_stale',
+    });
+  await subject.put(text.replace('"output_tokens":340', '"output_tokens":341'));
+  await utimes(subject.path, 2, 2);
+  expect(await refusal(subject.contextEvents.page('lead', options))).toMatchObject({ failure: 'log_cursor_stale' });
+  const actual = await subject.contextEvents.page('lead');
+  expect(actual.events.find(event => event.kind === 'usage')).toMatchObject({ output: 341 });
 });

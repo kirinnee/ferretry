@@ -17,6 +17,8 @@ import type { TranscriptEvent } from '../../../daemon/reader/lib/transcript/type
  * invented records shaped like Claude's and Codex's own; the vault is one fixture secret.
  */
 
+const correlate = (value: string): string =>
+  BigInt(`0x${createHmac('sha256', 'invented-test-key').update(value).digest('hex')}`).toString();
 const SECRET = 'hunter2';
 const mask = (text: string): string => text.replaceAll(SECRET, '[redacted]');
 const stamp = (n: number): string => new Date(Date.UTC(2026, 1, 1) + n * 1_000).toISOString();
@@ -157,11 +159,14 @@ describe('the context events of a transcript', () => {
     expect(kinds).toContain('compaction');
 
     const call = page.events.find(event => event.kind === 'tool-call' && event.tool === 'Bash');
-    expect(call).toMatchObject({ target: 'deploy', callId: 'tool-1' });
+    const callId = (call as { callId: string }).callId;
+    expect(call).toMatchObject({ target: 'deploy', callId: expect.any(String) });
     const read = page.events.find(event => event.kind === 'tool-call' && event.tool === 'Read');
     expect(read).toMatchObject({ target: 'handlers.ts' });
     const result = page.events.find(event => event.kind === 'tool-result');
-    expect(result).toMatchObject({ callId: 'tool-1', isError: false });
+    expect(result).toMatchObject({ callId, isError: false });
+    expect(raw).not.toContain('tool-1');
+    expect(raw).not.toContain('m-1');
     expect((result as { bytes: number }).bytes).toBeGreaterThan(0);
     const usage = page.events.find(event => event.kind === 'usage');
     expect(usage).toMatchObject({
@@ -173,7 +178,7 @@ describe('the context events of a transcript', () => {
       cacheWrite1h: 0,
       contextTokens: 45_012,
       model: 'claude-sonnet-5-5',
-      messageId: 'm-1',
+      messageId: expect.any(String),
     });
     const compaction = page.events.find(event => event.kind === 'compaction');
     expect(compaction).toMatchObject({ trigger: 'auto', tokensBefore: 168_000, tokensAfter: 61_000 });
@@ -271,10 +276,14 @@ const projecting = async (events: readonly TranscriptEvent[], maxBytes?: number)
       return { kind: 'read', events, from: 0, end: 50, size: 50, file: 'f' };
     },
   };
-  const reads = new ContextEventReads(stream, {
-    redact: async text => mask(text),
-    batch: async work => work({ text: async value => mask(value), data: async value => value }),
-  });
+  const reads = new ContextEventReads(
+    stream,
+    {
+      redact: async text => mask(text),
+      batch: async work => work({ text: async value => mask(value), data: async value => value }),
+    },
+    correlate,
+  );
   return { page: await reads.page('lead', maxBytes === undefined ? {} : { maxBytes }), asked };
 };
 
@@ -299,7 +308,6 @@ describe('what each kind of transcript event is reduced to', () => {
     const { page } = await projecting([
       at({
         kind: 'usage',
-        turnId: 't-1',
         usage: {
           inputTokens: 100,
           outputTokens: 20,
@@ -316,7 +324,6 @@ describe('what each kind of transcript event is reduced to', () => {
     expect(page.events[0]).toMatchObject({
       kind: 'usage',
       harness: 'codex',
-      turnId: 't-1',
       input: 100,
       cacheRead: 900,
       reasoning: 5,
@@ -360,7 +367,7 @@ describe('what each kind of transcript event is reduced to', () => {
     expect(page.events[1]).toMatchObject({ trigger: 'manual', tokensBefore: 9, tokensAfter: 3 });
     expect(page.events[2]).toMatchObject({ harness: 'codex', model: 'm', effort: 'high', tier: 'priority' });
     expect(page.events[3]).toMatchObject({ kind: 'settings' });
-    expect(page.events[4]).toMatchObject({ state: 'started', turnId: 'x' });
+    expect(page.events[4]).toMatchObject({ state: 'started' });
     expect(page.events[5]).not.toHaveProperty('turnId');
   });
 
@@ -422,4 +429,66 @@ test('an argv command is scrubbed as a whole before exposing its executable', as
   expect(page.events[0]).toMatchObject({ tool: 'Bash', target: 'bun' });
   expect(JSON.stringify(page)).not.toContain(SECRET);
   expect(JSON.stringify(page)).not.toContain('--token');
+});
+
+test('all settings and models are scrubbed before bounding; ids and malformed timestamps never leave', async () => {
+  // Arrange
+  const input = [
+    at({
+      kind: 'usage',
+      messageId: SECRET,
+      turnId: SECRET,
+      timestamp: SECRET,
+      usage: { model: `${SECRET}${'m'.repeat(300)}`, inputTokens: 1 },
+    }),
+    at({
+      kind: 'settings',
+      settings: { model: SECRET, reasoningEffort: `${SECRET}${'e'.repeat(300)}`, serviceTier: SECRET },
+    }),
+    at({ kind: 'tool-call', call: { id: SECRET, name: 'Read', input: {} } }),
+    at({ kind: 'tool-result', result: { callId: SECRET, content: '', isError: false } }),
+  ];
+  // Act
+  const { page } = await projecting(input);
+  // Assert
+  expect(JSON.stringify(page)).not.toContain(SECRET);
+  const usage = page.events[0];
+  const settings = page.events[1];
+  expect(usage).not.toHaveProperty('turnId');
+  expect(usage).not.toHaveProperty('at');
+  if (usage?.kind === 'usage') expect(usage.model?.length).toBe(80);
+  expect(usage).toMatchObject({
+    model: expect.stringMatching(/^\[redacted\]/),
+    messageId: expect.stringMatching(/^\d+$/),
+  });
+  if (settings?.kind === 'settings') expect(settings.effort?.length).toBe(80);
+  expect(page.events[2]).toMatchObject({ callId: (page.events[3] as { callId: string }).callId });
+});
+
+test('a known secret that happens to be a valid timestamp is masked before projection too', async () => {
+  // Arrange
+  const secret = stamp(1);
+  const subject = new ContextEventReads(
+    {
+      events: async () => ({
+        kind: 'read',
+        events: [at({ kind: 'usage', usage: { inputTokens: 1 } })],
+        from: 0,
+        end: 1,
+        size: 1,
+        file: 'f',
+      }),
+    },
+    {
+      redact: async value => value.replaceAll(secret, '[redacted]'),
+      batch: async work =>
+        await work({ text: async value => value.replaceAll(secret, '[redacted]'), data: async value => value }),
+    },
+    correlate,
+  );
+  // Act
+  const actual = await subject.page('lead');
+  // Assert
+  expect(JSON.stringify(actual)).not.toContain(secret);
+  expect(actual.events[0]).not.toHaveProperty('at');
 });

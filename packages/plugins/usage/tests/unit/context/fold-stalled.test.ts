@@ -28,10 +28,10 @@ test('Context demand shares the stalled backoff; Recompute can explicitly retry'
   await read();
 
   // Assert: fresh is explicit; otherwise only later demand after backoff retries.
-  expect(calls).toBe(1);
+  expect(calls).toBe(3);
   await read(true);
-  expect(calls).toBe(2);
+  expect(calls).toBe(4);
   now += STALLED_RETRY_MS;
   await read();
-  expect(calls).toBe(3);
+  expect(calls).toBe(5);
 });

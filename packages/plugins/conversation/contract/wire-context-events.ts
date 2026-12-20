@@ -29,11 +29,10 @@ interface ContextUsageEvent extends ContextEventPlace {
   /** Parser family: cache semantics belong to the harness, never to the presence of a zero-valued field. */
   readonly harness?: string;
   readonly cachePolicy?: 'read-only' | 'write-ttl';
-  /** The harness's id of the reply this usage belongs to; records that share one are one request. */
+  /** An opaque numeric correlation handle, scoped to this reader; equal handles are one request. */
   readonly messageId?: string;
   /** The parser elided the exact request id; callers must refuse financial figures for this transcript. */
   readonly requestIdentityUnavailable?: boolean;
-  readonly turnId?: string;
   readonly model?: string;
   readonly input?: number;
   readonly output?: number;
@@ -95,7 +94,6 @@ interface ContextSettingsEvent extends ContextEventPlace {
 interface ContextTurnEvent extends ContextEventPlace {
   readonly kind: 'turn';
   readonly state: 'started' | 'completed' | 'aborted';
-  readonly turnId?: string;
 }
 
 export type ContextEvent =
@@ -116,6 +114,8 @@ export interface ContextEventsOptions {
   readonly checkpoint?: string;
   /** The most bytes one page reads; the daemon's own bound when absent, and never more than it. */
   readonly maxBytes?: number;
+  /** Validate the saved revision without parsing another record (warm backoff/budget checks). */
+  readonly validateOnly?: boolean;
 }
 
 /** One page of context events, oldest first. */
@@ -135,5 +135,7 @@ export interface ContextEventPage {
   readonly end: number;
   /** The file's size when the page was read: `end < size` means more is owed. */
   readonly size: number;
+  /** A complete malformed accounting record was skipped; figures are a floor. */
+  readonly incompleteUsage?: boolean;
   readonly events: readonly ContextEvent[];
 }

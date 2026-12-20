@@ -27,6 +27,8 @@ const edge: ImportEdge = {
 
 test('only the named accounting composition proof reaches the public Conversation daemon export', () => {
   expect(refusal(edge)).toBeUndefined();
+  expect(refusal({ ...edge, from: `${usage.dir}/tests/perf/context/cold-read.test.ts` })).toBeUndefined();
+  expect(refusal({ ...edge, from: `${usage.dir}/tests/perf/context/other.test.ts` })).toBeDefined();
   expect(refusal({ ...edge, typeOnly: true })).toBeUndefined();
   expect(refusal({ ...edge, from: `${usage.dir}/tests/integration/other.test.ts` })).toBeDefined();
   expect(refusal({ ...edge, fromArea: 'daemon' })).toBeDefined();

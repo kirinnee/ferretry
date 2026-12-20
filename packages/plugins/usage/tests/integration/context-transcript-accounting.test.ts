@@ -10,9 +10,8 @@ import conversation from '@ferretry/plugin-conversation/daemon';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { CONTEXT_FOLD_STATE, type ContextAnalysis, UsagePort } from '../../contract/index.ts';
+import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
-import { emptyFold } from '../../daemon/lib/context/fold-state.ts';
 
 // Invented records with the keys observed in local rollouts. No real text, paths or identifiers are fixtures.
 // Prices are deliberately invented too: they make every token category independently checkable.
@@ -97,7 +96,7 @@ const CATALOGS: readonly ModelPriceCatalog[] = [
 ];
 
 async function boot(
-  records: readonly object[],
+  records: readonly (object | string)[],
   format = 'codex',
   spendFromOffset?: number,
   birth = stamp(0),
@@ -105,24 +104,32 @@ async function boot(
 ) {
   const id = ferretId('accounting-fixture');
   const handles = new Map<FerretId, HarnessTranscriptBytes>();
+  const data = new Map<FerretId, { bytes: Uint8Array; mtimeMs: number }>();
   const fake = new FakeFerrets();
   const add = (
     name: FerretId,
-    lines: readonly object[],
+    lines: readonly (object | string)[],
     ownerCreatedAt: Instant,
     parent?: FerretId,
     offset?: number,
+    mtimeMs = 1,
   ) => {
-    const bytes = new TextEncoder().encode(`${lines.map(r => JSON.stringify(r)).join('\n')}\n`);
+    const bytes = new TextEncoder().encode(
+      `${lines.map(r => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')}\n`,
+    );
+    data.set(name, { bytes, mtimeMs });
     handles.set(name, {
       format,
       file: `invented-file-${name}`,
       size: bytes.length,
-      mtimeMs: 1,
+      mtimeMs,
       ownerCreatedAt,
       ...(offset === undefined ? {} : { spendFromOffset: offset }),
-      read: async (offset, length) => bytes.slice(offset, offset + length),
-      stat: async () => ({ size: bytes.length, mtimeMs: 1 }),
+      read: async (offset, length) => (data.get(name)?.bytes ?? bytes).slice(offset, offset + length),
+      stat: async () => ({
+        size: data.get(name)?.bytes.length ?? bytes.length,
+        mtimeMs: data.get(name)?.mtimeMs ?? mtimeMs,
+      }),
       close: async () => undefined,
     });
     fake.add({
@@ -146,7 +153,7 @@ async function boot(
     secrets,
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
   });
-  return { h, id, add };
+  return { h, id, add, handles };
 }
 
 const human = (n: number) => ({
@@ -202,28 +209,29 @@ async function assertSpend(h: Awaited<ReturnType<typeof boot>>['h'], id: FerretI
 }
 
 describe('real transcript records through Conversation and both Usage views', () => {
-  test('whole tool sources are masked before shaping in the real port, the answer and the persisted fold', async () => {
+  test('every display field is masked and bounded; correlation ids never leave the real port', async () => {
     // Invented secret crosses the former pre-redaction cut; no real transcript data is used.
     const secret = 'invented-private-value-crossing-the-old-boundary';
     const longBase = `${'a'.repeat(132)}${secret}-tail.txt`;
-    const assistant = reply(1, 'privacy-request', 1, 0, 0, 1);
+    const assistant = reply(1, secret, 1, 0, 0, 1);
     const records = [
       human(0),
       {
         ...assistant,
         message: {
           ...assistant.message,
+          model: `${secret}${'m'.repeat(200)}`,
           content: [
             {
               type: 'tool_use',
-              id: 'safe-file',
+              id: `${secret}-file`,
               name: 'Read',
               input: { file_path: '/invented/private/folder/safe.txt' },
             },
             { type: 'tool_use', id: 'long-file', name: 'Read', input: { file_path: `/invented/private/${longBase}` } },
             {
               type: 'tool_use',
-              id: 'command',
+              id: `${secret}-command`,
               name: 'Bash',
               input: { command: `printf --credential ${secret} discarded-argument` },
             },
@@ -250,16 +258,9 @@ describe('real transcript records through Conversation and both Usage views', ()
           expect.objectContaining({ tool: 'tool' }),
         ]),
       );
-      // A cache made by the pre-privacy early head must also be discarded, even at offset zero.
-      const legacy = emptyFold();
-      legacy.tools[secret] = { calls: 1, errors: 0, bytes: 0 };
-      legacy.pending.older = { tool: secret, label: secret };
-      h.state('usage').plant(CONTEXT_FOLD_STATE, JSON.stringify({ format: 1, v: 2, fold: legacy }), id);
       const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
       expect(response.status).toBe(200);
-      const stored = h.state('usage').raw(CONTEXT_FOLD_STATE, id);
-      expect(stored).toBeDefined();
-      for (const value of [projected.value, response.json(), stored]) {
+      for (const value of [projected.value, response.json()]) {
         const serialized = JSON.stringify(value);
         for (const privateText of [
           secret,
@@ -399,21 +400,31 @@ describe('real transcript records through Conversation and both Usage views', ()
   });
 
   test.each(['x'.repeat(600_000), 'x:'.repeat(300_000)])(
-    'capacity or an elided identity is explicit unknown in both views, never partial money',
+    'elided identities stay unknown; intact large identities remain bounded and exact',
     async requestId => {
+      const elided = !requestId.includes(':');
       const { h, id } = await boot([human(0), reply(1, 'kept', 1, 0, 0, 1), reply(2, requestId, 1, 0, 0, 1)], 'claude');
       try {
         const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
-        expect(response.status).toBe(503);
+        expect(response.status).toBe(elided ? 503 : 200);
         const api = h.provided(UsagePort);
         let spend = (await api.sessionSpend([id])).get(id);
-        for (let n = 0; n < 200 && spend?.status !== 'unreadable'; n += 1) {
+        for (let n = 0; n < 200 && spend?.status !== (elided ? 'unreadable' : 'read'); n += 1) {
           await new Promise<void>(resolve => setImmediate(resolve));
           spend = (await api.sessionSpend([id])).get(id);
         }
-        expect(spend).toMatchObject({ status: 'unreadable' });
-        expect(spend).not.toHaveProperty('cost');
-        expect(spend).not.toHaveProperty('inputTokens');
+        if (elided) {
+          expect(spend).toMatchObject({ status: 'unreadable' });
+          expect(spend).not.toHaveProperty('cost');
+          expect(spend).not.toHaveProperty('inputTokens');
+        } else
+          expect(spend).toMatchObject({
+            status: 'read',
+            calls: 2,
+            inputTokens: 2,
+            outputTokens: 2,
+            cost: { usdMicros: 36 },
+          });
       } finally {
         await h.stop();
       }
@@ -465,4 +476,168 @@ describe('real transcript records through Conversation and both Usage views', ()
       await h.stop();
     }
   });
+});
+
+for (const format of ['claude', 'codex']) {
+  for (const invalidJson of [false, true]) {
+    test(`${format}: a good request beside ${invalidJson ? 'invalid JSON' : 'missing usage'} stays a visible floor in both views`, async () => {
+      // Arrange
+      const good = format === 'claude' ? [human(0), reply(1, 'complete', 100, 900, 0, 20)] : CODEX.slice(0, 4);
+      const incomplete =
+        format === 'claude'
+          ? {
+              ...reply(4, 'missing', 10, 20, 0, 5),
+              message: { ...reply(4, 'missing', 10, 20, 0, 5).message, usage: { input_tokens: 10 } },
+            }
+          : record(4, 'event_msg', {
+              type: 'token_count',
+              info: {
+                total_token_usage: { total_tokens: 2040 },
+                last_token_usage: { input_tokens: 1000, output_tokens: 20, reasoning_output_tokens: 5 },
+              },
+            });
+      const { h, id } = await boot([...good, invalidJson ? '{broken complete JSON' : incomplete], format);
+      try {
+        // Act
+        const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+        const view = response.json<ContextAnalysis>();
+        const api = h.provided(UsagePort);
+        let spend = (await api.sessionSpend([id])).get(id);
+        for (let n = 0; n < 200 && spend?.status === 'pending'; n++) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          spend = (await api.sessionSpend([id])).get(id);
+        }
+        // Assert
+        expect(response.status).toBe(200);
+        expect(view.kpis).toMatchObject({ calls: 1, tokensIn: 1000, tokensOut: 20 });
+        expect(view.partial?.why.toLowerCase()).toContain('incomplete usage records');
+        expect(view.members[0]?.status).toBe('partial');
+        expect(spend).toMatchObject({ status: 'partial', calls: 1, cost: view.kpis.cost });
+        if (spend?.status === 'partial') expect(spend.note?.toLowerCase()).toContain('incomplete usage records');
+      } finally {
+        await h.stop();
+      }
+    });
+  }
+}
+
+test('an undated copied request with a trusted byte receipt never becomes spend', async () => {
+  // Arrange
+  const { timestamp: _at, ...undated } = reply(1, 'carried-undated', 100, 900, 0, 20);
+  const prefix = [human(0), undated, reply(2, 'carried-dated', 100, 900, 0, 20)];
+  const boundary = new TextEncoder().encode(`${prefix.map(row => JSON.stringify(row)).join('\n')}\n`).byteLength;
+  const { h, id } = await boot(prefix, 'claude', boundary);
+  try {
+    // Act
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+    const view = response.json<ContextAnalysis>();
+    // Assert
+    expect(response.status).toBe(200);
+    expect(view.kpis).toMatchObject({ calls: 0, tokensIn: 0, tokensOut: 0, cost: { usdMicros: 0 } });
+    expect(view.growth.series[0]?.points).toHaveLength(1);
+    expect(view.members[0]?.note).toContain('2 earlier calls');
+    await assertSpend(h, id, view);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('a same-size early edit outside the tail checkpoint invalidates both views through the real byte reader', async () => {
+  // Arrange
+  const source = [
+    human(0),
+    reply(1, 'edited', 100, 900, 0, 20),
+    human(2),
+    { ...human(3), message: { role: 'user', content: 'padding'.repeat(2000) } },
+  ];
+  const { h, id, add } = await boot(source, 'claude', 0);
+  try {
+    const initial = (
+      await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+    ).json<ContextAnalysis>();
+    await assertSpend(h, id, initial);
+    // Same inode token, length and tail bytes; only a leading counter and mtime change.
+    add(id, [human(0), reply(1, 'edited', 100, 900, 0, 10), ...source.slice(2)], stamp(0), undefined, 0, 2);
+    // Act
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+    const view = response.json<ContextAnalysis>();
+    // Assert
+    expect(response.status).toBe(200);
+    expect(view.kpis.tokensOut).toBe(10);
+    expect(view.kpis.cost.usdMicros).toBeLessThan(initial.kpis.cost.usdMicros);
+    await assertSpend(h, id, view);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('one unreadable pack member is omitted while readable members still contribute', async () => {
+  // Arrange
+  const { h, id, add, handles } = await boot([human(0), reply(1, 'source', 100, 900, 0, 20)], 'claude', 0);
+  const child = ferretId('unreadable-child');
+  add(child, [human(2), reply(3, 'child', 100, 900, 0, 20)], stamp(2), id, 0);
+  const handle = handles.get(child)!;
+  handles.set(child, {
+    ...handle,
+    read: async () => {
+      throw new Error('invented refusal');
+    },
+  });
+  try {
+    // Act
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'pack' } });
+    const view = response.json<ContextAnalysis>();
+    // Assert
+    expect(response.status).toBe(200);
+    expect(view.kpis).toMatchObject({ calls: 1, tokensIn: 1000, tokensOut: 20 });
+    expect(view.members.find(member => member.id === child)).toMatchObject({ status: 'unreadable', calls: 0 });
+    expect(view.partial).not.toBeNull();
+    expect((await h.request('GET', `/v1/ferrets/${child}/context`, { query: { scope: 'self' } })).status).toBe(503);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('the real Codex port masks settings, model, timestamps and all correlation metadata across the whole answer', async () => {
+  // Arrange: every transcript-owned string field that could escape is planted with the same invented secret.
+  const secret = 'invented-codex-metadata-secret';
+  const payloads = [
+    record(0, 'session_meta', { id: secret, cwd: secret }),
+    record(1, 'turn_context', {
+      model: secret + 'm'.repeat(200),
+      effort: secret,
+      service_tier: secret,
+      turn_id: secret,
+    }),
+    record(2, 'event_msg', { type: 'task_started', turn_id: secret }),
+    record(3, 'response_item', {
+      type: 'function_call',
+      name: `tool_${secret}`,
+      call_id: secret,
+      arguments: JSON.stringify({ command: secret }),
+    }),
+    record(4, 'response_item', { type: 'function_call_output', call_id: secret, output: secret }),
+    tokens(5, 900, 1020),
+    record(6, 'event_msg', { type: 'task_complete', turn_id: secret }),
+  ].map(row => ({ ...row, timestamp: secret, id: secret, uuid: secret }));
+  const { h, id } = await boot(payloads, 'codex', 0, stamp(0), [secret]);
+  try {
+    // Act
+    const projected = await h.provided(ConversationPort).events!(id);
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+    // Assert
+    expect(projected.ok).toBe(true);
+    expect(response.status).toBe(200);
+    for (const actual of [projected, response.json()]) expect(JSON.stringify(actual)).not.toContain(secret);
+    if (projected.ok) {
+      expect(projected.value.events.find(event => event.kind === 'settings')).toMatchObject({
+        model: expect.any(String),
+        effort: expect.any(String),
+        tier: expect.any(String),
+      });
+      for (const event of projected.value.events) expect(event).not.toHaveProperty('turnId');
+    }
+  } finally {
+    await h.stop();
+  }
 });

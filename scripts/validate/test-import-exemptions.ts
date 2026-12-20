@@ -10,6 +10,7 @@ import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
+import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 
 /**
@@ -38,11 +39,12 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
-  // Usage's one accounting composition proof reads real Conversation records through both Usage views.
+  // These two exact composition proofs read real Conversation records for accounting and bounded cold reads.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-usage' &&
-    edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` &&
+    (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts`) &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'daemon' &&
     edge.specifier === '@ferretry/plugin-conversation/daemon',
@@ -223,6 +225,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
+  ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
 ];
 

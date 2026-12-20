@@ -1,7 +1,7 @@
 /**
  * The Context analysis over the REAL Usage daemon half: the route, the analyzer and the kernel's own state folder that keeps a
  * ferret's fold between requests. Conversation is a fake whose transcript is one invented page of events; what the test
- * asks is that the second answer RESUMES from where the first stopped (the fold came back from disk) and that nothing in
+ * asks is that the second answer RESUMES from where the first stopped (the fold was kept in memory) and that nothing in
  * the answer is a transcript's text.
  */
 import { describe, expect, test } from 'bun:test';
@@ -69,7 +69,7 @@ describe('GET /v1/ferrets/:ferretId/context over the real index', () => {
     await h.stop();
   });
 
-  test('keeps the fold in its state folder, so the next answer reads on from the end of the last', async () => {
+  test('keeps the fold in memory, so the next answer reads on from the end of the last', async () => {
     const { h, asked } = await boot();
     await h.request('GET', '/v1/ferrets/lead/context', { query: { scope: 'self' } });
     expect(asked[0]).toMatchObject({ from: 0 });
@@ -85,10 +85,14 @@ describe('GET /v1/ferrets/:ferretId/context over the real index', () => {
     const usage = h.provided(UsagePort);
     const first = await usage.sessionSpend(['lead', 'ghost']);
     expect(first.get('lead')).toMatchObject({ status: 'pending' });
-    expect(first.get('ghost')).toMatchObject({ status: 'unreadable' });
+    expect(first.get('ghost')).toMatchObject({ status: 'pending' });
 
     let later = await usage.sessionSpend(['lead', 'ghost']);
-    for (let tries = 0; tries < 200 && later.get('lead')?.status !== 'read'; tries += 1) {
+    for (
+      let tries = 0;
+      tries < 200 && (later.get('lead')?.status !== 'read' || later.get('ghost')?.status !== 'unreadable');
+      tries += 1
+    ) {
       await new Promise(resolve => setTimeout(resolve, 10));
       later = await usage.sessionSpend(['lead', 'ghost']);
     }
@@ -102,7 +106,7 @@ describe('GET /v1/ferrets/:ferretId/context over the real index', () => {
       inputTokens: view.kpis.tokensIn,
       outputTokens: view.kpis.tokensOut,
     });
-    // A ferret nobody knows is never read and never a zero.
+    // A missing ferret is explicitly unavailable once its read says gone, and never a zero.
     expect(later.get('ghost')).toMatchObject({ status: 'unreadable' });
     await h.stop();
   });

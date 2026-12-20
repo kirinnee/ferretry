@@ -192,6 +192,7 @@ export default definePlugin({
       'which',
       'test',
       'realpath',
+      'stat',
       'readlink',
       'printenv',
       'uname',

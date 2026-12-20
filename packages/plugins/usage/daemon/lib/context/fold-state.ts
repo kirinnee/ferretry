@@ -1,9 +1,8 @@
 import type { AddedItem, CacheMissReason } from '../../../contract/index.ts';
 
 /**
- * What the context fold keeps of ONE ferret, as plain JSON: everything it needs to read on from the byte it stopped at,
- * and nothing of the transcript's text. It is a cache (`CONTEXT_FOLD_STATE`): a file that cannot be read back is
- * dropped and the transcript is folded again, so every field here can be rebuilt.
+ * What the context fold keeps of ONE ferret, in memory: everything it needs to read on from the byte it stopped at,
+ * and nothing of the transcript's text. The bounded LRU discards it on eviction or daemon restart.
  *
  * BOUNDED BY CONSTRUCTION. A transcript can be hundreds of MB, so the state is not: turns keep the newest
  * {@link KEPT_TURNS} rows (older ones live on in the totals), growth is thinned to {@link KEPT_POINTS}, and tools, pending
@@ -131,6 +130,7 @@ export interface FerretFold {
   spendFromOffset: number | undefined;
   ownerCreatedAt: string | undefined;
   accountingDoubt: string | undefined;
+  incompleteUsage: boolean;
   sawOwnedUsage: boolean;
   carriedCalls: number;
   hasUnnamedUsage: boolean;
@@ -178,6 +178,7 @@ export const emptyFold = (): FerretFold => ({
   spendFromOffset: 0,
   ownerCreatedAt: undefined,
   accountingDoubt: undefined,
+  incompleteUsage: false,
   sawOwnedUsage: false,
   carriedCalls: 0,
   hasUnnamedUsage: false,

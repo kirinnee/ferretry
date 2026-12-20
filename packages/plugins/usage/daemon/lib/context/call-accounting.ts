@@ -1,8 +1,7 @@
-import { CONTEXT_FOLD_MAX_BYTES } from '../../../contract/index.ts';
 import type { CallContribution, FerretFold, TurnDraft } from './fold-state.ts';
 
-/** Exact request identities may consume half the existing fold budget. Exceeding it refuses money, never evicts an id. */
-export const CANONICAL_BYTES = CONTEXT_FOLD_MAX_BYTES / 2;
+/** Exact request identities may consume half the per-fold memory budget. Exceeding it refuses money, never evicts an id. */
+export const CANONICAL_BYTES = 512 * 1024;
 
 const encodedSize = (id: string, call: CallContribution): number =>
   new TextEncoder().encode(JSON.stringify([id, call])).byteLength + 1;
@@ -59,5 +58,6 @@ export function accountCall(fold: FerretFold, next: CallContribution, previous?:
   apply(fold.totals, next, 1);
   if (turn !== undefined) apply(turn, next, 1);
   for (const key of ['fixed', 'fileReads', 'toolResults', 'messages'] as const)
-    fold.sources[key] += next.sources[key] - (previous?.sources[key] ?? 0);
+    fold.sources[key] +=
+      (next.history ? 0 : next.sources[key]) - (previous?.history === false ? previous.sources[key] : 0);
 }

@@ -2,6 +2,7 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { AnalyticsPricingRate, ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { assembleContext, type Folded } from './assemble.ts';
+import { emptyFold } from './fold-state.ts';
 import { type Budget, FoldReads, type FoldReadsDeps, type Read } from './fold-reads.ts';
 
 /**
@@ -19,11 +20,10 @@ export const CONTEXT_LIMITS = {
   /** How long one answer reads before it answers with what it has, in ms. */
   elapsedMs: 20_000,
   /** The bytes one page of the Conversation read covers. */
-  pageBytes: 4 * 1024 * 1024,
+  pageBytes: 1024 * 1024,
 } as const;
 
 export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
-  readonly pin?: (ferrets: readonly string[]) => () => void;
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly list: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
@@ -97,12 +97,14 @@ export class ContextAnalyzer {
     options: { readonly fresh: boolean; readonly mayRead: (ferret: string) => boolean },
   ): Promise<ContextAnalysis> {
     const summary = await this.deps.get(root);
-    if (summary === undefined) throw new ApiError(404, `no ferret ${root}`, 'not_found');
+    if (summary === undefined) {
+      this.#reads.forget(root);
+      throw new ApiError(404, `no ferret ${root}`, 'not_found');
+    }
     const members = (scope === 'self' ? [summary] : packOf(summary, await this.deps.list())).filter(member =>
       options.mayRead(member.id),
     );
-    const release = this.deps.pin?.(members.map(member => member.id));
-    try {
+    {
       const catalog = await this.deps.rates();
       const budget: Budget = {
         bytes: CONTEXT_LIMITS.readBytes,
@@ -113,17 +115,21 @@ export class ContextAnalyzer {
       const worker = async (): Promise<void> => {
         for (let at = next++; at < members.length; at = next++) {
           const member = members[at] as FerretSummary;
-          reads[at] = await this.#reads.read(member.id, catalog, options.fresh, budget);
+          try {
+            reads[at] = await this.#reads.read(member.id, catalog, options.fresh, budget);
+          } catch (error) {
+            if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
+            this.#reads.forget(member.id);
+            reads[at] = {
+              fold: emptyFold(),
+              status: 'unreadable',
+              limited: false,
+              note: 'Its transcript could not be read; its figures are omitted.',
+            };
+          }
         }
       };
       await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, members.length) }, worker));
-      const unavailable = reads.find(read => read.unavailable);
-      if (unavailable !== undefined)
-        throw new ApiError(
-          503,
-          unavailable.note ?? 'Usage figures are unknown for this transcript.',
-          'context_unavailable',
-        );
       if (reads.length > 0 && reads.every(read => read.status === 'unreadable'))
         throw new ApiError(503, reads[0]?.note ?? 'No transcript can supply usage figures.', 'context_unavailable');
 
@@ -144,18 +150,20 @@ export class ContextAnalyzer {
       });
       const limited = reads.filter(read => read.limited).length;
       const uncertain = reads.filter(read => read.status === 'unreadable').length;
-      const stalled = reads.filter(read => read.stalled).length;
+      const stalled = reads.filter(read => read.stalled && !read.limited).length;
+      const incomplete = reads.some(read => read.fold.incompleteUsage);
       return assembleContext({
         ferret: root,
         scope,
         now: this.deps.nowMs(),
         folded,
         partial:
-          limited === 0 && uncertain === 0 && stalled === 0
+          limited === 0 && uncertain === 0 && stalled === 0 && !incomplete
             ? null
             : {
-                why:
-                  uncertain > 0
+                why: incomplete
+                  ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
+                  : uncertain > 0
                     ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage figures; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}${stalled > 0 ? ' Some readers are paused at an incomplete or oversized record.' : ''}`
                     : stalled > 0
                       ? 'Reading is paused at an incomplete or oversized record. Figures cover only the validated prefixes; a later request retries after a minute.'
@@ -164,8 +172,6 @@ export class ContextAnalyzer {
                 ofFerrets: members.length,
               },
       });
-    } finally {
-      release?.();
     }
   }
 }

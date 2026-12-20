@@ -59,7 +59,7 @@ describe('a resumed fold validates its prefix checkpoint', () => {
 });
 
 for (const refusal of ['doubt', 'capacity']) {
-  test(`a ${refusal} generation is not cached, so an in-place repair recovers without Recompute`, async () => {
+  test(`a ${refusal} generation is discarded or paused until an explicit repair`, async () => {
     // Arrange: uncertainty and capacity failures must not turn into permanent warm-cache refusals.
     let event =
       refusal === 'doubt' ? usage(1, { at: undefined }) : usage(1, { messageId: 'x'.repeat(CANONICAL_BYTES) });
@@ -73,7 +73,7 @@ for (const refusal of ['doubt', 'capacity']) {
           end: 100,
           size: 100,
           checkpoint: 'generation',
-          spendFromOffset: 0,
+          ...(refusal === 'doubt' ? { ownerCreatedAt: '2026-01-01T00:00:00Z' } : { spendFromOffset: 0 }),
           events: [event],
         }),
       store: {
@@ -87,11 +87,15 @@ for (const refusal of ['doubt', 'capacity']) {
       pageBytes: 100,
     });
     const read = () => subject.read('invented' as FerretId, CATALOG, false, { bytes: 1_000, deadline: 1 });
-    expect((await read()).status).toBe('unreadable');
-    expect(stored).toBeUndefined();
+    expect((await read()).status).toBe(refusal === 'doubt' ? 'unreadable' : 'partial');
+    if (refusal === 'doubt') expect(stored).toBeUndefined();
+    else expect(stored?.accountingOverflow).toBe(true);
     // Act / Assert: repaired bytes are read from the last valid prefix, without a fresh request.
     event = usage(1);
-    expect(await read()).toMatchObject({ status: 'read', fold: { totals: { calls: 1 } } });
+    expect(await subject.read('invented' as FerretId, CATALOG, true, { bytes: 1000, deadline: 1 })).toMatchObject({
+      status: 'read',
+      fold: { totals: { calls: 1 } },
+    });
     expect(stored?.totals.calls).toBe(1);
   });
 }
@@ -158,3 +162,122 @@ for (const carried of [1, 2]) {
     expect(stored?.spendFromOffset).toBe(50);
   });
 }
+
+test('a fresh request waits for the active reader, then actually recomputes from zero', async () => {
+  // Arrange
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let calls = 0;
+  let stored: FerretFold | undefined;
+  const froms: number[] = [];
+  const subject = new FoldReads({
+    events: async (_id, options) => {
+      calls++;
+      froms.push(options.from ?? 0);
+      if (calls === 1) await gate;
+      return ok({
+        v: 1,
+        spendFromOffset: 0,
+        file: 'f',
+        from: 0,
+        end: 100,
+        size: 100,
+        events: [usage(1, { output: calls })],
+      });
+    },
+    store: {
+      read: async () => stored,
+      write: async (_id, fold) => {
+        stored = structuredClone(fold);
+      },
+    },
+    nowMs: () => 0,
+    yieldToLoop: async () => undefined,
+    pageBytes: 100,
+  });
+  // Act
+  const old = subject.read('invented' as FerretId, CATALOG, false, { bytes: 1000, deadline: 1 });
+  const fresh = subject.read('invented' as FerretId, CATALOG, true, { bytes: 1000, deadline: 1 });
+  release();
+  // Assert
+  expect((await old).fold.totals.out).toBe(1);
+  expect((await fresh).fold.totals.out).toBe(2);
+  expect(froms).toEqual([0, 0]);
+});
+
+test('an exhausted budget still validates a warm revision and withholds its old money on mismatch', async () => {
+  // Arrange
+  let stored = emptyFold();
+  Object.assign(stored, { offset: 100, file: 'f', size: 100, checkpoint: 'old' });
+  stored.totals.costMicros = 999;
+  const froms: number[] = [];
+  const subject = new FoldReads({
+    events: async (_id, options) => {
+      froms.push(options.from ?? 0);
+      expect(options.validateOnly).toBe(true);
+      if (options.checkpoint === 'old') return err({ code: 'log_cursor_stale', message: 'revision changed' });
+      return ok({ v: 1, spendFromOffset: 0, file: 'f', from: 0, end: 0, size: 100, checkpoint: 'new', events: [] });
+    },
+    store: {
+      read: async () => stored,
+      write: async (_id, fold) => {
+        stored = fold;
+      },
+      remove: () => {
+        stored = emptyFold();
+      },
+    },
+    nowMs: () => 1,
+    yieldToLoop: async () => undefined,
+    pageBytes: 100,
+  });
+  // Act
+  const actual = await subject.read('invented' as FerretId, CATALOG, false, { bytes: 0, deadline: 0 });
+  // Assert
+  expect(froms).toEqual([100, 0]);
+  expect(actual).toMatchObject({ status: 'partial', limited: true });
+  expect(actual.fold.totals.costMicros).toBe(0);
+});
+
+test('a changed revision during stalled backoff immediately rebuilds instead of returning the old pause', async () => {
+  // Arrange
+  let ready = false;
+  let stored: FerretFold | undefined;
+  const subject = new FoldReads({
+    events: async (_id, options) => {
+      if (options.checkpoint === 'old' && ready) return err({ code: 'log_cursor_stale', message: 'revision changed' });
+      const end = ready && !options.validateOnly ? 100 : 0;
+      return ok({
+        v: 1,
+        spendFromOffset: 0,
+        file: 'f',
+        from: 0,
+        end,
+        size: 100,
+        checkpoint: ready ? 'new' : 'old',
+        events: end > 0 ? [usage(1)] : [],
+      });
+    },
+    store: {
+      read: async () => stored,
+      write: async (_id, fold) => {
+        stored = fold;
+      },
+      remove: () => {
+        stored = undefined;
+      },
+    },
+    nowMs: () => 0,
+    yieldToLoop: async () => undefined,
+    pageBytes: 100,
+  });
+  const read = () => subject.read('invented' as FerretId, CATALOG, false, { bytes: 1000, deadline: 1 });
+  expect((await read()).stalled).toBe(true);
+  // Act
+  ready = true;
+  const actual = await read();
+  // Assert
+  expect(actual).toMatchObject({ status: 'read', fold: { totals: { calls: 1 } } });
+});

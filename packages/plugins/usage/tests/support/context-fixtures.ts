@@ -69,8 +69,10 @@ export const usage = (seconds: number, extra: Partial<Usage> = {}): Usage => ({
   cacheWrite: 0,
   cacheWrite5m: 0,
   cacheWrite1h: 0,
+  reasoning: 0,
   contextTokens: 9_100,
   contextWindow: 200_000,
+  ...(extra.cachePolicy === 'read-only' ? { sessionTotal: seconds * 1020 } : {}),
   ...extra,
 });
 

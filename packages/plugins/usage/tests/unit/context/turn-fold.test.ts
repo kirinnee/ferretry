@@ -289,7 +289,7 @@ describe('what is missing is never made up', () => {
     expect(fold.turns[0]).toMatchObject({ costMicros: 0, unpricedCalls: 1, out: 20 });
   });
 
-  test('empty usage is ignored; missing usage time is unknown while missing result time is harmless', () => {
+  test('missing counters stay partial; an owned request without time has unknown price', () => {
     const noInstant = { ...usage(5), at: undefined } as unknown as ContextEvent;
     const noResultAt = { ...result(9, 'ghost', 4_000), at: undefined } as unknown as ContextEvent;
     const fold = run([
@@ -305,8 +305,10 @@ describe('what is missing is never made up', () => {
     expect(fold.tools[OTHER_TOOLS]).toEqual({ calls: 0, errors: 0, bytes: 4_000 });
     expect(fold.turns[0]?.items[0]).toMatchObject({ label: 'A tool result' });
     const unknown = run([noInstant]);
-    expect(unknown.totals.calls).toBe(0);
-    expect(unknown.accountingDoubt).toContain('timestamp');
+    expect(unknown.totals.calls).toBe(1);
+    expect(unknown.totals.unpricedCalls).toBe(1);
+    expect(unknown.growth).toEqual([]);
+    expect(unknown.accountingDoubt).toBeUndefined();
   });
 
   test('a request with no turn open opens one of its own, and a turn end with none open changes nothing', () => {
@@ -565,4 +567,69 @@ describe('names a transcript chooses are never trusted as keys', () => {
     expect(Object.getPrototypeOf(fold.pending)).toBe(Object.prototype);
     expect(Object.keys(fold.pending)).toEqual([]);
   });
+});
+
+for (const harness of ['claude-code', 'codex']) {
+  test(`${harness}: incomplete required counters are never priced as zero beside a good request`, () => {
+    // Arrange
+    const subject = emptyFold();
+    const good = usage(1, { harness, reasoning: 0, messageId: 'good' });
+    const bad = usage(2, { harness, input: undefined, reasoning: 0, messageId: 'incomplete' });
+    // Act
+    foldEvents(subject, [good, bad], CATALOG);
+    // Assert
+    expect(subject.incompleteUsage).toBe(true);
+    expect(subject.totals.calls).toBe(1);
+    expect(Object.keys(subject.requests)).toEqual(['request:good']);
+  });
+}
+
+test('a trusted receipt owns an undated copied request independently of pricing and chart time', () => {
+  // Arrange
+  const subject = emptyFold();
+  subject.spendFromOffset = 200;
+  // Act
+  foldEvents(subject, [usage(1, { at: undefined, offset: 0 }), usage(2, { offset: 100 })], CATALOG);
+  // Assert
+  expect(subject.accountingDoubt).toBeUndefined();
+  expect(subject.carriedCalls).toBe(2);
+  expect(subject.totals.calls).toBe(0);
+  expect(subject.growth).toHaveLength(1);
+});
+
+test('a missing Codex running total cannot turn restated usage into another priced request', () => {
+  // Arrange
+  const subject = emptyFold();
+  const good = usage(1, { cachePolicy: 'read-only', reasoning: 0, messageId: 'good' });
+  const incomplete = usage(2, {
+    cachePolicy: 'read-only',
+    reasoning: 0,
+    sessionTotal: undefined,
+    messageId: 'unknown',
+  });
+  // Act
+  foldEvents(subject, [good, incomplete], CATALOG);
+  // Assert
+  expect(subject.incompleteUsage).toBe(true);
+  expect(subject.totals.calls).toBe(1);
+});
+
+test('copied calls and their replacements never enter the billed-input source totals', () => {
+  // Arrange
+  const subject = emptyFold();
+  subject.spendFromOffset = 50;
+  // Act
+  foldEvents(
+    subject,
+    [
+      usage(1, { offset: 0, messageId: 'copied' }),
+      usage(2, { offset: 100, messageId: 'owned' }),
+      usage(3, { offset: 200, messageId: 'copied', input: 500 }),
+    ],
+    CATALOG,
+  );
+  // Assert
+  expect(subject.totals.calls).toBe(1);
+  expect(Object.values(subject.sources).reduce((total, n) => total + n, 0)).toBe(9100);
+  expect(subject.totals.inCache + subject.totals.inNew).toBe(9100);
 });

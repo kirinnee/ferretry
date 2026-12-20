@@ -26,7 +26,9 @@ export function KpiStrip({ analysis }: { readonly analysis: ContextAnalysis }) {
         value={cost.unpricedCalls === 0 || cost.usdMicros > 0 ? usdText(cost.usdMicros) : '—'}
         sub={
           cost.unpricedCalls === 0
-            ? 'at list prices'
+            ? analysis.partial === null
+              ? 'at list prices'
+              : 'at least · at list prices'
             : `${String(cost.unpricedCalls)} of ${String(kpis.calls)} calls unpriced`
         }
         {...(cost.why === undefined ? {} : { title: cost.why })}

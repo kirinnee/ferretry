@@ -17,12 +17,12 @@ export function inheritedEvent(fold: FerretFold, event: ContextEvent): boolean {
 
 /** Determines usage ownership, or leaves a per-ferret refusal rather than plausible financial totals. */
 export function inheritedCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'usage' }>): boolean {
+  if (fold.spendFromOffset !== undefined) return inheritedEvent(fold, event);
   const at = instant(event.at);
   if (at === undefined) {
     fold.accountingDoubt = 'Usage is unknown: a request has no readable timestamp.';
     return false;
   }
-  if (fold.spendFromOffset !== undefined) return inheritedEvent(fold, event);
   if (instant(fold.ownerCreatedAt) === undefined) {
     fold.accountingDoubt = 'Usage is unknown: the ferret has no readable original creation time.';
     return false;

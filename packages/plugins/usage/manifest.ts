@@ -18,7 +18,6 @@ import {
 import {
   BudgetReached,
   COMPACTION_HISTORY_STATE,
-  CONTEXT_FOLD_STATE,
   INSIGHTS_STATE,
   InsightsChanged,
   LoginPaused,
@@ -253,7 +252,6 @@ export default definePlugin({
       QUOTAS_STATE,
       INSIGHTS_STATE,
       COMPACTION_HISTORY_STATE,
-      CONTEXT_FOLD_STATE,
     ],
     config: [USAGE_CONFIG],
     readModels: USAGE_READ_MODELS,
