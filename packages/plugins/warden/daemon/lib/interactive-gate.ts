@@ -67,7 +67,10 @@ export const INTERACTIVE_ANSWERS: readonly InteractiveAnswer[] = [
     item: 4,
     screen: '“Press Enter to continue” with no choice',
     answer: 'Enter once',
-    reader: { kind: 'mechanical-prompt' },
+    reader: {
+      kind: 'not-yet',
+      why: 'needs a recorded frame of that screen first: the production parser never classifies it',
+    },
   },
   {
     item: 5,

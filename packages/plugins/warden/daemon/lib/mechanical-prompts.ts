@@ -16,24 +16,21 @@ const CLAUDE =
 const CODEX =
   'Folder access FOLDER Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved. ';
 
-/** No open-ended prose or guessed key: these two trust screens, or the choice-free literal continuation only. */
+/**
+ * No open-ended prose or guessed key: these two folder-trust screens only. The folder is compared literally: one that the outer
+ * whitespace folding would change is no folder this can vouch for, and it is put in by function so no `$` in it is read as a pattern.
+ */
 export function mechanicalKeys(
   watched: WatchedDialog,
   frame: ClearFrame,
   folder?: string,
 ): readonly FormKey[] | undefined {
   if (frame.blocking !== 'dialog' || watched.harness === undefined) return undefined;
+  if (watched.dialog.kind !== 'directory-trust' || folder === undefined || textOf(folder) !== folder) return undefined;
   const text = textOf(frame.visible);
-  if (
-    watched.dialog.kind === 'other' &&
-    /^Press Enter to continue\.?$/u.test(text) &&
-    (frame.dialog?.options ?? 0) === 0
-  )
-    return ['Enter'];
-  if (watched.dialog.kind !== 'directory-trust' || folder === undefined) return undefined;
   return byRecordedHarness<readonly FormKey[] | undefined>(watched.harness, {
     claude: () => {
-      const head = CLAUDE.replace('FOLDER', folder);
+      const head = CLAUDE.replace('FOLDER', () => folder);
       if (text === head + '❯ No, exit Yes, I trust this folder Enter to confirm · Esc to cancel')
         return ['Down', 'Enter'];
       if (text === head + 'No, exit ❯ Yes, I trust this folder Enter to confirm · Esc to cancel') return ['Enter'];
@@ -41,7 +38,7 @@ export function mechanicalKeys(
     },
     codex: () =>
       text ===
-      CODEX.replace('FOLDER', folder) +
+      CODEX.replace('FOLDER', () => folder) +
         '› 1. Trust and continue 2. Back to Agent Command Center enter continue · esc back'
         ? ['Enter']
         : undefined,
@@ -57,7 +54,12 @@ export interface MechanicalPromptPorts {
   live(): Promise<readonly string[]>;
   screenState(sessionId: string): Promise<ScreenState>;
   readonly key: DialogClearPorts['key'];
+  sleep(ms: number): Promise<void>;
 }
+
+/** After Claude's Down the screen is redrawn; Enter waits for it, polling at most this long. */
+const REDRAW_POLLS = 10;
+const REDRAW_MS = 100;
 
 /** A receipt is durable before the first key; a crash or failed key burns the attempt, never repeats it. */
 export class MechanicalPrompts {
@@ -67,12 +69,15 @@ export class MechanicalPrompts {
   clear(watched: readonly WatchedDialog[]): Promise<DialogClearResult> {
     return this.serial.run(async () => {
       const live = new Set(await this.ports.live());
-      const memory = Object.fromEntries(Object.entries(await this.ports.memory.read()).filter(([id]) => live.has(id)));
+      const stored = await this.ports.memory.read();
+      const memory = Object.fromEntries(Object.entries(stored).filter(([id]) => live.has(id)));
+      // Receipts of ended launches go whenever a complete live roster was read, not only when another key is pressed.
+      if (Object.keys(memory).length !== Object.keys(stored).length) await this.ports.memory.write(memory);
       const toTell: WatchedDialog[] = [];
       let cleared = 0;
       for (const item of watched) {
         const result = await this.one(item, memory).catch(() => 'untouched' as const);
-        if (result === 'untouched') toTell.push(item);
+        if (result !== 'cleared') toTell.push(item);
         if (result === 'cleared') cleared++;
       }
       return { toTell, cleared };
@@ -83,18 +88,21 @@ export class MechanicalPrompts {
     item: WatchedDialog,
     memory: Record<string, readonly string[]>,
   ): Promise<'untouched' | 'held' | 'cleared'> {
-    if (item.dialog.kind !== 'directory-trust' && item.dialog.kind !== 'other') return 'untouched';
+    // Autonomous ferrets only: an owner's own ferret keeps its notice, whatever the screen.
+    if (item.dialog.kind !== 'directory-trust' || item.mode !== 'auto') return 'untouched';
     if (stateAllows(await this.ports.screenState(item.sessionId)) !== 'press') return 'held';
     const frame = await this.ports.frame(item.sessionId);
     if (frame?.launch === undefined) return 'untouched';
-    const folder = item.dialog.kind === 'directory-trust' ? await this.ports.folder(item.sessionId) : undefined;
+    const folder = await this.ports.folder(item.sessionId);
     const keys = mechanicalKeys(item, frame, folder);
     if (keys === undefined) return 'untouched';
     const receipt = [frame.launch, item.dialog.id];
     if (JSON.stringify(memory[item.sessionId]) === JSON.stringify(receipt)) return 'untouched';
     memory[item.sessionId] = receipt;
     await this.ports.memory.write(memory);
-    for (const key of keys) {
+    for (const [index, key] of keys.entries()) {
+      // The redraw after a Down is waited for (bounded), then the key is checked again inside keyOnly.
+      if (index > 0 && !(await this.redrawn(item, folder, key))) return 'untouched';
       const matches = (fresh: ClearFrame) => mechanicalKeys(item, fresh, folder)?.[0] === key;
       const sent = await this.ports.key(item.sessionId, key, matches, {
         required: true,
@@ -103,8 +111,7 @@ export class MechanicalPrompts {
           if (stateAllows(await this.ports.screenState(item.sessionId)) !== 'press') return false;
           const current = await this.ports.read(item.sessionId);
           if (current?.id !== item.dialog.id || current.kind !== item.dialog.kind) return false;
-          if (item.dialog.kind === 'directory-trust' && (await this.ports.folder(item.sessionId)) !== folder)
-            return false;
+          if ((await this.ports.folder(item.sessionId)) !== folder) return false;
           const fresh = await this.ports.frame(item.sessionId);
           return fresh !== undefined && fresh.launch === frame.launch && matches(fresh);
         },
@@ -112,5 +119,15 @@ export class MechanicalPrompts {
       if (!sent) return 'untouched';
     }
     return 'cleared';
+  }
+
+  /** Whether the pane now plans exactly this key first, polling up to a second. */
+  private async redrawn(item: WatchedDialog, folder: string | undefined, key: FormKey): Promise<boolean> {
+    for (let poll = 0; poll < REDRAW_POLLS; poll++) {
+      const fresh = await this.ports.frame(item.sessionId);
+      if (fresh !== undefined && mechanicalKeys(item, fresh, folder)?.[0] === key) return true;
+      await this.ports.sleep(REDRAW_MS);
+    }
+    return false;
   }
 }
