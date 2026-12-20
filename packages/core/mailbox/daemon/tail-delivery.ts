@@ -5,6 +5,8 @@ import type {
   FerretsApi,
   HarnessPaneDelivery,
   TailDelivery,
+  TailDeliveryRequest,
+  FerretHarness,
 } from '@ferretry/core-ferrets/contract';
 import {
   type ClaudeChannel,
@@ -37,6 +39,10 @@ export interface TailDeliveryDeps {
   readonly claude?: Pick<ClaudeChannel, 'connected' | 'push' | 'claimedAt' | 'withdraw'>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly claimWaitMs?: number;
+  /** Durable identity saved by this handed attempt; unknown never authorizes a write. */
+  readonly expectedProcess?: (request: TailDeliveryRequest) => Promise<string | undefined>;
+  /** Consumes the durable M7 permission after all no-byte refusals and before the first byte. */
+  readonly beforePhysical?: (request: TailDeliveryRequest) => Promise<void>;
   /** Immutable Mailbox metadata, looked up here rather than trusted from the Tail host. */
   readonly context?: (
     ferret: string,
@@ -68,28 +74,45 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
   const refused = (reason: string): AttemptResult => ({ result: 'refused', reason });
   const claimWaitMs = deps.claimWaitMs ?? CHANNEL_CLAIM_WAIT_MS;
   const harness = deps.ferrets.harness?.bind(deps.ferrets);
-  // Only the Tail's typed attempt bypasses injection; the ordinary send path keeps its existing behaviour.
-  const pane = terminalSeam({
-    harness:
-      harness === undefined
-        ? undefined
-        : async (ferret: FerretId, caller?: FerretId) => {
-            const bound = await harness(ferret, caller);
-            return bound === undefined
-              ? undefined
-              : {
-                  ...bound,
-                  deliver: (delivery: HarnessPaneDelivery) => bound.deliver({ ...delivery, typedOnly: true }),
-                };
-          },
-  });
+  const matches = async (request: TailDeliveryRequest, bound: FerretHarness | undefined): Promise<boolean> => {
+    if (deps.expectedProcess === undefined) return true;
+    try {
+      const expected = await deps.expectedProcess(request);
+      return expected !== undefined && (await bound?.processIdentity?.()) === expected;
+    } catch {
+      return false;
+    }
+  };
+  const changed = 'the handed process is no longer proved current; nothing was sent';
 
-  const pushed = async (ferret: string, sendId: string, text: string): Promise<AttemptResult> => {
+  const pushed = async (request: TailDeliveryRequest): Promise<AttemptResult> => {
+    const { ferretId: ferret, sendId, text } = request;
     const { claude } = deps;
-    if (claude === undefined || !claude.connected(ferret)) return refused("the ferret's channel is not listening");
-    const context = await deps.context?.(ferret, sendId);
-    if (context?.channel === false) return refused('this sender uses the terminal');
-    claude.push(ferret, { sendId, text, ...(context?.from === undefined ? {} : { from: context.from }) });
+    let started = false;
+    const push = async (): Promise<AttemptResult | undefined> => {
+      if (claude === undefined || !claude.connected(ferret)) return refused("the ferret's channel is not listening");
+      const bound = deps.expectedProcess === undefined ? undefined : await harness?.(ferret as FerretId);
+      if (!(await matches(request, bound))) return refused(changed);
+      const context = await deps.context?.(ferret, sendId);
+      if (context?.channel === false) return refused('this sender uses the terminal');
+      await deps.beforePhysical?.(request);
+      started = true;
+      claude.push(ferret, { sendId, text, ...(context?.from === undefined ? {} : { from: context.from }) });
+      return undefined;
+    };
+    try {
+      const answer = await (deps.ferrets.exclusive === undefined
+        ? push()
+        : deps.ferrets.exclusive(ferret as FerretId, push));
+      if (answer !== undefined) return answer;
+    } catch (error) {
+      return {
+        result: 'unknown',
+        reason: started ? reasonOf(error) : 'the physical start permission was not obtained',
+      };
+    }
+    // Only check and push hold the lane; claim polling must let stop and resume run.
+    if (claude === undefined) return refused("the ferret's channel is not listening");
     for (let waited = 0; waited < claimWaitMs; waited += CHANNEL_CLAIM_POLL_MS) {
       if (claude.claimedAt(ferret, sendId) !== undefined) return { result: 'acked' };
       await deps.sleep(CHANNEL_CLAIM_POLL_MS);
@@ -108,19 +131,59 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
     return refused('the channel did not take the message in time, so it was taken back');
   };
 
-  const typed = async (ferret: string, text: string, sendId: string): Promise<AttemptResult> => {
+  const typed = async (request: TailDeliveryRequest): Promise<AttemptResult> => {
+    const { ferretId: ferret, text, sendId } = request;
     /** Set when the first key may go: before it, any failure left nothing typed. */
     let reached = false;
+    let processChanged = false;
+    let startDenied = false;
+    const check = async (bound: FerretHarness | undefined): Promise<void> => {
+      if (await matches(request, bound)) return;
+      processChanged = true;
+      throw new Error(changed);
+    };
+    const pane = terminalSeam({
+      harness:
+        harness === undefined
+          ? undefined
+          : async (id: FerretId, caller?: FerretId) => {
+              const bound = await harness(id, caller);
+              await check(bound);
+              return bound === undefined
+                ? undefined
+                : {
+                    ...bound,
+                    deliver: (delivery: HarnessPaneDelivery) =>
+                      bound.deliver({
+                        ...delivery,
+                        typedOnly: true,
+                        beforeWrite: async () => {
+                          await check(bound);
+                          await delivery.beforeWrite?.();
+                          try {
+                            await deps.beforePhysical?.(request);
+                          } catch (error) {
+                            startDenied = true;
+                            throw error;
+                          }
+                          reached = true;
+                        },
+                      }),
+                  };
+            },
+    });
     const type = async (): Promise<AttemptResult> => {
       const context = await deps.context?.(ferret, sendId);
       const bound = await pane.bind(ferret, context?.sender ?? 'agent');
-      reached = true;
+      reached = deps.beforePhysical === undefined;
       await bound.deliver(text);
       return { result: 'acked' };
     };
     try {
       return await (deps.ferrets.exclusive === undefined ? type() : deps.ferrets.exclusive(ferret as never, type));
     } catch (error) {
+      if (processChanged) return refused(changed);
+      if (startDenied) return { result: 'unknown', reason: 'the physical start permission was not obtained' };
       if (!reached) return refused(reasonOf(error));
       if (error instanceof Unconfirmed || error instanceof MaybeTyped)
         return { result: 'unknown', reason: reasonOf(error) };
@@ -130,13 +193,22 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
     }
   };
 
-  const protocol = async (ferret: string, text: string): Promise<AttemptResult> => {
+  const protocol = async (request: TailDeliveryRequest): Promise<AttemptResult> => {
+    const { ferretId: ferret, text } = request;
     const id = tryParseSessionId(ferret);
     if (id === undefined) return refused('the protocol send has no valid ferret id');
     let reached = false;
+    let startDenied = false;
     const send = async (): Promise<AttemptResult> => {
       const bound = await deps.ferrets.harness?.(id);
       if (bound?.sendProtocol === undefined) return refused('the harness has no protocol send route');
+      if (!(await matches(request, bound))) return refused(changed);
+      try {
+        await deps.beforePhysical?.(request);
+      } catch (error) {
+        startDenied = true;
+        throw error;
+      }
       reached = true;
       const answer = await bound.sendProtocol(text);
       if (answer.outcome === 'handed')
@@ -148,15 +220,16 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
     try {
       return await (deps.ferrets.exclusive === undefined ? send() : deps.ferrets.exclusive(id, send));
     } catch (error) {
+      if (startDenied) return { result: 'unknown', reason: 'the physical start permission was not obtained' };
       return reached ? { result: 'unknown', reason: reasonOf(error) } : refused(reasonOf(error));
     }
   };
 
   return {
     deliver: async request => {
-      if (request.channel === 'mcp-channel') return await pushed(request.ferretId, request.sendId, request.text);
-      if (request.channel === 'typed') return await typed(request.ferretId, request.text, request.sendId);
-      if (request.channel === 'app-server') return await protocol(request.ferretId, request.text);
+      if (request.channel === 'mcp-channel') return await pushed(request);
+      if (request.channel === 'typed') return await typed(request);
+      if (request.channel === 'app-server') return await protocol(request);
       return refused(`this daemon has no ${request.channel} channel for the Tail host`);
     },
   };

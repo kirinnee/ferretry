@@ -77,6 +77,8 @@ export interface AttemptLedgerDeps {
   readonly gate?: { open(): boolean };
   /** Ownership/order is checked in this ledger's own lane, immediately before the durable handed move. */
   readonly beforeHand?: (sendId: string) => Promise<boolean>;
+  /** Absent only for callers without process fencing. An unreadable current process leaves the send prepared. */
+  readonly processIdentity?: () => Promise<string | undefined>;
   /** Told of a result or proof the ledger cannot place. Never an error and never a reason to send again. */
   readonly onAnomaly?: (note: string) => void;
   readonly cohortLimit?: number;
@@ -258,6 +260,8 @@ export class AttemptLedger {
   private async hand(entry: SendEntry): Promise<SendEntry> {
     if (this.deps.gate?.open() === false) return entry;
     if ((await this.deps.beforeHand?.(entry.sendId)) === false) return entry;
+    const processIdentity = await this.deps.processIdentity?.();
+    if (this.deps.processIdentity !== undefined && processIdentity === undefined) return entry;
     const n = (lastAttempt(entry) as StoredAttempt).n;
     // `handed` is on disk too, so a restart that finds it knows bytes MAY have left, and looks (S-6).
     const order = ++this.sequence;
@@ -277,6 +281,8 @@ export class AttemptLedger {
     const handed = await this.move(entry, n, 'handed', {
       handedOrder: order,
       processId,
+      ...(processIdentity === undefined ? {} : { processIdentity }),
+      handedAt: this.now(),
       orderedTyped: this.deps.process?.orderedTyped ?? false,
       words: this.wordsUntrusted === null ? words : null,
     });

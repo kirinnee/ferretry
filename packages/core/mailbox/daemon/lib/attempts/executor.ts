@@ -10,9 +10,15 @@ const UNKNOWN = 'the attempt has no durable permission to execute again';
 export function ledgerDelivery(deps: {
   readonly open: (ferret: string) => Promise<ExecutionStore>;
   readonly owns: (request: TailDeliveryRequest) => Promise<boolean>;
-  readonly delivery: TailDelivery;
+  /** The executor invokes this permission only after its identity and pane checks, immediately before bytes. */
+  readonly delivery: (beforePhysical: (request: TailDeliveryRequest) => Promise<void>) => TailDelivery;
 }): TailDelivery {
   const answers = new Map<string, AttemptResult>();
+  const physical = deps.delivery(async request => {
+    if (!(await deps.owns(request))) throw new Error(UNKNOWN);
+    const store = await deps.open(request.ferretId);
+    if (!(await store.claimExecution(request))) throw new Error(UNKNOWN);
+  });
   return {
     deliver: async request => {
       try {
@@ -20,11 +26,9 @@ export function ledgerDelivery(deps: {
         const key = JSON.stringify([request.ferretId, request.sendId, request.n, request.channel]);
         const kept = answers.get(key);
         if (kept !== undefined) return kept;
-        const store = await deps.open(request.ferretId);
-        if (!(await store.claimExecution(request))) return { result: 'unknown', reason: UNKNOWN };
         let result: AttemptResult;
         try {
-          result = await deps.delivery.deliver(request);
+          result = await physical.deliver(request);
         } catch {
           result = { result: 'unknown', reason: 'the physical executor did not answer' };
         }

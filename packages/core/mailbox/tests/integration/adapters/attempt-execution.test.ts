@@ -44,15 +44,16 @@ test('concurrent requests consume one durable physical permission; only the runn
     ledgerDelivery({
       owns: async () => true,
       open: async () => store,
-      delivery: {
-        deliver: async () => {
+      delivery: start => ({
+        deliver: async request => {
+          await start(request);
           expect((await store.get(request.sendId))?.attempts[0]?.execution).toEqual({ started: true });
           sent += 1;
           entered();
           await gate;
           return answer;
         },
-      },
+      }),
     });
   const executor = make(w.store);
   const first = executor.deliver(request);

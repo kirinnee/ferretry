@@ -28,13 +28,14 @@ function world() {
   const deps = {
     owns: async () => owned,
     open: async () => store,
-    delivery: {
-      deliver: async () => {
+    delivery: (start: (request: TailDeliveryRequest) => Promise<void>) => ({
+      deliver: async (request: TailDeliveryRequest) => {
+        await start(request);
         calls += 1;
         events.push('physical');
         return answer;
       },
-    },
+    }),
   };
   return {
     store,
@@ -84,12 +85,13 @@ test('an executor that throws keeps an unknown answer in memory and never runs a
   const w = world();
   const delivery = ledgerDelivery({
     ...w.deps,
-    delivery: {
-      deliver: async () => {
+    delivery: start => ({
+      deliver: async request => {
+        await start(request);
         w.events.push('physical throw');
         throw new Error('invented failure');
       },
-    },
+    }),
   });
   const result = await delivery.deliver(request);
   expect(result).toMatchObject({ result: 'unknown' });

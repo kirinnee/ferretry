@@ -26,6 +26,8 @@ const SendEntrySchema = z.object({
         handedOrder: z.number().int().positive().optional(),
         ackedOrder: z.number().int().positive().optional(),
         processId: z.string().optional(),
+        processIdentity: z.string().optional(),
+        handedAt: InstantSchema.optional(),
         orderedTyped: z.boolean().optional(),
         execution: z.object({ started: z.literal(true) }).optional(),
       }),

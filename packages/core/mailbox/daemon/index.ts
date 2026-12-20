@@ -231,16 +231,23 @@ export default implementDaemon(manifest, {
               );
               return row?.owner === 'tail' && row.fate !== 'cancelled' && row.fate !== 'withdrawn';
             },
-            delivery: createTailDelivery({
-              ferrets: needs.ferrets,
-              context: async (ferret, sendId) => {
-                const row = (await slot.ledger.list(ferret as never)).find(row => row.sendId === sendId);
-                if (row === undefined) throw new Error('the accepted send context is unavailable');
-                return senderContext(row, slot.claudeChannel);
-              },
-              ...(slot.claudeChannel === undefined ? {} : { claude: slot.claudeChannel }),
-              sleep: async ms => await booted.clock.sleep(milliseconds(ms)),
-            }),
+            delivery: beforePhysical =>
+              createTailDelivery({
+                ferrets: needs.ferrets,
+                beforePhysical,
+                expectedProcess: async request => {
+                  const entry = await (await attempts.open(request.ferretId)).get(request.sendId);
+                  return entry?.attempts.find(attempt => attempt.n === request.n && attempt.channel === request.channel)
+                    ?.processIdentity;
+                },
+                context: async (ferret, sendId) => {
+                  const row = (await slot.ledger.list(ferret as never)).find(row => row.sendId === sendId);
+                  if (row === undefined) throw new Error('the accepted send context is unavailable');
+                  return senderContext(row, slot.claudeChannel);
+                },
+                ...(slot.claudeChannel === undefined ? {} : { claude: slot.claudeChannel }),
+                sleep: async ms => await booted.clock.sleep(milliseconds(ms)),
+              }),
           }),
         );
         if (registered !== undefined) booted.lifecycle.onStop(registered);

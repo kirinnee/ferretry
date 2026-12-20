@@ -45,6 +45,27 @@ test('concurrent opens share one live store and compaction cannot overwrite anot
   expect((await a.snapshot()).entries).toHaveLength(2);
 });
 
+test('cached stores compact through their guarded writer and reopen the same durable entry', async () => {
+  let writes = 0;
+  const w = world(state => ({
+    ...state,
+    write: async (...args) => {
+      writes += 1;
+      return await state.write(...args);
+    },
+  }));
+  const store = await w.stores.open('a');
+  for (let i = 0; i < 202; i += 1) await store.put(entry('unknown'));
+  expect(writes).toBe(1);
+  const reopened = new AttemptStores({
+    state: w.state,
+    purgeDone: async () => false,
+    yieldToLoop: async () => undefined,
+    warn: () => undefined,
+  });
+  expect(await (await reopened.open('a')).get('invented-unknown')).toEqual(entry('unknown'));
+});
+
 for (const phase of ['prepared', 'handed', 'acked', 'unknown', 'unconfirmed', 'refused', 'proven'] as const)
   test(`only work that can still move blocks purge: ${phase}`, async () => {
     const { stores } = world();

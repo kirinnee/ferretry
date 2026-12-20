@@ -17,6 +17,8 @@ export interface StoredAttempt extends AttemptRecord {
   readonly handedOrder?: number;
   readonly ackedOrder?: number;
   readonly processId?: string;
+  readonly processIdentity?: string;
+  readonly handedAt?: Instant;
   readonly orderedTyped?: boolean;
 }
 
@@ -108,6 +110,8 @@ export interface Move {
   readonly handedOrder?: number;
   readonly ackedOrder?: number;
   readonly processId?: string;
+  readonly processIdentity?: string;
+  readonly handedAt?: Instant;
   readonly orderedTyped?: boolean;
   readonly words?: string | null;
 }
@@ -133,6 +137,8 @@ export function moveAttempt(
     ...(move.handedOrder === undefined ? {} : { handedOrder: move.handedOrder }),
     ...(move.ackedOrder === undefined ? {} : { ackedOrder: move.ackedOrder }),
     ...(move.processId === undefined ? {} : { processId: move.processId }),
+    ...(move.processIdentity === undefined ? {} : { processIdentity: move.processIdentity }),
+    ...(move.handedAt === undefined ? {} : { handedAt: move.handedAt }),
     ...(move.orderedTyped === undefined ? {} : { orderedTyped: move.orderedTyped }),
   };
   const next = { ...entry, attempts: [...entry.attempts.slice(0, -1), moved] };
