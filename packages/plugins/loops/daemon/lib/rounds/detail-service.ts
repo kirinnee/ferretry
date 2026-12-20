@@ -143,7 +143,7 @@ export class RoundDetailService {
     const spec = readMakeSpec(facts.specMarkdown ?? '');
     if (!spec.ok) return holding(spec.error.join('; '));
     if (round?.state === 'building') return holding('waiting for the builder or fixer to finish and checkpoint');
-    if (!checkpoint.success || round?.headSha === null || round === undefined)
+    if (!checkpoint.success || round === undefined || round.headSha == null)
       return holding('the round has no readable checkpoint');
     const headWait = headWaitReason(head, round.headSha);
     if (headWait !== undefined) return holding(headWait);

@@ -55,7 +55,7 @@ import {
   evaluateBreaker,
   readMakeSpec,
 } from '../../../contract/index.ts';
-import type { RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
+import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
   type NeedsLedger,
