@@ -168,6 +168,20 @@ test('a double press applies the held preview once, with no download or probe', 
   await w.view.unmount();
 });
 
+test('reading secret names never says the item is being installed', async () => {
+  const names = deferred<unknown>();
+  const w = await show({
+    'POST /v1/registry-installs/machine/public-preview': () => previewOf({ secrets: [{ placeholder: 'WEATHER_KEY' }] }),
+    'GET /v1/secrets': () => names.promise,
+  });
+  expect(q('[data-registry-install]')?.textContent).toContain('Reading…');
+  expect(text()).not.toContain('Installing…');
+  await interact(() => names.resolve({ v: 1, health: 'ready', secrets: [], references: [] }));
+  await settle();
+  expect(q('[data-registry-install]')?.textContent).toContain('Install');
+  await w.view.unmount();
+});
+
 test('a refused stale install requires reading again before the Install button can be pressed', async () => {
   let reads = 0;
   const w = await show({

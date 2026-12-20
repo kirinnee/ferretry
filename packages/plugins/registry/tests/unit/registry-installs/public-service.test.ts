@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { RegistryPublicProvenance, RegistryReviewItem } from '../../../contract/wire/index.ts';
 import { GOVERNANCE, STEP_UP, projectTarget, runtimeTarget, request, rig } from './service-support.ts';
-import { crypto, newIdentity, mcpItem } from '../../support/registry-fixtures.ts';
+import { crypto, newIdentity, mcpItem, publish, skillItem } from '../../support/registry-fixtures.ts';
 import { canonicalJson } from '@ferretry/std';
 import { RegistryInstallSchema } from '../../../contract/wire/registry-install.ts';
 
@@ -29,6 +29,63 @@ const item: RegistryReviewItem = {
 };
 const publicLocator = { type: 'list' as const, list: 'example', key: 'weather', version: '1.2.3' };
 const machine = { scope: 'machine' as const };
+
+test('opening selection facts delegates to the guarded reader without creating a preview or writing', async () => {
+  const answer = {
+    locator: publicLocator,
+    source: 'public' as const,
+    fetchedFrom: origin().url,
+    items: [{ kind: 'mcp' as const, name: item.name, summary: item.summary }],
+  };
+  const calls: unknown[] = [];
+  const r = rig({
+    publicReader: {
+      read: async () => {
+        throw new Error('not a preview');
+      },
+      open: async locator => {
+        calls.push(locator);
+        return answer;
+      },
+    },
+  });
+  expect(await r.inner.openPublic(publicLocator)).toEqual(answer);
+  expect(calls).toEqual([publicLocator]);
+  expect(r.previews.size).toBe(0);
+  expect(r.store.writes).toBe(0);
+});
+
+test.each([
+  undefined,
+  {
+    read: async () => {
+      throw new Error('not used');
+    },
+  },
+])('opening refuses an unavailable metadata reader: %#', async publicReader => {
+  const r = rig({ publicReader });
+  await expect(r.inner.openPublic(publicLocator)).rejects.toThrow('Public downloads are unavailable on this machine.');
+  expect(r.store.writes).toBe(0);
+});
+
+test('a multi-item selection cannot become a held install until the person chooses one item', async () => {
+  const identity = await newIdentity();
+  const signed = await publish(identity, [skillItem(identity.daemonId)]);
+  const file = {
+    format: 'ferretry-catalog-file' as const,
+    version: 1 as const,
+    exportedAt: '2026-12-01T00:00:00Z',
+    ...signed,
+  };
+  const r = rig({
+    publicReader: { read: async () => ({ kind: 'selection', file, fetchedFrom: 'https://example.org/export.json' }) },
+  });
+  await expect(r.service.previewPublic('machine', { public: publicLocator, target: machine })).rejects.toThrow(
+    'Choose one item from this signed export',
+  );
+  expect(r.previews.size).toBe(0);
+  expect(r.store.writes).toBe(0);
+});
 
 test.each(['public', 'registry'] as const)('a destination conflict identifies its %s holder in words', async source => {
   const name = source === 'registry' ? 'acme-mcp' : item.name;

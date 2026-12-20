@@ -478,6 +478,7 @@ function PublicReview({
               }
               state={installState(preview, picks, busy || failure !== null)}
               busy={busy}
+              busyLabel={applying.current ? 'Installing…' : 'Reading…'}
               onInstall={() => void install()}
             />
           )}
