@@ -11,3 +11,4 @@ export * from './shared-registry-owner.ts';
 export * from './shared-registry-review.ts';
 export * from './shared-registry.ts';
 export * from './public-install.ts';
+export * from './registry-site.ts';

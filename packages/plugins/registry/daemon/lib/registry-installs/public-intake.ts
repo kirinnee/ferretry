@@ -20,12 +20,16 @@ import { verifySharedRegistryFile, type RelayCrypto } from '../relay-wire/index.
 import type { GitHubIntake } from '../share/github.ts';
 import { GitHubIntakeError } from '../share/github-shapes.ts';
 import { RegistryInstallRefusalError } from './ports.ts';
+import type { SiteAddress } from '../sites/address.ts';
+import { readSiteEntry } from '../sites/reader.ts';
 import { sourceAddress, sourceQueryNotice, type RegistryPublicRead, type RegistryPublicReader } from './public-read.ts';
 
 interface PublicIntakeDeps {
   readonly web: PublicWebPort;
   readonly github: Pick<GitHubIntake, 'resolve' | 'read'>;
   readonly crypto: RelayCrypto;
+  /** A marketplace site the person added, by its list id: read only from its own host. */
+  site?(id: string): SiteAddress | undefined;
   /** Absent includes a list provided by an added plugin: it has no compiled-in host authority. */
   list(id: string): { readonly source: RegistryFindSource; readonly hosts: readonly string[] } | undefined;
 }
@@ -118,6 +122,8 @@ export class RegistryPublicIntake implements RegistryPublicReader {
   }
 
   async #list(locator: Extract<RegistryPublicLocator, { type: 'list' }>): Promise<RegistryPublicRead> {
+    const site = this.deps.site?.(locator.list);
+    if (site !== undefined) return await this.#site(site, locator);
     const owner = this.deps.list(locator.list);
     if (owner === undefined)
       return refuse('This public list is unavailable or comes from an added plugin; choose a compiled-in list.');
@@ -150,6 +156,28 @@ export class RegistryPublicIntake implements RegistryPublicReader {
     } catch {
       return refuse('This public entry cannot be read as one exact setup.');
     }
+    return await this.#opened(read, source.name, locator, answer.url, requestedQuery);
+  }
+
+  async #site(
+    site: SiteAddress,
+    locator: Extract<RegistryPublicLocator, { type: 'list' }>,
+  ): Promise<RegistryPublicRead> {
+    // The reader's own sentence (a refused or unreachable read), never a thrown error.
+    const read = await readSiteEntry(this.deps.web, site, locator.key, locator.version).catch((error: Error) =>
+      refuse(error.message),
+    );
+    return await this.#opened(read, site.name, locator, site.listUrl, false);
+  }
+
+  /** The one place an exact setup read from a public list or a marketplace site becomes a review: same checks, same pin. */
+  async #opened(
+    read: RegistryFindRead,
+    listName: string,
+    locator: Extract<RegistryPublicLocator, { type: 'list' }>,
+    answerUrl: string,
+    requestedQuery: boolean,
+  ): Promise<RegistryPublicRead> {
     if (read.kind !== 'setup') return refuse(read.sentence);
     if (read.name !== locator.key || read.version !== locator.version || read.source.revision !== locator.version)
       return refuse(
@@ -161,16 +189,16 @@ export class RegistryPublicIntake implements RegistryPublicReader {
     const item: RegistryReviewItem = {
       kind: 'mcp',
       name: name.data,
-      summary: `MCP setup from ${source.name}`,
+      summary: `MCP setup from ${listName}`,
       mcp: setup.data,
     };
     const provenance = await this.#provenance(
       item,
-      { ...read.source, url: answer.url },
+      { ...read.source, url: answerUrl },
       ['list', locator.list, locator.key],
-      { list: locator.list, name: source.name, key: locator.key },
+      { list: locator.list, name: listName, key: locator.key },
     );
-    const queryOmitted = requestedQuery || sourceAddress(answer.url).queryOmitted;
+    const queryOmitted = requestedQuery || sourceAddress(answerUrl).queryOmitted;
     return {
       kind: 'public',
       item,

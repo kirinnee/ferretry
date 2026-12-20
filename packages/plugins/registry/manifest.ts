@@ -2,9 +2,10 @@ import { ACTIONS_ROW_SLOT, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GITHUB_HOSTS } from './contract/github.ts';
 import { githubRoutesDeclaration } from './manifest/github.ts';
 import { publicInstallRoutesDeclaration } from './manifest/public-install.ts';
+import { siteRoutesDeclaration } from './manifest/sites.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from './contract/storage.ts';
+import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState, RegistrySites } from './contract/storage.ts';
 import { RegistryConfigFile } from './contract/config.ts';
 import { defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, memberRoute, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -93,6 +94,7 @@ export default definePlugin({
     routes: [
       ...githubRoutesDeclaration,
       ...publicInstallRoutesDeclaration,
+      ...siteRoutesDeclaration,
       route('POST /v1/registry-installs/machine/preview', {
         naturallyIdempotent: 'only holds a bounded, expiring review for its caller; it never applies any part',
         minimum: 'operator',
@@ -898,6 +900,7 @@ export default definePlugin({
       }),
       defineState({ name: 'links', path: 'links.json', store: 'json', format: 1 }),
       RegistryLinkKeys.state,
+      RegistrySites,
       defineState({ name: 'members', path: 'members.json', store: 'json', format: 1 }),
       /** Shares keep a hash of their code, never the code. */
       defineState({ name: 'shares', path: 'shares.json', store: 'json', format: 1 }),
