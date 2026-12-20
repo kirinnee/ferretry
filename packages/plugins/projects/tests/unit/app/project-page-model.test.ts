@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { accountHandle, headerFacts } from '../../../app/features/project-page/header-model.ts';
+import { asksWords, checksWords, needItems, needsSentence } from '../../../app/features/project-page/needs-model.ts';
 import {
-  asksWords,
-  checksWords,
-  countedNeed,
-  NO_NEEDS,
-  needsSentence,
-} from '../../../app/features/project-page/needs-model.ts';
-import {
+  filesHref,
   PROJECT_TABS,
   selectedTab,
   tabHref,
@@ -27,18 +22,40 @@ describe('the needs-you words', () => {
     expect(checksWords(3)).toBe('3 red checks');
   });
 
-  it('joins what needs the owner and says nothing when nothing does', () => {
-    const need = (count: number) => ({ count, to: '/x' });
-    expect(needsSentence({ asks: need(2), checks: need(1) })).toBe('2 asks, 1 red check');
-    expect(needsSentence({ asks: need(2), checks: null })).toBe('2 asks');
-    expect(needsSentence({ asks: null, checks: need(4) })).toBe('4 red checks');
-    expect(needsSentence(NO_NEEDS)).toBeNull();
+  const ready = (count: number) => ({ state: 'ready' as const, need: { count, to: '/x' } });
+
+  it('draws a ready count to tap, and nothing for a ready zero or a hidden source', () => {
+    expect(needItems(['asks', 'checks'], { asks: ready(2), checks: ready(0) })).toEqual([
+      { id: 'asks', button: { words: '2 asks', to: '/x' } },
+    ]);
+    expect(needItems(['asks', 'checks'], { asks: ready(0), checks: { state: 'hidden' } })).toEqual([]);
+    expect(needItems([], {})).toEqual([]);
   });
 
-  it('counts a source only when it counts something', () => {
-    expect(countedNeed(null)).toBeNull();
-    expect(countedNeed({ count: 0, to: '/x' })).toBeNull();
-    expect(countedNeed({ count: 1, to: '/x' })).toEqual({ count: 1, to: '/x' });
+  it('joins what has a count into one sentence, and says nothing when nothing does', () => {
+    expect(needsSentence({ asks: ready(2), checks: ready(1) })).toBe('2 asks, 1 red check');
+    expect(needsSentence({ asks: ready(2), checks: ready(0) })).toBe('2 asks');
+    expect(needsSentence({ asks: { state: 'failed' }, checks: ready(4) })).toBe('4 red checks');
+    expect(needsSentence({})).toBeNull();
+  });
+
+  it('says a source is still being checked until it has answered', () => {
+    expect(needItems(['asks', 'checks'], { checks: { state: 'loading' } })).toEqual([
+      { id: 'asks', note: 'Checking asks…' },
+      { id: 'checks', note: 'Checking PRs…' },
+    ]);
+  });
+
+  it('says a failed source could not be checked, beside the last count it knew when it knew one', () => {
+    expect(needItems(['checks'], { checks: { state: 'failed' } })).toEqual([
+      { id: 'checks', note: 'Couldn’t check PRs' },
+    ]);
+    expect(needItems(['checks'], { checks: { state: 'failed', last: { count: 2, to: '/x' } } })).toEqual([
+      { id: 'checks', note: 'Couldn’t check PRs', button: { words: '2 red checks', to: '/x' } },
+    ]);
+    expect(needItems(['asks'], { asks: { state: 'failed', last: { count: 0, to: '/x' } } })).toEqual([
+      { id: 'asks', note: 'Couldn’t check asks' },
+    ]);
   });
 });
 
@@ -61,6 +78,21 @@ describe('the tabs', () => {
     expect(selectedTab('', tabs)).toBe('prs');
     expect(selectedTab('?x=1&tab=more', tabs)).toBe('more');
     expect(selectedTab('?tab=board', [])).toBe('more');
+  });
+
+  it('opens Files for an address with a file search and no tab; a named tab wins; a blank search is no search', () => {
+    const tabs = visibleTabs(ALL);
+    expect(selectedTab('?find=src%2Fa.ts', tabs)).toBe('files');
+    expect(selectedTab('?tab=board&find=src%2Fa.ts', tabs)).toBe('board');
+    expect(selectedTab('?tab=nonsense&find=a', tabs)).toBe('board');
+    expect(selectedTab('?find=%20%20', tabs)).toBe('board');
+  });
+
+  it('spells the Files tab with its search, both in the address', () => {
+    expect(filesHref('/d/x/projects/p', 'src/a b.ts')).toBe('/d/x/projects/p?tab=files&find=src%2Fa%20b.ts');
+    expect(selectedTab(new URL(filesHref('/d/x/projects/p', 'src/a b.ts'), 'http://h').search, visibleTabs(ALL))).toBe(
+      'files',
+    );
   });
 
   it('writes the tab into the project’s address', () => {

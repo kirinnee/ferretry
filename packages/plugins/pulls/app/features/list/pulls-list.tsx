@@ -18,14 +18,17 @@ export interface PullsListProps {
   readonly onNavigate: (to: string) => void;
   /** A fixed instant (a test, a screenshot); the real screen reads the app's one clock. */
   readonly nowMs?: number;
+  /** A project the address named (`?project=<id>`): only its section is drawn, until "Show every project". */
+  readonly project?: string;
 }
 
 const shortId = (id: string): string => id.slice(0, 8);
 
-export function PullsList({ client, daemon, onNavigate, nowMs }: PullsListProps) {
+export function PullsList({ client, daemon, onNavigate, nowMs, project }: PullsListProps) {
   const { reading, reload, refresh } = useOverview(client);
   const now = useNow(nowMs);
   const [filter, setFilter] = useState<Filter>('mine');
+  const [scope, setScope] = useState(project);
   const [limit, setLimit] = useState(PROJECT_PAGE);
   return (
     <main
@@ -50,6 +53,8 @@ export function PullsList({ client, daemon, onNavigate, nowMs }: PullsListProps)
         reading={reading}
         reload={reload}
         refresh={refresh}
+        scope={scope}
+        onShowAll={() => setScope(undefined)}
       />
     </main>
   );
@@ -67,9 +72,25 @@ interface BodyProps {
   readonly more: () => void;
   readonly reload: () => void;
   readonly refresh: () => void;
+  readonly scope: string | undefined;
+  readonly onShowAll: () => void;
 }
 
-function Body({ client, daemon, reading, filter, limit, nowMs, onFilter, onOpen, more, reload, refresh }: BodyProps) {
+function Body({
+  client,
+  daemon,
+  reading,
+  filter,
+  limit,
+  nowMs,
+  onFilter,
+  onOpen,
+  more,
+  reload,
+  refresh,
+  scope,
+  onShowAll,
+}: BodyProps) {
   if (reading.status === 'loading') return <Loading kind="page" compact label="Reading your pull requests…" />;
   if (reading.status === 'failed')
     return (
@@ -88,10 +109,21 @@ function Body({ client, daemon, reading, filter, limit, nowMs, onFilter, onOpen,
         No projects yet. Add a project, connect its GitHub account, and its pull requests show up here.
       </p>
     );
-  const counts = countsOf(overview.projects);
-  const { shown, more: hidden } = folded(orderProjects(overview.projects, nameOf), limit);
+  // A project the address named narrows the list to it; a name that matches none shows every project (never an empty page).
+  const named = scope === undefined ? [] : overview.projects.filter(each => each.project === scope);
+  const kept = named.length === 0 ? overview.projects : named;
+  const counts = countsOf(kept);
+  const { shown, more: hidden } = folded(orderProjects(kept, nameOf), limit);
   return (
     <>
+      {named.length > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-xs text-meta text-muted" data-pulls-scope={scope}>
+          Only {nameOf(scope as string)}.
+          <button className="kt-btn kt-btn--sm" onClick={onShowAll} type="button">
+            Show every project
+          </button>
+        </p>
+      )}
       <div aria-label="Show" className="flex min-w-0 flex-wrap gap-xs" data-pulls-filters="" role="toolbar">
         {FILTERS.map(key => (
           <button

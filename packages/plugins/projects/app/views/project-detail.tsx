@@ -1,10 +1,9 @@
 import { useRouter } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { type ProjectInfo, ProjectInfoSchema, type ProjectsInsights } from '../../contract/index.ts';
 import type { ProjectsClient } from '../lib/client.ts';
-import { reasonOf } from '../lib/client.ts';
-import { activeProjectFerrets, type FerretRow, projectFerrets, readFerrets } from '../lib/ferrets.ts';
+import { activeProjectFerrets, projectFerrets } from '../lib/ferrets.ts';
 import { projectPath, projectsPath } from '../lib/paths.ts';
 import { ProjectGone } from '../features/archive/project-gone.tsx';
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
@@ -17,28 +16,21 @@ import { PluginTab } from '../features/project-page/plugin-tab.tsx';
 import { ProjectHeader } from '../features/project-page/project-header.tsx';
 import { ProjectNotices } from '../features/project-page/project-notices.tsx';
 import { ProjectTabs } from '../features/project-page/project-tabs.tsx';
+import { useFerretRoster } from '../features/project-page/roster-store.ts';
 import { tabHref } from '../features/project-page/tabs-model.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { projectsStoreFor } from './context.ts';
-
-/** The ferrets list as the page reads it: not yet read, failed with nothing to show, stale, or ready. */
-export interface FerretsReading {
-  readonly ferrets: readonly FerretRow[] | null;
-  readonly failure: string | null;
-}
 
 function ProjectDetailView({
   client,
   daemon,
   project,
-  reading: read,
   onNavigate,
   onBack,
 }: {
   readonly client: ProjectsClient;
   readonly daemon: string;
   readonly project: ProjectInfo;
-  readonly reading: FerretsReading;
   readonly onNavigate: (to: string) => void;
   readonly onBack: (to: string) => void;
 }) {
@@ -51,11 +43,13 @@ function ProjectDetailView({
    * empty array is how "unknown" became the affirmative claims "this project has no ferret" and "nothing exposes a
    * board".
    */
+  const offered = useOfferedTabs(daemon);
+  // The roster is read when a tab that needs it opens (Ferrets, or Files for its link into a ferret), never for the others.
+  const read = useFerretRoster(client, offered.selected === 'ferrets' || offered.selected === 'files');
   const reading: FerretsPhase =
     read.ferrets === null ? (read.failure === null ? 'unread' : 'failed') : read.failure === null ? 'ready' : 'stale';
   const set = useMemo(() => (read.ferrets === null ? [] : projectFerrets(project.path, read.ferrets)), [project, read]);
   const active = useMemo(() => activeProjectFerrets(set), [set]);
-  const offered = useOfferedTabs(daemon);
   // The project's settings file: whether its setup was finished (the banner) and the runtime a start begins with. Read
   // once; closing the steps reads it again, so the banner goes as soon as the setup is done.
   const settings = useProjectSettings(client, project.id);
@@ -121,9 +115,12 @@ function ProjectDetailView({
         {offered.selected === 'more' && (
           <MoreTab
             client={client}
+            daemon={daemon}
             project={project}
             boardOffered={offered.boardOffered}
+            prsOffered={offered.prs !== undefined}
             onAccountsSaved={onAccountsSaved}
+            onNavigate={onNavigate}
           />
         )}
       </ProjectTabs>
@@ -144,22 +141,6 @@ export function ProjectDetailPage({
   const store = projectsStoreFor(client);
   const { navigate, back } = useRouter();
   const projects = useProjectsSlice(store);
-  const [ferrets, setFerrets] = useState<FerretsReading>({ ferrets: null, failure: null });
-
-  useEffect(() => {
-    let current = true;
-    void readFerrets(client)
-      .then(rows => {
-        if (current) setFerrets({ ferrets: rows, failure: null });
-      })
-      .catch((cause: unknown) => {
-        // A failed read never blanks a good list.
-        if (current) setFerrets(previous => ({ ferrets: previous.ferrets, failure: reasonOf(cause) }));
-      });
-    return () => {
-      current = false;
-    };
-  }, [client]);
 
   if (projects.projects === null) {
     if (projects.status === 'error')
@@ -177,11 +158,13 @@ export function ProjectDetailPage({
     return <ProjectGone client={client} projectId={projectId} onOpenProjects={() => navigate(projectsPath(daemon))} />;
 
   return (
+    // Keyed by daemon and project: a same-daemon switch reuses this tree, and nothing of the last project (a notice's worktree
+    // paths, a tab's rows, an open editor) may follow the person to the next.
     <ProjectDetailView
+      key={`${daemon}/${project.id}`}
       client={client}
       daemon={daemon}
       project={project}
-      reading={ferrets}
       onNavigate={navigate}
       onBack={back}
     />

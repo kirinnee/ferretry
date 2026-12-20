@@ -1,19 +1,21 @@
 /**
- * THE PROJECT PAGE'S PRs HOOKS, drawn over the one overview read the PRs screen uses:
+ * THE PROJECT PAGE'S PRs HOOKS, drawn over the one kept overview reading of a daemon (`overview-store.ts`):
  *  - `ProjectRuns` is the Runs tab: each open PR with CI as a row (repo, number, title, CI word) that opens that PR's CI.
  *  - `ProjectChecksSource` is the "needs you" strip's source: how many of the owner's PRs are red, and where a tap goes.
+ *    It reads PASSIVELY (the snapshot without marking the watch as viewed), so opening a project never makes the watcher look
+ *    at quiet repositories more often and costs no GitHub call.
  */
 import { useScreenHref } from '@ferretry/app';
 import { Loading, RouteLink } from '@ferretry/app/ui';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
 import type { ListClient } from './api.ts';
 import { CI_ROW_WORDS } from './model.ts';
 import { CI_STATUS } from './pull-row.tsx';
-import { pullsWithCi, redChecks } from './project-ci-model.ts';
+import { type ChecksReading, checksReading, pullsWithCi, redChecks } from './project-ci-model.ts';
 import { projectPagePath } from '../../lib/paths.ts';
-import { useOverview } from './use-overview.ts';
+import { useStoredOverview } from './use-stored-overview.ts';
 
 interface Props {
   readonly client: ListClient;
@@ -27,7 +29,9 @@ export function ProjectRuns({
   project,
   onNavigate,
 }: Props & { readonly onNavigate: (to: string) => void }) {
-  const { reading } = useOverview(client);
+  // A tab the person opened keeps its last good rows across tab changes, reads only while it is open and visible, and is an
+  // active screen: it reads the one kept overview, and keeps the watch at its faster pace like the PR screens.
+  const { reading } = useStoredOverview(client, 'active');
   const hrefOf = useScreenHref();
   if (reading.status === 'loading') return <Loading kind="bar" label="Reading this project’s CI runs…" />;
   if (reading.status === 'failed')
@@ -43,7 +47,7 @@ export function ProjectRuns({
       <h2 className="m-0 text-title font-semibold text-fg">CI runs</h2>
       {reading.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">
-          Could not refresh ({reading.stale}). This is the last list that was read.
+          Couldn’t refresh ({reading.stale}). This is the last list that was read.
         </p>
       )}
       {rows.length === 0 ? (
@@ -97,31 +101,35 @@ export function ProjectRuns({
   );
 }
 
-/** Draws nothing; says how many of the owner's PRs in this project have a red check, as the overview moves. */
+/** Draws nothing; says which of four it is (ready, failed, hidden, loading) and how many PRs of this project are red. */
 export function ProjectChecksSource({
   client,
   daemon,
   project,
   report,
-}: Props & { readonly report: (need: { readonly count: number; readonly to: string } | null) => void }) {
-  const { reading } = useOverview(client);
+}: Props & { readonly report: (reading: ChecksReading) => void }) {
+  const { reading } = useStoredOverview(client, 'passive');
   const hrefOf = useScreenHref();
   const view =
     reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
   const red = view === undefined ? [] : redChecks(view);
   const only = red.length === 1 ? red[0] : undefined;
-  const list = `${projectPagePath(daemon, project)}?tab=runs`;
+  // One red PR opens its CI; several open this project's red PRs: the daemon's PR list scoped to the project.
+  const list = hrefOf(daemon, 'pulls', 'pulls');
+  const scoped =
+    list === undefined ? projectPagePath(daemon, project) : `${list}?project=${encodeURIComponent(project)}`;
   const to =
     only === undefined
-      ? list
+      ? scoped
       : (hrefOf(daemon, 'pulls', 'pull-ci', {
           project,
           repo: repoSegment(only.repo),
           number: String(only.pull.number),
-        }) ?? list);
+        }) ?? scoped);
   const count = red.length;
+  const told = useMemo(() => checksReading(reading, { count, to }), [reading, count, to]);
   useEffect(() => {
-    report(count === 0 ? null : { count, to });
-  }, [report, count, to]);
+    report(told);
+  }, [report, told]);
   return null;
 }

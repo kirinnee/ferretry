@@ -94,7 +94,7 @@ const rows = (title: string) => ({
 const source = (count: number, to: string) => ({
   source: function Source({ report }: ProjectsNeedsSourceProps) {
     useEffect(() => {
-      report({ count, to });
+      report({ state: 'ready', need: { count, to } });
     }, [report]);
     return null;
   },

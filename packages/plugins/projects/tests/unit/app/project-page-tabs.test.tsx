@@ -1,43 +1,42 @@
 import { describe, expect, it } from 'bun:test';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
-import {
-  PROJECTS_BOARD_HOOK,
-  PROJECTS_INSIGHTS_HOOK,
-  PROJECTS_NEEDS_ASKS_HOOK,
-  PROJECTS_NEEDS_CHECKS_HOOK,
-  PROJECTS_RUNS_HOOK,
-  type ProjectNeed,
-  type ProjectsNeedsSourceProps,
-} from '../../../contract/index.ts';
+import { PROJECTS_BOARD_HOOK, PROJECTS_INSIGHTS_HOOK, PROJECTS_RUNS_HOOK } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
-import { clickEvent, PROJECT, SWITCH_OFF, scripted } from './support/client.ts';
+import { clickEvent, ferret, PROJECT, SWITCH_OFF, scripted } from './support/client.ts';
 import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
 import type { Call } from './support/client.ts';
 
-const client = (): ProjectsClient =>
-  scripted({
-    'GET /v1/projects': [PROJECT],
-    'GET /v1/ferrets': [],
-    'GET /v1/board/projects/:projectId/switch': SWITCH_OFF,
-    [FILES]: (call: Call) => answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
-  });
+const client = (calls: Call[] = []): ProjectsClient =>
+  scripted(
+    {
+      'GET /v1/projects': [PROJECT, { ...PROJECT, id: OTHER_ID, name: 'other-project', path: '/work/other' }],
+      'GET /v1/ferrets': [],
+      'GET /v1/board/projects/:projectId/switch': SWITCH_OFF,
+      [FILES]: (call: Call) => answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
+    },
+    calls,
+  );
+const OTHER_ID = '99999999-9999-4999-8999-999999999999';
 
 function At({ url, children }: { readonly url: string; readonly children: ReactNode }) {
   useState(() => window.history.replaceState(null, '', url));
   return children;
 }
 
-const page = (hooks: Record<string, unknown>, tab?: string) => (
-  <At url={`/d/workstation/projects/${PROJECT.id}${tab === undefined ? '' : `?tab=${tab}`}`}>
-    <WithAppHooks provided={hooks}>
-      <RouterProvider>
-        <ProjectDetailPage client={client()} daemon="workstation" projectId={PROJECT.id} />
-      </RouterProvider>
-    </WithAppHooks>
-  </At>
-);
+const page = (hooks: Record<string, unknown>, search?: string, calls: Call[] = []) => {
+  const one = client(calls);
+  return (
+    <At url={`/d/workstation/projects/${PROJECT.id}${search === undefined ? '' : `?${search}`}`}>
+      <WithAppHooks provided={hooks}>
+        <RouterProvider>
+          <ProjectDetailPage client={one} daemon="workstation" projectId={PROJECT.id} />
+        </RouterProvider>
+      </WithAppHooks>
+    </At>
+  );
+};
 
 const panelHook = (title: string, body: string) => ({
   title,
@@ -46,16 +45,6 @@ const panelHook = (title: string, body: string) => ({
       {body} {props.project} {props.daemon}
     </p>
   ),
-});
-
-/** A source that says what it found as soon as it is drawn, as a store-backed one does on its first read. */
-const source = (need: ProjectNeed | null) => ({
-  source: function Source({ report }: ProjectsNeedsSourceProps) {
-    useEffect(() => {
-      report(need);
-    }, [report]);
-    return null;
-  },
 });
 
 const shown = async (mounted: Mounted): Promise<void> =>
@@ -77,7 +66,7 @@ const ALL_TABS = {
 
 describe('the project page tabs', () => {
   it('draws Board, PRs and Runs from their plugins’ hooks, each with this project and daemon', async () => {
-    const mounted = await mount(page(ALL_TABS, 'board'));
+    const mounted = await mount(page(ALL_TABS, 'tab=board'));
     await shown(mounted);
     expect([...mounted.container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual([
       'Board',
@@ -109,7 +98,7 @@ describe('the project page tabs', () => {
   });
 
   it('keeps the selected tab across Back and Forward', async () => {
-    const mounted = await mount(page(ALL_TABS, 'board'));
+    const mounted = await mount(page(ALL_TABS, 'tab=board'));
     await shown(mounted);
     await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
     expect(mounted.container.querySelector('[data-project-tabpanel="files"]')).not.toBeNull();
@@ -125,40 +114,124 @@ describe('the project page tabs', () => {
   });
 });
 
-describe('the needs-you strip', () => {
-  it('says the asks and the red checks, and a tap goes to where each is', async () => {
-    const mounted = await mount(
-      page({
-        [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 2, to: '/d/workstation/agenda' }),
-        [PROJECTS_NEEDS_CHECKS_HOOK]: source({ count: 1, to: '/d/workstation/pulls' }),
-      }),
-    );
-    await settleUntil(() => mounted.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
-    expect([...mounted.container.querySelectorAll('[data-project-need]')].map(each => each.textContent)).toEqual([
-      '2 asks',
-      '1 red check',
-    ]);
-    await press(must(mounted.container.querySelector('[data-project-need="checks"]'), 'the checks'));
-    expect(window.location.pathname).toBe('/d/workstation/pulls');
+describe('the project page, what it opens and what it reads', () => {
+  it('opens Files for an older "Go to file" address (a search and no tab), with the search in the box', async () => {
+    const mounted = await mount(page(ALL_TABS, 'find=src%2Fentry-ts'));
+    await shown(mounted);
+    expect(mounted.container.querySelector('[data-project-tabpanel="files"]')).not.toBeNull();
+    expect(
+      must(mounted.container.querySelector<HTMLInputElement>('[data-project-tabpanel="files"] input'), 'the box').value,
+    ).toBe('src/entry-ts');
+    await press(must(mounted.container.querySelector('[data-project-tab="board"]'), 'the Board tab'));
+    expect(window.location.search).toBe('?tab=board');
     await mounted.unmount();
   });
 
-  it('is not on the page when nothing needs the owner, no source answers, or none is provided', async () => {
-    const quiet = await mount(
-      page({ [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 0, to: '/x' }), [PROJECTS_NEEDS_CHECKS_HOOK]: source(null) }),
+  it('reads the ferret roster only when Ferrets or Files opens, not for Board, PRs, Runs or More', async () => {
+    const calls: Call[] = [];
+    const roster = (): number => calls.filter(call => call.route === 'GET /v1/ferrets').length;
+    const mounted = await mount(page(ALL_TABS, 'tab=board', calls));
+    await shown(mounted);
+    for (const tab of ['prs', 'runs', 'more']) {
+      await press(must(mounted.container.querySelector(`[data-project-tab="${tab}"]`), tab));
+      expect(roster()).toBe(0);
+    }
+    await press(must(mounted.container.querySelector('[data-project-tab="ferrets"]'), 'the Ferrets tab'));
+    await settleUntil(() => roster() === 1, 'the roster read', interact);
+    // Ferrets to Files keeps what was read; leaving for a tab that needs none and coming back reads again.
+    await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
+    expect(roster()).toBe(1);
+    await press(must(mounted.container.querySelector('[data-project-tab="more"]'), 'the More tab'));
+    await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab again'));
+    await settleUntil(() => roster() === 2, 'the Files read', interact);
+    await mounted.unmount();
+  });
+
+  it('keeps the last good roster when a later read fails, and says the list is stale', async () => {
+    let failing = false;
+    const worker = ferret('f1', PROJECT.path);
+    const one = scripted({
+      'GET /v1/projects': [PROJECT],
+      'GET /v1/ferrets': () => {
+        if (failing) throw new Error('daemon is offline');
+        return [worker];
+      },
+      'GET /v1/board/projects/:projectId/switch': SWITCH_OFF,
+    });
+    const mounted = await mount(
+      <At url="/d/workstation/projects?tab=ferrets">
+        <WithAppHooks provided={{}}>
+          <RouterProvider>
+            <ProjectDetailPage client={one} daemon="workstation" projectId={PROJECT.id} />
+          </RouterProvider>
+        </WithAppHooks>
+      </At>,
     );
-    await shown(quiet);
-    expect(quiet.container.querySelector('[data-project-needs]')).toBeNull();
-    await quiet.unmount();
+    await shown(mounted);
+    await settleUntil(() => (mounted.container.textContent ?? '').includes(worker.name), 'the ferret', interact);
+    await press(must(mounted.container.querySelector('[data-project-tab="more"]'), 'the More tab'));
+    failing = true;
+    await press(must(mounted.container.querySelector('[data-project-tab="ferrets"]'), 'the Ferrets tab'));
+    await settleUntil(
+      () => (mounted.container.textContent ?? '').includes('daemon is offline'),
+      'the failure',
+      interact,
+    );
+    expect(mounted.container.textContent).toContain(worker.name);
+    await mounted.unmount();
+  });
 
-    const alone = await mount(page({ [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 1, to: '/x' }) }));
-    await settleUntil(() => alone.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
-    expect(alone.container.querySelector('[data-project-need="checks"]')).toBeNull();
-    await alone.unmount();
+  it('starts a project’s tabs afresh when a same-daemon switch lands on another project', async () => {
+    const mounts: string[] = [];
+    function Probe({ project }: { readonly project: string }) {
+      useState(() => mounts.push(project));
+      return <p data-probe="">{project}</p>;
+    }
+    const hooks = { [PROJECTS_BOARD_HOOK]: { title: 'Board', panel: Probe } };
+    const one = client();
+    let go: (id: string) => void = () => undefined;
+    function Switch() {
+      const [id, setId] = useState(PROJECT.id);
+      go = setId;
+      return <ProjectDetailPage client={one} daemon="workstation" projectId={id} />;
+    }
+    const mounted = await mount(
+      <At url="/d/workstation/projects?tab=board">
+        <WithAppHooks provided={hooks}>
+          <RouterProvider>
+            <Switch />
+          </RouterProvider>
+        </WithAppHooks>
+      </At>,
+    );
+    await shown(mounted);
+    await interact(() => go(OTHER_ID));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-probe]')?.textContent === OTHER_ID,
+      'the other project',
+      interact,
+    );
+    // A new Board tab was mounted for the other project: nothing of the first one's tree was reused.
+    expect(mounts).toEqual([PROJECT.id, OTHER_ID]);
+    await mounted.unmount();
+  });
 
-    const none = await mount(page({}));
-    await shown(none);
-    expect(none.container.querySelector('[data-project-needs]')).toBeNull();
-    await none.unmount();
+  it('More links the screens that exist: the PRs tab (Releases, Issues) and the machine’s ferret limits', async () => {
+    const mounted = await mount(page(ALL_TABS, 'tab=more'));
+    await shown(mounted);
+    const link = (id: string): string | null | undefined =>
+      mounted.container.querySelector(`[data-project-more-link="${id}"]`)?.getAttribute('href');
+    expect(link('releases')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=prs`);
+    expect(link('issues')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=prs`);
+    expect(link('limits')).toBe('/d/workstation/settings/terminals/limits');
+    await press(must(mounted.container.querySelector('[data-project-more-link="limits"]'), 'the limits link'));
+    expect(window.location.pathname).toBe('/d/workstation/settings/terminals/limits');
+    await mounted.unmount();
+    // Without the PRs hook there is no Releases or Issues to open.
+    const bare = await mount(page({}, 'tab=more'));
+    await shown(bare);
+    expect(bare.container.querySelector('[data-project-more-link="releases"]')).toBeNull();
+    expect(bare.container.querySelector('[data-project-more-link="limits"]')).not.toBeNull();
+    await bare.unmount();
   });
 });

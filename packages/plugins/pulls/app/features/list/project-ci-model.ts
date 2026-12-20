@@ -3,6 +3,7 @@
  * and which of the owner's own have a red check. Pure over the watch's snapshot, the same one the PRs screen draws.
  */
 import type { RepoRef, WatchedPull, WatchProjectView } from '../../../contract/index.ts';
+import type { Reading } from './overview-store.ts';
 
 export interface CiPull {
   readonly repo: RepoRef;
@@ -22,3 +23,24 @@ export const pullsWithCi = (view: WatchProjectView): readonly CiPull[] =>
 /** The owner's own PRs whose CI is failing: the "red checks" the strip counts. */
 export const redChecks = (view: WatchProjectView): readonly CiPull[] =>
   pullsWithCi(view).filter(each => each.pull.mine && each.pull.ci === 'failing');
+/** What the strip is told per kind, as Projects' hook names it (by shape, not by import: the name and shape are the agreement). */
+export interface CheckNeed {
+  readonly count: number;
+  readonly to: string;
+}
+export type ChecksReading =
+  | { readonly state: 'loading' }
+  | { readonly state: 'ready'; readonly need: CheckNeed }
+  | { readonly state: 'failed'; readonly last?: CheckNeed }
+  | { readonly state: 'hidden' };
+
+/**
+ * Which of the four the strip's red-checks source is, from the kept reading: still loading; ready (a zero is an answer);
+ * failed (a first read that failed has no last count; a refresh that failed after a good read keeps it); or hidden (the
+ * daemon refused this device the read, so there is nothing to say and nothing wrong). `need` is what the reading holds.
+ */
+export const checksReading = (reading: Reading, need: CheckNeed): ChecksReading => {
+  if (reading.status === 'loading') return { state: 'loading' };
+  if (reading.status === 'failed') return reading.refused === true ? { state: 'hidden' } : { state: 'failed' };
+  return reading.stale === undefined ? { state: 'ready', need } : { state: 'failed', last: need };
+};

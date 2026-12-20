@@ -6,6 +6,7 @@
  *   both     2 asks and 1 red check: two buttons
  *   asks     only asks
  *   checks   only a red check
+ *   failed   the PRs read failed: "Couldn’t check PRs" beside 2 asks (a failed read is never "nothing")
  *   none     nothing needs the owner: no strip at all
  *   bare     no account linked: the header says so
  *
@@ -71,10 +72,13 @@ const STATES: readonly {
   query: string;
   strip: readonly string[];
   account: string;
+  /** The line a failed source shows. */
+  note?: string;
 }[] = [
   { name: 'both', query: 'needs=both', strip: ['2 asks', '1 red check'], account: '@adelphi' },
   { name: 'asks', query: 'needs=asks', strip: ['2 asks'], account: '@adelphi' },
   { name: 'checks', query: 'needs=checks', strip: ['1 red check'], account: '@adelphi' },
+  { name: 'failed', query: 'needs=failed', strip: ['2 asks'], account: '@adelphi', note: 'Couldn’t check PRs' },
   { name: 'none', query: 'needs=none', strip: [], account: '@adelphi' },
   { name: 'bare', query: 'needs=both&account=0', strip: ['2 asks', '1 red check'], account: 'No account linked' },
 ];
@@ -107,7 +111,10 @@ for (const viewport of VIEWPORTS)
             expect(await page.locator('[data-project-facts]').textContent()).toContain(state.account);
             const buttons = await page.locator('[data-project-need]').allInnerTexts();
             expect(buttons).toEqual([...state.strip]);
-            if (state.strip.length === 0) expect(await page.locator('[data-project-needs]').count()).toBe(0);
+            if (state.note !== undefined)
+              expect(await page.locator('[data-project-need-note]').allInnerTexts()).toEqual([state.note]);
+            if (state.strip.length === 0 && state.note === undefined)
+              expect(await page.locator('[data-project-needs]').count()).toBe(0);
             for (const box of await page
               .locator('[data-project-need]')
               .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height)))

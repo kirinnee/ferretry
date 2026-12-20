@@ -146,7 +146,7 @@ describe('ProjectDetailPage', () => {
       'Files',
       'More',
     ]);
-    expect(sections()).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Board']);
+    expect(sections()).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Elsewhere', 'Board']);
     expect(mounted.container.querySelector('[data-project-provenance="/work/ferretry"]')).not.toBeNull();
 
     await press(must(mounted.container.querySelector('[data-project-tab="ferrets"]'), 'the Ferrets tab'));

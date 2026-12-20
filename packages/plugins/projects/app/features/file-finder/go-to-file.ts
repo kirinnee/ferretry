@@ -5,7 +5,7 @@
  * is on screen, so there is no folder to pick and nothing to remember. Typing searches that project's file index on the
  * daemon (the same route as the page's finder) and lists the best few matches. Choosing one OPENS THAT FILE in the file
  * view of the ferret most recently active in the project (the ferret page's own gated read, `?file=`); with no ferret
- * working there it opens the project page with its finder seeded with the path (`?find=`), where the path can be copied.
+ * working there it opens the project page with its finder seeded with the path (`?tab=files&find=`), where the path can be copied.
  *
  * The bar asks its sources on every keystroke and cannot wait, so this one follows the shape the Ferrets source uses: it
  * answers what it holds, reads the rest once the typing pauses and asks the bar to list again (`changed`). While a read is
@@ -23,6 +23,7 @@ import { reasonOf } from '../../lib/client.ts';
 import { projectFerrets, readFerrets } from '../../lib/ferrets.ts';
 import { ferretFilePath, isProjectId, projectPath } from '../../lib/paths.ts';
 import { findFiles, isRefusal, statusOf } from './finder-api.ts';
+import { filesHref } from '../project-page/tabs-model.ts';
 import { searchText, splitPath } from './finder-model.ts';
 
 /** How many matches the bar asks for: it shows at most eight a group and re-ranks what it is given. */
@@ -125,7 +126,7 @@ export const goToFileSource =
      * read), the project page with its finder seeded. Read when chosen, so the bar holds no ferret list of its own.
      */
     const destinationOf = async (projectId: string, path: string): Promise<string> => {
-      const seeded = `${projectPath(context.daemon, projectId)}?find=${encodeURIComponent(path)}`;
+      const seeded = filesHref(projectPath(context.daemon, projectId), path);
       try {
         const project = (await fetchProjects(context.client)).find(row => row.id === projectId);
         if (project === undefined) return seeded;
@@ -168,7 +169,7 @@ export const goToFileSource =
       // The bar lists what the typed text matches: this line is the answer to every text it was asked for.
       keywords: [query],
       order: -1,
-      run: () => context.navigate(`${projectPath(context.daemon, projectId)}?find=${encodeURIComponent(query)}`),
+      run: () => context.navigate(filesHref(projectPath(context.daemon, projectId), query)),
     });
 
     return {
