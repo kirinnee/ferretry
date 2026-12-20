@@ -109,7 +109,6 @@ import {
   FindViews,
   BoardTurnCheck,
   FerretTasks,
-  ProjectNeedsReader,
   type GateCheckItem,
   type TranscriptEvent,
 } from './lib/board/index.ts';
@@ -169,8 +168,6 @@ export interface BoardWorld {
   readonly prove: ProveService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
-  /** What waits on the owner in one project: the to-test lanes and the owner's asks, counted over all of them. */
-  readonly needs: ProjectNeedsReader;
   readonly counts: CountsReader;
   /** Board's tasks as work, for Conversation's `search.sources`: `fy search` and `search_work` find them. */
   readonly workSource: BoardWorkSource;
@@ -861,25 +858,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
-  const needsRead = new ProjectNeedsReader({
-    laneSet: async project => (await service.laneSetsFor([project])).get(project) ?? null,
-    lanePage: async query => await find.page(query),
-    ownerAsks: async () =>
-      (await allRows(asks, { in: 'me' })).flatMap(row =>
-        row.waiting === 'owner' && row.type !== 'notice' && row.from !== undefined
-          ? [{ ferret: row.from, id: row.id }]
-          : [],
-      ),
-    projectOf: async ferret => await lanes.projectOf(ferret),
-  });
-
   return {
     service,
     store,
     work,
     prove,
     find,
-    needs: needsRead,
     counts,
     kickSearchIndex: indexed,
     closeSearchIndex: async () => await taskSearch.close(),

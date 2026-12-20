@@ -32,6 +32,7 @@ import { workPlanRoutes } from './routes/work-plan.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
 import { workPlanner } from './work-wiring.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
+import { projectNeedsReader } from './project-needs-wiring.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
 const stateOf = (name: string): StateFileDef =>
@@ -209,7 +210,7 @@ export default implementDaemon(manifest, {
           return lead === undefined ? null : "You are a helper, so you can't edit the board lanes. Ask your lead.";
         },
       },
-      world.needs,
+      projectNeedsReader({ service, find: world.find, lanes: world.lanes, asks: ctx.needs.asks }),
     );
 
     const writeProgress: ToolHandler = async (call, input) => {
