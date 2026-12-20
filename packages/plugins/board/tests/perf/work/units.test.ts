@@ -16,6 +16,7 @@ const task = (at: number, files: readonly string[]): UnitTask => ({
   stage: 'work',
   files,
   waitsOn: [],
+  orderedBy: [],
 });
 const board = (tasks: number, files: number): readonly UnitTask[] =>
   Array.from({ length: tasks }, (_, at) =>
@@ -52,6 +53,21 @@ describe('deriveUnits on a very large coupled unit', () => {
     const { durations, last } = timeCallsSync(() => deriveUnits(tasks), P90_CALLS);
     console.info(describeCalls(durations, BOUND_MS));
     expect(last).toHaveLength(1);
+    expect(callProblems(durations, BOUND_MS)).toEqual([]);
+  });
+});
+
+describe('deriveUnits on a very large coupled unit with waits', () => {
+  test('a folder claimant over 2,048 pairs of tasks, each pair one wait, is one unit built in order, still inside the bound', () => {
+    const pairs = Array.from({ length: 2048 }, (_, at): readonly UnitTask[] => [
+      task(at * 2, [`packages/component-${String(at)}/a.ts`]),
+      { ...task(at * 2 + 1, []), waitsOn: [`F${String(at * 2 + 1)}`], orderedBy: [`F${String(at * 2 + 1)}`] },
+    ]);
+    const tasks = [...pairs.flat(), task(9000, ['packages'])];
+    const { durations, last } = timeCallsSync(() => deriveUnits(tasks), P90_CALLS);
+    console.info(describeCalls(durations, BOUND_MS));
+    expect(last).toHaveLength(1);
+    expect(last[0]?.tasks).toHaveLength(4097);
     expect(callProblems(durations, BOUND_MS)).toEqual([]);
   });
 });

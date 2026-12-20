@@ -14,12 +14,14 @@ import { deriveUnits, UNIT_READ_STAGES, type UnitTask, unitTasksOf } from '../..
 import { boardTask, lanes, MACHINE, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
+/** A task in one line: unless a test says otherwise, every wait it names is also still open (it orders the unit). */
 const unitTask = (id: string, over: Partial<Omit<UnitTask, 'id'>> = {}): UnitTask => ({
   id,
   project: 'unfiled',
   stage: 'work',
   files: [],
   waitsOn: [],
+  orderedBy: over.waitsOn ?? [],
   ...over,
 });
 
@@ -222,7 +224,9 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
     const tasks = [
       workTask({ stage: 'plans' }, { id: 'F1', files: ['a'], dependsOn: [dependsOn('F2'), dependsOn('F2', MACHINE)] }),
     ];
-    expect(unitTasksOf(tasks)).toEqual([{ id: 'F1', project: PROJECT, stage: 'plans', files: ['a'], waitsOn: ['F2'] }]);
+    expect(unitTasksOf(tasks)).toEqual([
+      { id: 'F1', project: PROJECT, stage: 'plans', files: ['a'], waitsOn: ['F2'], orderedBy: ['F2'] },
+    ]);
   });
 
   it('reads a stalled task at the stage it resumes to: a stalled spec is still an unshaped spec', () => {
@@ -260,7 +264,7 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
       },
     );
     expect(unitTasksOf([boardTask({ id: 'F9' }), queued])).toEqual([
-      { id: 'F3', project: PROJECT, stage: 'work', files: [], waitsOn: ['F1'] },
+      { id: 'F3', project: PROJECT, stage: 'work', files: [], waitsOn: ['F1'], orderedBy: ['F1'] },
     ]);
   });
 });
@@ -322,5 +326,50 @@ describe('the waits the clash queue stores (W2 r2)', () => {
     const other = workTask({}, { id: 'F2', projectId: OTHER_PROJECT, createdAt: OLDER });
     const waiting = workTask({}, { id: 'F1', dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
     expect(unitsOf([waiting, other]).map(unit => unit.tasks)).toEqual([['F1'], ['F2']]);
+  });
+});
+
+describe('the build order reads only the open waits (W2 r3)', () => {
+  const later = '2026-12-20T09:00:00.000Z';
+  const live = { until: 'shipped' as const };
+  const both = (f1: Task['dependsOn'], f2: Task['dependsOn']) =>
+    deriveUnits(unitTasksOf([workTask({}, { id: 'F1', dependsOn: f1 }), workTask({}, { id: 'F2', dependsOn: f2 })]));
+
+  it('an owner override on F2 -> F1 and a live wait F1 -> F2: one unit, built F2 then F1, no loop', () => {
+    const overridden = {
+      task: { id: 'F1' },
+      ...live,
+      override: { by: 'owner' as const, reason: 'not needed', at: later },
+    };
+    const [unit, ...rest] = both([{ task: { id: 'F2' }, ...live }], [overridden]);
+    expect(rest).toEqual([]);
+    expect(unit?.tasks).toEqual(['F2', 'F1']);
+    expect(unit?.cycle).toEqual([]);
+    // The waived row still says the two belong together.
+    expect(unit?.links).toHaveLength(1);
+  });
+
+  it('a legacy row with freedAt on F2 -> F1 and a live wait F1 -> F2: the same', () => {
+    const freed = { task: { id: 'F1' }, ...live, freedAt: later };
+    const [unit] = both([{ task: { id: 'F2' }, ...live }], [freed]);
+    expect(unit?.tasks).toEqual(['F2', 'F1']);
+    expect(unit?.cycle).toEqual([]);
+  });
+
+  it('a wait that is open both ways is still a loop, named and not dropped', () => {
+    const [unit] = both([{ task: { id: 'F2' }, ...live }], [{ task: { id: 'F1' }, ...live }]);
+    expect(unit?.cycle).toEqual(['F1', 'F2']);
+  });
+
+  it('orders by the heap: ready tasks come out in id order whatever order they became ready in', () => {
+    const tasks = [
+      unitTask('F9'),
+      unitTask('F3', { waitsOn: ['F9'] }),
+      unitTask('F1', { waitsOn: ['F9'] }),
+      unitTask('F20', { waitsOn: ['F9'] }),
+      unitTask('F10', { waitsOn: ['F3'] }),
+      unitTask('F2', { waitsOn: ['F9'] }),
+    ];
+    expect(shape(tasks)).toEqual([['F9', 'F1', 'F2', 'F3', 'F10', 'F20']]);
   });
 });

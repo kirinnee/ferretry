@@ -15,12 +15,18 @@
  * ({@link UNIT_READ_STAGES}), never "the open tasks and whatever a wait names".
  *
  * WHY the waits the clash queue stored ARE edges: they say which task goes FIRST (the queue's order is by who claimed first, not by
- * id) and they can name a task the files never would (the card whose PR ships a helper's claim). The files join the cards; the
- * waits give the unit its order and its shipping card.
+ * id) and they can name a task the files never would (the task whose PR ships a helper's claim). The files join the tasks; the
+ * waits give the unit its order and its shipping task.
+ *
+ * Two sets of waits, on purpose. GROUPING reads every stored wait (a wait the owner overrode, or an old row that was freed, still
+ * says these two belong together). ORDER reads only the waits that are still OPEN, by the board's own rule (`effectiveBlocks`,
+ * the set the scheduler and the cycle refusal use): a waived wait does not order a unit, and so can never close a false loop.
  *
  * Every function is total and deterministic: ties break by task id, so two reads of one board answer the same.
  */
 import { normaliseClaim } from '../board/clash-queue.ts';
+import { BoardIndex } from '../board/graph.ts';
+import { effectiveBlocks } from './holds.ts';
 import type { BoardProjectId, CardStage, Task, TaskId } from '../../../contract/index.ts';
 import { type WorkUnit, type WorkUnitLink, workUnitIdOf } from '../../../contract/work-units.ts';
 
@@ -45,8 +51,10 @@ export interface UnitTask {
   readonly stage: CardStage;
   /** The files it claims, as claimed. */
   readonly files: readonly string[];
-  /** The tasks it waits for (this machine's), each once. */
+  /** The tasks it has a stored wait on (this machine's), each once, open or not: they GROUP. */
   readonly waitsOn: readonly TaskId[];
+  /** The tasks it still waits for by the board's open-blocks rule (a wait the owner overrode or an old row that was freed is not here): they ORDER. */
+  readonly orderedBy: readonly TaskId[];
 }
 
 /**
@@ -55,6 +63,7 @@ export interface UnitTask {
  * machine is no edge (its id is another machine's). Every stored wait counts, the clash queue's own included (see the file comment).
  */
 export function unitTasksOf(tasks: readonly Task[]): readonly UnitTask[] {
+  const index = new BoardIndex(tasks, tasks[0]?.machineId ?? '');
   return tasks.flatMap(task => {
     if (task.work === undefined) return [];
     const waitsOn = task.dependsOn
@@ -67,6 +76,7 @@ export function unitTasksOf(tasks: readonly Task[]): readonly UnitTask[] {
         stage: task.work.stage === 'stalled' ? (task.work.resumeTo ?? 'stalled') : task.work.stage,
         files: task.files,
         waitsOn: [...new Set(waitsOn)],
+        orderedBy: [...new Set(effectiveBlocks(task, index).map(block => block.on))],
       },
     ];
   });
@@ -109,9 +119,50 @@ class Sets {
   }
 }
 
+/** A binary min-heap of task ids in {@link compareIds} order: the ready tasks of a build, each taken and added in O(log n). */
+class ReadyHeap {
+  private readonly items: TaskId[] = [];
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  push(id: TaskId): void {
+    let at = this.items.length;
+    this.items.push(id);
+    for (let up = (at - 1) >> 1; at > 0 && compareIds(id, this.items[up] as TaskId) < 0; up = (at - 1) >> 1) {
+      this.items[at] = this.items[up] as TaskId;
+      at = up;
+    }
+    this.items[at] = id;
+  }
+
+  /** The lowest id; the heap must not be empty. */
+  pop(): TaskId {
+    const top = this.items[0] as TaskId;
+    const last = this.items.pop() as TaskId;
+    if (this.items.length > 0) {
+      let at = 0;
+      for (let child = 1; child < this.items.length; child = 2 * at + 1) {
+        if (
+          child + 1 < this.items.length &&
+          compareIds(this.items[child + 1] as TaskId, this.items[child] as TaskId) < 0
+        )
+          child += 1;
+        if (compareIds(last, this.items[child] as TaskId) <= 0) break;
+        this.items[at] = this.items[child] as TaskId;
+        at = child;
+      }
+      this.items[at] = last;
+    }
+    return top;
+  }
+}
+
 /**
- * The members of one unit in the order they are built: every task after the tasks it waits for (Kahn's algorithm, ties by id).
- * Tasks on or behind a wait loop can never be placed; they are returned apart, in id order, so the unit can say so.
+ * The members of one unit in the order they are built: every task after the tasks it is still ordered behind (`orderedBy`;
+ * Kahn's algorithm over a heap, ties by id, so the order costs n log n). Tasks on or behind a loop of open waits can never be
+ * placed; they are returned apart, in id order, so the unit can say so.
  */
 function buildOrder(members: readonly UnitTask[]): {
   readonly order: readonly TaskId[];
@@ -121,25 +172,25 @@ function buildOrder(members: readonly UnitTask[]): {
   const remaining = new Map<TaskId, number>();
   const dependents = new Map<TaskId, TaskId[]>();
   for (const member of members) {
-    const on = new Set(member.waitsOn.filter(id => inside.has(id)));
+    const on = new Set(member.orderedBy.filter(id => inside.has(id)));
     remaining.set(member.id, on.size);
-    for (const target of on) dependents.set(target, [...(dependents.get(target) ?? []), member.id]);
+    for (const target of on) {
+      const waiting = dependents.get(target) ?? [];
+      waiting.push(member.id);
+      dependents.set(target, waiting);
+    }
   }
-  const ready = [...inside].filter(id => remaining.get(id) === 0).sort(compareIds);
+  const ready = new ReadyHeap();
+  for (const [id, count] of remaining) if (count === 0) ready.push(id);
   const order: TaskId[] = [];
-  // The ready tasks stay in id order; a task is only sorted in when it becomes ready, never once per step.
-  for (let head = 0; head < ready.length; head += 1) {
-    order.push(ready[head] as TaskId);
-    let freed = false;
-    for (const dependent of dependents.get(ready[head] as TaskId) ?? []) {
+  while (ready.size > 0) {
+    const next = ready.pop();
+    order.push(next);
+    for (const dependent of dependents.get(next) ?? []) {
       const left = (remaining.get(dependent) ?? 0) - 1;
       remaining.set(dependent, left);
-      if (left === 0) {
-        ready.push(dependent);
-        freed = true;
-      }
+      if (left === 0) ready.push(dependent);
     }
-    if (freed) ready.push(...ready.splice(head + 1).sort(compareIds));
   }
   const placed = new Set(order);
   return { order, cycle: [...inside].filter(id => !placed.has(id)).sort(compareIds) };
