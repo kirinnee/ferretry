@@ -1,6 +1,7 @@
 import { optionalElement, requiredElement, requiredTarget } from './act-target.ts';
 import type { BrowserIdleTimer, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
+import { type AskHeld, BrowserCloseGate, browserDied, protectedForGood } from './close-gate.ts';
 import { PageLifetime } from './lifetime.ts';
 import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
@@ -175,6 +176,8 @@ export interface BrowserActOptions {
   readonly pinned?: string;
   /** Who a page this act opens belongs to, as the daemon attests it: a ferret's own page is its own, never a person's. */
   readonly openedBy?: SurfaceOpener;
+  /** The credential behind this act is a PERSON's (the route read it from Gate): what they act on is theirs from now on. */
+  readonly person?: boolean;
   /**
    * The screen this act comes from (`BROWSER_VIEWER_QUERY`), as its own caller holds it: its own page moves and answers,
    * no other screen's. A screen that is not attached to this session as this caller is refused before anything runs.
@@ -274,8 +277,10 @@ export interface BrowserScriptResult {
 /** How a named page is opened. */
 export interface BrowserOpenOptions {
   readonly url?: string;
-  /** Who opened it, as the daemon attests it. */
+  /** Who opened it, as the daemon attests it: a label on the page, never proof that a person used the browser. */
   readonly openedBy?: SurfaceOpener;
+  /** The credential behind this open is a PERSON's: the browser is used by a person from now on. */
+  readonly person?: boolean;
   /** A throwaway context with its own cookies and storage, discarded when the page closes. */
   readonly incognito?: boolean;
   /** Which identity's browser opens it (`./identities.ts`); absent, the one the session already uses, else the default. */
@@ -399,9 +404,8 @@ export interface BrowserSubsystem {
   /**
    * A session ended for good (its ferret stopped, was archived or removed): no page opens for it from now until it is
    * drained, and every open already asked for settles first. Then NO individual page is closed; the browser the ferret
-   * used is closed as a whole only when ALL hold: no person ever acted in it (no input, no hold or take-over, no
-   * address-bar or toolbar use), no screen is attached, no other live ferret has a page in it, and no act is in flight.
-   * Otherwise it is left running, and the idle clock (`BrowserIdlePolicy`) reclaims it once nobody uses it.
+   * used is closed as a whole only when no other live ferret has a page in it and the close gate finds nothing that
+   * protects it (`./close-gate.ts`). Otherwise it is left running, and the idle clock asks the same gate later.
    */
   endSession(sessionId: string, ending?: FerretEnd): Promise<void>;
   /** Closes the browser. `sentence` is what the pages watching it are told (a short reason); absent, "browser stopped". */
@@ -416,7 +420,18 @@ export const MAX_VIEWERS_PER_SESSION = 64;
 export class BrowserSessionService implements BrowserSubsystem {
   private run: Running | undefined;
   private starting: Promise<Running> | undefined;
-  private stopping: Promise<void> | undefined;
+  /** The only thing that closes this service's browser, whatever asked for it (`./close-gate.ts`). */
+  private readonly gate = new BrowserCloseGate({
+    current: () => this.run,
+    opening: () => this.opening,
+    acting: () => this.acting,
+    ownerOf: (run, page) => this.ownerOf(run, page),
+    refresh: async run => await this.refresh(run),
+    ended: run => this.toldAll(run),
+    forget: run => {
+      if (this.run === run) this.run = undefined;
+    },
+  });
   /** Page opens (and starts) that have been asked for and have not answered yet, whoever asked. */
   private opening = 0;
   /** Opens (and starts) in flight, per session: an end waits for them and refuses new ones (`./open-fence.ts`). */
@@ -441,7 +456,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     /** The identity whose ONE browser this service runs (`./identities.ts` holds one service per identity). */
     private readonly identity: string = DEFAULT_BROWSER_IDENTITY,
     private readonly quota?: BrowserPageQuota,
-    /** Whether a person holds a page of an owner's (the hold journal): asked before an idle close, as an end asks it. */
+    /** Whether a person holds a page of an owner's (the hold journal): asked before every reclaim. */
     private readonly holds?: BrowserHolds,
   ) {}
 
@@ -450,7 +465,12 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   personActedOn(_sessionId: string, _key: string): void {
-    if (this.run !== undefined && !this.run.closed) this.run.personActed = true;
+    this.usedByPerson(this.run);
+  }
+
+  /** The ONE place the person mark is set from a person's own act. A browser already closed takes no mark: the act is refused. */
+  private usedByPerson(run: Running | undefined): void {
+    if (run !== undefined && !run.closed) run.personActed = true;
   }
 
   /** Whether this session has a page with this name or id in this identity's running browser. */
@@ -499,11 +519,15 @@ export class BrowserSessionService implements BrowserSubsystem {
     const admitted = options.admitted ?? this.fence.admit(sessionId);
     const session = await this.requireSession(sessionId);
     const { guard, pinned, openedBy, viewer } = options;
-    // The owner's toolbar and address bar post no ferret as their doer: that is a person using this browser.
-    if (this.run !== undefined && openedBy?.by !== 'agent') this.run.personActed = true;
+    // A person's toolbar and address bar: they use this browser from now on. Asking for it to stop is not using it.
+    if (options.person === true && action.action !== 'stop') this.usedByPerson(this.run);
     // A screen that is not this caller's, or no longer attached, is refused before anything runs or moves.
     if (viewer !== undefined) this.requireScreen(this.run, sessionId, viewer);
     if (action.action === 'stop') {
+      // Only a browser this ferret has used is a person's to stop here: every identity's service hears the same stop.
+      const used =
+        this.run !== undefined &&
+        (this.owned(this.run, sessionId).length > 0 || [...this.run.closedOwners.values()].includes(sessionId));
       // Every page the stop will close is asked FIRST: one that is not the caller's to close refuses the whole stop and
       // nothing is closed. Each is asked again in its own queue as it closes.
       if (guard !== undefined && this.run !== undefined) {
@@ -517,8 +541,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       // per-ferret browser was) instead of idling on to its timeout. Another ferret's pages keep it running.
       // A page still being opened has no owner until Chrome answers, so it is counted from the moment its session asked
       // (`opening`), not from when it lands: stopping here would close Chrome under it.
-      const left = this.run;
-      if (left !== undefined && left.viewers.size === 0) await this.stopIfEmpty(left);
+      if (this.run !== undefined) await this.gate.reclaim(this.run, options.person === true && used ? 'stop' : 'empty');
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
@@ -528,7 +551,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       this.opening += 1;
       try {
         const run = await this.ensure();
-        if (openedBy?.by !== 'agent') run.personActed = true;
+        if (options.person === true) this.usedByPerson(run);
         const viewed = this.viewedPage(run, sessionId, viewer);
         if (action.action !== 'new-page' && viewed !== undefined) this.assertPinned(pinned, viewed);
         if (action.action === 'new-page' || viewed === undefined) {
@@ -559,7 +582,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       } finally {
         settled();
         this.opening -= 1;
-        if (this.run !== undefined) await this.stopIfEmpty(this.run);
+        await this.reclaimIfEmpty(this.run);
       }
     }
     const run = this.requireRunning();
@@ -609,9 +632,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     this.opening += 1;
     try {
       const run = await this.ensure();
-      // A person's browser-tools call names a local or device opener: that is a person using this browser, marked before
-      // the page opens (a ferret's own open names its own session, or nobody).
-      if (options.openedBy !== undefined && options.openedBy.by !== 'agent') run.personActed = true;
+      // Marked before the page opens. The opener says nothing here: the machine's own sign-in page is labelled `local` too.
+      if (options.person === true) this.usedByPerson(run);
       if (this.page(run, sessionId, name) !== undefined)
         throw new BrowserSessionError('conflict', `this session already has a browser page named ${name}`);
       const opened = await this.openIn(run, sessionId, { ...options, admitted });
@@ -621,7 +643,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     } finally {
       settled();
       this.opening -= 1;
-      if (this.run !== undefined) await this.stopIfEmpty(this.run);
+      await this.reclaimIfEmpty(this.run);
     }
   }
 
@@ -734,7 +756,6 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.requireRunning();
     await this.refresh(run);
     const page = this.requirePage(run, sessionId, key);
-    if (openedBy !== undefined && openedBy.by !== 'agent') run.personActed = true;
     const named = run.names.get(page.id);
     if (named !== undefined) throw new BrowserSessionError('conflict', `that page already has the name ${named}`);
     if (this.page(run, sessionId, name) !== undefined)
@@ -840,24 +861,12 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   /**
-   * A ferret ended. No page is closed. The browser is closed as a whole only when this ferret has pages in it and NOTHING
-   * else holds it: no person ever acted in it, no screen is attached, no other live ferret has a page in it, nothing is
-   * held, and no act or open is in flight. Anything else leaves it running for the idle clock.
+   * A ferret ended. No page is closed. The browser it has pages in is offered to the close gate, unless another live ferret
+   * has a page there too.
    */
   private async reclaimAfterEnd(sessionId: string, ending?: FerretEnd): Promise<void> {
     const run = this.run;
-    if (run === undefined || run.closed) return;
-    const mine = this.owned(run, sessionId).map(page => page.id);
-    if (mine.length === 0) return;
-    const quiet = (): boolean =>
-      this.run === run &&
-      !run.closed &&
-      !run.personActed &&
-      run.viewers.size === 0 &&
-      this.acting === 0 &&
-      this.opening === 0 &&
-      run.closingPages === 0;
-    if (!quiet()) return;
+    if (run === undefined || run.closed || this.owned(run, sessionId).length === 0) return;
     // Every OTHER session with a page here is asked whether it is still live; a directory that cannot say counts as live.
     const others = this.otherOwners(run, sessionId);
     for (const other of others) {
@@ -867,42 +876,15 @@ export class BrowserSessionService implements BrowserSubsystem {
       );
       if (live) return;
     }
-    // EVERY page in the browser is asked, whoever owns it (a ferret that has itself ended included): a person who holds
-    // another ferret's page keeps the browser from this one's end. A hold that cannot be read counts as held.
-    const asked = new Set<string>();
-    for (const { id, owner } of this.everyPage(run, sessionId)) {
-      asked.add(id);
-      if (await (ending?.held(id, owner) ?? Promise.resolve(false)).catch(() => true)) return;
-    }
-    // Everything above waited: nothing may have changed, no session may have arrived and no page may have appeared since.
-    if (
-      !quiet() ||
-      this.otherOwners(run, sessionId).some(other => !others.includes(other)) ||
-      this.everyPage(run, sessionId).some(page => !asked.has(page.id))
-    )
-      return;
-    await this.stop();
+    await this.gate.reclaim(run, 'ended', {
+      held: ending?.held ?? this.askHeld(),
+      still: () => this.otherOwners(run, sessionId).every(other => others.includes(other)),
+    });
   }
 
-  /** Every page the browser has open now, with the session whose journal records a hold on it (`fallback` when unattributed). */
-  private everyPage(run: Running, fallback: string): readonly { readonly id: string; readonly owner: string }[] {
-    return run.snapshot.pages
-      .filter(page => !run.closedPages.has(page.id))
-      .map(page => ({ id: page.id, owner: this.ownerOf(run, page) ?? fallback }));
-  }
-
-  /** Whether a person holds any page of this browser (the hold journal of every owner; a hold that cannot be read counts). */
-  private async anyHeld(run: Running): Promise<boolean> {
+  private askHeld(): AskHeld | undefined {
     const holds = this.holds;
-    if (holds === undefined) return false;
-    const sessions = new Set([...run.owners.values(), ...run.closedOwners.values()]);
-    for (const page of run.snapshot.pages) {
-      if (run.closedPages.has(page.id)) continue;
-      const owner = this.ownerOf(run, page);
-      for (const candidate of owner === undefined ? sessions : [owner])
-        if (await holds(candidate, page.id).catch(() => true)) return true;
-    }
-    return false;
+    return holds === undefined ? undefined : async (pageId, owner) => await holds(owner, pageId);
   }
 
   /** The sessions other than `sessionId` that own a page here now (a popup counts for its opener's session). */
@@ -972,14 +954,14 @@ export class BrowserSessionService implements BrowserSubsystem {
     // A person typing or pressing in the live view (an account tile in a chooser, the "pick the account" hand-off) may be
     // signing someone else in: who the session's pages sign in is no longer known. A move, a wheel or a release is not.
     if (input.kind !== 'mouse' || input.type === 'mousePressed') this.signIns?.forget(sessionId);
-    // Any input at all means a person used this browser: a ferret's end will leave it running.
-    run.personActed = true;
+    // Any input at all means a person used this browser: Ferretry will leave it running.
+    this.usedByPerson(run);
     await run.driver.dispatchInput(pageId, input);
   }
 
   /** The machine browser as a whole: whether it runs, since when, and the proxy it started with. */
   overview(): BrowserStateView {
-    if (this.stopping !== undefined) return { state: 'stopping' };
+    if (this.gate.closing !== undefined) return { state: 'stopping' };
     const run = this.run;
     if (run === undefined) return { state: this.starting === undefined ? 'stopped' : 'starting' };
     return {
@@ -990,7 +972,7 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   async closeAll(sentence?: string): Promise<void> {
-    await this.stop(sentence);
+    await this.gate.order(this.starting, sentence);
   }
 
   async clearClipboard(): Promise<boolean> {
@@ -1002,7 +984,7 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** The machine's browser, started on first need; concurrent first needs share one launch. */
   private async ensure(): Promise<Running> {
-    if (this.stopping !== undefined) await this.stopping;
+    while (this.gate.closing !== undefined) await this.gate.closing;
     if (this.run !== undefined) return this.run;
     this.starting ??= this.launch().finally(() => {
       this.starting = undefined;
@@ -1039,6 +1021,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         closedOwners: new Map(),
         names: new Map(),
         openers: new Map(),
+        startup: new Map(snapshot.pages.map(page => [page.id, page.url])),
         personActed: false,
         viewed: new Map(),
         viewports: new Map(),
@@ -1050,7 +1033,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     } catch (error) {
       // The launcher already handed us a live Chrome, even if its first snapshot never arrived. Its close also owns
       // the private X display; finish that teardown before this launch settles or shutdown/admission can pass it.
-      await driver?.close().catch(() => undefined);
+      if (driver !== undefined) await this.gate.discard(driver);
       if (this.run?.driver === driver) this.run = undefined;
       throw error instanceof BrowserSessionError
         ? error
@@ -1117,7 +1100,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       this.touch(run);
     } finally {
       run.closingPages -= 1;
-      if (reconciled) await this.stopIfEmpty(run);
+      if (reconciled) await this.reclaimIfEmpty(run);
     }
   }
 
@@ -1134,17 +1117,12 @@ export class BrowserSessionService implements BrowserSubsystem {
     } finally {
       run.closingPages -= 1;
     }
-    await this.stopIfEmpty(run);
+    await this.reclaimIfEmpty(run);
   }
 
   /** The disk lease is still owned by Chrome; its existing teardown releases it only after both children die. */
-  private async stopIfEmpty(run: Running): Promise<void> {
-    const empty = (): boolean =>
-      this.run === run && !run.closed && this.opening === 0 && run.closingPages === 0 && this.sessionPages(run) === 0;
-    if (!empty()) return;
-    // Stop can follow a failed close observation. Only a fresh list can prove there are no late popups.
-    await this.refresh(run);
-    if (empty()) await this.stop();
+  private async reclaimIfEmpty(run: Running | undefined): Promise<void> {
+    if (run !== undefined) await this.gate.reclaim(run, 'empty');
   }
 
   /** Capture ordering BEFORE the asynchronous list, whose enrichment can finish after a different page's act. */
@@ -1334,34 +1312,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
   }
 
-  private async stop(sentence?: string): Promise<void> {
-    this.stopping ??= this.teardown(sentence).finally(() => {
-      this.stopping = undefined;
-    });
-    await this.stopping;
-  }
-
-  private async teardown(sentence = 'browser stopped'): Promise<void> {
-    await this.starting?.catch(() => undefined);
-    const run = this.run;
-    if (run === undefined) return;
-    run.closed = true;
-    this.toldAll(run);
-    run.idle?.cancel();
-    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: sentence });
-    run.viewers.clear();
-    await run.driver.close().catch(() => undefined);
-    if (this.run === run) this.run = undefined;
-  }
-
   private ended(run: Running): void {
     if (run.closed || this.run !== run) return;
     this.run = undefined;
-    run.closed = true;
-    run.idle?.cancel();
-    for (const viewer of run.viewers) viewer.terminal({ code: 1011, reason: 'browser worker exited' });
-    run.viewers.clear();
-    this.toldAll(run);
+    browserDied(run, dead => this.toldAll(dead));
   }
 
   /** The session a page belongs to: its own record, or its opener's (a popup is its opener's). */
@@ -1403,7 +1357,8 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   private requireRunning(): Running {
     const run = this.run;
-    if (run === undefined) throw new BrowserSessionError('not_running', 'the browser is not running');
+    // One that is closing takes nothing more, though its Chrome has not answered yet.
+    if (run === undefined || run.closed) throw new BrowserSessionError('not_running', 'the browser is not running');
     return run;
   }
 
@@ -1603,39 +1558,22 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   /**
-   * Restarts the browser's idle clock. When it runs out with nobody watching any page, the browser
-   * stops; with a viewer attached, the clock simply starts again.
+   * Restarts the browser's idle clock. When it runs out the close gate decides; what it protects only for now (a screen, an
+   * act in flight, a page nobody owns) starts the clock again.
    */
   private touch(run: Running): void {
-    if (this.idle === undefined) return;
+    if (this.idle === undefined || run.closed) return;
     const idle = this.idle;
     run.idle?.cancel();
-    const timer = idle.after(idle.timeoutMs, () => {
-      if (this.run !== run) return;
-      // A screen, an act in flight (or waiting for its page's turn), an open or a close still answering: the browser is in
-      // use, so the idle interval starts again instead of the browser stopping under it.
-      if (this.inUse(run)) this.touch(run);
-      // A browser a person ever used or holds is never closed by the clock (J-0130 keeps only a browser nobody but ferrets
-      // used): its pages are the person's to close.
-      else if (!run.personActed) void this.reclaimIdle(run, timer);
-    });
+    const timer = idle.after(idle.timeoutMs, () => void this.reclaimIdle(run, timer));
     run.idle = timer;
   }
 
-  private inUse(run: Running): boolean {
-    return run.viewers.size > 0 || this.acting > 0 || this.opening > 0 || run.closingPages > 0;
-  }
-
-  /** The idle deadline of a browser no person is known to have used: closed unless the hold journal says a person holds a page. */
   private async reclaimIdle(run: Running, timer: BrowserIdleTimer): Promise<void> {
-    const held = await this.anyHeld(run);
-    if (this.run !== run || run.closed) return;
-    // A hold found is a person using the browser: it stays for good, even after the page is handed back.
-    if (held) run.personActed = true;
-    // Anything that happened while the journal was read restarted the clock (`run.idle` is another timer) or marked the run.
-    if (run.personActed || run.idle !== timer) return;
-    if (this.inUse(run)) this.touch(run);
-    else await this.stop();
+    // Anything that happened while the gate looked restarted the clock: `run.idle` is another timer.
+    const still = (): boolean => run.idle === timer;
+    const outcome = await this.gate.reclaim(run, 'idle', { held: this.askHeld(), still });
+    if (still() && !protectedForGood(outcome)) this.touch(run);
   }
 
   /** A stopped ferret opens no page: nothing would ever close it. */

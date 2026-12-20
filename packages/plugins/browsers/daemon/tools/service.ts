@@ -800,6 +800,7 @@ export class BrowserTools {
           page = await this.ports.browser.openPage(sessionId, call.name, {
             ...(call.url === undefined ? {} : { url: call.url }),
             ...(opener === undefined ? {} : { openedBy: opener }),
+            ...(caller.kind === 'person' ? { person: true } : {}),
             ...(call.incognito === true ? { incognito: true } : {}),
             ...(admitted === undefined ? {} : { admitted }),
             // No identity named is the built-in `agent`: never whichever one this session happened to use last.
@@ -903,6 +904,7 @@ export class BrowserTools {
     if (surface.name !== undefined) throw new BrowserToolError('conflict', `${reference} already has a name; use it.`);
     const name = call.as ?? '';
     const opener: SurfaceOpener | undefined = caller.kind === 'agent' ? { by: 'agent', sessionId } : caller.openedBy;
+    if (caller.kind === 'person') this.ports.browser.personActedOn?.(sessionId, surface.id);
     await writeAct(this.ports.kernel.act, pageTarget(surface.id), 'open', async () => {
       await this.ports.browser.adoptPage(sessionId, surface.id, name, opener);
     });

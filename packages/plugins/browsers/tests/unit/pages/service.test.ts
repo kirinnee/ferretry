@@ -562,8 +562,8 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
       const { tabs, service } = harness();
       const closed = watchPageCloses(tabs);
       await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
-      // The owner's route names no doer: a person navigated.
-      await service.act('s1', { action: 'open', url: 'https://owner.test/' });
+      // The owner's route says it: a person navigated.
+      await service.act('s1', { action: 'open', url: 'https://owner.test/' }, { person: true });
       tabs.pages.push({ id: 'pop-owner', url: 'https://pop.test/o', title: '', openerId: tabs.pages[1]?.id ?? 'p1' });
       // A ferret's read lists the popup first.
       await service.act('s1', { action: 'open' }, { openedBy: { by: 'agent', sessionId: 's1' } });
@@ -634,7 +634,7 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     it('leaves the browser running after a person opened or drove a page through the browser tools (a local or device opener)', async () => {
       for (const by of [{ by: 'local' }, { by: 'human', deviceId: 'd1' }] as const) {
         const opened = harness();
-        await opened.service.openPage('s1', 'app', { openedBy: by });
+        await opened.service.openPage('s1', 'app', { openedBy: by, person: true });
         await opened.service.endSession('s1', nobodyHolds);
         should(opened.tabs.calls).not.containEql('close');
       }
@@ -653,6 +653,7 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
         openerId: base.id,
       });
       await named.service.act('s1', { action: 'open' }, { openedBy: { by: 'agent', sessionId: 's1' } });
+      named.service.personActedOn('s1', 'pop');
       await named.service.adoptPage('s1', 'pop', 'popup', { by: 'local' });
       await named.service.endSession('s1', nobodyHolds);
       should(named.tabs.calls).not.containEql('close');
@@ -975,7 +976,7 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
 
     it('never idle-closes a browser a person opened a page in through the browser tools', async () => {
       const { tabs, service, fire } = idleHarness();
-      await service.openPage('s1', 'app', { openedBy: { by: 'local' } });
+      await service.openPage('s1', 'app', { openedBy: { by: 'local' }, person: true });
 
       await fire();
 
@@ -1027,40 +1028,41 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
       should(tabs.calls).not.containEql('close');
     });
 
-    it('counts a dialog answer as an act: Chrome stays while it awaits the worker at the deadline, and the clock restarts when it settles', async () => {
-      const { tabs, service, timers, fire } = idleHarness();
-      const app = await service.openPage('s1', 'app');
-      const originalLifecycle = tabs.automation.lifecycle;
-      let finish!: () => void;
-      const gate = new Promise<void>(resolve => {
-        finish = resolve;
-      });
-      let begun!: () => void;
-      const started = new Promise<void>(resolve => {
-        begun = resolve;
-      });
-      Object.assign(tabs.automation, {
-        lifecycle: async (id: string, request: never) => {
-          begun();
-          await gate;
-          return await (originalLifecycle as (...args: unknown[]) => Promise<never>)(id, request);
-        },
-      });
-      const before = timers.filter(timer => !timer.cancelled).at(-1);
-      const answering = service.lifecycleOnPage('s1', app.id, { op: 'dialog', action: 'accept' } as never);
-      await started;
-      // A dialog answer bypasses the page's queue, and still cancels the countdown.
-      should(before?.cancelled).be.true();
+    for (const request of [{ op: 'dialog', action: 'accept' }, { op: 'console' }, { op: 'network' }])
+      it(`counts a ${request.op} request as an act: Chrome stays while it awaits the worker at the deadline, and the clock restarts when it settles`, async () => {
+        const { tabs, service, timers, fire } = idleHarness();
+        const app = await service.openPage('s1', 'app');
+        const originalLifecycle = tabs.automation.lifecycle;
+        let finish!: () => void;
+        const gate = new Promise<void>(resolve => {
+          finish = resolve;
+        });
+        let begun!: () => void;
+        const started = new Promise<void>(resolve => {
+          begun = resolve;
+        });
+        Object.assign(tabs.automation, {
+          lifecycle: async (id: string, request: never) => {
+            begun();
+            await gate;
+            return await (originalLifecycle as (...args: unknown[]) => Promise<never>)(id, request);
+          },
+        });
+        const before = timers.filter(timer => !timer.cancelled).at(-1);
+        const answering = service.lifecycleOnPage('s1', app.id, request as never);
+        await started;
+        // It bypasses the page's queue, and still cancels the countdown.
+        should(before?.cancelled).be.true();
 
-      await fire();
-      should(tabs.calls).not.containEql('close');
-      finish();
-      await answering;
-      should(tabs.calls).not.containEql('close');
+        await fire();
+        should(tabs.calls).not.containEql('close');
+        finish();
+        await answering;
+        should(tabs.calls).not.containEql('close');
 
-      await fire();
-      should(tabs.calls).containEql('close');
-    });
+        await fire();
+        should(tabs.calls).containEql('close');
+      });
   });
 
   it('should keep Chrome running for another session when one session stops', async () => {

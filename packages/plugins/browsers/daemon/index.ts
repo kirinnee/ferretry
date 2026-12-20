@@ -285,9 +285,11 @@ export function buildBrowsers(
         // A person taking a page over withdraws every ferret's permission to watch it, before anything else happens.
         if (type === 'surface.takeover' && typeof page === 'string') {
           viewerScope.revoke(sessionId, page);
-          // A take-over is a person using this browser, for good: handing the page back must not re-arm a ferret's close.
-          pages.personActedOn(sessionId, page);
         }
+        // Only a person takes a page over or gives one to a ferret: they use this browser, for good. Handing the page back must
+        // not re-arm a close.
+        if ((type === 'surface.takeover' || type === 'surface.handed') && typeof page === 'string')
+          pages.personActedOn(sessionId, page);
         if (change !== undefined && typeof page === 'string')
           kernel.events.publish(PageChanged, { ferret: sessionId, page, change });
       },
@@ -461,7 +463,8 @@ export function buildBrowsers(
   });
   const machineWindow: MachineWindowPorts = {
     allowed: async ferret => (await policy.allows(ferret, 'browser')) === true,
-    // The ferret's session, the profile's identity, opened `local`: not the ferret's page, so it never lists or drives it.
+    // The ferret's session, the profile's identity, opened `local`: not the ferret's page, so it never lists or drives it. The
+    // label is all it is: no person opened it, so it does not say `person`, and its browser is reclaimed like any other.
     open: async ({ ferret, identity, url }) => {
       const page = await pages.openPage(ferret, MACHINE_WINDOW, { url, openedBy: { by: 'local' }, identity });
       return { id: page.id, lifetime: pages.pageLifetime?.(page.id) };
@@ -644,7 +647,7 @@ export function buildBrowsers(
       'reference.catalog:%browser': new BrowsersReferenceMenu(pages, kernel.redaction),
       // What a launch says about stealth: FY_BROWSER_STEALTH is 1 only while the machine switch is on in effect.
       'ferret.changed': async payload => {
-        // A ferret's end closes no page. It closes the ferret's whole browser only when nobody but ferrets ever used it.
+        // A ferret's end closes no page, and its whole browser only when the close gate finds it nobody else's.
         if (keepsNoPages(payload))
           await pages.endSession(payload.ferret, {
             // Asked of the journal of takeovers, not of the page list: an ended ferret's record may already be gone.

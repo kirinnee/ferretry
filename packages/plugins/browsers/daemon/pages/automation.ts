@@ -43,6 +43,11 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
   readonly unexpectedExit: Promise<number>;
   /** Synchronous notification when Chrome closes a page, independent of any request or snapshot. */
   onPageClosed?(listener: (pageId: string) => void): void;
+  /**
+   * Its windows are on a person's own desktop (macOS, or a remote machine's screen; never Linux's private display): they can
+   * use one with no Ferretry viewer and nothing tells the daemon, so Ferretry never reclaims it (`./close-gate.ts`).
+   */
+  readonly onDesktop?: boolean;
   /** Where this browser sends its traffic, when the owner chose a proxy: the address, never a credential. */
   readonly proxy?: BrowserProxyStatus;
   navigate(pageId: string, url: string): Promise<BrowserPageActed>;

@@ -46,7 +46,7 @@ async function world(guard: FerretBrowserGuard = OWNS_EVERY_PAGE) {
     () => clock.at,
   );
   const app = await browser.openPage('s1', 'app', { url: 'https://app.example.test/' });
-  await browser.act('s1', { action: 'activate-page', pageId: app.id });
+  await browser.act('s1', { action: 'activate-page', pageId: app.id }, { person: true });
   const kernel = browserKernel().kernel as never;
   const routes = pageRoutes(kernel, {} as never, browser, guard, protection);
   const stream = streamSocket(

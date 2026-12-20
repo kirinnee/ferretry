@@ -455,6 +455,25 @@ describe('the browsers daemon half', () => {
     should(tabs.calls).not.containEql('close');
   });
 
+  it('should reclaim the browser after the machine’s own sign-in window, which no person touched', async () => {
+    const { tabs, host: running, end } = await endedFerretWorld();
+    const signIn = running.provided(BrowsersPort, needer('accounts')).signIn;
+    should(signIn).not.be.undefined();
+    const answer = await signIn?.run({
+      ferret: 'f1' as FerretId,
+      profile: 'agent',
+      host: 'plain.test',
+      cleared: {} as never,
+    });
+    should(answer?.status).equal('stopped');
+    should(tabs.calls.filter(call => call.startsWith('new'))).have.length(2);
+    should(tabs.calls).not.containEql('close');
+
+    await end();
+
+    should(tabs.calls).containEql('close');
+  });
+
   it('should publish PageChanged closed when a ferret closes its page, and for every page its session ends with', async () => {
     // Arrange
     const world = await built();

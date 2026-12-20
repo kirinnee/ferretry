@@ -460,7 +460,8 @@ async function browserAction(
     admitted,
     ...(touched === undefined ? {} : { pinned: touched }),
     ...(queueGuard === undefined ? {} : { guard: queueGuard }),
-    ...(caller === undefined ? {} : { openedBy: { by: 'agent' as const, sessionId: caller } }),
+    // Gate proved who this is: a ferret's credential, or a person's (the host's own token, a paired device).
+    ...(caller === undefined ? { person: true } : { openedBy: { by: 'agent' as const, sessionId: caller } }),
     ...(viewer === undefined ? {} : { viewer }),
   };
   /** What the caller may be shown of an answer: a person all of it, a ferret its own pages. */

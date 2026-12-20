@@ -1159,8 +1159,8 @@ describe('NodeSessionBrowserLauncher', () => {
 
   it('should refuse the SAME session a second launch while its uncertain lease is retained', async () => {
     // The quarantine is only worth the name if it holds against the caller most likely to come back:
-    // the session whose own cleanup could not be proved. `BrowserSessionService.stop()` drops the run
-    // before it awaits the close and swallows the outcome, so the very next `start` for this session
+    // the session whose own cleanup could not be proved. The close gate (`pages/close-gate.ts`) marks
+    // the run closed before it awaits the close and swallows the outcome, so the very next `start` for this session
     // arrives here with nothing to say a browser was ever in doubt. A retry that is handed the
     // retained lease opens a second Chrome over the quarantined profile AND overwrites the recorded
     // Chrome pid — which is the one fact a later daemon reads to refuse a reclaim.

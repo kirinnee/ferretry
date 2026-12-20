@@ -318,7 +318,7 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
         this.modes.shutdownTimeoutMs,
         relay,
         proxy === undefined ? undefined : browserProxyStatus(proxy.setting),
-        // A window on a desktop other than Linux's private display draws on this computer's own clipboard.
+        // A window anywhere but Linux's private display is on a person's own desktop.
         mode === 'window' && platform !== 'linux',
         ownDisplay,
       );
@@ -424,6 +424,8 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
       this.ports.clock,
       this.modes.shutdownTimeoutMs,
       proxy === undefined ? undefined : browserProxyStatus(proxy.setting),
+      // A worker machine has no private display (`host.ts`): its window is on that machine's own screen, Linux included.
+      launch.mode === 'window',
     );
   }
 
@@ -468,7 +470,8 @@ class LeasedBrowser implements BrowserAutomation {
     private readonly shutdownTimeoutMs: number = CHROME_SHUTDOWN_TIMEOUT_MS,
     private readonly relay?: ProxySignInRelay,
     readonly proxy?: BrowserProxyStatus,
-    private readonly clipboardShared = false,
+    /** Its windows are on a person's own desktop, this machine's or the worker machine's. */
+    readonly onDesktop: boolean = false,
     /** The identity's own X server, closed with its Chrome. */
     private readonly display?: BrowserDisplayPort,
   ) {
@@ -503,10 +506,13 @@ class LeasedBrowser implements BrowserAutomation {
   copyRead: BrowserAutomation['copyRead'] = (pageId, target, part, attribute) =>
     this.worker.copyRead(pageId, target, part, attribute);
   /** A real window on a desktop shares this computer's own clipboard: nothing is read from it. */
+  private sharesClipboard(): boolean {
+    return this.onDesktop && this.chrome !== undefined;
+  }
   copyClipboard: BrowserAutomation['copyClipboard'] = async pageId =>
-    this.clipboardShared ? { ok: false, reason: 'shared' } : await this.worker.copyClipboard(pageId);
+    this.sharesClipboard() ? { ok: false, reason: 'shared' } : await this.worker.copyClipboard(pageId);
   clearClipboard: BrowserAutomation['clearClipboard'] = async () =>
-    this.clipboardShared ? true : await this.worker.clearClipboard();
+    this.sharesClipboard() ? true : await this.worker.clearClipboard();
   inputDocument: BrowserAutomation['inputDocument'] = pageId => this.worker.inputDocument(pageId);
   pushNumberRead: NonNullable<BrowserAutomation['pushNumberRead']> = pageId => this.worker.pushNumberRead(pageId);
   captchaProbe: NonNullable<BrowserAutomation['captchaProbe']> = pageId => this.worker.captchaProbe(pageId);
@@ -583,8 +589,9 @@ class RemoteBrowser extends LeasedBrowser {
     clock: Clock,
     shutdownTimeoutMs: number | undefined,
     proxy: BrowserProxyStatus | undefined,
+    onDesktop: boolean,
   ) {
-    super(worker, undefined, undefined, clock, shutdownTimeoutMs, undefined, proxy);
+    super(worker, undefined, undefined, clock, shutdownTimeoutMs, undefined, proxy, onDesktop);
   }
   private files(): never {
     throw new BrowserControlError(

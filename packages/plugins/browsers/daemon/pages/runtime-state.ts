@@ -29,7 +29,8 @@ export interface Viewer {
 
 /** The machine's agent browser while it runs. Pages are in memory: they do not outlive it. */
 export interface Running {
-  readonly driver: BrowserAutomation;
+  /** Everything but its `close`: only the close gate ends a browser, so nothing else can be written that does. */
+  readonly driver: Omit<BrowserAutomation, 'close'>;
   readonly startedAt: Instant;
   /** The last page list the browser reported, every session's pages together. */
   snapshot: BrowserPageSnapshot;
@@ -38,7 +39,8 @@ export interface Running {
   readonly lifetimes: Map<string, PageLifetime>;
   /** Worker page serials never repeat within a run: a late snapshot must not resurrect a closed page. */
   readonly closedPages: Set<string>;
-  closed: boolean;
+  /** Set once, by the close gate (or when Chrome died): nothing lands on this browser any more. */
+  readonly closed: boolean;
   closingPages: number;
   readonly viewers: Set<Viewer>;
   /** Page id → the session it belongs to. A popup belongs to its opener's session. */
@@ -53,11 +55,13 @@ export interface Running {
   readonly viewed: Map<string, string>;
   /** Page id → viewport. */
   readonly viewports: Map<string, BrowserViewport>;
+  /** The pages Chrome itself started with, and their addresses: still as it left them, nobody opened or used them. */
+  readonly startup: ReadonlyMap<string, string>;
   /**
-   * Whether a person has EVER used or held this browser: any input in a live view, an address-bar or toolbar act, a person's
-   * browser-tools call (open, or any named action), a take-over landing, or a hold the journal showed. Set in one place per
-   * entry, never reset within a run: neither a ferret's end nor the idle clock closes a browser a person used (J-0130 keeps
-   * only the close of one nobody but ferrets used).
+   * Whether an authenticated PERSON has ever used or held this browser: any input in a live view, an address-bar or toolbar act,
+   * a person's browser-tools call, a take-over landing, or a hold the journal showed. Never read from who a page says it was
+   * opened by: the machine's own sign-in page is labelled `local` and no person touched it. Never reset within a run, and
+   * read by the one gate that closes browsers (`./close-gate.ts`).
    */
   personActed: boolean;
   idle?: BrowserIdleTimer;

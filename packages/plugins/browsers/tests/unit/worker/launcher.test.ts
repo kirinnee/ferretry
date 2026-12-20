@@ -367,6 +367,8 @@ describe('the agent browser launcher, with the worker as a process of its own', 
         pagePrefix: 'work-',
         proxy: { url: 'http://proxy.example:8080', bypass: ['<local>'], credentials: { username: 'u', password: 'p' } },
       });
+      // A worker machine has no private display: the window is on its own screen.
+      expect(browser.onDesktop).toBe(true);
       await browser.close();
       expect(w.closed).toEqual(['close']);
       // The proxy sign-in went only to a worker named by its id, and its record (identity and worker id, no value) came first.
@@ -564,5 +566,16 @@ describe('the agent browser’s clipboard, by where its window is drawn', () => 
     // Not one request about the clipboard reached the worker.
     expect(w.workers[0]?.written.join('')).not.toContain('clipboardRead');
     await browser.close();
+  });
+
+  test('says its windows are on a person’s desktop only where they are: what keeps Ferretry from closing it', async () => {
+    const desktop = async (mode: 'window' | 'headless', platform: NodeJS.Platform): Promise<boolean | undefined> => {
+      const browser = await world({ modes: { mode: async () => mode, platform } }).launcher.launch(VIEWPORT);
+      await browser.close();
+      return browser.onDesktop;
+    };
+    expect(await desktop('window', 'darwin')).toBe(true);
+    expect(await desktop('headless', 'darwin')).toBe(false);
+    expect(await desktop('headless', 'linux')).toBe(false);
   });
 });

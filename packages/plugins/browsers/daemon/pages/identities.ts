@@ -356,7 +356,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     if (!live.includes(identity) && live.length >= limit)
       throw new BrowserSessionError(
         'capacity',
-        `${live.length === 1 ? 'The browser identity' : 'The browser identities'} ${live.join(', ')} ${live.length === 1 ? 'is' : 'are'} already running, and at most ${String(limit)} may run at once; close the pages of one of them (or raise maxRunning in the Browsers settings) before opening ${identity}`,
+        `${live.length === 1 ? 'The browser identity' : 'The browser identities'} ${live.join(', ')} ${live.length === 1 ? 'is' : 'are'} already running, and at most ${String(limit)} may run at once; close the pages of one of them, stop it in Settings › Browser › Identities, or raise maxRunning in the Browsers settings, before opening ${identity}`,
       );
     this.starting.set(identity, (this.starting.get(identity) ?? 0) + 1);
     const admitted = work();
