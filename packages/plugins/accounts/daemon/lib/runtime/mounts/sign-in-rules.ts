@@ -37,7 +37,7 @@ import {
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
 } from '@ferretry/core-gate/contract';
-import type { StoredStepUpProof } from '../../../../contract/routes/index.ts';
+import { StageAccountSwitchRequestSchema, type StoredStepUpProof } from '../../../../contract/routes/index.ts';
 
 /**
  * THE OWNER'S STANDING SIGN-IN RULE ROUTES (docs/secrets.md, "Standing sign-in rules"): read the rules, stage one,
@@ -169,14 +169,29 @@ export function signInRuleRoutes(
         const refused = refusedLoosening(context);
         if (refused !== undefined) return refused;
         const account = accountOf(context);
+        // The owner's choice of "codes made here" is part of what the one passkey covers (W1-19); none reads as off.
+        const { codes } = await parseBody(context.request, StageAccountSwitchRequestSchema);
         await prepareAuto(account).catch(error => {
           if (error instanceof AccountSwitchIsNever) throw new ApiError(409, error.message, 'switch_is_never');
           throw error;
         });
         return jsonResponse(
-          SignInRuleStagedSchema.parse(await rules.stageForAccount(caller, account).catch(answered)),
+          SignInRuleStagedSchema.parse(
+            await rules.stageForAccount(caller, account, undefined, codes === true).catch(answered),
+          ),
           201,
         );
+      },
+    },
+    {
+      // "CODES MADE HERE" TURNED OFF (W1-19): narrows the account's switch rule to no code. No passkey: it only takes away.
+      method: 'DELETE',
+      path: '/v1/accounts/:id/switch/codes',
+      handle: async context => {
+        const caller = owner(context);
+        const account = accountOf(context);
+        await rules.dropSwitchCodes(caller, account).catch(answered);
+        return jsonResponse({ account, codes: false });
       },
     },
     {

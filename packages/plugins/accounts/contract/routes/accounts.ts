@@ -667,6 +667,13 @@ export const AccountSummarySchema = z.strictObject({
 });
 export type AccountSummary = z.infer<typeof AccountSummarySchema>;
 
+/**
+ * THE ONE-FACTOR TEST (W1-19; owner ruling 17 Dec): whether this machine holds the account's password AND a code seed, so
+ * a sign-in needs nothing else and whoever controls the machine has both factors. The card's red line shows exactly then.
+ */
+export const codesAreMadeHere = (account: Pick<AccountSummary, 'fields' | 'factors'>): boolean =>
+  account.fields.password && account.factors.some(key => key.automatic);
+
 /** A sign-in as the owner reads it. `method.via` is the provider account's handle. */
 export const SignInSummarySchema = z.strictObject({
   id: SignInIdSchema,
@@ -1157,9 +1164,17 @@ export type PutAccountDefaultResult = z.infer<typeof PutAccountDefaultResultSche
 /** `PUT /v1/accounts/:id/switch`: the owner sets what ferrets may do with this account (W1-10). */
 export const PutAccountSwitchRequestSchema = z.strictObject({ switch: AccountSwitchSchema });
 
+/**
+ * `POST /v1/accounts/:id/switch/stage` (W1-19): `codes` is the owner's choice, made at stage time, that the rule also types
+ * the codes of the account's saved seed. It is part of the staged bytes the one passkey covers; absent reads as off.
+ */
+export const StageAccountSwitchRequestSchema = z.strictObject({ codes: z.boolean().optional() });
+
 /** What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle. */
 export const AccountSwitchesViewSchema = z.strictObject({
   switches: AccountSwitchesSchema,
+  /** The accounts whose Use automatically rule also makes the codes here (W1-19): read from the rule, never from a file. */
+  codes: z.record(AccountIdSchema, z.literal(true)).optional(),
   /** An account whose Use automatically is paused reads Ask first and says why, in the daemon's words (W1-12). */
   paused: z.record(AccountIdSchema, z.string().max(200)).optional(),
 });

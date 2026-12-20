@@ -137,21 +137,63 @@ describe('the switch turns on ONE page rule, built by the daemon, with ONE passk
       SIGN_IN_SWITCH_LIFETIME_SECONDS * 1_000,
     );
     should(record?.body.pins).match({ account: ACCOUNT, username: USERNAME, placeKeys: [HOST] });
-    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
   });
 
-  it('should type a code only when Ferretry already makes this account’s codes, and pin that one key', async () => {
+  const seeded = async () => {
     const base = withHistory();
-    const w = await world({
+    return await world({
       listing: {
         ...base,
         accounts: [account({ factors: [totpKey('tf_000000000001', T)] }), ...base.accounts.slice(1)],
       },
     });
-    const staged = await w.service.stageForAccount(deviceOwner(), ACCOUNT);
+  };
+
+  it('should type a code only when the owner chose "codes made here" at stage time (and a seed exists), pinning that key', async () => {
+    const w = await seeded();
+    const staged = await w.service.stageForAccount(deviceOwner(), ACCOUNT, undefined, true);
     should(staged.fields).eql(['username', 'password', 'totp']);
-    const { view } = await turnedOn(w);
+    const challenge = w.service.challengeOf(staged.stage, DEVICE);
+    if (challenge === undefined) throw new Error('no challenge');
+    // ONE passkey, bound to the bytes that already contain the code: no second act.
+    const view = await w.service.commit(deviceOwner(), staged.stage, () => evidenceFor(challenge));
     should(view.totp).be.true();
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: true });
+  });
+
+  it('should NOT type a code by default, even with a seed: the rule is username and password until the owner chooses', async () => {
+    const w = await seeded();
+    const staged = await w.service.stageForAccount(deviceOwner(), ACCOUNT);
+    should(staged.fields).eql(['username', 'password']);
+    const { view } = await turnedOn(w);
+    should(view.totp).be.false();
+  });
+
+  it('should refuse codes with no seed (409 no-seed) and stage nothing', async () => {
+    const w = await world({ listing: withHistory() });
+    const refused = await w.service
+      .stageForAccount(deviceOwner(), ACCOUNT, undefined, true)
+      .catch((error: unknown) => error);
+    should(refused).be.instanceOf(SignInRuleError);
+    should(refused).match({ status: 409, code: 'no-seed' });
+  });
+
+  it('should drop the code with no passkey when "codes made here" is turned off, and then read it off', async () => {
+    const w = await seeded();
+    const staged = await w.service.stageForAccount(deviceOwner(), ACCOUNT, undefined, true);
+    const challenge = w.service.challengeOf(staged.stage, DEVICE);
+    if (challenge === undefined) throw new Error('no challenge');
+    await w.service.commit(deviceOwner(), staged.stage, () => evidenceFor(challenge));
+    const narrowed = await w.service.dropSwitchCodes(deviceOwner(), ACCOUNT);
+    should(narrowed.totp).be.false();
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
+  });
+
+  it('should say there is nothing to narrow when Use automatically is not on', async () => {
+    const w = await seeded();
+    const refused = await w.service.dropSwitchCodes(deviceOwner(), ACCOUNT).catch((error: unknown) => error);
+    should(refused).match({ status: 409, code: 'no-rule' });
   });
 
   it('should need no hand sign-ins (W1-12c): an untapped sign-in is offered, its rule pins no form, and its first form asks', async () => {
@@ -226,7 +268,7 @@ describe('the switch turns on ONE page rule, built by the daemon, with ONE passk
     should(w.service.switchState(ACCOUNT)).eql({ kind: 'paused', because: 'factor-changed' });
     const { view } = await turnedOn(w);
     should(view.revision).equal(2);
-    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
   });
 });
 
@@ -364,12 +406,12 @@ describe('the pause rules: each reads as Ask first and says why (switch path)', 
     const { source } = sourceOf(w);
     const [grant] = source.of(SESSION);
     w.clock.now = NOW + 59 * DAY;
-    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
     should(await w.service.fillCheck(grant?.rule?.id as never, 1)).equal('ok');
     // A use resets the clock: 60 days from the LAST fill, not from approval.
     await w.service.used(grant?.rule?.id as never, 1, SESSION);
     w.clock.now = NOW + 118 * DAY;
-    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
     w.clock.now = NOW + 59 * DAY + 60 * DAY;
     should(w.service.switchState(ACCOUNT)).eql({ kind: 'paused', because: 'unused' });
     should(await w.service.fillCheck(grant?.rule?.id as never, 1)).equal('unused');
@@ -501,7 +543,10 @@ describe('the code join (switch path)', () => {
         accounts: [account({ factors: [totpKey('tf_000000000001', T)] }), ...base.accounts.slice(1)],
       },
     });
-    await turnedOn(w);
+    const staged = await w.service.stageForAccount(deviceOwner(), ACCOUNT, undefined, true);
+    const challenge = w.service.challengeOf(staged.stage, DEVICE);
+    if (challenge === undefined) throw new Error('no challenge');
+    await w.service.commit(deviceOwner(), staged.stage, () => evidenceFor(challenge));
     const { source, ledger } = sourceOf(w);
     const [grant] = source.of(SESSION);
     if (grant === undefined) throw new Error('no grant');
@@ -550,7 +595,7 @@ describe('the commit settles the switch AFTER its proof (W1-12 fix round 1)', ()
     w.store.failWrites = true;
     should(await w.service.retireSwitch(ACCOUNT).catch((error: unknown) => error)).be.instanceOf(SignInRuleError);
     w.store.failWrites = false;
-    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
   });
 });
 
@@ -577,7 +622,7 @@ describe('the switch reads EVERY page record of the account (W1-12 fix round 1)'
 
   it('should read a hand-made active rule alone as no switch, and the switch rule beside it as auto', async () => {
     const { w } = await withHandMade();
-    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+    should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
     await w.service.retireSwitch(ACCOUNT);
     should(w.service.switchState(ACCOUNT)).be.undefined();
   });

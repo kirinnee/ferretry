@@ -584,7 +584,7 @@ export class SignInRuleService {
   /**
    * STAGES THE ACCOUNT SWITCH'S RULE (W1-12): "Use automatically" for one account is one standing rule on its ONE page
    * sign-in, built by the daemon from the account (never from a caller's ticks): its username and password, its code
-   * only when Ferretry already makes that account's codes, every ferret, no fixed end ({@link SIGN_IN_SWITCH_LIFETIME_SECONDS}
+   * only when the owner chose "codes made here" for this stage (and a seed exists), every ferret, no fixed end ({@link SIGN_IN_SWITCH_LIFETIME_SECONDS}
    * with the 60-day pause). Everything else is {@link stage}: the same pins, the same passkey bound to the same bytes,
    * the same commit. An account with no page sign-in, or with several, has no switch to turn on (it fails closed), and a
    * rule already in force is answered as it is (a paused one is approved again as a new revision).
@@ -593,6 +593,8 @@ export class SignInRuleService {
     caller: PasteRuleCaller,
     account: AccountId,
     scope?: SignInRuleDraft['scope'],
+    /** W1-19: the owner's choice that the rule also types the seed's codes. Part of the staged bytes, so the one passkey covers it. */
+    codes?: boolean,
   ): Promise<SignInRuleStaged> {
     requireOwner(caller);
     this.#ready();
@@ -614,7 +616,15 @@ export class SignInRuleService {
           ? 'this account has no website sign-in to use automatically'
           : 'this account signs in on more than one website entry: use automatically needs exactly one',
       );
-    const held = listing.accounts.find(each => each.id === account)?.factors.some(key => key.automatic) === true;
+    const seeded = listing.accounts.find(each => each.id === account)?.factors.some(key => key.automatic) === true;
+    // Codes are in the rule ONLY when the owner chose them here AND a seed exists: never by default, never without a seed.
+    if (codes === true && !seeded)
+      throw new SignInRuleError(
+        409,
+        'no-seed',
+        'this account has no saved 2FA seed, so there are no codes to make here',
+      );
+    const held = codes === true;
     const existing = this.#records.find(record => record.body.signIn === only.id);
     if (existing !== undefined && signInRuleEffective(existing, this.ports.clock.now()).status === 'active')
       throw refusal(SIGN_IN_RULE_ERROR_CODES.ruleExists);
@@ -637,7 +647,10 @@ export class SignInRuleService {
    */
   switchState(
     account: AccountId,
-  ): { readonly kind: 'auto' } | { readonly kind: 'paused'; readonly because: SignInRuleSuspension } | undefined {
+  ):
+    | { readonly kind: 'auto'; readonly codes: boolean }
+    | { readonly kind: 'paused'; readonly because: SignInRuleSuspension }
+    | undefined {
     if (this.#health !== 'ok') return undefined;
     const now = this.ports.clock.now();
     const pages = this.#records.filter(each => each.body.surface === 'page' && each.body.pins.account === account);
@@ -649,7 +662,35 @@ export class SignInRuleService {
     // An ended rule is no switch: it reads as none, with nothing to say.
     const active = pages.filter(each => signInRuleEffective(each, now).status === 'active');
     if (active.some(each => this.#idle(each))) return { kind: 'paused', because: 'unused' };
-    return active.some(isSwitchRule) ? { kind: 'auto' } : undefined;
+    const own = active.filter(isSwitchRule);
+    // "Codes made here" is read from the rule alone: the signed body minus any narrowing that dropped the code.
+    return own.length === 0
+      ? undefined
+      : { kind: 'auto', codes: own.some(each => signInRuleEffective(each, now).fields.includes('totp')) };
+  }
+
+  /**
+   * "CODES MADE HERE" TURNED OFF (W1-19): the account's switch rule stops typing the code, by the ordinary narrowing, so no
+   * passkey (it only takes away). Turning it back on is a new stage with the code chosen, and the one passkey.
+   */
+  async dropSwitchCodes(caller: PasteRuleCaller, account: AccountId): Promise<SignInRuleView> {
+    requireOwner(caller);
+    this.#ready();
+    const now = this.ports.clock.now();
+    const rule = this.#records.find(
+      each =>
+        each.body.surface === 'page' &&
+        each.body.pins.account === account &&
+        isSwitchRule(each) &&
+        signInRuleEffective(each, now).status === 'active',
+    );
+    if (rule === undefined)
+      throw new SignInRuleError(
+        409,
+        'no-rule',
+        'Use automatically is not on for this account, so there is nothing to narrow',
+      );
+    return await this.narrow(caller, rule.body.id, { dropTotp: true });
   }
 
   /** Whether terminal rules are offered (`terminalRulesOffered`). Off unless the composition root says so. */
