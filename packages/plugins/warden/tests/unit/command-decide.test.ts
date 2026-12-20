@@ -39,7 +39,7 @@ describe('what leaves the machine: only words of a fixed local vocabulary', () =
     expect(commandForm('cargo test --release hunter2')).toBe('cargo test --release <value>');
     expect(commandForm('cargo --key hunter2')).toBe('cargo <flag> <value>');
     expect(commandForm('cargo --key=hunter2')).toBe('cargo <flag>=<value>');
-    expect(commandForm('cargo --release=hunter2')).toBe('cargo --release=<value>');
+    expect(commandForm('cargo --release=hunter2')).toBe('cargo <flag>=<value>');
     expect(commandForm('TOKEN=abc123 cargo test')).toBe('<assign> cargo test');
     expect(commandForm('cat abc/def ~/x ./y ..\\z')).toBe('cat <path> <path> <path> <path>');
     expect(commandForm('head -n 5 pin1234')).toBe('head <flag> <number> <value>');
@@ -57,6 +57,21 @@ describe('what leaves the machine: only words of a fixed local vocabulary', () =
     expect(commandForm('git log status')).toBe('git log <value>');
     expect(commandForm('head -n 5 pin1234')).toBe('head <flag> <number> <value>');
     expect(commandForm('git -C status log')).toBe('git <flag> <value> <value>');
+  });
+
+  test('after the first word whose role is not proven nothing is sent any more, a known flag or subcommand included', () => {
+    const outbound = (command: string) => commandRequest({ command }).text;
+    // Inside quotes, after an escape or an expansion: the words split on spaces are not the command's words
+    expect(outbound('cargo "build status --release"')).toBe('Command: cargo <value> <value> <flag>');
+    expect(outbound("KEY='x cargo test' bun test")).toBe('Command: <assign> <value> <value> <value> <value>');
+    expect(outbound('cargo\\ test build')).toBe('Command: <path> <value> <value>');
+    expect(outbound('cargo $(cat pin) --release')).toBe('Command: cargo <value> <value> <flag>');
+    // After the end of the options, and as the value of a flag that may take one
+    expect(outbound('cargo test -- --release --json')).toBe('Command: cargo test <flag> <flag> <flag>');
+    expect(outbound('cargo --password --help')).toBe('Command: cargo <flag> <flag>');
+    // After an operand, and after a separator
+    expect(outbound('cargo test mine --release')).toBe('Command: cargo test <value> <flag>');
+    expect(outbound('git status; cargo test')).toBe('Command: git <value> <value> <value>');
   });
 
   test('a subcommand is sent only right after the program, with only boolean flags between', () => {

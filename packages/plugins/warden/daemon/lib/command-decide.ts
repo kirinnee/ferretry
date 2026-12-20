@@ -39,7 +39,11 @@ const WORD_CAP = 24;
  *
  * - the PROGRAM (word 0) is sent when it is a known program name;
  * - a SUBCOMMAND is sent only as the first word after a program that has subcommands, with nothing but known boolean flags between;
- * - a known BOOLEAN FLAG (one that takes no value) is sent wherever it stands.
+ * - a known BOOLEAN FLAG (one that takes no value) is sent while nothing but these three came before it.
+ *
+ * THE FIRST WORD WHOSE ROLE IS NOT PROVEN ENDS IT: an operand, an unknown flag (its value may be next), `--`, or any word with a character
+ * the shell reads specially (a quote, an escape, an expansion, a separator: splitting on spaces no longer finds the real words). From there
+ * on every word is a placeholder, flag-shaped ones included.
  *
  * Every other word is replaced by a placeholder for its KIND, whatever it looks like or spells: whatever follows a flag that may take a
  * value (any flag not in the boolean list), and every operand, is a placeholder even when it spells a known word. So a short credential
@@ -66,6 +70,9 @@ const BOOLEAN_FLAGS = new Set(
   ),
 );
 
+/** A character the shell reads specially: from a word that holds one, words split on spaces are not the command's words. */
+const SHELL_SPECIAL = /["'`\\$;|&<>(){}[\]*?!#^]/u;
+
 /** The placeholder a word that is not in its position's vocabulary becomes, by KIND. Total. */
 function placeholder(word: string): string {
   if (word.startsWith('-')) return '<flag>';
@@ -80,40 +87,32 @@ function placeholder(word: string): string {
  */
 export function commandForm(command: string): string {
   const words = command.trim().split(/\s+/u).slice(0, WORD_CAP);
-  // 'program': the next word may be a program; 'sub': a subcommand may come; 'rest': only boolean flags are sent from here on.
-  let at: 'program' | 'sub' | 'rest' = 'program';
-  let program = '';
+  // 'program': the next word may be a program; 'sub': a subcommand may come; 'flags': only boolean flags; 'closed': nothing is sent any more.
+  let at: 'program' | 'sub' | 'flags' | 'closed' = 'program';
   return words
     .map((token): string => {
       const eq = token.indexOf('=');
+      if (SHELL_SPECIAL.test(token)) at = 'closed';
       if (token.startsWith('-')) {
-        if (eq > 0) {
-          at = 'rest';
-          return `${BOOLEAN_FLAGS.has(token.slice(0, eq)) ? token.slice(0, eq) : '<flag>'}=<value>`;
-        }
-        if (BOOLEAN_FLAGS.has(token)) return token;
-        at = 'rest';
-        return '<flag>';
+        if (at !== 'closed' && BOOLEAN_FLAGS.has(token)) return token;
+        at = 'closed';
+        return eq > 0 ? '<flag>=<value>' : '<flag>';
       }
       if (eq > 0) {
-        // A leading assignment (`NAME=value cargo test`) keeps nothing, and the program may still come after it.
-        if (at !== 'program') at = 'rest';
+        // A leading plain assignment (`NAME=value cargo test`) keeps nothing, and the program may still come after it.
+        if (at !== 'program') at = 'closed';
         return '<assign>';
       }
       if (at === 'program') {
         if (PROGRAMS.has(token)) {
-          program = token;
-          at = WITH_SUBCOMMANDS.has(token) ? 'sub' : 'rest';
+          at = WITH_SUBCOMMANDS.has(token) ? 'sub' : 'flags';
           return token;
         }
-        at = 'rest';
-        return placeholder(token);
-      }
-      if (at === 'sub' && WITH_SUBCOMMANDS.has(program) && SUBCOMMANDS.has(token)) {
-        at = 'rest';
+      } else if (at === 'sub' && SUBCOMMANDS.has(token)) {
+        at = 'flags';
         return token;
       }
-      at = 'rest';
+      at = 'closed';
       return placeholder(token);
     })
     .join(' ');
