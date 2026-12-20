@@ -35,6 +35,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
     now: 1_000_000,
     reads: 0,
     unprompted: false,
+    cannotTell: false,
     putFails: undefined as LaunchEntry['state'] | undefined,
   };
   const runner: HostRunner = {
@@ -52,7 +53,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
       running.delete(ferret);
       return true;
     },
-    alive: async ferret => running.has(ferret),
+    alive: async ferret => (state.cannotTell ? undefined : running.has(ferret)),
   };
   const ports: StartPorts = {
     ledger: {
@@ -61,6 +62,8 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
         state.reads += 1;
         return new Map(Object.entries(held));
       },
+      live: async () =>
+        new Map(Object.entries(held).filter(([, entry]) => entry.state === 'starting' || entry.state === 'running')),
       put: async (ferret, entry) => {
         if (state.putFails === entry.state) throw new Error('disk full');
         did.push(`ledger ${ferret} ${entry.state}`);
@@ -266,6 +269,33 @@ describe('a start happens once', () => {
     expect([held.f1?.state, held.f2?.state]).toEqual(['stopped', 'running']);
     expect(did.filter(line => line === 'say ended: ferret f1')).toHaveLength(1);
     expect(did).toContain('stop f1 now');
+  });
+
+  test('changes nothing while the machine cannot tell', async () => {
+    const { starts, held, running, state } = machine();
+    await starts.start(request());
+    running.delete('f1');
+    state.cannotTell = true;
+    await starts.settle();
+    await starts.reconcile();
+    expect(held.f1?.state).toBe('running');
+  });
+
+  test.each([
+    ['it runs after all', true, 'running', { answer: 'running', prompt: 'not-typed' }],
+    ['it never came up', false, 'failed', { answer: 'refused', reason: 'it never came up' }],
+  ] as const)('settles a start that could not be told: %s', async (_name, runs, kept, answer) => {
+    const { starts, held, running, state } = machine();
+    state.startThrows = true;
+    expect(await starts.start(request())).toEqual({ answer: 'unknown' });
+    if (runs) running.add('f1');
+    state.cannotTell = true;
+    await starts.settle();
+    expect(held.f1?.state).toBe('starting');
+    state.cannotTell = false;
+    await starts.settle();
+    expect(held.f1?.state).toBe(kept);
+    expect(await starts.start(request())).toEqual(answer);
   });
 
   test('says when the first prompt was not typed, and says it again when asked again', async () => {

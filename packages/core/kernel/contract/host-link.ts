@@ -102,8 +102,8 @@ export interface LinkedPanes {
   readonly start: (pane: LinkedPane) => Promise<LinkedStarted>;
   /** That ferret's own session; true once nothing of it runs, also when nothing did. */
   readonly stop: (ferret: string, how: 'polite' | 'now') => Promise<boolean>;
-  /** False only when it is proved that nothing of the ferret runs. */
-  readonly alive: (ferret: string) => Promise<boolean>;
+  /** `true`: its pane runs. `false`: proved that nothing of it does. `undefined`: cannot be told now. */
+  readonly alive: (ferret: string) => Promise<boolean | undefined>;
 }
 
 /** How the plugin that owns the tmux runner hands it to a linked machine (`<package>/tail/runner.ts`). */

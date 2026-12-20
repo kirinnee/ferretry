@@ -35,6 +35,8 @@ export interface LaunchEntry {
 export interface LaunchLedger {
   /** By ferret, in the order last written: the oldest first. */
   readonly all: () => Promise<ReadonlyMap<string, LaunchEntry>>;
+  /** Only those `starting` or `running`: a handful, however many have ended. */
+  readonly live: () => Promise<ReadonlyMap<string, LaunchEntry>>;
   /** Resolves once it is on disk. */
   readonly put: (ferret: string, entry: LaunchEntry) => Promise<void>;
 }
@@ -55,7 +57,8 @@ export interface HostRunner {
   ) => Promise<{ readonly failed?: string; readonly promptNotTyped?: true }>;
   /** Stops that ferret's own pane and no other; true once nothing of it runs (also when nothing did). */
   readonly stop: (ferret: string, how: 'polite' | 'now') => Promise<boolean>;
-  readonly alive: (ferret: string) => Promise<boolean>;
+  /** `false` only when proved that nothing of it runs; `undefined` when that cannot be told now. */
+  readonly alive: (ferret: string) => Promise<boolean | undefined>;
 }
 
 export interface StartPorts {
@@ -76,7 +79,10 @@ export interface Starts {
   stop(body: unknown): Promise<HostControlAnswerWire>;
   /** Stops every ferret in these folders (all of them when none is named): a folder taken back, or a revoked machine. */
   stopAll(folders: readonly string[] | undefined, why: string): Promise<void>;
-  /** Records the ferrets that ended by themselves, and ends what is left of each: its pane and its home. */
+  /**
+   * Looks at what is held as `starting` or `running`: a ferret that ended by itself is recorded and what is left of it
+   * removed, and a start that could not be told is settled once it can be.
+   */
   settle(): Promise<void>;
   /** At the host's start: settles what the last one left half done. Nothing is ever started again here. */
   reconcile(): Promise<void>;
@@ -222,25 +228,40 @@ export function createStarts(ports: StartPorts): Starts {
     return { answer: 'done' };
   };
 
-  /** One `running` ferret that no longer is; the caller has its turn. */
-  const endedByItself = async (ferret: string, held: LaunchEntry): Promise<void> => {
+  /**
+   * One held ferret against what the machine can prove; the caller has its turn, so a `starting` seen here belongs to a
+   * start that is over and could not be told. Nothing changes while it cannot be told.
+   */
+  const settleOne = async (ferret: string, held: LaunchEntry): Promise<void> => {
     const runner = ports.runner;
-    if (runner === undefined || held.state !== 'running' || (await runner.alive(ferret))) return;
-    // Its corpse pane and any child it left go too; while they will not, it stays `running` and is tried again.
+    if (runner === undefined || !live(held)) return;
+    const alive = await runner.alive(ferret);
+    if (alive === undefined) return;
+    if (alive) {
+      if (held.state === 'running') return;
+      // It came up after all. Whether it was given its first prompt nobody knows, so that is to be sent.
+      await ports.ledger.put(ferret, { ...held, state: 'running', unprompted: true });
+      ports.say(`started: ferret ${ferret}, seen only now, its first prompt NOT known to be typed`);
+      return;
+    }
+    // Its corpse pane and any child it left go too; while they will not, it stays as it is and is tried again.
     if (!(await runner.stop(ferret, 'now'))) return;
-    await ports.ledger.put(ferret, { ...held, state: 'stopped' });
-    ports.say(`ended: ferret ${ferret}`);
+    if (held.state === 'running') {
+      await ports.ledger.put(ferret, { ...held, state: 'stopped' });
+      ports.say(`ended: ferret ${ferret}`);
+    } else {
+      await ports.ledger.put(ferret, { ...held, state: 'failed', sentence: 'it never came up' });
+      ports.say(`start failed: ferret ${ferret}: it never came up`);
+    }
   };
 
   return {
     settle: async () => {
-      for (const [ferret, seen] of await ports.ledger.all()) {
-        if (seen.state !== 'running') continue;
+      for (const ferret of (await ports.ledger.live()).keys())
         await inTurn(ferret, async () => {
-          const held = (await ports.ledger.all()).get(ferret);
-          if (held !== undefined) await endedByItself(ferret, held);
+          const held = (await ports.ledger.live()).get(ferret);
+          if (held !== undefined) await settleOne(ferret, held);
         });
-      }
     },
     start: async body => {
       const parsed = HostStartRequestSchema.safeParse(body);
@@ -291,7 +312,7 @@ export function createStarts(ports: StartPorts): Starts {
             if (ports.runner !== undefined && !(await ports.runner.stop(ferret, 'now'))) return;
             const sentence = 'the host restarted during the start';
             await ports.ledger.put(ferret, { ...held, state: 'failed', sentence });
-          } else await endedByItself(ferret, held);
+          } else await settleOne(ferret, held);
         });
       }
     },

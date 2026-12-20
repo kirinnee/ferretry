@@ -41,24 +41,34 @@ export interface LedgerDb {
 }
 
 /** `caller` is the store's name for its own writes: each has its own id, so none is read as a replay. */
+const COLUMNS = 'seq, ferret, launch, digest, state, folder, sentence, unprompted';
+
 export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
+  const rowsOf = async (where: string, params: readonly unknown[]): Promise<readonly Row[]> => {
+    const read = await db.page(`SELECT ${COLUMNS} FROM launches WHERE ${where} ORDER BY seq LIMIT ?`, [
+      ...params,
+      PAGE,
+    ]);
+    if (!read.ok) throw new Error('the launch ledger could not be read');
+    return read.value as readonly Row[];
+  };
+  const into = (all: Map<string, LaunchEntry>, rows: readonly Row[]): Map<string, LaunchEntry> => {
+    for (const { seq: _seq, ferret, sentence, unprompted, ...row } of rows)
+      all.set(ferret, {
+        ...row,
+        ...(sentence === null ? {} : { sentence }),
+        ...(unprompted === 1 ? { unprompted: true as const } : {}),
+      });
+    return all;
+  };
   return {
+    // Far fewer than a page run at once (the start path admits eight).
+    live: async () => into(new Map(), await rowsOf("state IN ('starting', 'running')", [])),
     all: async () => {
       const all = new Map<string, LaunchEntry>();
       for (let after = 0; ; ) {
-        const read = await db.page(
-          'SELECT seq, ferret, launch, digest, state, folder, sentence, unprompted FROM launches ' +
-            'WHERE seq > ? ORDER BY seq LIMIT ?',
-          [after, PAGE],
-        );
-        if (!read.ok) throw new Error('the launch ledger could not be read');
-        const rows = read.value as readonly Row[];
-        for (const { seq: _seq, ferret, sentence, unprompted, ...row } of rows)
-          all.set(ferret, {
-            ...row,
-            ...(sentence === null ? {} : { sentence }),
-            ...(unprompted === 1 ? { unprompted: true as const } : {}),
-          });
+        const rows = await rowsOf('seq > ?', [after]);
+        into(all, rows);
         const last = rows.at(-1);
         if (rows.length < PAGE || last === undefined) return all;
         after = last.seq;

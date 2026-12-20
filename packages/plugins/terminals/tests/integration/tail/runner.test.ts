@@ -73,6 +73,19 @@ describe('the tmux runner of a linked machine', () => {
     expect(await panes.alive('f1')).toBeFalse();
   });
 
+  test('cannot tell whether a ferret runs where tmux cannot be asked', async () => {
+    const { folder, socket } = await room();
+    const none = linkedPanes({
+      spawn: bunSpawn({ PATH: folder }),
+      socketPath: socket,
+      environmentNames: ['PATH'],
+      now: () => 0,
+      sleep: async () => {},
+    });
+
+    expect(await none.alive('f1')).toBeUndefined();
+  });
+
   test('a stop of a ferret that never ran is done, and nothing of it is alive', async () => {
     const { panes } = await room();
 

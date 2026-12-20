@@ -127,11 +127,12 @@ export function createLinkedFerrets(ports: LinkedFerretsPorts): LinkedRunning {
     },
     alive: async ferret => {
       const alive = await ports.panes.alive(ferret);
-      if (!alive) await clear(ferret);
+      if (alive === false) await clear(ferret);
       return alive;
     },
     sweep: async () => {
-      for (const ferret of await ports.homes.list()) if (!(await ports.panes.alive(ferret))) await clear(ferret);
+      for (const ferret of await ports.homes.list())
+        if ((await ports.panes.alive(ferret)) === false) await clear(ferret);
     },
   };
 }

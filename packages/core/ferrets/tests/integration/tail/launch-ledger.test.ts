@@ -63,12 +63,16 @@ describe('the launch ledger', () => {
     expect(all.size).toBe(ENDED_KEPT + 1);
     expect(all.get('live')).toEqual(entry('running'));
     expect(all.get('ended-0')).toBeUndefined();
+    await ledger.put('new', entry('starting'));
+    // Only what runs or is starting, however many have ended.
+    expect([...(await ledger.live()).keys()]).toEqual(['live', 'new']);
     expect([...all.keys()].at(-1)).toBe(`ended-${String(ENDED_KEPT)}`);
   });
 
   test('fails, never answering empty, when the database gives no rows', async () => {
     const down = launchLedger({ page: async () => ({ ok: false }), mutate: async () => ({ ok: false }) }, SELF_CALLER);
     await expect(down.all()).rejects.toThrow('could not be read');
+    await expect(down.live()).rejects.toThrow('could not be read');
     await expect(down.put('a', entry('starting'))).rejects.toThrow('could not be written');
   });
 });

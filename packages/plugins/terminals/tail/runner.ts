@@ -106,6 +106,9 @@ export const linkedPanes: LinkedPanesFactory = ports => {
   return {
     start,
     stop,
-    alive: async ferret => (await paneOf(ferret)) !== 'gone',
+    alive: async ferret => {
+      const found = await paneOf(ferret);
+      return found === undefined ? undefined : found !== 'gone';
+    },
   };
 };
