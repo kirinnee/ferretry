@@ -111,6 +111,9 @@ describe('Settings › MCP servers: stored, not on', () => {
           expect(await row.innerText()).toContain('@example/issue-tracker-mcp --project storefront');
           await row.getByText('Some profiles').click();
           await row.getByText('work', { exact: true }).click();
+          expect(await row.getByRole('radio', { name: 'Some profiles' }).getAttribute('aria-checked')).toBe('true');
+          // The switch fades to its new side: the picture is of where it lands.
+          await tab.waitForTimeout(400);
           await shot('2-who');
 
           await row.getByText('Every ferret').click();
