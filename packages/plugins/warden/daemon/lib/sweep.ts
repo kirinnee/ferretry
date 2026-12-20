@@ -622,10 +622,7 @@ export interface WardenSweepPorts {
   readonly stuckInbox?: WardenStuckInboxPort;
   /** Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`). Absent: a frozen ferret is only reported, as before. */
   readonly ladder?: WardenStuckLadder;
-  /**
-   * THE OUTAGE GATE: whether the internet is down. While it is, the passes that could act (the revive, the move and the carrying
-   * out of a finished investigation's verdict) skip this sweep with nothing written, spent or told. Absent, or unknown: they run.
-   */
+  /** THE OUTAGE GATE: whether the internet is down; the revive, the move and a verdict's act skip this sweep. Absent or unknown: they run. */
   readonly offline?: () => Promise<boolean>;
   /** Jev's checks, one record each, kept beside the reports (`jev-checks.ts`). */
   readonly jevChecks: WardenJevCheckLog;
@@ -2322,10 +2319,7 @@ export class WardenSweepService {
     return next;
   }
 
-  /** Whether the outage gate says the internet is down. A gate that cannot answer is no. */
-  private async down(): Promise<boolean> {
-    return (await this.ports.offline?.().catch(() => false)) === true;
-  }
+  private readonly down = async (): Promise<boolean> => (await this.ports.offline?.().catch(() => false)) === true;
 
   /**
    * Revive what died abnormally, by rule (`revive.ts`): no Jev, no investigation, no spend. Each wave is
