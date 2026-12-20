@@ -24,7 +24,7 @@ import { boxNamed, chosenWords, optionWords, pickOption } from '../../support/ap
 import { type RuleWorld, refused, ruleClient } from '../../support/app/sign-in-rule-client.ts';
 import {
   codeRule,
-  pageRule,
+  handRule,
   CODE_RULE_ID,
   RULE_ID,
   ruleList,
@@ -97,8 +97,8 @@ describe('reading the rules', () => {
   });
 
   it('draws this sign-in’s rule, not another’s, and says when the file is damaged', async () => {
-    const other = pageRule({ id: `sr_${'e'.repeat(24)}`, signIn: 'si_0000000000000002' });
-    const rules = binding({ list: ruleList({ health: 'damaged', rules: [other, pageRule()] }) });
+    const other = handRule({ id: `sr_${'e'.repeat(24)}`, signIn: 'si_0000000000000002' });
+    const rules = binding({ list: ruleList({ health: 'damaged', rules: [other, handRule()] }) });
     const mounted = await mount(panel(rules));
     try {
       await settle();
@@ -254,7 +254,7 @@ describe('a rule that exists', () => {
 
   it('shows the daemon’s refusal under the card when narrowing fails', async () => {
     const rules = binding({
-      list: ruleList({ rules: [pageRule()] }),
+      list: ruleList({ rules: [handRule()] }),
       fail: key => (key.endsWith('/narrow') ? refused('cannot narrow that') : undefined),
     });
     const mounted = await mount(panel(rules));
@@ -272,7 +272,7 @@ describe('a rule that exists', () => {
   });
 
   it('revokes it without a passkey and reads the list again', async () => {
-    const rules = { ...binding({ list: ruleList({ rules: [pageRule()] }) }), askPasskey: undefined };
+    const rules = { ...binding({ list: ruleList({ rules: [handRule()] }) }), askPasskey: undefined };
     const mounted = await mount(panel(rules));
     try {
       await settle();
@@ -288,7 +288,7 @@ describe('a rule that exists', () => {
   it('shows the daemon’s refusal when revoking fails, and clears it on the next try', async () => {
     let refuse = true;
     const rules = binding({
-      list: ruleList({ rules: [pageRule()] }),
+      list: ruleList({ rules: [handRule()] }),
       fail: key => (key.startsWith('DELETE') && refuse ? refused('could not revoke') : undefined),
     });
     const mounted = await mount(panel(rules));
@@ -432,7 +432,7 @@ describe('the sheet host', () => {
 
 describe('the warning on the Method and Recipe tabs', () => {
   it('counts the live rules of this sign-in that a save would suspend', async () => {
-    const rules = binding({ list: ruleList({ rules: [pageRule(), codeRuleHere()] }) });
+    const rules = binding({ list: ruleList({ rules: [handRule(), codeRuleHere()] }) });
     const mounted = await mount(<RuleEditWarning rules={rules} signIn={SITE_SIGN_IN} />);
     try {
       await settle();
@@ -443,7 +443,7 @@ describe('the warning on the Method and Recipe tabs', () => {
   });
 
   it('says nothing when no live rule would be suspended', async () => {
-    const rules = binding({ list: ruleList({ rules: [pageRule({ status: 'expired' })] }) });
+    const rules = binding({ list: ruleList({ rules: [handRule({ status: 'expired' })] }) });
     const mounted = await mount(<RuleEditWarning rules={rules} signIn={SITE_SIGN_IN} />);
     try {
       await settle();
@@ -469,7 +469,7 @@ describe('changing a live rule from the Accounts panel', () => {
   const PROJECT = '5b1f2a40-6c7d-4e8f-9a0b-1c2d3e4f5a6b';
 
   it('shows what the rule allows now beside the new choices, because the card gives way to the sheet', async () => {
-    const rules = binding({ list: ruleList({ rules: [pageRule()] }) });
+    const rules = binding({ list: ruleList({ rules: [handRule()] }) });
     const mounted = await mount(panel(rules));
     try {
       await settle();
@@ -485,7 +485,7 @@ describe('changing a live rule from the Accounts panel', () => {
   });
 
   it('keeps the scope the rule has now among the choices, so the picker never shows one scope and sends another', async () => {
-    const rules = binding({ list: ruleList({ rules: [pageRule({ scope: { kind: 'project', project: PROJECT } })] }) });
+    const rules = binding({ list: ruleList({ rules: [handRule({ scope: { kind: 'project', project: PROJECT } })] }) });
     const mounted = await mount(panel(rules));
     try {
       await settle();

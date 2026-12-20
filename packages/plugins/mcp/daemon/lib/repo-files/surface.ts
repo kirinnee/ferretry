@@ -18,6 +18,10 @@
  * an entry. A Codex repository's `.codex/hooks.json` is not: Codex runs a hook only after its own hook trust, which a ferret never
  * gives (docs/harness-dialogs.md), so it runs nothing here.
  *
+ * KIRO's workspace MCP servers, standalone hook documents, agent execution settings, LSP startup and sandbox configuration are
+ * reviewed too. Markdown agents are whole configuration documents; steering Markdown is instruction text and is not an entry.
+ * See docs/repo-trust.md for the vendor references and exact inclusions.
+ *
  * An entry reads the same however the file is spelled: entries are sorted, and the digest is over exactly their file, kind, label
  * and text, so anything the harness would read differently is a different digest.
  */
@@ -28,11 +32,20 @@ import {
   type RepoFileRef,
   type RepoFilesChanges,
 } from '../../../contract/index.ts';
-import type { RecordedFamily } from '@ferretry/core-ferrets/contract';
+import { FAMILY_OF_KEY } from '@ferretry/core-ferrets/contract';
 import { canonical } from '../catalog/digest.ts';
 
-/** The harness families this gate knows: Claude Code's and Codex's own files. */
-export type RepoFilesFamily = RecordedFamily;
+/** Repository execution files are independent of the transcript families core can read. */
+const REPO_FILES_FAMILY_OF_KEY = {
+  'claude-code': FAMILY_OF_KEY['claude-code'],
+  codex: FAMILY_OF_KEY.codex,
+  kiro: 'kiro',
+} as const;
+export type RepoFilesFamily = (typeof REPO_FILES_FAMILY_OF_KEY)[keyof typeof REPO_FILES_FAMILY_OF_KEY];
+export const repoFilesFamilyOfKey = (key: string): RepoFilesFamily | undefined =>
+  Object.hasOwn(REPO_FILES_FAMILY_OF_KEY, key)
+    ? REPO_FILES_FAMILY_OF_KEY[key as keyof typeof REPO_FILES_FAMILY_OF_KEY]
+    : undefined;
 
 /** Where one of Claude's project settings files is: in the working folder, or in the main checkout. */
 export interface ClaudeSettingsSource {
@@ -96,6 +109,49 @@ function structureText(value: unknown, extra: Record<string, unknown> = {}): str
   )
     return value.command;
   return canonical(Object.keys(extra).length === 0 ? value : { group: extra, handler: value });
+}
+
+export const KIRO_SETTINGS_FILES = [
+  '.kiro/settings/mcp.json',
+  '.kiro/settings/lsp.json',
+  '.kiro/settings/sandbox.json',
+] as const;
+export const KIRO_DOCUMENT_DIRECTORIES = [
+  { directory: '.kiro/hooks', suffixes: ['.json'] },
+  { directory: '.kiro/agents', suffixes: ['.json', '.md'] },
+] as const;
+
+/** Kiro's executable workspace configuration; steering Markdown is instruction text, never a registration. */
+export function kiroEntries(file: string, document: unknown): readonly RepoFileEntry[] {
+  if (typeof document === 'string' && file.endsWith('.md'))
+    return [{ file, kind: 'rule', label: 'agent configuration', text: document }];
+  if (!isRecord(document)) return [];
+  if (file.startsWith('.kiro/hooks/')) return [{ file, kind: 'hook', label: 'hooks', text: textOf(document) }];
+  if (file.endsWith('/lsp.json') || file.endsWith('/sandbox.json'))
+    return [{ file, kind: 'command', label: 'startup configuration', text: textOf(document) }];
+  const entries: RepoFileEntry[] = [];
+  const servers = document.mcpServers;
+  if (servers !== undefined && servers !== null) {
+    if (!isRecord(servers)) entries.push({ file, kind: 'command', label: 'mcpServers', text: textOf(servers) });
+    else
+      for (const [name, value] of Object.entries(servers))
+        entries.push({ file, kind: 'command', label: 'mcpServers.' + name, text: textOf(value) });
+  }
+  for (const key of [
+    'hooks',
+    'allowedTools',
+    'tools',
+    'excludedTools',
+    'toolsSettings',
+    'permissions',
+    'includeMcpJson',
+    'includePowers',
+  ]) {
+    const value = document[key];
+    if (value !== undefined && value !== null)
+      entries.push({ file, kind: key === 'hooks' ? 'hook' : 'rule', label: key, text: textOf(value) });
+  }
+  return entries;
 }
 
 /** The entries of one Claude settings document (a parsed JSON object, or `null` for a file that is not there). */

@@ -59,7 +59,10 @@ export async function readSupervisor(ctx: ShellContext): Promise<SupervisorRead>
   if (world.daemon === undefined) return { kind: 'failed', why: 'this fy has no local daemon-control adapters' };
   try {
     // `status` uses neither read a stop or reset needs, so both are inert.
-    const built = world.daemon({ resetInventory: { count: async () => undefined }, turns: { midTurn: async () => 0 } });
+    const built = await world.daemon({
+      resetInventory: { count: async () => undefined },
+      turns: { midTurn: async () => 0 },
+    });
     return await built.controller.supervision();
   } catch (error) {
     return { kind: 'failed', why: error instanceof Error ? error.message : String(error) };

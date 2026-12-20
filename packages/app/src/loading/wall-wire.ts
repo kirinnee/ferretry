@@ -43,9 +43,12 @@ export const FromFrameSchema = z.discriminatedUnion('kind', [
     path: z.string().max(512),
     query: z.unknown().optional(),
     body: z.unknown().optional(),
+    headers: z.record(z.string().max(128), z.string().max(2048)).optional(),
+    quiet: z.boolean().optional(),
   }),
   z.strictObject({ kind: z.literal('listen'), event: z.string().max(128) }),
   z.strictObject({ kind: z.literal('unlisten'), event: z.string().max(128) }),
+  z.strictObject({ kind: z.literal('cancel'), id: z.number().int().nonnegative() }),
 ]);
 
 /** The shell's one global message, before any port exists. */
