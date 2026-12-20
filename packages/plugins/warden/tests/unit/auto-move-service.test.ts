@@ -2530,6 +2530,12 @@ describe('effort eligibility and recoverable move refusals', () => {
     should(it_.recorded.moves[0]?.agent).equal('claude-b-wrapper');
   });
 
+  it('drops a caller’s stale effort when the same live launch read reports none', async () => {
+    const it_ = subject({ facts: async () => eligible(), launchOf: async () => ({ model: 'exact-model' }) });
+    await it_.service.relocate({ ...overBudget, effort: 'high' }, config(), NOW);
+    should(it_.recorded.moves[0]?.agent).equal('claude-b-wrapper');
+  });
+
   it('rechecks effort on an old approval and permits the same approval when the plan can keep it again', async () => {
     let effort = 'low';
     const it_ = subject({

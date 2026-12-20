@@ -966,7 +966,8 @@ export class WardenAutoMoveService {
           'launch_unread',
           'Not moved: its current model could not be established; the Warden will check again.',
         );
-      return await this.consider({ ...subject, ...launch }, config, read.memory, nowMs, wave);
+      const { effort: _staleEffort, ...current } = subject;
+      return await this.consider({ ...current, ...launch }, config, read.memory, nowMs, wave);
     } catch (error) {
       // A provider outage is not this ferret's failure: it waits where it is, listed once, and the next sweep tries again.
       if (error instanceof FactsUnavailableError) return await this.holdUnavailable(subject, memory, nowMs, error);
