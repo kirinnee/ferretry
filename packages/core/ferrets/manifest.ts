@@ -38,6 +38,7 @@ import {
   FERRET_MENU_SLOT,
 } from './contract/index.ts';
 import actions from './manifest/generated/actions.ts';
+import { TRASH_GIT_READS } from './manifest/actions/91-trash.actions.ts';
 
 /**
  * Ferrets (§2.2): who each ferret is, its name, parent, pack, token and state. Starting and stopping are done by a
@@ -145,7 +146,7 @@ export default definePlugin({
   permissions: {
     roots: ['worktrees', 'work', 'harness-history', 'sessions', 'imports'],
     spawn: ['git', 'ps', 'sysctl'],
-    readOnlySpawn: WORKTREE_GIT_READS,
+    readOnlySpawn: [...WORKTREE_GIT_READS, ...TRASH_GIT_READS],
     // `fy history claim` names the runtime it is claiming for in the refusal another claimant reads (FY_RUNTIME).
     cliEnvReads: ['FY_RUNTIME'],
     hostFacts: true,
