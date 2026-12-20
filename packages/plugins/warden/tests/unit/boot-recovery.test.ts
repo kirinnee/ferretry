@@ -67,17 +67,22 @@ test('failed, damaged and thrown writes leave ownership with core; read/change/c
 
 test('a write that landed but failed afterwards stays with core: its own process never acts on the row', async () => {
   const state = wardenState();
+  let writes = 0;
   const clock = fixedClock(at);
   const ledger = new StateBootRecovery(
     {
       ...state,
       update: async (...args: Parameters<StatePort['update']>) => {
-        await state.update(...args);
-        throw new Error('directory sync failed');
+        const saved = await state.update(...args);
+        if (writes++ === 0) throw new Error('directory sync failed');
+        return saved;
       },
     } as StatePort,
     clock,
   );
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(true);
+  expect(await ledger.owed()).toEqual([]);
+  // Asked again, the answer stands: a no-op on the row already there must not turn it into Warden's.
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(true);
   expect(await ledger.owed()).toEqual([]);
   // After a restart the row is judged on a fresh read of its ferret, as any other.
@@ -244,6 +249,7 @@ test('the real state port reports narrower damage once, refuses overwrite and re
     report: e => reports.push(e),
   });
   const row = { ferret: 'lost', askedAt: at, bootId: 'boot', token: 'prior', phase: 'owed' as const };
+  const other = { ...row, ferret: 'other', token: 'prior-other' };
   fs.seed(path, '{broken');
   const ledger = new StateBootRecovery(state, clock);
   expect(await ledger.owed()).toEqual([]);
@@ -251,8 +257,47 @@ test('the real state port reports narrower damage once, refuses overwrite and re
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(true);
   expect(await fs.readText(path)).toBe('{broken');
   expect(reports).toHaveLength(1);
-  fs.seed(path, JSON.stringify({ format: 1, owed: [row] }));
-  expect(await ledger.owed()).toEqual([row]);
+  fs.seed(path, JSON.stringify({ format: 1, owed: [row, other] }));
+  // Core took this ferret while the file was damaged, so only the other's row is Warden's again in this process.
+  expect(await ledger.owed()).toEqual([other]);
+  expect(await new StateBootRecovery(state, clock).owed()).toEqual([row, other]);
   expect((await ledger.take(input, true, at, 'next-boot')).allow).toBe(false);
-  expect((await ledger.owed())[0]?.bootId).toBe('next-boot');
+  expect((await ledger.owed()).map(item => item.bootId)).toEqual(['boot', 'next-boot']);
+});
+
+test('asked again behind a hanging write, a confirmed handoff stays Warden’s; once closed it is asked afresh', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  let hang = false;
+  const port = {
+    ...state,
+    update: async (...args: Parameters<StatePort['update']>) =>
+      hang ? await new Promise<never>(() => {}) : await state.update(...args),
+  } as StatePort;
+  const ledger = new StateBootRecovery(port, clock);
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
+  hang = true;
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
+  const [row] = await ledger.owed();
+  expect(row?.ferret).toBe('lost');
+  hang = false;
+  await ledger.close(row!);
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
+  expect((await ledger.owed())[0]?.token).not.toBe(row!.token);
+});
+
+test('a row of an earlier process is left alone once the new ask for it went to core', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  expect((await new StateBootRecovery(state, clock).take(input, true, at, 'boot')).allow).toBe(false);
+  const ledger = new StateBootRecovery(
+    { ...state, update: async () => await new Promise<never>(() => {}) } as StatePort,
+    clock,
+  );
+  expect(await ledger.owed()).toHaveLength(1);
+  const both = [ledger.take(input, true, at, 'boot'), ledger.take(input, true, at, 'boot')];
+  expect(await ledger.owed()).toEqual([]);
+  await clock.advance(2000);
+  expect(await Promise.all(both)).toEqual([{ allow: true }, { allow: true }]);
+  expect(await ledger.owed()).toEqual([]);
 });
