@@ -4,11 +4,10 @@ import type { WardenFeature } from './types.ts';
 
 export default {
   id: 'disk-guard',
-  register: ({ kernel, ferrets, host, currentConfig, late, ladderHeld, boundedHold, nowMs }) => {
+  register: ({ kernel, ferrets, host, currentConfig, late, ladderHeld, boundedHold }) => {
     const guard = new WardenDiskGuard({
       ferrets,
       tidy: () => host.tidy?.(),
-      nowMs,
       enabled: async () => {
         const config = await currentConfig();
         return config.enabled && config.mayActAlone.closeLeftovers;

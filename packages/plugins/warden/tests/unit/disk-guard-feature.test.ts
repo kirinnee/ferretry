@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { hours } from '@ferretry/std';
-import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
 import feature from '../../daemon/features/180-disk-guard.feature.ts';
 import type { WardenContext } from '../../daemon/features/shared.ts';
 const flush = async () => {
@@ -36,17 +35,9 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
       },
     },
     ferrets: {
-      list: async () => [
-        ferretSummary({
-          id: 'ended',
-          folder: '/work/tree',
-          state: 'stopped',
-          mode: 'auto',
-          birth: 'agent',
-          stateAt: '2026-12-12T12:00:00.000Z',
-        }),
+      worktreeTrashCandidates: async () => [
+        { path: '/work/tree', owner: 'ended', endedAt: '2026-12-12T12:00:00.000Z' },
       ],
-      rosterComplete: async () => true,
       purgeTrashed: async () => {},
     },
     host: {
@@ -77,7 +68,7 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
   held = true;
   tick!();
   await flush();
-  expect(warns).toBe(1);
+  expect(warns).toBe(0);
   expect(trashes).toBe(1);
   armed.stopTick!();
   expect(stops).toBe(1);
@@ -96,7 +87,7 @@ test('an older host with no Tidy does nothing on the hourly tick', async () => {
       log: { warn: () => {} },
     },
     ferrets: {
-      list: async () => {
+      worktreeTrashCandidates: async () => {
         reads++;
         return [];
       },
