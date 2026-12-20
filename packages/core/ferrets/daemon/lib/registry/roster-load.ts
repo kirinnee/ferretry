@@ -1,6 +1,6 @@
 import type { Log, StatePort } from '@ferretry/kernel/contract';
 import { mapLimit } from '@ferretry/std';
-import { FerretFiles, type FerretId } from '../../../contract/index.ts';
+import { ConversationLeaseFiles, FerretFiles, type FerretId } from '../../../contract/index.ts';
 import { holdDocuments, readFerretDocuments } from './ferret-disk.ts';
 import type { LineageIndex } from './lineage-index.ts';
 import { type LineageStore, loadLineage } from './lineage-store.ts';
@@ -51,9 +51,15 @@ export interface RosterLoad {
  * succeeds and reconciles memory with it once (CORE-79), because the database is the only record of who is archived or
  * purged and a boot that wrote its own guess over it destroyed both.
  */
+/**
+ * Ferrets' own folders that sit beside the ferret folders in the same state tree and are never a ferret: the conversation
+ * leases. Listing `*\/ferret.json` names them too, and a name with no record would mark the whole roster incomplete.
+ */
+const NOT_FERRETS: ReadonlySet<string> = new Set([ConversationLeaseFiles.path.split('/')[0]!]);
+
 export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   const { registry, state, log } = ports;
-  const names = await state.list(FerretFiles);
+  const names = (await state.list(FerretFiles)).filter(name => !NOT_FERRETS.has(name));
   const loaded = await loadLineage(ports.store, registry.lineage, {
     ...(ports.sleep === undefined ? {} : { sleep: ports.sleep }),
     log,
