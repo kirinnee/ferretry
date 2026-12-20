@@ -232,3 +232,67 @@ describe('a record too large to mask whole (review of part 2)', () => {
     expect(stopped.checkpoints).toEqual([]);
   });
 });
+
+describe('a masker that asks elsewhere is told every word a row stores', () => {
+  const transcript: TranslatorInput<string> = {
+    input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' },
+  };
+
+  test('the key of a send proof is prepared, so `sent` stays on the row', async () => {
+    const { masker, told } = asking(() => true);
+    const { runtime, entries } = rig(
+      masker,
+      output({
+        records: [{ recordId: 'u1', kind: 'user', text: 'hi' }],
+        proofs: [{ key: 'send-key-1', recordId: 'u1', via: 'protocol-echo' }],
+      }),
+    );
+    expect((await runtime.ingest(transcript)).ok).toBe(true);
+    expect(told.flat()).toContain('send-key-1');
+    expect(JSON.parse(entries[0]!.body).sent).toEqual({ key: 'send-key-1', via: 'protocol-echo' });
+  });
+
+  test('every word of an app is prepared, so the app stays and is masked word by word', async () => {
+    const { masker, told } = asking(() => true);
+    const app = {
+      server: 'srv-sk-x',
+      tool: 'chart',
+      resourceUri: 'ui://srv/chart',
+      sha256: 'a'.repeat(64),
+      serverDigest: 'digest-12345',
+      bytes: 3,
+      csp: { connectDomains: ['api.example.test'], resourceDomains: ['cdn.example.test'] },
+    };
+    const { runtime, entries } = rig(
+      masker,
+      output({ records: [{ recordId: 'r1', kind: 'tool-result', tool: { name: 't', id: 'c' }, app }] }),
+    );
+    expect((await runtime.ingest(transcript)).ok).toBe(true);
+    for (const wanted of [
+      'srv-sk-x',
+      'chart',
+      'ui://srv/chart',
+      'digest-12345',
+      'api.example.test',
+      'cdn.example.test',
+    ])
+      expect(told.flat()).toContain(wanted);
+    expect(JSON.parse(entries[0]!.body).app).toMatchObject({
+      server: 'srv-***',
+      csp: { connectDomains: ['api.example.test'] },
+    });
+  });
+
+  test('a masker that cannot be prepared leaves the field off rather than guessing', async () => {
+    const { masker } = asking(() => false);
+    const { runtime, entries } = rig(
+      masker,
+      output({
+        records: [{ recordId: 'u1', kind: 'user', text: 'hi' }],
+        proofs: [{ key: 'send-key-1', recordId: 'u1', via: 'transcript' }],
+      }),
+    );
+    expect((await runtime.ingest(transcript)).ok).toBe(false);
+    expect(entries).toEqual([]);
+  });
+});
