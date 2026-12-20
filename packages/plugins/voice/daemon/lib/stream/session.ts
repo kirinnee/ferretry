@@ -116,7 +116,7 @@ export class VoiceStream implements SocketHandler {
   private doneSamples = 0;
   private holdSamples = 0;
   /** Words that read as unfinished, waiting for the person to carry on (chat only). */
-  private readonly held = new HeldWords();
+  private readonly held = new HeldWords(() => this.deliverer.vouched.has(this.turn));
   private words: PendingWords | undefined;
   private last: TurnOutcome | undefined;
   /** The turn that is open began while the reply was playing: a backchannel in it ("mm-hm") is not a message. */
