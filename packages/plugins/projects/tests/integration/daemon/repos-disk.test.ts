@@ -96,7 +96,8 @@ describe('the repository scan over the real imports root', () => {
       { path: 'app', remote: 'https://github.com/me/app', provider: 'github' },
       { path: 'group/lib', remote: 'https://gitlab.example.com/team/lib' },
       { path: 'p/q/r/s/t' },
-      { path: 'worktree' },
+      // A work tree whose repository is not in the project: the git directory it really has is recorded.
+      { path: 'worktree', commonDirectories: ['/elsewhere'] },
     ]);
     expect(found.truncated).toBe(false);
     expect(JSON.stringify(found)).not.toContain('TOKEN123');
