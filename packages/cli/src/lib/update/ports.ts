@@ -75,6 +75,9 @@ export interface StandaloneRefusal {
   readonly refused: string;
 }
 
+/** The unfinished journal's waiting state; unreadable is never treated as a clean installation. */
+export type StandalonePendingState = 'swapping' | 'activated' | 'restored' | 'unreadable';
+
 /**
  * Replacing a standalone install's binaries with a verified release.
  *
@@ -90,6 +93,9 @@ export interface IStandaloneReleasePort {
    * whether it put an old set back (the installed binaries then differ from what a still-running daemon was started from).
    */
   recover?(directory: string): Promise<boolean>;
+  /** Clear a restored journal only after reconciling the daemon (or proving it was stopped). */
+  completeRecovery?(directory: string): Promise<void>;
+  pendingState?(directory: string): Promise<StandalonePendingState | undefined>;
   /** Read-only: whether an activation that was never verified waits for `recover`. Takes no lock and writes nothing. */
   pending?(directory: string): Promise<boolean>;
   /** The health check passed: the activation this attempt made is now final, and no later run may put the old set back. */

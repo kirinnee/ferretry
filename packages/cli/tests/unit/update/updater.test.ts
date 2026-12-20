@@ -750,7 +750,12 @@ describe('DaemonUpdater — standalone commit and recovery', () => {
     const restart = harness('standalone');
     restart.host.restartFailures = 1;
     await restart.run();
-    should(restart.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'unlock:/opt/fy']);
+    should(restart.standalone.calls).deepEqual([
+      'lock:/opt/fy',
+      'recover:/opt/fy',
+      'reconciled:/opt/fy',
+      'unlock:/opt/fy',
+    ]);
     const refused = harness('standalone');
     refused.standalone.refusal = 'no key';
     await refused.run();
@@ -792,8 +797,75 @@ describe('DaemonUpdater — standalone commit and recovery', () => {
     h.host.versions.set('/opt/fy/fyd', '1.3.0');
     h.host.running = '1.3.0';
     await h.run();
-    should(h.host.trail[0]).equal('stage:1.3.0:/opt/fy');
+    should(h.host.trail).deepEqual(['restart', 'stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'restart']);
     should(h.report().message).match(/updated 1\.2\.3 → 1\.3\.0/u);
+  });
+
+  it('reconciles before a failed lookup, then plans a later retry from installed bytes with that daemon still up', async () => {
+    const h = harness('standalone');
+    await h.run();
+    h.standalone.recovers = true;
+    h.host.trail.length = 0;
+    h.latest.latest = async () => ({ kind: 'failed', reason: 'offline' });
+    await h.run();
+    should(h.host.running).equal('1.2.3');
+    should(h.host.trail).deepEqual(['restart']);
+    should(h.report().message).match(/could not learn the latest release/u);
+    // No recovery work on the later invocation. A different process could still be serving a newer version.
+    h.host.running = '1.3.0';
+    h.latest.latest = async current => {
+      should(current).equal('1.2.3');
+      return { kind: 'found', release: { version: '1.3.0', url: 'https://release.invalid' } };
+    };
+    await h.run();
+    should(h.report().message).match(/updated 1\.2\.3 → 1\.3\.0/u);
+  });
+
+  it('keeps recovery pending when the restored version is unknown or does not serve', async () => {
+    for (const failure of ['version', 'health', 'restart'] as const) {
+      const h = harness('standalone');
+      await h.run();
+      h.standalone.recovers = true;
+      h.standalone.calls.length = 0;
+      if (failure === 'version')
+        h.lifecycle.installed = () => ({ path: '/opt/fy/fyd', source: 'PATH', version: undefined });
+      if (failure === 'health') h.host.serveOnce = ['1.3.0'];
+      if (failure === 'restart') h.host.restartFailures = 1;
+      await h.run();
+      should(h.standalone.calls).not.containEql('reconciled:/opt/fy');
+      should(h.standalone.recovers).equal(true);
+      should(h.report().outcome).equal('failed');
+    }
+  });
+
+  it('leaves a stopped daemon stopped when finishing recovery before a failed lookup', async () => {
+    const h = harness('standalone');
+    await h.run();
+    h.standalone.recovers = true;
+    h.host.running = undefined;
+    h.host.trail.length = 0;
+    h.latest.latest = async () => ({ kind: 'failed', reason: 'offline' });
+    await h.run();
+    should(h.host.trail).deepEqual([]);
+    should(h.host.running).be.undefined();
+    should(h.standalone.recovers).equal(false);
+  });
+
+  it('--check honestly names restored and unreadable journals without recovering them', async () => {
+    for (const state of ['restored', 'unreadable'] as const) {
+      const h = harness('standalone');
+      Object.assign(h.standalone, { pendingState: async () => state });
+      await h.run({ check: true });
+      should(h.out.text).match(state === 'restored' ? /previous binaries are restored/u : /journal is unreadable/u);
+      should(h.standalone.calls).deepEqual([]);
+      const json = harness('standalone');
+      Object.assign(json.standalone, { pendingState: async () => state });
+      await json.run({ check: true, json: true });
+      should(JSON.parse(json.out.text.replace(/^ok: /u, ''))).match({
+        unfinishedUpdate: true,
+        unfinishedUpdateState: state,
+      });
+    }
   });
 
   it('--check takes no lock and recovers nothing, and says when an unfinished update waits', async () => {

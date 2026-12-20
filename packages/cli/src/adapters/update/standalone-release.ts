@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import { releaseDownloadBase } from '@ferretry/plugin-updates/contract';
 import type { CommandOutcome } from '../../lib/update/machine.ts';
 import type { UpdateObserver } from '../../lib/update/activity.ts';
-import type { IStandaloneReleasePort, StagedRelease, StandaloneRefusal } from '../../lib/update/ports.ts';
+import type {
+  IStandaloneReleasePort,
+  StagedRelease,
+  StandaloneRefusal,
+  StandalonePendingState,
+} from '../../lib/update/ports.ts';
 import {
   checksumFor,
   installerCommand,
@@ -102,6 +107,14 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     return await this.transaction.pending(directory);
   }
 
+  async pendingState(directory: string): Promise<StandalonePendingState | undefined> {
+    return await this.transaction.pendingState(directory);
+  }
+
+  async completeRecovery(directory: string): Promise<void> {
+    await this.#underLock(directory, () => this.transaction.completeRecovery(directory));
+  }
+
   async commit(directory: string): Promise<void> {
     await this.#underLock(directory, () => this.transaction.commit(directory));
   }
@@ -119,7 +132,8 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     directory: string,
     observer?: UpdateObserver,
   ): Promise<StagedRelease | StandaloneRefusal> {
-    await this.transaction.recover(directory);
+    if (await this.transaction.recover(directory))
+      return { refused: 'The previous binaries are restored; daemon recovery is pending. Run the update again.' };
     const { clientName } = this.options;
     const instead = `update with the installer instead: ${installerCommand()}`;
     if (this.options.keys.length === 0) {

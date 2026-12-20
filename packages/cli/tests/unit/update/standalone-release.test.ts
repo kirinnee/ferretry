@@ -60,6 +60,7 @@ test('the copied real adapter verifies, stages, swaps and rolls back in a tempor
   await adapter.swap(staged);
   expect(await readFile(join(f.dir, 'fyd'), 'utf8')).toBe('new daemon');
   await adapter.rollback(f.dir);
+  await adapter.completeRecovery(f.dir);
   expect(await readFile(join(f.dir, 'fyd'), 'utf8')).toBe('old daemon');
   expect((await readdir(f.dir)).some(name => name.startsWith('.update-'))).toBe(false);
 });
@@ -105,6 +106,7 @@ test('a worker installed beside fy is swapped and rolled back with it, and an up
   expect(await readFile(join(f.dir, 'fyw.previous'), 'utf8')).toBe('old worker');
   expect((await readdir(f.dir)).includes('fyd-browser-worker')).toBe(false);
   await adapter.rollback(f.dir);
+  await adapter.completeRecovery(f.dir);
   expect(await readFile(join(f.dir, 'fyw'), 'utf8')).toBe('old worker');
   expect((await readdir(f.dir)).sort()).toEqual(['.update.lock', 'fy', 'fyd', 'fyw']);
 });

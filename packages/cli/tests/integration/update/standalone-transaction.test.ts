@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StandaloneRelease } from '../../../src/adapters/update/standalone-release.ts';
 import { DaemonUpdater, type DaemonUpdateOptions } from '../../../src/lib/update/updater.ts';
 import { NixProfileSwitch } from '../../../src/lib/update/profile-switch.ts';
-import type { IStandaloneReleasePort } from '../../../src/lib/update/ports.ts';
+import type { IStandaloneReleasePort, ILatestReleasePort } from '../../../src/lib/update/ports.ts';
 import {
   FakeFacts,
   FakeHost,
@@ -48,7 +49,9 @@ const adapter = (move = rename) =>
 const whole = (real: StandaloneRelease, host?: FakeHost, delivered = '1.3.0'): IStandaloneReleasePort => ({
   lock: dir => real.lock(dir),
   recover: dir => real.recover(dir),
+  completeRecovery: dir => real.completeRecovery(dir),
   pending: dir => real.pending(dir),
+  pendingState: dir => real.pendingState(dir),
   commit: dir => real.commit(dir),
   stage: async (_version, directory) => ({ directory, names }),
   swap: async staged => {
@@ -62,10 +65,11 @@ async function command(
   directory: string,
   standalone: IStandaloneReleasePort | ((host: FakeHost) => IStandaloneReleasePort),
   options: DaemonUpdateOptions = { yes: true },
+  state?: { host: FakeHost; lifecycle: FakeLifecycle; latest: ILatestReleasePort },
 ) {
   const daemonPath = join(directory, 'fyd');
-  const host = new FakeHost(daemonPath, '1.2.3', true);
-  const lifecycle = new FakeLifecycle(host, daemonPath);
+  const host = state?.host ?? new FakeHost(daemonPath, '1.2.3', true);
+  const lifecycle = state?.lifecycle ?? new FakeLifecycle(host, daemonPath);
   const out = new CapturedOutput();
   const common = {
     facts: new FakeFacts('standalone'),
@@ -80,7 +84,7 @@ async function command(
   };
   const updater = new DaemonUpdater({
     ...common,
-    latest: new FakeLatest(),
+    latest: state?.latest ?? new FakeLatest(),
     standalone: typeof standalone === 'function' ? standalone(host) : standalone,
     switcher: new NixProfileSwitch({ ...common, homeDirectory: USER_HOME }),
     reports: new FakeReports(),
@@ -226,7 +230,7 @@ test('a failed cleanup before a second update cannot reuse the prior generationâ
   for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`new ${name}`);
 });
 
-for (let crash = 1; crash <= 5; crash += 1)
+for (let crash = 1; crash <= 6; crash += 1)
   test(`a crash after rollback rename ${crash} is repaired on the next updater run`, async () => {
     const directory = await fixture();
     const source = new URL('../../../src/adapters/update/standalone-release.ts', import.meta.url).href;
@@ -412,7 +416,7 @@ test('a swap that follows an unverified one puts the ORIGINAL set back first and
   await adapter().swap({ directory, names });
   for (const name of names) await writeFile(join(directory, `${name}.new`), `later ${name}`);
   // Recovery inside the swap restores the original set (and consumes the stale stage), then the swap refuses its missing stage.
-  await expect(adapter().swap({ directory, names })).rejects.toThrow('fy.new');
+  await expect(adapter().swap({ directory, names })).rejects.toThrow('daemon recovery is pending');
   await live(directory, old);
   for (const name of names) expect(await Bun.file(join(directory, `${name}.previous`)).exists()).toBe(false);
 });
@@ -437,6 +441,7 @@ test('commit refuses when this attempt has no activation to make final', async (
   await expect(adapter().commit(directory)).rejects.toThrow('no activation of this attempt');
   const real = adapter();
   await real.recover(directory);
+  await real.completeRecovery(directory);
   for (const name of names) await writeFile(join(directory, `${name}.new`), `later ${name}`);
   await real.swap({ directory, names });
   await real.commit(directory);
@@ -533,7 +538,7 @@ test('an undo which cannot durably publish swapping touches no executable or bac
   for (const name of names) expect(await readFile(join(directory, `${name}.previous`), 'utf8')).toBe(old(name));
 });
 
-for (let crash = 1; crash <= 5; crash += 1)
+for (let crash = 1; crash <= 6; crash += 1)
   test(`undo after a committing publish crash at step ${crash} remains recoverable`, async () => {
     const directory = await fixture();
     const child = Bun.spawn(
@@ -563,3 +568,99 @@ for (let crash = 1; crash <= 5; crash += 1)
     await command(directory, adapter());
     await live(directory, old);
   });
+
+/** Real journal and disk generations; a deterministic lifecycle models the process still serving the new generation. */
+function recoveryHost(directory: string, running = true) {
+  const path = join(directory, 'fyd');
+  const host = new FakeHost(path, '1.3.0', running);
+  const lifecycle = new FakeLifecycle(host, path);
+  lifecycle.installed = () => ({
+    path,
+    source: 'PATH',
+    version: readFileSync(path, 'utf8').startsWith('old') ? '1.2.3' : '1.3.0',
+  });
+  lifecycle.versionOf = () => lifecycle.installed().version;
+  const restart = lifecycle.restart.bind(lifecycle);
+  lifecycle.restart = async () => {
+    host.versions.set(path, lifecycle.installed().version);
+    await restart();
+  };
+  return { host, lifecycle, latest: new FakeLatest({ kind: 'failed', reason: 'release source unavailable' }) };
+}
+
+test('recovery reconciles the daemon before a failed release lookup, and a new invocation plans from the restored files', async () => {
+  const directory = await fixture();
+  await adapter().swap({ directory, names });
+  const state = recoveryHost(directory);
+  const first = await command(directory, adapter(), { yes: true }, state);
+  expect(first.out.text).toContain('release source unavailable');
+  expect(state.host.running).toBe('1.2.3');
+  expect(state.host.trail).toEqual(['restart']);
+  expect(await adapter().pending(directory)).toBe(false);
+  const latest = new FakeLatest();
+  const real = adapter();
+  await command(
+    directory,
+    h => ({
+      ...whole(real, h),
+      stage: async () => {
+        for (const name of names) await writeFile(join(directory, `${name}.new`), fresh(name));
+        return { directory, names };
+      },
+    }),
+    { yes: true },
+    { ...state, latest },
+  );
+  expect(latest.currents).toEqual(['1.2.3']);
+  expect(state.host.running).toBe('1.3.0');
+  await live(directory, fresh);
+});
+
+test('failed daemon reconciliation leaves restored durable across read-only checks and the next retry', async () => {
+  const directory = await fixture();
+  await adapter().swap({ directory, names });
+  const state = recoveryHost(directory);
+  const restart = state.lifecycle.restart;
+  state.lifecycle.restart = async () => {
+    throw new Error('service restart refused');
+  };
+  await command(directory, adapter(), { yes: true }, state);
+  expect(await adapter().pendingState(directory)).toBe('restored');
+  expect(state.host.running).toBe('1.3.0');
+  const journal = await readFile(join(directory, '.update-transaction.json'), 'utf8');
+  const checked = await command(directory, adapter(), { check: true, json: true }, state);
+  expect(JSON.parse(checked.out.text.replace(/^ok: /u, ''))).toMatchObject({
+    unfinishedUpdateState: 'restored',
+    current: '1.2.3',
+  });
+  expect(await readFile(join(directory, '.update-transaction.json'), 'utf8')).toBe(journal);
+  // The SAME new daemon is still up. Retrying must reconcile it before even a failed release lookup.
+  state.lifecycle.restart = restart;
+  const retried = await command(directory, adapter(), { yes: true }, state);
+  expect(retried.out.text).toContain('release source unavailable');
+  expect(state.host.running).toBe('1.2.3');
+  expect(await adapter().pendingState(directory)).toBeUndefined();
+});
+
+test('a stopped daemon remains stopped when recovered files are reconciled before a failed lookup', async () => {
+  const directory = await fixture();
+  await adapter().swap({ directory, names });
+  const state = recoveryHost(directory, false);
+  await command(directory, adapter(), { yes: true }, state);
+  expect(state.host.running).toBeUndefined();
+  expect(state.host.trail).toEqual([]);
+  expect(await adapter().pendingState(directory)).toBeUndefined();
+  await live(directory, old);
+});
+
+test('only a restored journal may be cleared, and a staged release cannot bypass daemon reconciliation', async () => {
+  const directory = await fixture();
+  const real = adapter();
+  await expect(real.completeRecovery(directory)).rejects.toThrow('no restored update');
+  await real.swap({ directory, names });
+  await expect(real.completeRecovery(directory)).rejects.toThrow('no restored update');
+  expect(await real.stage('1.3.0', directory)).toMatchObject({
+    refused: expect.stringContaining('daemon recovery is pending'),
+  });
+  expect(await real.pendingState(directory)).toBe('restored');
+});

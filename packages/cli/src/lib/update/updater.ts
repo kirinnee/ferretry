@@ -31,6 +31,7 @@ import type {
   IStandaloneReleasePort,
   IUpdateLifecyclePort,
   LockedNixTarget,
+  StandalonePendingState,
 } from './ports.ts';
 import { isYes, lastLine, lastLines, type NixProfileSwitch } from './profile-switch.ts';
 import { stepObserver } from './step-observer.ts';
@@ -150,19 +151,38 @@ export class DaemonUpdater {
       this.progress.start('Checking for an update');
       const method = classifyInstallMethod(await this.deps.facts.facts(daemon));
       let restored = false;
-      let unfinished = false;
+      let unfinished: StandalonePendingState | undefined;
       if (method.kind === 'standalone' && options.check === true) {
         // `--check` only reads: no lock file, no recovery. It may say that an unfinished update waits.
-        unfinished = (await this.deps.standalone.pending?.(method.directory)) === true;
+        unfinished =
+          this.deps.standalone.pendingState !== undefined
+            ? await this.deps.standalone.pendingState(method.directory)
+            : (await this.deps.standalone.pending?.(method.directory)) === true
+              ? 'activated'
+              : undefined;
       } else if (method.kind === 'standalone') {
         unlock = await this.deps.standalone.lock?.(method.directory);
         restored = (await this.deps.standalone.recover?.(method.directory)) === true;
         daemon = this.deps.lifecycle.installed();
       }
       let plan = planUpdate(method, this.deps);
-      const health = await this.deps.lifecycle.probe();
+      let health = await this.deps.lifecycle.probe();
+      if (restored && method.kind === 'standalone') {
+        const version = daemon.version;
+        if (version === undefined)
+          throw new Error('Previous binaries restored, but their version cannot be read; recovery is pending.');
+        if (health !== undefined) {
+          await this.deps.lifecycle.restart();
+          if (!(await this.#serves(version)))
+            throw new Error(
+              `Previous binaries restored, but the daemon did not report ${version}; recovery is pending.`,
+            );
+          health = await this.deps.lifecycle.probe();
+        }
+        await this.deps.standalone.completeRecovery?.(method.directory);
+      }
       // After an old set was put back, what runs may be the unverified build; the installed files are what an update replaces.
-      const current = restored ? daemon.version : (health?.version ?? daemon.version);
+      const current = method.kind === 'standalone' ? daemon.version : (health?.version ?? daemon.version);
       if (current === undefined) {
         throw new DaemonUpdateRefusedError(`cannot tell which version ${daemon.path} is; it did not answer --version`);
       }
@@ -279,7 +299,7 @@ export class DaemonUpdater {
     current: string,
     latest: { readonly release: LatestRelease } | { readonly failure: string },
     json: boolean,
-    unfinished: boolean,
+    unfinished: StandalonePendingState | undefined,
   ): void {
     const release = 'release' in latest ? latest.release : undefined;
     const available = isUpdateAvailable(current, release);
@@ -293,7 +313,7 @@ export class DaemonUpdater {
             plan,
             latest: release ?? null,
             available,
-            ...(unfinished ? { unfinishedUpdate: true } : {}),
+            ...(unfinished === undefined ? {} : { unfinishedUpdate: true, unfinishedUpdateState: unfinished }),
             ...('failure' in latest ? { failure: latest.failure } : {}),
           },
           null,
@@ -308,10 +328,15 @@ export class DaemonUpdater {
       lines.push(this.#majorUpdateMessage(current, release.version));
     else if (available) lines.push(`update available: ${current} → ${release.version} (${release.url})`);
     else lines.push(`up to date (latest is ${release.version})`);
-    if (unfinished)
-      lines.push(
-        `an unfinished update waits: the next ${this.deps.clientName} update puts the previous binaries back first (this check changed nothing)`,
-      );
+    if (unfinished !== undefined) {
+      const next =
+        unfinished === 'restored'
+          ? 'the previous binaries are restored; the running daemon still needs reconciliation'
+          : unfinished === 'unreadable'
+            ? 'the journal is unreadable; recovery cannot yet be determined'
+            : `the next ${this.deps.clientName} update puts the previous binaries back first and reconciles the daemon (${unfinished})`;
+      lines.push(`an unfinished update waits: ${next} (this check changed nothing)`);
+    }
     lines.push(...renderPlan(plan, this.deps.clientName));
     this.deps.out.success(lines.join('\n'));
   }
@@ -699,6 +724,7 @@ export class DaemonUpdater {
       return { outcome: 'failed', message: `${why}; ${cannot} — see ${this.deps.clientName} daemon logs` };
     }
     if (!intent.running) {
+      if (intent.method.kind === 'standalone') await this.deps.standalone.completeRecovery?.(intent.method.directory);
       return { outcome: 'rolled-back', message: `${why}; ${intent.current} is back in place` };
     }
     try {
@@ -718,6 +744,7 @@ export class DaemonUpdater {
         message: `${why}; rolled back, but ${intent.current} is not serving — see ${this.deps.clientName} daemon logs`,
       };
     }
+    if (intent.method.kind === 'standalone') await this.deps.standalone.completeRecovery?.(intent.method.directory);
     return { outcome: 'rolled-back', message: `${why}; rolled back to ${intent.current}, which is serving` };
   }
 

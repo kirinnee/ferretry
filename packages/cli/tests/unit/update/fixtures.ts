@@ -237,6 +237,11 @@ export class FakeStandalone implements IStandaloneReleasePort {
     return Promise.resolve(this.recovers);
   }
 
+  async completeRecovery(directory: string): Promise<void> {
+    this.calls.push(`reconciled:${directory}`);
+    this.recovers = false;
+  }
+
   pending(directory: string): Promise<boolean> {
     this.calls.push(`pending:${directory}`);
     return Promise.resolve(this.unfinished);

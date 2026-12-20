@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { link, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { StagedRelease } from '../../lib/update/ports.ts';
+import type { StagedRelease, StandalonePendingState } from '../../lib/update/ports.ts';
 
 const JOURNAL = '.update-transaction.json';
 const Journal = z.strictObject({
   attempt: z.string().uuid(),
-  phase: z.enum(['swapping', 'activated', 'committed']),
+  phase: z.enum(['swapping', 'activated', 'committed', 'restored']),
   targets: z
     .array(z.strictObject({ name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u), existed: z.boolean() }))
     .min(1),
@@ -28,17 +28,30 @@ export class StandaloneTransaction {
   async recover(directory: string): Promise<boolean> {
     const journal = await this.#read(directory);
     if (journal === undefined || journal.phase === 'committed') return false;
-    await this.#rollback(directory, journal);
+    if (journal.phase !== 'restored') await this.#rollback(directory, journal);
     return true;
+  }
+
+  async completeRecovery(directory: string): Promise<void> {
+    const journal = await this.#read(directory);
+    if (journal?.phase !== 'restored') throw new Error('There is no restored update to reconcile.');
+    await rm(join(directory, JOURNAL), { force: true });
+    await rm(join(directory, `${JOURNAL}.tmp`), { force: true });
+    await syncDirectory(directory);
+    this.#attempt.delete(directory);
   }
 
   /** Whether `recover` has work. Read-only; a record that cannot be read counts as work waiting, because it cannot be ruled out. */
   async pending(directory: string): Promise<boolean> {
+    return (await this.pendingState(directory)) !== undefined;
+  }
+
+  async pendingState(directory: string): Promise<StandalonePendingState | undefined> {
     try {
       const journal = await this.#read(directory);
-      return journal !== undefined && journal.phase !== 'committed';
+      return journal?.phase === 'committed' ? undefined : journal?.phase;
     } catch {
-      return true;
+      return 'unreadable';
     }
   }
 
@@ -58,7 +71,8 @@ export class StandaloneTransaction {
   async swap(staged: StagedRelease): Promise<void> {
     const { directory, names } = staged;
     this.#attempt.delete(directory);
-    await this.recover(directory);
+    if (await this.recover(directory))
+      throw new Error('The previous binaries are restored; daemon recovery is pending.');
     // Check the WHOLE generation before moving a live executable, including a corrupted or incomplete stage.
     for (const name of names) {
       if (!(await stat(join(directory, `${name}.new`))).isFile())
@@ -112,9 +126,7 @@ export class StandaloneTransaction {
       await rm(`${live}.new`, { force: true });
       await syncDirectory(directory);
     }
-    await rm(join(directory, JOURNAL), { force: true });
-    await rm(join(directory, `${JOURNAL}.tmp`), { force: true });
-    await syncDirectory(directory);
+    await this.#write(directory, { ...journal, phase: 'restored' });
   }
 
   async #read(directory: string): Promise<Journal | undefined> {

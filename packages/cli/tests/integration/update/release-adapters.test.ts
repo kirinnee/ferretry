@@ -450,6 +450,7 @@ describe('verifying and swapping in a standalone release', () => {
     should(await readFile(join(f.dir, 'fyd'), 'utf8')).equal('new fyd');
     should(await readFile(join(f.dir, 'fyd.previous'), 'utf8')).equal('old daemon');
     await adapter.rollback(f.dir);
+    await adapter.completeRecovery(f.dir);
     should(await readFile(join(f.dir, 'fyd'), 'utf8')).equal('old daemon');
     should((await readdir(f.dir)).some(name => name.startsWith('.update-'))).be.false();
   });
@@ -464,6 +465,7 @@ describe('verifying and swapping in a standalone release', () => {
     should(await readFile(join(f.dir, 'fyd'), 'utf8')).equal('new fyd');
     await rm(join(f.dir, 'fy.previous'));
     await adapter.rollback(f.dir);
+    await adapter.completeRecovery(f.dir);
     should(await readFile(join(f.dir, 'fy'), 'utf8')).equal('new fy');
   });
 
