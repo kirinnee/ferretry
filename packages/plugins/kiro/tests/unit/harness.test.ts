@@ -1388,7 +1388,7 @@ describe('Kiro’s conversation is bound to the launch that made it, and only a 
     await pane.host.stop();
   });
 
-  test('a host that cannot hold the home open carries no earlier session (it never walks the old layout by name) and the launch goes on', async () => {
+  test('sessions saved under the old home layout are NOT carried: the launch prepares the kiro home and goes on (declared GAP)', async () => {
     const f = await fixture();
     const ferret = f.spec.ferret;
     f.host.putRoot(
@@ -1396,11 +1396,15 @@ describe('Kiro’s conversation is bound to the launch that made it, and only a 
       `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/messages.jsonl`,
       said('from the fallback home'),
     );
+    f.host.putRoot('agent-homes', `${ferret}/sessions/aaaaaaaaaaaaaaaa/sess_honoured/messages.jsonl`, said('x'));
     await launched(f, 'start');
-    expect(
-      f.host.rootText('agent-homes', `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/messages.jsonl`),
-    ).toBeUndefined();
+    expect(f.host.rootText('agent-homes', `${ferret}/kiro/sessions`)).toBeUndefined();
+    expect(f.host.rootText('agent-homes', `${ferret}/kiro/session-copies`)).toBeUndefined();
     expect(f.host.rootText('agent-homes', `${ferret}/kiro/steering/AGENTS.md`)).toBeDefined();
+    // The old folders are left exactly where they were.
+    expect(
+      f.host.rootText('agent-homes', `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/messages.jsonl`),
+    ).toContain('fallback');
     await f.host.stop();
   });
 });

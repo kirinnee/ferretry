@@ -13,7 +13,6 @@ import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, KIRO_SESSION_ID, type HarnessConfig } from '../contract/index.ts';
 import { isolatedCommand, isolatedProcessEnvironment, KIRO_HOME_ENV, KIRO_SETTABLE_NAMES } from './lib/environment.ts';
 import { KIRO_FACTS, kiroHomes } from './lib/home.ts';
-import { sessionCarrier } from './adapters/session-carry.ts';
 import { installedProgram, installRelease } from './lib/install.ts';
 import { KIRO_EFFORTS, KIRO_MODEL, kiroModels } from './lib/models.ts';
 import { KIRO_VERSION } from './lib/release.ts';
@@ -76,7 +75,7 @@ export function kiroHarness(
   install: typeof installRelease = installRelease,
   repoFilesAvailable: () => boolean = () => false,
 ): Harness & { readonly signedInOnHost: () => Promise<boolean> } {
-  const homes = kiroHomes(kernel, sessionCarrier());
+  const homes = kiroHomes(kernel);
   const sessions = sessionStore(kernel);
   const readers = acpHarnessReaders(kernel, acp);
   const probe = async () => {

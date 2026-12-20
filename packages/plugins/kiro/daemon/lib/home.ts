@@ -50,13 +50,14 @@ function mcpServer(value: JsonValue): JsonValue {
 }
 
 /**
- * `carryEarlierSessions` is handed in (the harness passes the kernel-backed adapter), so this file stays pure of the walk that carries a
- * saved session across the layout move.
+ * The ferret's private Kiro home. **Declared GAP:** a ferret made before `KIRO_HOME` became the `kiro` folder keeps its saved
+ * sessions under `<home>/home/.kiro/sessions` or `<home>/sessions`; they are NOT carried to `<home>/kiro/sessions`, so such a
+ * ferret starts a fresh Kiro session, its earlier chat is not shown in the transcript either and Kiro cannot resume it (the old
+ * folders are left where they are, never read or removed). A plugin cannot confine
+ * its own copy (the held-parent create/rename/unlink a safe one needs is not in the `RootHandle` contract), and the one sanctioned
+ * copier, Runtimes' provisioning, holds the `fleet` and `harness-home` roots, not `agent-homes`.
  */
-export function kiroHomes(
-  kernel: Pick<KernelPorts, 'roots'>,
-  carryEarlierSessions: (home: RootHandle) => Promise<void>,
-) {
+export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const root = (ferret: FerretId): RootHandle => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret)) throw new LaunchRefusal('Kiro needs a plain ferret ID');
     return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
@@ -82,7 +83,6 @@ export function kiroHomes(
         await home.makeDirectory(resolve(home, directory.slice(spec.home.length + 1)), { mode: 0o700 });
       for (const folder of ['steering', 'settings'])
         await home.makeDirectory(resolve(home, `${KIRO_CONFIG_FOLDER}/${folder}`), { mode: 0o700 });
-      await carryEarlierSessions(home);
       // Skills go where Kiro reads them: `<KIRO_HOME>/skills`, so the handle is scoped to the `kiro` folder.
       await materializeSkills(
         kernel.roots.root('agent-homes', { ferret: spec.ferret, subfolder: `${spec.ferret}/${KIRO_CONFIG_FOLDER}` }),
