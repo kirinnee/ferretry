@@ -11,6 +11,7 @@ import {
   PLUGIN_AUDIT,
   PluginListChanged,
   PLUGIN_APPROVED,
+  PLUGIN_REGISTRY_ORIGINS,
   SKIP_PROXY,
   SKIP_READ,
   SKIP_STARTER,
@@ -173,7 +174,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [PLUGIN_APPROVED],
+    state: [PLUGIN_APPROVED, PLUGIN_REGISTRY_ORIGINS],
     publishes: [PluginListChanged],
   },
 

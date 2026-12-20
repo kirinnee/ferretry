@@ -256,7 +256,7 @@ export class RegistryInstallService {
     const state = await this.deps.store.read();
     const { prefs, damaged } = await this.#readPrefsForList();
     return {
-      installs: state.installs.map(record => this.#view(record, prefs.installs[record.installId])),
+      installs: await Promise.all(state.installs.map(record => this.#view(record, prefs.installs[record.installId]))),
       ...(damaged === undefined ? {} : { note: damaged }),
     };
   }
@@ -307,13 +307,17 @@ export class RegistryInstallService {
     });
   }
 
-  #view(record: RegistryInstallRecord, pref: { hold?: true; skippedVersion?: number } | undefined): RegistryInstall {
+  async #view(
+    record: RegistryInstallRecord,
+    pref: { hold?: true; skippedVersion?: number } | undefined,
+  ): Promise<RegistryInstall> {
     return {
       installId: record.installId,
       installedAt: record.installedAt,
       provenance: RegistryProvenanceSchema.parse(record.provenance),
       target: record.target,
       destination: record.destination,
+      ...(record.parts !== undefined && (await this.#parts().removed(record.parts)) ? { removed: true as const } : {}),
       secretBindings: record.secretBindings,
       ...(pref?.hold === undefined ? {} : { hold: pref.hold }),
       ...(pref?.skippedVersion === undefined ? {} : { skippedVersion: pref.skippedVersion }),
@@ -613,7 +617,7 @@ export class RegistryInstallService {
           installs: [...state.installs.filter(install => install.installId !== replaces?.installId), record],
           ...rememberOrigin(state, held.provenance, held.revision, installedAt),
         });
-        return { install: this.#view(record, undefined), notes: written.notes };
+        return { install: await this.#view(record, undefined), notes: written.notes };
       };
       const result =
         held.parts === undefined

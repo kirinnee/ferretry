@@ -17,14 +17,35 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
   }
 
   async #recover(id: string): Promise<void> {
-    const backup = `.registry-stage/${id}/before`;
-    if (await this.root.lstat(fenced(this.root, backup))) {
-      if (!(await this.root.lstat(fenced(this.root, id))))
+    const stage = `.registry-stage/${id}`;
+    await this.#plain('.registry-stage');
+    if (!(await this.#plain(stage))) return;
+    const backup = `${stage}/before`;
+    const before = await this.#plain(backup);
+    const next = await this.#plain(`${stage}/next`);
+    if (before) {
+      await this.read(backup);
+      if (!(await this.root.lstat(fenced(this.root, id)))) {
         await this.root.rename(fenced(this.root, backup), fenced(this.root, id));
-      else await this.root.remove(fenced(this.root, backup));
+      } else {
+        const marker = await this.root.lstat(fenced(this.root, `${stage}/next-hash`));
+        const digest =
+          marker?.kind === 'file' && marker.links === 1
+            ? await this.root.readText(fenced(this.root, `${stage}/next-hash`), 128)
+            : undefined;
+        const landed = await this.read(id);
+        if (next || landed === undefined || digest !== (await contentHash(landed, this.sha256)))
+          return refusePlugin(`${id}: a conflicting folder is present; the original backup was kept in ${backup}.`);
+      }
     }
-    if (await this.root.lstat(fenced(this.root, `.registry-stage/${id}`)))
-      await this.root.remove(fenced(this.root, `.registry-stage/${id}`));
+    await this.root.remove(fenced(this.root, stage));
+  }
+
+  async #plain(path: string): Promise<boolean> {
+    const stat = await this.root.lstat(fenced(this.root, path));
+    if (stat === undefined) return false;
+    if (stat.kind !== 'directory') return refusePlugin(`${path}: staging requires a plain folder; nothing was moved.`);
+    return true;
   }
 
   async recover(): Promise<void> {
@@ -35,9 +56,9 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
     });
     await before;
     try {
+      await this.#plain('.registry-stage');
       for (const entry of await this.root.entries(fenced(this.root, '.registry-stage')))
-        if (entry.kind === 'directory' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(entry.name))
-          await this.#recover(entry.name);
+        if (/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(entry.name)) await this.#recover(entry.name);
     } finally {
       release();
     }
@@ -59,34 +80,42 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
     });
     await before;
     const stage = `.registry-stage/${id}`;
-    let moved = false;
+    let staged = false;
     try {
       await this.#recover(id);
       const current = await this.read(id);
       if ((current === undefined ? undefined : await contentHash(current, this.sha256)) !== expected)
         return refusePlugin(`${id}: the plugin changed after review. Review it again.`);
-      if (files === undefined) {
-        await this.#sources.remove(id);
-        return;
-      }
-      if (!(await this.#sources.create(`${stage}/next`, files)))
+      if (files !== undefined && !(await this.#sources.create(`${stage}/next`, files)))
         return refusePlugin(`${id}: a staged plugin already exists.`);
+      staged = true;
+      if (files !== undefined)
+        await this.root.writeText(fenced(this.root, `${stage}/next-hash`), await contentHash(files, this.sha256));
+      else await this.root.makeDirectory(fenced(this.root, stage));
       // Recheck after the staged write: an editor may have saved during it.
       const checked = await this.read(id);
       if ((checked === undefined ? undefined : await contentHash(checked, this.sha256)) !== expected)
         return refusePlugin(`${id}: the plugin changed while its replacement was prepared.`);
       if (current !== undefined) {
         await this.root.rename(fenced(this.root, id), fenced(this.root, `${stage}/before`));
-        moved = true;
+        // Validate the moved folder before deleting it or exposing any replacement. A save can race with rename.
+        const captured = await this.read(`${stage}/before`);
+        if (captured === undefined || (await contentHash(captured, this.sha256)) !== expected)
+          return refusePlugin(`${id}: the plugin changed while it was captured; its backup was kept.`);
       }
-      await this.root.rename(fenced(this.root, `${stage}/next`), fenced(this.root, id));
-      moved = false;
+      if (files !== undefined) {
+        await this.#plain(`${stage}/next`);
+        await this.root.rename(fenced(this.root, `${stage}/next`), fenced(this.root, id));
+        await this.#recover(id);
+      } else {
+        // Only the captured name is removed. An editor recreating <id> keeps that new folder.
+        await this.#plain(`${stage}/before`);
+        await this.root.remove(fenced(this.root, stage));
+      }
+      staged = false;
     } finally {
       try {
-        // If the second rename failed, restore the exact original directory, including its generated listing.
-        if (moved && !(await this.root.lstat(fenced(this.root, id))))
-          await this.root.rename(fenced(this.root, `${stage}/before`), fenced(this.root, id));
-        if (await this.root.lstat(fenced(this.root, stage))) await this.root.remove(fenced(this.root, stage));
+        if (staged) await this.#recover(id);
       } finally {
         release();
       }

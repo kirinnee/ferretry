@@ -83,6 +83,14 @@ export const versionChip = (version: number): string => `v${version}`;
 export function rowChips(installs: readonly RegistryInstall[], matches: readonly OwnedMatch[]): RowChips {
   const [install] = installs;
   if (install !== undefined) {
+    if (install.removed === true)
+      return {
+        version: null,
+        from: {
+          text: 'Removed in Settings › Plugins',
+          title: 'Uninstall forgets this receipt and leaves local plugins untouched.',
+        },
+      };
     if (install.provenance.source === 'public')
       return {
         version: null,

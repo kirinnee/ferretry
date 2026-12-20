@@ -2,7 +2,7 @@ import type { ApprovedPlugin } from '../../../contract/index.ts';
 import { contentHash, type FileSet, type Sha256 } from '../files.ts';
 import type { ApprovalRecord, ApprovedCopies } from '../ports.ts';
 import type { PluginHost } from '../service.ts';
-import type { PluginInstallFolders } from './ports.ts';
+import type { PluginInstallFolders, PluginOrigins } from './ports.ts';
 
 /** An uninstall uses the host's ordinary stop/revoke/remove road. Keep only what a failed transaction must restore. */
 export async function pluginRemoval(
@@ -12,10 +12,13 @@ export async function pluginRemoval(
     readonly folders: PluginInstallFolders;
     readonly approvals: ApprovalRecord;
     readonly copies: ApprovedCopies;
+    readonly origins: PluginOrigins;
     readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan'>;
     readonly sha256: Sha256;
   },
+  owns: () => Promise<boolean> = async () => true,
 ) {
+  const origin = (await deps.origins.all())[id];
   const approved = (await deps.approvals.all())[id];
   const hash = files === undefined ? undefined : await contentHash(files, deps.sha256);
   const rejected = (await deps.approvals.rejected())[id] ?? [];
@@ -33,17 +36,29 @@ export async function pluginRemoval(
     });
   }
   let touched = false;
+  let sourceTaken = false;
   return {
     async apply() {
-      touched = true;
-      if (files !== undefined || approved !== undefined) await deps.host.remove(id);
+      if (!(await owns())) return;
+      if (files !== undefined || approved !== undefined)
+        await deps.host.remove(id, async () => {
+          if (!(await owns())) return false;
+          await deps.folders.replace(id, hash, undefined);
+          sourceTaken = files !== undefined;
+          touched = true;
+        });
+      else {
+        touched = true;
+        await deps.origins.delete(id);
+      }
     },
     async rollback() {
       if (!touched) return;
       const current = await deps.folders.read(id);
       if (current === undefined && files !== undefined) await deps.folders.replace(id, undefined, files);
-      else if (current !== undefined && (await contentHash(current, deps.sha256)) !== hash)
+      else if (current !== undefined && (sourceTaken || (await contentHash(current, deps.sha256)) !== hash))
         throw new Error(`${id}: changed during removal; your changes were kept.`);
+      if (origin !== undefined) await deps.origins.set(origin);
       for (const [hash, copy] of copies) {
         await deps.copies.write(id, hash, copy.files);
         if (copy.client !== undefined) await deps.copies.writeBuilt(id, hash, 'client', copy.client);

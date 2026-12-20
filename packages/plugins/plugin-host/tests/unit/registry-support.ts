@@ -3,6 +3,7 @@ type RegistryProvenance = Parameters<RegistryPreparedPart['apply']>[0]['provenan
 import type { PluginPackage } from '../../contract/registry.ts';
 import { contentHash } from '../../daemon/lib/files.ts';
 import type { PluginInstallFolders } from '../../daemon/lib/registry/ports.ts';
+import type { RegistryPluginOrigin } from '../../contract/state.ts';
 import { pluginPartProvider } from '../../daemon/lib/registry/provider.ts';
 import { PluginHost } from '../../daemon/lib/service.ts';
 import { Supervisor } from '../../daemon/lib/supervisor.ts';
@@ -78,12 +79,23 @@ export function registryRig() {
   };
   const copies = new MemoryCopies();
   const approvals = new MemoryApprovals();
+  const originRecords: Record<string, RegistryPluginOrigin> = {};
+  const origins = {
+    all: async () => ({ ...originRecords }),
+    set: async (origin: RegistryPluginOrigin) => {
+      originRecords[origin.id] = origin;
+    },
+    delete: async (id: string) => {
+      delete originRecords[id];
+    },
+  };
   const launcher = new FakeLauncher();
   const asks = new FakeAsks();
   const host = new PluginHost({
     folders: source,
     copies,
     approvals,
+    origins,
     bundler: new FakeBundler(),
     asks,
     processes: new Supervisor({ launcher, clock: new TestClock(), log: quietLog as never, changed() {}, parked() {} }),
@@ -97,7 +109,7 @@ export function registryRig() {
     changed() {},
     log: quietLog as never,
   });
-  const deps = { ...checks, folders, copies, approvals, host };
+  const deps = { ...checks, folders, copies, approvals, origins, host };
   const registry = pluginPartProvider(deps);
   return {
     ...deps,

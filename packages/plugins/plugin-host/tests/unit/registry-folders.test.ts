@@ -54,6 +54,41 @@ const wrapper = (root: RootHandle, overrides: Partial<RootHandle>): RootHandle =
   });
 
 describe('whole-folder registry writes through the fenced root', () => {
+  test('a conflicting destination preserves the original backup through failure and recovery', async () => {
+    const { root, host } = await memoryRoot();
+    const source = new RootSourceFolders(root);
+    const original = files({ 'manifest.ts': 'original' });
+    await source.create('standup', original);
+    const racing = wrapper(root, {
+      rename: async (from, to) => {
+        if (String(from).endsWith('/next')) {
+          await source.create('standup', files({ 'mine.txt': 'new local folder' }));
+          throw new Error('destination recreated');
+        }
+        await root.rename(from, to);
+      },
+    });
+    const store = new RootPluginInstallFolders(racing, sha256);
+    await expect(store.replace('standup', await hashOf(original), files({ 'manifest.ts': 'new' }))).rejects.toThrow();
+    expect(await source.read('.registry-stage/standup/before')).toMatchObject({ ok: true, files: original });
+    await expect(store.recover()).rejects.toThrow('backup');
+    expect(await source.read('.registry-stage/standup/before')).toMatchObject({ ok: true, files: original });
+    await host.stop();
+  });
+  test('recovery refuses a linked staged backup before moving or deleting anything', async () => {
+    const { root, host } = await memoryRoot();
+    await new RootSourceFolders(root).create('.registry-stage/standup/before', files({ 'manifest.ts': 'old' }));
+    const linked = wrapper(root, {
+      lstat: async path => {
+        const stat = await root.lstat(path);
+        return stat !== undefined && String(path).endsWith('/before') ? { ...stat, kind: 'symlink' as const } : stat;
+      },
+    });
+    await expect(new RootPluginInstallFolders(linked, sha256).recover()).rejects.toThrow('plain');
+    expect(await root.lstat(fenced(root, '.registry-stage/standup/before'))).toBeDefined();
+    expect(await root.lstat(fenced(root, 'standup'))).toBeUndefined();
+    await host.stop();
+  });
   test('stages a whole folder, replaces it, enforces compare-and-swap, then removes it', async () => {
     const { root, host } = await memoryRoot();
     const store = new RootPluginInstallFolders(root, sha256);
@@ -80,6 +115,7 @@ describe('whole-folder registry writes through the fenced root', () => {
       const two = files({ 'manifest.ts': 'next' });
       await source.create('standup', one);
       await source.create('.registry-stage/standup/next', two);
+      await root.writeText(fenced(root, '.registry-stage/standup/next-hash'), await hashOf(two));
       if (point !== 'written-next')
         await root.rename(fenced(root, 'standup'), fenced(root, '.registry-stage/standup/before'));
       if (point === 'moved-next')

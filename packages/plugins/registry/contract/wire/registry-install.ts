@@ -183,6 +183,8 @@ export const RegistryInstallSchema = z.strictObject({
   provenance: RegistryProvenanceSchema,
   target: RegistryInstallTargetSchema,
   destination: z.string().min(1),
+  /** Removed through its owning plugin. Uninstall now forgets this receipt without touching a replacement. */
+  removed: z.literal(true).optional(),
   /** Placeholder → the installer's own secret it was bound to, or `null` when left unbound. */
   secretBindings: RegistrySecretBindingsSchema,
   /** The person chose to stay on this version: the app does not ask about any update. */

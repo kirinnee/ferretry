@@ -12,6 +12,7 @@ import { RuntimePrograms } from './adapters/programs.ts';
 import { webSha256 } from './adapters/sha256.ts';
 import { RootSourceFolders } from './adapters/source-folders.ts';
 import { RootPluginInstallFolders } from './adapters/registry-folders.ts';
+import { StatePluginOrigins } from './adapters/registry-origins.ts';
 import { pluginPartProvider } from './lib/registry/provider.ts';
 import type { PluginInstallFolders } from './lib/registry/ports.ts';
 import type { ApprovedCopies, HalfBundler, SourceFolders } from './lib/ports.ts';
@@ -96,12 +97,14 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
       const folders = options.folders ?? new RootSourceFolders(sourceRoot);
       const copies = options.copies ?? new RootApprovedCopies(downloads);
       const approvals = new StateApprovalRecord(kernel.state);
+      const origins = new StatePluginOrigins(kernel.state);
       const installFolders = options.installFolders ?? new RootPluginInstallFolders(sourceRoot, webSha256);
       const pause = () => new Promise<void>(resolve => void kernel.clock.after(milliseconds(0), resolve));
       const host = new PluginHost({
         folders,
         copies,
         approvals,
+        origins,
         bundler: options.bundler ?? new BunHalfBundler(kernel.spawn, downloads),
         asks: needs.asks,
         processes: supervisor,
@@ -116,6 +119,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         log: kernel.log,
       });
       const registry = pluginPartProvider({
+        origins,
         folders: installFolders,
         approvals,
         copies,
@@ -135,6 +139,9 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         schedule: { onceAfterStart: true },
         run: async () => {
           await installFolders.recover();
+          for (const id of Object.keys(await origins.all()))
+            if ((await folders.mark(id)) === undefined && (await approvals.all())[id] === undefined)
+              await origins.delete(id);
           await programs.prepare();
           await host.boot();
         },

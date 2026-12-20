@@ -44,6 +44,12 @@ const same = (left: unknown, right: unknown): boolean => {
 export class RegistryPartInstalls {
   constructor(private readonly resolve: (kind: string) => RegistryPartProvider | undefined) {}
 
+  async removed(receipts: readonly RegistryPartReceipt[]): Promise<boolean> {
+    for (const receipt of receipts)
+      if ((await this.resolve(receipt.part.kind)?.status?.(receipt)) === 'removed') return true;
+    return false;
+  }
+
   #provider(kind: string): RegistryPartProvider {
     const provider = this.resolve(kind);
     if (provider === undefined || provider.kind !== kind)

@@ -4,6 +4,75 @@ import { contentHash } from '../../daemon/lib/files.ts';
 import { registryRig, partOf, packageOf, provenance, target } from './registry-support.ts';
 import { files, sha256 } from './support.ts';
 
+test('a receipt cannot remove a same-byte local plugin recreated after Settings removal', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  expect(await rig.provider.status!(receipt)).toBeUndefined();
+  const original = rig.source.folders.get('standup')!;
+  await rig.host.remove('standup');
+  expect(await rig.provider.status!(receipt)).toBe('removed');
+  rig.source.folders.set('standup', original);
+  await rig.host.scan();
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  const stale = await rig.provider.prepareRemove(receipt);
+  await stale.apply();
+  await stale.rollback();
+  expect(rig.source.folders.get('standup')).toBe(original);
+  expect(rig.approvals.record.standup).toBeDefined();
+  await rig.host.stop();
+});
+
+test('origin is durable before source exposure and disappears on first-install rollback and Settings removal', async () => {
+  const rig = registryRig();
+  const replace = rig.folders.replace.bind(rig.folders);
+  rig.folders.replace = async (...args) => {
+    expect((await rig.origins.all()).standup).toEqual({
+      id: 'standup',
+      publisher: 'Publisher',
+      item: provenance.itemId,
+      version: 1,
+      digest: provenance.digest,
+    });
+    await replace(...args);
+  };
+  const operation = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+  rig.failNext();
+  await expect(operation.apply({ provenance, bindings: {}, governance: undefined })).rejects.toThrow('after swapping');
+  expect((await rig.origins.all()).standup).toBeDefined();
+  await operation.rollback();
+  expect(await rig.origins.all()).toEqual({});
+  await rig.install();
+  rig.edit('mine.txt', new Uint8Array([1]));
+  expect((await rig.origins.all()).standup).toBeDefined();
+  await rig.host.remove('standup');
+  expect(await rig.origins.all()).toEqual({});
+  await rig.host.stop();
+});
+
+test('adoption rechecks an approval made after preview and never acquires the local plugin', async () => {
+  const rig = registryRig();
+  await rig.install();
+  const retry = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  await expect(retry.apply({ provenance, bindings: {}, governance: undefined })).rejects.toThrow('already have');
+  await rig.host.stop();
+});
+
+test('uninstall deletes the captured folder and keeps a new save during approval cleanup', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  const remove = await rig.provider.prepareRemove(receipt);
+  const saved = files({ 'mine.txt': 'saved during cleanup' });
+  const forget = rig.approvals.delete.bind(rig.approvals);
+  rig.approvals.delete = async id => {
+    rig.source.folders.set(id, saved);
+    await forget(id);
+  };
+  await remove.apply();
+  expect(rig.source.folders.get('standup')).toBe(saved);
+  await rig.host.stop();
+});
+
 describe('registry plugin provider', () => {
   test('an exact retry adopts source left before a ledger crash without writing or erasing the folder on rollback', async () => {
     const rig = registryRig();
