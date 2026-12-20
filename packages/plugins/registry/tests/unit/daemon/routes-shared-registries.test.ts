@@ -14,7 +14,7 @@ const REGISTRY = `cat_${'c'.repeat(22)}`;
 const ITEM = `itm_${'i'.repeat(22)}`;
 const UNDO = `cqu_${'u'.repeat(22)}`;
 const OTHER = `itm_${'o'.repeat(22)}`;
-const PREVIEW = `pcp_${'a'.repeat(24)}`;
+const PREVIEW = `pcp_${'a'.repeat(24)}` as const;
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 
 it('the real code-export route answers the shared contract refusal with the held review id', async () => {
