@@ -332,6 +332,11 @@ export interface HarnessFacts {
    * `codex`). Absent: the harness has no pool the daemon can name, so a ferret on it launches nothing that can be leased.
    */
   readonly historyPool?: string;
+  /**
+   * The provider API host this harness talks to (`api.anthropic.com`), so a connectivity test asks the host a cut ferret used and
+   * no third service. Absent: the harness names none, and no test is run for a ferret on it.
+   */
+  readonly apiHost?: string;
   /** Whether the harness's pane footer reports background terminals (only Codex's does). Absent: it does not, and none is counted. */
   readonly paneReportsBackgroundTerminals?: boolean;
   /**

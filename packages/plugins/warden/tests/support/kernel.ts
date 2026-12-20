@@ -1,4 +1,5 @@
 import { WARDEN_BOOT_RECOVERY } from '../../contract/boot-recovery.ts';
+import { WARDEN_OUTAGES } from '../../contract/outages.ts';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { MemoryStateFolder, fixedClock, type DrivenClock } from '@ferretry/kernel/testing';
@@ -23,6 +24,7 @@ import {
 const WARDEN_STATE_FILES: readonly StateFileDef[] = [
   WARDEN_STATE,
   WARDEN_BOOT_RECOVERY,
+  WARDEN_OUTAGES,
   WARDEN_REPORTS,
   WARDEN_JEV_CHECKS,
   WARDEN_REMEMBERED,

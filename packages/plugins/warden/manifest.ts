@@ -1,4 +1,5 @@
 import { WARDEN_BOOT_RECOVERY } from './contract/boot-recovery.ts';
+import { PROVIDER_HOSTS, WARDEN_OUTAGES } from './contract/outages.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
@@ -251,6 +252,7 @@ export default definePlugin({
     state: [
       WARDEN_STATE,
       WARDEN_BOOT_RECOVERY,
+      WARDEN_OUTAGES,
       WARDEN_REPORTS,
       WARDEN_JEV_CHECKS,
       WARDEN_REMEMBERED,
@@ -295,5 +297,5 @@ export default definePlugin({
   instructions: [{ id: 'reaching-owner', text: 'instructions/reaching-owner.md', when: { role: 'any' } }],
   doctor: ['warden-sweep'],
   // It reads reports and the Jev guard model over the network; it starts wardens (ferrets) through Ferrets, not a process.
-  permissions: { roots: [], network: ['api.typesafe.ai'], spawn: [], secrets: ['JEV_API_KEY'] },
+  permissions: { roots: [], network: ['api.typesafe.ai', ...PROVIDER_HOSTS], spawn: [], secrets: ['JEV_API_KEY'] },
 });

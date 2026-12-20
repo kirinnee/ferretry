@@ -31,6 +31,16 @@ export interface WardenRemedyHost {
   readonly noticeUndelivered?: (ferret: string, reason: string) => void;
   /** A lead's owner-held surface, checked before a courtesy send. Unknown is held. */
   readonly leadHeld?: (ferret: string) => boolean;
+  /**
+   * THE ONE DOOR of every act the Warden does on a ferret (nudge, Escape, stop, restart, resume): why it must not be done now
+   * (the internet is down), or nothing. A refusal does nothing and records no act. An answer that cannot be had is no refusal.
+   */
+  readonly door?: (ferret: string) => Promise<string | undefined>;
+}
+
+/** An act the door refused: nothing was sent and nothing is recorded as a Warden act. */
+export class WardenActRefused extends Error {
+  override readonly name = 'WardenActRefused';
 }
 
 /** Ferrets ANSWERED that it would not start the ferret, before it committed a relaunch: nothing was started. */
@@ -70,7 +80,13 @@ export interface WardenRemedies {
 export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   const { ferrets, conversation, asks, acted } = host;
 
+  /** Why the door refuses this ferret now; a door that cannot answer opens (the machine acts as it did before). */
+  const refusal = async (ferret: string): Promise<string | undefined> =>
+    await host.door?.(ferret).catch(() => undefined);
+
   const act = async (ferret: string, action: string, work: () => Promise<void>): Promise<void> => {
+    const refused = await refusal(ferret);
+    if (refused !== undefined) throw new WardenActRefused(refused);
     try {
       await work();
       acted(ferret, action, 'done');
@@ -225,6 +241,8 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   return {
     remedies,
     stopIf: async (ferret, launch, reason, confirm) => {
+      const refused = await refusal(ferret);
+      if (refused !== undefined) return 'declined';
       try {
         let confirmed = false;
         await ferrets.stop(ferret as FerretId, 'polite', reason, {
@@ -246,6 +264,8 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     },
     // Total, as the auto-revive wants it: a refusal is `{ ok: false }`, never a throw.
     resume: async (ferret, message, origin) => {
+      const refused = await refusal(ferret);
+      if (refused !== undefined) return { ok: false, reason: refused };
       // Fail closed: once Ferrets was asked to start the ferret, anything but its own refusal counts as a revive, so
       // the backoff, the hourly cap and the breaker apply to it. Only the guard (before the call) or a refusal
       // Ferrets answered before it committed a relaunch leaves nothing started.

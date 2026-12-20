@@ -98,6 +98,8 @@ export interface WardenBindings {
   loop: WardenSweepLoop<WardenRunView>;
   stopCheck: WardenStopCheck;
   syncMachineReading: () => Promise<void>;
+  /** The one door of every act (`remedies.ts`): why it must not be done now, or nothing (`190-offline.feature.ts`). */
+  door: (ferret: string) => Promise<string | undefined>;
 }
 
 export function createWardenShared(host: WardenHost) {
@@ -157,6 +159,7 @@ export function createWardenShared(host: WardenHost) {
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
+    door: async ferret => await late.door?.(ferret),
   });
   const fleetNow = async () => await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
   // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all

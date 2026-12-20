@@ -12,4 +12,5 @@ export const CLAUDE_CODE_FACTS: HarnessFacts = {
   transcriptFormat: 'claude',
   catalogHalf: 'claude',
   historyPool: 'claude',
+  apiHost: 'api.anthropic.com',
 };

@@ -12,6 +12,7 @@ export const CODEX_FACTS: HarnessFacts = {
   transcriptFormat: 'codex',
   catalogHalf: 'codex',
   historyPool: 'codex',
+  apiHost: 'api.openai.com',
   paneReportsBackgroundTerminals: true,
   // MEASURED, not assumed: the app-server delivered a reply as many deltas over time (codex-cli 0.174.0, 2026-12-17, a fake model).
   protocol: {
