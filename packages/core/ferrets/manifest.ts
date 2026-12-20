@@ -1,7 +1,7 @@
 import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Bearers, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
-import { type ConfigDef, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
+import { type ConfigDef, SyncObjects, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
 import {
   ArchiveKeeps,
@@ -9,6 +9,7 @@ import {
   CompactionHistoryHook,
   ReplyDraftsHook,
   FerretChanged,
+  FerretStopIntent,
   FerretStopping,
   FerretStarted,
   FerretSignal,
@@ -124,14 +125,12 @@ export default definePlugin({
       { hook: TerminalRoots },
       { hook: FerretChanged },
       { hook: FerretStopping },
+      { hook: FerretStopIntent },
       { hook: FerretStarted },
       { hook: FerretSignal },
       { hook: FerretWake },
     ],
-    takes: [
-      { hook: Bearers, key: 'ferret' },
-      { hook: AgendaContext, key: 'ferrets' },
-    ],
+    takes: [{ hook: Bearers, key: 'ferret' }, { hook: AgendaContext, key: 'ferrets' }, { hook: SyncObjects }],
   },
   // Moves and forks (copying today's reach): a harness home is read through the read-only `harness-history` root, a
   // pane's process tree through `ps` and procfs (tmux joins when the pane preflight is bound, through Terminals' runner).

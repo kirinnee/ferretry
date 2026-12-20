@@ -168,9 +168,14 @@ export const McpSwitchesSchema = z.strictObject({
 });
 export type McpSwitches = z.infer<typeof McpSwitchesSchema>;
 
-/** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is an address without its query, or a program without its arguments. */
+/** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is a web origin, or a program without its arguments. */
 export const McpInventoryServerSchema = z.strictObject({
   id: z.string().min(1).max(128),
+  /** Keyed, opaque catalog-definition identity, stable only while this daemon process runs; absent for its synthetic row. */
+  definitionId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
   name: z.string().min(1).max(256),
   scope: McpScopeSchema,
   harness: HarnessKeySchema,
@@ -543,6 +548,11 @@ export const McpItemSchema = z
     auth: z.literal('oauth').optional(),
     /** On for EVERY runtime of this machine at launch, whatever its profile stack names (a profile cannot subtract it). */
     everywhere: z.literal(true).optional(),
+    /**
+     * PINNED: this server's tools are always loaded into the harness's context, never left behind its tool search (Claude's
+     * own `alwaysLoad`). A harness with no tool search reads nothing of it.
+     */
+    pinned: z.literal(true).optional(),
     oauth: McpOAuthClientSchema.optional(),
     harness: RecordedHarnessKeySchema.optional(),
     clonedFrom: NonEmptyString.optional(),

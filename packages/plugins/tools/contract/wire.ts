@@ -163,3 +163,17 @@ export const ToolNeedAnswerSchema = z.union([
   z.strictObject({ ask: z.string().regex(/^A[1-9][0-9]{0,14}$/u), repeat: z.boolean() }),
 ]);
 export type ToolNeedAnswer = z.infer<typeof ToolNeedAnswerSchema>;
+
+/** One `fy tool need` the owner has not answered, as the Tools page lists it under "Waiting for you": names only. */
+export const ToolNeedRowSchema = z.strictObject({
+  ask: z.string().regex(/^A[1-9][0-9]{0,14}$/u),
+  tool: ToolNameSchema,
+  project: ProjectRefSchema,
+  /** The ferret that asked. */
+  ferret: z.string().min(1).optional(),
+  at: z.string().min(1),
+});
+export type ToolNeedRow = z.infer<typeof ToolNeedRowSchema>;
+
+export const ToolNeedsAnswerSchema = z.strictObject({ needs: z.array(ToolNeedRowSchema) });
+export type ToolNeedsAnswer = z.infer<typeof ToolNeedsAnswerSchema>;

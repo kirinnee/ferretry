@@ -1,5 +1,5 @@
 {
-  "entry": ["src/main.tsx", "src/theme/packs/*/*/*.ts"],
+  "entry": ["src/main.tsx", "src/sync/*.ts", "src/theme/packs/*/*/*.ts"],
   "project": ["src/**/*.{ts,tsx,css}"],
   "ignore": [
     "src/worker/service-worker.ts",
@@ -11,6 +11,7 @@
   ],
   "allowed": {
     "entry:src/main.tsx": "the browser entry point the app shell build bundles from index.html; nothing imports it.",
+    "entry:src/sync/*.ts": "Device Sync's device half (the store, its link keeper, echo and cache) is built ahead of its first screen: the fleet rows and the agenda summary read it in the next change, and until then nothing in production imports it. Each file is an entry so the gap is named here and not hidden.",
     "ignore:src/worker/service-worker.ts": "the service worker is its own bundle: packages/app/scripts/build-release.ts compiles it from this path (sw.verified.js) and the shell registers it by URL.",
     "ignore:src/worker/notifications.ts": "reached only from src/worker/service-worker.ts, the separate worker bundle the production entry never imports.",
     "ignore:src/release/keeper.ts": "reached only from src/worker/service-worker.ts, the separate worker bundle the production entry never imports.",
