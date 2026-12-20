@@ -36,11 +36,14 @@ const nameLine = (item: RegistryFindItem): string =>
 export function listNotes(lists: readonly RegistryFindList[]): readonly string[] {
   const notes: string[] = [];
   for (const list of lists) {
-    if (list.state === 'ready') continue;
+    if (list.state === 'ready') {
+      if (list.note !== undefined) notes.push(`${list.name}: ${list.note}`);
+      continue;
+    }
     const read = list.readAt === undefined ? 'it has not been read yet' : `last read ${list.readAt}`;
     notes.push(
       list.state === 'late'
-        ? `${list.name} is late: ${read}.`
+        ? `${list.name} is late: ${read}.${list.note === undefined ? '' : ` ${list.note}`}`
         : `${list.name} could not be read: ${read}.${list.note === undefined ? '' : ` ${list.note}`}`,
     );
   }

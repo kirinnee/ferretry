@@ -16,7 +16,7 @@ import type { RegistryClient } from '../../lib/registry-client.ts';
 import { readFindPage, refusalOf } from './find-api.ts';
 import { appendPage, type FailureKind, type FindFilter, filterKey } from './find-model.ts';
 
-export interface FindState {
+interface FindState {
   readonly rows: readonly RegistryFindItem[];
   readonly lists: readonly RegistryFindList[];
   readonly next: string | undefined;

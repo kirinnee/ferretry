@@ -93,6 +93,8 @@ describe('lists', () => {
         list('a', { name: 'Alpha', state: 'late' }),
         list('b', { name: 'Beta', state: 'failed', note: 'It did not answer.' }),
         list('c', { name: 'Gamma', state: 'failed', readAt: '2026-12-20T11:59:30Z' }),
+        list('d', { name: 'Delta', note: 'Only the first 5000 items.' }),
+        list('e', { name: 'Echo', state: 'late', readAt: '2026-12-20T11:00:00Z', note: 'It is slow today.' }),
       ],
       NOW,
     );
@@ -101,6 +103,8 @@ describe('lists', () => {
       'Alpha is late: it has not been read yet.',
       'Beta could not be read. It did not answer.',
       'Gamma could not be read: last read just now.',
+      'Delta: Only the first 5000 items.',
+      'Echo is late: last read 1 hour ago. It is slow today.',
     ]);
   });
 

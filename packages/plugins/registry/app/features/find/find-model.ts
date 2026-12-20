@@ -23,16 +23,16 @@ export const FIND_SEARCH_LABEL = 'Search every list';
 export const FIND_PLACEHOLDER = 'Search by name or what it does';
 export const KIND_FILTER_LABEL = 'Kind';
 export const LIST_FILTER_LABEL = 'List';
-export const ALL_KINDS = 'All';
-export const ALL_LISTS = 'Every list';
+const ALL_KINDS = 'All';
+const ALL_LISTS = 'Every list';
 export const DOWNLOADED_FILTER = 'Downloaded';
-export const DOWNLOAD_BUTTON = 'Download';
-export const UPDATE_BUTTON = 'Update';
-export const DOWNLOADED_BADGE = 'Downloaded';
-export const UPDATE_BADGE = 'Update available';
-export const SIGNED_BADGE = 'Signed';
-export const NOT_SIGNED_BADGE = 'Not signed by a person';
-export const SCREENS_BADGE = 'Has screens';
+const DOWNLOAD_BUTTON = 'Download';
+const UPDATE_BUTTON = 'Update';
+const DOWNLOADED_BADGE = 'Downloaded';
+const UPDATE_BADGE = 'Update available';
+const SIGNED_BADGE = 'Signed';
+const NOT_SIGNED_BADGE = 'Not signed by a person';
+const SCREENS_BADGE = 'Has screens';
 export const SHOW_MORE = 'Show more';
 export const LOADING_MORE = 'Loading more…';
 export const LOADING_RESULTS = 'Searching…';
@@ -41,7 +41,7 @@ export const CANNOT_REVIEW = 'This item can’t be reviewed from here yet.';
 export const RESULTS_LABEL = 'Results';
 
 /** The one thing a person can press in an empty or failed state. */
-export interface NextStep {
+interface NextStep {
   readonly label: string;
   readonly action: 'add-registry' | 'clear-filters' | 'retry' | 'check-again';
 }
@@ -71,7 +71,7 @@ const KIND_WORD: Readonly<Record<RegistryPublishedKind, string>> = {
   plugin: 'Plugin',
 };
 
-export const kindWord = (kind: RegistryPublishedKind): string => KIND_WORD[kind];
+const kindWord = (kind: RegistryPublishedKind): string => KIND_WORD[kind];
 
 // ── The filter and the query it makes ───────────────────────────────────────────────────────────
 
@@ -146,7 +146,7 @@ const LIST_TYPE_WORD: Readonly<Record<RegistryFindListType, string>> = {
   public: 'public list',
 };
 
-export const listTypeWord = (type: RegistryFindListType): string => LIST_TYPE_WORD[type];
+const listTypeWord = (type: RegistryFindListType): string => LIST_TYPE_WORD[type];
 
 export function findRow(item: RegistryFindItem): FindRow {
   const badges = [item.signed ? SIGNED_BADGE : NOT_SIGNED_BADGE];
@@ -184,18 +184,22 @@ export function listChips(lists: readonly RegistryFindList[], chosen: string): r
   return chips;
 }
 
-/** One quiet line per list that is late or failed. Never a reason to hide another list's rows. */
+/** One quiet line per list that is late or failed, or has a note of its own. Never a reason to hide another list's rows. */
 export function listLines(lists: readonly RegistryFindList[], nowMs: number): readonly string[] {
   const lines: string[] = [];
   for (const list of lists) {
-    if (list.state === 'ready') continue;
+    if (list.state === 'ready') {
+      // A list may say something even when it is current ("Only the first 5,000 items"): shown as the list gave it.
+      if (list.note !== undefined) lines.push(`${list.name}: ${list.note}`);
+      continue;
+    }
     const read = list.readAt === undefined ? undefined : relativeWords(list.readAt, nowMs);
     if (list.state === 'late') {
-      lines.push(
+      const base =
         read === undefined
           ? `${list.name} is late: it has not been read yet.`
-          : `${list.name} is late: last read ${read}.`,
-      );
+          : `${list.name} is late: last read ${read}.`;
+      lines.push(list.note === undefined ? base : `${base} ${list.note}`);
     } else {
       const base = `${list.name} could not be read${read === undefined ? '' : `: last read ${read}`}.`;
       lines.push(list.note === undefined ? base : `${base} ${list.note}`);

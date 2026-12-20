@@ -147,6 +147,9 @@ describe('the gateway', () => {
 describe('the words', () => {
   test('a ready list says nothing; a failed one says why', () => {
     expect(listNotes([list('mine')])).toEqual([]);
+    expect(
+      listNotes([list('mine', { note: 'Only the first 5000 items.' }), list('mcp', { state: 'late', note: 'Slow.' })]),
+    ).toEqual(['Mine: Only the first 5000 items.', 'MCP Registry is late: it has not been read yet. Slow.']);
     expect(listNotes([list('mcp', { state: 'failed', note: 'It did not answer.' })])).toEqual([
       'MCP Registry could not be read: it has not been read yet. It did not answer.',
     ]);
