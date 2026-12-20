@@ -123,6 +123,25 @@ describe('starting Claude', () => {
     expect([answered.said, prompt.said, off.said]).toEqual([[], [], []]);
   });
 
+  test('starts the same without anybody listening for a report', async () => {
+    const did: string[] = [];
+    const home = {
+      resolve: (name: string) => ({ ok: true, value: name }),
+      writeText: async () => undefined,
+      checkPrivateChain: async () => ({ ok: true }),
+    } as unknown as RootHandle;
+    const runner = {
+      key: 'tmux',
+      start: async () => ok({ handle: '%1', startedAt: '2026-11-01T10:00:00.000Z' }),
+      answerDevChannels: async () => {
+        throw new Error('no pane');
+      },
+    } as unknown as Runner;
+    const started = await startClaudeRun(home, runner, 'f1' as never, built(false, true), handle => did.push(handle));
+    expect(started.ok).toBe(true);
+    expect(did).toEqual(['%1']);
+  });
+
   test("passes on a runner's refusal, and remembers no pane", async () => {
     const { did, start } = world({ refuse: true });
     expect((await start(true)).ok).toBe(false);

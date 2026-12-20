@@ -21,6 +21,7 @@ import {
   codexUpdateAction,
   devChannelsAction,
   modelSwitchAction,
+  modelSwitchShown,
   resumeMenuAction,
   type StartupDialogAction,
   startupDialogAction,
@@ -1213,6 +1214,14 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
       modelSwitchAction(trailing, 'sonnet-5-5'),
       modelSwitchAction('no screen at all', 'sonnet-5-5'),
     ]).deepEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it('should say the screen is up for ANY model, and not for other text', () => {
+    should([
+      modelSwitchShown(screen()),
+      modelSwitchShown('Switch model? is quoted in prose'),
+      modelSwitchShown(''),
+    ]).deepEqual([true, false, false]);
   });
 
   it('should never be answered by the generic startup answer: only a Ferretry-sent switch names the model', () => {
