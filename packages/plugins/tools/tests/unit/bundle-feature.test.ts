@@ -37,6 +37,7 @@ describe('tool bundle wiring', () => {
     // Arrange
     const base = world();
     const preparedNames: string[] = [];
+    const locatedNames: string[] = [];
     let status: 'building' | 'failed' | 'ready' = 'building';
     const subject = createToolBundleProvider({
       packages: base.packages,
@@ -44,15 +45,17 @@ describe('tool bundle wiring', () => {
       projects: async () => PROJECTS,
       change: async (project, work) => await base.service.change(project, work),
       programs: {
-        prepare: flake => {
-          preparedNames.push(flake.ref);
+        prepare: (_flake, name) => {
+          preparedNames.push(name);
         },
-        locate: () =>
-          status === 'ready'
+        locate: (_flake, name) => {
+          if (name !== undefined) locatedNames.push(name);
+          return status === 'ready'
             ? { ok: true, path: '/a/program' }
             : status === 'building'
               ? { ok: false, state: 'building' }
-              : { ok: false, state: 'failed', sentence: 'failed' },
+              : { ok: false, state: 'failed', sentence: 'failed' };
+        },
         forget: () => {},
         state: () => ({ state: 'ready' }),
       },
@@ -60,7 +63,9 @@ describe('tool bundle wiring', () => {
     const prepared = await subject.prepare({ part: part(), target, previous: undefined });
     // Act / Assert
     await expect(prepared.apply(approval)).rejects.toThrow('building');
+    // The build keeps the output that holds THIS command, so it is asked for by the same name it is looked up by.
     expect(preparedNames).toHaveLength(2);
+    expect(preparedNames).toContain(locatedNames[0] as string);
     expect(base.installs.writes).toBe(0);
     status = 'failed';
     await expect(prepared.apply(approval)).rejects.toThrow('failed to build');

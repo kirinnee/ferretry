@@ -18,7 +18,8 @@ export function createToolBundleProvider(
     },
     async build(bundle) {
       // Start every build first. A request never waits minutes: while any is building the entire install is refused.
-      for (const member of bundle.tools) input.programs.prepare(member.manifest.flake);
+      for (const member of bundle.tools)
+        input.programs.prepare(member.manifest.flake, member.manifest.bin ?? member.manifest.name);
       for (const member of bundle.tools) {
         const found = input.programs.locate(member.manifest.flake, member.manifest.bin ?? member.manifest.name);
         if (!found.ok)
