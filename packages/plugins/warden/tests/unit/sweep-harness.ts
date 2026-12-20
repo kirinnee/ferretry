@@ -12,6 +12,7 @@ import {
   type AgendaBoardInput,
   defaultWardenConfig,
   type JevJudgementNode,
+  type LadderLook,
   type WardenAgendaWrite,
   WardenAutoMoveService,
   type WardenAnomalyKind,
@@ -295,6 +296,8 @@ export function harness(
     readonly jevChecksFail?: 'append' | 'recent';
     /** Whether the liveness monitor has stopped seeing. The port is absent unless a test sets it. */
     readonly monitorStalled?: () => boolean;
+    /** Where the reflex stands with one ferret, as the status route reads it. */
+    readonly ladderStep?: (sessionId: string) => LadderLook | undefined;
     /** The owner-path sink to record into, when a second harness continues a scenario; a new one otherwise. */
     readonly sink?: OwnerSink;
   } = {},
@@ -420,6 +423,7 @@ export function harness(
     fleet: {
       fleet: async () => fleet,
       ...(options.monitorStalled === undefined ? {} : { monitorStalled: options.monitorStalled }),
+      ...(options.ladderStep === undefined ? {} : { ladderStep: options.ladderStep }),
     },
     spawner: {
       spawn: async request => {

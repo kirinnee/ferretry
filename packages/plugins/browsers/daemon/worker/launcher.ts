@@ -1,6 +1,11 @@
 import { createServer } from 'node:net';
 import { milliseconds } from '@ferretry/std';
-import { type BrowserMode, type BrowserProxyStatus, DEFAULT_BROWSER_IDENTITY } from '../../contract/index.ts';
+import {
+  type BrowserMode,
+  type BrowserProxyStatus,
+  DEFAULT_BROWSER_IDENTITY,
+  isRemoteBrowserMachine,
+} from '../../contract/index.ts';
 import type { ResolvedBrowserPorts } from '../proxy/wire/ports.ts';
 import {
   type StealthLaunch,
@@ -55,6 +60,10 @@ const AGENT_BROWSER_HOLDER = 'agent-browser';
  * which on a desktop host is the operator's real session — and the composition root closes it at shutdown.
  */
 export interface SessionBrowserModeOptions {
+  /** The machine this identity's profile lives on (`browsers.yaml` `machine`); absent or `local` means this one. */
+  readonly machine?: (identity: string) => string | undefined;
+  /** Whether a named worker is linked right now. Absent: no worker is known to this daemon yet, so every name is `unknown`. */
+  readonly machineState?: (machine: string) => MachineState;
   /**
    * Why the worker cannot start on this host (no worker beside the daemon, no Node for a source checkout), checked
    * BEFORE the profile is leased like today's `worker.kind === 'missing'`; `undefined` when it can.
@@ -109,6 +118,24 @@ export interface SessionBrowserModeOptions {
   readonly shutdownTimeoutMs?: number;
 }
 
+/** What this daemon knows of a named machine: its worker's link is up, it was seen and is down, or it has never been seen. */
+export type MachineState = 'online' | 'offline' | 'unknown';
+
+/**
+ * Why an identity cannot launch where its profile lives, or `undefined` when it is here. A profile lives on exactly one
+ * machine and a launch never quietly falls back to this one: that would make a second copy of the profile. The sentence
+ * always names the machine, and a machine that IS online still refuses until the remote browser is built (piece 30).
+ */
+export function machineRefusal(identity: string, machine: string | undefined, state: MachineState): string | undefined {
+  if (!isRemoteBrowserMachine(machine)) return undefined;
+  const where = `The ${identity} browser identity lives on the machine "${machine}"`;
+  if (state === 'unknown')
+    return `${where}, which this daemon does not know. Link that worker, or set machine: local in browsers.yaml to use it here.`;
+  if (state === 'offline')
+    return `${where}, which is offline. Bring it back online, or set machine: local in browsers.yaml to use it here.`;
+  return `${where}, which is online, but remote browsers are not built yet.`;
+}
+
 /** The sentence a pipe-transport launch is refused with, before anything is leased or spawned. */
 export const PIPE_TRANSPORT_REFUSAL =
   "The browser's DevTools pipe is not available in this build: the browser worker is a process of its own, and " +
@@ -143,6 +170,14 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
     viewport: { readonly width: number; readonly height: number },
     identity: string = DEFAULT_BROWSER_IDENTITY,
   ): Promise<BrowserAutomation> {
+    // Where the profile lives comes first: a remote identity needs nothing from this machine, and is never launched on it.
+    const machine = this.modes.machine?.(identity);
+    const elsewhere = machineRefusal(
+      identity,
+      machine,
+      isRemoteBrowserMachine(machine) ? (this.modes.machineState?.(machine) ?? 'unknown') : 'unknown',
+    );
+    if (elsewhere !== undefined) throw new BrowserControlError('launch_failed', elsewhere);
     // Both preconditions are checked BEFORE the profile is leased: a machine with no worker or no browser has
     // nothing to clean up, and the refusal is the one plain sentence that names the fix.
     const noWorker = this.modes.workerRefusal?.();

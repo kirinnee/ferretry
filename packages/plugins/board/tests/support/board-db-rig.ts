@@ -7,6 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { bunWorkers, systemClock, workersFor, state } from '@ferretry/kernel/host';
 import type { StateFileDef, WorkersPort } from '@ferretry/kernel/contract';
+import type { CallOptions } from '@ferretry/kernel/worker-db';
 import { BoardDbFile } from '../../contract/board-db.ts';
 import { type BoardDb, type LazyBoardDb, lazyBoardDb } from '../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from '../../daemon/adapters/store/sqlite-task-store.ts';
@@ -21,6 +22,8 @@ export interface BoardDbRig {
   readonly db: BoardDb;
   readonly store: SqliteTaskStore;
   readonly warnings: string[];
+  /** A test's hook: runs after each `read` has answered and before its caller sees the answer (a commit that races it). */
+  readonly hooks: { afterRead?: (sql: string) => Promise<void> };
   /** Sets the clock the store stamps a restarted archive with (epoch ms); the real time until set. */
   setNow(epochMs: number): void;
   /** A store over the same file with its own counters: what a restarted daemon builds. */
@@ -40,14 +43,17 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
   const calls: string[] = [];
   const warnings: string[] = [];
   let nowMs: number | undefined;
+  const hooks: BoardDbRig['hooks'] = {};
   const opened: LazyBoardDb[] = [];
   const build = () => {
     const lazy = lazyBoardDb({ workers, clock: systemClock() });
     opened.push(lazy);
     const db: BoardDb = {
-      read: (sql, params, options) => {
+      read: async <Row>(sql: string, params?: readonly unknown[], options?: CallOptions) => {
         calls.push(sql);
-        return lazy.read(sql, params, options);
+        const answer = await lazy.read<Row>(sql, params, options);
+        await hooks.afterRead?.(sql);
+        return answer;
       },
       page: (sql, params, options) => {
         calls.push(sql);
@@ -80,6 +86,7 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
     db: first.db,
     store: first.store,
     warnings,
+    hooks,
     setNow: (epochMs: number) => {
       nowMs = epochMs;
     },
