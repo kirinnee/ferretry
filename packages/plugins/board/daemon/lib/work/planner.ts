@@ -59,6 +59,12 @@ export interface PlannerPorts {
    * roster. It throws when any source cannot answer for all its roles: capacity is then UNKNOWN for the tick, never "no rounds".
    */
   readonly roles: (live: ReadonlySet<string>) => Promise<readonly RoundRole[]>;
+  /**
+   * How many ferrets STARTING each of these tasks runs in all (D6: the plan counts every ferret a start launches: the helper, and for a
+   * make task that kept a run its builder or fixer and its reviewers). A task a taker cannot weigh is absent (one ferret). It throws
+   * when a source cannot answer: capacity is then UNKNOWN for the tick, like the round roles. Absent: nobody weighs, every start is one.
+   */
+  readonly startFerrets?: (tasks: readonly TaskId[]) => Promise<ReadonlyMap<TaskId, number>>;
   /** The open ask of each task that has one. */
   readonly asks: () => Promise<ReadonlyMap<string, string>>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
@@ -98,11 +104,11 @@ export interface WorkPlanReport {
   /** Projects this pass left alone (nothing started, stalled or resumed there) and why: one project never stops the others. */
   readonly closed: readonly { readonly project: string; readonly why: string }[];
   /**
-   * The make tasks at `work` that a LIVE ferret holds, from the tick's one roster (absent when there are none): the dispatcher asks, for
-   * each, whether the rounds the board's own pause ended should start again. A running task is never in the plan's assignments, so this is
-   * the only list that names it.
+   * The tasks at `work` that carry the scheduler's pause mark (absent when there are none): the dispatcher re-sends the stop of a pause
+   * whose stop never landed, and clears the mark of one the plan no longer asks for (a paused task nobody holds is an ordinary ready task:
+   * only the plan resumes it).
    */
-  readonly holding?: readonly TaskId[];
+  readonly marked?: readonly TaskId[];
 }
 
 const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept'> = {
@@ -122,8 +128,8 @@ interface Computed {
   readonly unread: Unread;
   /** The projects left alone this pass, each with why (lanes unreadable, or a money figure the scheduler cannot hold). */
   readonly closed: ReadonlyMap<string, string>;
-  /** The make tasks at work a live ferret holds. */
-  readonly holding: readonly TaskId[];
+  /** The tasks at work that carry the scheduler's pause mark. */
+  readonly marked: readonly TaskId[];
 }
 
 /** The lane sets of some projects, read one project at a time: the ones that could be read, and the sentence why for each that could not. */
@@ -278,7 +284,7 @@ export class WorkPlanner {
       resumed: [...wrote.resumed],
       refused: pass.refused,
       closed: closedList(computed.closed),
-      ...(computed.holding.length === 0 ? {} : { holding: computed.holding }),
+      ...(computed.marked.length === 0 ? {} : { marked: computed.marked }),
     };
   }
 
@@ -362,6 +368,8 @@ export class WorkPlanner {
     const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
     const roles = await this.readRoles(live, say);
     if ('problem' in roles) return roles;
+    const weights = await this.readStartFerrets(workTasks, live, say);
+    if ('problem' in weights) return weights;
     const [lanes, asks] = await Promise.all([
       this.readLanes([...new Set([...projects, ...targets])]),
       this.ports.asks(),
@@ -374,6 +382,7 @@ export class WorkPlanner {
       index,
       laneSets: lanes.sets,
       holdings,
+      startFerrets: weights,
       keep: mustStayStalled(workTasks, held, work, spent.unread),
       asks,
       work,
@@ -402,16 +411,40 @@ export class WorkPlanner {
       byId,
       unread: spent.unread,
       closed,
-      holding: workTasks
-        .filter(
-          task =>
-            task.work.kind === 'make' &&
-            task.work.stage === 'work' &&
-            task.assignee !== null &&
-            live.has(task.assignee),
-        )
+      marked: workTasks
+        .filter(task => task.work.stage === 'work' && task.work.paused !== undefined)
         .map(task => task.id),
     };
+  }
+
+  /**
+   * What starting each READY make task (at work, or stalled and waiting for a slot) runs in all, for the tasks nobody holds (the plan only assigns those). A source that cannot
+   * answer leaves the tick with no figure to plan on: nothing is assigned on a guess of one ferret.
+   */
+  private async readStartFerrets(
+    workTasks: readonly WorkTask[],
+    live: ReadonlySet<string>,
+    say: BoardDiagnostics,
+  ): Promise<ReadonlyMap<TaskId, number> | { readonly problem: string }> {
+    const ask = this.ports.startFerrets;
+    if (ask === undefined) return new Map();
+    const ready = workTasks
+      .filter(
+        task =>
+          task.work.kind === 'make' &&
+          // a task waiting for a slot (stalled, going back to work) is weighed like one at work: the plan resumes it by the same fit
+          (task.work.stage === 'work' || (task.work.stage === 'stalled' && task.work.resumeTo === 'work')) &&
+          (task.assignee === null || !live.has(task.assignee)),
+      )
+      .map(task => task.id);
+    if (ready.length === 0) return new Map();
+    try {
+      return await ask(ready);
+    } catch (error) {
+      const why = wordsOf(error);
+      say.warn(`the planner could not read how many ferrets a start runs: ${why}`);
+      return { problem: `start weights unknown, so nothing was planned: ${why}` };
+    }
   }
 
   /**

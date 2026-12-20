@@ -341,6 +341,23 @@ describe('live round ferrets', () => {
   });
 });
 
+describe('what a start runs in all (D6)', () => {
+  test('a leaf card carries the weight of its start; one with none, a weight of one and a lead card are one ferret', () => {
+    const tasks = [make('F1'), make('F2'), make('F3'), make('F4')];
+    const parent = { ...make('F5'), parent: null };
+    const child = { ...make('F6'), parent: { id: 'F5', machine: MACHINE } as never };
+    const startFerrets = new Map([
+      ['F1', 4],
+      ['F2', 1],
+      ['F5', 6],
+    ]);
+    const result = input([...tasks, parent, child], { startFerrets });
+    const of = (name: string) => result.cards.find(card => card.id === name);
+    expect(of('F1')?.ferrets).toBe(4);
+    for (const name of ['F2', 'F3', 'F5']) expect(of(name) && 'ferrets' in (of(name) as object)).toBe(false);
+  });
+});
+
 describe('blocks', () => {
   test('a dependency on an unfinished task is open; one the target freed is not', () => {
     const target = make('F1');

@@ -11,7 +11,8 @@
  *
  * - `keep`: nothing to do (the holder runs, or there is nothing to pause, or a lead holds it and is only told: D14).
  * - `pause-stop`: an emergency takes the slot: mark the task paused and stop the holder politely (the slot frees).
- * - `resume`: the paused holder goes on (a make task's rounds start again with a fresh run: an ordinary `start`).
+ * - `resume`: the paused holder goes on, only because the PLAN assigned the task a slot (a make task's rounds start again with a fresh
+ *   run: an ordinary `start`, taken only for a run the scheduler itself ended; an explicit stop of the rounds parks the task instead).
  * - `replace`: a new helper under the next start key (it starts its own rounds).
  * - `hand-to-lead`: ONCE, the task goes back to its lead with the reason (parked, nobody holds it), and nothing is started on it again.
  *
@@ -50,7 +51,7 @@ export interface HolderFacts {
 }
 
 /** Why a task goes back to its lead. */
-export type HandBack = 'finished' | 'stopped' | 'paused' | 'failed';
+export type HandBack = 'finished' | 'stopped' | 'paused' | 'failed' | 'rounds-stopped';
 
 export type HolderDecision =
   | { readonly action: 'keep' }

@@ -15,19 +15,24 @@
  * - A HELPER always has a parent, its topic's lead (Part M's lineage reads `parent` alone). A task with no lead is refused.
  * - What becomes of the FERRET THAT HOLDS a task is ONE decision, `holderAction` (holder-action.ts), and this class only executes it: keep,
  *   pause-stop, resume, replace or hand-to-lead. No other method here holds a rule about a holder, and none reads a run's state.
- * - THE BOARD NEVER KEEPS A LOOPS RUN HELD ACROSS A HOLDER CHANGE. An emergency that needs a make task's slot lets the round in progress
- *   END (a `pause` order, the after-round order), then STOPS the run (a `stop` order: run ended, rounds ledger kept), and only then
- *   stops the holder. Everything after is an ordinary start: the SAME holder resumed sends `start` (a fresh run on the same task, reading
- *   the kept ledger), a REPLACED holder's new helper starts its own rounds, a task handed to the lead has no run and a lead the task is
- *   assigned to starts rounds when it chooses. There is no "held" run for any of them to find.
- * - THE LEVEL RULE (round 4): no sequence of ticks may strand a live holder whose rounds the board's own pause ended (the plan is
- *   memoryless: an emergency can be withdrawn after the `pause` order, a holder resumed, a helper replaced). So EVERY tick, for every
- *   make task at `work` a LIVE helper holds that is not preempted this tick, the board sends the taker an idempotent `start`. The taker
- *   restarts only a run the board's own pause ended (a `round_run_pauses` row exists for its generation, before the first round
- *   included) and answers `idle` for everything else: a run the lead, the owner or the Warden stopped is NEVER restarted by this rule.
- *   A restart the run's own checks refuse (the spend gate, a changed config) is told to the holder in words, not only tallied.
- * - PAUSING pauses the task's work, never a lead session: a make or watch task's rounds are asked once (a round ends at its end and its
- *   run is stopped), a helper is then stopped politely (and RESUMED when a slot frees), and a lead is only told.
+ * - ONE RULE for the work of a task an emergency preempts, LEVEL-TRIGGERED (read afresh every tick, so no order of ticks, restarts or
+ *   crashes can leave a state no later tick sees):
+ *   1. PAUSE: while the plan preempts a task F and anything of F's work is still live, every tick the board asks the helper to
+ *      `stop('polite')` and, for a make task, the round runner to stop AT THE END OF ITS ROUND (the `pause` order, then the `stop`
+ *      order once the round ended). F gets `work.paused {at, for}` once. The lead session is never stopped. Nothing of F stays live
+ *      once the pause completes: there is no "live helper whose rounds are stopped".
+ *   2. RESUME is ONLY through `plan.assign`: a paused task is an ordinary ready task, so it resumes only when the plan gives it a slot,
+ *      and the plan counts EVERY ferret the start launches (the helper, and for a make task its round roles). The dispatch then resumes
+ *      the same helper (or starts a fresh one) and, for a make task, sends the taker `start`. NO start of any kind happens outside
+ *      `plan.assign`.
+ *   3. AN EXPLICIT STOP WINS: only a pause the scheduler ENDED (read from the run's own end row) is resumable. A run the lead, the owner
+ *      or the Warden stopped answers `explicit` to the start, and the task is parked (the mark clears, nobody holds it).
+ *   4. INTERRUPTED OR WITHDRAWN: a daemon that died between the mark and the stop re-sends the stop next tick while the plan still
+ *      preempts F; if the plan no longer preempts F and F's work is still live (the stop never landed), the mark is cleared and nothing is
+ *      stopped.
+ *   The round_run_pauses statement (Loops) stays, append-only; the pause request is still recorded there, but it is no longer a cause.
+ *   Declared gap: Ferrets records a stop without its actor, so the owner stopping a HELPER in the instant between the mark and the
+ *   board's own polite stop reads as the scheduler's pause (a run's end carries its cause, a helper's does not).
  * - An end somebody CHOSE (`signal done`, the owner's stop) is handed to the lead once, never replaced; a crash is replaced at most
  *   {@link MAX_REPLACEMENTS} times; a refused resume is decided once. The old ferret, if revived, is no longer the assignee.
  * - An emergency waits for the ferret it pauses to be gone before its own start, so capacity is never exceeded while a polite
@@ -86,8 +91,8 @@ export interface Dispatchable {
   readonly spendUnread?: true | undefined;
   readonly kept: readonly TaskId[];
   readonly closed: readonly { readonly project: string; readonly why: string }[];
-  /** The make tasks at work that a live ferret holds (the plan never assigns a running task, so this is the only list that names it). */
-  readonly holding?: readonly TaskId[] | undefined;
+  /** The tasks at work that carry the scheduler's pause mark (a stop that never landed is re-sent, a mark nobody asks for is cleared). */
+  readonly marked?: readonly TaskId[] | undefined;
 }
 
 export interface DispatchPorts {
@@ -175,8 +180,6 @@ class Tally {
   readonly refused: { task: TaskId; why: string }[] = [];
   /** The tasks a taker took a pause for whose work still runs until its round ends (the slot is not free yet). */
   readonly running = new Set<TaskId>();
-  /** The tasks whose rounds the level rule has already asked about this pass (once each, however many lists name them). */
-  readonly levelled = new Set<TaskId>();
   freed = false;
 
   get acted(): number {
@@ -245,10 +248,9 @@ export class WorkDispatcher {
         }
         await this.assign(each, report, live, waiting.get(each.card), tally);
       }
-      // THE LEVEL RULE: a live helper whose rounds the board's own pause ended is never left without them, whatever the ticks before did.
+      // A pause nobody asks for any more (and whose stop never landed) is taken back: nothing is stopped.
       const preempted = new Set(made.preempt.map(each => each.pause));
-      const holding = [...(report.holding ?? []), ...made.assign.map(each => each.card)];
-      for (const id of holding) await this.restartRounds(id, report, live, preempted, tally);
+      for (const id of new Set(report.marked ?? [])) await this.withdraw(id, preempted, tally);
     } catch (error) {
       this.ports.diagnostics.warn(`the dispatch could not finish: ${wordsOf(error)}`);
       tally.held ??= `the dispatch could not finish: ${wordsOf(error)}`;
@@ -284,6 +286,12 @@ export class WorkDispatcher {
   }
 
   // ── pause: an emergency takes a slot ─────────────────────────────────────────────────────────────────────────────
+  /**
+   * ONE tick of the pause rule for one preempted task (level-triggered: it is asked again every tick while the plan preempts the task
+   * and any of its work lives, and every order here is idempotent). The task's WHOLE work ends politely: its rounds stop at the end of
+   * the round in progress and a run whose round ended is stopped (never kept held), and its helper is stopped politely at once, the mark
+   * written first and once. A lead's session is never stopped: the lead is told, once.
+   */
   private async pause(each: Preemption, live: ReadonlySet<string>, tally: Tally): Promise<void> {
     const id = each.pause;
     try {
@@ -292,31 +300,28 @@ export class WorkDispatcher {
         tally.refused.push({ task: id, why: 'it is no longer a task at work, so there is nothing to pause' });
         return;
       }
-      // Already paused and still stopping: it is told once, never again on every plan until its ferret is gone.
-      if (task.work.paused !== undefined) return;
       const why = `paused for the emergency ${formatTaskRef({ id: each.for })}`;
       const holder = await this.holderOf(task, live);
-      // The rounds of a make or watch task are asked, never those of a task a live lead holds. The pause order is idempotent: its
-      // answer says whether the round is still running (the emergency waits, the slot is not free yet) or has ended, and a run whose
-      // round has ended is STOPPED here, never kept held.
+      // The rounds of a make or watch task are asked, never those of a task a live lead holds. The pause order is idempotent: its answer
+      // says whether the round is still running (the emergency waits, the slot is not free yet) or has ended, and a run whose round has
+      // ended is STOPPED here with the emergency named (the scheduler's own end), never kept held.
       let ended = false;
+      let running = false;
       if (isOrderedKind(task.work.kind) && asksRounds(holder)) {
         const answer = await this.order(task, 'helper', 'pause', why, each.for, tally);
         if (answer.kind === 'taken' && answer.running) {
-          tally.paused.push({ task: id, for: each.for });
           tally.running.add(id);
-          return;
-        }
-        if (answer.kind === 'taken') {
+          running = true;
+        } else if (answer.kind === 'taken') {
           await this.order(task, 'helper', 'stop', `${why}: its round ended, so its run stops`, each.for, tally);
           ended = true;
         }
       }
       const decision = holderAction({ want: 'pause', holder, starts: task.work.starts ?? 0 });
-      // Nothing of it runs but its holder: stopped politely, and the pause mark says it goes on when a slot is free.
+      // Its holder is stopped politely as well, the same tick, and the pause mark says it goes on only when the plan gives it a slot.
       if (decision.action === 'pause-stop')
         return await this.stopHelper(task, task.assignee as string, each.for, why, tally);
-      return await this.keepPaused(task, holder, ended, each.for, tally);
+      return await this.keepPaused(task, holder, ended || running, each.for, tally);
     } catch (error) {
       this.ports.diagnostics.warn(`the dispatch could not pause &${id}: ${wordsOf(error)}`);
       tally.refused.push({ task: id, why: `it could not be paused: ${wordsOf(error)}` });
@@ -332,11 +337,11 @@ export class WorkDispatcher {
     return { state: 'ended', end: await this.ports.ferrets.endOf(ferret) };
   }
 
-  /** A pause that changes nothing: a lead is only told, a run just stopped has its slot free, and nothing running is no pause. */
+  /** A pause that changes nothing to stop: a lead is only told, a run just stopped or ending has its slot free or coming, and nothing running is no pause. */
   private async keepPaused(
     task: WorkTask,
     holder: HolderState,
-    ended: boolean,
+    ordered: boolean,
     emergency: TaskId,
     tally: Tally,
   ): Promise<void> {
@@ -344,11 +349,16 @@ export class WorkDispatcher {
       // The lead's session is never stopped: the lead is told to set the task down, and the emergency waits for it.
       await this.say(task.assignee as string, leadPauseNote(task, emergency), `work-pause:${task.id}:${emergency}`);
       tally.waiting.push({ task: task.id, for: emergency, why: 'waiting on lead' });
-    } else if (ended) tally.paused.push({ task: task.id, for: emergency });
-    else tally.refused.push({ task: task.id, why: 'no ferret of it is running, so there is nothing to pause' });
+    } else if (ordered) tally.paused.push({ task: task.id, for: emergency });
+    else if (task.work.paused === undefined)
+      tally.refused.push({ task: task.id, why: 'no ferret of it is running, so there is nothing to pause' });
   }
 
-  /** Marks the task paused, THEN stops its helper politely; a stop that fails takes the mark back (the ferret still runs). */
+  /**
+   * Marks the task paused ONCE, THEN stops its helper politely (again every tick while it lives and the plan still preempts the task: a
+   * daemon that died between the mark and the stop is finished by the next tick). A stop that fails takes back a mark THIS call wrote
+   * (the ferret still runs); a mark already there stays, and the stop is tried again next tick.
+   */
   private async stopHelper(
     task: WorkTask,
     holder: string,
@@ -356,30 +366,62 @@ export class WorkDispatcher {
     why: string,
     tally: Tally,
   ): Promise<void> {
-    const now = this.ports.now();
-    const marked = await this.write(task.id, current =>
-      current.assignee !== holder || current.work.stage !== 'work'
-        ? undefined
-        : withEvent(
-            { ...current, work: { ...current.work, paused: { at: now, for: emergency } } },
-            { type: 'note', text: `${why}: its ferret stops politely and goes on when a slot is free` },
-            { now, actor: SCHEDULER_ACTOR },
-          ),
-    );
-    if (!marked) {
-      tally.refused.push({ task: task.id, why: 'it changed hands before it could be paused' });
-      return;
+    const fresh = task.work.paused === undefined;
+    if (fresh) {
+      const now = this.ports.now();
+      const marked = await this.write(task.id, current =>
+        current.assignee !== holder || current.work.stage !== 'work'
+          ? undefined
+          : withEvent(
+              { ...current, work: { ...current.work, paused: { at: now, for: emergency } } },
+              { type: 'note', text: `${why}: its ferret stops politely and goes on when the plan gives it a slot` },
+              { now, actor: SCHEDULER_ACTOR },
+            ),
+      );
+      if (!marked) {
+        tally.refused.push({ task: task.id, why: 'it changed hands before it could be paused' });
+        return;
+      }
     }
     try {
       await this.ports.ferrets.stop(holder, 'polite', `${why}: ${formatTaskRef({ id: task.id })}`);
     } catch (error) {
-      await this.write(task.id, current =>
-        current.work.paused === undefined ? undefined : { ...current, work: unpaused(current.work) },
-      ).catch(() => false);
+      if (fresh)
+        await this.write(task.id, current =>
+          current.work.paused === undefined ? undefined : { ...current, work: unpaused(current.work) },
+        ).catch(() => false);
       throw error;
     }
+    if (!fresh) return;
     tally.paused.push({ task: task.id, for: emergency });
     tally.freed = true;
+  }
+
+  /**
+   * The plan no longer preempts a task that carries the pause mark: if its ferret is STILL LIVE (the polite stop never landed) the mark is
+   * cleared and nothing is stopped; with nobody live, the task is an ordinary ready task and only `plan.assign` resumes it.
+   */
+  private async withdraw(id: TaskId, preempted: ReadonlySet<TaskId>, tally: Tally): Promise<void> {
+    if (preempted.has(id)) return;
+    try {
+      const task = await this.ports.task(id);
+      if (task === undefined || !isWorkTask(task) || task.work.paused === undefined || task.assignee === null) return;
+      if (!(await this.ports.live()).has(task.assignee)) return;
+      const ferret = task.assignee;
+      const now = this.ports.now();
+      await this.write(id, current =>
+        current.assignee !== ferret || current.work.paused === undefined
+          ? undefined
+          : withEvent(
+              { ...current, work: unpaused(current.work) },
+              { type: 'note', text: 'the emergency it was paused for is over, and its ferret still runs: it goes on' },
+              { now, actor: SCHEDULER_ACTOR },
+            ),
+      );
+    } catch (error) {
+      this.ports.diagnostics.warn(`the dispatch could not clear the pause of &${id}: ${wordsOf(error)}`);
+      tally.refused.push({ task: id, why: `its pause could not be cleared: ${wordsOf(error)}` });
+    }
   }
 
   // ── start: the plan's assignments ────────────────────────────────────────────────────────────────────────────────
@@ -433,59 +475,6 @@ export class WorkDispatcher {
     if (task.assignee !== null && (await this.ports.live()).has(task.assignee)) return true;
     // Never "true" for the kind alone: only while a role of its rounds is live.
     return isOrderedKind(task.work.kind) && (await this.ports.roundsLive(victim));
-  }
-
-  /**
-   * THE LEVEL RULE: a make task a LIVE helper holds, not preempted this tick, is sent an idempotent `start`. The taker takes it only
-   * for a run the board's own pause ended (one restart per ended run) and says `idle` for anything else, so a run that is going, a task
-   * with none and a run the lead, the owner or the Warden stopped are untouched and silent. A restart REFUSED by the run's own checks
-   * (the spend gate, a changed config) is told to the holder in words, once per reason. The holder is read from this tick's roster, so
-   * a ferret started or resumed by this very pass is never asked about.
-   */
-  private async restartRounds(
-    id: TaskId,
-    report: Dispatchable,
-    live: ReadonlySet<string>,
-    preempted: ReadonlySet<TaskId>,
-    tally: Tally,
-  ): Promise<void> {
-    if (preempted.has(id) || tally.levelled.has(id)) return;
-    tally.levelled.add(id);
-    try {
-      const task = await this.ports.task(id);
-      if (task === undefined || !isWorkTask(task) || task.work.kind !== 'make' || task.work.paused !== undefined)
-        return;
-      if (this.ineligible(task, report) !== undefined) return;
-      const holder = await this.holderOf(task, live);
-      // A lead that holds the task runs its own rounds, and the board never asked them to pause.
-      if (holder.state !== 'live' || !asksRounds(holder)) return;
-      if (tally.acted >= MAX_STARTS_PER_PASS) {
-        tally.refused.push({
-          task: id,
-          why: `a pass starts at most ${MAX_STARTS_PER_PASS}: its rounds wait for the next plan`,
-        });
-        return;
-      }
-      const ref = formatTaskRef({ id });
-      const answer = await this.order(
-        task,
-        'helper',
-        'start',
-        `the emergency for ${ref} is over: its rounds go on`,
-        undefined,
-        tally,
-      );
-      if (answer.kind !== 'refused' || answer.idle) return;
-      tally.refused.push({ task: id, why: answer.why });
-      await this.say(
-        task.assignee as string,
-        restartRefusedNote(task, answer.why, this.ports.bin),
-        `work-restart:${id}:${answer.why}`,
-      );
-    } catch (error) {
-      this.ports.diagnostics.warn(`the dispatch could not restart the rounds of &${id}: ${wordsOf(error)}`);
-      tally.refused.push({ task: id, why: `its rounds could not be restarted: ${wordsOf(error)}` });
-    }
   }
 
   /** What the plan's assignment of a task whose holder is a helper comes to: ONE decision (`holderAction`), executed here. */
@@ -578,17 +567,55 @@ export class WorkDispatcher {
   }
 
   /**
-   * A paused helper goes on: ITS ferret is resumed, never a new one, and the mark clears; the rounds of a make task start again as an
-   * ordinary `start` (the run was stopped when its round ended, so this is a fresh run reading the kept ledger). A resume that is
-   * REFUSED is decided here, once: the pause clears and the end's own rule applies (a chosen end goes to the lead, a crash is
-   * replaced); the scheduler's own stop that could not be resumed goes to the lead saying so. It is never left for the next tick to
-   * refuse again.
+   * A paused task goes on, only because the PLAN assigned it a slot (the plan counted every ferret the start launches). A make task's
+   * rounds are asked FIRST, as an ordinary `start` (a fresh run reading the kept ledger), so nothing is paid for before the answer:
+   *
+   * - taken: the run is going, and the SAME helper is resumed, never a new one (a resume that is refused is decided once, below);
+   * - `explicit`: the run was ended by someone's own stop (the lead, the owner, the Warden), so the scheduler never undoes it: the task
+   *   is parked, handed back to its lead with the words, the mark cleared and nobody woken;
+   * - refused for now (the rounds are still ending, the spend gate, a changed config): nothing is resumed and the mark stays; the lead is
+   *   told once per reason and the next tick asks again while the plan still assigns the task;
+   * - idle (no run to start, nothing running a watch): the helper is resumed alone, and starts rounds when it chooses.
+   *
+   * A resume that is REFUSED is decided here, once: the pause clears and the end's own rule applies (a chosen end goes to the lead, a
+   * crash is replaced); the scheduler's own stop that could not be resumed goes to the lead saying so. A run this tick started is
+   * stopped again then (a run with no holder is never kept). It is never left for the next tick to refuse again.
    */
   private async resumePaused(task: WorkTask, tally: Tally): Promise<void> {
     const ferret = task.assignee as string;
+    let started = false;
+    if (isOrderedKind(task.work.kind)) {
+      const answer = await this.order(
+        task,
+        'helper',
+        'start',
+        `a slot is free for ${formatTaskRef({ id: task.id })}`,
+        undefined,
+        tally,
+      );
+      if (answer.kind === 'refused' && answer.explicit)
+        return await this.handToLead(task, 'rounds-stopped', answer.why, tally);
+      if (answer.kind === 'refused' && !answer.idle) {
+        tally.refused.push({ task: task.id, why: answer.why });
+        const lead = await this.ports.leadOf(task);
+        if (lead !== undefined)
+          await this.say(lead, restartRefusedNote(task, answer.why), `work-restart:${task.id}:${answer.why}`);
+        return;
+      }
+      started = answer.kind === 'taken';
+    }
     const resumed = await this.ports.ferrets.resume(ferret, resumeNote(task));
     if (!resumed.ok) {
       tally.refused.push({ task: task.id, why: `its paused ferret could not be resumed: ${resumed.error}` });
+      if (started)
+        await this.order(
+          task,
+          'helper',
+          'stop',
+          `its paused ferret could not be resumed (${resumed.error}), so its rounds stop`,
+          undefined,
+          tally,
+        );
       const end = await this.ports.ferrets.endOf(ferret);
       // The task carries the pause mark: a stop that left no other cause is the scheduler's own pause, not a choice of the owner.
       const decision = holderAction({
@@ -604,20 +631,10 @@ export class WorkDispatcher {
         ? undefined
         : withEvent(
             { ...current, work: unpaused(current.work) },
-            { type: 'note', text: 'a slot is free: its paused ferret goes on' },
+            { type: 'note', text: 'the plan gave it a slot: its paused ferret goes on' },
             { now, actor: SCHEDULER_ACTOR },
           ),
     );
-    // The rounds of a make or watch task start again only when the one who runs them is told: a fresh run, never a held one.
-    if (isOrderedKind(task.work.kind))
-      await this.order(
-        task,
-        'helper',
-        'start',
-        `a slot is free for ${formatTaskRef({ id: task.id })}`,
-        undefined,
-        tally,
-      );
     tally.resumed.push({ task: task.id, ferret });
   }
 
@@ -762,7 +779,7 @@ export class WorkDispatcher {
   ): Promise<
     | { readonly kind: 'taken'; readonly running: boolean }
     | { readonly kind: 'none' }
-    | { readonly kind: 'refused'; readonly why: string; readonly idle: boolean }
+    | { readonly kind: 'refused'; readonly why: string; readonly idle: boolean; readonly explicit: boolean }
   > {
     const takers = this.ports.takers();
     // Nobody runs rounds or timers yet: a stop or a pause has nothing to reach, and a start is told so.
@@ -772,6 +789,7 @@ export class WorkDispatcher {
             kind: 'refused',
             why: `no one runs ${task.work.kind} work on this machine yet, so it is not started`,
             idle: true,
+            explicit: false,
           }
         : { kind: 'none' };
     const order: WorkOrder = {
@@ -787,6 +805,7 @@ export class WorkDispatcher {
     const said: string[] = [];
     // Idle only when EVERY taker said there was nothing to do (an error or a refusal is never idle).
     let idle = true;
+    let explicit = false;
     for (const taker of takers) {
       try {
         const answer = WorkOrderAnswerSchema.parse(await taker.dispatch(order));
@@ -796,13 +815,14 @@ export class WorkDispatcher {
         }
         said.push(answer.why);
         if (answer.idle !== true) idle = false;
+        if (answer.explicit === true) explicit = true;
       } catch (error) {
         said.push(wordsOf(error));
         idle = false;
       }
     }
     return action === 'start'
-      ? { kind: 'refused', why: `no taker took it: ${said.join('; ')}`, idle }
+      ? { kind: 'refused', why: `no taker took it: ${said.join('; ')}`, idle, explicit }
       : { kind: 'none' };
   }
 

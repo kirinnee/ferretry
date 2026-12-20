@@ -73,14 +73,24 @@ export const WorkOrderAnswerSchema = z.discriminatedUnion('taken', [
   z.strictObject({
     taken: z.literal(false),
     why: z.string().min(1),
-    /** There was nothing for this order to do (a start with no run the board's pause ended): a statement of fact, never a refusal to tell anyone. */
+    /** There was nothing for this order to do (a start with no run the scheduler ended): a statement of fact, never a refusal to tell anyone. */
     idle: z.boolean().optional(),
+    /**
+     * The work was ended by someone's own stop (the lead, the owner, the Warden), not by the scheduler's pause: the scheduler NEVER starts it
+     * again, so the board parks the task instead of resuming it. Only a start can be answered so.
+     */
+    explicit: z.boolean().optional(),
   }),
 ]);
 export type WorkOrderAnswer = z.infer<typeof WorkOrderAnswerSchema>;
 
 export interface WorkDispatchTaker {
   dispatch(order: WorkOrder): Promise<WorkOrderAnswer>;
+  /**
+   * How many ferrets starting this task's work will run in all (the helper included), when the taker knows: a make task with a kept run
+   * starts its helper, its builder or fixer and its reviewers, and the plan counts every one of them (D6). `undefined`: the helper alone.
+   */
+  startFerrets?(task: string): Promise<number | undefined>;
 }
 
 /** The takers of the scheduler's orders for work no single ferret holds: contributed by Loops, read afresh by each dispatch. */

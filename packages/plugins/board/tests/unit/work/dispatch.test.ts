@@ -634,24 +634,26 @@ test('GPT 2: a refused resume of a helper that CRASHED replaces it under the nex
   });
 });
 
-test('Opus 2: an emergency behind a make task a live helper holds starts once the round ENDED: its run is stopped, the helper is paused and stopped', async () => {
+test('Opus 2: an emergency behind a make task a live helper holds waits for its round, then starts: the helper stops at once, the run once its round ENDED', async () => {
   const r = dispatchRig([running('F1', 'h-9', { kind: 'make' }), named('F9')]);
   r.live.add('h-9');
   r.set.stop = () => r.live.delete('h-9');
   let answer: { taken: true; running?: boolean } = { taken: true, running: true };
   r.set.takers = [{ dispatch: async order => (r.orders.push(order), answer) }];
-  // its round still runs: asked once, nobody is stopped, nothing was freed, the emergency waits
+  // its round still runs: the helper is stopped politely the same tick, the slot freed, the emergency waits on the round
   const waiting = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  expect([waiting.paused, waiting.freed, r.stops, r.starts]).toEqual([[{ task: 'F1', for: 'F9' }], false, [], []]);
-  // its round ended: the run is STOPPED, so the holder is marked and stopped, and the slot REALLY freed
-  answer = { taken: true };
-  const held = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  expect(r.orders.map(order => order.action)).toEqual(['pause', 'pause', 'stop']);
+  expect([waiting.paused, waiting.freed, r.starts]).toEqual([[{ task: 'F1', for: 'F9' }], true, []]);
   expect(r.stops).toEqual([{ ferret: 'h-9', how: 'polite', reason: expect.stringContaining('emergency &F9') }]);
   expect(r.tasks.get('F1')?.work?.paused).toEqual({ at: expect.any(String), for: 'F9' });
-  expect([held.freed, held.started]).toEqual([true, [{ task: 'F9', ferret: 'ferret-1' }]]);
-  // and it is resumed with its ferret AND an ordinary start order to the taker (a fresh run)
-  const back = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  // its round ended: the run is STOPPED with the emergency named, and the emergency starts
+  answer = { taken: true };
+  const held = await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(r.orders.map(order => order.action)).toEqual(['pause', 'pause', 'stop']);
+  expect(r.orders.at(-1)?.for).toBe('F9');
+  expect(r.stops).toHaveLength(1);
+  expect(held.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
+  // and it is resumed with its ferret AND an ordinary start order to the taker (a fresh run), only when the plan assigns it
+  const back = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
   expect(back.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
   expect(r.orders.at(-1)).toMatchObject({ action: 'start', task: 'F1' });
   expect(r.tasks.get('F1')?.work?.paused).toBeUndefined();
@@ -664,15 +666,6 @@ test('D14: a make task a lead holds is only told: its rounds are not asked to pa
   const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
   expect(r.orders).toEqual([]);
   expect(out.waiting).toEqual([{ task: 'F1', for: 'F9', why: 'waiting on lead' }]);
-});
-
-test('a paused make task with no run to resume resumes its ferret and no start order is taken', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', paused: { at: NOW, for: 'F9' }, starts: 1 })]);
-  r.set.takers = [{ dispatch: async order => (r.orders.push(order), { taken: false as const, why: 'no plan' }) }];
-  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
-  expect(out.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
-  expect(r.orders.map(each => each.action)).toEqual(['start']);
-  expect(out.ordered).toEqual([]);
 });
 
 // ── a task that failed: its work stops, a lead does not ───────────────────────────────────────────────────────────────
@@ -745,11 +738,12 @@ test('a paused task that changed hands while its ferret resumed keeps whatever t
   expect(r.changed).toEqual([]);
 });
 
-test('a victim already marked paused is not stopped or told again while its ferret finishes stopping', async () => {
+test('a victim already marked paused is stopped AGAIN (idempotent) while its ferret lives, but never marked or reported twice', async () => {
   const r = dispatchRig([running('F1', 'helper-1', { paused: { at: NOW, for: 'F9' } }), named('F9')]);
   r.live.add('helper-1');
-  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  expect(r.stops).toEqual([]);
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(r.stops).toEqual([{ ferret: 'helper-1', how: 'polite', reason: expect.stringContaining('emergency &F9') }]);
+  expect(r.tasks.get('F1')?.work?.paused).toEqual({ at: NOW, for: 'F9' });
   expect(out.paused).toEqual([]);
   expect(out.freed).toBe(false);
   // and the emergency still waits for it
@@ -765,12 +759,12 @@ test('the log line says what a pass did, and nothing when it did none of it', as
   );
 });
 
-// ── round 3: the board NEVER keeps a Loops run held across a holder change ───────────────────────────────────────────────
+// ── round 5: ONE rule for a make task's work across an emergency (pause = the whole work ends, resume = only the plan, an explicit stop wins) ──
 
 /**
  * A Loops-like taker holding ONE run, moved by the board's orders as Loops moves it: a `pause` lets the round end (after-round, then
- * held), a `stop` ends the run, a `start` restarts a run the scheduler's pause ended. `helperStart` is what a NEW holder's own
- * `start` meets: Loops answers 409 while any run is active (held or not), and takes it otherwise.
+ * held), a `stop` ends the run (with the scheduler's cause only when an emergency is named), a `start` takes only a run the
+ * SCHEDULER ended. `helperStart` is what a NEW holder's own `start` meets: Loops answers 409 while any run is active.
  */
 const loopsRun = (r: ReturnType<typeof dispatchRig>) => {
   const run = {
@@ -778,6 +772,8 @@ const loopsRun = (r: ReturnType<typeof dispatchRig>) => {
     pause: 'none' as 'none' | 'after-round' | 'held',
     roundRunning: true,
     generation: 1,
+    /** Who ended it: the scheduler's pause (`PAUSED_END`), or anyone else's stop. */
+    reason: undefined as 'scheduler' | 'someone' | undefined,
   };
   /** What a restart says when the run's own checks refuse it (the spend gate, a changed config); `undefined`: it is taken. */
   const gate: { refuse: string | undefined } = { refuse: undefined };
@@ -785,17 +781,27 @@ const loopsRun = (r: ReturnType<typeof dispatchRig>) => {
     {
       dispatch: async order => {
         r.orders.push(order);
+        r.calls.push(`order:${order.action}`);
         if (order.action === 'start') {
-          // As Loops' taker: only a run the BOARD'S pause ended (a pause row at its generation) is restarted; anything else is idle.
-          if (run.state !== 'stopped' || run.pause === 'none')
-            return { taken: false as const, why: 'nothing the pause ended', idle: true };
+          if (run.state === 'active')
+            return run.pause === 'none'
+              ? { taken: false as const, why: 'rounds going', idle: true }
+              : { taken: false as const, why: 'the rounds are still ending after their pause' };
+          if (run.reason !== 'scheduler')
+            return { taken: false as const, why: 'ended by their own stop', explicit: true };
           if (gate.refuse !== undefined) return { taken: false as const, why: gate.refuse };
-          Object.assign(run, { state: 'active', pause: 'none', roundRunning: true, generation: run.generation + 1 });
+          Object.assign(run, {
+            state: 'active',
+            pause: 'none',
+            roundRunning: true,
+            generation: run.generation + 1,
+            reason: undefined,
+          });
           return { taken: true as const };
         }
         if (run.state !== 'active') return { taken: false as const, why: 'no active rounds' };
         if (order.action === 'stop') {
-          run.state = 'stopped';
+          Object.assign(run, { state: 'stopped', reason: order.for === undefined ? 'someone' : 'scheduler' });
           return { taken: true as const };
         }
         if (run.pause === 'none') run.pause = 'after-round';
@@ -807,18 +813,18 @@ const loopsRun = (r: ReturnType<typeof dispatchRig>) => {
   return {
     run,
     gate,
-    /** The round ends: a pause asked for while it ran holds the run, and Loops ends a held run itself on its next tick. */
+    /** The round ends: a pause asked for while it ran holds the run. */
     endRound: () => {
       run.roundRunning = false;
       if (run.pause === 'after-round') run.pause = 'held';
     },
-    /** Loops' own tick: a run whose pause took effect ENDS (stopped, the pause row stays). */
+    /** Loops' own tick: a run whose pause took effect ENDS with the scheduler's cause (PAUSED_END). */
     loopsTick: () => {
-      if (run.state === 'active' && run.pause === 'held') run.state = 'stopped';
+      if (run.state === 'active' && run.pause === 'held') Object.assign(run, { state: 'stopped', reason: 'scheduler' });
     },
-    /** The lead's (or the owner's, or the Warden's) own `fy round stop`: no pause row at this generation. */
+    /** The lead's (or the owner's, or the Warden's) own `fy round stop`: a run the pause request already marks keeps its row, but the cause is theirs. */
     leadStops: () => {
-      run.state = 'stopped';
+      Object.assign(run, { state: 'stopped', reason: 'someone' });
     },
     /** A new holder's own `start`: the 409 of "already on rounds under <old>" while a run is active. */
     helperStart: (): 'taken' | '409' => {
@@ -829,242 +835,334 @@ const loopsRun = (r: ReturnType<typeof dispatchRig>) => {
   };
 };
 const actions = (r: ReturnType<typeof dispatchRig>) => r.orders.map(order => order.action);
+const startsTaken = (out: { ordered: readonly { task: string; action: string }[] }) =>
+  out.ordered.filter(order => order.action === 'start');
 
-test('probe A: a refused resume of a crashed holder replaces it, and the new helper’s own start is taken (no 409)', async () => {
+/** A make task held by a live helper; the emergency is ordered while its round runs. The helper's polite stop lands (it stops being live). */
+const pausedMake = (landed = true) => {
   const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
   r.live.add('h-9');
+  if (landed) r.set.stop = () => r.live.delete('h-9');
+  return { r, loops: loopsRun(r) };
+};
+
+test('PAUSE is the whole work: the helper is stopped politely THE SAME TICK its round is asked to end, and the mark is written once', async () => {
+  const { r, loops } = pausedMake();
+  const first = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(actions(r)).toEqual(['pause']);
+  expect(r.stops).toEqual([{ ferret: 'h-9', how: 'polite', reason: expect.stringContaining('emergency &F9') }]);
+  expect(r.tasks.get('F1')?.work?.paused).toEqual({ at: expect.any(String), for: 'F9' });
+  expect(first.paused).toEqual([{ task: 'F1', for: 'F9' }]);
+  expect([first.freed, first.refused]).toEqual([true, [{ task: 'F9', why: expect.stringContaining('to stop') }]]);
+  // the round is still running: the emergency waits on it, and nothing more is sent but the idempotent pause
+  const waiting = await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(r.stops).toHaveLength(1);
+  expect(waiting.paused).toEqual([{ task: 'F1', for: 'F9' }]);
+  expect(waiting.started).toEqual([]);
+  // the round ended and Loops ended the run with the scheduler's cause: the emergency starts
+  loops.endRound();
+  loops.loopsTick();
+  const done = await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(r.starts).toEqual([expect.objectContaining({ key: 'work:F9:0' })]);
+  expect(done.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
+  expect(loops.run).toMatchObject({ state: 'stopped', reason: 'scheduler' });
+});
+
+test('GPT r5 probe 2: a daemon that died between the mark and the stop re-sends the stop next tick, and the emergency starts when the slot frees', async () => {
+  const r = dispatchRig([
+    running('F1', 'h-9', { kind: 'make', starts: 1, paused: { at: NOW, for: 'F9' } }),
+    named('F9'),
+  ]);
+  r.live.add('h-9');
+  const before = r.tasks.get('F1');
+  for (let tick = 0; tick < 2; tick += 1) {
+    const out = await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+    expect(out.refused).toEqual([{ task: 'F9', why: expect.stringContaining('to stop') }]);
+  }
+  // the stop was SENT every tick the holder lived (idempotent), the mark was neither rewritten nor reported again
+  expect(r.stops).toHaveLength(2);
+  expect(r.stops[0]).toMatchObject({ ferret: 'h-9', how: 'polite' });
+  expect(r.tasks.get('F1')).toBe(before as Task);
   r.set.stop = () => r.live.delete('h-9');
-  const loops = loopsRun(r);
-  // tick 1: the pause is ordered while the round runs
+  // the stop lands: the slot frees and the emergency starts in the same tick
+  const stopping = await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(stopping.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
+  // nothing live of it any more: no further stop
+  await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(r.stops).toHaveLength(3);
+});
+
+test('a re-sent stop that fails keeps the mark an earlier tick wrote and says so; a fresh mark whose stop fails is taken back', async () => {
+  const marked = dispatchRig([
+    running('F1', 'h-9', { kind: 'make', starts: 1, paused: { at: NOW, for: 'F9' } }),
+    named('F9'),
+  ]);
+  marked.live.add('h-9');
+  marked.set.stop = () => {
+    throw new Error('pane stuck');
+  };
+  const out = await marked.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(marked.tasks.get('F1')?.work?.paused).toEqual({ at: NOW, for: 'F9' });
+  expect(out.refused.some(each => each.task === 'F1' && each.why.includes('pane stuck'))).toBe(true);
+  expect(out.paused).toEqual([]);
+});
+
+test('a mark of another emergency stays: the pause of the task is asked for the emergency that came first', async () => {
+  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', paused: { at: NOW, for: 'F8' } }), named('F9')]);
+  r.live.add('h-9');
+  await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(r.tasks.get('F1')?.work?.paused).toEqual({ at: NOW, for: 'F8' });
+  expect(r.stops).toHaveLength(1);
+});
+
+test('GPT r5 probe 3: a withdrawn emergency starts NOTHING outside plan.assign, and the mark of a ferret that still runs is cleared', async () => {
+  const { r, loops } = pausedMake(false);
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(r.stops).toHaveLength(1);
+  loops.endRound();
+  loops.loopsTick();
+  // the polite stop never landed (h-9 still runs) and the plan no longer preempts F1; a running task is never in plan.assign
+  for (let tick = 0; tick < 3; tick += 1) {
+    const out = await r.dispatcher.run(readable({ marked: ['F1'] }), []);
+    expect([startsTaken(out), out.refused, out.resumed, out.started]).toEqual([[], [], [], []]);
+  }
+  expect(actions(r)).toEqual(['pause']);
+  expect(r.stops).toHaveLength(1);
+  expect(r.tasks.get('F1')?.work?.paused).toBeUndefined();
+  expect(r.tasks.get('F1')?.history.at(-1)).toMatchObject({ text: expect.stringContaining('still runs') });
+  expect(loops.run).toMatchObject({ state: 'stopped', reason: 'scheduler', generation: 1 });
+  expect(r.starts).toEqual([]);
+});
+
+test('a mark nobody asks for is only cleared when its ferret LIVES: a stopped one is an ordinary ready task for the plan to resume', async () => {
+  const r = dispatchRig([
+    running('F1', 'h-1', { kind: 'make', paused: { at: NOW, for: 'F9' } }),
+    running('F2', 'h-2', { paused: { at: NOW, for: 'F9' } }),
+    running('F3', 'h-3', { paused: { at: NOW, for: 'F9' } }),
+    named('F4', { paused: { at: NOW, for: 'F9' } }),
+    named('F5', { stage: 'built' }),
+  ]);
+  r.live.add('h-2');
+  r.live.add('h-3');
+  r.set.write = () => {
+    // F3 changed hands between the plan and the clear
+    r.set.write = undefined;
+    r.tasks.set('F3', running('F3', 'someone-else', { paused: { at: NOW, for: 'F9' } }));
+  };
+  const out = await r.dispatcher.run(
+    readable({
+      marked: ['F3', 'F1', 'F2', 'F4', 'F5', 'F404', 'F2'],
+      plan: planOf({ preempt: [{ pause: 'F6', for: 'F9' }] }),
+    }),
+    [],
+  );
+  expect(r.tasks.get('F1')?.work?.paused).toEqual({ at: NOW, for: 'F9' });
+  expect(r.tasks.get('F2')?.work?.paused).toBeUndefined();
+  expect(r.tasks.get('F3')?.work?.paused).toEqual({ at: NOW, for: 'F9' });
+  expect(r.tasks.get('F4')?.work?.paused).toEqual({ at: NOW, for: 'F9' });
+  expect([r.stops, r.orders, r.starts, r.resumes, out.started, out.resumed]).toEqual([[], [], [], [], [], []]);
+  // a task the plan still preempts keeps its mark
+  const again = dispatchRig([running('F1', 'h-1', { paused: { at: NOW, for: 'F9' } }), named('F9')]);
+  again.live.add('h-1');
+  await again.dispatcher.run(readable({ marked: ['F1'], plan: emergency('F1') }), []);
+  expect(again.tasks.get('F1')?.work?.paused).toEqual({ at: NOW, for: 'F9' });
+});
+
+test('a mark that cannot be cleared is a refusal in words, never a crash', async () => {
+  const r = dispatchRig([], {
+    task: async () => {
+      throw new Error('the board is down');
+    },
+  });
+  const out = await r.dispatcher.run(readable({ marked: ['F1'] }), []);
+  expect(out.refused).toEqual([{ task: 'F1', why: expect.stringContaining('could not be cleared') }]);
+});
+
+test('RESUME is only through plan.assign: a paused make task nobody assigns is never started or resumed, however many ticks pass', async () => {
+  const { r, loops } = pausedMake();
   await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
   loops.endRound();
-  // tick 2: the round ended, so the run is STOPPED and the holder paused; the emergency starts
-  const second = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  expect(second.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
-  expect(actions(r)).toEqual(['pause', 'pause', 'stop']);
-  expect(loops.run.state).toBe('stopped');
-  // tick 3: a slot is free, the resume is refused, the holder had crashed: a new helper takes the task
+  loops.loopsTick();
+  r.tasks.set('F1', { ...(r.tasks.get('F1') as Task) });
+  for (let tick = 0; tick < 3; tick += 1) {
+    const out = await r.dispatcher.run(readable({ marked: ['F1'] }), []);
+    expect([out.resumed, out.started, startsTaken(out), out.refused]).toEqual([[], [], [], []]);
+  }
+  expect(r.resumes).toEqual([]);
+  expect(actions(r)).toEqual(['pause']);
+  expect(loops.run).toMatchObject({ state: 'stopped', generation: 1 });
+});
+
+test('RESUME: when the plan assigns it, the taker is asked FIRST, then the SAME helper is resumed: one helper, one fresh run', async () => {
+  const { r, loops } = pausedMake();
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  loops.endRound();
+  loops.loopsTick();
+  r.calls.length = 0;
+  const back = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+  expect(back.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
+  expect(startsTaken(back)).toEqual([{ task: 'F1', action: 'start' }]);
+  expect(r.calls).toEqual(['order:start', 'resume:h-9']);
+  expect(r.starts).toEqual([]);
+  expect(r.tasks.get('F1')?.work?.paused).toBeUndefined();
+  expect(loops.run).toMatchObject({ state: 'active', pause: 'none', generation: 2 });
+  // and the next tick is silent: the helper lives, the run is going
+  r.live.add('h-9');
+  const next = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect([next.resumed, next.started, startsTaken(next), next.refused]).toEqual([[], [], [], []]);
+});
+
+test('GPT r5 probe 1: an explicit stop of the rounds after the pause request is NEVER resumed: the task is parked, the helper stays stopped', async () => {
+  const { r, loops } = pausedMake();
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  // the lead (or the owner, or the Warden) stops the rounds while the pause is only a request
+  loops.leadStops();
+  const back = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+  expect([back.resumed, r.resumes, startsTaken(back)]).toEqual([[], [], []]);
+  expect(back.handedBack).toEqual([{ task: 'F1', why: 'rounds-stopped' }]);
+  expect(stageAfter(r, 'F1')).toEqual(['parked', 'work', undefined]);
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+  expect(r.told).toEqual([
+    { ferret: 'lead', message: expect.stringContaining('were stopped on purpose'), key: 'work-handed:F1:1' },
+  ]);
+  // never again: parked is nobody's phase, nothing is started, nothing is told twice
+  const again = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect([again.handedBack, startsTaken(again), r.told.length, loops.run.generation]).toEqual([[], [], 1, 1]);
+});
+
+test('a start refused for now (rounds still ending, the spend gate) resumes nothing: the lead is told once per reason, and the next tick asks again', async () => {
+  const { r, loops } = pausedMake();
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  // the round has not ended: Loops will end the run itself, so the rounds would be stopped under a resumed helper
+  const still = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+  expect([still.resumed, r.resumes]).toEqual([[], []]);
+  expect(still.refused).toEqual([{ task: 'F1', why: expect.stringContaining('still ending') }]);
+  loops.endRound();
+  loops.loopsTick();
+  loops.gate.refuse = 'rounds 1 of &F1 stopped for an emergency and could not start again: the spend limit is reached';
+  for (let tick = 0; tick < 2; tick += 1) {
+    const out = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+    expect(out.refused).toEqual([{ task: 'F1', why: expect.stringContaining('the spend limit is reached') }]);
+  }
+  expect(r.resumes).toEqual([]);
+  expect(r.tasks.get('F1')?.work?.paused).toEqual({ at: expect.any(String), for: 'F9' });
+  // one message per distinct reason, to the LEAD (the helper stays stopped)
+  expect(r.told.map(each => each.ferret)).toEqual(['lead', 'lead', 'lead']);
+  expect(r.told[1]?.message).toContain('the spend limit is reached');
+  expect(r.told[1]?.key).not.toBe(r.told[0]?.key);
+  expect(r.told[2]?.key).toBe(r.told[1]?.key);
+  loops.gate.refuse = undefined;
+  const third = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+  expect(third.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
+  expect(loops.run).toMatchObject({ state: 'active', generation: 2 });
+});
+
+test('a start refused for now with no lead to tell is a refusal on the report and nothing else', async () => {
+  const { r, loops } = pausedMake();
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  r.set.lead = undefined;
+  const out = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+  expect([out.refused.length, r.told, r.resumes, loops.run.generation]).toEqual([1, [], [], 1]);
+});
+
+test('a resume Ferrets refuses AFTER the rounds started stops that run again (never a run with no holder), then the end’s own rule applies', async () => {
+  const { r, loops } = pausedMake();
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  loops.endRound();
+  loops.loopsTick();
   r.set.resume = failing('its pane is gone');
-  const third = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  const out = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+  expect(actions(r)).toEqual(['pause', 'start', 'stop']);
+  expect(r.orders.at(-1)).toMatchObject({ action: 'stop' });
+  expect(r.orders.at(-1)?.for).toBeUndefined();
+  expect(loops.run).toMatchObject({ state: 'stopped', reason: 'someone', generation: 2 });
+  // a crash is replaced; the new helper starts its own rounds (the run is ended, so there is no 409)
+  expect(out.started).toEqual([{ task: 'F1', ferret: 'ferret-1' }]);
+  expect(loops.helperStart()).toBe('taken');
+});
+
+test('a task with no run, or whose watch has no taker for it, resumes its ferret alone', async () => {
+  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', paused: { at: NOW, for: 'F9' }, starts: 1 })]);
+  r.set.takers = [
+    { dispatch: async order => (r.orders.push(order), { taken: false as const, why: 'no plan', idle: true }) },
+  ];
+  const out = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+  expect(out.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
+  expect(r.orders.map(each => each.action)).toEqual(['start']);
+  expect(out.ordered).toEqual([]);
+});
+
+test('two takers: an explicit stop said by either parks the task; an idle one beside a refusal is still a refusal', async () => {
+  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', paused: { at: NOW, for: 'F9' }, starts: 1 })]);
+  r.set.takers = [
+    { dispatch: async () => ({ taken: false as const, why: 'nothing', idle: true }) },
+    { dispatch: async () => ({ taken: false as const, why: 'ended by their own stop', explicit: true }) },
+  ];
+  const out = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
+  expect(out.handedBack).toEqual([{ task: 'F1', why: 'rounds-stopped' }]);
+  expect(r.resumes).toEqual([]);
+});
+
+test('probe A: a refused resume of a crashed holder replaces it, and the new helper’s own start is taken (no 409)', async () => {
+  const { r, loops } = pausedMake();
+  // tick 1: the pause is ordered while the round runs and the helper is stopped with it
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  loops.endRound();
+  loops.loopsTick();
+  // tick 2: the round ended and the run ended with the scheduler's cause; the emergency starts
+  const second = await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
+  expect(second.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
+  expect(loops.run.state).toBe('stopped');
+  // tick 3: a slot is free, the taker starts the run, the resume is refused, the holder had crashed: a new helper takes the task
+  r.set.resume = failing('its pane is gone');
+  const third = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
   expect(third.started).toEqual([{ task: 'F1', ferret: 'ferret-2' }]);
   expect(r.tasks.get('F1')?.assignee).toBe('ferret-2');
-  // no order was sent for the replacement: there is no run for it to find
-  expect(actions(r)).toEqual(['pause', 'pause', 'stop']);
+  expect(loops.run.state).toBe('stopped');
   expect(loops.helperStart()).toBe('taken');
 });
 
 test('probe B: a holder that crashes between the order and the round’s end is replaced, and the new helper’s own start is taken', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
-  r.live.add('h-9');
-  const loops = loopsRun(r);
+  const { r, loops } = pausedMake(false);
   await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  // the holder crashes, then its round ends (the run is held, and no pause mark is on the task)
+  // the holder crashes (it is gone, and its end was nobody’s choice), then its round ends
   r.live.delete('h-9');
   loops.endRound();
-  const second = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  expect(second.paused).toEqual([{ task: 'F1', for: 'F9' }]);
+  loops.loopsTick();
+  const second = await r.dispatcher.run(readable({ plan: emergency('F1'), marked: ['F1'] }), []);
   expect(second.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
-  expect(actions(r)).toEqual(['pause', 'pause', 'stop']);
-  expect(loops.run.state).toBe('stopped');
-  // a crash is replaced under the next key
-  const third = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(loops.run).toMatchObject({ state: 'stopped', reason: 'scheduler' });
+  // the mark says the stop was the scheduler's own, so the plan's resume is tried; the crashed ferret cannot be, and a crash is replaced
+  r.set.resume = failing('its pane is gone');
+  const third = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
   expect(third.started).toEqual([{ task: 'F1', ferret: 'ferret-2' }]);
   expect(loops.helperStart()).toBe('taken');
 });
 
 test('probe C: a holder that finished goes to the lead with NO run, and a helper the lead ASSIGNS later starts its own rounds', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
-  r.live.add('h-9');
-  r.set.stop = () => r.live.delete('h-9');
-  const loops = loopsRun(r);
+  const { r, loops } = pausedMake();
   await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
   loops.endRound();
+  loops.loopsTick();
   await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
   r.set.resume = failing('its pane is gone');
   r.set.end = () => 'finished';
-  const third = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  const third = await r.dispatcher.run(readable({ plan: assign('F1'), marked: ['F1'] }), []);
   expect(third.handedBack).toEqual([{ task: 'F1', why: 'finished' }]);
   expect(r.tasks.get('F1')?.assignee).toBeNull();
   expect(loops.run.state).toBe('stopped');
   expect(loops.helperStart()).toBe('taken');
 });
 
-test('a holder resumed after an emergency gets a FRESH run on the same task (an ordinary start), and nothing is held', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
-  r.live.add('h-9');
-  r.set.stop = () => r.live.delete('h-9');
-  const loops = loopsRun(r);
-  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  loops.endRound();
-  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  expect(loops.run).toMatchObject({ state: 'stopped', generation: 1 });
-  const back = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
-  expect(back.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
-  expect(actions(r)).toEqual(['pause', 'pause', 'stop', 'start']);
-  expect(loops.run).toMatchObject({ state: 'active', pause: 'none', generation: 2 });
-});
-
-// ── round 4: the LEVEL rule (no sequence of ticks strands a live holder whose rounds the board's own pause ended) ───────
-
-/** A make task held by a live helper; the emergency is ordered while its round runs, the round ends and Loops ends the held run. */
-const pausedThenWithdrawn = async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
-  r.live.add('h-9');
-  const loops = loopsRun(r);
-  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  loops.endRound();
-  loops.loopsTick();
-  return { r, loops };
-};
-const startsTaken = (out: { ordered: readonly { task: string; action: string }[] }) =>
-  out.ordered.filter(order => order.action === 'start');
-
-test('probe W: an emergency withdrawn after the pause order: the NEXT tick starts the rounds again, then one run is live and no second start is taken', async () => {
-  const { r, loops } = await pausedThenWithdrawn();
-  expect(loops.run).toMatchObject({ state: 'stopped', pause: 'held', generation: 1 });
-  // the running task is never in the plan's assignments: the report names it as held by a live ferret
-  const next = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-  expect(startsTaken(next)).toEqual([{ task: 'F1', action: 'start' }]);
-  expect(loops.run).toMatchObject({ state: 'active', pause: 'none', generation: 2 });
-  expect(r.starts).toEqual([]);
-  for (let tick = 0; tick < 3; tick += 1) {
-    const again = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-    expect([startsTaken(again), again.refused]).toEqual([[], []]);
+test('the lead session is NEVER stopped, and a make task a lead holds is not asked to pause (D14), through every tick', async () => {
+  const r = dispatchRig([running('F1', 'lead', { kind: 'make' }), named('F9')]);
+  r.live.add('lead');
+  loopsRun(r);
+  for (let tick = 0; tick < 2; tick += 1) {
+    const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+    expect(out.waiting).toEqual([{ task: 'F1', for: 'F9', why: 'waiting on lead' }]);
   }
-  expect(loops.run).toMatchObject({ state: 'active', generation: 2 });
-  expect(r.told).toEqual([]);
-});
-
-test('probe W: the same, when the plan still ASSIGNS the held task (no preemption this tick)', async () => {
-  const { r, loops } = await pausedThenWithdrawn();
-  const next = await r.dispatcher.run(readable({ plan: assign('F1', 'F9') }), []);
-  expect(startsTaken(next)).toEqual([{ task: 'F1', action: 'start' }]);
-  expect(loops.run).toMatchObject({ state: 'active', generation: 2 });
-  const again = await r.dispatcher.run(readable({ plan: assign('F1', 'F9') }), []);
-  expect(startsTaken(again)).toEqual([]);
-  expect(loops.run.generation).toBe(2);
-});
-
-test('a lead’s own `fy round stop` (no pause row for that run) is NOT restarted on the next ticks', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 })]);
-  r.live.add('h-9');
-  const loops = loopsRun(r);
-  loops.leadStops();
-  for (let tick = 0; tick < 3; tick += 1) {
-    const out = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-    expect([startsTaken(out), out.refused, out.stopped]).toEqual([[], [], []]);
-  }
-  expect(loops.run).toMatchObject({ state: 'stopped', pause: 'none', generation: 1 });
-  expect(r.told).toEqual([]);
-});
-
-test('a pause that landed before the FIRST round (the run ended `after-round`, never held) is restarted when the holder is resumed', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
-  r.live.add('h-9');
-  r.set.stop = () => r.live.delete('h-9');
-  const loops = loopsRun(r);
-  loops.run.roundRunning = false;
-  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  expect(actions(r)).toEqual(['pause', 'stop']);
-  expect(loops.run).toMatchObject({ state: 'stopped', pause: 'after-round' });
-  const back = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
-  expect(back.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
-  expect(loops.run).toMatchObject({ state: 'active', pause: 'none', generation: 2 });
-});
-
-test('a restart the run’s own checks refuse (the spend gate) is told to the holder in words, once per reason, and tried again until it is taken', async () => {
-  const { r, loops } = await pausedThenWithdrawn();
-  loops.gate.refuse = 'rounds 1 of &F1 stopped for an emergency and could not start again: the spend limit is reached';
-  const first = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-  expect(first.refused).toEqual([{ task: 'F1', why: expect.stringContaining('the spend limit is reached') }]);
-  expect(r.told).toHaveLength(1);
-  expect(r.told[0]?.ferret).toBe('h-9');
-  expect(r.told[0]?.message).toContain('the spend limit is reached');
-  expect(r.told[0]?.message).toContain('fy round start F1');
-  const second = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-  expect(second.refused).toHaveLength(1);
-  // the same words are the same message key: one message, however many ticks refuse
-  expect(r.told[1]?.key).toBe(r.told[0]?.key);
-  expect(loops.run.state).toBe('stopped');
-  loops.gate.refuse = undefined;
-  const third = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-  expect(startsTaken(third)).toEqual([{ task: 'F1', action: 'start' }]);
-  expect(loops.run).toMatchObject({ state: 'active', generation: 2 });
-});
-
-test('the level rule leaves alone what is not a live helper’s make task, and what this tick preempts', async () => {
-  const seen: string[] = [];
-  const r = dispatchRig([
-    running('F1', 'lead', { kind: 'make' }),
-    running('F2', 'h-2', { kind: 'watch' }),
-    running('F3', 'h-3', { kind: 'make', paused: { at: NOW, for: 'F9' } }),
-    running('F4', 'h-4', { kind: 'make' }, { dropped: { reason: 'x', at: NOW } as never }),
-    named('F5', { kind: 'make' }),
-    running('F6', 'h-6', { kind: 'make' }),
-    running('F7', 'gone', { kind: 'make' }),
-    named('F9'),
-  ]);
-  for (const ferret of ['lead', 'h-2', 'h-3', 'h-4', 'h-6']) r.live.add(ferret);
-  r.set.takers = [
-    {
-      dispatch: async order => {
-        seen.push(`${order.action}:${order.task}`);
-        return { taken: false, why: 'nothing the pause ended', idle: true };
-      },
-    },
-  ];
-  const out = await r.dispatcher.run(
-    readable({
-      plan: planOf({ preempt: [{ pause: 'F6', for: 'F9' }] }),
-      holding: ['F1', 'F2', 'F3', 'F4', 'F5', 'F404', 'F6', 'F7', 'F1'],
-    }),
-    [],
-  );
-  // F6 is preempted this tick (a pause, never a start); F7's holder is gone; nothing else is a live helper's make task at work
-  expect(seen.filter(each => each.startsWith('start'))).toEqual([]);
-  expect(out.refused.filter(each => each.why.includes('restart'))).toEqual([]);
-});
-
-test('a taker that is idle, or no taker at all, is silent: nothing to start is not a refusal', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 })]);
-  r.live.add('h-9');
-  const none = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-  expect([none.refused, r.told]).toEqual([[], []]);
-  const loops = loopsRun(r);
-  const idle = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-  expect([idle.refused, r.told, loops.run.generation]).toEqual([[], [], 1]);
-});
-
-test('a taker that throws, or refuses without saying idle, is a refusal told to the holder', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 })]);
-  r.live.add('h-9');
-  r.set.takers = [
-    {
-      dispatch: async () => {
-        throw new Error('the rounds store is down');
-      },
-    },
-  ];
-  const out = await r.dispatcher.run(readable({ holding: ['F1'] }), []);
-  expect(out.refused).toEqual([{ task: 'F1', why: expect.stringContaining('the rounds store is down') }]);
-  expect(r.told[0]?.message).toContain('the rounds store is down');
-});
-
-test('the level rule starts at most a pass’s worth of rounds, and a task it cannot read is a refusal in words', async () => {
-  const ids = Array.from({ length: MAX_STARTS_PER_PASS + 1 }, (_, index) => `F${String(index + 10)}`);
-  const r = dispatchRig(ids.map(id => running(id, `h-${id}`, { kind: 'make', starts: 1 })));
-  for (const id of ids) r.live.add(`h-${id}`);
-  r.set.takers = [{ dispatch: async () => ({ taken: true as const }) }];
-  const out = await r.dispatcher.run(readable({ holding: ids }), []);
-  expect(startsTaken(out)).toHaveLength(MAX_STARTS_PER_PASS);
-  expect(out.refused).toEqual([{ task: ids.at(-1) as string, why: expect.stringContaining('at most') }]);
-  const broken = dispatchRig([], {
-    task: async () => {
-      throw new Error('the board is down');
-    },
-  });
-  const failed = await broken.dispatcher.run(readable({ holding: ['F1'] }), []);
-  expect(failed.refused).toEqual([{ task: 'F1', why: expect.stringContaining('could not be restarted') }]);
+  expect([r.stops, r.orders, r.resumes]).toEqual([[], [], []]);
 });
 
 test('the hand-back is a lead’s to undo: moved back to work with nobody holding it, the scheduler starts a NEW helper, never a silent bounce', async () => {

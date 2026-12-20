@@ -1,0 +1,107 @@
+import {
+  type BoardConfig,
+  BoardConfigSchema,
+  type Task,
+  type RoundRolesSource,
+  type TaskId,
+  type WorkBlock,
+  type WorkDispatchTaker,
+} from '../../contract/index.ts';
+import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../daemon/work-wiring.ts';
+import { lanes, MACHINE, PROJECT } from './board.ts';
+import { type BoardDbRig, boardDbRig } from './board-db-rig.ts';
+import { TOPIC, workTask } from './work.ts';
+import { triage } from '../unit/work/fixtures.ts';
+
+/** The Work dispatch on the real board store (E6 integration): shared by every test file that plays a tick against it. */
+const LATER = '2026-10-30T10:01:00.000Z';
+const rigs: BoardDbRig[] = [];
+/** Disposes every database a test of this file opened: the file calls it from its own `afterEach`. */
+export const disposeRigs = async (): Promise<void> => {
+  for (const rig of rigs.splice(0)) await rig.dispose();
+};
+
+const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
+  ...workTask({ kind: 'find-out', triage: triage(), discovery: { outcome: null, assumptions: [] }, ...work }, over),
+  id,
+});
+export const top = (): Task => named('F1', { kind: 'make', stage: 'spec', topic: TOPIC });
+export const child = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
+  named(id, work, { parent: { id: 'F1' } as never, ...over });
+
+/** A roster of ferrets that keeps what it was asked: a start is named by its request id, so the same name is the same ferret. */
+export const roster = (initial: string[] = ['lead']) => {
+  const live = new Set(initial);
+  const minted = new Map<string, string>();
+  const calls = { starts: [] as string[], stops: [] as string[], resumes: [] as string[] };
+  /** How a ferret that is gone ended (Ferrets' end cause): none says a crash. */
+  const ends = new Map<string, 'completed' | 'stopped'>();
+  /** What a resume of a ferret answers when it is refused (a ferret absent here resumes). */
+  const refusals = new Map<string, string>();
+  const ferrets = {
+    list: async () => [...live].map(id => ({ id })),
+    get: async (id: string) =>
+      live.has(id)
+        ? { id, state: 'idle' }
+        : ends.has(id)
+          ? { id, state: 'stopped', cause: { kind: ends.get(id) } }
+          : undefined,
+    start: async (_request: unknown, _origin: unknown, call: { requestId: string }) => {
+      calls.starts.push(call.requestId);
+      if (!minted.has(call.requestId)) minted.set(call.requestId, `h-${String(minted.size + 1)}`);
+      const id = minted.get(call.requestId) as string;
+      live.add(id);
+      return { ok: true, value: id };
+    },
+    stop: async (ferret: string) => {
+      calls.stops.push(ferret);
+      live.delete(ferret);
+    },
+    resume: async (ferret: string) => {
+      calls.resumes.push(ferret);
+      const refused = refusals.get(ferret);
+      if (refused !== undefined) return { ok: false, error: { reason: refused } };
+      live.add(ferret);
+      return { ok: true, value: ferret };
+    },
+  };
+  return { live, calls, ferrets, ends, refusals };
+};
+
+export const world = async (tasks: readonly Task[], config: unknown = {}, ferrets = roster()) => {
+  const told: { ferret: string; message: string }[] = [];
+  /** Who runs rounds (the round-roles sources) and who takes a make task's orders: a test fills them. */
+  const sources: RoundRolesSource[] = [];
+  const takers: WorkDispatchTaker[] = [];
+  const rig = await boardDbRig();
+  rigs.push(rig);
+  for (const task of tasks) await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
+  const needs = (store: WorkPlannerNeeds['store'] = rig.store): WorkPlannerNeeds => ({
+    kernel: {
+      log: { warn: () => undefined },
+      clock: { now: () => LATER, nowMs: () => Date.parse(LATER) },
+      events: { publish: () => undefined },
+    } as never,
+    store,
+    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) } as never,
+    obligations: { openAll: async () => new Map() },
+    ferrets: ferrets.ferrets as never,
+    machineId: () => MACHINE,
+    config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
+    usage: () => undefined,
+    projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
+    roundRoles: () => sources,
+    zone: 'UTC',
+  });
+  const dispatch: WorkDispatchNeeds = {
+    ferrets: ferrets.ferrets as never,
+    focus: async () => undefined,
+    tell: async (ferret, message) => void told.push({ ferret, message }),
+    takers: () => takers,
+    bin: 'fy',
+  };
+  return { rig, ferrets, needs, dispatch, sources, takers, told, planner: workPlanner(needs(), dispatch) };
+};
+
+export const stored = async (rig: BoardDbRig, id: string): Promise<Task | undefined> =>
+  await rig.store.get(id as TaskId);

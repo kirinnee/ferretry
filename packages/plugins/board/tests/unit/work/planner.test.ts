@@ -35,24 +35,100 @@ describe('the plan, as a reading', () => {
   });
 });
 
-describe('the report names the make tasks a live ferret holds (the level rule reads them)', () => {
-  test('only a make task at work whose holder is on the roster: a running task is never in the assignments', async () => {
+describe('the report names the tasks that carry the scheduler’s pause mark (the dispatch re-sends or takes back a pause by it)', () => {
+  test('only a task at work with the mark, whoever holds it', async () => {
+    const mark = { paused: { at: NOW, for: 'F9' } };
     const r = rig([
-      named('F1', { kind: 'make' }, { assignee: 'h-1' }),
-      named('F2', { kind: 'make' }, { assignee: 'gone' }),
+      named('F1', { kind: 'make', ...mark }, { assignee: 'h-1' }),
+      named('F2', { kind: 'make', ...mark }, { assignee: 'gone' }),
       named('F3', { kind: 'watch' }, { assignee: 'h-3' }),
       named('F4', { kind: 'make' }),
+      named('F5', { ...mark }),
     ]);
     r.set.live.add('h-1');
     r.set.live.add('h-3');
     const report = await r.planner.preview();
-    expect(report.holding).toEqual(['F1']);
+    expect(report.marked).toEqual(['F1', 'F2', 'F5']);
     expect(report.plan?.assign.map(each => each.card)).not.toContain('F1');
   });
 
-  test('absent when nothing is held', async () => {
+  test('absent when none carries it', async () => {
     const report = await rig([named('F1', { kind: 'make' })]).planner.preview();
-    expect('holding' in report).toBe(false);
+    expect('marked' in report).toBe(false);
+  });
+});
+
+describe('D6: the plan counts EVERY ferret a start launches (a make task that kept a run: the helper, the builder or fixer and its reviewers)', () => {
+  const weighed = (weights: Record<string, number>, seen: string[][] = []) => ({
+    startFerrets: async (tasks: readonly string[]) => {
+      seen.push([...tasks]);
+      return new Map<string, number>(Object.entries(weights).filter(([id]) => tasks.includes(id)));
+    },
+  });
+
+  test('a start that does not fit the project’s capacity is stalled, never assigned and over the cap', async () => {
+    const seen: string[][] = [];
+    const r = rig(
+      [named('F1', { kind: 'make' })],
+      { capacity: { defaultProject: { maxRunning: 3 } } },
+      weighed({ F1: 4 }, seen),
+    );
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([]);
+    expect(report.plan?.stalled.map(each => each.card)).toEqual(['F1']);
+    expect(seen).toEqual([['F1']]);
+    const fits = rig(
+      [named('F1', { kind: 'make' })],
+      { capacity: { defaultProject: { maxRunning: 4 } } },
+      weighed({ F1: 4 }),
+    );
+    expect((await fits.planner.preview()).plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+  });
+
+  test('only a READY make task at work is weighed: a held task, a watch, a parked one are not asked about', async () => {
+    const seen: string[][] = [];
+    const r = rig(
+      [
+        named('F1', { kind: 'make' }, { assignee: 'h-1' }),
+        named('F2', { kind: 'make' }, { assignee: 'gone' }),
+        named('F3', { kind: 'watch' }),
+        named('F4', { kind: 'make', stage: 'built' }),
+        named('F5', { kind: 'make' }),
+        named('F6', { kind: 'make', stage: 'stalled', resumeTo: 'work' }),
+        named('F7', { kind: 'make', stage: 'stalled', resumeTo: 'spec' }),
+      ],
+      {},
+      weighed({}, seen),
+    );
+    r.set.live.add('h-1');
+    await r.planner.preview();
+    expect(seen).toEqual([['F2', 'F5', 'F6']]);
+  });
+
+  test('nothing ready is no question, and no source at all is one ferret each', async () => {
+    const seen: string[][] = [];
+    await rig([named('F1', { kind: 'find-out' })], {}, weighed({}, seen)).planner.preview();
+    expect(seen).toEqual([]);
+    const none = await rig([named('F1', { kind: 'make' })], {
+      capacity: { defaultProject: { maxRunning: 1 } },
+    }).planner.preview();
+    expect(none.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+  });
+
+  test('a source that cannot answer leaves capacity unknown: nothing is planned on a guess of one ferret', async () => {
+    const r = rig(
+      [named('F1', { kind: 'make' })],
+      {},
+      {
+        startFerrets: async () => {
+          throw new Error('the runs store is down');
+        },
+      },
+    );
+    const report = await r.planner.preview();
+    expect(report.plan).toBeNull();
+    expect(report.problem).toContain('start weights unknown');
+    expect(report.problem).toContain('the runs store is down');
   });
 });
 

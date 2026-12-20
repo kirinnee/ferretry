@@ -70,6 +70,11 @@ export interface PlanFacts {
    * they were not there: they neither reserve a slot nor name a victim. Absent is none.
    */
   readonly keep?: ReadonlySet<string>;
+  /**
+   * How many ferrets STARTING a task runs in all, for the tasks whose start is more than one helper (a make task that kept a run: its
+   * helper, its builder or fixer and its reviewers). The plan reserves every one of them when it assigns the task. Absent: one each.
+   */
+  readonly startFerrets?: ReadonlyMap<string, number>;
   /** The open ask of a task, by task id: what a decision block waits on. */
   readonly asks: ReadonlyMap<string, string>;
   readonly work: WorkConfig;
@@ -205,6 +210,10 @@ const liveMicros = (rows: readonly Holding[], work: WorkConfig): number =>
 const hasLimit = (work: WorkConfig, project: string): boolean =>
   projectUsdPerDay(work, project) !== undefined || work.capacity.machine.usdPerDay !== undefined;
 
+/** What starting this task runs in all: its start weight (a leaf only: a lead is one ferret), at least 1. */
+const startWeight = (facts: PlanFacts, id: TaskId, leaf: boolean): number =>
+  leaf ? Math.max(1, facts.startFerrets?.get(id) ?? 1) : 1;
+
 /**
  * The scheduler's input for these tasks, parsed once here. A refusal names what is wrong (a duplicate id, a running id
  * that is no task), so a tick can say why it did not plan rather than plan on a guess.
@@ -238,6 +247,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     for (const holder of holders)
       running.push({ card: task.id, as: leaf || holder.round ? 'helper' : 'lead', ferret: holder.ferret });
     const topic = effectiveTopicOf(task, index);
+    const weight = startWeight(facts, task.id, leaf);
     return {
       id: task.id,
       parent: task.parent !== null && index.isLocal(task.parent) ? task.parent.id : null,
@@ -252,6 +262,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       deadline: deadlineOf(task),
       blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
+      ...(weight === 1 ? {} : { ferrets: weight }),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }
         : {}),

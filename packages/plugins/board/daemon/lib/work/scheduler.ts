@@ -75,7 +75,7 @@ interface Held {
   /** The live ferret that holds it; absent for a card this plan assigns and for an input that names none (each its own ferret). */
   readonly ferret?: string;
   readonly as: 'helper' | 'lead';
-  /** The ferrets this card holds: a helper's `RunningEntry.ferrets`; 1 for a lead and for a card this plan assigns. */
+  /** The ferrets this card holds: a helper's `RunningEntry.ferrets`, or the start weight (`SchedulerCard.ferrets`) of a card this plan assigns; 1 for a lead. */
   readonly ferrets: number;
 }
 
@@ -256,7 +256,7 @@ function whyNotFit(card: SchedulerCard, as: Held['as'], at: Situation): Unfit | 
     : undefined;
   if (project === undefined) return { code: 'no-capacity', why: `no capacity is set for project ${card.project}` };
   const key = treeKeyOf(card, at.tree);
-  const held = [...at.held, { card, as, ferrets: 1 }];
+  const held = [...at.held, { card, as, ferrets: as === 'helper' ? (card.ferrets ?? 1) : 1 }];
   // A card needs a slot only if it RAISES its tree's usage; a new lead (its tree has no lead running) always needs
   // one free slot. A scope that may run nothing (max 0) stalls everything.
   for (const [scope, max, label] of [
@@ -415,7 +415,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
       }
     }
     if (unfit === null) {
-      held.push({ card, as, ferrets: 1 });
+      held.push({ card, as, ferrets: as === 'helper' ? (card.ferrets ?? 1) : 1 });
       for (const scope of [card.project, null])
         reserved.set(scope, (reserved.get(scope) ?? 0) + (card.costMicros ?? 0));
       assign.push({ card: card.id, to: as });

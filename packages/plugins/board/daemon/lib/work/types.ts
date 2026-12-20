@@ -75,6 +75,12 @@ const SchedulerCardSchema = z.object({
   createdAt: InstantSchema,
   /** What starting it is expected to spend today, in whole USD MICROS (1 USD = 1_000_000). Optional: absent means free for the budget check. */
   costMicros: z.number().int().nonnegative().optional(),
+  /**
+   * How many ferrets STARTING this card runs in all (an integer of at least 1, 1 when absent): a make card that kept a run starts its
+   * helper, its builder or fixer and its reviewers, and every one of them counts toward capacity (D6), so the plan reserves them all
+   * when it assigns the card. A lead is one ferret whatever it holds, so it is read for a helper only.
+   */
+  ferrets: z.number().int().min(1).optional(),
 });
 export type SchedulerCard = z.infer<typeof SchedulerCardSchema>;
 

@@ -56,7 +56,14 @@ describe('the board.work-dispatch hook', () => {
       why: 'nothing the pause ended',
       idle: true,
     });
+    // `explicit`: the work was ended by someone's own stop, so the scheduler never starts it again (the board parks the task)
+    expect(WorkOrderAnswerSchema.parse({ taken: false, why: 'their own stop', explicit: true })).toEqual({
+      taken: false,
+      why: 'their own stop',
+      explicit: true,
+    });
     expect(WorkOrderAnswerSchema.safeParse({ taken: true, idle: true }).success).toBe(false);
+    expect(WorkOrderAnswerSchema.safeParse({ taken: true, explicit: true }).success).toBe(false);
     for (const bad of [{ taken: false }, { taken: false, why: '' }, { taken: true, why: 'x' }, { ok: true }])
       expect(WorkOrderAnswerSchema.safeParse(bad).success).toBe(false);
   });

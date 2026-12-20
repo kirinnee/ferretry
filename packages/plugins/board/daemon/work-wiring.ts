@@ -15,6 +15,7 @@ import {
   RoundRoleSchema,
   type RoundRolesSource,
   type Task,
+  type TaskId,
 } from '../contract/index.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
@@ -104,6 +105,20 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
         for (const row of await source.liveRoles(live)) roles.push(RoundRoleSchema.parse(row));
       return roles;
     },
+    // What starting a ready make task runs in all, asked of the takers of the scheduler's orders (a task they cannot weigh counts one).
+    ...(dispatch === undefined
+      ? {}
+      : {
+          startFerrets: async (tasks: readonly TaskId[]) => {
+            const weights = new Map<TaskId, number>();
+            for (const taker of dispatch.takers())
+              for (const task of tasks) {
+                const ferrets = await taker.startFerrets?.(task);
+                if (ferrets !== undefined) weights.set(task, Math.max(ferrets, weights.get(task) ?? 1));
+              }
+            return weights;
+          },
+        }),
     asks: async () => {
       const open = await needs.obligations.openAll();
       return new Map(

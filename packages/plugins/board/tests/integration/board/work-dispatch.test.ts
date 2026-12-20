@@ -6,110 +6,12 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import {
-  type BoardConfig,
-  BoardConfigSchema,
-  type Task,
-  type RoundRolesSource,
-  type TaskId,
-  type WorkBlock,
-  type WorkDispatchTaker,
-} from '../../../contract/index.ts';
-import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
-import { lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
-import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
-import { TOPIC, workTask } from '../../support/work.ts';
-import { triage } from '../../unit/work/fixtures.ts';
+import type { Task, TaskId, WorkDispatchTaker } from '../../../contract/index.ts';
+import { NOW, PROJECT } from '../../support/board.ts';
+import { workPlanner } from '../../../daemon/work-wiring.ts';
+import { child, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
 
-const LATER = '2026-10-30T10:01:00.000Z';
-const rigs: BoardDbRig[] = [];
-afterEach(async () => {
-  for (const rig of rigs.splice(0)) await rig.dispose();
-});
-
-const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
-  ...workTask({ kind: 'find-out', triage: triage(), discovery: { outcome: null, assumptions: [] }, ...work }, over),
-  id,
-});
-const top = (): Task => named('F1', { kind: 'make', stage: 'spec', topic: TOPIC });
-const child = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
-  named(id, work, { parent: { id: 'F1' } as never, ...over });
-
-/** A roster of ferrets that keeps what it was asked: a start is named by its request id, so the same name is the same ferret. */
-const roster = (initial: string[] = ['lead']) => {
-  const live = new Set(initial);
-  const minted = new Map<string, string>();
-  const calls = { starts: [] as string[], stops: [] as string[], resumes: [] as string[] };
-  /** How a ferret that is gone ended (Ferrets' end cause): none says a crash. */
-  const ends = new Map<string, 'completed' | 'stopped'>();
-  /** What a resume of a ferret answers when it is refused (a ferret absent here resumes). */
-  const refusals = new Map<string, string>();
-  const ferrets = {
-    list: async () => [...live].map(id => ({ id })),
-    get: async (id: string) =>
-      live.has(id)
-        ? { id, state: 'idle' }
-        : ends.has(id)
-          ? { id, state: 'stopped', cause: { kind: ends.get(id) } }
-          : undefined,
-    start: async (_request: unknown, _origin: unknown, call: { requestId: string }) => {
-      calls.starts.push(call.requestId);
-      if (!minted.has(call.requestId)) minted.set(call.requestId, `h-${String(minted.size + 1)}`);
-      const id = minted.get(call.requestId) as string;
-      live.add(id);
-      return { ok: true, value: id };
-    },
-    stop: async (ferret: string) => {
-      calls.stops.push(ferret);
-      live.delete(ferret);
-    },
-    resume: async (ferret: string) => {
-      calls.resumes.push(ferret);
-      const refused = refusals.get(ferret);
-      if (refused !== undefined) return { ok: false, error: { reason: refused } };
-      live.add(ferret);
-      return { ok: true, value: ferret };
-    },
-  };
-  return { live, calls, ferrets, ends, refusals };
-};
-
-const world = async (tasks: readonly Task[], config: unknown = {}, ferrets = roster()) => {
-  const told: { ferret: string; message: string }[] = [];
-  /** Who runs rounds (the round-roles sources) and who takes a make task's orders: a test fills them. */
-  const sources: RoundRolesSource[] = [];
-  const takers: WorkDispatchTaker[] = [];
-  const rig = await boardDbRig();
-  rigs.push(rig);
-  for (const task of tasks) await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
-  const needs = (store: WorkPlannerNeeds['store'] = rig.store): WorkPlannerNeeds => ({
-    kernel: {
-      log: { warn: () => undefined },
-      clock: { now: () => LATER, nowMs: () => Date.parse(LATER) },
-      events: { publish: () => undefined },
-    } as never,
-    store,
-    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) } as never,
-    obligations: { openAll: async () => new Map() },
-    ferrets: ferrets.ferrets as never,
-    machineId: () => MACHINE,
-    config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
-    usage: () => undefined,
-    projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
-    roundRoles: () => sources,
-    zone: 'UTC',
-  });
-  const dispatch: WorkDispatchNeeds = {
-    ferrets: ferrets.ferrets as never,
-    focus: async () => undefined,
-    tell: async (ferret, message) => void told.push({ ferret, message }),
-    takers: () => takers,
-    bin: 'fy',
-  };
-  return { rig, ferrets, needs, dispatch, sources, takers, told, planner: workPlanner(needs(), dispatch) };
-};
-
-const stored = async (rig: BoardDbRig, id: string): Promise<Task | undefined> => await rig.store.get(id as TaskId);
+afterEach(disposeRigs);
 
 describe('the planning tick that acts, on board.sqlite', () => {
   it('should start a helper under its topic lead and store the hand-over, then start nothing the next tick', async () => {
@@ -174,7 +76,8 @@ describe('the planning tick that acts, on board.sqlite', () => {
     // Assert
     should(waiting.dispatch?.paused).deepEqual([{ task: 'F2', for: 'F3' }]);
     should(waiting.dispatch?.started).deepEqual([]);
-    should(ferrets.calls.stops).deepEqual(['h-9']);
+    // the stop is idempotent (the same tick plans again, and the ferret still lives until it ends): only ever h-9, never the lead
+    should([...new Set(ferrets.calls.stops)]).deepEqual(['h-9']);
     should((await stored(rig, 'F2'))?.work?.paused).containDeep({ for: 'F3' });
     should((await stored(rig, 'F2'))?.assignee).equal('h-9');
     should(started.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
@@ -459,6 +362,7 @@ describe('the planning tick that acts, on board.sqlite', () => {
       rig,
       planner,
       takers: wired,
+      sources,
     } = await world(
       [
         top(),
@@ -472,7 +376,7 @@ describe('the planning tick that acts, on board.sqlite', () => {
     wired.push({
       dispatch: async order => {
         orders.push(`${order.action}:${order.task}`);
-        if (order.action === 'start') return { taken: false as const, why: 'no round plan' };
+        if (order.action === 'start') return { taken: false as const, why: 'no round plan', idle: true };
         if (order.action === 'stop') {
           run.state = 'stopped';
           return { taken: true as const };
@@ -482,13 +386,23 @@ describe('the planning tick that acts, on board.sqlite', () => {
       },
     });
 
-    // Act: tick 1 asks for the pause while the round runs; the round ends; tick 2 stops the run and the helper
-    await planner.tick();
+    // the round's reviewer is live while the round runs
+    sources.push({
+      liveRoles: async () => (run.roundRunning ? [{ task: 'F2', ferret: 'r-1', project: PROJECT }] : []) as never,
+    });
+    ferrets.live.add('r-1');
+
+    // Act: tick 1 asks for the pause while the round runs (the helper is stopped with it); the round ends; tick 2 stops the run
+    const first = await planner.tick();
+    should(first.dispatch?.started).deepEqual([]);
     run.roundRunning = false;
+    // Loops' own tick ends the held run once its round ended
+    run.state = 'stopped';
+    ferrets.live.delete('r-1');
     const second = await planner.tick();
 
     // Assert: the run is stopped (never held), so a later helper's own start is taken
-    should(orders).deepEqual(['pause:F2', 'pause:F2', 'stop:F2']);
+    should(orders).deepEqual(['pause:F2', 'pause:F2']);
     should(run.state).equal('stopped');
     should(second.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
 

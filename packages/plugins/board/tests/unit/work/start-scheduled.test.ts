@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
   handBackWords,
+  restartRefusedNote,
   leadFailedNote,
   leadHandBackNote,
   leadHandOver,
@@ -67,6 +68,13 @@ test('what a task handed back says, and what the lead is told to do about it', (
   expect(handBackWords('stopped', 'helper-1', 1)).toBe('helper-1 was stopped by the owner');
   expect(handBackWords('finished', null, 1)).toContain('its helper finished its work');
   expect(handBackWords('failed', 'helper-1', 4)).toContain('failed 4 times');
+  expect(handBackWords('rounds-stopped', 'helper-1', 1)).toBe(
+    'the rounds of its task were stopped on purpose (by their lead, the owner or the Warden) while it was paused for an emergency, and the scheduler never undoes a stop',
+  );
+  expect(handBackWords('rounds-stopped', null, 1, 'ended by their own stop')).toContain('(ended by their own stop)');
+  expect(restartRefusedNote(one, 'the spend limit is reached')).toBe(
+    'A slot is free for &F2, which was paused for an emergency, and the scheduler could not start its rounds again: the spend limit is reached. Its helper stays stopped until they can: fix that and the scheduler tries again, or take the task back yourself.',
+  );
   expect(leadHandBackNote(one, 'x')).toContain('Assign a helper to restart its rounds');
   expect(resumeNote(one)).toContain('start again as a fresh run');
 });

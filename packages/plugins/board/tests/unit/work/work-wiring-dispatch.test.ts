@@ -212,3 +212,28 @@ test('a role the plan counted that is gone by the dispatch no longer keeps the e
   const out = await r.job.tick();
   expect(out.dispatch?.started.map(each => each.task)).toEqual(['F4']);
 });
+
+test('the wired planner asks the takers how many ferrets a start runs, and the plan reserves them all (D6)', async () => {
+  const asked: string[] = [];
+  const takers: WorkDispatchNeeds['takers'] = () => [
+    { dispatch: async () => ({ taken: false, why: 'no', idle: true }) },
+    {
+      dispatch: async () => ({ taken: false, why: 'no', idle: true }),
+      startFerrets: async task => (asked.push(task), task === 'F3' ? 4 : undefined),
+    },
+    { dispatch: async () => ({ taken: false, why: 'no', idle: true }), startFerrets: async () => 2 },
+  ];
+  const tasks = [
+    ...tree().filter(task => task.id !== 'F2'),
+    named('F3', { kind: 'make' }, { parent: { id: 'F1' } as never }),
+  ];
+  const r = world(tasks, {
+    takers,
+    config: { capacity: { defaultProject: { maxRunning: 3 }, machine: { maxRunning: 12 } } },
+  });
+  const out = await r.job.tick();
+  // the heaviest taker's figure wins (4 here, over the project's 3), so the start is stalled and nothing is launched
+  expect(asked).toEqual(['F3']);
+  expect(out.dispatch?.started).toEqual([]);
+  expect(out.plan?.assign.map(each => each.card)).not.toContain('F3');
+});

@@ -705,6 +705,38 @@ describe('plan: ferret weights', () => {
     should(assigned(p)).eql(['e']);
   });
 
+  it('a card the plan ASSIGNS holds its whole start (SchedulerCard.ferrets): the helper and its round roles, never one slot', () => {
+    const cards = [card('m', { ferrets: 3, age: 2 }), card('n', { age: 1 })];
+    const full = plan(input(cards, { projects: { p: cap(3) } }), NOW);
+    should(assigned(full)).eql(['m']);
+    should(full.stalled.map(entry => entry.card)).eql(['n']);
+    should(full.stalled[0]!.why).eql('project is at capacity (3 of 3 running)');
+    const room = plan(input(cards, { projects: { p: cap(4) } }), NOW);
+    should(assigned(room)).eql(['m', 'n']);
+  });
+
+  it('a start heavier than the whole project is stalled, never assigned over the cap, and counts against the machine too', () => {
+    const cards = [card('m', { ferrets: 4 })];
+    const project = plan(input(cards, { projects: { p: cap(3) } }), NOW);
+    should(assigned(project)).eql([]);
+    should(project.stalled[0]!.why).eql('project is at capacity (0 of 3 running)');
+    const machine = plan(input(cards, { projects: { p: cap(9) }, machine: cap(3) }), NOW);
+    should(assigned(machine)).eql([]);
+    should(machine.stalled[0]!.why).containEql('machine');
+  });
+
+  it('a start weight on a LEAD card is ignored: a lead is one ferret', () => {
+    const cards = [card('A', { leaf: false, topic: 't', ferrets: 5 })];
+    should(assigned(plan(input(cards, { projects: { p: cap(1) } }), NOW))).eql(['A']);
+  });
+
+  it('a weighted emergency pauses a victim to make room for its whole start', () => {
+    const cards = [card('r', { state: 'running', priority: 'low' }), card('e', { emergency: true, ferrets: 3 })];
+    const p = plan(input(cards, { projects: { p: cap(3) }, running: [{ card: 'r', as: 'helper', ferrets: 3 }] }), NOW);
+    should(p.preempt).eql([{ pause: 'r', for: 'e' }]);
+    should(assigned(p)).eql(['e']);
+  });
+
   it('refuses a weight below one or a fraction when the input is parsed', () => {
     for (const ferrets of [0, -1, 1.5]) {
       const parsed = parseScheduleInput({

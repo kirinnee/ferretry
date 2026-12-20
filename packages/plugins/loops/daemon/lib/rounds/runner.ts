@@ -86,6 +86,7 @@ import type {
 } from './ports.ts';
 import { builderPrompt, fixerPrompt, headMovedLine, reviewerPrompt } from './prompts.ts';
 import type { RunStore } from './run-store.ts';
+import { PAUSED_END } from './paused-end.ts';
 
 export interface RunnerDeps {
   readonly rounds: RoundStore;
@@ -104,9 +105,7 @@ export interface RunnerDeps {
 }
 
 const BUILT_STAGES = ['built', 'proven', 'done'];
-/** Why a run the scheduler paused ended: its round ended. The board restarts it (its level rule) and the run's lead is WOKEN with these words. */
-export const PAUSED_END =
-  'paused for an emergency: its round ended, so the rounds stopped (the rounds so far are kept; start the task again to go on)';
+export { PAUSED_END };
 
 /** The deadline passing before a round is even judged: the same trip the breaker would give, so the task fails and the owner is asked. */
 const DEADLINE_TRIP: BreakerTrip = {
