@@ -81,6 +81,16 @@ for (const width of [390, 1280])
         try {
           await page.goto(`${server?.url.origin}/?theme=${theme}&view=${view}`);
           expect(await page.locator('main').evaluate(node => getComputedStyle(node).display)).toBe('flex');
+          expect(
+            await page
+              .getByRole('button', { name: 'Review screens', exact: true })
+              .evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth)),
+          ).toBeGreaterThan(0);
+          expect(
+            await page
+              .getByRole('button', { name: 'Review screens', exact: true })
+              .evaluate(node => getComputedStyle(node).borderTopColor),
+          ).not.toBe('rgba(0, 0, 0, 0)');
           if (view === 'review' || view === 'refused') {
             await page.getByRole('button', { name: 'Review screens', exact: true }).click();
             await page.locator('[data-mcp-screens-review]').waitFor();
