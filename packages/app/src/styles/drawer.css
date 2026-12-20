@@ -196,8 +196,16 @@
   min-height: 0;
   padding-top: var(--gap-xs);
   border-top: var(--border-width) solid var(--border);
-  /* The list scrolls inside its own column (ferret-list.css) so the foot, "New ferret", stays pinned under it. */
+  /* Any other left-side view (a screen, a panel stack) scrolls in its own slot, as it always did. */
+  overflow-y: auto;
+}
+/* ONLY the ferret list pins its footer: it scrolls inside its own column (ferret-list.css) so "New ferret" stays under the rows.
+   The slot keeps the room that column needs (Mine / All / Agents, a row or two, the footer), so a short drawer (a landscape
+   phone, a bottom inset, four places in the dock) is taller than its window and the DRAWER scrolls to the whole footer, never
+   clips it. */
+.fy-drawer__list[data-holds='ferret-list'] {
   overflow: hidden;
+  min-height: calc(var(--fy-text-scale, 1) * 11rem);
 }
 
 /* The shortcut hint has a box of its own size, so the mono font arriving a moment later never moves it (no layout shift). */

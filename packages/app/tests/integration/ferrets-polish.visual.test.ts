@@ -153,6 +153,7 @@ describe('the drawer’s ferret list', () => {
           // THE DENSITY PASS (owner, 19 Dec): New ferret is pinned at the foot of the list column, the filter row and Find are
           // one slim line each, and a ferret row sits close to the drawer's edge.
           expect(read.dense.footGap, 'New ferret is pinned to the bottom of the list column').toBeLessThanOrEqual(1);
+          expect(read.dense.footGap, 'and is not clipped past the slot').toBeGreaterThanOrEqual(-0.5);
           expect(read.dense.segmentHeight, 'Mine / All / Agents is one slim line').toBeLessThanOrEqual(30);
           expect(read.dense.findHeight, 'Find is one slim line').toBeLessThanOrEqual(32);
           expect(read.dense.rowInset, 'a ferret row is close to the drawer edge').toBeLessThanOrEqual(8);
@@ -205,6 +206,113 @@ describe('the drawer’s ferret list', () => {
           await context.close();
         }
       });
+});
+
+// UNIT A review, blocker 2: the pinned footer belongs to the ferret list alone, and a SHORT drawer still reaches all of it.
+const DRAWER_SIZES = [
+  { name: '390x844', width: 390, height: 844, phone: true, inset: 0 },
+  // A landscape phone: four places in the dock and a bottom inset leave the list almost no room.
+  { name: '720x290', width: 720, height: 290, phone: true, inset: 21 },
+  { name: '1280x800', width: 1_280, height: 800, phone: false, inset: 0 },
+] as const;
+
+describe('the drawer’s list slot', () => {
+  const openDrawer = async (size: (typeof DRAWER_SIZES)[number]) => {
+    const context = await browser.newContext({
+      viewport: { width: size.width, height: size.height },
+      deviceScaleFactor: size.phone ? 2 : 1,
+      hasTouch: size.phone,
+      isMobile: size.phone,
+    });
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(30_000);
+    await tab.goto(`${origin}${DRAWER_PAGE}`);
+    if (size.phone) {
+      await tab.click('button[aria-label="Menu"]');
+      await tab.waitForSelector('.fy-drawer--overlay');
+    }
+    await tab.waitForSelector('.fy-drawer [data-ferret-new]');
+    await tab.evaluate(inset => document.documentElement.style.setProperty('--safe-bottom', `${inset}px`), size.inset);
+    await tab.waitForTimeout(300);
+    return { tab, close: () => context.close() };
+  };
+
+  for (const size of DRAWER_SIZES)
+    it(`${size.name}: the whole New ferret footer and the last row are reachable, the footer inside its slot on both edges`, async () => {
+      const { tab, close } = await openDrawer(size);
+      try {
+        const read = await tab.evaluate(() => {
+          const drawer = document.querySelector('.fy-drawer') as HTMLElement;
+          const slot = document.querySelector('.fy-drawer__list') as HTMLElement;
+          const list = document.querySelector('.fy-drawer .fy-sbar__list') as HTMLElement;
+          const footer = document.querySelector('.fy-drawer .fy-sbar__footer') as HTMLElement;
+          // Reach the foot the way a person does: the drawer scrolls to its end, the list scrolls to its end.
+          drawer.scrollTop = drawer.scrollHeight;
+          list.scrollTop = list.scrollHeight;
+          const rows = [...list.querySelectorAll('.fy-sbar__session')];
+          const rect = (node: Element) => node.getBoundingClientRect();
+          return {
+            marker: slot.getAttribute('data-holds'),
+            drawer: rect(drawer),
+            slot: rect(slot),
+            list: rect(list),
+            footer: rect(footer),
+            lastRow: rows.length === 0 ? null : rect(rows[rows.length - 1] as Element),
+            drawerScrolls: drawer.scrollHeight > drawer.clientHeight + 1,
+            windowHeight: window.innerHeight,
+          };
+        });
+        expect(read.marker, 'the slot says it holds the ferret list').toBe('ferret-list');
+        // Both edges: an upper bound alone would also pass a footer clipped off the slot's bottom.
+        expect(read.footer.top, 'the footer starts inside its slot').toBeGreaterThanOrEqual(read.slot.top - 0.5);
+        expect(read.footer.bottom, 'the footer ends inside its slot').toBeLessThanOrEqual(read.slot.bottom + 0.5);
+        expect(read.footer.height, 'the footer is whole (a finger-height button, not a sliver)').toBeGreaterThanOrEqual(
+          44,
+        );
+        // ...and inside what the person can see of the drawer once scrolled to its end.
+        expect(read.footer.bottom, 'the footer is on screen').toBeLessThanOrEqual(read.drawer.bottom + 0.5);
+        expect(read.footer.top, 'the footer is on screen from the top').toBeGreaterThanOrEqual(read.drawer.top - 0.5);
+        expect(read.footer.bottom, 'the footer is inside the window').toBeLessThanOrEqual(read.windowHeight + 0.5);
+        expect(read.lastRow, 'the list has rows').not.toBeNull();
+        expect(read.lastRow?.bottom ?? 0, 'the last row ends inside the list').toBeLessThanOrEqual(
+          read.list.bottom + 0.5,
+        );
+        expect(read.lastRow?.top ?? 0, 'the last row starts inside the list').toBeGreaterThanOrEqual(
+          read.list.top - 0.5,
+        );
+        if (size.height <= 300) expect(read.drawerScrolls, 'a short drawer scrolls instead of clipping').toBe(true);
+      } finally {
+        await close();
+      }
+    });
+
+  for (const size of DRAWER_SIZES)
+    it(`${size.name}: any other left-side view keeps its own scrolling`, async () => {
+      const { tab, close } = await openDrawer(size);
+      try {
+        const read = await tab.evaluate(() => {
+          // A generic tall side view (a screen or a panel stack that is NOT the ferret list) drawn in the same slot.
+          const slot = document.querySelector('.fy-drawer__list') as HTMLElement;
+          slot.removeAttribute('data-holds');
+          const tall = document.createElement('div');
+          tall.style.height = '2000px';
+          tall.style.flex = 'none';
+          slot.replaceChildren(tall);
+          const before = slot.scrollTop;
+          slot.scrollTop = 300;
+          return {
+            overflowY: getComputedStyle(slot).overflowY,
+            range: slot.scrollHeight - slot.clientHeight,
+            moved: slot.scrollTop - before,
+          };
+        });
+        expect(read.overflowY, 'the slot scrolls').toBe('auto');
+        expect(read.range, 'it has a scroll range').toBeGreaterThan(300);
+        expect(read.moved, 'a scroll moves it').toBeGreaterThan(0);
+      } finally {
+        await close();
+      }
+    });
 });
 
 const PROJECT_ID = '9f3c2a54-7b1e-4d6a-9c11-2f8e77d3b901';
