@@ -294,7 +294,7 @@ describe('decideDone: an episode', () => {
     // Assert
     should(decideDone(ferret(), episode({ phase: 'stopping', attempts: 1 }), NOW, MAY)).containDeep({
       do: 'keep',
-      episode: { phase: 'asked', attempts: 2 },
+      episode: { phase: 'asked', attempts: 1 },
     });
   });
 
@@ -303,11 +303,11 @@ describe('decideDone: an episode', () => {
     const stopped = ferret({ state: 'stopped' });
 
     // Assert
-    should(decideDone(stopped, episode({ phase: 'stopping' }), NOW, MAY)).containDeep({
+    should(decideDone(stopped, episode({ phase: 'stopping' }), NOW, MAY)).containDeep({ do: 'tell', unproven: true });
+    should(decideDone(undefined, episode({ phase: 'stopped' }), NOW, MAY)).eql({
       do: 'tell',
-      episode: { phase: 'stopped' },
+      episode: episode({ phase: 'stopped' }),
     });
-    should(decideDone(undefined, episode({ phase: 'stopped' }), NOW, MAY)).containDeep({ do: 'tell' });
     should(decideDone(stopped, episode({ phase: 'asked' }), NOW, MAY)).eql({ do: 'forget' });
     should(decideDone(undefined, episode({ phase: 'told' }), NOW, MAY)).eql({ do: 'forget' });
   });

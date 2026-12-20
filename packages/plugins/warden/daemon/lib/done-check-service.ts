@@ -50,6 +50,10 @@ export interface DoneCheckPorts {
   fresh(): Promise<readonly WardenSessionView[] | undefined>;
   /** One ferret's facts as the rule reads them; `undefined` when they could not be read (a refusal). */
   facts(session: WardenSessionView, fleet: readonly WardenSessionView[]): Promise<DoneFerret | undefined>;
+  /** Why a person's hands are on it right now, or `undefined`. Throws when it cannot be told (a refusal). */
+  held(sessionId: string): Promise<string | undefined>;
+  /** Since when it sits idle at its prompt, read right now; `undefined` when it does not, or it cannot be told (a refusal). */
+  idleSince(sessionId: string): Promise<string | undefined>;
   /** Types the question; says whether Mailbox DELIVERED it. Throws when it did not take. */
   ask(sessionId: string, message: string): Promise<NudgeReceipt>;
   /**
@@ -162,7 +166,7 @@ export class WardenDoneCheck {
       return;
     }
     if (step.do === 'tell') {
-      await this.tell(id, step.episode);
+      await this.tell(id, step.episode, step.unproven);
       return;
     }
     if (this.paused(id)) return;
@@ -234,9 +238,11 @@ export class WardenDoneCheck {
       if (instantMs(live.idleSince ?? '') !== episode.idleAt) return false;
       const verdict = doneVerdict(live, this.ports.nowMs());
       if (!('suspect' in verdict) || verdict.suspect.key !== episode.key) return false;
-      // Last read: a setting changed while any other evidence was awaited must still veto the act.
-      const config = await this.ports.config();
-      return config.enabled && config.mayKill && (act === 'stop' || config.mayNudge);
+      // All of that took time. What can change under it is read once more: the owner's settings and hands, and the PROMPT LAST,
+      // alone, because the ferret's own next turn writes it at any moment, outside Ferrets' queue.
+      const [config, held] = await Promise.all([this.ports.config(), this.ports.held(id)]);
+      if (held !== undefined || !config.enabled || !config.mayKill || (act === 'ask' && !config.mayNudge)) return false;
+      return instantMs((await this.ports.idleSince(id)) ?? '') === episode.idleAt;
     } catch {
       return false;
     }
@@ -268,6 +274,7 @@ export class WardenDoneCheck {
   private async stop(id: string, episode: DoneEpisode): Promise<void> {
     const stopping: DoneEpisode = { ...episode, phase: 'stopping', attempts: episode.attempts + 1 };
     await this.patch(id, stopping);
+    // No stop of ours ended it: the question stands again.
     const asked: DoneEpisode = { ...stopping, phase: 'asked' };
     let outcome: StopIfOutcome;
     let confirmed = false;
@@ -279,8 +286,8 @@ export class WardenDoneCheck {
         async () => (confirmed = await this.holds(id, episode, 'stop')),
       );
     } catch (error) {
+      // The ferret may have ended all the same (the error can come after it), so the row keeps saying a stop was being made.
       this.pausedAt.set(id, this.ports.nowMs());
-      await this.patch(id, asked);
       await this.audit(this.act(id, 'stop', 'failed', `The stop did not take: ${reasonOf(error)}.`));
       return;
     }
@@ -308,13 +315,16 @@ export class WardenDoneCheck {
     await this.tell(id, stopped);
   }
 
-  /** One word to the lead (or the owner's quiet notice when there is none); `told` is recorded once it is taken. */
-  private async tell(id: string, episode: DoneEpisode): Promise<void> {
+  /**
+   * One word to the lead (or the owner's quiet notice when there is none); `told` is recorded once it is taken. `unproven`: it ended
+   * while a stop was being made and nothing says whose end it was, so the Warden does not claim it.
+   */
+  private async tell(id: string, episode: DoneEpisode, unproven = false): Promise<void> {
     const outcome = await this.ports
       .lead({
         sessionId: id,
         causeKey: `finished:${episode.launch}:${episode.key}`,
-        cause: { kind: 'finished', fact: episode.text },
+        cause: { kind: 'finished', fact: episode.text, ...(unproven ? { unproven: true as const } : {}) },
       })
       .catch((): LeadOutcome => 'unsent');
     if (outcome !== 'unsent') await this.patch(id, { ...episode, phase: 'told' });

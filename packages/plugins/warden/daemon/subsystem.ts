@@ -54,7 +54,7 @@ import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts
 import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
 import { ferretCommandPrompt } from './command-prompt.ts';
-import { doneFacts, doneFresh } from './done-check.ts';
+import { type DoneFactsDeps, doneFacts, doneFresh, doneLast } from './done-check.ts';
 import { dialogRuleSource, ferretClearPane } from './dialog-clear.ts';
 import { ferretScreenState } from './screen-state.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
@@ -825,22 +825,21 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
 
   // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
   // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
+  const doneReads: DoneFactsDeps = {
+    ferrets, // its runner handle, independent of the sweep's queued launch counter
+    conversation,
+    focusTask: async ferret => await wardenBoard()?.focusCard(ferret),
+    // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
+    held: async ferret => await boundedHold(ladderHeld(ferret)),
+  };
   const doneCheck = new WardenDoneCheck({
     config: async () => {
       const config = await service.currentConfig();
       return { enabled: config.enabled, mayNudge: config.mayActAlone.nudge, mayKill: config.mayActAlone.kill };
     },
     fresh: doneFresh({ rosterComplete: async () => (await ferrets.rosterComplete?.()) === true, fleet: fleetNow }),
-    facts: doneFacts(
-      // Uses Ferrets' runner handle, independent of the sweep's queued launch counter.
-      {
-        ferrets,
-        conversation,
-        focusTask: async ferret => await wardenBoard()?.focusCard(ferret),
-        // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
-        held: async ferret => await boundedHold(ladderHeld(ferret)),
-      },
-    ),
+    facts: doneFacts(doneReads),
+    ...doneLast(doneReads),
     ask: async (ferret, message) => {
       // Only a question Mailbox says was DELIVERED starts the ten minutes: without a receipt nothing is typed.
       if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');

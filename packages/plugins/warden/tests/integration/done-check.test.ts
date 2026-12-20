@@ -307,6 +307,24 @@ describe('the races between the question and the stop', () => {
     should(await questions(w)).have.length(1);
   });
 
+  it('should refuse a turn that begins after the stop’s own facts read its prompt, and while that read is being used', async () => {
+    const w = await askedWorld();
+    const stop = w.ferrets.stop.bind(w.ferrets);
+    const prompt = w.ferrets.prompt.bind(w.ferrets);
+    w.ferrets.stop = async (id, how, reason, only) => {
+      let reads = 0;
+      w.ferrets.prompt = async ferret => {
+        const answer = await prompt(ferret);
+        // The old idle turn was answered; the ferret takes a new one before the next read
+        if (++reads === 1) w.replied();
+        return answer;
+      };
+      await stop(id, how, reason, only);
+    };
+    await w.pass(20 * 60);
+    should(w.ferrets.stops).eql([]);
+  });
+
   it('should keep the same question when a delayed sweep launch counter catches up', async () => {
     const w = await askedWorld();
     w.launched('f1');

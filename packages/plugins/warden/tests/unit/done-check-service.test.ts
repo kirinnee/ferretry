@@ -71,6 +71,10 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     stopOutcome: undefined as 'moved' | 'noop' | undefined,
     beforeFacts: undefined as (() => void) | undefined,
     beforeConfirm: undefined as (() => void) | undefined,
+    /** Runs while the last hold check is being made, after every other fact was read. */
+    duringLastHold: undefined as (() => void) | undefined,
+    /** The stop lands, then Ferrets throws. */
+    stopThrowsLate: false,
     fleetFails: false,
     memoryFails: false,
     auditFails: false,
@@ -99,6 +103,12 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
       if (state.factsQueue.length > 0) return state.factsQueue.shift();
       return state.facts[s.config.id];
     },
+    held: async id => {
+      const held = state.facts[id]?.held;
+      state.duringLastHold?.();
+      return held;
+    },
+    idleSince: async id => state.facts[id]?.idleSince,
     ask: async (id, message) => {
       if (state.askFails) throw new Error('refused');
       asked.push(`${id}:${message}`);
@@ -112,6 +122,12 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
       state.beforeConfirm?.();
       if (!(await confirm())) return 'declined';
       stopped.push(id);
+      if (state.stopThrowsLate) {
+        state.sessions = state.sessions.map(each =>
+          each.config.id === id ? ({ ...each, state: { status: 'stopped' } } as WardenSessionView) : each,
+        );
+        throw new Error('the history could not be written');
+      }
       return 'stopped';
     },
     lead: async request => {
@@ -363,7 +379,7 @@ describe('the done check: a ferret that finished and never said so', () => {
     should(w.state.memory).eql({});
   });
 
-  it('should tell the lead of a stop that landed before the daemon could write it down', async () => {
+  it('should tell the lead it ended, without claiming the stop, when nothing says whose end it was', async () => {
     // Arrange: the record says the stop was about to be made; the ferret is now ended
     const w = world();
     w.state.memory = {
@@ -375,8 +391,21 @@ describe('the done check: a ferret that finished and never said so', () => {
     await w.look();
 
     // Assert
-    should(w.told).have.length(1);
+    should(w.told.map(each => each.cause)).eql([{ kind: 'finished', fact: 'its PR #12 is merged', unproven: true }]);
     should(w.stopCalls).eql([]);
+  });
+
+  it('should still tell the lead, unclaimed, of a ferret that ended although its stop threw', async () => {
+    const w = await asked();
+    w.state.stopThrowsLate = true;
+    w.advance(DONE_REPLY_MS);
+    await w.look();
+    should(w.told).eql([]);
+    w.restart();
+    await w.look();
+    await w.look();
+    should(w.told.map(each => each.cause)).eql([{ kind: 'finished', fact: 'its PR #12 is merged', unproven: true }]);
+    should(w.stopCalls).have.length(1);
   });
 
   it('should close the record of a ferret that is gone from the fleet', async () => {
@@ -413,6 +442,36 @@ describe('the done check: proof before every act', () => {
       should(w.told).eql([]);
       should(w.asked).have.length(act === 'ask' ? 0 : 1);
     }
+  });
+
+  it('should refuse a turn that begins, or ends again, while the very last checks are being made', async () => {
+    for (const idleSince of [undefined, isoFromMs(START + DONE_REPLY_MS - MIN)]) {
+      for (const act of ['ask', 'stop']) {
+        const w = act === 'ask' ? world() : await asked();
+        if (act === 'stop') w.advance(DONE_REPLY_MS);
+        w.state.duringLastHold = () => {
+          const { idleSince: _was, ...rest } = done();
+          w.state.facts.f1 = idleSince === undefined ? rest : { ...rest, idleSince };
+        };
+        await w.look();
+        should(w.stopped).eql([]);
+        should(w.asked).have.length(act === 'ask' ? 0 : 1);
+      }
+    }
+  });
+
+  it('should refuse a person who took the screen after the facts were read', async () => {
+    const w = await asked();
+    w.advance(DONE_REPLY_MS);
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.factsQueue = [done()];
+      w.state.facts.f1 = done('f1', { held: 'a person opened its terminal' });
+    };
+    await w.look();
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
   });
 
   it('should refuse a new prompt stamp arriving only inside confirm while the roster stamp stays unchanged', async () => {

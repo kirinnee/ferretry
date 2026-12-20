@@ -392,6 +392,19 @@ describe('what a lead is told when the stop check could not end a survivor', () 
   });
 });
 
+describe('the done check tells the lead', () => {
+  it('should claim the stop only when the Warden knows it made it', () => {
+    const fact = 'its PR #12 is merged';
+    should(buildLeadReport(WREN, { kind: 'finished', fact }).happened).equal(
+      'wren looked done (its PR #12 is merged) and is stopped; its work is saved.',
+    );
+    const unproven = buildLeadReport(WREN, { kind: 'finished', fact, unproven: true });
+    should(unproven.happened).containEql('has ended');
+    should(unproven.happened).containEql('cannot tell whether it did');
+    should(unproven.happened).not.containEql('is stopped');
+  });
+});
+
 describe('what the owner reads when there is no lead', () => {
   it('should say investigations need approval even when both logins are allowed', () => {
     const report = buildLeadReport(WREN, {

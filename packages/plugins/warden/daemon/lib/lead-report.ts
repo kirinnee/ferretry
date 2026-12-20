@@ -111,6 +111,8 @@ export type LeadCause =
       readonly kind: 'finished';
       /** The task or PR fact that showed it done, as a clause ("its PR #12 is merged"). */
       readonly fact: string;
+      /** It ended while the Warden was stopping it, and whose end it was is not known: the Warden does not claim it. */
+      readonly unproven?: true;
     }
   | {
       /** The stop check's end (piece 32): a ferret was stopped and was still running after the grace, and the Warden's one more stop did not happen or did not take. */
@@ -445,7 +447,10 @@ function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'f
   return {
     kind: 'finished',
     ferret,
-    happened: `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
+    happened:
+      cause.unproven === true
+        ? `${ferret.name} looked done (${cause.fact}) and has ended; its work is saved. Warden was about to stop it, and cannot tell whether it did.`
+        : `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
     why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
     options: [
       { label: 'Start it again if you need more from it', commands: [resume(ferret)] },

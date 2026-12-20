@@ -274,7 +274,8 @@ export type DoneStep =
   | { readonly do: 'keep'; readonly episode: DoneEpisode }
   | { readonly do: 'ask'; readonly episode: DoneEpisode }
   | { readonly do: 'stop'; readonly episode: DoneEpisode }
-  | { readonly do: 'tell'; readonly episode: DoneEpisode };
+  /** `unproven`: it ended while a stop was being made, and whether that stop ended it is not known. */
+  | { readonly do: 'tell'; readonly episode: DoneEpisode; readonly unproven?: boolean };
 
 /** The reason a stop is recorded with. */
 export const doneStopReason = (episode: Pick<DoneEpisode, 'text'>): string =>
@@ -325,9 +326,8 @@ function decideWithEpisode(
   const ended = ferret === undefined || ferret.state === 'stopped';
   // It ended: a stop this check made (or was making) is owed its word to the lead; any other end closes the episode.
   if (ended) {
-    return episode.phase === 'stopped' || episode.phase === 'stopping'
-      ? { do: 'tell', episode: { ...episode, phase: 'stopped' } }
-      : { do: 'forget' };
+    if (episode.phase === 'stopped') return { do: 'tell', episode };
+    return episode.phase === 'stopping' ? { do: 'tell', episode, unproven: true } : { do: 'forget' };
   }
   // A corrupt receipt has no identity to compare. Keep its conservative answered state until proven gone.
   if (episode.launch === '' || episode.handle === '' || ferret.handle === undefined) return { do: 'none' };
@@ -344,8 +344,8 @@ function decideWithEpisode(
       // A crash between the record and the receipt: whether it was typed is unknown, so it is never typed again nor followed by a stop.
       return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
     case 'stopping':
-      // The stop was intended and the ferret is still live: the question already asked stands again.
-      return { do: 'keep', episode: { ...episode, phase: 'asked', attempts: episode.attempts + 1 } };
+      // The stop was intended and the ferret is still live: the question already asked stands again, its attempt already counted.
+      return { do: 'keep', episode: { ...episode, phase: 'asked' } };
     case 'asked': {
       // Any activity since the question (a turn began, so the idle turn is another) is a reply.
       if (idleMs(ferret) !== episode.idleAt)

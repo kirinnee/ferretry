@@ -1,4 +1,4 @@
-import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretPrompt, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { applyEvent, NO_FACTS } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { DoneCheckPorts, DoneFerret, DoneTask, WardenFocusTask, WardenSessionView } from './lib/index.ts';
@@ -100,6 +100,23 @@ async function pendingOf(
   }
 }
 
+/** Since when the ferret sits at its prompt with nothing asked, or `undefined`: working, asked something, or not known. */
+const idleSinceOf = (asked: FerretPrompt | undefined): string | undefined =>
+  asked?.turnState === 'your-turn' &&
+  asked.permissionRequest === undefined &&
+  asked.dialog === undefined &&
+  asked.prompt === undefined
+    ? asked.turnStateAt
+    : undefined;
+
+/** The two facts that change under a person's or the ferret's own hands, read again alone as the very last thing before an act. */
+export function doneLast(deps: Pick<DoneFactsDeps, 'ferrets' | 'held'>): Pick<DoneCheckPorts, 'held' | 'idleSince'> {
+  return {
+    held: async id => await deps.held(id),
+    idleSince: async id => idleSinceOf(await deps.ferrets.prompt?.(id as FerretId)),
+  };
+}
+
 /**
  * One ferret's facts for the done check, read NOW from Ferrets (its state, mode, declared waits and long work, whether it said
  * done, its runner handle, what its screen asks), Conversation (a queued, unsent or unread message), Board (its task) and the
@@ -116,13 +133,8 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       deps.ferrets.handle(id as FerretId),
     ]);
     if (found === undefined || asked === undefined || handle === undefined) return undefined;
-    const atPrompt =
-      found.state === 'idle' &&
-      session.state.turnState === 'your-turn' &&
-      asked.turnState === 'your-turn' &&
-      asked.permissionRequest === undefined &&
-      asked.dialog === undefined &&
-      asked.prompt === undefined;
+    const idleSince =
+      found.state === 'idle' && session.state.turnState === 'your-turn' ? idleSinceOf(asked) : undefined;
     const [pending, held, focus] = await Promise.all([
       pendingOf(deps.conversation, id as FerretId),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
@@ -140,7 +152,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       waiting: found.waiting !== undefined,
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
-      ...(atPrompt && asked.turnStateAt !== undefined ? { idleSince: asked.turnStateAt } : {}),
+      ...(idleSince === undefined ? {} : { idleSince }),
       liveHelpers: liveHelpersOf(id, fleet),
       pending,
       held,

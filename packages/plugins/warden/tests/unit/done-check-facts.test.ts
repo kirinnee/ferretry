@@ -1,6 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { doneFacts, doneFresh, doneTaskOf, liveHelpersOf, type DoneFactsDeps } from '../../daemon/done-check.ts';
+import {
+  doneFacts,
+  doneLast,
+  doneFresh,
+  doneTaskOf,
+  liveHelpersOf,
+  type DoneFactsDeps,
+} from '../../daemon/done-check.ts';
 import type { WardenFocusTask, WardenSessionView } from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
 
@@ -115,6 +122,26 @@ describe('doneTaskOf', () => {
 
     // Assert
     should(doneTaskOf(bare).docLinked).be.false();
+  });
+});
+
+describe('doneLast', () => {
+  const last = (prompt: unknown) =>
+    doneLast({ ferrets: { prompt: async () => prompt }, held: async () => 'held' } as unknown as DoneFactsDeps);
+
+  it('should answer the idle turn only for a prompt that says so with nothing asked, and pass the hold on', async () => {
+    const at = '2026-12-20T19:40:00.000Z';
+    should(await last({ turnState: 'your-turn', turnStateAt: at }).idleSince('f1')).equal(at);
+    for (const prompt of [
+      undefined,
+      {},
+      { turnState: 'working', turnStateAt: at },
+      { turnState: 'your-turn', turnStateAt: at, dialog: {} },
+      { turnState: 'your-turn', turnStateAt: at, permissionRequest: {} },
+      { turnState: 'your-turn', turnStateAt: at, prompt: {} },
+    ])
+      should(await last(prompt).idleSince('f1')).be.undefined();
+    should(await last({}).held('f1')).equal('held');
   });
 });
 
