@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { ProxySwitch } from '../../agent/proxy/switch.ts';
 
 const ON = {
-  v: 1,
+  v: 2,
+  state: 'configured',
+  generation: 1,
   name: 'us1',
   url: 'http://proxy.example:8080',
   onDown: 'stop',
@@ -26,10 +28,21 @@ const hold = (r: ReturnType<typeof rig>, value: object) => {
 };
 
 describe('the worker’s proxy switch', () => {
-  test('with no switch a browser launch is untouched and no proxy is asked', async () => {
+  test('with no current policy an inherited browser is refused and no proxy is asked', async () => {
     const r = rig();
-    expect(await r.proxy.prepare(LAUNCH)).toEqual({ launch: LAUNCH });
+    expect(await r.proxy.prepare(LAUNCH)).toMatchObject({ refused: expect.stringContaining('not delivered') });
     expect(r.asked).toEqual([]);
+  });
+
+  test('only an explicit off state permits inherited direct traffic; reconnect resets it, while explicit direct and own proxies are independent', async () => {
+    const r = rig();
+    hold(r, { v: 2, state: 'off', generation: 1, scope: ['browsers'] });
+    expect(await r.proxy.prepare(LAUNCH)).toEqual({ launch: LAUNCH });
+    r.proxy.reset();
+    expect(await r.proxy.prepare(LAUNCH)).toHaveProperty('refused');
+    expect(await r.proxy.prepare('{"v":1,"identity":"work","proxy":"direct"}')).toEqual({ launch: LAUNCH });
+    const own = '{"v":1,"proxy":{"url":"http://own.example:1","bypass":[]}}';
+    expect(await r.proxy.prepare(own)).toEqual({ launch: own });
   });
 
   test('with the switch on, a launch with no proxy of its own gets the machine proxy and its sign-in', async () => {
@@ -51,10 +64,26 @@ describe('the worker’s proxy switch', () => {
 
   test('a proxy without a sign-in carries none, and an address without a port uses the scheme’s own', async () => {
     const r = rig();
-    hold(r, { v: 1, name: 'eu1', url: 'socks5://[::1]', onDown: 'stop', scope: ['browsers'] });
+    hold(r, {
+      v: 2,
+      state: 'configured',
+      generation: 1,
+      name: 'eu1',
+      url: 'socks5://[::1]',
+      onDown: 'stop',
+      scope: ['browsers'],
+    });
     const answer = await r.proxy.prepare(LAUNCH);
     expect(JSON.parse('launch' in answer ? answer.launch : '{}').proxy).toEqual({ url: 'socks5://[::1]', bypass: [] });
-    hold(r, { v: 1, name: 'eu2', url: 'http://plain.example', onDown: 'stop', scope: ['browsers'] });
+    hold(r, {
+      v: 2,
+      state: 'configured',
+      generation: 1,
+      name: 'eu2',
+      url: 'http://plain.example',
+      onDown: 'stop',
+      scope: ['browsers'],
+    });
     await r.proxy.prepare(LAUNCH);
     expect(r.asked).toEqual([
       ['::1', 1080],
@@ -85,7 +114,14 @@ describe('the worker’s proxy switch', () => {
 
   test('a blocked switch stops launches with the daemon’s sentence and never asks the proxy; an own proxy still passes', async () => {
     const r = rig();
-    hold(r, { v: 1, name: 'us1', scope: ['browsers'], blocked: 'The proxy needs a secret.' });
+    hold(r, {
+      v: 2,
+      state: 'blocked',
+      generation: 1,
+      name: 'us1',
+      scope: ['browsers'],
+      blocked: 'The proxy needs a secret.',
+    });
     expect(await r.proxy.prepare(LAUNCH)).toEqual({ refused: 'The proxy needs a secret.' });
     const own = '{"v":1,"proxy":{"url":"http://own.example:1","bypass":[]}}';
     expect(await r.proxy.prepare(own)).toEqual({ launch: own });
@@ -100,14 +136,14 @@ describe('the worker’s proxy switch', () => {
     const kept = await r.proxy.prepare(LAUNCH);
     expect('launch' in kept && JSON.parse(kept.launch).proxy.url).toBe('http://two.example:9');
     second.release();
-    expect(await r.proxy.prepare(LAUNCH)).toEqual({ launch: LAUNCH });
+    expect(await r.proxy.prepare(LAUNCH)).toHaveProperty('refused');
   });
 
   test('text that is not a switch is refused without echoing it, and holds nothing', async () => {
     const r = rig();
     const bad = r.proxy.accept('{"v":1,"url":"http://u:p@proxy.example:1","password":"hunter2-value"}');
     expect(bad).toEqual({ ok: false, sentence: 'This machine could not read the proxy switch the daemon sent.' });
-    expect(await r.proxy.prepare(LAUNCH)).toEqual({ launch: LAUNCH });
+    expect(await r.proxy.prepare(LAUNCH)).toHaveProperty('refused');
     expect(r.proxy.accept('nope').ok).toBe(false);
   });
 });

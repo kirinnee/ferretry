@@ -21,6 +21,8 @@ export type SwitchAccepted =
 
 /** What the browser driver needs of the switch. */
 export interface ProxySwitchPort {
+  /** A policy belongs only to the link that delivered it. A new link starts with no policy. */
+  reset?(): void;
   /** Holds the switch the text says until `release` is called; a newer switch replaces it, and an older release then changes nothing. */
   accept(text: string): SwitchAccepted;
   /** A browser launch text, with this machine's proxy applied, or the sentence that stops the launch. */
@@ -44,6 +46,10 @@ export class ProxySwitch implements ProxySwitchPort {
 
   constructor(private readonly probe: ProxyProbe) {}
 
+  reset(): void {
+    this.#held = undefined;
+  }
+
   accept(text: string): SwitchAccepted {
     let parsed: WorkerSwitch;
     try {
@@ -64,14 +70,24 @@ export class ProxySwitch implements ProxySwitchPort {
 
   async prepare(launch: string): Promise<{ readonly launch: string } | { readonly refused: string }> {
     const held = this.#held?.switch;
-    if (held === undefined || !held.scope.includes('browsers')) return { launch };
     let body: unknown;
     try {
       body = JSON.parse(launch);
     } catch {
       return { launch }; // not ours to judge: the browser program refuses it in its own words
     }
-    if (typeof body !== 'object' || body === null || Array.isArray(body) || 'proxy' in body) return { launch };
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return { launch };
+    if ('proxy' in body) {
+      if (body.proxy !== 'direct') return { launch };
+      const { proxy: _direct, ...direct } = body;
+      return { launch: JSON.stringify(direct) };
+    }
+    if (held === undefined)
+      return {
+        refused:
+          'This link has not delivered its machine proxy policy. Reconnect this worker or retry the proxy settings before starting an inherited browser.',
+      };
+    if (held.state === 'off') return { launch };
     if ('blocked' in held) return { refused: held.blocked };
     const { host, port } = endpoint(held.url);
     if (!(await this.probe(host, port))) {

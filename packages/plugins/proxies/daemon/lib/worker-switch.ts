@@ -23,7 +23,7 @@ export interface WorkerSwitchPorts {
 interface Held {
   readonly channel: RemoteProcess;
   /** The text it was opened with: a sign-in is held in memory a second time, so it is compared and never logged. */
-  readonly text: string;
+  readonly policy: string;
 }
 
 const scope = [...WORKER_SWITCH_SCOPES];
@@ -42,6 +42,7 @@ export class WorkerSwitchPusher {
   /** One counter per worker: a push that finds it moved on while it waited was superseded and takes nothing. */
   readonly #turn = new Map<string, number>();
   #generation = 0;
+  #closed = false;
 
   constructor(private readonly ports: WorkerSwitchPorts) {}
 
@@ -59,22 +60,25 @@ export class WorkerSwitchPusher {
     readonly name?: string;
     readonly capabilities: readonly string[];
   }): Promise<void> {
+    if (this.#closed) return;
     if (!worker.capabilities.includes('proxy')) return;
     const turn = (this.#turn.get(worker.id) ?? 0) + 1;
     this.#turn.set(worker.id, turn);
     const generation = this.#generation;
     const machine = JSON.stringify(this.ports.machine());
     const current = () =>
+      !this.#closed &&
       generation === this.#generation &&
       this.#turn.get(worker.id) === turn &&
       JSON.stringify(this.ports.machine()) === machine;
     if (!(this.ports.machine().approvedWorkers ?? []).includes(worker.id)) this.#drop(worker.id);
     try {
-      const wanted = await this.#switch(worker);
+      const wanted = await this.#switch(worker, turn);
       if (this.#turn.get(worker.id) !== turn) return;
-      if (wanted === undefined) return this.#drop(worker.id);
       const { text, signsIn } = wanted;
-      if (this.#held.get(worker.id)?.text === text) return;
+      const { generation: _serial, ...value } = JSON.parse(text) as WorkerSwitch;
+      const policy = JSON.stringify(value);
+      if (this.#held.get(worker.id)?.policy === policy) return;
       const audit = this.ports.audit();
       const remotes = this.ports.remotes();
       if (remotes === undefined) return;
@@ -99,22 +103,24 @@ export class WorkerSwitchPusher {
           : {}),
       });
       if (!opened.ok) {
+        if (this.#turn.get(worker.id) === turn) this.#drop(worker.id);
         this.ports.log.warn('a worker would not take the proxy switch', { worker: worker.id, why: opened.sentence });
         return;
       }
       const { process: channel } = opened;
-      if (this.#turn.get(worker.id) !== turn) {
+      if (!current()) {
         channel.close();
         return;
       }
       const old = this.#held.get(worker.id);
-      const mine: Held = { channel, text };
+      const mine: Held = { channel, policy };
       this.#held.set(worker.id, mine);
       old?.channel.close();
       void channel.ended.then(() => {
         if (this.#held.get(worker.id) === mine) this.#held.delete(worker.id);
       });
     } catch (reason) {
+      if (this.#turn.get(worker.id) === turn) this.#drop(worker.id);
       this.ports.log.warn('the proxy switch could not be pushed to a worker', {
         worker: worker.id,
         why: reason instanceof Error ? reason.name : 'unknown',
@@ -124,6 +130,8 @@ export class WorkerSwitchPusher {
 
   /** Lets every held switch go (the daemon is stopping). */
   close(): void {
+    this.#closed = true;
+    this.#generation += 1;
     for (const id of [...this.#held.keys()]) this.#drop(id);
   }
 
@@ -133,35 +141,42 @@ export class WorkerSwitchPusher {
     held?.channel.close();
   }
 
-  /** The switch to push now, or `undefined` for none (the machine switch is off, or the owner chose direct and the proxy cannot be given). */
-  async #switch(worker: {
-    readonly id: string;
-    readonly name?: string;
-  }): Promise<{ readonly text: string; readonly signsIn: boolean } | undefined> {
+  /** Every link receives an explicit policy. Resolution and audit problems never imply direct traffic. */
+  async #switch(
+    worker: {
+      readonly id: string;
+      readonly name?: string;
+    },
+    generation: number,
+  ): Promise<{ readonly text: string; readonly signsIn: boolean }> {
     const machine = this.ports.machine();
-    if (machine.via === 'off') return undefined;
+    const common = { v: WORKER_SWITCH_VERSION, generation, scope } satisfies Pick<
+      WorkerSwitch,
+      'v' | 'generation' | 'scope'
+    >;
+    if (machine.via === 'off')
+      return { signsIn: false, text: JSON.stringify({ ...common, state: 'off' } satisfies WorkerSwitch) };
     if (!(machine.approvedWorkers ?? []).includes(worker.id))
       return {
         signsIn: false,
         text: JSON.stringify({
-          v: WORKER_SWITCH_VERSION,
+          ...common,
+          state: 'not-approved',
           name: machine.via,
           scope,
           blocked: `${worker.name ?? worker.id} is not approved to use the machine proxy. Approve this worker in Settings › Proxies, then confirm with your passkey.`,
         } satisfies WorkerSwitch),
       };
-    const unavailable = (sentence: string) =>
-      machine.onDown === 'direct'
-        ? undefined
-        : {
-            signsIn: false,
-            text: JSON.stringify({
-              v: WORKER_SWITCH_VERSION,
-              name: machine.via,
-              scope,
-              blocked: sentence,
-            } satisfies WorkerSwitch),
-          };
+    const unavailable = (sentence: string) => ({
+      signsIn: false,
+      text: JSON.stringify({
+        ...common,
+        state: 'blocked',
+        name: machine.via,
+        scope,
+        blocked: sentence,
+      } satisfies WorkerSwitch),
+    });
     const found = await this.ports.resolve(machine.via);
     if (found === undefined)
       return unavailable(`The proxy "${machine.via}" is not in the pool, so this machine's browsers did not start.`);
@@ -175,7 +190,8 @@ export class WorkerSwitchPusher {
         'The proxy sign-in cannot be recorded, so it was not sent to this machine and its browsers did not start.',
       );
     const on = {
-      v: WORKER_SWITCH_VERSION,
+      ...common,
+      state: 'configured',
       name: proxy.name,
       url: proxy.url,
       onDown: machine.onDown,

@@ -41,6 +41,7 @@ export const STOP_GRACE_MS = 10_000;
 
 /** Serves the daemon's channels on one link. Returns what to call when the link ends: every program it started is stopped. */
 export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink): () => void {
+  ports.proxy?.reset?.();
   const running = new Map<number, DriverChild>();
   /** Browser opens waiting for this machine's proxy to be asked, and the `proxy` channels held (each with what lets go of its switch). */
   const starting = new Set<number>();

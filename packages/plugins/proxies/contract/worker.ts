@@ -18,14 +18,21 @@ import { proxyUrlProblem } from './wire.ts';
  * `scope` is what an `on` switch covers on that machine. v1 covers the browser profiles the daemon starts there and accepts nothing
  * else: whole-machine enforcement is parked for the owner's root step (docs/proxies.md), and would be one more word here.
  */
-export const WORKER_SWITCH_VERSION = 1;
+export const WORKER_SWITCH_VERSION = 2;
 export const WORKER_SWITCH_SCOPES = ['browsers'] as const;
 
 const Name = z.string().min(1).max(32);
+const Common = {
+  v: z.literal(WORKER_SWITCH_VERSION),
+  generation: z.number().int().nonnegative(),
+  scope: z.array(z.enum(WORKER_SWITCH_SCOPES)).min(1).max(WORKER_SWITCH_SCOPES.length),
+};
 
-export const WorkerSwitchSchema = z.union([
+export const WorkerSwitchSchema = z.discriminatedUnion('state', [
+  z.strictObject({ ...Common, state: z.literal('off') }),
   z.strictObject({
-    v: z.literal(WORKER_SWITCH_VERSION),
+    ...Common,
+    state: z.literal('configured'),
     /** The pool name, for the worker's sentences; never an identity. */
     name: Name,
     url: z
@@ -37,15 +44,15 @@ export const WorkerSwitchSchema = z.union([
         if (problem !== undefined) context.addIssue({ code: 'custom', message: problem });
       }),
     onDown: z.enum(['stop', 'direct']),
-    scope: z.array(z.enum(WORKER_SWITCH_SCOPES)).min(1).max(WORKER_SWITCH_SCOPES.length),
     credentials: z.strictObject({ username: z.string().max(512), password: z.string().max(512) }).optional(),
   }),
   z.strictObject({
-    v: z.literal(WORKER_SWITCH_VERSION),
+    ...Common,
+    state: z.literal('blocked'),
     name: Name,
-    scope: z.array(z.enum(WORKER_SWITCH_SCOPES)).min(1).max(WORKER_SWITCH_SCOPES.length),
     blocked: z.string().min(1).max(400),
   }),
+  z.strictObject({ ...Common, state: z.literal('not-approved'), name: Name, blocked: z.string().min(1).max(400) }),
 ]);
 export type WorkerSwitch = z.infer<typeof WorkerSwitchSchema>;
 

@@ -11,7 +11,9 @@ import { machine } from '../support/session-machine.ts';
 
 const LAUNCH = '{"v":1,"identity":"work"}';
 const SWITCH = JSON.stringify({
-  v: 1,
+  v: 2,
+  state: 'configured',
+  generation: 1,
   name: 'us1',
   url: 'http://proxy.example:8080',
   onDown: 'stop',
@@ -56,6 +58,31 @@ async function world(up = true) {
 }
 
 describe('the machine proxy switch on a worker, over a real link', () => {
+  for (const state of ['blocked', 'not-approved'] as const)
+    test(`${state} refuses through the production driver even with a live proxy`, async () => {
+      const w = await world();
+      const blocked =
+        state === 'blocked'
+          ? 'The proxy sign-in could not be recorded. Retry the audit service.'
+          : 'Mac mini is not approved to use the machine proxy. Approve it in Settings › Proxies.';
+      await w.open('proxy', JSON.stringify({ v: 2, state, generation: 1, name: 'us1', scope: ['browsers'], blocked }));
+      expect(await w.open('browser', LAUNCH)).toEqual({ ok: false, sentence: blocked });
+      expect(w.launches).toEqual([]);
+      w.m.layer.close();
+    });
+  test('a fresh link refuses inherited traffic; own proxies and explicit direct still start', async () => {
+    const w = await world();
+    expect(await w.open('browser', LAUNCH)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('not delivered'),
+    });
+    const own = JSON.stringify({ v: 1, identity: 'work', proxy: { url: 'http://own.example:8080', bypass: [] } });
+    expect((await w.open('browser', own))?.ok).toBe(true);
+    expect((await w.open('browser', JSON.stringify({ v: 1, identity: 'work', proxy: 'direct' })))?.ok).toBe(true);
+    expect(w.launches).toEqual([own, LAUNCH]);
+    w.m.layer.close();
+  });
+
   test('a browser goes through the machine proxy, with its sign-in, only while the proxy channel is open', async () => {
     const w = await world();
     const held = await w.open('proxy', SWITCH);
@@ -75,6 +102,11 @@ describe('the machine proxy switch on a worker, over a real link', () => {
     let ended = false;
     void held.process.ended.then(() => (ended = true));
     await until(() => ended, w.far.pump);
+    expect(await w.open('browser', LAUNCH)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('not delivered'),
+    });
+    await w.open('proxy', JSON.stringify({ v: 2, state: 'off', generation: 2, scope: ['browsers'] }));
     await w.open('browser', LAUNCH);
     expect(w.launches[1]).toBe(LAUNCH);
     w.m.layer.close();

@@ -132,7 +132,9 @@ describe('the worker proxy switch, daemon side', () => {
     expect(r.opened).toHaveLength(1);
     expect(r.opened[0]?.byId).toBe(true);
     expect(sent(r.opened[0]?.text)).toEqual({
-      v: 1,
+      v: 2,
+      state: 'configured',
+      generation: 1,
       name: 'us1',
       url: 'http://proxy.example:8080',
       onDown: 'stop',
@@ -171,7 +173,8 @@ describe('the worker proxy switch, daemon side', () => {
     r.state.machine = { via: 'off', onDown: 'stop', scope: ['ferrets'], approvedWorkers: [WORKER] };
     await r.pusher.syncAll();
     expect(r.opened[1]?.closed).toBe(true);
-    expect(r.opened).toHaveLength(2);
+    expect(r.opened).toHaveLength(3);
+    expect(sent(r.opened[2]?.text).state).toBe('off');
   });
 
   test('a proxy the daemon cannot hand over is pushed as blocked, so a worker never goes direct by accident', async () => {
@@ -193,13 +196,13 @@ describe('the worker proxy switch, daemon side', () => {
     expect(unrecorded.opened[0]?.text).not.toContain('hunter2');
   });
 
-  test('with onDown direct, a proxy that cannot be handed over means no switch at all', async () => {
+  test('with onDown direct, an unresolved proxy still blocks: a failed credential delivery never authorizes direct', async () => {
     const r = rig({
       machine: { via: 'us1', onDown: 'direct', scope: ['ferrets'], approvedWorkers: [WORKER] },
       resolution: undefined,
     });
     await r.pusher.syncAll();
-    expect(r.opened).toEqual([]);
+    expect(sent(r.opened[0]?.text).state).toBe('blocked');
   });
 
   test('a link that drops or a worker that closes the channel is pushed to again on the next sync', async () => {
