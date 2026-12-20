@@ -1,13 +1,13 @@
 /**
  * WHAT A WORK UNIT SAYS, as `GET /v1/board/work/units` answers and `fy board units` reads it (Work 5.0 wiring W2).
  *
- * A unit is the set of tasks ONE agent owns on ONE branch: tasks that claim an overlapping file, or that wait on one
+ * A unit is the set of tasks ONE agent owns on ONE branch: tasks of ONE project that claim an overlapping file, or that wait on one
  * another, are one piece of work and are built in order, never in parallel branches. Units are DERIVED on every read from
  * the live tasks and are never stored; a task whose stage is not yet live (not triaged, still being specced, parked) is in
  * no unit. The grouping rule is `daemon/lib/work/units.ts`; this file is only the shape a reader and a coder agent share.
  */
 import { z } from 'zod';
-import { CardIdSchema } from './refs.ts';
+import { BoardProjectIdSchema, CardIdSchema } from './refs.ts';
 
 /** `unit-F11693`: `unit-` and the id of the member with the lowest number (the unit's first task), so the id holds while that task stays in the unit. */
 export const WORK_UNIT_ID_PATTERN = /^unit-[BFIC][1-9][0-9]{0,8}$/u;
@@ -23,6 +23,8 @@ export type WorkUnitLink = z.infer<typeof WorkUnitLinkSchema>;
 
 export const WorkUnitSchema = z.strictObject({
   id: WorkUnitIdSchema,
+  /** The project the tasks belong to: a unit never spans two (a branch is one repository's, and the same relative file name in two projects is two files). */
+  project: BoardProjectIdSchema,
   /** The tasks of the unit in the order they are built: a task after every task it waits for, then by id. */
   tasks: z.array(CardIdSchema).min(1),
   /** Every file the tasks claim, once each, in path order. */

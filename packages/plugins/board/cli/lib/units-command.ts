@@ -8,7 +8,7 @@ const ref = (id: string): string => formatTaskRef({ id });
  * The units in words, one block each: the unit, its tasks in build order and why they are one. A unit of one task says nothing
  * more. Every id is a reference a person can click.
  */
-function unitLines(report: WorkUnitsReport): readonly string[] {
+export function unitLines(report: WorkUnitsReport): readonly string[] {
   if (report.units.length === 0) return ['no work units: no task is ready or running'];
   return report.units.flatMap(unit => [
     `${unit.id}: ${unit.tasks.map(ref).join(' -> ')}`,
