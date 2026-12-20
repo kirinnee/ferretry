@@ -113,7 +113,8 @@ export class McpRegistryList implements RegistryFindSource {
   #stop = new AbortController();
   #store: RowStore | undefined;
   #meta: CacheMeta | undefined;
-  #loaded = false;
+  /** The one read of the kept rows from disk: every caller waits for it, so none goes on with nothing and reads it all again. */
+  #loading: Promise<void> | undefined;
   /** The rows being read in full, held until the last page arrives. */
   #building: Building | undefined;
   /** The sentence of the last read that did not work; cleared by the next that does. */
@@ -156,7 +157,7 @@ export class McpRegistryList implements RegistryFindSource {
     this.#failure = undefined;
     this.#notBefore = 0;
     // What is on disk belongs to the activation before; the next read starts from nothing.
-    this.#loaded = true;
+    this.#loading = Promise.resolve();
   }
 
   /** The person took the list away: its reads are over, and what was kept is deleted once no save of it is running. */
@@ -217,9 +218,12 @@ export class McpRegistryList implements RegistryFindSource {
     );
   }
 
-  async #load(): Promise<void> {
-    if (this.#loaded) return;
-    this.#loaded = true;
+  #load(): Promise<void> {
+    this.#loading ??= this.#loadOnce();
+    return this.#loading;
+  }
+
+  async #loadOnce(): Promise<void> {
     const epoch = this.#epoch;
     const kept = await this.#deps.cache.load().catch(() => undefined);
     // Added again (or taken away) while it loaded: what was on disk is not this activation's.
