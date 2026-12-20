@@ -3,7 +3,7 @@ import { HarnessConfigSchema as ClaudeHarnessSchema } from '@ferretry/plugin-cla
 import { HarnessConfigSchema as CodexHarnessSchema } from '@ferretry/plugin-codex/contract';
 import { AgendaConfigSchema } from '@ferretry/plugin-agenda/contract';
 import { ConnectionsConfigSchema } from '@ferretry/plugin-connections/contract';
-import { CatalogsConfigSchema } from '@ferretry/plugin-catalogs/contract';
+import { RegistryConfigSchema } from '@ferretry/plugin-registry/contract';
 import { VaultConfigSchema } from '@ferretry/core-vault/contract';
 import { CAPABILITY_NAMES, DEFAULT_SECURITY_SETTINGS, GateConfigSchema } from '@ferretry/core-gate/contract';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -287,7 +287,7 @@ test('daemon.json catalogs becomes catalogs.yaml: download links off stay off, t
   });
   const report = await daemonSettingsStep.run(f.ctx());
   expect(report.status).toBe('converted');
-  expect(await read('catalogs.yaml', CatalogsConfigSchema)).toEqual({
+  expect(await read('registry.yaml', RegistryConfigSchema)).toEqual({
     linkStore: { enabled: false },
     memberUnlockDays: 7,
   });
@@ -299,7 +299,7 @@ test('daemon.json catalogs becomes catalogs.yaml: download links off stay off, t
 test('the owner’s own link store is carried, with v4’s default member unlock written out', async () => {
   await daemon({ catalogs: { linkStore: { url: 'https://links.example.com' } } });
   expect((await daemonSettingsStep.run(f.ctx())).status).toBe('converted');
-  expect(await read('catalogs.yaml', CatalogsConfigSchema)).toEqual({
+  expect(await read('registry.yaml', RegistryConfigSchema)).toEqual({
     linkStore: { url: 'https://links.example.com' },
     memberUnlockDays: 30,
   });

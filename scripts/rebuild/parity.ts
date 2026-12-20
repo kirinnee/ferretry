@@ -85,7 +85,7 @@ const owners = [
   'usage',
   'lessons',
   'voice',
-  'catalogs',
+  'registry',
   'mcp',
   'skills',
   'shells',
@@ -131,8 +131,8 @@ function ownerOf(file: string, what = ''): string {
     ],
     [/task[_. -]|\/board|board-|merge-gate|workflow|lane[-/ ]|tasks\.json/, 'board'],
     [
-      /\/v1\/shared\/|\/catalog|catalog[_ -]|shared-catalog|catalog-members|catalog-links|catalog-install|catalog-share/,
-      'catalogs',
+      /\/v1\/shared\/|\/registry|registry[_ -]|shared-registry|registry-members|registry-links|registry-install|registry-share/,
+      'registry',
     ],
     [/\bmcp\b|mcp[_-]/, 'mcp'],
     [/lesson|learning/, 'lessons'],
@@ -168,8 +168,8 @@ function ownerOf(file: string, what = ''): string {
   if (/\/fleet\/setup/.test(semantic)) return 'onboarding';
   if (/\/diagnostics\/profile/.test(semantic)) return 'usage';
   if (/\/skill-installs/.test(semantic)) return 'skills';
-  // The Add skills page lists the skills of the catalogs this device subscribes to: Catalogs' page, reached from Skills' slot.
-  if (/add-skills-page\.tsx/.test(file) || what === "screen 'add-skills'") return 'catalogs';
+  // The Add skills page lists the skills of the catalogs this device subscribes to: Registry' page, reached from Skills' slot.
+  if (/add-skills-page\.tsx/.test(file) || what === "screen 'add-skills'") return 'registry';
   if (/agent-pins\.json/.test(semantic)) return 'ferrets';
   if (/\bboard(?:[ ._-]|$)|boardimporter|cardstarts|unfiledrefiler/.test(semantic)) return 'board';
   if (/sweepdeadlines/.test(semantic)) return 'asks';
@@ -261,7 +261,7 @@ function renamed(what: string): string {
 }
 /**
  * Owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0, with the "from this machine" group of the Add
- * skills page. The page itself stays, as Catalogs' (its catalogs group), so only the machine group's file is removed.
+ * skills page. The page itself stays, as Registry' (its catalogs group), so only the machine group's file is removed.
  */
 const REMOVED_BY_OWNER = 'removed by design (owner decision !A466, 2026-11-08: the local skill copy is gone)';
 const OWNER_REMOVED = /local-skill-install|machine-skills-group\.tsx/;
@@ -396,9 +396,9 @@ const REOWNED: Readonly<Record<string, string>> = {
   'J-0019': 'board',
   'J-0025': 'board',
   'J-0065': 'board',
-  // The catalog members' sweep and the member join gate's timer are Catalogs'.
-  'J-0022': 'catalogs',
-  'J-0136': 'catalogs',
+  // The catalog members' sweep and the member join gate's timer are Registry'.
+  'J-0022': 'registry',
+  'J-0136': 'registry',
   // The agent clearer's sweep and the agenda's nudge timer are Agenda's.
   'J-0009': 'agenda',
   'J-0134': 'agenda',
@@ -418,7 +418,7 @@ const REOWNED: Readonly<Record<string, string>> = {
   'S-0370': 'app',
   'S-0381': 'app',
   'S-0371': 'conversation',
-  'S-0382': 'catalogs',
+  'S-0382': 'registry',
   'S-0373': 'onboarding',
   'V-0241': 'onboarding',
   // Parity rows filed under Ferrets whose 5.0 code is another owner's (Ferrets may not import it): re-owned, none removed

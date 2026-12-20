@@ -39,7 +39,7 @@ test('a carrier signer enforces SIGNER_USERS: claims and tunnels only, never cat
   const nonce = toBase64Url(relayCrypto.randomBytes(32));
   expect((await signer.sign({ host: 'relay.example.test', nonce })).signature).not.toBe('');
   expect((await signer.signTunnel({ action: 'release', host: 'relay.example.test', nonce })).signature).not.toBe('');
-  await expect(signer.signCatalog({ kind: 'manifest', canonical: utf8Bytes('{}') })).rejects.toThrow(
+  await expect(signer.signRegistry({ kind: 'manifest', canonical: utf8Bytes('{}') })).rejects.toThrow(
     'connections may not ask',
   );
   await expect(
@@ -1263,7 +1263,7 @@ describe('the session layer: the identity signer it offers carriers', () => {
     expect(signed.daemonId).toBe(fx.daemonId);
     expect(Object.keys(fx.layer.signer).sort()).toEqual([
       'sign',
-      'signCatalog',
+      'signRegistry',
       'signLinkStoreRequest',
       'signRelocateBundle',
       'signRelocateOffer',

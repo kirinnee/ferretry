@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { createIdentitySigner, SIGNER_USERS, signerFor } from '../../../host/session/signer.ts';
 import {
-  catalogSignedBytes,
+  registrySignedBytes,
   claimTranscript,
   concatBytes,
   decodeClaim,
@@ -12,7 +12,7 @@ import {
   toBase64Url,
   tunnelTranscript,
   utf8Bytes,
-  verifyCatalogSignature,
+  verifyRegistrySignature,
   verifyLinkStoreRequest,
   verifySecretOfferSignature,
   verifyRendezvousClaim,
@@ -54,7 +54,7 @@ it('Relocate alone may sign source bundle headers, with a distinct label and eve
   );
   const signature = fromBase64UrlFixed(signed.signature, 64) as Uint8Array;
   expect(await relayCrypto.verifyEd25519(identity.publicKeySpki, signature, expected)).toBe(true);
-  for (const plugin of ['vault', 'connections', 'catalogs', 'board'])
+  for (const plugin of ['vault', 'connections', 'registry', 'board'])
     await expect(signerFor(plugin, signer).signRelocateBundle(request)).rejects.toThrow(TypeError);
   await expect(signer.signRelocateBundle({ ...request, chunks: 0 })).rejects.toThrow(TypeError);
   expect(
@@ -124,7 +124,7 @@ describe('identity signer: the rendezvous claim', () => {
     const signer = createIdentitySigner(await newDaemonIdentity());
     expect(Object.keys(signer).sort()).toEqual([
       'sign',
-      'signCatalog',
+      'signRegistry',
       'signLinkStoreRequest',
       'signRelocateBundle',
       'signRelocateOffer',
@@ -215,31 +215,31 @@ describe('identity signer: tunnel requests', () => {
 describe('identity signer: catalog signatures', () => {
   const canonical = utf8Bytes('{"catalogId":"cat_x","publisher":"fy_daemon_x"}');
 
-  it('signs today’s layout, label ‖ 0x00 ‖ SHA-256(canonical), and verifies with verifyCatalogSignature', async () => {
+  it('signs today’s layout, label ‖ 0x00 ‖ SHA-256(canonical), and verifies with verifyRegistrySignature', async () => {
     const identity = await newDaemonIdentity();
-    const signed = await createIdentitySigner(identity).signCatalog({ kind: 'manifest', canonical });
+    const signed = await createIdentitySigner(identity).signRegistry({ kind: 'manifest', canonical });
     const digest = await relayCrypto.sha256(canonical);
     const expected = concatBytes([utf8Bytes('ferretry-catalog-manifest-v1'), new Uint8Array([0]), digest]);
-    expect(catalogSignedBytes('manifest', digest)).toEqual(expected);
+    expect(registrySignedBytes('manifest', digest)).toEqual(expected);
     const signature = fromBase64UrlFixed(signed.signature, 64) as Uint8Array;
     expect(await relayCrypto.verifyEd25519(identity.publicKeySpki, signature, expected)).toBe(true);
     expect(signed).toMatchObject({ daemonId: identity.daemonId, publicKey: toBase64Url(identity.publicKeySpki) });
-    expect(await verifyCatalogSignature(relayCrypto, signed.publicKey, 'manifest', canonical, signed.signature)).toBe(
+    expect(await verifyRegistrySignature(relayCrypto, signed.publicKey, 'manifest', canonical, signed.signature)).toBe(
       true,
     );
   });
 
   it('a manifest signature does not verify as versions, as a link, as other bytes, nor as a claim', async () => {
     const identity = await newDaemonIdentity();
-    const signed = await createIdentitySigner(identity).signCatalog({ kind: 'manifest', canonical });
-    expect(await verifyCatalogSignature(relayCrypto, signed.publicKey, 'versions', canonical, signed.signature)).toBe(
+    const signed = await createIdentitySigner(identity).signRegistry({ kind: 'manifest', canonical });
+    expect(await verifyRegistrySignature(relayCrypto, signed.publicKey, 'versions', canonical, signed.signature)).toBe(
       false,
     );
-    expect(await verifyCatalogSignature(relayCrypto, signed.publicKey, 'link', canonical, signed.signature)).toBe(
+    expect(await verifyRegistrySignature(relayCrypto, signed.publicKey, 'link', canonical, signed.signature)).toBe(
       false,
     );
     expect(
-      await verifyCatalogSignature(relayCrypto, signed.publicKey, 'manifest', utf8Bytes('{}'), signed.signature),
+      await verifyRegistrySignature(relayCrypto, signed.publicKey, 'manifest', utf8Bytes('{}'), signed.signature),
     ).toBe(false);
     const nonce = (await relayCrypto.sha256(canonical)).slice(0, NONCE_BYTES);
     const claim = decodeClaim(signed.publicKey, signed.signature)!;
@@ -256,20 +256,20 @@ describe('identity signer: catalog signatures', () => {
 
   it('refuses an unknown kind or a canonical that is not bytes', async () => {
     const signer = createIdentitySigner(await newDaemonIdentity());
-    await expect(signer.signCatalog({ kind: 'offer' as 'link', canonical })).rejects.toThrow(TypeError);
-    await expect(signer.signCatalog({ kind: 'link', canonical: '{}' as unknown as Uint8Array })).rejects.toThrow(
+    await expect(signer.signRegistry({ kind: 'offer' as 'link', canonical })).rejects.toThrow(TypeError);
+    await expect(signer.signRegistry({ kind: 'link', canonical: '{}' as unknown as Uint8Array })).rejects.toThrow(
       TypeError,
     );
   });
 });
 
 describe('kernel.signer: each signature is offered only to the plugin that needs it', () => {
-  it('Connections may sign claims and tunnel requests; Catalogs may sign catalogs; nobody else signs anything', async () => {
+  it('Connections may sign claims and tunnel requests; Registry may sign catalogs; nobody else signs anything', async () => {
     const signer = createIdentitySigner(await newDaemonIdentity());
     const nonce = nonceText();
     expect(Object.keys(SIGNER_USERS).sort()).toEqual([
       'sign',
-      'signCatalog',
+      'signRegistry',
       'signLinkStoreRequest',
       'signRelocateBundle',
       'signRelocateOffer',
@@ -278,10 +278,10 @@ describe('kernel.signer: each signature is offered only to the plugin that needs
     ]);
     const connections = signerFor('connections', signer);
     expect((await connections.sign({ host, nonce })).signature.length).toBeGreaterThan(0);
-    await expect(connections.signCatalog({ kind: 'manifest', canonical: utf8Bytes('{}') })).rejects.toThrow(TypeError);
-    const catalogs = signerFor('catalogs', signer);
+    await expect(connections.signRegistry({ kind: 'manifest', canonical: utf8Bytes('{}') })).rejects.toThrow(TypeError);
+    const catalogs = signerFor('registry', signer);
     expect(
-      (await catalogs.signCatalog({ kind: 'versions', canonical: utf8Bytes('{}') })).signature.length,
+      (await catalogs.signRegistry({ kind: 'versions', canonical: utf8Bytes('{}') })).signature.length,
     ).toBeGreaterThan(0);
     await expect(catalogs.sign({ host, nonce })).rejects.toThrow(TypeError);
     const board = signerFor('board', signer);
@@ -289,7 +289,7 @@ describe('kernel.signer: each signature is offered only to the plugin that needs
       'board may not ask the daemon identity for that signature.',
     );
     await expect(board.signTunnel({ action: 'release', host, nonce })).rejects.toThrow(TypeError);
-    await expect(board.signCatalog({ kind: 'link', canonical: utf8Bytes('{}') })).rejects.toThrow(TypeError);
+    await expect(board.signRegistry({ kind: 'link', canonical: utf8Bytes('{}') })).rejects.toThrow(TypeError);
   });
 });
 
@@ -298,17 +298,17 @@ describe('kernel.signer: the plugin list (Plugin Host)', () => {
 
   it('signs label ‖ 0x00 ‖ SHA-256(canonical) under its own label, which no other kind verifies as', async () => {
     const identity = await newDaemonIdentity();
-    const signed = await createIdentitySigner(identity).signCatalog({ kind: 'plugin-list', canonical });
+    const signed = await createIdentitySigner(identity).signRegistry({ kind: 'plugin-list', canonical });
     const digest = await relayCrypto.sha256(canonical);
     const expected = concatBytes([utf8Bytes('ferretry-plugin-list-v1'), new Uint8Array([0]), digest]);
-    expect(catalogSignedBytes('plugin-list', digest)).toEqual(expected);
+    expect(registrySignedBytes('plugin-list', digest)).toEqual(expected);
     const signature = fromBase64UrlFixed(signed.signature, 64) as Uint8Array;
     expect(await relayCrypto.verifyEd25519(identity.publicKeySpki, signature, expected)).toBe(true);
     expect(
-      await verifyCatalogSignature(relayCrypto, signed.publicKey, 'plugin-list', canonical, signed.signature),
+      await verifyRegistrySignature(relayCrypto, signed.publicKey, 'plugin-list', canonical, signed.signature),
     ).toBe(true);
     for (const other of ['manifest', 'versions', 'link'] as const)
-      expect(await verifyCatalogSignature(relayCrypto, signed.publicKey, other, canonical, signed.signature)).toBe(
+      expect(await verifyRegistrySignature(relayCrypto, signed.publicKey, other, canonical, signed.signature)).toBe(
         false,
       );
   });
@@ -316,12 +316,14 @@ describe('kernel.signer: the plugin list (Plugin Host)', () => {
   it("is Plugin Host's alone, and Plugin Host signs nothing else", async () => {
     const signer = createIdentitySigner(await newDaemonIdentity());
     const host = signerFor('plugin-host', signer);
-    expect((await host.signCatalog({ kind: 'plugin-list', canonical })).signature.length).toBeGreaterThan(0);
-    await expect(host.signCatalog({ kind: 'manifest', canonical })).rejects.toThrow(TypeError);
-    await expect(signerFor('catalogs', signer).signCatalog({ kind: 'plugin-list', canonical })).rejects.toThrow(
+    expect((await host.signRegistry({ kind: 'plugin-list', canonical })).signature.length).toBeGreaterThan(0);
+    await expect(host.signRegistry({ kind: 'manifest', canonical })).rejects.toThrow(TypeError);
+    await expect(signerFor('registry', signer).signRegistry({ kind: 'plugin-list', canonical })).rejects.toThrow(
       TypeError,
     );
-    await expect(signerFor('board', signer).signCatalog({ kind: 'plugin-list', canonical })).rejects.toThrow(TypeError);
+    await expect(signerFor('board', signer).signRegistry({ kind: 'plugin-list', canonical })).rejects.toThrow(
+      TypeError,
+    );
     await expect(host.sign({ host: 'relay.example', nonce: nonceText() })).rejects.toThrow(TypeError);
   });
 });
@@ -366,7 +368,7 @@ describe('identity signer: secret-import offers (Vault)', () => {
     const signer = createIdentitySigner(identity);
     const signed = await signer.signSecretOffer(request);
     expect(
-      await verifyCatalogSignature(relayCrypto, signed.identityKey, 'manifest', utf8Bytes('{}'), signed.signature),
+      await verifyRegistrySignature(relayCrypto, signed.identityKey, 'manifest', utf8Bytes('{}'), signed.signature),
     ).toBe(false);
     await expect(signerFor('connections', signer).signSecretOffer(request)).rejects.toThrow(TypeError);
     expect((await signerFor('vault', signer).signSecretOffer(request)).signature).toBe(signed.signature);
@@ -413,7 +415,7 @@ describe('identity signer: move offers (Relocate)', () => {
   });
 });
 
-describe('identity signer: link-store requests (Catalogs) — R594', () => {
+describe('identity signer: link-store requests (Registry) — R594', () => {
   const nonce = (): Uint8Array => relayCrypto.randomBytes(NONCE_BYTES);
   const field = (text: string): Uint8Array => lengthPrefixed(utf8Bytes(text));
   const json = (value: unknown): Uint8Array => utf8Bytes(JSON.stringify(value));
@@ -564,10 +566,10 @@ describe('identity signer: link-store requests (Catalogs) — R594', () => {
     expect(signed).toBe(0);
   });
 
-  it('only Catalogs may ask', async () => {
+  it('only Registry may ask', async () => {
     const signer = createIdentitySigner(await newDaemonIdentity());
     const request = { host, nonce: nonce(), canonicalBody: json({ request: 'delete', bundleId: 'lnk_abc' }) };
-    expect((await signerFor('catalogs', signer).signLinkStoreRequest(request)).signature.length).toBeGreaterThan(0);
+    expect((await signerFor('registry', signer).signLinkStoreRequest(request)).signature.length).toBeGreaterThan(0);
     for (const other of ['connections', 'vault', 'board'])
       await expect(signerFor(other, signer).signLinkStoreRequest(request)).rejects.toThrow(TypeError);
   });

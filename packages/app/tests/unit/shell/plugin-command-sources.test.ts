@@ -234,7 +234,7 @@ describe('destinationCommands', () => {
   });
 
   it('names a tab of a screen by its own id, and leaves out a screen no plugin draws', () => {
-    const source = destinationCommands('catalogs', [
+    const source = destinationCommands('registry', [
       { screen: 'sharing', label: 'Sharing', description: 'a', order: 1 },
       {
         id: 'screen-catalogs.sharing-shared',

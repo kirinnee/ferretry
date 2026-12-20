@@ -1,4 +1,4 @@
-# Catalogs, made simple: the Sharing page, skill rows, versions and links
+# Registry, made simple: the Sharing page, skill rows, versions and links
 
 Status: **Approved 2026-11-01, all ten recommendations (§11).** Built in slices 3a–3f (§10); a slice is
 done when its row there says so. What exists today is [../catalogs.md](../catalogs.md), which wins where the
@@ -33,7 +33,7 @@ two differ. The catalogs design this extends is [catalogs.md](catalogs.md). Card
 
 | Task                                                 | Today                                                                                             |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Reach Catalogs                                       | Settings › machine › **Machine** tab › Catalogs: 4 taps (5 on a phone). Not in the palette.       |
+| Reach Registry                                       | Settings › machine › **Machine** tab › Registry: 4 taps (5 on a phone). Not in the palette.       |
 | Share one skill with a new person                    | about **17–19 taps**, 2 typed names, 1 passkey. The add sheet has no Share button.                |
 | Share a skill as just a file/link                    | impossible: a share always makes the person a member of a catalog                                 |
 | Add a 2nd skill                                      | 8–9 taps                                                                                          |
@@ -64,7 +64,7 @@ two differ. The catalogs design this extends is [catalogs.md](catalogs.md). Card
 
 **Both**
 
-- The "Catalogs moved" stub under Settings › Machine is gone; the Sharing page is the one home.
+- The "Registry moved" stub under Settings › Machine is gone; the Sharing page is the one home.
 - When someone shares with you, a dot appears on Sharing.
 
 ```
@@ -80,7 +80,7 @@ two differ. The catalogs design this extends is [catalogs.md](catalogs.md). Card
  [ + New catalog ]   [ Add from a link ]
 ```
 
-**One page for all your machines.** Catalogs belong to one machine, because that is where they are signed. The page
+**One page for all your machines.** Registry belong to one machine, because that is where they are signed. The page
 shows the machine you are on and follows the app's existing machine selection; it adds no switcher of its own.
 
 ---
@@ -102,7 +102,7 @@ shows the machine you are on and follows the app's existing machine selection; i
   - Stop sharing
   - Remove (only for skills installed from someone)
 - **Rows appear in two places:** the context rail (Skills and MCP), and the new **Skills** tab in Sharing. The tab lets
-  you share without opening a session; it shows the machine's own skills (`GET /v1/skills`). (That tab has since been replaced; see [Catalogs](../catalogs.md).)
+  you share without opening a session; it shows the machine's own skills (`GET /v1/skills`). (That tab has since been replaced; see [Registry](../catalogs.md).)
 
 ---
 
@@ -227,7 +227,7 @@ The alternative is decision D8.
   - **Before:** the row shows _Source changed_ when the file on disk is not the current version.
   - **First:** tap Publish update to see **What changed**: files added, removed and changed, with a line diff and
     new commands highlighted.
-  - **Then:** confirm, and it becomes v4. Catalogs that hold the item list v4; each link stays on the version it
+  - **Then:** confirm, and it becomes v4. Registry that hold the item list v4; each link stays on the version it
     serves until you move it.
 - **Roll back:** _Make v2 current_. It moves the catalogs back to v2 as a new signed revision; nothing is deleted.
   Members on v3 see "The publisher moved back to v2".
@@ -316,8 +316,8 @@ Share         an invitation link for a person to one or more catalogs     (uncha
 
 - catalog manifest signing and verification order;
 - member sessions, share codes (single use, hashed, `#fragment`);
-- the `share-catalog` passkey;
-- the installer's `catalog-install` passkey and review;
+- the `share-registry` passkey;
+- the installer's `registry-install` passkey and review;
 - ferrets refused on every owner route.
 
 **New, so each gets the independent security review:**
@@ -356,7 +356,7 @@ Links need the relay owner's review too, because they add a hosted service next 
    bar in place of Board, was not chosen.
 4. **D4: Give access without a link** to someone already in, guarded by your passkey. _Recommend: yes._
 5. **D5: store each item once with its versions**, and make versions explicit as in §6. _Recommend: yes._
-6. **D6: the page's name.** "Sharing", "Catalogs" or "Library"? _Recommend: "Sharing"._
+6. **D6: the page's name.** "Sharing", "Registry" or "Library"? _Recommend: "Sharing"._
 7. **D7: both link kinds.** One-time install and public. _Recommend: both, behind one Share sheet._ One-time is the
    default: it is safer.
 8. **D8: where links are served from.**

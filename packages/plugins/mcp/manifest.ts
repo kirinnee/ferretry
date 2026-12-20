@@ -4,7 +4,7 @@ import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { ACTIONS_ROW_SLOT, FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
-import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
+import { RegistryItems } from '@ferretry/plugin-registry/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
@@ -480,8 +480,8 @@ export default definePlugin({
     takes: [
       { hook: LaunchParts },
       { hook: ProfileMcpSource, key: PROFILE_COMPONENTS_KEY },
-      // Catalogs shares this plugin's servers and installs a catalog's servers through it (the kind it owns).
-      { hook: CatalogItems, key: 'mcp' },
+      // Registry shares this plugin's servers and installs a catalog's servers through it (the kind it owns).
+      { hook: RegistryItems, key: 'mcp' },
     ],
   },
 

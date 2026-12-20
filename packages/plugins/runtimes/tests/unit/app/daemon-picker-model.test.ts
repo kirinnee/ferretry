@@ -73,9 +73,9 @@ describe('accountPickerOptions', () => {
 
   it('carries the login model catalog onto the option, and none for a login without one', () => {
     const catalog = { id: 'zai', label: 'GLM / Z.ai', customIds: false };
-    const [withCatalog, without] =
+    const [withRegistry, without] =
       accountPickerOptions([{ ...claudeAccount(), modelCatalog: catalog }, codexAccount()], [], null) ?? [];
-    expect(withCatalog?.modelCatalog).toEqual(catalog);
+    expect(withRegistry?.modelCatalog).toEqual(catalog);
     expect(without).not.toHaveProperty('modelCatalog');
   });
 

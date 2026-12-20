@@ -291,7 +291,7 @@ describe('models', () => {
 
   it('names the models by their catalog label, and by the id when the catalog does not list it (O12 S2)', () => {
     const choice = (id: string, label: string) => ({ id, label, efforts: [], available: true });
-    const withCatalog = {
+    const withRegistry = {
       ...modelSetOf({
         models: [
           { id: 'claude-opus-5-5', available: true },
@@ -312,8 +312,8 @@ describe('models', () => {
         default: 'claude-opus-5-5',
       },
     } as RuntimeView;
-    expect(runtimeDefaultModel(withCatalog)).toBe('Opus 5.5');
-    expect(modelRows(withCatalog).map(row => row.name)).toEqual(['Opus 5.5', 'custom-x']);
+    expect(runtimeDefaultModel(withRegistry)).toBe('Opus 5.5');
+    expect(modelRows(withRegistry).map(row => row.name)).toEqual(['Opus 5.5', 'custom-x']);
   });
 
   it('lists the rows with what this login cannot use, and the default marked', () => {

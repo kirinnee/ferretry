@@ -146,7 +146,7 @@ function lacking(what: string): never {
 }
 
 /** The service's whole catalog seam, from the members this harness supplied. */
-function catalogsOf(supplied: HarnessRuntimeSwitch['catalogs']): HarnessRuntimeCatalogs {
+function catalogsOf(supplied: HarnessRuntimeSwitch['registry']): HarnessRuntimeCatalogs {
   return {
     claudeRuntimeCatalog: account =>
       supplied.claudeRuntimeCatalog === undefined ? lacking('a model catalog') : supplied.claudeRuntimeCatalog(account),

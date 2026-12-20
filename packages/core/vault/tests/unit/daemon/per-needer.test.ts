@@ -412,9 +412,9 @@ describe('the write reach of a non-core plugin is its allowed and minted secrets
     expect(isMintedSecret({ ...mcp, permissions: {} }, MINTED)).toBe(false);
   });
 
-  test('§3.7 a plugin with a secret-name picker and no minted names (Catalogs) is listed every name and can put or remove nothing', async () => {
+  test('§3.7 a plugin with a secret-name picker and no minted names (Registry) is listed every name and can put or remove nothing', async () => {
     const { core, of } = await world({ catalogs: { network: [], spawn: [], secrets: [], secretNamePicker: true } });
-    const api = of('catalogs');
+    const api = of('registry');
     const everything = (await core.names()).map(secret => secret.name).sort();
     expect(everything).toEqual([GROQ, OTHER, OWNED].sort());
     expect((await api.names()).map(secret => secret.name).sort()).toEqual(everything);
@@ -809,7 +809,7 @@ describe('a plugin that declares createSecrets may create a secret and never rep
       mcp: MINTING,
       plain: {},
     });
-    for (const id of ['catalogs', 'mcp', 'plain']) expect(of(id).putNew).toBeUndefined();
+    for (const id of ['registry', 'mcp', 'plain']) expect(of(id).putNew).toBeUndefined();
   });
 
   test('a core caller keeps create-only too, and never replaces', async () => {
