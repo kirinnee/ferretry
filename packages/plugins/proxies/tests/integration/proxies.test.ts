@@ -154,3 +154,23 @@ test('a worker browser needs no approval for an entry without a sign-in, and an 
     await host.stop();
   }
 });
+
+test('turning Access off does not disable the existing host proxy forwarder', async () => {
+  // Arrange
+  const host = await testHost({
+    plugins: [daemon],
+    fakes: { vault: new FakeVault() },
+    config: { 'proxies.yaml': { pool: { plain: { url: 'http://plain.test:8080' } }, machine: { via: 'plain' } } },
+  });
+  try {
+    // Act
+    const api = host.provided(ProxiesPort);
+    const environment = await api.ferretEnvironment();
+    // Assert
+    expect(api.machine().via).toBe('plain');
+    expect(environment.HTTP_PROXY).toBeDefined();
+    expect((await api.workerProxy?.('worker-name'))?.proxy?.credentials).toBeUndefined();
+  } finally {
+    await host.stop();
+  }
+});

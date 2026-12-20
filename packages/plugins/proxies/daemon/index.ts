@@ -16,11 +16,15 @@ import { ProxyResolver } from './lib/resolver.ts';
  * nothing here ever acts on a file the owner has not confirmed.
  */
 export default implementDaemon(manifest, {
-  build: ({ kernel, needs }) => {
+  build: ({ kernel, uses }) => {
     const fallback = ProxiesFileSchema.parse({});
     const file = (): ProxiesFile => (kernel.config.file(PROXIES_CONFIG) as ProxiesFile | undefined) ?? fallback;
     const proxies = new ProxyResolver(file, kernel.secrets);
-    const approvals = new WorkerProxyApprovals({ file, workers: () => needs.access.devices(), state: kernel.state });
+    const approvals = new WorkerProxyApprovals({
+      file,
+      workers: () => uses.access.current()?.devices() ?? Promise.resolve([]),
+      state: kernel.state,
+    });
     const unwatch = kernel.config.watch(PROXIES_CONFIG, () => approvals.changed());
     const unwatchState = kernel.config.watchState(PROXIES_CONFIG, change => {
       if (change.state !== 'valid') approvals.changed(true);

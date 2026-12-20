@@ -67,7 +67,8 @@ export default definePlugin({
     ],
   },
   // Settings › Proxy files a proxy's sign-in through the Vault's own secret route (`POST /v1/secrets`), so the Vault is a need.
-  needs: { vault: VaultPort, access: AccessPort },
+  needs: { vault: VaultPort },
+  uses: { access: AccessPort },
   ui: { settings: [settingsTab('proxy', { icon: 'globe', group: 'tools', label: 'Proxies', order: 56 })] },
   data: {
     config: [PROXIES_CONFIG_DEF],
