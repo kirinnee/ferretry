@@ -100,6 +100,11 @@ describe('Codex native Warden readings', () => {
       'hooks.Stop.command="opaque"',
       '"hooks.Stop"=[]',
       'hooks."Stop.extra"=[]',
+      'hooks."Stop"=[]',
+      '"hooks"={Stop=[]}',
+      'hooks . Stop=[]',
+      'hooks={}\nother=[]',
+      'hooks.Stop=[]\nhooks.SessionStart=[]',
     ]) {
       const flags = ['-c', assignment];
       expect(codexSignalArguments('0.170.0', flags)).toEqual([]);

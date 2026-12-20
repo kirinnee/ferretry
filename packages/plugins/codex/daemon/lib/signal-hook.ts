@@ -48,15 +48,17 @@ function settingsHooks(flags: readonly string[], configured: unknown): Record<st
         : '';
     const key = assignment.split('=', 1)[0]?.replace(/["'\s]/gu, '') ?? '';
     if (key !== 'hooks' && !key.startsWith('hooks.')) continue;
+    // Codex splits CLI paths on literal dots; TOML key unquoting would give an ignored key a different meaning.
+    if (assignment.slice(0, assignment.indexOf('=')).trim() !== key) return undefined;
     try {
       const parsed = Bun.TOML.parse(assignment) as Record<string, unknown>;
-      if (!table(parsed.hooks)) return undefined;
+      if (Object.keys(parsed).length !== 1 || !table(parsed.hooks)) return undefined;
       if (key === 'hooks') hooks = parsed.hooks;
       else {
         // Deeper paths or quoted dotted names cannot be reproduced as an event-array replacement safely.
         if (!/^hooks\.[A-Za-z_]+$/u.test(key) || !table(hooks)) return undefined;
         const event = key.slice('hooks.'.length);
-        if (!Object.hasOwn(parsed.hooks, event)) return undefined;
+        if (Object.keys(parsed.hooks).length !== 1 || !Object.hasOwn(parsed.hooks, event)) return undefined;
         hooks = { ...hooks, [event]: parsed.hooks[event] };
       }
     } catch {
