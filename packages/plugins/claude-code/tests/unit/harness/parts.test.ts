@@ -111,6 +111,7 @@ describe('the Claude harness parts', () => {
       transcriptBytes: true,
       transcriptStamp: true,
       transcriptTail: true,
+      tailFile: true,
       replyDraft: true,
       turnStop: true,
       update: true,
