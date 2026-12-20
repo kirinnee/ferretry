@@ -94,6 +94,13 @@ export default definePlugin({
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_READ,
       }),
+      route('POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form', {
+        naturallyIdempotent:
+          'a repeat finds no form waiting and is refused; the form it recorded stays seen, and nothing is typed twice (the fill is one guarded write)',
+        ...INPUT_PERSON,
+        capability: INPUT_USE_BROWSER,
+        audit: INPUT_BY_SERVICE,
+      }),
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver', {
         naturallyIdempotent:
           "deliveries are keyed on the body's deliveryId: a repeat returns the first delivery and types nothing again",

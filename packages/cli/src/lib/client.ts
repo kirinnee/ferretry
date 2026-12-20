@@ -127,14 +127,14 @@ export function surfacesOf(registry: CommandRegistry): Surfaces {
   const sockets = new Map<string, RouteFacts>();
   const titles: Record<string, string> = {};
   const compiled: Record<string, string> = {};
-  for (const plugin of [{ id: registry.kernel.manifest.id, ...registry.kernel }, ...registry.plugins]) {
-    titles[plugin.id] = plugin.manifest.title;
+  for (const plugin of [{ id: registry.kernel.facts.id, ...registry.kernel }, ...registry.plugins]) {
+    titles[plugin.id] = plugin.facts.title;
     compiled[plugin.id] = plugin.contract;
-    for (const route of plugin.manifest.actions?.routes ?? [])
+    for (const route of plugin.facts.routes)
       if (!routes.has(route.key)) routes.set(route.key, { owner: plugin.id, caller: route.caller });
-    for (const declared of plugin.manifest.actions?.sockets ?? [])
+    for (const declared of plugin.facts.sockets)
       if (!sockets.has(declared.key)) sockets.set(declared.key, { owner: plugin.id, caller: declared.caller });
-    for (const tool of plugin.manifest.actions?.agentTools ?? [])
+    for (const tool of plugin.facts.agentTools)
       tools.set(toolKey(plugin.id, tool.name), { owner: plugin.id, caller: tool.caller });
   }
   return { routes, tools, sockets, titles, compiled };

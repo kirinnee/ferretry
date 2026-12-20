@@ -58,6 +58,7 @@ import { CatalogItemRefusal } from '../../../contract/items/index.ts';
 
 /** The eight acts, from the parsed request to the answer the caller sees. */
 export interface CatalogInstallSubsystem {
+  requiresPasskey?(previewId: string, caller: CatalogCaller): boolean;
   list(): Promise<CatalogInstallList>;
   targets(): Promise<CatalogInstallTargets>;
   preview(
@@ -149,8 +150,11 @@ function callerOf(context: RouteContext): CatalogCaller {
  * Claims the passkey proof for this act, atomically, and answers the refusal when a governed caller holds
  * none (or someone else already spent it). `undefined` means it may go on; an ungoverned caller needs none.
  */
-function claimPasskey(context: RouteContext, scope: CatalogInstallScope): ApiResponse | undefined {
-  if (context.governance?.governed !== true || context.claimFreshStepUp?.(STEP_UP_ACTS.catalogInstall) === true)
+function claimPasskey(context: RouteContext, scope: CatalogInstallScope, required = false): ApiResponse | undefined {
+  if (
+    (!required && context.governance?.governed !== true) ||
+    context.claimFreshStepUp?.(STEP_UP_ACTS.catalogInstall) === true
+  )
     return undefined;
   return jsonResponse(
     {
@@ -189,7 +193,11 @@ const applyHandler =
   async context => {
     ownerOnly(context, 'install from a catalog');
     const request = await parseBody(context.request, CatalogInstallRequestSchema);
-    const refusal = claimPasskey(context, scope);
+    const refusal = claimPasskey(
+      context,
+      scope,
+      subsystem.requiresPasskey?.(request.previewId, callerOf(context)) === true,
+    );
     if (refusal !== undefined) return refusal;
     return await answer(() => subsystem.apply(scope, request, callerOf(context), context.governance));
   };
@@ -214,6 +222,42 @@ const prefsHandler =
 /** This subsystem's route table. Every path is a literal, so the route-agreement pass can hold each one to a client. */
 export function catalogInstallRoutes(subsystem: CatalogInstallSubsystem): readonly ApiRoute[] {
   return [
+    {
+      method: 'POST',
+      path: '/v1/catalog-installs/machine/preview',
+      minimum: 'operator',
+      caller: 'any',
+      capability: FLEET_USE,
+      noStore: true,
+      handle: previewHandler('machine', subsystem),
+    },
+    {
+      method: 'POST',
+      path: '/v1/catalog-installs/machine',
+      minimum: 'operator',
+      caller: 'person',
+      capability: FLEET_CONFIGURE,
+      noStore: true,
+      handle: applyHandler('machine', subsystem),
+    },
+    {
+      method: 'DELETE',
+      path: '/v1/catalog-installs/machine/:installId',
+      minimum: 'operator',
+      caller: 'person',
+      capability: FLEET_CONFIGURE,
+      noStore: true,
+      handle: removeHandler('machine', subsystem),
+    },
+    {
+      method: 'PATCH',
+      path: '/v1/catalog-installs/machine/:installId',
+      minimum: 'operator',
+      caller: 'person',
+      capability: FLEET_USE,
+      noStore: true,
+      handle: prefsHandler('machine', subsystem),
+    },
     {
       method: 'POST',
       path: '/v1/catalog-installs/project/preview',

@@ -3,7 +3,7 @@ import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contra
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
-import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { accountForFolder, type CommonDirectory, unlistedInProject } from '../../lib/account-for-folder.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, gitEnvironment, noIdentityEnvironment } from './environment.ts';
 
@@ -43,7 +43,7 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
         id => accounts.some(account => account.id === id),
         deps.commonDirectory,
       );
-      if (found === undefined) return [];
+      if (found === undefined) return await unlisted(spec.folder, projects, deps.commonDirectory);
       const account = accounts.find(each => each.id === found?.account);
       if (account === undefined) return unavailable();
       // The two capabilities are asked separately: a project key that cannot be served must not take the account's GPG signer
@@ -74,6 +74,26 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       ];
     },
   };
+}
+
+const KEY_UNLISTED =
+  "This folder is inside a Ferretry project whose list of repository checkouts is cut short, and it matches none of the listed ones, so Ferretry cannot say which Git account it belongs to. `git push` over ssh here is given no identity at all (not this machine's own). Do not push; tell the person to open the project's repositories and rescan it, then start again.";
+
+/**
+ * A folder that matched no repository but sits inside a project whose repository list was cut short (more clones of one
+ * repository than the row names) is most likely one of the unlisted clones: it is NOT given the machine's own identity.
+ * A folder with no repository at all, or one outside every project, launches as it always did.
+ */
+async function unlisted(
+  folder: string,
+  projects: readonly ProjectInfo[],
+  commonDirectory: CommonDirectory,
+): Promise<readonly LaunchPart[]> {
+  if (unlistedInProject(folder, projects) === undefined || (await commonDirectory(folder)) === undefined) return [];
+  return [
+    { kind: 'instruction', id: 'git-accounts-folder-unlisted', text: KEY_UNLISTED },
+    { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: noIdentityEnvironment() },
+  ];
 }
 
 /** Without a word the pane would push with the machine's own ssh identity: say so, never why (no error text), and give git no identity to fall back to. */

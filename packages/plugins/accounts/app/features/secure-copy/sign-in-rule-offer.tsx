@@ -69,9 +69,10 @@ export function SignInRuleOffer({ client, slot, askPasskey }: SignInRuleOfferPro
       list => {
         if (!current) return;
         const signIn = list.signIns.find(each => each.id === signInId);
-        // The sign-in must belong to the account the tap used: a mismatched pair is never offered.
+        // Only a sudo, su or doas sign-in has a rule to offer (a website account has its switch). It must belong to the account the tap used.
         const account = signIn === undefined ? undefined : list.accounts.find(each => each.id === signIn.account);
-        if (signIn !== undefined && account !== undefined && account.id === entry) setFound({ signIn, account });
+        if (signIn !== undefined && signIn.place.kind === 'terminal' && account !== undefined && account.id === entry)
+          setFound({ signIn, account });
       },
       (cause: unknown) => {
         if (current && isStepUpRefusal(cause)) setLocked(true);
