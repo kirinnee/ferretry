@@ -95,14 +95,18 @@ const byLabel = (container: HTMLElement, label: string): HTMLButtonElement =>
   must(container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`), label);
 const sent = (calls: Call[], route: string): Call[] => calls.filter(call => call.route === route);
 
-// A phone is a narrow window; the window exists once a test has mounted, so the width is set and put back by these.
+// A phone is a narrow window; the window exists once a test has mounted, so the width is set and put back by these. The
+// width moves through the DOM's own viewport, never by assigning `window.innerWidth`: an assignment leaves a plain property
+// on the window that hides every later viewport change, so a later file's "phone" ran as a wide window.
+type Viewport = { setViewport(size: { width: number; height: number }): void };
+const happyDom = (): Viewport => (window as unknown as { happyDOM: Viewport }).happyDOM;
 let restoreWidth: (() => void) | undefined;
 const phone = (): void => {
-  const was = window.innerWidth;
-  window.innerWidth = 390;
-  restoreWidth = () => {
-    window.innerWidth = was;
-  };
+  if (restoreWidth === undefined) {
+    const was = { width: window.innerWidth, height: window.innerHeight };
+    restoreWidth = () => happyDom().setViewport(was);
+  }
+  happyDom().setViewport({ width: 390, height: window.innerHeight });
 };
 afterEach(() => {
   restoreWidth?.();
