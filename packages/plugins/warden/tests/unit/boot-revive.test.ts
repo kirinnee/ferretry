@@ -477,6 +477,52 @@ test('a never-settling ledger is bounded, says the fault once and ordinary reviv
   expect(w.notices).toEqual(['ledger']);
 });
 
+test('a handoff on disk whose write hangs is left alone: ordinary revival runs, and core keeps the ferret', async () => {
+  const w = await world([]);
+  w.current.set('a', view('a'));
+  w.current.set('ordinary', view('ordinary'));
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async (id: string) => ({
+        kind: 'read',
+        causes: [{ act: 'start', bootId: id === 'a' ? 'boot-1' : 'boot-2', at: at(-120_000) }],
+      }),
+    },
+  });
+  // As the kernel: one queue per file, and the new content is in place before the write answers.
+  let published!: () => void;
+  const publication = new Promise<void>(resolve => {
+    published = resolve;
+  });
+  let queued = false;
+  const service = w.remount({
+    ...w.state,
+    update: async (...args: Parameters<StatePort['update']>) => {
+      if (!queued) {
+        queued = true;
+        await w.state.update(...args);
+        published();
+      }
+      return await new Promise<never>(() => {});
+    },
+  } as StatePort);
+  const taking = (w.ports.recovery as StateBootRecovery).take(
+    { ask: 'runtime', ferret: ferretId('a'), harness: 'claude-code', runtime: 'work' },
+    true,
+    at(),
+    'boot-2',
+  );
+  await publication;
+  expect(await w.rows()).toHaveLength(1);
+  await w.run(service);
+  expect(w.starts).toEqual(['ordinary']);
+  await w.clock.advance(2000);
+  expect(await taking).toEqual({ allow: true });
+  await w.run(service);
+  expect(w.starts).toEqual(['ordinary']);
+});
+
 for (const unavailable of ['unknown', 'throw', 'events-empty', 'events-throw'] as const)
   test(`a ${unavailable} ferret keeps its row and does not starve a healthy neighbour`, async () => {
     const w = await world(['a', 'b']);

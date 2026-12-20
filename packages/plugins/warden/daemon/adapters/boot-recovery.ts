@@ -5,7 +5,8 @@ import { WARDEN_BOOT_RECOVERY, type BootRecoveryRow } from '../../contract/boot-
 
 /** Token matching makes a late write or an old sweep powerless over a newer handoff. */
 export class StateBootRecovery {
-  private readonly voided = new Set<string>();
+  /** Handoffs of this process whose write has not answered, or was refused: no sweep may act on one, though its row may be on disk. */
+  private readonly unconfirmed = new Set<string>();
 
   constructor(
     private readonly state: StatePort,
@@ -24,7 +25,7 @@ export class StateBootRecovery {
       cancel = this.clock.after(milliseconds(2000), () => reject(new Error('boot recovery ledger read timed out')));
     });
     try {
-      return (await Promise.race([this.read(), deadline])).filter(row => !this.voided.has(row.token));
+      return (await Promise.race([this.read(), deadline])).filter(row => !this.unconfirmed.has(row.token));
     } finally {
       cancel();
     }
@@ -77,12 +78,12 @@ export class StateBootRecovery {
       token: crypto.randomUUID(),
       phase: 'owed',
     };
+    this.unconfirmed.add(row.token);
     let voided = false;
     let cancel = (): void => {};
     const deadline = new Promise<false>(resolve => {
       cancel = this.clock.after(milliseconds(2000), () => {
         voided = true;
-        this.voided.add(row.token);
         resolve(false);
       });
     });
@@ -101,6 +102,7 @@ export class StateBootRecovery {
           return false;
         }
         if (!saved.ok) return false;
+        this.unconfirmed.delete(row.token);
         return true;
       } catch {
         return false;
