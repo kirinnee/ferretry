@@ -192,7 +192,9 @@ test('readiness without configure scopes leaves the link unused and explains ano
   const r = await fixture({ scopes: [] });
   await click(button('Choose a machine'));
   await settle();
-  expect(text()).toContain('This device may not install here. Open the link on a device that may.');
+  expect(text()).toContain(
+    'This device may not install here. The link has not been used. Open it on a device that may.',
+  );
   expect(text()).not.toContain('Open copy');
   expect(r.fetches).toBe(0);
   await r.view.unmount();

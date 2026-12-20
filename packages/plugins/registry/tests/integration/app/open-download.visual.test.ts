@@ -92,7 +92,10 @@ for (const width of [390, 1280])
               await page.getByRole('button', { name: 'Studio desktop', exact: true }).waitFor();
             else if (scene === 'no-permission')
               await page
-                .getByText('This device may not install here. Open the link on a device that may.', { exact: true })
+                .getByText(
+                  'This device may not install here. The link has not been used. Open it on a device that may.',
+                  { exact: true },
+                )
                 .waitFor();
             else {
               await page.getByRole('button', { name: 'Open copy', exact: true }).waitFor();

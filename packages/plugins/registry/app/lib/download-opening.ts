@@ -15,7 +15,8 @@ import { DownloadNotSpent, type DownloadLinkNetwork, type DownloadPeek } from '.
 
 export const LOST_DOWNLOAD =
   'The download did not finish. A link that opens once may already be used; ask for a new one.';
-export const NO_DOWNLOAD_SCOPE = 'This device may not install here. Open the link on a device that may.';
+export const NO_DOWNLOAD_SCOPE =
+  'This device may not install here. The link has not been used. Open it on a device that may.';
 interface OpeningState {
   readonly busy: boolean;
   readonly failure: string | null;
