@@ -289,6 +289,20 @@ describe('Copilot private launches', () => {
     );
     await f.host.stop();
   });
+  test('the folder is never pre-trusted: no config.json is made and the CLI’s own file is left as it is (owner rule A703)', async () => {
+    const f = await fixture();
+    // Repository hooks and settings stay off until the owner approves them; Copilot is not in that gate yet, so a start
+    // that opens on "Confirm folder trust" is a person's to answer (docs/harness-dialogs.md).
+    const result = await f.harness.prepareHome(f.spec);
+    expect(f.host.rootText('agent-homes', 'f1/config.json')).toBeUndefined();
+    expect(result.files.map(String).some(file => file.endsWith('/config.json'))).toBe(false);
+    const cliOwned = JSON.stringify({ model: 'gpt-6', trustedFolders: ['/other'] });
+    f.host.putRoot('agent-homes', 'f1/config.json', cliOwned);
+    await f.harness.prepareHome(f.spec);
+    expect(f.host.rootText('agent-homes', 'f1/config.json')).toBe(cliOwned);
+    await f.host.stop();
+  });
+
   test('start names its session, skips prompts, isolates COPILOT_HOME and never unsets the Vault token', async () => {
     const f = await fixture();
     let run: RunSpec | undefined;
