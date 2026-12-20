@@ -69,8 +69,11 @@ export const moveRoute =
       project: ProjectInfo,
       root: string,
       git: ProjectInfo['git'],
+      home: string,
     ): Promise<ProjectRefusal | undefined> =>
-      (git === undefined ? undefined : commonClash(await registry.list(), project.id, git.commonDirectory, root)) ??
+      (git === undefined
+        ? undefined
+        : commonClash(await registry.list(), project.id, git.commonDirectory, root, home)) ??
       (body.confirmDifferent === true ? undefined : await sameRepo(project, root, git));
     confirmations.note(id, { confirmedDifferent: body.confirmDifferent === true });
     let moved: Awaited<ReturnType<ProjectRegistry['move']>>;

@@ -18,6 +18,7 @@ panels:
       console,
       processes,
       browser,
+      phones,
       files,
       ferret-warden,
       mcp-servers,

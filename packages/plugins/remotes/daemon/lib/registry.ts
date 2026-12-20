@@ -1,5 +1,12 @@
 import type { Cancel } from '@ferretry/kernel/contract';
-import { type ByteLink, LINK_CLOSES, MAX_LIVE_WORKERS, type Hello, type RemoteWorker } from '../../contract/index.ts';
+import {
+  type ByteLink,
+  LINK_CLOSES,
+  MAX_LIVE_WORKERS,
+  type Hello,
+  type LaneName,
+  type RemoteWorker,
+} from '../../contract/index.ts';
 
 /** How a link is ended from outside it (a revoke, a newer link): a close code and its one sentence. */
 export interface LinkClose {
@@ -17,6 +24,8 @@ export interface LiveWorker {
   readonly linkedAt: string;
   /** The bytes of this worker's process bus, as a byte link over the stream's `data` frames. */
   readonly bytes: ByteLink;
+  /** One lane of that stream: the byte stream a plugin's own wire rides (contract/lanes.ts). */
+  readonly lane: (name: LaneName) => ByteLink;
   /** Ends the link now. */
   end(close: LinkClose): void;
 }
@@ -44,6 +53,9 @@ export class WorkerRegistry {
    * it, so the worker is told it is welcome before the first bus frame can be asked of it.
    */
   admit(worker: LiveWorker, welcome: () => void): Admission {
+    // A name that equals ANOTHER live worker's id is that worker's identity said aloud: refused, whatever shape the id has.
+    for (const other of this.#live.values())
+      if (other.id !== worker.id && other.id === worker.name) return { ok: false, close: LINK_CLOSES.nameIsAnId };
     const older = this.#live.get(worker.id);
     if (older === undefined && this.#live.size >= this.max) return { ok: false, close: LINK_CLOSES.full };
     this.#live.set(worker.id, worker);
