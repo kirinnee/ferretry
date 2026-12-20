@@ -270,38 +270,40 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
           type="search"
           value={state.query}
         />
-        <span aria-live="polite" className="fy-chat-search__count" data-search-status={state.status}>
-          {label}
-        </span>
-        <button
-          aria-label="Previous match (older)"
-          className="fy-chat-search__button"
-          disabled={none}
-          onClick={() => step('older')}
-          title="Previous match (Enter)"
-          type="button"
-        >
-          <ChevronUp aria-hidden="true" size={16} />
-        </button>
-        <button
-          aria-label="Next match (newer)"
-          className="fy-chat-search__button"
-          disabled={none}
-          onClick={() => step('newer')}
-          title="Next match (Shift+Enter)"
-          type="button"
-        >
-          <ChevronDown aria-hidden="true" size={16} />
-        </button>
-        <button
-          aria-label="Close search"
-          className="fy-chat-search__button"
-          onClick={onClose}
-          title="Close (Esc)"
-          type="button"
-        >
-          <X aria-hidden="true" size={16} />
-        </button>
+        <div className="fy-chat-search__navigation">
+          <span aria-live="polite" className="fy-chat-search__count" data-search-status={state.status}>
+            {label}
+          </span>
+          <button
+            aria-label="Previous match (older)"
+            className="fy-chat-search__button"
+            disabled={none}
+            onClick={() => step('older')}
+            title="Previous match (Enter)"
+            type="button"
+          >
+            <ChevronUp aria-hidden="true" size={16} />
+          </button>
+          <button
+            aria-label="Next match (newer)"
+            className="fy-chat-search__button"
+            disabled={none}
+            onClick={() => step('newer')}
+            title="Next match (Shift+Enter)"
+            type="button"
+          >
+            <ChevronDown aria-hidden="true" size={16} />
+          </button>
+          <button
+            aria-label="Close search"
+            className="fy-chat-search__button"
+            onClick={onClose}
+            title="Close (Esc)"
+            type="button"
+          >
+            <X aria-hidden="true" size={16} />
+          </button>
+        </div>
       </div>
       <div className="fy-chat-search__filters">
         <fieldset className="fy-chat-search__who">
