@@ -49,7 +49,7 @@ export class StopAlone {
       if (host.out.said.note() !== undefined) return this.stop.stopped(turn, true, true);
       this.stop.take(turn);
       void parts
-        .send(ferretId, formatCutOnlyTurn(noteText([])), `${parts.streamId}:stop:${turn}`)
+        .send(ferretId, formatCutOnlyTurn(noteText([])), `${parts.streamId}:stop:${turn}`, { now: true })
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {

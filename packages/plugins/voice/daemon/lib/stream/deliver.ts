@@ -14,7 +14,17 @@ const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
 /** What a send answers: the ferret has it, or a code (never a sentence). */
 type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
 
-export type SendMessage = (ferretId: string, message: string, sendId: string) => Promise<SendResult>;
+/** `now`: the message is the person's WORK STOP, so it ends the ferret's active turn at once (a send-now) instead of waiting behind it. */
+export interface SendOptions {
+  readonly now?: true;
+}
+
+export type SendMessage = (
+  ferretId: string,
+  message: string,
+  sendId: string,
+  options?: SendOptions,
+) => Promise<SendResult>;
 
 /** What the sending half of the stream needs from the rest of the daemon. */
 interface DeliverParts {
@@ -124,7 +134,10 @@ export class Deliverer {
     let result: SendResult;
     const sendStartMs = parts.clock.nowMs();
     try {
-      result = await parts.send(ferretId, message, sendId);
+      // A turn that is only a stop word, here because the lock vouched for it (or none runs), is the person stopping the ferret: it
+      // ends the ferret's turn NOW, whether it goes as the stop-and-wait instruction or as the words ("Wait."). A sentence is not asked
+      // to: the page stops the work for it (speech wins), and it queues behind nothing the person did not choose.
+      result = await parts.send(ferretId, message, sendId, isStopWordOnly(text) ? { now: true } : undefined);
     } catch {
       result = { ok: false, code: 'send_refused' };
     }
@@ -215,7 +228,12 @@ export class Deliverer {
       const { text, n } = sending.note;
       const waits = this.stop.waitsToGo;
       void parts
-        .send(ferretId, waits ? formatCutOnlyTurn(text) : text, `${parts.streamId}:heard:${n}`)
+        .send(
+          ferretId,
+          waits ? formatCutOnlyTurn(text) : text,
+          `${parts.streamId}:heard:${n}`,
+          waits ? { now: true } : undefined,
+        )
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {

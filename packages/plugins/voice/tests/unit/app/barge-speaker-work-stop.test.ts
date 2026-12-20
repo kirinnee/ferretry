@@ -99,7 +99,7 @@ describe('locked: a stop word cuts the audio and never interrupts the work, what
     expect(r.effects).not.toContain('interruptWork');
   });
 
-  test.each(['Stop.', 'Wait.', 'No.', 'Stop, use the other file.'])(
+  test.each(['Stop.', 'Wait.', 'No.', 'Stop, uh.', 'Hold on.'])(
     'the stop word %p, verdict me: never the work',
     text => {
       const r = rig();
@@ -108,6 +108,35 @@ describe('locked: a stop word cuts the audio and never interrupts the work, what
       expect(r.effects).not.toContain('interruptWork');
     },
   );
+});
+
+describe('locked: a SENTENCE with a stop word is speech, and speech wins (the page interrupts the work for it, as before the lock)', () => {
+  const SENTENCE = 'Stop, use the other file.';
+  test('the owner (verdict me): the work is interrupted once, on the page', () => {
+    const r = rig();
+    r.snap(locked('me'), 'hearing', true);
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: SENTENCE });
+    r.wiring.words({ turn: 3, text: SENTENCE, final: true });
+    expect(count(r.effects, 'interruptWork')).toBe(1);
+  });
+
+  test('another voice (verdict other): the work is never interrupted', () => {
+    const r = rig();
+    r.snap(locked('other'), 'hearing', true);
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: SENTENCE });
+    r.snap(locked('other'));
+    expect(count(r.effects, 'interruptWork')).toBe(0);
+  });
+
+  test('a turn that was other and later moved to me: the work is never interrupted (the machine owns it)', () => {
+    const r = rig();
+    r.snap(locked('other'), 'hearing', true);
+    r.wiring.words({ turn: 3, text: SENTENCE });
+    r.snap(locked('me'));
+    expect(count(r.effects, 'interruptWork')).toBe(0);
+  });
 });
 
 describe('the reviewer’s three scenarios', () => {
@@ -174,11 +203,14 @@ describe('not locked: today’s behaviour, the work stop at once', () => {
 });
 
 describe('the pure gate: ownsWorkStop', () => {
-  test('only a stop word, and only while locked', () => {
+  test('only a bare stop word, and only while locked: a sentence with one is speech', () => {
     const s = createSpeakerBarge();
     expect(s.ownsWorkStop('Stop.')).toBe(false);
     s.snapshot({ state: 'hearing', turn: 3, speaker: locked() });
     expect(s.ownsWorkStop('Stop.')).toBe(true);
+    expect(s.ownsWorkStop('Wait.')).toBe(true);
+    expect(s.ownsWorkStop('Stop, uh.')).toBe(true);
+    expect(s.ownsWorkStop('Stop, use the other file.')).toBe(false);
     expect(s.ownsWorkStop('please check the build')).toBe(false);
     s.snapshot({ state: 'hearing', turn: 3, speaker: { lock: 'learning' } });
     expect(s.ownsWorkStop('Stop.')).toBe(false);
