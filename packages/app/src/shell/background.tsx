@@ -47,7 +47,7 @@ export function BackgroundViews() {
         <LinkSheet key={paired.daemon} runtime={runtime} daemon={paired.daemon} />
       ))}
       {/* The hidden frames that read what a plugin FETCHED from a daemon offers (`loading/panels.tsx`). */}
-      <DescribeHosts daemons={daemons.map(paired => paired.daemon)} hub={runtime.loading} />
+      <DescribeHosts bus={runtime.hooks} daemons={daemons.map(paired => paired.daemon)} hub={runtime.loading} />
       {/* A background read the machine on screen refused for a passkey nobody asked for: one press for it (A555 r7). */}
       <PasskeyBar />
     </>

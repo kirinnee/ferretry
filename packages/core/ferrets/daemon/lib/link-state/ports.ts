@@ -17,6 +17,8 @@ export interface AttemptSettling {
    * `unknown` (never `refused`) and decides by evidence; link-state never puts it back, because that could send it twice.
    */
   failed(request: DeliverRequest, reason: string): Promise<void>;
+  /** A held attempt will never be sent (its host was revoked): provably nothing left, so the ledger settles it `refused`. */
+  refused(request: DeliverRequest, reason: string): Promise<void>;
 }
 
 /** The approvals lane's side: approvals pending in the host's log are asked again once the link returns. */

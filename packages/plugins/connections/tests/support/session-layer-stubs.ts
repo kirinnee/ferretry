@@ -8,7 +8,7 @@ export const unusedSigner: IdentitySigner = {
   signTunnel: async () => {
     throw new Error('this test signs no tunnel request');
   },
-  signCatalog: async () => {
+  signRegistry: async () => {
     throw new Error('this test signs no catalog');
   },
   signLinkStoreRequest: async () => {

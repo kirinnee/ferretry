@@ -9,6 +9,7 @@ import {
   SECRET_TAIL_BYTES,
   type ToolCommand,
   type ToolCommandResult,
+  projectFlakes,
 } from '../../contract/index.ts';
 import type { EnvironmentOpened, InstallFiles, PackageFiles, ToolPrograms } from './ports.ts';
 
@@ -74,7 +75,18 @@ export async function runToolCommand(deps: ToolRunDeps, command: ToolCommand): P
   }
 
   // A build runs in the background (at the install, at boot); a run never waits for one, so its request is never held past the listener's idle limit.
-  const located = deps.programs.locate(pkg.flake, program as string);
+  // After an update the version before keeps running until the new one has built, and for good if it never does.
+  const flakes = projectFlakes(pkg, entry);
+  let flake = flakes.current;
+  let located = deps.programs.locate(flake, program as string);
+  if (!located.ok && flakes.before !== undefined) {
+    const before = deps.programs.locate(flakes.before, program as string);
+    if (before.ok) {
+      deps.log(`Tools: ${label} still runs the version before its update, which has not built`);
+      flake = flakes.before;
+      located = before;
+    }
+  }
   if (!located.ok)
     return refused(
       located.state === 'building'
@@ -96,7 +108,7 @@ export async function runToolCommand(deps: ToolRunDeps, command: ToolCommand): P
     });
   } catch {
     // Its built path may be gone (a nix garbage collection): forget it, so the next run builds the flake again.
-    deps.programs.forget(pkg.flake);
+    deps.programs.forget(flake);
     return refused(
       `${label} could not be started: ${program ?? 'its program'} did not run from the tool's flake; it will be built again on the next run`,
     );

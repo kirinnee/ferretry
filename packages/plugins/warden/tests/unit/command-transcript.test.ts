@@ -109,6 +109,8 @@ interface World {
   screen: string;
   gone: boolean;
   events: readonly TranscriptEvent[];
+  /** The hold cannot be read (the owner's ferret, or no reader): the screen is unknown. */
+  unread?: boolean;
   /** Conversation offers no pending call at all (a pane-only read). */
   blind?: boolean;
   /** The window is handed as it is: no earlier message is put before it (a window that may begin inside the assistant's own run). */
@@ -143,6 +145,7 @@ function stand(over: Partial<World> = {}, consumer: string = WARDEN_PLUGIN) {
   const prompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets as never, world.blind === true ? {} : conversation),
     fingerprint,
+    screenState: async () => (world.unread === true ? 'unknown' : 'idle'),
     frame: async () => frame(),
     key: async (_session, key, stillOn) => {
       if (!stillOn(frame())) return false;
@@ -188,10 +191,16 @@ describe('a command read from the transcript is approved end to end', () => {
     });
   });
 
-  it('compares with whitespace folded: a double space in the call is the single line shown', async () => {
-    const run = stand({ screen: pane('git  status'), events: [call('toolu_1', 'git status')] });
-    await run.prompts.handle([run.watched]);
-    should(run.pressed).eql(['Enter']);
+  it('compares EXACTLY for a Yes: a double space in the call is not the single line shown, nor the other way', async () => {
+    // A tab, a no-break space or a doubled space in the pane's one line that folding would have read as the call's single space.
+    for (const shown of ['git\tstatus', 'git\u00a0status', 'git  status']) {
+      const run = stand({ screen: pane(shown), events: [call('toolu_1', 'git status')] });
+      await run.prompts.handle([run.watched]);
+      should(run.pressed).not.containEql('Enter');
+    }
+    const same = stand({ screen: pane('git status'), events: [call('toolu_1', 'git status')] });
+    await same.prompts.handle([same.watched]);
+    should(same.pressed).eql(['Enter']);
   });
 });
 
@@ -200,7 +209,7 @@ describe('the transcript says one thing and the screen another', () => {
     const run = stand({ screen: pane('ls'), events: [call('toolu_1', 'cat README.md')] });
     const out = await run.prompts.handle([run.watched]);
     should(run.pressed).eql([]);
-    should(out.toTell).eql([run.watched]);
+    should(out.toTell).eql([{ ...run.watched, requestId: 'toolu_1' }]);
     should(run.acts).eql([]);
   });
 
@@ -213,7 +222,7 @@ describe('the transcript says one thing and the screen another', () => {
     });
     const out = await run.prompts.handle([run.watched]);
     should(run.pressed).not.containEql('Enter');
-    should(out.toTell).eql([run.watched]);
+    should(out.toTell).eql([{ ...run.watched, requestId: 'toolu_1' }]);
   });
 
   it('never gives Yes to a multi-line transcript command that the screen shows as one line of it', async () => {
@@ -440,7 +449,7 @@ describe('a safe command on a frame that fails only the Yes checks is declined, 
 
 describe('an interactive ferret is never typed into without a screen it can prove idle', () => {
   it('hands the prompt back untouched: no Yes, no Esc, no hint', async () => {
-    const run = stand();
+    const run = stand({ unread: true });
     for (const over of [{ mode: 'interactive' }, { mode: undefined }, { harness: 'codex' }] as const) {
       const out = await run.prompts.handle([{ ...run.watched, ...over } as WatchedDialog]);
       should(out.toTell).have.length(1);
@@ -450,10 +459,27 @@ describe('an interactive ferret is never typed into without a screen it can prov
     should(run.acts).eql([]);
   });
 
-  it('does not even read a transcript for another harness', async () => {
-    const run = stand();
-    await run.prompts.handle([{ ...run.watched, harness: 'codex' } as WatchedDialog]);
-    should(run.world.readsOfPending).equal(0);
+  it('does not even read a transcript for another harness: a Codex request is read as the pane, whatever tool it names', async () => {
+    let reads = 0;
+    const conversation = {
+      pendingToolUse: async () => {
+        reads += 1;
+        return { toolUseId: 'x', tool: 'Bash', input: { command: 'ls' } };
+      },
+    };
+    for (const tool of ['Shell', 'Bash'])
+      should(
+        await transcriptCommandPrompt(
+          {
+            prompt: async () => ({
+              permissionRequest: { id: 'a'.repeat(16), harness: 'codex', tool, what: 'ls', question: 'Q?' },
+            }),
+          } as never,
+          conversation as never,
+          's1',
+        ),
+      ).containEql({ provenance: 'pane', harness: 'codex', command: 'ls' });
+    should(reads).equal(0);
   });
 });
 

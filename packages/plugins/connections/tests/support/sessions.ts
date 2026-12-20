@@ -43,7 +43,7 @@ export class FakeSessions implements SessionLayer {
     signTunnel: async () => {
       throw new Error('not used by this fixture');
     },
-    signCatalog: async () => {
+    signRegistry: async () => {
       throw new Error('not used by this fixture');
     },
     signLinkStoreRequest: async () => {

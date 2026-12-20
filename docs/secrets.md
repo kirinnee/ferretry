@@ -1758,7 +1758,7 @@ route, command or API still returns one, and `SecretDirectory` still has no gett
 
 **The download-link key file is the seventh vault holder.** `link-keys.json` seals each public link's key
 (AES-256-GCM under the vault's own `FileSecretKey`, AAD `catalog-link:<linkId>`) so the owner can Copy the link
-again ([catalogs.md](catalogs.md#the-daemon-3f-4)). It keeps the rule: it is not a secret _value_ of the vault, no
+again ([registry.md](registry.md#the-daemon-3f-4)). It keeps the rule: it is not a secret _value_ of the vault, no
 route returns a key but the owner's own Copy answer for their own public link, a one-time link's key is never
 written, and the file is 0600. A ferret is refused Copy. `links.json`, the audit and every list answer hold no key,
 URL or fetch token. `links.json` DOES hold each link's bundle id (the store names a link by it, so a link cannot be
@@ -2421,11 +2421,11 @@ could not apply. The write it gets is **create-only**, and nothing wider:
   is full, raises and writes nothing.
 - **Handed only to a core caller and to a non-core plugin whose manifest declares `permissions.createSecrets`** (Runtimes).
   Every other needer has no `putNew`. The permission does not widen `put` or `remove`, which stay the names a plugin MINTS
-  (`mintedSecrets`); Runtimes declares none, so it can add a key and never replace, remove or read one.
+  (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
 - **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
   this caller's own, reads nothing out and records `import-take-back`. MCP uses it when a server it filed keys for is not
   written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
-  answers minted names only, so MCP can add and take back such a key and never read it.
+  and `fetchMinted` answer minted names only, so MCP can add and take back such a key and never read or place it.
 - **The write is recorded as the caller's** in the mint ledger (as any plugin's `put`), with ids and a write nonce, never a
   value. Runtimes declares no `network`, so a name it created is not placeable on any request; an owner's later replacement
   is another write and is not its mint either.
@@ -3129,6 +3129,13 @@ a ferret goes through the daemon, and **the ferret's own shell never holds a val
   again shortly", naming the tool), a failed build is said in the same style and started again, and a built path that stops
   working (a nix garbage collection) is forgotten so the next run builds it again. The kernel may start that one path only while the run
   lasts (the `tool-programs` spawn resolver); the plugin can otherwise start `nix` and nothing else.
+- **A project may run a later nixpkgs (update and undo).** A tool whose flake is one attribute of nixpkgs can be updated per
+  project: the project's tools file pins a nixpkgs revision and its hash, never an address, and the address is built from the
+  package's own attribute. A pin changes which program is handed the secrets, so one that a person did not make through the daemon
+  (a ferret editing the file) is HELD for the owner. The version before keeps running until the new one has built, and
+  `fy tool undo` goes back to it. A ferret asks (`fy tool need <tool> --update`) on the same ask as below. GAP: a revision is
+  checked only for being 40 hex characters; GitHub serves commits of forks through the parent repository, so an owner who
+  confirms a hand-written pin trusts that revision.
 - **A run lasts at most 240 s** (`MAX_RUN_MS`; 120 s unless the caller asks for more). A run is answered inside one HTTP request,
   and the daemon's loopback listener resets a request idle for 255 s (its Unix socket, 10 s: `fy` does not use it) with the output
   lost, so the cap stays under that limit.
