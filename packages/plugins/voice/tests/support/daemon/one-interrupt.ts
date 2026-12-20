@@ -88,4 +88,3 @@ export async function oneTurn(options: {
     },
   };
 }
-export type OneTurn = Awaited<ReturnType<typeof oneTurn>>;
