@@ -68,6 +68,38 @@ test.each(['start', 'resume'] as const)(
   },
 );
 
+test.each(['start', 'resume'] as const)('placement must preserve the complete approved command at %s', async method => {
+  for (const change of [
+    (command: readonly string[]) => ['env', ...command.slice(2)],
+    (command: readonly string[]) => [...command.slice(0, -1)],
+    (command: readonly string[]) => [...command, '--extra'],
+    (command: readonly string[]) => [command[0]!, 'HOME=/changed', ...command.slice(2)],
+    (command: readonly string[]) => [command[0]!, 'EXTRA=value', ...command.slice(1)],
+    (command: readonly string[]) => [...command.slice(0, -2), '/other-agent', '--registry'],
+  ]) {
+    const w = await world(undefined, [], async (_ferret, command) => ok(change(command)));
+    worlds.push(w);
+    const { registration, spec } = registered(await w.spec());
+    w.runner.registerLaunch(registration, () => true);
+    const result = method === 'start' ? await w.runner.start(spec) : await w.runner.resume(spec, 'sess-1');
+    expect(result.ok).toBe(false);
+    expect(w.started()).toHaveLength(0);
+  }
+});
+
+test.each(['start', 'resume'] as const)(
+  'placement may prepend a trusted wrapper to the exact approved command at %s',
+  async method => {
+    const w = await world(undefined, [], async (_ferret, command) => ok(['env', ...command]));
+    worlds.push(w);
+    const { registration, spec } = registered(await w.spec());
+    w.runner.registerLaunch(registration, () => true);
+    const result = method === 'start' ? await w.runner.start(spec) : await w.runner.resume(spec, 'sess-1');
+    expect(result.ok).toBe(true);
+    expect(w.started()).toEqual([['env', ...spec.command].join(' ')]);
+  },
+);
+
 test.each(['start', 'resume'] as const)(
   'approval revocation during placement refuses %s just before spawn',
   async method => {

@@ -356,7 +356,9 @@ export class AcpRunner implements Runner, AcpApi {
       log.warn('an ACP start was refused: the daemon is stopping', { ferret: spec.ferret });
       return err('unavailable');
     }
-    const [program, ...args] = placed.value;
+    // Snapshot what spawn will receive: Placement owns only the trusted wrapper before the approved command.
+    const placedCommand = Object.freeze([...placed.value]);
+    const [program, ...args] = placedCommand;
     // Any await above may have yielded to an update or revoke. Never spawn an entry from an earlier approval.
     if (
       entryLaunch !== undefined &&
@@ -365,7 +367,11 @@ export class AcpRunner implements Runner, AcpApi {
         .catch(() => false)) ||
         this.#entryLaunches.get(`${spec.harness}\0${spec.ferret}`) !== entryLaunch ||
         this.#closing ||
-        refusedRegisteredLaunch(spec, entryLaunch.descriptor) !== undefined)
+        refusedRegisteredLaunch(spec, entryLaunch.descriptor) !== undefined ||
+        refusedRegisteredLaunch(
+          { ...spec, command: placedCommand.slice(-ownedCommand.length) },
+          entryLaunch.descriptor,
+        ) !== undefined)
     )
       return err('failed');
     let handle: ChildHandle;
