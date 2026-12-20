@@ -45,6 +45,8 @@ function rig(
     refuse?: boolean;
     beforeAudit?: (machine: MachineSwitch) => void;
     duringAudit?: (machine: MachineSwitch) => void;
+    retire?: () => Promise<void>;
+    beforeResolve?: () => Promise<void>;
   } = {},
 ) {
   const state = {
@@ -64,6 +66,7 @@ function rig(
   let linked: { id: string; capabilities: readonly string[] }[] = [{ id: WORKER, capabilities: ['browser', 'proxy'] }];
   const pusher = new WorkerSwitchPusher({
     remotes: () => ({
+      ...(options.retire === undefined ? {} : { retireProxy: options.retire }),
       linked: () => linked as never,
       open: async (_machine, _kind, text, openOptions): Promise<RemoteOpen> => {
         if (options.refuse === true) return { ok: false, sentence: 'The machine did not answer in time.' };
@@ -94,7 +97,10 @@ function rig(
     }),
     entry: () => state.entry,
     machine: () => state.machine,
-    resolve: async () => state.resolution,
+    resolve: async () => {
+      await options.beforeResolve?.();
+      return state.resolution;
+    },
     audit: () =>
       options.audit === false
         ? undefined
@@ -345,4 +351,35 @@ describe('the worker proxy switch, daemon side', () => {
     expect(warnings[0]).toContain('TypeError');
     expect(warnings[0]).not.toContain('hunter2');
   });
+});
+
+test('off to on closes the old policy and waits for worker retirement before resolving or auditing its replacement', async () => {
+  const ended = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  let replacing = false;
+  let resolving = false;
+  const r = rig({
+    machine: { via: 'off', onDown: 'stop', scope: ['ferrets'], workerApprovals: [approval] },
+    retire: () => (replacing ? ended.promise : Promise.resolve()),
+    beforeResolve: () => {
+      resolving = true;
+      return ready.promise;
+    },
+  });
+  await r.pusher.syncAll();
+  replacing = true;
+  r.state.machine = { ...r.state.machine, via: 'us1' };
+  const update = r.pusher.syncAll();
+  expect(r.opened[0]?.closed).toBe(true);
+  for (let n = 0; n < 8; n++) await Promise.resolve();
+  expect(resolving).toBe(false);
+  expect(r.audits).toEqual([]);
+  ended.resolve();
+  for (let n = 0; n < 8; n++) await Promise.resolve();
+  expect(resolving).toBe(true);
+  expect(r.audits).toEqual([]);
+  ready.resolve();
+  await update;
+  expect(r.audits).toHaveLength(1);
+  expect(sent(r.opened.at(-1)?.text).state).toBe('configured');
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { WorkerRegistry } from '../../daemon/lib/registry.ts';
+import { remotesApi } from '../../daemon/lib/port.ts';
 import { hubOver, linkedWorker, manualClock } from '../support/far-end.ts';
 
 const inherited = '{"v":1,"identity":"work"}';
@@ -21,7 +22,8 @@ describe('current-link proxy acknowledgments at the production channel entry', (
     const first = hub.open('w1', 'browser', inherited);
     far.say({ t: 'opened', ch: 2 });
     expect((await first).ok).toBe(true);
-    const retired = hub.retireProxy('w1', registry.get('w1'));
+    const api = remotesApi(registry, hub);
+    const retired = api.retireProxy!('w1', api.linked()[0]!.linkToken);
     expect(await hub.open('w1', 'browser', inherited)).toMatchObject({
       ok: false,
       sentence: expect.stringContaining('current machine proxy policy'),
@@ -119,4 +121,18 @@ test('a worker that never acknowledges policy retirement loses its link rather t
   await previousEnded;
   expect(far.ended[0]?.reason).toContain('did not acknowledge retirement');
   expect(await hub.open('w1', 'browser', inherited)).toMatchObject({ ok: false });
+});
+
+test('malformed or non-object launches cannot bypass the inherited-policy gate', async () => {
+  const registry = new WorkerRegistry();
+  const hub = hubOver(registry);
+  const far = linkedWorker(registry, 'w1', 'box', ['browser', 'proxy']);
+  const api = remotesApi(registry, hub);
+  for (const launch of ['not-json', 'null', '1', '[]'])
+    expect(await api.open('w1', 'browser', launch)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('current machine proxy policy'),
+    });
+  expect(far.heard).toEqual([]);
+  far.drop();
 });

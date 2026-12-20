@@ -300,7 +300,7 @@ test('a concurrent updater cannot recover the live writer’s journal as though 
   const proceed = Promise.withResolvers<void>();
   const first = adapter(async (from, to) => {
     await rename(from, to);
-    if (from.endsWith('/fy.new')) {
+    if (String(from).endsWith('/fy.new')) {
       reached.resolve();
       await proceed.promise;
     }
