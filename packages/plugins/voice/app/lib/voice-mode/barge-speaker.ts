@@ -22,6 +22,10 @@
  *      words a TV says): the page cuts only on the daemon's tie above, and only the reply AUDIO. Two real words stay dropped, and such
  *      a turn never feeds speech-wins (`everOther`): the WORK stop stays with the machine's judge. The final judge's `me` alone (a
  *      short turn outside the reply can be the 8 s grace at a low bar, or the tail window made after the turn ended) ties nothing.
+ * 6. The WORK stop is another rule from the reply AUDIO's (rule: another voice never stops the ferret's work): a stop word with no
+ *    verdict yet, or `unsure`, cuts the reply at once (item 4) but is HELD for the work, and only the turn's `me` lets it interrupt
+ *    the work (`workReady`, once: the snapshot that brings `me` hands it back in `work`). `other` never releases it, and `unsure`
+ *    does not on the page: the machine's judge owns that (a bare stop vouched at the bare-stop score sends stop-and-wait).
  * The turn a verdict belongs to is the snapshot's `turn`, numbered as `barge-confirm`'s `began` is.
  *
  * Pure: a snapshot or a turn's words in, a decision or the effects to carry out out. No clock is needed.
@@ -38,6 +42,8 @@ interface SpeakerEffect {
   readonly resume: boolean;
   /** Words that were waiting for this verdict and may now count, as if just heard. */
   readonly release: readonly { readonly turn: number; readonly text: string }[];
+  /** Stop words that were held back from the work and may now interrupt it (the turn's `me` arrived), once. Absent when none. */
+  readonly work?: readonly { readonly turn: number; readonly text: string }[];
 }
 
 export interface SpeakerBarge {
@@ -49,6 +55,8 @@ export interface SpeakerBarge {
   readonly holdsPause: boolean;
   /** The turn was ever judged another voice's: its words never interrupt the work (only the machine's judge does that). */
   everOther(turn: number): boolean;
+  /** Whether this turn's words may interrupt the ferret's WORK now: no lock, or the lock's verdict on the turn is `me`. */
+  workReady(turn: number): boolean;
 }
 
 /** How many turns' verdicts and waiting words are remembered. */
@@ -75,6 +83,8 @@ export function createSpeakerBarge(): SpeakerBarge {
   const stopHeld = new Map<number, string>();
   /** Of the ever-`other` turns, those the daemon moved to `me` while still heard (a window over a stop word), not the final judge. */
   const vouched = new Map<number, true>();
+  /** The latest stop word a turn said with no `me` yet: it cut the reply, and may interrupt the work when `me` comes. */
+  const workHeld = new Map<number, string>();
   const keep = <T>(map: Map<number, T>, turn: number, value: T): void => {
     map.delete(turn);
     map.set(turn, value);
@@ -92,6 +102,7 @@ export function createSpeakerBarge(): SpeakerBarge {
         others.clear();
         stopHeld.clear();
         vouched.clear();
+        workHeld.clear();
         hearing = undefined;
         return NONE;
       }
@@ -107,6 +118,7 @@ export function createSpeakerBarge(): SpeakerBarge {
         keep(others, turn, true);
         // Two real words judged another voice's are gone; a stop word stays held for the daemon's tie (see `words`).
         held.delete(turn);
+        workHeld.delete(turn);
         return was === 'other' ? NONE : { resume: true, release: [] };
       }
       // A `me` seen while the turn is still heard, on a turn that was ever `other`, is the daemon tying a stop word to the caller (a
@@ -115,12 +127,19 @@ export function createSpeakerBarge(): SpeakerBarge {
       const moved = verdict === 'me' && others.has(turn) && state === 'hearing';
       if (moved) keep(vouched, turn, true);
       const text = (moved ? stopHeld.get(turn) : undefined) ?? held.get(turn);
-      if (verdict !== 'me' || text === undefined) return NONE;
+      // The turn's `me` also frees the stop word it held from the work (never one of a turn ever `other`: the machine's judge owns it).
+      // It cannot meet a waiting text: a waiting text is a revision with no stop word, which drops the held stop word.
+      const idle = workHeld.get(turn);
+      if (verdict === 'me') workHeld.delete(turn);
+      const work = verdict === 'me' && !others.has(turn) && idle !== undefined ? [{ turn, text: idle }] : [];
+      if (verdict !== 'me' || text === undefined)
+        return work.length === 0 ? NONE : { resume: false, release: [], work };
       held.delete(turn);
       stopHeld.delete(turn);
       return { resume: false, release: [{ turn, text }] };
     },
     everOther: turn => others.has(turn),
+    workReady: turn => !locked || verdicts.get(turn) === 'me',
     words(turn, text) {
       if (!locked) return 'go';
       const verdict = verdicts.get(turn);
@@ -136,6 +155,8 @@ export function createSpeakerBarge(): SpeakerBarge {
       if (verdict === 'other' && hasStopWord(text)) keep(stopHeld, turn, text);
       if (gate === 'wait') keep(held, turn, text);
       else held.delete(turn);
+      if (gate === 'go' && hasStopWord(text) && verdict !== 'me') keep(workHeld, turn, text);
+      else if (gate !== 'drop' && !hasStopWord(text)) workHeld.delete(turn);
       return gate;
     },
   };
