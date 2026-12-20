@@ -41,7 +41,7 @@ describe('one entry from a list', () => {
       summary: 'x'.repeat(280),
       version: '1.0',
       screens: true,
-      match: 'public:k',
+      match: 'public:mcp-registry/k',
     });
     expect(findRow({ key: 'k', kind: 'skill', name: 'n', screens: 'yes' }, { ...PUBLIC, type: 'joined' })).toEqual({
       key: 'k',

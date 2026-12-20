@@ -1,5 +1,6 @@
 import { FerretChanged } from '@ferretry/core-ferrets/contract';
 import { screenRouteDescriptors } from './manifest/screens.ts';
+import { storedRouteDescriptors } from './manifest/stored.ts';
 import { definePlugin, panel, renderer, route, settingsTab, refusedItemOptions, verb } from '@ferretry/kernel/manifest';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
@@ -85,6 +86,7 @@ export default definePlugin({
   actions: {
     routes: [
       ...screenRouteDescriptors,
+      ...storedRouteDescriptors,
       // ── inventory and check (docs/mcp-scopes.md) ────────────────────────────────────────────────────────────────
       route('GET /v1/mcp', {
         minimum: 'operator',

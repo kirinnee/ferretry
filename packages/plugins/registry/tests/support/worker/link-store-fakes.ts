@@ -448,6 +448,8 @@ const bytesAt = (length: number, sequence: number): Uint8Array => {
 export const newBundleId = (): string => toBase64Url(relayCrypto.randomBytes(16));
 
 export interface UploadSpec {
+  /** Real encrypted bytes for integration journeys spanning the publisher and recipient. */
+  readonly envelope?: Uint8Array;
   readonly bundleId?: string;
   readonly kind?: 'public' | 'one-time';
   readonly action?: 'create' | 'replace';
@@ -527,8 +529,8 @@ export class LinkStoreClient {
     const action = spec.action ?? 'create';
     const bundleId = spec.bundleId ?? newBundleId();
     const sequence = spec.sequence ?? 1;
-    const bytes = spec.bytes ?? 16_500;
-    const envelope = bytesAt(bytes, spec.envelopeSequence ?? sequence);
+    const bytes = spec.envelope?.length ?? spec.bytes ?? 16_500;
+    const envelope = spec.envelope ?? bytesAt(bytes, spec.envelopeSequence ?? sequence);
     const tokenBytes = spec.token ?? relayCrypto.randomBytes(32);
     const token = toBase64Url(tokenBytes);
     const fetchVerifier = toBase64Url(await relayCrypto.sha256(tokenBytes));
