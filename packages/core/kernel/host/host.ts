@@ -13,7 +13,6 @@ import type {
   ConfigPort,
   FetchPort,
   KernelPorts,
-  NO_HOSTED_PORT,
   SpawnPort,
   StateDamage,
   StatePort,
@@ -189,7 +188,7 @@ import { PinRegistry } from './pins.ts';
 import { dedupedWarnings, describeRefusal, onceEach, type RefusalNote } from './refusal-log.ts';
 import { describeFailure, failureKey, type FailureNote } from './responses.ts';
 import { FsError, type SessionRootPinner, unsupportedPlatform } from '../contract/pinned.ts';
-import type { PathsPort, ScratchPort } from '../contract/ports.ts';
+import { NO_HOSTED_PORT, type PathsPort, type ScratchPort } from '../contract/ports.ts';
 
 const NO_PINNER: SessionRootPinner = {
   pin: async () => {
