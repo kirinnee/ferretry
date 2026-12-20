@@ -84,7 +84,7 @@ test('withdrawing an admitted credential open also cancels the real kernel recor
   await sealed.promise;
   valid = false;
   process.close();
-  await far.pump();
+  for (let turn = 0; turn < 4 && far.client.end === undefined; turn++) await far.pump();
   // Assert: stream close alone keeps its sealed head; its final permit must prevent that credential from leaving.
   expect(far.heard).toEqual([]);
   expect(far.client.byteChunks()).toEqual([]);
