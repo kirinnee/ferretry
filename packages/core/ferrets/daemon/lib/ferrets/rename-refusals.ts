@@ -1,7 +1,7 @@
 import type { NameAllocationErrorCode } from '../names/types.ts';
 
 /** Why a rename was refused: the route answers each with its own status (today's `SessionRenameFailure`). */
-export type RenameFailure = 'invalid' | 'not_found' | 'taken' | 'unavailable' | 'failed';
+type RenameFailure = 'invalid' | 'not_found' | 'taken' | 'unavailable' | 'failed';
 
 export interface RenameRefusal {
   readonly failure: RenameFailure;

@@ -105,9 +105,9 @@ import type {
 import type { CompactAt } from '../../../contract/view/compact-at.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
-import { type RenameFailure, type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
+import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
 
-export { RENAME_HTTP, type RenameFailure, type RenameRefusal };
+export { RENAME_HTTP, type RenameRefusal };
 import type { SystemCallsignPrefix } from '../protocol/system-callsigns.ts';
 import {
   diedParked,
