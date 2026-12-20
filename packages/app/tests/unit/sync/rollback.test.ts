@@ -79,52 +79,49 @@ test('an intermediate cached version is dropped on rollback conflict and the nex
   }
 });
 
-test.each(['patch', 'idle'] as const)(
-  'rollback authority survives a coalesced %s but is not kept after load',
-  async op => {
-    for (const cache of caches()) {
-      await cache.commit('machine', [row(10)], []);
-      const transport = new FakeTransport();
-      const store = new SyncStore({
-        daemonId: 'machine',
-        cache,
-        transport,
-        timers: new ManualTimers(),
-        wake: new ManualWake(),
-        now: () => 1,
-        random: () => 1,
-      });
-      await store.start();
-      store.follow('doc:a');
-      transport.last.open();
-      transport.last.frame({
-        t: 'sync-reset',
-        object: 'doc:a',
-        version: version(4),
-        snapshot: { count: 4 },
-        more: false,
-      });
-      transport.last.frame(
-        op === 'idle'
-          ? { t: 'sync-idle', object: 'doc:a', version: version(4) }
-          : {
-              t: 'sync-change',
-              object: 'doc:a',
-              version: version(5),
-              change: { op: 'patch', patch: [{ op: 'replace', path: '/count', value: 5 }] },
-            },
-      );
-      await store.flush();
-      expect(await cache.load('machine')).toEqual([]);
-      transport.last.frame({ t: 'sync-idle', object: 'doc:a', version: version(op === 'idle' ? 4 : 5) });
-      await store.flush();
-      const held = (await cache.load('machine'))[0];
-      expect(held?.version).toEqual(version(op === 'idle' ? 4 : 5));
-      expect(held).not.toHaveProperty('reset');
-      await store.stop();
-    }
-  },
-);
+test.each(['patch', 'idle'] as const)('a reset marker survives a coalesced %s but is not kept after load', async op => {
+  for (const cache of caches()) {
+    await cache.commit('machine', [row(10)], []);
+    const transport = new FakeTransport();
+    const store = new SyncStore({
+      daemonId: 'machine',
+      cache,
+      transport,
+      timers: new ManualTimers(),
+      wake: new ManualWake(),
+      now: () => 1,
+      random: () => 1,
+    });
+    await store.start();
+    store.follow('doc:a');
+    transport.last.open();
+    transport.last.frame({
+      t: 'sync-reset',
+      object: 'doc:a',
+      version: version(4),
+      snapshot: { count: 4 },
+      more: false,
+    });
+    transport.last.frame(
+      op === 'idle'
+        ? { t: 'sync-idle', object: 'doc:a', version: version(4) }
+        : {
+            t: 'sync-change',
+            object: 'doc:a',
+            version: version(5),
+            change: { op: 'patch', patch: [{ op: 'replace', path: '/count', value: 5 }] },
+          },
+    );
+    await store.flush();
+    expect(await cache.load('machine')).toEqual([]);
+    transport.last.frame({ t: 'sync-idle', object: 'doc:a', version: version(op === 'idle' ? 4 : 5) });
+    await store.flush();
+    const held = (await cache.load('machine'))[0];
+    expect(held?.version).toEqual(version(op === 'idle' ? 4 : 5));
+    expect(held).not.toHaveProperty('reset');
+    await store.stop();
+  }
+});
 
 test('a resume answer cannot authorize another older reset after its copy has advanced', async () => {
   const cache = new MemorySyncCache();
