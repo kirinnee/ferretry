@@ -7,7 +7,7 @@ import type { WardenFeature } from './types.ts';
 
 export default {
   id: 'loop-detector',
-  register: ({ kernel, conversation, fleetNow, ladderHeld, boundedHold, late, nowMs, host }) => ({
+  register: ({ kernel, conversation, fleetNow, ladderHeld, boundedHold, late, nowMs, host, launchKey }) => ({
     lifecycleOrder: 1,
     arm: stopped => {
       // Construct after all features registered, so the existing ladder and sweep chain are present.
@@ -17,10 +17,13 @@ export default {
         config: () => late.stuckPorts.config.read(),
         targets: async () => {
           const fleet = await fleetNow();
-          return livenessTargets(fleet).map(target => ({
-            ...target,
-            turnStartedAt: fleet.find(session => session.config.id === target.id)?.state.turnStateAt,
-          }));
+          return await Promise.all(
+            livenessTargets(fleet).map(async target => ({
+              ...target,
+              launch: await launchKey(target.id),
+              turnStartedAt: fleet.find(session => session.config.id === target.id)?.state.turnStateAt,
+            })),
+          );
         },
         protected: async id =>
           !late.monitorOn() ||

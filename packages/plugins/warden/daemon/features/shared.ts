@@ -20,6 +20,7 @@ import type { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { readFleet, statusOf, TurnOrdinals } from '../fleet.ts';
 import { maskedSummary } from '../lib/masked-summary.ts';
 import { createWardenRemedies } from '../remedies.ts';
+import { LadderLaunches } from '../lib/fix-ladder-launch.ts';
 import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
 import type { builtInDialogRules } from '../dialog-rules-source.ts';
@@ -145,6 +146,8 @@ export function createWardenShared(host: WardenHost) {
   // ── the remedies: every one goes through Ferrets or Conversation, never around them (`remedies.ts`) ──────────────
   const terminals = (): TerminalsApi | undefined => host.terminals?.();
   const browsers = (): BrowsersApi | undefined => host.browsers?.();
+  const launches = new LadderLaunches();
+  const launchKey = async (id: string) => await launches.capture(id, async () => await ferrets.handle(id as FerretId));
   const {
     remedies,
     resume: automaticResume,
@@ -155,12 +158,21 @@ export function createWardenShared(host: WardenHost) {
     conversation,
     asks,
     nowMs,
+    launchKey,
     acted,
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
   });
-  const fleetNow = async () => await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
+  const fleetNow = async () => {
+    const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
+    launches.retain(
+      fleet
+        .filter(row => !['stopped', 'failed', 'completed', 'login_ended'].includes(row.state.status))
+        .map(row => row.config.id),
+    );
+    return fleet;
+  };
   // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
   // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to act: the mover reads it, and so
   // does the stuck ladder before it types Escape or stops a ferret (a screen a person holds is theirs).
@@ -256,6 +268,8 @@ export function createWardenShared(host: WardenHost) {
     automaticResume,
     stopIf,
     startStopped,
+    launches,
+    launchKey,
     fleetNow,
     ownerHeld,
     ladderHeld,

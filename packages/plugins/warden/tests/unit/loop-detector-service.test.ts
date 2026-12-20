@@ -87,19 +87,19 @@ function world() {
       w.target = { ...w.target, turn: w.target.turn + 1, turnStartedAt: iso(w.now) };
       return { kind: 'started' };
     },
-    ended: async () => (w.live ? 'live' : 'ended'),
     lead: async r => {
       w.told.push(r);
       return 'pending';
     },
     journal: { record: () => {} },
     nowMs: () => w.now,
+    monotonicMs: () => w.mono,
   });
   const ports: LoopDetectorPorts = {
     state: { read: async () => w.state, write },
     ladder,
     config: async () => w.config,
-    targets: async () => (w.present ? [w.target] : []),
+    targets: async () => (w.present ? [{ ...w.target, launch: '%' + w.launch }] : []),
     protected: async () => {
       if (w.holdThrows) throw Error('hold');
       return w.held;
@@ -182,7 +182,7 @@ function world() {
     nudge,
     resumeRung,
     window,
-    restartDaemon: () => {
+    rearmDetector: () => {
       detector = new WardenLoopDetector(ports);
     },
   };
@@ -268,7 +268,7 @@ test('queued words need transcript proof, not an accepted send, and proof-read f
 test.each(['success', 'other', 'error', 'turn'] as const)(
   '%s ends every rung immediately and the next loop begins at nudge, retaining global budgets',
   async kind => {
-    for (const rung of ['nudge', 'interrupt', 'restart'] as const) {
+    for (const rung of ['nudge', 'interrupt', 'restart', 'stopped'] as const) {
       const t = world();
       if (rung === 'nudge') await t.nudge();
       else await t.resumeRung();
@@ -276,6 +276,11 @@ test.each(['success', 'other', 'error', 'turn'] as const)(
         t.w.state = {
           ...t.w.state,
           recoveryEpisodes: { f: { ...t.w.state.recoveryEpisodes!.f!, phase: 'restarting', restartAt: iso(t.w.now) } },
+        };
+      if (rung === 'stopped')
+        t.w.state = {
+          ...t.w.state,
+          recoveryEpisodes: { f: { ...t.w.state.recoveryEpisodes!.f!, phase: 'stopped', told: true } },
         };
       t.w.state = { ...t.w.state, recoveryRestarts: { f: [iso(t.w.now), iso(t.w.now)] } };
       t.advance(10);
@@ -411,10 +416,10 @@ test.each([
   expect(t.w.acts).toEqual([]);
   expect(t.w.state.toolLoops).toBeUndefined();
 });
-test('a daemon replacement cannot recount old evidence or repeat a sent nudge', async () => {
+test('rearming the detector cannot recount old evidence or repeat a sent nudge', async () => {
   const t = world();
   await t.nudge();
-  t.restartDaemon();
+  t.rearmDetector();
   await t.tick();
   expect(t.w.acts).toEqual(['nudge']);
   t.advance(1000);
@@ -456,7 +461,7 @@ test('an unfinished repeat cannot lend its command time to Escape when it finall
   await t.tick();
   expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
 });
-test('a daemon resumes a saved stopped restart once, records its act, and never nudges its stale snapshot', async () => {
+test('the same daemon resumes its interrupted stopped step once, records its act, and never nudges its stale snapshot', async () => {
   const t = world();
   await t.resumeRung();
   t.w.live = false;
@@ -465,7 +470,7 @@ test('a daemon resumes a saved stopped restart once, records its act, and never 
     recoveryEpisodes: { f: { ...t.w.state.recoveryEpisodes!.f!, phase: 'restarting', restartAt: iso(t.w.now) } },
     recoveryRestarts: { f: [iso(t.w.now)] },
   };
-  t.restartDaemon();
+  t.rearmDetector();
   await t.tick();
   expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words', 'restart']);
   expect(t.w.state.toolLoops?.f).toBeUndefined();
@@ -512,6 +517,9 @@ test('current loop metadata is strict while an unknown broken earlier field cann
 test('a gone ferret loses detection metadata without deleting the shared note, lead debt or restart budget', async () => {
   const t = world();
   await t.nudge();
+  t.advance(1000);
+  t.add();
+  await t.tick();
   t.w.state = {
     ...t.w.state,
     recoveryNotes: { f: { ...t.w.state.recoveryNotes!.f!, leadOwed: true } },
@@ -764,4 +772,24 @@ test('a refused Escape also earns its window again after a hold, without countin
   t.add(1);
   await t.tick();
   expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
+});
+
+test('an unreadable launch judgment freezes a loop without typing its first note', async () => {
+  const t = world();
+  t.add();
+  t.ports.targets = async () => [{ ...t.w.target, launch: undefined }];
+  await t.tick();
+  expect(t.w.acts).toEqual([]);
+});
+test('a relaunch during the transcript read cannot borrow the new launch for its judged note', async () => {
+  const t = world();
+  t.add();
+  const read = t.ports.read;
+  t.ports.read = async (...args) => {
+    const reading = await read(...args);
+    t.w.launch++;
+    return reading;
+  };
+  await t.tick();
+  expect(t.w.acts).toEqual([]);
 });

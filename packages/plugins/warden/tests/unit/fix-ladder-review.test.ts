@@ -27,6 +27,7 @@ function world() {
     throwLead: false,
   };
   const ports: StuckLadderPorts = {
+    monotonicMs: () => w.now,
     remedies: {
       interrupt: async () => {
         w.calls.push('escape');
@@ -58,7 +59,7 @@ function world() {
       return w.gates === w.holdAt ? 'held' : episode !== undefined && episode.launch !== w.launch ? 'moved' : undefined;
     },
     launch: async () => w.launch,
-    ended: async () => 'live',
+
     present: async () => w.present,
     lead: async r => {
       if (w.throwLead) throw Error('outbox unavailable');

@@ -630,6 +630,7 @@ describe('the liveness reflex', () => {
     // Arrange
     const done: string[] = [];
     const ladder = new WardenStuckLadder({
+      monotonicMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
       present: async () => true,
       stop: async () => true,
       startCheck: async () => {
@@ -652,7 +653,7 @@ describe('the liveness reflex', () => {
       },
       gate: async () => undefined,
       launch: async () => 'L0',
-      ended: async () => 'live',
+
       lead: async () => 'lead',
       journal: { record: () => undefined },
       nowMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
@@ -660,7 +661,7 @@ describe('the liveness reflex', () => {
     const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })], ladder });
 
     // Act
-    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'interrupt' }]);
+    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'interrupt', launch: 'L0' }]);
     const interrupted = await subject.service.interrupted();
 
     // Assert
@@ -685,6 +686,7 @@ describe('the liveness reflex', () => {
     // Arrange: an episode whose stop was asked for, and a ladder that finds the ferret ended
     const told: string[] = [];
     const ladder = new WardenStuckLadder({
+      monotonicMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
       present: async () => true,
       stop: async () => true,
       startCheck: async () => {
@@ -701,7 +703,7 @@ describe('the liveness reflex', () => {
       },
       gate: async () => undefined,
       launch: async () => 'L0',
-      ended: async () => 'ended',
+
       lead: async request => {
         told.push(request.sessionId);
         return 'lead';

@@ -7,7 +7,7 @@ import { hasOpenQuestion, livenessTargets } from '../fleet.ts';
 import { authorizeWardenResume } from '../resume-guard.ts';
 import { WardenStuckLadder, type StuckLadderPorts } from '../lib/stuck-ladder.ts';
 import { liveGate } from '../lib/stuck-gate.ts';
-import { scalars } from './shared.ts';
+import { scalars, stopwatch } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
 /** One gate, the existing teller and the existing conditional stop. */
@@ -27,8 +27,23 @@ export default {
     currentConfig,
     conversation,
     late,
+    host,
+    launches,
+    launchKey,
+    acted,
   }) => {
-    const launchKey = async (id: string): Promise<string | undefined> => await ferrets.handle(id as FerretId);
+    const stoppedReading: StuckLadderPorts['stopped'] = async (id, episode) => {
+      if (!launches.same(id, episode.launch)) return { state: 'moved' };
+      const target = await ferrets.get(id as FerretId);
+      if (target === undefined) return { state: 'unknown' };
+      if (target.state !== 'stopped') return { state: 'live' };
+      const causes = await ferrets.causes!(id as FerretId);
+      if (causes.kind !== 'read') return { state: 'unknown' };
+      const cause = causes.causes.at(-1);
+      return cause?.act === 'stop' && cause.actor.kind === 'warden'
+        ? { state: 'stopped', cause: JSON.stringify(cause) }
+        : { state: 'unknown' };
+    };
     const gate: StuckLadderPorts['gate'] = async (id, act, episode) => {
       const config = await currentConfig();
       if (!config.enabled) return 'Warden was switched off';
@@ -79,7 +94,7 @@ export default {
               const reading = await readToolLoop(conversation, ferret, Date.parse(turnAt ?? ''), nowMs(), undefined, {
                 call: context.call,
                 error: context.error,
-                sinceMs: Date.parse(context.at),
+                cursor: context.cursor,
               });
               if (nowMs() < sampledAt || nowMs() - sampledAt >= 30000) return 'the fresh loop look was late';
               if (
@@ -105,9 +120,10 @@ export default {
       launch: launchKey,
       present: async id => (await ferrets.get(id as FerretId)) !== undefined,
       stop: async (id, reason, episode, act) => {
-        const launch = episode.launch;
-        if (launch === undefined) throw new Error('its current launch could not be read');
+        const launch = launches.pane(episode.launch);
+        if (launch === undefined || !launches.same(id, episode.launch)) return false;
         let confirmed = false;
+        if ((await boundedHold(ladderHeld(id))) !== undefined) return false;
         const stopped = await stopIf(id, launch, reason, async () => {
           const refusal = await boundedHold(
             (async () => {
@@ -120,7 +136,10 @@ export default {
           confirmed = refusal === undefined;
           return confirmed;
         });
-        return stopped === 'stopped' && confirmed;
+        if (stopped !== 'stopped' || !confirmed) return false;
+        if ((await stoppedReading(id, episode)).state !== 'stopped')
+          throw new Error('the conditional stop result has no confirmed Warden cause for this launch');
+        return true;
       },
       startCheck: async id => {
         const config = await currentConfig();
@@ -142,25 +161,23 @@ export default {
         if (refusal !== undefined) return refusal.message;
         return await boundedHold(ladderHeld(id, target.state === 'stopped'));
       },
-      stopped: async (id, since) => {
-        const target = await ferrets.get(id as FerretId);
-        if (target === undefined) return { state: 'unknown' };
-        if (target.state !== 'stopped') return { state: 'live' };
-        const causes = await ferrets.causes!(id as FerretId);
-        if (causes.kind !== 'read') return { state: 'unknown' };
-        const cause = causes.causes.at(-1);
-        return cause?.act === 'stop' && cause.actor.kind === 'warden' && Date.parse(cause.at) >= Date.parse(since)
-          ? { state: 'stopped', cause: JSON.stringify(cause) }
-          : { state: 'unknown' };
-      },
+      stopped: stoppedReading,
       start: async (id, message) => await startStopped(id, message, WARDEN_SWEEP_ORIGIN),
-      ended: async id => {
-        const found = await ferrets.get(id as FerretId);
-        return found === undefined || found.state === 'stopped' ? 'ended' : 'live';
-      },
       lead: async request => await late.leadTeller.tell(request),
-      journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+      journal: {
+        record: (type, data) => {
+          if (
+            type === 'fleet.warden_ladder_action' &&
+            typeof data.sessionId === 'string' &&
+            (data.action === 'stop' || data.action === 'restart') &&
+            (data.outcome === 'done' || data.outcome === 'held' || data.outcome === 'failed')
+          )
+            acted(data.sessionId, data.action, data.outcome);
+          kernel.log.info(type, scalars(data));
+        },
+      },
       nowMs,
+      monotonicMs: () => (host.monotonicMs ?? stopwatch.monotonicMs)(),
     });
     Object.assign(late, { stuckLadder });
     return {};

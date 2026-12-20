@@ -22,7 +22,7 @@ export interface LoopReading {
 export interface LoopExpectation {
   readonly call: string;
   readonly error: string;
-  readonly sinceMs: number;
+  readonly cursor: string;
 }
 interface Call {
   id: string;
@@ -44,6 +44,7 @@ export function inspectToolLoop(
   let calls: Call[] = [];
   const pending = new Map<string, Call>();
   const trace: string[] = [];
+  let reached = expected === undefined;
   for (const event of events) {
     if (event.kind === 'message') {
       if (event.role === 'user') {
@@ -65,7 +66,8 @@ export function inspectToolLoop(
         call: JSON.stringify([event.call.name, event.call.input]),
         atMs: stamp,
       };
-      if (expected !== undefined && stamp > expected.sinceMs && call.call !== expected.call) return { kind: 'clear' };
+      if (event.call.id === expected?.cursor) reached = true;
+      if (expected !== undefined && reached && call.call !== expected.call) return { kind: 'clear' };
       trace.push(call.id);
       calls.push(call);
       pending.set(call.id, call);
@@ -77,7 +79,7 @@ export function inspectToolLoop(
       if (call.result !== undefined || stamp < call.atMs) return { kind: 'unknown' };
       if (
         expected !== undefined &&
-        stamp > expected.sinceMs &&
+        reached &&
         (!event.result.isError || JSON.stringify([event.result.text, event.result.content]) !== expected.error)
       )
         return { kind: 'clear' };
@@ -89,6 +91,7 @@ export function inspectToolLoop(
       };
     }
   }
+  if (!reached) return { kind: 'unknown' };
   calls = calls.filter(call => call.atMs > afterMs && (call.result === undefined || call.result.atMs > afterMs));
   const last = calls.at(-1);
   if (last === undefined) return { kind: 'collecting', trace };

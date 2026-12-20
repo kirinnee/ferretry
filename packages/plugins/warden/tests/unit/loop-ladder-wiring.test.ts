@@ -58,7 +58,7 @@ async function attempt(act: 'nudge' | 'interrupt' | 'restart' | 'stop', kind: st
     toolLoops: {
       f: {
         at: AT,
-        cursor: 'old',
+        cursor: 'c4',
         turn: 1,
         turnStartedAt: TURN,
         call: '["Bash",{"command":"bun test"}]',
@@ -120,6 +120,10 @@ async function attempt(act: 'nudge' | 'interrupt' | 'restart' | 'stop', kind: st
     conversation,
     asks: wardenAsks().asks,
     nowMs: () => now,
+    host: { monotonicMs: () => now },
+    launchKey: async () => '%1',
+    launches: { pane: (key: string) => key, same: () => true },
+    acted: () => {},
     ferrets: {
       get: async () => ({
         id: 'f',

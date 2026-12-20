@@ -8,7 +8,7 @@ import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
 const NOW = Date.parse('2026-12-20T01:00:00Z'),
   AT = new Date(NOW - 1000).toISOString() as Instant;
 
-test.each(['clear', 'monitor-off', 'machine', 'grace', 'held', 'stopped', 'failure'] as const)(
+test.each(['clear', 'monitor-off', 'machine', 'grace', 'held', 'stopped', 'failure', 'launch-unreadable'] as const)(
   'the armed loop feature uses the shared ladder and protects %s',
   async kind => {
     let tick: (() => void) | undefined,
@@ -62,10 +62,10 @@ test.each(['clear', 'monitor-off', 'machine', 'grace', 'held', 'stopped', 'failu
       startCheck: async () => 'unavailable',
       stopped: async () => ({ state: 'unknown' }),
       start: async () => ({ kind: 'failed' }),
-      ended: async () => 'live',
       lead: async () => 'pending',
       journal: { record: () => {} },
       nowMs: () => NOW,
+      monotonicMs: () => NOW,
     });
     const late = {
       stuckPorts: {
@@ -107,6 +107,7 @@ test.each(['clear', 'monitor-off', 'machine', 'grace', 'held', 'stopped', 'failu
         },
       },
       conversation,
+      launchKey: async () => (kind === 'launch-unreadable' ? undefined : '%1'),
       fleetNow: async () => [
         {
           config: { id: 'f', mode: 'auto' },

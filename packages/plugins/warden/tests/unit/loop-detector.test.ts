@@ -162,7 +162,7 @@ test.each(['success', 'other', 'error'] as const)(
       inspectToolLoop(events, SINCE, NOW, NOW - 4500, {
         call: '["Bash",{"command":"bun test"}]',
         error: '["exit 1","exit 1"]',
-        sinceMs: NOW - 4500,
+        cursor: 'c4',
       }).kind,
     ).toBe('clear');
   },
@@ -205,4 +205,32 @@ test('masking markers are equal data; the ordinary word truncated is not a clipp
     expect(read(events).kind).toBe('loop');
     expect(read(events).latest?.error).toBe(JSON.stringify([text, text]));
   }
+});
+
+test.each(['success', 'other', 'error'] as const)(
+  'a same-millisecond intermediate %s ends the episode by transcript order',
+  kind => {
+    const events = pairs();
+    events.push(
+      call('break', kind === 'other' ? { command: 'other' } : undefined),
+      result('break', kind === 'error' ? 'different' : 'exit 1', kind !== 'success'),
+    );
+    for (let i = 0; i < 5; i++) events.push(call(`again${i}`), result(`again${i}`));
+    expect(
+      inspectToolLoop(events, SINCE, NOW, undefined, {
+        call: '["Bash",{"command":"bun test"}]',
+        error: '["exit 1","exit 1"]',
+        cursor: 'c4',
+      }).kind,
+    ).toBe('clear');
+  },
+);
+test('a missing expected cursor cannot prove continuity even when the current tail looks identical', () => {
+  expect(
+    inspectToolLoop(pairs(), SINCE, NOW, undefined, {
+      call: '["Bash",{"command":"bun test"}]',
+      error: '["exit 1","exit 1"]',
+      cursor: 'missing',
+    }).kind,
+  ).toBe('unknown');
 });

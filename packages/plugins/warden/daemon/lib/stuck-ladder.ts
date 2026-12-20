@@ -9,6 +9,7 @@ import { isoFromMs } from './time.ts';
 import { type WardenRemedyPort } from './remedy.ts';
 import { clampRetry, clampRestarts, recordTry, restartAllowed, withRestart, waitLeftMs } from './fix-ladder.ts';
 import { runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
+import { LadderClock } from './fix-ladder-clock.ts';
 export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
 export type LadderAct = 'nudge' | 'interrupt' | 'message' | 'restart' | 'stop';
 /** A gate also accepts a not-yet-persisted nudge proof. Recovery rows themselves are strict. */
@@ -16,20 +17,27 @@ export type LadderProof = Pick<InterruptEpisode, 'at' | 'launch'> & Partial<Omit
 export interface StuckLadderPorts {
   readonly remedies: Pick<WardenRemedyPort, 'interrupt' | 'nudgeReceipt' | 'nudgeStatus' | 'stop'>;
   gate(id: string, act: LadderAct, episode?: LadderProof): Promise<string | undefined>;
-  /** Actual Ferrets runner handle, also used by conditional stop/restart. */
+  /** Opaque Warden launch judgment: daemon, announcement count, and runner pane. */
   launch(id: string): Promise<string | undefined>;
-  ended(id: string): Promise<'ended' | 'live' | 'unknown'>;
   present(id: string): Promise<boolean>;
+  /** True requires our confirmed stop cause; false is refusal; a thrown result is unknown. */
   readonly stop: (id: string, reason: string, episode: InterruptEpisode, act: 'restart' | 'stop') => Promise<boolean>;
   /** Cheap current start prerequisites, before stopping and immediately before starting. */
   startCheck(id: string): Promise<string | undefined>;
   /** Current state plus the latest structured cause, only on a fully readable cause ledger. */
-  stopped(id: string, since: string): Promise<{ state: 'live' | 'stopped' | 'unknown'; cause?: string }>;
+  stopped(
+    id: string,
+    episode: InterruptEpisode,
+  ): Promise<{ state: 'live' | 'stopped' | 'unknown' | 'moved'; cause?: string }>;
   /** One ordinary resume. Never sends a second message to an already-running ferret. */
-  start(id: string, message: string | undefined): Promise<{ kind: 'started' | 'running' | 'failed'; reason?: string }>;
+  start(
+    id: string,
+    message: string | undefined,
+  ): Promise<{ kind: 'started' | 'running' | 'refused' | 'failed' | 'unknown'; reason?: string }>;
   readonly lead: TellLead;
   readonly journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
   nowMs(): number;
+  monotonicMs(): number;
 }
 export interface LadderPass {
   readonly state: WardenRuntimeState;
@@ -40,33 +48,56 @@ type Why = NonNullable<InterruptEpisode['leadOwed']>;
 type Pass = { state: WardenRuntimeState; act?: WardenAction };
 type StopReading = Awaited<ReturnType<StuckLadderPorts['stopped']>>;
 export class WardenStuckLadder {
-  constructor(private readonly ports: StuckLadderPorts) {}
+  private readonly timer: LadderClock;
+  constructor(private readonly ports: StuckLadderPorts) {
+    this.timer = new LadderClock(
+      () => ports.nowMs(),
+      () => ports.monotonicMs(),
+    );
+  }
+  private timerPorts(): StuckLadderPorts {
+    return { ...this.ports, nowMs: () => this.timer.now };
+  }
+  private writing(write: Write): Write {
+    return async state => {
+      this.timer.rememberNew(state);
+      await write(state);
+    };
+  }
   async run(
     events: readonly LadderEvent[],
     config: WardenConfig,
     start: WardenRuntimeState,
     write: Write,
   ): Promise<LadderPass> {
+    write = this.writing(write);
     const acts: WardenAction[] = [];
     const answered = new Set(events.filter(e => e.kind === 'answered').map(e => e.sessionId));
     let state = await this.clock(start, write);
     state = await this.reconcile(state, write);
     if (config.enabled) {
       // Debts are settled before clearing recovered episodes. Acceptance by the existing durable outbox is enough.
-      state = await settleNudges(this.ports, state, write, answered);
+      state = await settleNudges(this.timerPorts(), state, write, answered);
       state = await this.settle(state, acts, write, answered);
     }
     for (const event of events) {
       const id = event.sessionId;
       if (event.kind === 'answered') {
-        state = await this.close(state, id, write);
+        state = await this.close(
+          state,
+          id,
+          write,
+          event.launch !== undefined && event.launch !== state.recoveryEpisodes?.[id]?.launch,
+        );
         continue;
       }
       if (!config.enabled || this.paused(id, state)) continue;
       const record = state.recoveryEpisodes?.[id];
       if (record?.closed || record?.told || record?.leadOwed) continue;
       let done: Pass | undefined;
-      if (event.kind === 'interrupt' && config.mayActAlone.nudge) done = await this.interrupt(state, id, write);
+      if (event.launch !== undefined && record !== undefined && record.launch !== event.launch) continue;
+      if (event.kind === 'interrupt' && config.mayActAlone.nudge)
+        done = await this.interrupt(state, id, write, event.launch);
       else if (event.kind === 'unanswered' && record?.phase === 'pressed')
         done = await this.unanswered(state, id, record, config, write);
       if (done !== undefined) {
@@ -77,31 +108,37 @@ export class WardenStuckLadder {
     state = await this.prune(state, write);
     return { state, acts };
   }
-  async nudge(id: string, state: WardenRuntimeState, write: Write, message?: string, cause?: 'loop') {
-    return await runLadderNudge(this.ports, id, await this.clock(state, write), write, message, cause);
+  async nudge(
+    id: string,
+    state: WardenRuntimeState,
+    write: Write,
+    message?: string,
+    cause?: 'loop',
+    judgedLaunch?: string,
+  ) {
+    write = this.writing(write);
+    const timed = await this.clock(state, write);
+    const ports = this.timerPorts();
+    return await runLadderNudge(
+      judgedLaunch === undefined
+        ? ports
+        : { ...ports, launch: async id => ((await this.ports.launch(id)) === judgedLaunch ? judgedLaunch : undefined) },
+      id,
+      timed,
+      write,
+      message,
+      cause,
+    );
   }
   private paused(id: string, state: WardenRuntimeState) {
-    return waitLeftMs(state.recoveryDelays?.[id], this.ports.nowMs()) > 0;
+    return waitLeftMs(state.recoveryDelays?.[id], this.timer.now) > 0;
   }
   private async clock(state: WardenRuntimeState, write: Write): Promise<WardenRuntimeState> {
-    const now = this.ports.nowMs();
+    const original = state;
+    state = this.timer.project(state);
+    const now = this.timer.now;
     const next = {
       ...state,
-      ...(state.recoveryEpisodes === undefined
-        ? {}
-        : {
-            recoveryEpisodes: Object.fromEntries(
-              Object.entries(state.recoveryEpisodes).map(([id, row]) => [
-                id,
-                {
-                  ...row,
-                  ...(row.restartAt !== undefined && Date.parse(row.restartAt) > now
-                    ? { restartAt: isoFromMs(now) }
-                    : {}),
-                },
-              ]),
-            ),
-          }),
       recoveryDelays: Object.fromEntries(
         Object.entries(state.recoveryDelays ?? {}).map(([id, row]) => [id, clampRetry(row, now)]),
       ),
@@ -110,9 +147,9 @@ export class WardenStuckLadder {
       ),
     };
     if (
-      JSON.stringify(next.recoveryEpisodes) !== JSON.stringify(state.recoveryEpisodes) ||
-      JSON.stringify(next.recoveryDelays) !== JSON.stringify(state.recoveryDelays ?? {}) ||
-      JSON.stringify(next.recoveryRestarts) !== JSON.stringify(state.recoveryRestarts ?? {})
+      JSON.stringify(next.recoveryEpisodes) !== JSON.stringify(original.recoveryEpisodes) ||
+      JSON.stringify(next.recoveryDelays) !== JSON.stringify(original.recoveryDelays ?? {}) ||
+      JSON.stringify(next.recoveryRestarts) !== JSON.stringify(original.recoveryRestarts ?? {})
     )
       await write(next);
     return next;
@@ -123,6 +160,8 @@ export class WardenStuckLadder {
     outcome: 'done' | 'held' | 'failed',
     detail: string,
   ): WardenAction {
+    if (action !== 'interrupt')
+      this.ports.journal.record('fleet.warden_ladder_action', { sessionId: id, action, outcome, detail });
     return { at: isoFromMs(this.ports.nowMs()), sessionId: id, action, outcome, by: 'warden', actor: 'auto', detail };
   }
   private async put(
@@ -137,18 +176,12 @@ export class WardenStuckLadder {
   }
   private async close(state: WardenRuntimeState, id: string, write: Write, moved = false) {
     let row = state.recoveryEpisodes?.[id];
-    if (row?.phase === 'stopped' && row.told === true && !moved) return state;
+    if (row?.phase === 'stopped' && row.told === true && !moved && row.cause !== 'loop') return state;
     // An interrupted effect can have happened, even if a later launch or real progress ended the silence.
     if (row?.phase === 'intended' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'unconfirmed' };
-    if (
-      row?.phase === 'restarting' &&
-      !moved &&
-      !row.told &&
-      (await this.ports.ended(id).catch(() => 'unknown' as const)) !== 'live'
-    )
-      row = { ...row, leadOwed: row.leadOwed ?? 'restart-unknown' };
+    if (row?.phase === 'restarting' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'restart-unknown' };
     if (row?.phase === 'resume-requested' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'restart-unknown' };
-    if (row?.phase === 'stop-requested' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'kept' };
+    if (row?.phase === 'stop-requested' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'stop-unknown' };
     if (row?.phase === 'stopped' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'stopped' };
     if (row?.phase === 'pressed' && row.messaged === 'undelivered' && !row.told)
       row = { ...row, leadOwed: row.leadOwed ?? 'words' };
@@ -167,15 +200,26 @@ export class WardenStuckLadder {
     await write(next);
     return next;
   }
+  private async liveAgain(state: WardenRuntimeState, id: string, write: Write) {
+    const { [id]: _intent, ...rows } = state.recoveryEpisodes ?? {};
+    return await this.close({ ...state, recoveryEpisodes: rows }, id, write, true);
+  }
   private async reconcile(start: WardenRuntimeState, write: Write) {
     let state = start;
     for (const [id, row] of Object.entries(start.recoveryEpisodes ?? {})) {
-      if (row.closed) continue;
+      if (row.closed || row.told) continue;
+      if (['restarting', 'resume-requested', 'stop-requested'].includes(row.phase)) {
+        const identity: StopReading = await this.ports.stopped(id, row).catch(() => ({ state: 'unknown' as const }));
+        if (identity.state === 'moved') {
+          state = await this.close(state, id, write, true);
+          continue;
+        }
+      }
       const launch = await this.ports.launch(id).catch(() => undefined);
       if (launch !== undefined && launch !== row.launch) state = await this.close(state, id, write, true);
     }
     for (const [id, row] of Object.entries(start.recoveryNotes ?? {})) {
-      if (row.closed || state.recoveryEpisodes?.[id] !== undefined) continue;
+      if (row.closed || row.told || state.recoveryEpisodes?.[id] !== undefined) continue;
       const launch = await this.ports.launch(id).catch(() => undefined);
       if (launch !== undefined && launch !== row.launch) state = await this.close(state, id, write);
     }
@@ -206,14 +250,14 @@ export class WardenStuckLadder {
         continue;
       }
       if (row.phase === 'stop-requested') {
-        const ended = await this.ports.ended(id).catch(() => 'unknown' as const);
-        if (ended === 'unknown') continue;
-        row =
-          ended === 'ended'
-            ? { ...row, phase: 'stopped', stopResult: `Stopped: ${LADDER_STOP_REASON}.` }
-            : { ...row, phase: 'pressed', stopAttempts: (row.stopAttempts ?? 0) + 1 };
+        const reading: StopReading = await this.ports.stopped(id, row).catch(() => ({ state: 'unknown' as const }));
+        if (reading.state !== 'stopped' || reading.cause === undefined) {
+          next = await this.tell(next, id, row, 'stop-unknown', write);
+          continue;
+        }
+        row = { ...row, phase: 'stopped', stopCause: reading.cause, stopResult: `Stopped: ${LADDER_STOP_REASON}.` };
         next = await this.put(next, id, row, write);
-        if (ended === 'ended') acts.push(this.act(id, 'stop', 'done', row.stopResult ?? 'Stopped.'));
+        acts.push(this.act(id, 'stop', 'done', row.stopResult ?? 'Stopped.'));
       }
       if (row.phase === 'stopped') next = await this.tell(next, id, row, 'stopped', write);
       else if (row.phase === 'pressed' && row.messaged !== 'delivered')
@@ -221,16 +265,23 @@ export class WardenStuckLadder {
     }
     return next;
   }
-  private async interrupt(state: WardenRuntimeState, id: string, write: Write): Promise<Pass> {
+  private async interrupt(state: WardenRuntimeState, id: string, write: Write, judgedLaunch?: string): Promise<Pass> {
     if (state.recoveryEpisodes?.[id] !== undefined) return { state };
     const nudge = state.recoveryNotes?.[id];
+    const proofLaunch = judgedLaunch ?? nudge?.launch;
     const early = await this.guard(
       id,
       'interrupt',
-      nudge?.cause === 'loop' ? { at: nudge.at, launch: nudge.launch, cause: 'loop', phase: 'intended' } : undefined,
+      proofLaunch === undefined
+        ? undefined
+        : {
+            at: nudge?.at ?? isoFromMs(this.ports.nowMs()),
+            launch: proofLaunch,
+            ...(nudge?.cause === 'loop' ? { cause: 'loop' as const } : {}),
+          },
     );
     if (early !== undefined) return await this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`, write);
-    const launch = await this.ports.launch(id).catch(() => undefined);
+    const launch = judgedLaunch ?? (await this.ports.launch(id).catch(() => undefined));
     if (launch === undefined)
       return await this.refused(state, id, 'interrupt', 'Not interrupted: its launch could not be told.', write);
     const at = isoFromMs(this.ports.nowMs());
@@ -305,29 +356,32 @@ export class WardenStuckLadder {
     write: Write,
   ): Promise<Pass> {
     if (row.messaged !== 'delivered') return { state: await this.tell(state, id, row, 'words', write) };
-    if (config.mayActAlone.restart && restartAllowed(state.recoveryRestarts?.[id], this.ports.nowMs()))
+    if (config.mayActAlone.restart && restartAllowed(state.recoveryRestarts?.[id], this.timer.now))
       return await this.restart(state, id, row, write);
     if (!config.mayActAlone.kill || (row.stopAttempts ?? 0) >= 2)
       return { state: await this.tell(state, id, row, 'kept', write) };
     const early = await this.guard(id, 'stop', row);
-    if (early !== undefined) return await this.refused(state, id, 'stop', `Not stopped: ${early}.`, write);
+    if (early !== undefined) return await this.refused(state, id, 'stop', `Refused stop: ${early}.`, write);
     const requested = await this.put(state, id, { ...row, phase: 'stop-requested' }, write);
     const late = await this.guard(id, 'stop', row);
     if (late !== undefined)
-      return await this.refused(await this.put(requested, id, row, write), id, 'stop', `Not stopped: ${late}.`, write);
+      return await this.refused(await this.put(requested, id, row, write), id, 'stop', `Refused stop: ${late}.`, write);
     try {
-      {
-        if (!(await this.ports.stop(id, LADDER_STOP_REASON, row, 'stop')))
-          throw Error('the conditional stop was refused');
-      }
+      if (!(await this.ports.stop(id, LADDER_STOP_REASON, row, 'stop')))
+        return await this.refused(
+          await this.put(requested, id, { ...row, stopAttempts: (row.stopAttempts ?? 0) + 1 }, write),
+          id,
+          'stop',
+          'Refused stop: the conditional stop was called off before termination.',
+          write,
+        );
     } catch (error) {
-      return await this.failed(
-        await this.put(requested, id, { ...row, stopAttempts: (row.stopAttempts ?? 0) + 1 }, write),
-        id,
-        'stop',
-        `The stop did not take: ${reasonOf(error)}.`,
-        write,
-      );
+      const uncertain = { ...row, phase: 'stop-requested' as const, stopResult: reasonOf(error) };
+      const saved = await this.put(requested, id, uncertain, write);
+      return {
+        state: await this.tell(saved, id, uncertain, 'stop-unknown', write),
+        act: this.act(id, 'stop', 'failed', `Unknown stop outcome: ${reasonOf(error)}.`),
+      };
     }
     const stopped = { ...row, phase: 'stopped' as const, stopResult: `Stopped: ${LADDER_STOP_REASON}.` };
     const done = await this.put(requested, id, stopped, write);
@@ -345,11 +399,12 @@ export class WardenStuckLadder {
     start: WardenRuntimeState,
     write: Write,
   ): Promise<Pass> {
+    write = this.writing(write);
     const state = await this.clock(start, write);
     if (launch === undefined || state.recoveryEpisodes?.[id] !== undefined || this.paused(id, state)) return { state };
     if ((await this.ports.launch(id).catch(() => undefined)) !== launch) return { state };
     const at = isoFromMs(this.ports.nowMs());
-    if (!restartAllowed(state.recoveryRestarts?.[id], this.ports.nowMs()))
+    if (!restartAllowed(state.recoveryRestarts?.[id], this.timer.now))
       return {
         state: await this.tell(
           state,
@@ -387,16 +442,15 @@ export class WardenStuckLadder {
     if (preflight !== undefined)
       return { state: await this.tell(state, id, { ...row, restartWhy: preflight }, 'restart-refused', write) };
     const early = await this.guard(id, 'restart', row);
-    if (early !== undefined) return await this.refused(state, id, 'restart', `Not restarted: ${early}.`, write);
+    if (early !== undefined) return await this.refused(state, id, 'restart', `Refused restart: ${early}.`, write);
     const at = isoFromMs(this.ports.nowMs()),
       oldCounts = state.recoveryRestarts;
     const intent: InterruptEpisode = { ...row, phase: 'restarting', restartAt: at, lastActAt: at };
-    const recorded = await this.put(
-      { ...state, recoveryRestarts: { ...oldCounts, [id]: withRestart(oldCounts?.[id], this.ports.nowMs()) } },
-      id,
-      intent,
-      write,
-    );
+    this.timer.rememberRestart(id, at);
+    const stamps = [...withRestart(oldCounts?.[id], this.timer.now)];
+    stamps[stamps.length - 1] = at;
+    this.timer.rememberCount(id, stamps.length - 1, at);
+    const recorded = await this.put({ ...state, recoveryRestarts: { ...oldCounts, [id]: stamps } }, id, intent, write);
     const late = await this.guard(id, 'restart', row);
     let stopped: boolean;
     try {
@@ -404,7 +458,12 @@ export class WardenStuckLadder {
     } catch (error) {
       return {
         state: await this.tell(recorded, id, { ...intent, restartWhy: reasonOf(error) }, 'restart-unknown', write),
-        act: this.act(id, 'restart', 'failed', 'The conditional stop was unconfirmed; no start is attempted.'),
+        act: this.act(
+          id,
+          'restart',
+          'failed',
+          'Unknown restart outcome: the conditional stop was unconfirmed; no start is attempted.',
+        ),
       };
     }
     if (!stopped) {
@@ -418,24 +477,23 @@ export class WardenStuckLadder {
         rollback,
         id,
         'restart',
-        `Not restarted: ${late ?? 'the conditional stop was refused'}.`,
+        `Refused restart: ${late ?? 'the conditional stop was refused'}.`,
         write,
       );
     }
     return await this.startStopped(recorded, id, intent, write);
   }
-  /** A crash may resume only a confirmed own stop with no start attempt, within ten minutes. */
+  /** Interrupted processing in this daemon may resume only our confirmed stop, within ten minutes. */
   private async startStopped(
     state: WardenRuntimeState,
     id: string,
     row: InterruptEpisode,
     write: Write,
   ): Promise<Pass> {
-    const owned: StopReading = await this.ports
-      .stopped(id, row.restartAt!)
-      .catch(() => ({ state: 'unknown' as const }));
-    if (owned.state === 'live') return { state: await this.close(state, id, write, true) };
-    const elapsed = this.ports.nowMs() - Date.parse(row.restartAt!);
+    const owned: StopReading = await this.ports.stopped(id, row).catch(() => ({ state: 'unknown' as const }));
+    if (owned.state === 'live') return { state: await this.liveAgain(state, id, write) };
+    if (owned.state === 'moved') return { state: await this.close(state, id, write, true) };
+    const elapsed = this.timer.restartAge(id, row.restartAt!);
     let why =
       owned.state !== 'stopped' ||
       owned.cause === undefined ||
@@ -445,35 +503,59 @@ export class WardenStuckLadder {
           ? 'the stopped restart is ten minutes old'
           : await this.ports.startCheck(id).catch(() => 'start prerequisites could not be read');
     if (why !== undefined)
-      return { state: await this.tell(state, id, { ...row, restartWhy: why }, 'restart-stopped', write) };
+      return {
+        state: await this.tell(
+          state,
+          id,
+          { ...row, restartWhy: why },
+          owned.state === 'stopped' && owned.cause !== undefined ? 'restart-stopped' : 'restart-unknown',
+          write,
+        ),
+      };
     // Persist the one start intent first. An uncertain result never earns another resume.
     const intent: InterruptEpisode = { ...row, stopCause: owned.cause, phase: 'resume-requested' };
     let next = await this.put(state, id, intent, write);
-    const last: StopReading = await this.ports.stopped(id, row.restartAt!).catch(() => ({ state: 'unknown' as const }));
-    if (last.state === 'live') return { state: await this.close(next, id, write, true) };
+    const startRefusal = await this.ports.startCheck(id).catch(() => 'start prerequisites could not be read');
+    const last: StopReading = await this.ports.stopped(id, row).catch(() => ({ state: 'unknown' as const }));
+    if (last.state === 'live') return { state: await this.liveAgain(next, id, write) };
+    if (last.state === 'moved') return { state: await this.close(next, id, write, true) };
     why =
-      last.state !== 'stopped' || last.cause !== intent.stopCause
-        ? 'the stop changed before the start'
-        : await this.ports.startCheck(id).catch(() => 'start prerequisites could not be read');
+      last.state !== 'stopped' || last.cause !== intent.stopCause ? 'the stop changed before the start' : startRefusal;
     if (why !== undefined)
-      return { state: await this.tell(next, id, { ...intent, restartWhy: why }, 'restart-stopped', write) };
-    let result: Awaited<ReturnType<StuckLadderPorts['start']>>;
-    try {
-      result = await this.ports.start(id, row.source === 'report' ? row.message : INTERRUPT_MESSAGE);
-    } catch (error) {
-      result = { kind: 'failed', reason: reasonOf(error) };
-    }
-    if (result.kind === 'failed') {
-      const ended = await this.ports.ended(id).catch(() => 'unknown' as const);
       return {
         state: await this.tell(
           next,
           id,
-          { ...intent, restartWhy: result.reason },
-          ended === 'ended' ? 'restart-stopped' : 'restart-unknown',
+          { ...intent, restartWhy: why },
+          last.state === 'stopped' && last.cause === intent.stopCause ? 'restart-stopped' : 'restart-unknown',
           write,
         ),
-        act: this.act(id, 'restart', 'failed', result.reason ?? 'The ordinary resume failed.'),
+      };
+    let result: Awaited<ReturnType<StuckLadderPorts['start']>>;
+    try {
+      result = await this.ports.start(id, row.source === 'report' ? row.message : INTERRUPT_MESSAGE);
+    } catch (error) {
+      result = { kind: 'unknown', reason: reasonOf(error) };
+    }
+    if (result.kind === 'failed' || result.kind === 'refused' || result.kind === 'unknown') {
+      const reading: StopReading = await this.ports.stopped(id, intent).catch(() => ({ state: 'unknown' as const }));
+      const ownStop = reading.state === 'stopped' && reading.cause === intent.stopCause;
+      const known = ownStop && result.kind !== 'unknown';
+      const reason = `Resume ${result.kind === 'unknown' ? 'result unknown' : result.kind}: ${result.reason ?? 'no reason was recorded'}`;
+      return {
+        state: await this.tell(
+          next,
+          id,
+          { ...intent, restartWhy: reason },
+          known ? 'restart-stopped' : 'restart-unknown',
+          write,
+        ),
+        act: this.act(
+          id,
+          'restart',
+          result.kind === 'refused' ? 'held' : 'failed',
+          `${known ? (result.kind === 'refused' ? 'Refused resume' : 'Failed resume') : 'Unknown restart outcome'}: ${reason}.`,
+        ),
       };
     }
     // A new launch ends this episode; the per-ferret budget remains. A live-race resume types no extra words.
@@ -503,6 +585,7 @@ export class WardenStuckLadder {
           stopped: cause === 'stopped',
           ...(cause === 'unconfirmed' ? { unconfirmed: true as const } : {}),
           ...(cause === 'words' ? { wordsUndelivered: true as const } : {}),
+          ...(cause === 'stop-unknown' ? { stopUnknown: true as const, stopWhy: row.stopResult } : {}),
           ...(cause === 'restart-unknown' || cause === 'restart-stopped' || cause === 'restart-refused'
             ? {
                 restart:
@@ -550,7 +633,7 @@ export class WardenStuckLadder {
   ): Promise<Pass> {
     const next = {
       ...state,
-      recoveryDelays: { ...state.recoveryDelays, [id]: recordTry(state.recoveryDelays?.[id], this.ports.nowMs()) },
+      recoveryDelays: { ...state.recoveryDelays, [id]: recordTry(state.recoveryDelays?.[id], this.timer.now) },
     };
     await write(next);
     return { state: next, act: this.act(id, action, outcome, detail) };

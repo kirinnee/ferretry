@@ -13,6 +13,7 @@ const NOW = Date.parse('2026-12-20T01:00:00Z'),
 test('Conversation owns nudge deduplication across an ambiguous retry', async () => {
   const conversation = fakeConversation();
   const { remedies } = createWardenRemedies({
+    launchKey: async (id: string) => await new FakeFerrets().handle(id as never),
     nowMs: () => NOW,
     ferrets: new FakeFerrets(),
     conversation,
@@ -45,10 +46,21 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
       },
     };
     feature.register({
+      launchKey: async () => {
+        handles++;
+        return kind === 'unknown' ? undefined : '%1';
+      },
+      launches: { pane: (key: string) => key, same: () => true },
+      acted: () => {},
+      host: { monotonicMs: () => NOW },
       kernel: { log: { info: () => {} } },
       nowMs: () => NOW,
       ferrets: {
-        get: async () => ({ state: 'working', mode: 'auto' }),
+        get: async () => ({ state: stops > 0 ? 'stopped' : 'working', mode: 'auto' }),
+        causes: async () => ({
+          kind: 'read',
+          causes: [{ at: new Date(NOW).toISOString(), act: 'stop', actor: { kind: 'warden' }, bootId: 'test' }],
+        }),
         prompt: async () => ({ turnState: 'working' }),
         handle: async () => {
           handles++;
@@ -94,7 +106,7 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
     );
     expect(stops).toBe(kind === 'clear' ? 1 : 0);
     expect(handles).toBeGreaterThan(0);
-    expect(pass.acts[0]?.outcome).toBe(kind === 'clear' ? 'done' : kind === 'unknown' ? 'held' : 'failed');
+    expect(pass.acts[0]?.outcome).toBe(kind === 'clear' ? 'done' : 'held');
     expect(told.length).toBe(kind === 'clear' ? 1 : 0);
   },
 );

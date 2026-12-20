@@ -81,7 +81,7 @@ export class WardenLoopDetector {
       const reading = await this.ports.read(
         target,
         undefined,
-        old === undefined ? undefined : { call: old.call, error: old.error, sinceMs: Date.parse(old.at) },
+        old === undefined ? undefined : { call: old.call, error: old.error, cursor: old.cursor },
       );
       if (
         reading.kind === 'clear' ||
@@ -92,7 +92,11 @@ export class WardenLoopDetector {
         if (old !== undefined) await this.clear(state, id, write);
         continue;
       }
-      if (reading.kind === 'unknown' || (old !== undefined && !reading.trace?.includes(old.cursor))) {
+      if (
+        target.launch === undefined ||
+        reading.kind === 'unknown' ||
+        (old !== undefined && !reading.trace?.includes(old.cursor))
+      ) {
         this.pause(id);
         continue;
       }
@@ -144,7 +148,7 @@ export class WardenLoopDetector {
       if (note?.told || note?.leadOwed || note?.closed || episode?.told || episode?.leadOwed || episode?.closed)
         continue;
       if (note === undefined || note.tries === 0) {
-        const pass = await this.ports.ladder.nudge(id, state, write, context.message, 'loop');
+        const pass = await this.ports.ladder.nudge(id, state, write, context.message, 'loop', target.launch);
         state = pass.act === undefined ? pass.state : recordWardenAction(pass.state, pass.act);
         await write(state);
         continue;
@@ -183,7 +187,7 @@ export class WardenLoopDetector {
         const minimum = episode === undefined ? waitAfterTries(1) : INTERRUPT_ANSWER_MS;
         if (observed.count >= LOOP_REPEATS && observed.elapsed >= minimum) {
           const pass = await this.ports.ladder.run(
-            [{ sessionId: id, kind: episode === undefined ? 'interrupt' : 'unanswered' }],
+            [{ sessionId: id, kind: episode === undefined ? 'interrupt' : 'unanswered', launch: target.launch }],
             config,
             state,
             write,

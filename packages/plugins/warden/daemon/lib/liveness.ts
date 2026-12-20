@@ -487,7 +487,7 @@ export function lookAfterInterrupt(
   const answered =
     (modelMs !== undefined && modelMs > pressedMs) ||
     [track.ledger.lastTokenAdvanceAt, track.ledger.lastCounterAdvanceAt, track.ledger.lastSubprocessAt].some(
-      stamp => (instantMs(stamp) ?? Number.NEGATIVE_INFINITY) >= pressedMs,
+      stamp => (instantMs(stamp) ?? Number.NEGATIVE_INFINITY) > pressedMs,
     );
   if (answered) return 'answered';
   return silentMs >= INTERRUPT_ANSWER_MS ? 'unanswered' : 'waiting';

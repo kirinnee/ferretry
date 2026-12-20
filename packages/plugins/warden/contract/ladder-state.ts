@@ -44,7 +44,16 @@ const InterruptEpisodeSchema = z
     cause: z.literal('loop').optional(),
     source: z.literal('report').optional(),
     leadOwed: z
-      .enum(['stopped', 'kept', 'unconfirmed', 'words', 'restart-unknown', 'restart-stopped', 'restart-refused'])
+      .enum([
+        'stopped',
+        'kept',
+        'unconfirmed',
+        'words',
+        'stop-unknown',
+        'restart-unknown',
+        'restart-stopped',
+        'restart-refused',
+      ])
       .optional(),
   })
   .superRefine((row, ctx) => {
