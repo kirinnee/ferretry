@@ -77,12 +77,12 @@ export class FrameLink<In, Out> {
     while (!this.#over && this.#queue[0] !== undefined) {
       const chunk = this.#queue[0];
       const taken = this.pipe.write(chunk);
+      // A pipe that took nothing says when it can take more. One that took SOME is asked again at once: it refused nothing,
+      // so it owes no notice, and stopping here would strand the rest until unrelated traffic woke the pipe.
+      if (taken <= 0) return;
       this.#queued -= taken;
-      if (taken < chunk.length) {
-        this.#queue[0] = chunk.subarray(taken);
-        return;
-      }
-      this.#queue.shift();
+      if (taken < chunk.length) this.#queue[0] = chunk.subarray(taken);
+      else this.#queue.shift();
     }
   }
 

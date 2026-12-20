@@ -45,8 +45,15 @@ export class LaneMux {
   /** The frame the link is taking now, possibly part-way. A frame is never interleaved with another. */
   #current: Uint8Array | undefined;
   #pumping = false;
-  /** The lane inside its own `write` right now: it is never told "writable" from within that call (a reader's drain loop would re-enter itself). */
-  #writing: Lane | undefined;
+  /**
+   * The lanes inside their own `write` right now. A lane is never told "writable" from within that call: its writer advances
+   * its outbox only after `write` returns, so a callback in between would re-enter it and send a byte twice.
+   */
+  readonly #writing = new Set<Lane>();
+  /** Lanes whose waiting frame has gone to the link and who have not been told, in the order they were freed. */
+  readonly #owed = new Set<Lane>();
+  /** One notification at a time: a lane told "writable" that writes in answer cannot start another lane's callback inside its own. */
+  #notifying = false;
   #lastServed = 0;
   #over = false;
 
@@ -90,19 +97,20 @@ export class LaneMux {
     frame[4] = lane.id;
     frame.set(chunk, HEADER_BYTES);
     lane.pending = frame;
-    this.#writing = lane;
+    this.#writing.add(lane);
     try {
       this.#pump();
     } finally {
-      this.#writing = undefined;
+      this.#writing.delete(lane);
     }
+    // If this very write sent the lane's frame the caller learns it from this answer (its next write is taken), not from a callback.
+    this.#owed.delete(lane);
     return chunk.length;
   }
 
   #pump(): void {
     if (this.#pumping || this.#over) return;
     this.#pumping = true;
-    const freed: Lane[] = [];
     try {
       for (;;) {
         if (this.#current === undefined) {
@@ -110,18 +118,39 @@ export class LaneMux {
           if (next?.pending === undefined) break;
           this.#current = next.pending;
           next.pending = undefined;
-          freed.push(next);
+          this.#owed.add(next);
         }
-        const taken = this.raw.write(this.#current);
-        if (taken <= 0) break;
-        this.#current = taken >= this.#current.length ? undefined : this.#current.subarray(taken);
-        if (this.#current !== undefined) break;
+        const current = this.#current;
+        const taken = this.raw.write(current);
+        // A link that took SOME bytes is asked again at once: stopping after progress would leave the rest of the frame
+        // waiting for a "writable" the link has no reason to send (it did not refuse anything).
+        if (taken <= 0 || this.#over) break;
+        this.#current = taken >= current.length ? undefined : current.subarray(taken);
       }
     } finally {
       this.#pumping = false;
     }
-    // A lane whose frame has gone to the link may write its next one.
-    for (const lane of freed) if (lane !== this.#writing) for (const listener of [...lane.writable]) listener();
+    this.#notify();
+  }
+
+  /**
+   * Tells every lane whose frame has gone to the link that it may write its next one, ONE CALLBACK AT A TIME: a callback that
+   * writes starts another pump, whose notifications wait for this loop rather than nesting inside it. A lane with a write on
+   * the stack is skipped; its writer finds out from that write's answer.
+   */
+  #notify(): void {
+    if (this.#notifying) return;
+    this.#notifying = true;
+    try {
+      for (;;) {
+        const lane = [...this.#owed].find(candidate => !this.#writing.has(candidate));
+        if (lane === undefined) return;
+        this.#owed.delete(lane);
+        for (const listener of [...lane.writable]) listener();
+      }
+    } finally {
+      this.#notifying = false;
+    }
   }
 
   /** The next lane with a frame waiting, taking turns: the one after the lane served last, wrapping round. */
@@ -177,6 +206,7 @@ export class LaneMux {
     if (lane.ended) return;
     lane.ended = true;
     lane.pending = undefined;
+    this.#owed.delete(lane);
     for (const listener of [...lane.closed]) listener();
   }
 

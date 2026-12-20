@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
 import {
+  type ByteLink,
   FRAME_MAX_BYTES,
   FrameLink,
   HostFrameSchema,
@@ -34,6 +35,27 @@ describe('frames over a byte pipe', () => {
     sender.send(open(2));
     await new Promise(resolve => setTimeout(resolve, 5));
     expect(heard).toEqual([open(2)]);
+  });
+
+  test('a pipe that took only part of a frame is asked for the rest at once, though it never says it is writable', () => {
+    const [a, b] = pipePair();
+    const taken: number[] = [];
+    const slow: ByteLink = {
+      ...a,
+      write: bytes => {
+        const part = Math.min(3, bytes.length);
+        taken.push(part);
+        return a.write(bytes.subarray(0, part));
+      },
+      onWritable: () => () => undefined,
+    };
+    const sender = new FrameLink<WorkerFrame, HostFrame>(slow, WorkerFrameSchema);
+    const reader = new FrameLink<HostFrame, WorkerFrame>(b, HostFrameSchema);
+    const heard: HostFrame[] = [];
+    reader.onFrame(frame => heard.push(frame));
+    sender.send(open(3));
+    expect(heard).toEqual([open(3)]);
+    expect(taken.length).toBeGreaterThan(2);
   });
 
   test('a frame that is not JSON of the expected shape ends the link with a sentence, and the other end hears the end', () => {
