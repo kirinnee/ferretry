@@ -13,7 +13,7 @@ export const CAUSES_MAX_BYTES = 256 * 1024;
 export const CAUSES_KEPT_LINES = 100;
 
 /** The part of the kernel's state port the cause store uses. */
-export type CauseState = Pick<StatePort, 'append' | 'tail' | 'read' | 'write' | 'remove'>;
+export type CauseState = Pick<StatePort, 'append' | 'tail' | 'read' | 'write' | 'remove' | 'version'>;
 
 /**
  * A ferret's cause lines (`state/ferrets/<ferret>/causes.jsonl`) and the owner's stop while it holds
@@ -23,17 +23,23 @@ export type CauseState = Pick<StatePort, 'append' | 'tail' | 'read' | 'write' | 
  */
 export function stateCauseStore(state: CauseState): CauseStore {
   const read = async (ferret: Parameters<CauseStore['read']>[0]) =>
-    (await state.tail(FerretCauseFiles, { maxBytes: READ_WINDOW_BYTES, name: ferret })).records;
+    await state.tail(FerretCauseFiles, { maxBytes: READ_WINDOW_BYTES, name: ferret });
   return {
     append: async (ferret, record) => {
       const landed = await state.append(FerretCauseFiles, record, ferret);
       // The line is kept already; a cut that fails leaves a longer file and no harm, so it is never the append's failure.
       if (landed.offset + landed.length < CAUSES_MAX_BYTES) return;
       // A `jsonl` file is replaced whole by an ARRAY of its records (the port's own words), swapped in on the append chain.
-      const kept = (await read(ferret)).slice(-CAUSES_KEPT_LINES) as unknown as CauseRecord;
+      const kept = (await read(ferret)).records.slice(-CAUSES_KEPT_LINES) as unknown as CauseRecord;
       await state.write(FerretCauseFiles, kept, ferret).catch(() => undefined);
     },
-    read,
+    read: async ferret => (await read(ferret)).records,
+    checked: async ferret => {
+      // No file is not "no lines": a reader must be able to tell a ferret that never had a cause from one whose are unreadable.
+      if ((await state.version(FerretCauseFiles, ferret)) === undefined) return { kind: 'absent' };
+      const tail = await state.tail(FerretCauseFiles, { maxBytes: READ_WINDOW_BYTES, name: ferret });
+      return { kind: 'read', records: tail.records, unreadable: tail.unreadable };
+    },
     heldStop: async ferret => {
       const held = await state.read(FerretOwnerStopFiles, ferret);
       if (!held.ok) throw new Error('the owner stop document is damaged');

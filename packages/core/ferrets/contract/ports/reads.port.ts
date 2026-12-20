@@ -1,6 +1,6 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
-import type { CauseRecord } from '../causes.ts';
+import type { FerretCausesRead } from '../causes.ts';
 import type { FerretState, FerretSummary, HarnessKey, LoginKindKey, PackId } from '../ids.ts';
 import type { ConversationImport, HarnessFacts, PackedConversation, SitrepLine } from '../kinds.ts';
 import type { HarnessRuntimeDescriptor } from '../kinds/runtime-descriptor.ts';
@@ -172,7 +172,7 @@ export interface ReadsApi {
    * so the Warden can tell a reboot from a crash (`bootId`). Empty for an unknown ferret or one with no cause on disk; rejects
    * when the record cannot be read, so a reader never mistakes "unreadable" for "no stop".
    */
-  causes?(ferret: FerretId): Promise<readonly CauseRecord[]>;
+  causes?(ferret: FerretId): Promise<FerretCausesRead>;
   /**
    * This machine's boot id now (Linux `boot_id`, macOS `kern.bootsessionuuid`), the same one each cause line was written
    * with; `undefined` when the host cannot say (additive, read only).

@@ -23,6 +23,10 @@ function fakeState(options: {
   lines?: readonly CauseRecord[];
   held?: unknown;
   failWrite?: boolean;
+  /** The lines the state port could not check. */
+  unreadable?: number;
+  /** No cause file at all. */
+  absent?: boolean;
 }) {
   const calls: Calls = { appended: [], written: [], removed: [] };
   const state = {
@@ -34,7 +38,12 @@ function fakeState(options: {
       expect(file).toBe(FerretCauseFiles);
       expect(tail.name).toBe('fern');
       expect(tail.maxBytes).toBeGreaterThanOrEqual(CAUSES_MAX_BYTES);
-      return { records: options.lines ?? [record], unreadable: 1 };
+      return { records: options.lines ?? [record], unreadable: options.unreadable ?? 1 };
+    },
+    version: async (file: unknown, name: unknown) => {
+      expect(file).toBe(FerretCauseFiles);
+      expect(name).toBe('fern');
+      return options.absent === true ? undefined : { size: 10, etag: 'e' };
     },
     read: async (file: unknown, name: unknown) => {
       expect(file).toBe(FerretOwnerStopFiles);
@@ -63,6 +72,21 @@ describe('stateCauseStore', () => {
     expect(f.calls.appended).toEqual([{ file: FerretCauseFiles, entry: record, name: 'fern' }]);
     expect(f.calls.written).toEqual([]);
     expect(read).toEqual([record]);
+  });
+
+  test('should tell a ferret with no cause file from one whose lines are unreadable, and count what did not check', async () => {
+    // Arrange / Act / Assert
+    expect(await fakeState({ absent: true }).store.checked(ferretId('fern'))).toEqual({ kind: 'absent' });
+    expect(await fakeState({ unreadable: 2 }).store.checked(ferretId('fern'))).toEqual({
+      kind: 'read',
+      records: [record],
+      unreadable: 2,
+    });
+    expect(await fakeState({ lines: [], unreadable: 0 }).store.checked(ferretId('fern'))).toEqual({
+      kind: 'read',
+      records: [],
+      unreadable: 0,
+    });
   });
 
   test('should cut the log back to its latest lines once an append takes it past its size', async () => {

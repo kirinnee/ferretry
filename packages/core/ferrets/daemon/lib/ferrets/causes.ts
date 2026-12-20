@@ -4,7 +4,9 @@ import {
   CAUSE_REASON_MAX,
   type CauseAct,
   type CauseActor,
+  causeFactOf,
   type CauseRecord,
+  type FerretCausesRead,
   NO_REASON_GIVEN,
   stickyStopSentence,
 } from '../../../contract/causes.ts';
@@ -16,6 +18,11 @@ export interface CauseStore {
   append(ferret: FerretId, record: CauseRecord): Promise<void>;
   /** The ferret's latest lines in the order they were written (a line that does not check is skipped). Rejects when unreadable. */
   read(ferret: FerretId): Promise<readonly CauseRecord[]>;
+  /**
+   * The same lines with what the plain read hides: `absent` when the ferret has no cause file, otherwise the lines that
+   * checked and how many did not. Rejects when unreadable.
+   */
+  checked(ferret: FerretId): Promise<CheckedCauses>;
   /** The owner's stop while it holds, read WHOLE from its own small document; `undefined` when none holds. Rejects when unreadable. */
   heldStop(ferret: FerretId): Promise<CauseRecord | undefined>;
   /** Keeps the owner's stop as the one that holds, durably. Rejects when it cannot. */
@@ -23,6 +30,11 @@ export interface CauseStore {
   /** Lets go of the owner's stop: the owner started the ferret again. Rejects when it cannot. */
   liftStop(ferret: FerretId): Promise<void>;
 }
+
+/** What {@link CauseStore.checked} found. */
+type CheckedCauses =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'read'; readonly records: readonly CauseRecord[]; readonly unreadable: number };
 
 /** The ONE reader of this machine's boot id (Linux `boot_id`, macOS `kern.bootsessionuuid`); `undefined` when the host cannot say. */
 export interface BootIdSource {
@@ -61,6 +73,11 @@ export interface CauseLedger {
   stopped(ferret: FerretId, actor: CauseActor, reason: string, alreadyStopped: boolean): Promise<boolean>;
   /** The latest {@link RECENT_CAUSES} lines of a ferret's causes, oldest first. Rejects when they cannot be read. */
   recent(ferret: FerretId): Promise<readonly CauseRecord[]>;
+  /**
+   * What another plugin may read of a ferret's causes: structured facts only (no free text), and which of read / damaged /
+   * absent / unavailable it was. Never rejects: a read that fails is `unavailable`.
+   */
+  inspect(ferret: FerretId): Promise<FerretCausesRead>;
   /** This machine's boot id now, as each cause line is written with it; `undefined` when the host cannot say. Never rejects. */
   bootId(): Promise<string | undefined>;
   /**
@@ -117,6 +134,18 @@ export function createCauseLedger(deps: CauseLedgerDeps): CauseLedger {
       }
     },
     recent: async ferret => (await deps.store.read(ferret)).slice(-RECENT_CAUSES),
+    inspect: async ferret => {
+      try {
+        const found = await deps.store.checked(ferret);
+        if (found.kind === 'absent') return { kind: 'absent' };
+        const causes = found.records.slice(-RECENT_CAUSES).map(causeFactOf);
+        return found.unreadable > 0
+          ? { kind: 'damaged', causes, unreadable: found.unreadable }
+          : { kind: 'read', causes };
+      } catch {
+        return { kind: 'unavailable' };
+      }
+    },
     bootId: async () => await deps.boot.read().catch(() => undefined),
     refusal: async (ferret, actor) => {
       if (actor.kind === 'owner') return undefined;

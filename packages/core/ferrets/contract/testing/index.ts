@@ -13,7 +13,7 @@ import {
   type WorkFolders,
 } from '@ferretry/kernel/contract';
 import { err, type Instant, instantFromEpochMs, ok, type Result } from '@ferretry/std';
-import type { CauseRecord } from '../causes.ts';
+import type { FerretCausesRead } from '../causes.ts';
 import type { LoginStartResolution, RuntimeStartResolution, RuntimeStartSource } from '../hooks.ts';
 import { type CompactAt, CompactAtSchema } from '../view/compact-at.ts';
 import {
@@ -1108,18 +1108,22 @@ export class FakeFerrets implements FerretsApi {
   async workBranch(ferret: FerretId): Promise<FerretWorkBranch | undefined> {
     return this.#ferrets.has(ferret) ? (this.#workBranches.get(ferret) ?? { state: 'not-git' }) : undefined;
   }
-  readonly #causes = new Map<FerretId, readonly CauseRecord[]>();
+  readonly #causes = new Map<FerretId, FerretCausesRead>();
   #bootId: string | undefined;
-  /** TEST ONLY: what `causes(ferret)` answers for a ferret (an unset one has none). */
-  setCauses(ferret: FerretId, causes: readonly CauseRecord[]): void {
+  /**
+   * TEST ONLY: what `causes(ferret)` answers for a ferret: a clean read, a damaged one, no file, or no ledger. A ferret that is
+   * known and was never set reads clean and empty; an unknown one is `absent`.
+   */
+  setCauses(ferret: FerretId, causes: FerretCausesRead): void {
     this.#causes.set(ferret, causes);
   }
   /** TEST ONLY: the machine boot id `bootId()` answers (unset: the host cannot say). */
   setBootId(bootId: string | undefined): void {
     this.#bootId = bootId;
   }
-  async causes(ferret: FerretId): Promise<readonly CauseRecord[]> {
-    return this.#ferrets.has(ferret) ? (this.#causes.get(ferret) ?? []) : [];
+  async causes(ferret: FerretId): Promise<FerretCausesRead> {
+    if (!this.#ferrets.has(ferret)) return { kind: 'absent' };
+    return this.#causes.get(ferret) ?? { kind: 'read', causes: [] };
   }
   async bootId(): Promise<string | undefined> {
     return this.#bootId;

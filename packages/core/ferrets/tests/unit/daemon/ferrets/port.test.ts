@@ -278,8 +278,8 @@ test('rosterComplete never waits: false until the records have loaded whole, tru
 test('through the port, causes and bootId answer what the cause ledger holds, and nothing without one', async () => {
   const f = additivesFixture();
   const port = ferretsPort(f.service, 'warden');
-  // No ledger bound: no lines, and the host cannot say its boot id.
-  expect(await port.causes!(f.id)).toEqual([]);
+  // No ledger bound: it cannot be told, not "nothing was written"; and the host cannot say its boot id.
+  expect(await port.causes!(f.id)).toEqual({ kind: 'unavailable' });
   expect(await port.bootId!()).toBeUndefined();
 
   f.ports.causes = createCauseLedger({
@@ -289,7 +289,11 @@ test('through the port, causes and bootId answer what the cause ledger holds, an
   });
   const written = await f.ports.causes.write(f.id, 'start', { kind: 'owner' }, 'started for a test');
 
-  expect(await port.causes!(f.id)).toEqual([written]);
+  expect(await port.causes!(f.id)).toEqual({
+    kind: 'read',
+    causes: [{ at: written.at, act: written.act, actor: written.actor, bootId: written.bootId }],
+  });
+  expect(JSON.stringify(await port.causes!(f.id))).not.toContain('started for a test');
   expect(written.bootId).toBe('boot-7');
   expect(await port.bootId!()).toBe('boot-7');
 });
