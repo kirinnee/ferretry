@@ -85,7 +85,8 @@ describe('the needs of a project', () => {
     // Assert
     should(needs.tasks).equal(130);
     should(needs.asks).equal(0);
-    should(needs.goesTo).eql({ kind: 'tasks' });
+    // The tap opens the board on the lane that holds them.
+    should(needs.goesTo).eql({ kind: 'tasks', lane: 'tested' });
     should(MAX_LANE_PAGES * 50).be.aboveOrEqual(5000);
   });
 
