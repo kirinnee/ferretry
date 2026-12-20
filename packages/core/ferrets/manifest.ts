@@ -1,5 +1,5 @@
 import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { Bearers, GatePort } from '@ferretry/core-gate/contract';
+import { Bearers, GatePort, HostRevoked } from '@ferretry/core-gate/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { type ConfigDef, SyncObjects, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
@@ -104,6 +104,8 @@ export default definePlugin({
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast named above
     config: [LimitsConfigFile as ConfigDef<any>],
     publishes: [FerretsChanged],
+    // A linked Tail host Gate revoked: the ferrets recorded on it are not reachable again (FT-24).
+    subscribes: [HostRevoked],
   },
   hooks: {
     offers: [

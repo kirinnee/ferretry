@@ -1,0 +1,75 @@
+import type { BusApi, BusRequestId } from '@ferretry/kernel/contract/bus';
+import { createLinkState } from '../lib/link-state/index.ts';
+import {
+  createHostBus,
+  createRemoteFerrets,
+  kindOfHost,
+  linkMark,
+  settleUnknownHosts,
+  unbuiltNeighbours,
+  type HostPeer,
+} from '../lib/remote/index.ts';
+import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
+
+/**
+ * FERRETS ON ANOTHER MACHINE (FT-24 part a). A linked Tail host is the bus peer `tails@<hostId>`, registered by the kernel the first time
+ * it links and kept for the daemon's life (a call answers `closed` while it is down). link-state holds a send while a host is down and releases it once on return; the neighbours it needs from the
+ * attempt ledger, the approvals lane and the mirror are not built, so they say what they could not do instead of doing nothing.
+ * The service is told where a remote ferret is stopped and restarted, and the ferret list carries the unreachable chip.
+ */
+function register(f: FerretsContext): FeatureContribution | undefined {
+  const { kernel, registry, service, log, late } = f;
+  const boot = kernel.clock.nowMs();
+  let asked = 0;
+  const machinesNamed = () => registry.list().flatMap(ferret => (ferret.machine === undefined ? [] : [ferret.machine]));
+  const hostBus = createHostBus({
+    peerOf: host => {
+      const peer = kernel.hosted.peer<BusApi>(kindOfHost(host));
+      return peer === undefined
+        ? undefined
+        : ({
+            call: async (id, method, body, options) =>
+              await peer.call(id, method as never, body as never, options as never),
+          } as HostPeer);
+    },
+    newId: () => {
+      asked += 1;
+      return `remote-${boot}-${asked}` as BusRequestId;
+    },
+  });
+  const linkState = createLinkState({
+    clock: kernel.clock,
+    hand: hostBus.send,
+    ...unbuiltNeighbours(line => log.warn(line)),
+    say: line => log.warn(line),
+  });
+  const remote = createRemoteFerrets({
+    link: linkState,
+    bus: hostBus,
+    machineOf: ferret => registry.get(ferret)?.machine,
+    machines: machinesNamed,
+    registered: host => kernel.hosted.peer<BusApi>(kindOfHost(host)) !== undefined,
+    onState: (kind, listener) => kernel.hosted.onState(kind, listener),
+    clock: kernel.clock,
+    say: line => log.warn(line),
+  });
+  service.bindRemote(remote);
+  late.hostRevoked = remote.revoked;
+  late.linkMarks = linkMark({ chip: summary => remote.chip(summary.id) });
+  // The records name the machines: look once they are loaded. A host is registered by the kernel the first time it links and its
+  // peer and listeners then live as long as the daemon, so each is subscribed to once; only a machine that never linked since
+  // boot is looked for (every second), and with none left there is no timer.
+  void f.ready().then(async () => {
+    remote.look();
+    await settleUnknownHosts({
+      machines: machinesNamed,
+      known: () => f.needs.gate.knownHosts?.(),
+      revoked: remote.revoked,
+      say: line => log.warn(line),
+    });
+  });
+  kernel.lifecycle.onStop(async () => remote.close());
+  return undefined;
+}
+
+export default { id: 'remote-machines', register } satisfies FerretsFeature;
