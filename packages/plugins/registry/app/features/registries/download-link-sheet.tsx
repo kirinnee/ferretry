@@ -138,10 +138,10 @@ export function DownloadLinkSheet({
             disabled={blocked || problem !== null || busy}
             busy={busy}
             busyLabel="Making the link…"
+            icon={<Fingerprint size={16} aria-hidden="true" />}
             onClick={() => void make()}
             data-download-make=""
           >
-            <Fingerprint size={16} aria-hidden="true" />
             Confirm and make link
           </Button>
         ) : undefined

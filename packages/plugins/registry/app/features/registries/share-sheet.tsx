@@ -381,8 +381,13 @@ function ShareForm({
         </p>
       )}
       <div className="flex min-w-0 flex-col items-start gap-xs">
-        <Button type="submit" variant="primary" disabled={busy || problem !== null} data-share-confirm="">
-          <Fingerprint size={16} aria-hidden="true" />
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={busy || problem !== null}
+          icon={<Fingerprint size={16} aria-hidden="true" />}
+          data-share-confirm=""
+        >
           {busy ? SHARE_WAITING_LABEL : SHARE_CONFIRM_LABEL}
         </Button>
       </div>

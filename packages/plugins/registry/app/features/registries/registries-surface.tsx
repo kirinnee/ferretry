@@ -653,9 +653,7 @@ function ItemRow({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
         <span className="min-w-0 flex-1 break-all font-mono text-cell text-fg">{item.name}</span>
-        <span className="fy-info-chip" data-tone="muted">
-          {registryItemKindLabel(item.kind)}
-        </span>
+        <span className="text-meta text-muted">{registryItemKindLabel(item.kind)}</span>
         <span className="text-meta text-faint">Version {latestVersion(item)}</span>
       </div>
       <p className="m-0 break-words text-meta text-muted">{item.summary}</p>
@@ -675,7 +673,9 @@ function ItemRow({
         </p>
       )}
       <details className="text-meta text-muted">
-        <summary className="cursor-pointer select-none">{plural(item.versions.length, 'version')}</summary>
+        <summary className="content-center cursor-pointer select-none">
+          {plural(item.versions.length, 'version')}
+        </summary>
         <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
           {item.versions.map(version => (
             <li key={version.version} className="break-all" data-registry-version={version.version}>

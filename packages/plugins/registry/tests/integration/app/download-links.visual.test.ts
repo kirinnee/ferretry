@@ -73,6 +73,31 @@ async function capture(tab: Page, name: string, main?: string): Promise<void> {
       `${name}: main action visible`,
     ).toBe(true);
   }
+  for (const button of await tab.locator('[data-download-make]').all()) {
+    const aligned = await button.evaluate(element => {
+      const icon = element.querySelector('svg')?.getBoundingClientRect();
+      const label = element.querySelector('.kt-btn__label')?.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      return (
+        icon !== undefined &&
+        label !== undefined &&
+        Math.max(icon.top, label.top) < Math.min(icon.bottom, label.bottom) &&
+        label.left >= box.left &&
+        label.right <= box.right &&
+        label.top >= box.top &&
+        label.bottom <= box.bottom
+      );
+    });
+    expect(aligned, `${name}: confirmation icon and label fit on one line`).toBe(true);
+  }
+  if (await tab.locator('[data-download-cap]:focus').count()) {
+    const field = await tab.locator('[data-download-cap]').boundingBox();
+    const footer = await tab.locator('[data-registry-sheet-footer="download-link"]').boundingBox();
+    expect(
+      field !== null && footer !== null && field.y + field.height <= footer.y,
+      `${name}: focused maximum opens clears the footer`,
+    ).toBe(true);
+  }
   if (tab.viewportSize()?.width === 390) {
     for (const selector of [
       '[data-download-make]',

@@ -28,7 +28,7 @@ export const SHOWN_ONCE =
 export const ONCE_READER = 'The first person who opens it uses it up. That can be anyone who gets the link.';
 export const PUBLIC_READER = 'Anyone who gets the link can read this copy and pass the link on.';
 export const NEVER_WARNING =
-  'This link has no end. Anyone who gets it can keep opening it until you end it or its cap is reached.';
+  'This link has no end. Anyone who gets it can keep opening it until you end it or it reaches its maximum opens.';
 
 export const expiryWords: Readonly<Record<RegistryLinkExpiry, string>> = {
   '15m': '15 minutes',

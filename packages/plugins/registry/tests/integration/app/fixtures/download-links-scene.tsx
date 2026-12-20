@@ -15,8 +15,8 @@ import { fakeClient } from '../../../unit/app/support/registry-client.ts';
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') ?? 'studio-light';
 let ended = false;
 const fake = fakeClient({
-  'GET /v1/registries': () => ({ registries: [ownedRegistry()] }),
-  'GET /v1/registries?sourceState=1': () => ({ registries: [ownedRegistry()] }),
+  'GET /v1/registries': () => ({ registries: [ownedRegistry({ publisherName: 'studio-mac' })] }),
+  'GET /v1/registries?sourceState=1': () => ({ registries: [ownedRegistry({ publisherName: 'studio-mac' })] }),
   'GET /v1/registry-links': () =>
     downloadList([
       downloadLink({ kind: 'public', opens: 3, state: ended ? 'ended' : 'live' }),

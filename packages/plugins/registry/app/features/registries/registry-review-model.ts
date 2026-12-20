@@ -133,7 +133,7 @@ export function placeholderName(text: string): string | undefined {
   return PLACEHOLDER.exec(text)?.[1];
 }
 
-const lineCount = (text: string): number => (text === '' ? 0 : text.split('\n').length);
+const lineCount = (text: string): number => (text === '' ? 0 : text.replace(/\n$/u, '').split('\n').length);
 
 /** Entries in the order the daemon gave them (SKILL.md first), each as a file or a line. */
 export function reviewRows(entries: readonly RegistryReviewEntry[]): readonly ReviewRow[] {
