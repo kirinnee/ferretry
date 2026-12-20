@@ -292,6 +292,21 @@ describe('browser worker client — requests', () => {
     should(reportedParams(calls[8]?.url ?? '')).deepEqual({ pageId: 'p3' });
     should(reportedParams(calls[9]?.url ?? '')).deepEqual({ pageId: 'p1', width: 800, height: 600 });
     should(calls.every(call => call.actedPageId === 'p1')).be.true();
+
+    it('should send a scale above 1 with a resize, and a resize at 1 exactly as it always was', async () => {
+      // Arrange
+      const client = await connect();
+
+      // Act
+      const sharp = await client.resize('p1', { width: 390, height: 700, scale: 2 });
+      const flat = await client.resize('p1', { width: 390, height: 700, scale: 1 });
+      const none = await client.resize('p1', { width: 390, height: 700 });
+
+      // Assert: an older worker ignores a field it does not know, and one that is asked for nothing is asked nothing new.
+      should(reportedParams(sharp.url)).deepEqual({ pageId: 'p1', width: 390, height: 700, scale: 2 });
+      should(reportedParams(flat.url)).deepEqual({ pageId: 'p1', width: 390, height: 700 });
+      should(reportedParams(none.url)).deepEqual({ pageId: 'p1', width: 390, height: 700 });
+    });
   });
 
   it('should return bounded read text and screenshot payloads with their snapshots', async () => {

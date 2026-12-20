@@ -30,6 +30,10 @@ import { type BrowserDaemon, type BrowserSessionScope, type BrowserViewerSlot, c
 const FRAME_MAGIC = Uint8Array.of(0x46, 0x59, 0x42, 0x46);
 const FRAME_VERSION = 1;
 const FRAME_HEADER_BYTES = 7;
+/** Version 2 adds one byte after the page-id length: the scale the pixels were drawn at, in quarters (the daemon's `envelope.ts`). */
+const SCALED_FRAME_VERSION = 2;
+const SCALED_FRAME_HEADER_BYTES = 8;
+const SCALE_QUARTERS_MAX = 12;
 const MAX_JPEG_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -40,6 +44,8 @@ export interface RemoteBrowserFrame {
   readonly kind: 'tagged';
   readonly pageId: string;
   readonly jpegBytes: ArrayBuffer;
+  /** How many device pixels each CSS pixel of the picture is (1 unless the daemon drew it sharper): the picture is shown at its own size divided by this. */
+  readonly scale: number;
 }
 
 export type RemoteViewportMode = 'responsive' | 'desktop';
@@ -360,21 +366,26 @@ export const decodeRemoteBrowserFrame = (message: ArrayBuffer): RemoteBrowserFra
   const bytes = new Uint8Array(message);
   if (bytes.byteLength < FRAME_HEADER_BYTES) return null;
   if (!FRAME_MAGIC.every((value, index) => bytes[index] === value)) return null;
-  if (bytes[4] !== FRAME_VERSION) return null;
+  const scaled = bytes[4] === SCALED_FRAME_VERSION;
+  if (bytes[4] !== FRAME_VERSION && !scaled) return null;
+  const headerBytes = scaled ? SCALED_FRAME_HEADER_BYTES : FRAME_HEADER_BYTES;
+  if (bytes.byteLength < headerBytes) return null;
+  const quarters = scaled ? (bytes[7] ?? 0) : 4;
+  if (quarters < 4 || quarters > SCALE_QUARTERS_MAX) return null;
   const pageIdBytes = new DataView(message).getUint16(5, false);
   if (pageIdBytes === 0 || pageIdBytes > BROWSER_MAX_PAGE_ID_LENGTH * 4) return null;
-  const jpegOffset = FRAME_HEADER_BYTES + pageIdBytes;
+  const jpegOffset = headerBytes + pageIdBytes;
   const jpegLength = bytes.byteLength - jpegOffset;
   if (jpegLength <= 0 || jpegLength > MAX_JPEG_BYTES) return null;
   try {
-    const id = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(FRAME_HEADER_BYTES, jpegOffset));
+    const id = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(headerBytes, jpegOffset));
     if (
       id.length === 0 ||
       id.length > BROWSER_MAX_PAGE_ID_LENGTH ||
       new TextEncoder().encode(id).byteLength !== pageIdBytes
     )
       return null;
-    return { kind: 'tagged', pageId: id, jpegBytes: message.slice(jpegOffset) };
+    return { kind: 'tagged', pageId: id, jpegBytes: message.slice(jpegOffset), scale: quarters / 4 };
   } catch {
     return null;
   }
@@ -392,6 +403,13 @@ export const remoteViewportForContainer = (
     height: Math.max(240, Math.min(1200, Math.round(height))),
   };
 };
+
+/**
+ * The scale a watching screen asks the browser to draw at: its own device pixel ratio, in quarters, held to the contract's 1..3
+ * (`BROWSER_MIN_SCALE`..`BROWSER_MAX_SCALE`; the daemon lowers it further to the pixel cap). A ratio that is not a number asks for 1.
+ */
+export const remoteScaleForDevice = (ratio: number): number =>
+  Number.isFinite(ratio) ? Math.min(3, Math.max(1, Math.round(ratio * 4) / 4)) : 1;
 
 export const remoteCanvasPoint = (
   rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },

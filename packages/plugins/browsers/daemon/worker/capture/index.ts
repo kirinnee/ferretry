@@ -80,6 +80,8 @@ export class BrowserCapture {
     makeCompositor: () => Promise<Page>,
     private readonly deadline: <T>(work: Promise<T>) => Promise<T>,
     private readonly now: () => number,
+    /** The scale a page is drawn at (1 unless a screen watches it sharply): an agent's clipped screenshot is asked for at CSS size regardless. */
+    private readonly scaleOf: (page: Page) => number = () => 1,
   ) {
     this.pixels = new CapturePixels(makeCompositor);
   }
@@ -321,7 +323,13 @@ export class BrowserCapture {
         fromSurface: true,
         captureBeyondViewport:
           clip.x < 0 || clip.y < 0 || clip.x + clip.w > viewport.clientWidth || clip.y + clip.h > viewport.clientHeight,
-        clip: { x: clip.x + viewport.pageX, y: clip.y + viewport.pageY, width: clip.w, height: clip.h, scale: 1 },
+        clip: {
+          x: clip.x + viewport.pageX,
+          y: clip.y + viewport.pageY,
+          width: clip.w,
+          height: clip.h,
+          scale: 1 / this.scaleOf(page),
+        },
       });
       const after = await fields.scan();
       const stable =

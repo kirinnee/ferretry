@@ -1,5 +1,6 @@
 import { ThrowawayContexts } from './throwaway-contexts.ts';
 import { inputLocatorOf } from './adapters/input-locator.ts';
+import { cssPixelSession } from './css-pixel-session.ts';
 /**
  * The machine's agent-browser worker: a PROCESS of its own (lead decision, port-browsers r1 — today's
  * `bin/browser-worker.ts`), because Playwright's CDP WebSocket upgrade never completes under Bun's `node:http`
@@ -31,6 +32,7 @@ import { Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import {
   BROWSER_MODIFIERS,
+  cappedBrowserScale,
   type BrowserModifier,
   type BrowserMouseButton,
   type BrowserTarget,
@@ -140,7 +142,8 @@ const TARGET_WAIT_MS = 10_000;
 type Request = { readonly id: number; readonly method: string; readonly params: Readonly<Record<string, unknown>> };
 type PageState = { readonly state: 'ready' | 'loading' | 'error'; readonly error?: string };
 type HeldFrame = { readonly session: CDPSession; readonly cdpSessionId: number };
-type Viewport = { width: number; height: number };
+/** The size a page is laid out at, in CSS pixels, and (when above 1) how many device pixels each of them is drawn with. */
+type Viewport = { width: number; height: number; scale?: number };
 
 let browser: Browser | undefined;
 let context: BrowserContext | undefined;
@@ -214,6 +217,7 @@ const capture = new BrowserCapture(
   },
   work => within(2000, work),
   () => Date.now(),
+  page => viewports.get(pageId(page))?.scale ?? 1,
 );
 
 /**
@@ -740,7 +744,13 @@ function inputSubject(page: Page): InputSubject {
 /** How the one page input seam (`../target/lib/worker-serve.ts`) reaches the page a request names. */
 const INPUT_PAGES: InputWorkerPages = {
   subject: id => inputSubject(targetPage(id)),
-  session: async id => (await pageSession(targetPage(id))) as unknown as InputCdpSession,
+  session: async id => {
+    const page = targetPage(id);
+    return cssPixelSession(
+      (await pageSession(page)) as unknown as InputCdpSession,
+      viewports.get(pageId(page))?.scale ?? 1,
+    );
+  },
   pushPage: id => targetPage(id) as unknown as PushNumberPage,
 };
 
@@ -899,7 +909,7 @@ async function lifecycle(params: Readonly<Record<string, unknown>>): Promise<Rec
       emulation: logOf(emulations, key, () => new PageEmulation()),
       targets: {
         session: await pageSession(page),
-        setViewport: async viewport => await resizeTo(page, viewport),
+        setViewport: async viewport => await resizeTo(page, { ...viewport, ...scaleKept(page) }),
         url: () => page.url(),
         grantPermissions: async (permissions, origin) =>
           await page.context().grantPermissions([...permissions], { origin }),
@@ -945,11 +955,26 @@ async function openPage(private_: boolean, secureKey?: string): Promise<Page> {
   }
 }
 
+/** A scale off the wire, or nothing; `applyViewport` holds it to the contract's bounds. */
+function scaleParam(value: unknown): { scale?: number } {
+  return typeof value === 'number' && Number.isFinite(value) ? { scale: value } : {};
+}
+
+/** The scale a page is drawn at now, so a resize that did not ask for one (an agent's emulation) does not undo a watching screen's. */
+function scaleKept(page: Page): { scale?: number } {
+  const scale = viewports.get(pageId(page))?.scale;
+  return scale === undefined ? {} : { scale };
+}
+
 async function applyViewport(page: Page, viewport: Viewport): Promise<void> {
-  viewports.set(pageId(page), viewport);
+  // The ONE place the scale is decided (`cappedBrowserScale`): a worker that is handed a raw value (a remote one, an older daemon) lowers it
+  // the same way the daemon does. The page reports it as `devicePixelRatio`; everything else keeps its CSS pixels.
+  const scale = cappedBrowserScale(viewport.width, viewport.height, viewport.scale);
+  viewports.set(pageId(page), { width: viewport.width, height: viewport.height, ...(scale > 1 ? { scale } : {}) });
   await (await pageSession(page)).send('Emulation.setDeviceMetricsOverride', {
-    ...viewport,
-    deviceScaleFactor: 1,
+    width: viewport.width,
+    height: viewport.height,
+    deviceScaleFactor: scale,
     mobile: false,
   });
 }
@@ -982,11 +1007,12 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
   await session.send('Page.enable');
   await capture.write(page, async () => await applyViewport(page, viewport));
   await capture.prepareFrames(page).catch(() => rearm.refused());
+  const scale = viewports.get(id)?.scale ?? 1;
   await session.send('Page.startScreencast', {
     format: 'jpeg',
     quality: 50,
-    maxWidth: viewport.width,
-    maxHeight: viewport.height,
+    maxWidth: Math.round(viewport.width * scale),
+    maxHeight: Math.round(viewport.height * scale),
     everyNthFrame: 1,
   });
 }
@@ -1018,6 +1044,7 @@ async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, 
     dataBase64: pixels,
     width: Math.max(1, Math.round(width)),
     height: Math.max(1, Math.round(height)),
+    ...(viewport.scale === undefined ? {} : { scale: viewport.scale }),
     pageId: id,
     ackId: frameSerial,
   });
@@ -1352,7 +1379,11 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     }
     case 'resize': {
       const page = targetPage(params.pageId);
-      const viewport = { width: dimension(params.width, 'width'), height: dimension(params.height, 'height') };
+      const viewport = {
+        width: dimension(params.width, 'width'),
+        height: dimension(params.height, 'height'),
+        ...scaleParam(params.scale),
+      };
       await resizeTo(page, viewport);
       return await acted(page);
     }
@@ -1360,6 +1391,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       await startScreencast(targetPage(params.pageId), {
         width: dimension(params.width, 'width'),
         height: dimension(params.height, 'height'),
+        ...scaleParam(params.scale),
       });
       return {};
     case 'stopScreencast':

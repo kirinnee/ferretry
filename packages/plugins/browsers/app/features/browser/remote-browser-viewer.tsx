@@ -168,6 +168,8 @@ export function RemoteBrowserViewer({
 }: RemoteBrowserViewerProps) {
   const [displayState, setDisplayState] = useState<RemoteBrowserDisplayState>('idle');
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
+  // The scale the CURRENT picture was drawn at, kept with it: both change in one render, so the picture is never shown at a size that belongs to another.
+  const [frameScale, setFrameScale] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [frameRevision, setFrameRevision] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -466,6 +468,7 @@ export function RemoteBrowserViewer({
       // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
       arrivedFramesRef.current.set(nextUrl, frame.pageId);
       setFrameUrl(nextUrl);
+      setFrameScale(frame.scale);
       if (previousUrl !== null) {
         arrivedFramesRef.current.delete(previousUrl);
         revokeObjectUrl(previousUrl);
@@ -698,6 +701,8 @@ export function RemoteBrowserViewer({
           <img
             ref={imageRef}
             src={frameUrl}
+            // A picture drawn sharper than 1 is described as such, so its own size is its CSS size at once, with the frame, never a render later.
+            srcSet={frameScale === 1 ? undefined : `${frameUrl} ${String(frameScale)}x`}
             alt="Live remote browser frame"
             onLoad={event => {
               // The frame is on screen now, not when it arrived: only from here does input name its page.

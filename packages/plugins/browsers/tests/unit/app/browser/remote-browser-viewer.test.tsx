@@ -1005,6 +1005,26 @@ describe('RemoteBrowserViewer input', () => {
     expect(canvas.props.style).toMatchObject({ height: 480, maxHeight: 'none', maxWidth: 'none', width: 640 });
   });
 
+  it('describes a picture drawn sharper than 1 by its scale, so its own size is its CSS size', () => {
+    const { renderer, socket } = interactive({ fit: false });
+    const image = () => renderer.root.findByType('img');
+    // A frame at the ordinary scale needs no description: the picture is shown at its own size, as it always was.
+    expect(image().props.srcSet).toBeUndefined();
+
+    // A version-2 frame says how sharp it is; the image and its description change in the same render, never apart.
+    const sharp = new Uint8Array(8 + 6 + 2);
+    sharp.set([0x46, 0x59, 0x42, 0x46, 2, 0, 6, 8]);
+    sharp.set(new TextEncoder().encode('page-a'), 8);
+    sharp.set([1, 2], 14);
+    run(() => socket.emit('message', new MessageEvent('message', { data: sharp.buffer })));
+    expect(image().props.src).toBe('blob:frame');
+    expect(image().props.srcSet).toBe('blob:frame 2x');
+
+    // The next ordinary frame takes it back.
+    run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
+    expect(image().props.srcSet).toBeUndefined();
+  });
+
   it('maps Fit clicks from the displayed image rectangle, never the letterboxed container', async () => {
     const globals = globalThis as typeof globalThis & { ResizeObserver?: unknown };
     const previousResizeObserver = globals.ResizeObserver;

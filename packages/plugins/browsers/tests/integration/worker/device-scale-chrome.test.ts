@@ -1,0 +1,261 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
+import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
+import { REAL_WORKER } from '../../support/process-workers.ts';
+import { wallClock } from '../../support/wall-clock.ts';
+
+/**
+ * A PHONE WATCHING THE PAGE SHARPLY, AGAINST A REAL CHROME AND THE REAL WORKER.
+ *
+ * A screen with 2 or 3 device pixels per CSS pixel asks for a scale. The proof is of four things, all measured on real pixels:
+ *   - the frames come at that many pixels (a 1 px line is `scale` px thick) while their reported size stays in CSS pixels, and the page
+ *     itself reports the ratio as `devicePixelRatio`;
+ *   - a click at CSS coordinates lands on the same element at scale 1, 2 and 3;
+ *   - an agent's screenshots are the same size whoever is watching (the whole viewport, and one element);
+ *   - a viewport that would pass the pixel cap is drawn at a lower scale, never refused.
+ *
+ * Synthetic page; every listener is on an OS-chosen loopback port and no request leaves the machine.
+ */
+
+const WAIT_MS = 10_000;
+const PHONE = { width: 390, height: 700 } as const;
+/** Where the 1 CSS px hairline sits, and the two buttons a click must reach (CSS pixels). */
+const HAIRLINE = { top: 100, left: 20, width: 300 } as const;
+const BUTTONS = { a: { x: 80, y: 230 }, b: { x: 260, y: 330 } } as const;
+
+const PAGE = `<!doctype html><title>Scale</title><body style="margin:0;background:#fff">
+<div style="position:absolute;left:${String(HAIRLINE.left)}px;top:${String(HAIRLINE.top)}px;width:${String(HAIRLINE.width)}px;height:1px;background:#000"></div>
+<button id="a" style="position:absolute;left:20px;top:200px;width:120px;height:60px;margin:0" onclick="window.hit='a'">A</button>
+<button id="b" style="position:absolute;left:200px;top:300px;width:120px;height:60px;margin:0" onclick="window.hit='b'">B</button>
+</body>`;
+
+let root = '';
+let context: BrowserContext;
+let decodingBrowser: Browser;
+let decoder: Page;
+let client: BrowserWorkerClient;
+let site: ReturnType<typeof Bun.serve>;
+let pageId = '';
+let raw: Page;
+
+function viewer() {
+  const frames: BrowserScreencastFrame[] = [];
+  let wake: (() => void) | undefined;
+  return {
+    listener: (value: BrowserScreencastFrame) => {
+      frames.push(value);
+      wake?.();
+    },
+    /** The first frame from now on that satisfies `accept`: older frames in flight at a size change are skipped. */
+    async next(accept: (frame: BrowserScreencastFrame) => boolean, what: string): Promise<BrowserScreencastFrame> {
+      const from = frames.length;
+      const late = Bun.sleep(WAIT_MS).then(() => {
+        throw new Error(`no ${what} in ${String(WAIT_MS)} ms`);
+      });
+      const found = (async () => {
+        for (let seen = from; ; ) {
+          const frame = frames.slice(seen).find(accept);
+          if (frame !== undefined) return frame;
+          seen = frames.length;
+          await new Promise<void>(resolve => {
+            wake = resolve;
+          });
+        }
+      })();
+      return await Promise.race([late, found]);
+    },
+  };
+}
+
+/** What a picture holds, read by a browser that is not the worker's: its pixel size and the ink in a band of one column. */
+async function inspect(
+  base64: string,
+  mime: 'image/jpeg' | 'image/png',
+  band: { readonly x: number; readonly from: number; readonly to: number },
+): Promise<{ width: number; height: number; ink: number }> {
+  return await decoder.evaluate(
+    async ({ base64, mime, band }) => {
+      const image = new Image();
+      image.src = `data:${mime};base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Chromium did not provide a canvas decoder');
+      ctx.drawImage(image, 0, 0);
+      let ink = 0;
+      for (let y = Math.max(0, band.from); y < Math.min(image.height, band.to); y += 1) {
+        const [r = 255, g = 255, b = 255] = ctx.getImageData(band.x, y, 1, 1).data;
+        ink += 255 - (r + g + b) / 3;
+      }
+      return { width: image.width, height: image.height, ink: ink / 255 };
+    },
+    { base64, mime, band },
+  );
+}
+
+async function open(): Promise<void> {
+  pageId = (await client.newPage({ url: `http://127.0.0.1:${String(site.port)}/scale` })).actedPageId;
+  const page = context.pages().find(each => each.url().endsWith('/scale'));
+  if (page === undefined) throw new Error('the page did not open');
+  raw = page;
+  await raw.bringToFront();
+}
+
+async function click(at: { readonly x: number; readonly y: number }): Promise<void> {
+  const mouse = { kind: 'mouse', button: 'left', clickCount: 1, x: at.x, y: at.y } as const;
+  await client.dispatchInput(pageId, { ...mouse, type: 'mousePressed', buttons: 1 });
+  await client.dispatchInput(pageId, { ...mouse, type: 'mouseReleased', buttons: 0 });
+}
+
+const scaleOf = (frame: BrowserScreencastFrame): number => frame.scale ?? 1;
+
+describe('a screen that watches the page sharply', () => {
+  beforeAll(async () => {
+    const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
+    if (!executablePath) throw new Error('this proof needs a real Chromium on PATH');
+    root = await mkdtemp(join(tmpdir(), 'device-scale-chrome-'));
+    site = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(PAGE, { headers: { 'content-type': 'text/html' } }),
+    });
+    const args = ['--no-sandbox', '--no-proxy-server', '--disable-background-networking'];
+    context = await chromium.launchPersistentContext(join(root, 'profile'), {
+      executablePath,
+      headless: true,
+      viewport: null,
+      args: [...args, '--remote-debugging-port=0', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+    });
+    const cdp = Number((await Bun.file(join(root, 'profile', 'DevToolsActivePort')).text()).split('\n')[0]);
+    decodingBrowser = await chromium.launch({ executablePath, headless: true, args });
+    decoder = await decodingBrowser.newPage();
+    client = await BrowserWorkerClient.connect({
+      start: REAL_WORKER().start,
+      clock: wallClock(),
+      endpoint: `http://127.0.0.1:${String(cdp)}`,
+      stageDirectory: join(root, 'stage'),
+      environment: { HOME: process.env.HOME, PATH: process.env.PATH },
+      frameIntervalMs: 0,
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    if (pageId) await client?.closePage(pageId).catch(() => undefined);
+    await client?.close();
+    await context?.close();
+    await decodingBrowser?.close();
+    site?.stop(true);
+    if (root) await rm(root, { recursive: true, force: true });
+  });
+
+  it('draws a 1 px line twice or three times as thick, reports sizes in CSS pixels, and tells the page its ratio', async () => {
+    await open();
+    const seen = viewer();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      const inks: number[] = [];
+      for (const scale of [1, 2, 3]) {
+        if (scale > 1) await client.resize(pageId, { ...PHONE, scale });
+        const frame = await seen.next(
+          each => scaleOf(each) === scale && each.width === PHONE.width,
+          `frame at ${String(scale)}x`,
+        );
+        // The frame says its size in CSS pixels whatever it holds, and says its scale only when it is above 1.
+        expect(frame).toMatchObject({ width: PHONE.width, height: PHONE.height });
+        expect(frame.scale).toBe(scale === 1 ? undefined : scale);
+        const band = { x: Math.round(150 * scale), from: (HAIRLINE.top - 3) * scale, to: (HAIRLINE.top + 4) * scale };
+        const picture = await inspect(frame.dataBase64, 'image/jpeg', band);
+        expect([picture.width, picture.height]).toEqual([PHONE.width * scale, PHONE.height * scale]);
+        // The ink of a black line on white is its thickness, whatever a JPEG does to its edges: `scale` device pixels.
+        expect(picture.ink).toBeGreaterThan(scale * 0.6);
+        expect(picture.ink).toBeLessThan(scale * 1.4);
+        inks.push(picture.ink);
+        expect(await raw.evaluate(() => window.devicePixelRatio)).toBe(scale);
+      }
+      expect(inks[1]).toBeGreaterThan((inks[0] ?? 0) * 1.5);
+      expect(inks[2]).toBeGreaterThan((inks[1] ?? 0) * 1.2);
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  it('lands a click on the same element at scale 1, 2 and 3', async () => {
+    await open();
+    const seen = viewer();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      for (const scale of [1, 2, 3]) {
+        await client.resize(pageId, { ...PHONE, scale });
+        await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`);
+        for (const [name, at] of [
+          ['a', BUTTONS.a],
+          ['b', BUTTONS.b],
+        ] as const) {
+          await raw.evaluate(() => {
+            (window as unknown as { hit?: string }).hit = undefined;
+          });
+          await click(at);
+          expect(await raw.evaluate(() => (window as unknown as { hit?: string }).hit)).toBe(name);
+        }
+      }
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  it('gives an agent the same screenshot, of the whole viewport and of one element, whoever is watching', async () => {
+    await open();
+    const seen = viewer();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      const sizes: Array<{ viewport: [number, number]; element: [number, number] }> = [];
+      for (const scale of [1, 3]) {
+        await client.resize(pageId, { ...PHONE, scale });
+        await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`);
+        const whole = await client.screenshot(pageId);
+        const one = await client.screenshot(pageId, { target: { kind: 'selector', selector: '#b' } });
+        const dimensions = async (base64: string): Promise<[number, number]> => {
+          const picture = await inspect(base64, 'image/png', { x: 0, from: 0, to: 0 });
+          return [picture.width, picture.height];
+        };
+        sizes.push({
+          viewport: await dimensions(whole.screenshotBase64),
+          element: await dimensions(one.screenshotBase64),
+        });
+      }
+      expect(sizes[0]).toEqual({ viewport: [PHONE.width, PHONE.height], element: [120, 60] });
+      expect(sizes[1]).toEqual(sizes[0]);
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  it('lowers a scale that would pass the pixel cap to one that fits, and never refuses it', async () => {
+    await open();
+    const seen = viewer();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      await client.resize(pageId, { width: 1920, height: 1200, scale: 3 });
+      const frame = await seen.next(each => each.width === 1920, 'frame at the largest viewport');
+      expect(scaleOf(frame)).toBe(1);
+      expect((await inspect(frame.dataBase64, 'image/jpeg', { x: 0, from: 0, to: 0 })).width).toBe(1920);
+      expect(await raw.evaluate(() => window.devicePixelRatio)).toBe(1);
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+});
