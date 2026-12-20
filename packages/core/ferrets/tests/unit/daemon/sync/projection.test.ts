@@ -80,6 +80,17 @@ describe('fleetWindow', () => {
     expect((window.document as Record<string, unknown>).a).toBe(fleetRow(must(running[0])));
   });
 
+  test('a window that left rows out keeps saying so until everything fits with a tenth to spare', () => {
+    const whole = fleetWindow(summaries);
+    const bytes = JSON.stringify(whole.document).length;
+    // Fits, but not by a tenth: a window that was cut stays cut. A fresh one is whole. With room to spare it lets go.
+    const tight = Math.ceil(bytes / 0.95);
+    expect(fleetWindow(summaries, tight, true).more).toBe(true);
+    expect(fleetWindow(summaries, tight, false).more).toBe(false);
+    expect(fleetWindow(summaries, Math.ceil(bytes / 0.5), true).more).toBe(false);
+    expect(fleetWindow(summaries, tight, true).document).toEqual(whole.document);
+  });
+
   test('past the bound the stopped ones are left out first, then the older running ones, and more says so', () => {
     expect(ids(rowBytes * 2 + 60)).toEqual(['b', 'a']);
     expect(ids(rowBytes + 30)).toEqual(['b']);

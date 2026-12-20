@@ -62,7 +62,7 @@ export class FerretSyncSources {
 
   #read(object: string): JsonValue | undefined {
     if (object === FLEET_OBJECT) {
-      const window = fleetWindow(this.deps.live());
+      const window = fleetWindow(this.deps.live(), undefined, this.#fleetMore);
       this.#fleetMore = window.more;
       return window.document;
     }

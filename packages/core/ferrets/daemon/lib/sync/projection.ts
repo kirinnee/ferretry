@@ -49,6 +49,9 @@ export function ferretStatus(summary: FerretSummary): JsonValue {
  */
 export const FLEET_WINDOW_MAX_BYTES = 24 * 1024;
 
+/** Once rows were left out, the window says so until what it holds is under this share of its size: the flag must not flap at the edge. */
+export const FLEET_WINDOW_RELEASE = 0.9;
+
 export interface FleetWindow {
   /** The rows that fit, by ferret id. */
   readonly document: JsonValue;
@@ -61,8 +64,15 @@ export interface FleetWindow {
  * stopped one, then the pinned stopped ones before the rest, newest first within each, and rows are taken until the next
  * one would pass `maxBytes`. So a stopped row in the window proves every running ferret is in it (a device that must not
  * miss a running one reads exactly that), and a pinned stopped ferret is the first to be kept after them.
+ *
+ * `wasMore`: rows were left out the last time. Every flip is told to every device with a whole reset, so a window at its edge
+ * keeps saying so until everything fits with a tenth to spare.
  */
-export function fleetWindow(summaries: readonly FerretSummary[], maxBytes = FLEET_WINDOW_MAX_BYTES): FleetWindow {
+export function fleetWindow(
+  summaries: readonly FerretSummary[],
+  maxBytes = FLEET_WINDOW_MAX_BYTES,
+  wasMore = false,
+): FleetWindow {
   const newest = [...summaries].reverse();
   const stopped = newest.filter(summary => summary.state === 'stopped');
   const ranked = [
@@ -78,5 +88,5 @@ export function fleetWindow(summaries: readonly FerretSummary[], maxBytes = FLEE
     if (bytes > maxBytes) return { document, more: true };
     document[summary.id] = row;
   }
-  return { document, more: false };
+  return { document, more: wasMore && bytes > maxBytes * FLEET_WINDOW_RELEASE };
 }

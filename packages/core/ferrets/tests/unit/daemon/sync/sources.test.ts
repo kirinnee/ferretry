@@ -211,4 +211,27 @@ describe('a window that fills up while a device follows it', () => {
     expect(told.version.seq).toBe(after.version.seq);
     expect(told.version.seq).toBeGreaterThan(fleet.length + 1);
   });
+
+  test('at the edge the flag does not flap: twenty times in and out is at most two resets', () => {
+    const { sources, registry, tick } = rig();
+    for (const one of many(0, 70)) registry.put(one);
+    sources.fleet.snapshot('fleet:rows', 100_000);
+    const fleet = heard(sources.fleet, 'fleet:rows');
+    let edge = 0;
+    for (; edge < 200 && !must(sources.fleet.snapshot('fleet:rows', 100_000)).more; edge += 1) {
+      registry.put(record(`stopped-${String(edge).padStart(3, '0')}`, { state: 'stopped' }));
+      tick();
+    }
+    const last = ferretId(`stopped-${String(edge - 1).padStart(3, '0')}`);
+    for (let again = 0; again < 20; again += 1) {
+      registry.remove(last);
+      tick();
+      registry.put(record(last, { state: 'stopped' }));
+      tick();
+    }
+    const seqs = fleet.map(one => one.version.seq);
+    const resets = seqs.filter((seq, at) => at > 0 && seq - (seqs[at - 1] ?? 0) > 1).length;
+    expect(must(sources.fleet.snapshot('fleet:rows', 100_000)).more).toBe(true);
+    expect(resets).toBeLessThanOrEqual(2);
+  });
 });
