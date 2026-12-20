@@ -1149,6 +1149,50 @@ describe('the app-server link: defaults', () => {
 });
 
 describe('the app-server link: ordering at the start', () => {
+  it('should apply the reconnect gap before a new-socket item start on either side of the snapshot', async () => {
+    // Arrange: a new item begins before resume answers, and its first delta follows the reply in the same read.
+    const w = await world();
+    await ready(w);
+    const thread = w.server.threads.get(FERRET_THREAD)!;
+    thread.status = 'active';
+    thread.turns = [{ id: 'active-turn', status: 'inProgress' }];
+    w.server.beforeReplies.set('thread/resume', () =>
+      w.server.notify('item/started', {
+        threadId: FERRET_THREAD,
+        turnId: 'active-turn',
+        item: { type: 'agentMessage', id: 'new-item', text: '' },
+      }),
+    );
+    w.server.followUps.set('thread/resume', () =>
+      w.server.notify('item/agentMessage/delta', {
+        threadId: FERRET_THREAD,
+        turnId: 'active-turn',
+        itemId: 'new-item',
+        delta: 'fresh words',
+      }),
+    );
+
+    // Act
+    w.server.dropClients();
+    await until(() => w.link.state === 'down', 'the old socket to close');
+    await w.clock.advance(100);
+    await until(() => w.seen.some(event => event.type === 'agent-delta'), 'the new-socket delta');
+
+    // Assert: the snapshot stays between the start and delta, and the gap never erases that fresh item.
+    should(w.seen.map(event => event.type)).deepEqual([
+      'thread-snapshot',
+      'reconnected',
+      'item-started',
+      'thread-snapshot',
+      'agent-delta',
+    ]);
+    const actual = threadView(reduceAll(emptyView, w.seen), FERRET_THREAD);
+    should(actual?.drafts.map(draft => ({ id: draft.itemId, text: draft.text }))).deepEqual([
+      { id: 'new-item', text: 'fresh words' },
+    ]);
+    should(actual?.missedDeltas).equal(0);
+  });
+
   it('should let the authoritative resume snapshot replace older status and turn notifications', async () => {
     const w = await world({ start: false });
     w.server.beforeReplies.set('thread/resume', () => {

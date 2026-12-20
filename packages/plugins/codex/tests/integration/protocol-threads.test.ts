@@ -92,6 +92,28 @@ function subject(resolve: () => Promise<typeof binding | undefined> = async () =
 }
 
 describe('shared Codex protocol threads', () => {
+  test('aborting a waiting reader settles it without cancelling another reader or the shared link', async () => {
+    const started = Promise.withResolvers<void>();
+    const link = new Link();
+    link.snapshot = false;
+    const manager = new CodexProtocolConnections({
+      generation: async () => 'launch-1',
+      resolve: async () => binding,
+      open: () => Object.assign(link, { start: () => started.resolve() }),
+    });
+    cleanups.push(() => manager.close());
+    const controller = new AbortController();
+    const first = manager.thread(F, controller.signal);
+    const second = manager.thread(F, new AbortController().signal);
+    await started.promise;
+    controller.abort();
+    expect(await Promise.race([first, Bun.sleep(100).then(() => 'still pending')])).toBeUndefined();
+    expect(link.stops).toBe(0);
+    await link.emit({ type: 'thread-snapshot', threadId: binding.threadId, status: 'idle', flags: [] });
+    expect(await second).toBeDefined();
+    expect(await manager.thread(F, new AbortController().signal)).toBe(await second);
+  });
+
   test('concurrent readers share one proxy and one immutable, thread-filtered view', async () => {
     const { subject: manager, links } = subject();
     const signal = new AbortController().signal;

@@ -15,6 +15,59 @@ async function until(predicate: () => boolean | Promise<boolean>): Promise<void>
   }
 }
 
+test('a refused resume bounds each draft read while the shared connection retries and later recovers', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-draft-refused-'));
+  const server = await FakeAppServer.start(join(dir, 'app.sock'));
+  const proxy = fakeProxy(server);
+  const box = registeredCodex(proxy.port.start);
+  const threadId = 'native-refused';
+  server.addThread(threadId);
+  server.refusing.set('thread/resume', { code: -32600, message: 'rollout not ready' });
+  try {
+    box.channel('protocol');
+    const harness = box.build();
+    const spec = { ...box.spec(), runtime: 'runtime' };
+    await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
+    box.files.set(
+      `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
+      JSON.stringify({ type: 'session_meta', payload: { id: threadId, cwd: spec.folder } }) + '\n',
+    );
+    const signal = new AbortController().signal;
+    let settled = false;
+    const reading = harness.replyDraft!(spec.ferret, signal).then(draft => {
+      settled = true;
+      return draft;
+    });
+    // A deadline guards the regression itself; it does not abort the reader or stop the shared link.
+    const deadline = AbortSignal.timeout(2_000);
+    while (!settled && !deadline.aborted) await new Promise<void>(resolve => setImmediate(resolve));
+    expect(settled).toBe(true);
+    expect(await reading).toBeUndefined();
+    expect(proxy.proxies.length).toBeGreaterThan(1);
+
+    server.refusing.delete('thread/resume');
+    await until(() => server.resumed.includes(threadId));
+    server.notify('turn/started', { threadId, turn: { id: 'recovered-turn', status: 'inProgress' } });
+    server.notify('item/started', {
+      threadId,
+      turnId: 'recovered-turn',
+      item: { id: 'recovered-item', type: 'agentMessage', text: '' },
+    });
+    server.notify('item/agentMessage/delta', {
+      threadId,
+      turnId: 'recovered-turn',
+      itemId: 'recovered-item',
+      delta: 'recovered reply',
+    });
+    await until(async () => (await harness.replyDraft!(spec.ferret, signal))?.text === 'recovered reply');
+  } finally {
+    await box.stopDaemon();
+    box.cleanup();
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
 test('production wiring joins only the proved launch thread, streams drafts and releases its proxy on daemon stop', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'codex-draft-'));
   const server = await FakeAppServer.start(join(dir, 'app.sock'));
