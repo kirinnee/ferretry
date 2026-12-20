@@ -1,4 +1,4 @@
-import { composeFeatures } from '@ferretry/kernel/manifest';
+import { composeWardenFeatures } from './lib/feature-routes.ts';
 import features from './generated/features.ts';
 import { createWardenShared } from './features/shared.ts';
 import type { WardenArmed, WardenContribution } from './features/types.ts';
@@ -13,13 +13,13 @@ export function createWardenSubsystem(host: WardenHost): WardenApi {
     id: feature.id,
     ...feature.register(context),
   }));
-  const { port } = composeFeatures<typeof context, WardenApi>(
-    'warden',
+  const { port, routes } = composeWardenFeatures<typeof context, WardenApi>(
     registered.map(feature => ({ id: feature.id, register: () => feature })),
     context,
   );
   return {
     ...port,
+    routes,
     arm: () => {
       let stopped = false;
       const armed: WardenArmed[] = registered

@@ -8,6 +8,7 @@ import { wardenSignalTrigger } from './lib/triggers.ts';
 import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
+import { mergeWardenRoutes } from './lib/feature-routes.ts';
 import { kernelSecretSender } from './adapters/index.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
@@ -102,7 +103,7 @@ export default implementDaemon(manifest, {
     });
 
     return {
-      routes: wardenRoutes(subsystem, ferrets, subsystem.dialogs),
+      routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), subsystem.routes),
       provides: {
         decisions,
         warden: {
