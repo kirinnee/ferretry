@@ -1432,3 +1432,12 @@ it('incomplete ordinary cause evidence is refused and recorded once, without a r
   should(h.resumed).have.length(0);
   should(h.leads).have.length(1);
 });
+
+it('equal launch and handoff wall times never invent a later launch', async () => {
+  const h = rebootHarness(
+    { a: [gone()] },
+    { boot: { ...boot, causes: () => [{ act: 'start', bootId: 'boot-1', at: ago(60) }] } },
+  );
+  await run(h, [rebootView('a')]);
+  should(h.resumed).have.length(1);
+});

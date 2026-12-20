@@ -517,7 +517,7 @@ export class WardenReviveService {
       askedAt !== undefined &&
       last?.act !== 'stop' &&
       last?.at !== undefined &&
-      Date.parse(last.at) >= Date.parse(askedAt)
+      Date.parse(last.at) > Date.parse(askedAt)
     )
       return { kind: 'held', why: 'somebody launched it after the boot handoff, so that obligation is closed' };
     return judgeCauses(read, await bootNow);
