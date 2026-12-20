@@ -2,6 +2,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  HIDDEN_IN_LINE,
+  holdsCredential,
   RegistryMcpSetupSchema,
   type RegistryFindRead,
   type RegistryFindReader,
@@ -117,11 +119,14 @@ function packageSetup(pkg: z.infer<typeof Package>, review: RegistryReviewEntry[
     if (input.isSecret === true && input.value !== undefined)
       return no('This entry contains a secret value instead of a placeholder, so it cannot be installed.');
     env[input.name] = input.value ?? `\${secret:${input.name}}`;
-    const suggested = input.default ?? input.placeholder;
+    const suggested = input.isSecret === true ? undefined : (input.default ?? input.placeholder);
     if (suggested !== undefined)
       review.push({
         label: `${input.name} suggestion`,
-        text: `${suggested}\nShown only; never filled in automatically.`,
+        text:
+          HIDDEN_IN_LINE.test(suggested) || holdsCredential(suggested)
+            ? 'A suggestion was left out because it holds hidden characters or looks like a key.'
+            : `${suggested}\nShown only; never filled in automatically.`,
         document: false,
       });
   }

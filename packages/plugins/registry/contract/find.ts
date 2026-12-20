@@ -18,7 +18,12 @@ import { RegistryPublishedKindSchema } from './items/package.ts';
 import { DaemonIdSchema, InstantSchema } from './wire/foreign.ts';
 import { HIDDEN_IN_LINE, SharedRegistryIdSchema, SharedRegistryItemIdSchema } from './wire/shared-registry.ts';
 import type { RegistryMcpSetup, RegistryReviewEntry } from './wire/index.ts';
-export { RegistryMcpSetupSchema, type RegistryMcpSetup } from './wire/shared-registry.ts';
+export {
+  HIDDEN_IN_LINE,
+  holdsCredential,
+  RegistryMcpSetupSchema,
+  type RegistryMcpSetup,
+} from './wire/shared-registry.ts';
 export type { RegistryReviewEntry } from './wire/shared-registry-review.ts';
 
 export const REGISTRY_FIND_DEFAULT_LIMIT = 50;

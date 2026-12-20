@@ -19,6 +19,37 @@ const pkg = (extra: Record<string, unknown> = {}) => ({
 });
 
 describe('public MCP exact-version interpretation', () => {
+  test.each(['default', 'placeholder'])('a secret %s is never returned as review text', field => {
+    const marker = 'private-suggestion-do-not-show';
+    const result = read({
+      packages: [pkg({ environmentVariables: [{ name: 'KEY', isSecret: true, [field]: marker }] })],
+    });
+    expect(result.kind).toBe('setup');
+    expect(JSON.stringify(result)).not.toContain(marker);
+  });
+  test.each(['hidden\u202evalue', 'two\nlines', `sk-${'a'.repeat(48)}`])(
+    'an unsafe non-secret suggestion is omitted: %#',
+    suggestion => {
+      const result = read({ packages: [pkg({ environmentVariables: [{ name: 'OPTION', default: suggestion }] })] });
+      expect(result.kind).toBe('setup');
+      if (result.kind !== 'setup') throw new Error(result.sentence);
+      expect(result.review).toEqual([
+        {
+          label: 'OPTION suggestion',
+          text: 'A suggestion was left out because it holds hidden characters or looks like a key.',
+          document: false,
+        },
+      ]);
+      expect(JSON.stringify(result)).not.toContain(JSON.stringify(suggestion).slice(1, -1));
+    },
+  );
+  test('a plain non-secret suggestion remains review text only', () => {
+    const result = read({ packages: [pkg({ environmentVariables: [{ name: 'OPTION', placeholder: 'read-only' }] })] });
+    expect(result.kind).toBe('setup');
+    if (result.kind !== 'setup') throw new Error(result.sentence);
+    expect(result.review[0]?.text).toBe('read-only\nShown only; never filled in automatically.');
+    expect(JSON.stringify(result.setup)).not.toContain('read-only');
+  });
   test('asks by encoded name and exact version, never latest', () => {
     expect(mcpRegistryVersionAddress('io.example/weather', '1.2.3+build')).toBe(
       'https://registry.modelcontextprotocol.io/v0.1/servers/io.example%2Fweather/versions/1.2.3%2Bbuild',
@@ -72,7 +103,7 @@ describe('public MCP exact-version interpretation', () => {
       args: ['-y', '@example/weather@1.2.3', '--mode=read', 'docs'],
       env: { WEATHER_KEY: `\${secret:WEATHER_KEY}` },
     });
-    expect(result.review[0]?.text).toContain('choose-your-own');
+    expect(result.review).toEqual([]);
     expect(JSON.stringify(result.setup)).not.toContain('choose-your-own');
   });
   test.each(['deleted', 'deprecated'])('gone: %s', status => {
