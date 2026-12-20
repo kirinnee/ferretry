@@ -313,6 +313,11 @@ export function FerretListBody({
         </p>
       ) : null}
       {locked ? lockedLine : null}
+      {read.partial === true ? (
+        <p className="fy-sbar__empty" data-sbar-partial="" role="status">
+          Older or other ferrets may be missing.
+        </p>
+      ) : null}
       {showStopped && extras.olderOffered ? (
         <div className="fy-sbar__empty" data-sbar-older="">
           <p className="m-0">Older stopped ferrets are not shown.</p>

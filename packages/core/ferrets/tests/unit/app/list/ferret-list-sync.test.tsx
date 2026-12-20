@@ -172,6 +172,21 @@ describe('the list over a copy', () => {
     expect(root.querySelector('[data-sbar-load-older]')).not.toBeNull();
   });
 
+  it('an offline cold open still draws the saved window when the full read fails, with its time and a line that some may be missing', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('running')], { status: 'stale', asOf: now - 3_600_000, more: true });
+    fake.setLink('waiting');
+    const daemon = listDaemon([]);
+    daemon.failWith = new Error('Offline');
+    const root = await draw(fake, daemon);
+    expect(daemon.reads).toBe(1);
+    expect(ids(root)).toEqual(['running']);
+    expect(root.textContent).toContain('As of');
+    expect(root.querySelector('[data-sbar-link="lost"]')?.textContent).toContain('Can’t reach this machine');
+    expect(root.querySelector('[data-sbar-partial]')?.textContent).toBe('Older or other ferrets may be missing.');
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('offers nothing about older ferrets while stopped ones are hidden', async () => {
     const fake = fakeSync();
     fake.setFleet([F('a-1'), F('s-1', { state: 'stopped' })], { more: true });

@@ -159,5 +159,19 @@ export function useFerretList(
     });
   if (fromSync && !slow) return answer({ kind: 'loading' });
   const read = polled.read;
+  // A saved window that cannot be completed (the machine cannot be asked for the rest) is still drawn, with its time and the
+  // line that some may be missing: a failed read never replaces rows by an error.
+  if (syncOn && gated && read.kind === 'failed' && fleet.kind === 'ready')
+    return answer({
+      kind: 'ready',
+      ferrets: fleet.ferrets,
+      stale: false,
+      ...(fleet.heldAt === undefined ? {} : { heldAt: fleet.heldAt }),
+      via: 'sync',
+      generation: fleet.generation,
+      more: true,
+      partial: true,
+      link: fleet.link === 'live' ? 'lost' : fleet.link,
+    });
   return answer(read.kind === 'ready' ? { ...read, via: 'polled', generation: 0, more: false, link: 'live' } : read);
 }
