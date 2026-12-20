@@ -1866,9 +1866,11 @@ async function bootLocked(
         stopWatching?.();
         watched?.cancel();
         watched = undefined;
-        await hosted.stop();
+        // Ended alongside the jobs, not before them: an await here would put the jobs' stop deadline a turn later.
+        const endHosted = hosted.stop();
         trace.push('stop:jobs');
         await jobs.stop();
+        await endHosted;
         receipts.close();
         // An open still in progress is waited for, so no worker thread outlives the host.
         await receiptOpening?.then(
