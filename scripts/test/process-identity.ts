@@ -14,11 +14,11 @@
  * - {@link namespaceToken}: the process table a pid is meaningful in (`/proc/self/ns/pid` and the boot id on Linux; one
  *   host-wide token elsewhere). A record made in another table says nothing about a pid here.
  */
-import { existsSync, readFileSync, readlinkSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 export type Lookup =
-  | { readonly state: 'running'; readonly start: string }
+  | { readonly state: 'running'; readonly start: string; readonly parent?: number }
   | { readonly state: 'gone' }
   | { readonly state: 'unknown' };
 
@@ -40,16 +40,101 @@ export function lookup(pid: number): Lookup {
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
     const start = fields[19];
     if (start === undefined || start === '') return { state: 'unknown' };
-    return fields[0] === 'Z' || fields[0] === 'X' ? { state: 'gone' } : { state: 'running', start };
+    return fields[0] === 'Z' || fields[0] === 'X'
+      ? { state: 'gone' }
+      : { state: 'running', start, parent: Number(fields[1]) };
   }
-  const listed = spawnSync('/bin/ps', ['-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  const listed = spawnSync('/bin/ps', ['-o', 'ppid=', '-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
+    encoding: 'utf8',
+  });
   if (listed.error !== undefined || listed.status === null) return { state: 'unknown' };
   const words = (listed.stdout ?? '').trim().split(/\s+/u).filter(Boolean);
   // `ps` answers 1 with nothing for a pid that is not there.
   if (words.length === 0) return listed.status === 1 ? { state: 'gone' } : { state: 'unknown' };
   if (listed.status !== 0) return { state: 'unknown' };
-  if ((words[0] ?? '').startsWith('Z')) return { state: 'gone' };
-  return words.length > 1 ? { state: 'running', start: words.slice(1).join('_') } : { state: 'unknown' };
+  if ((words[1] ?? '').startsWith('Z')) return { state: 'gone' };
+  return words.length > 2
+    ? { state: 'running', start: words.slice(2).join('_'), parent: Number(words[0]) }
+    : { state: 'unknown' };
+}
+
+/** One process of a snapshot: who it is, whose child it was and what it runs, all read together. */
+export interface TableRow extends Identified {
+  readonly ppid: number;
+  /** The argument list with its boundaries, where the host has a native source for it (`/proc`); absent elsewhere. */
+  readonly words?: readonly string[];
+  /** The command line as one string, for a message and for the hosts with no argument list. */
+  readonly args: string;
+}
+
+/** Thrown when the process table cannot be listed: a sweep that saw nothing has not swept. */
+export class UnreadableTableError extends Error {}
+
+/** One row, its identity read on both sides of its command line so a pid reused between them is no row at all. */
+function procRow(pid: number): TableRow | undefined {
+  const before = lookup(pid);
+  if (before.state !== 'running' || before.parent === undefined) return undefined;
+  let words: string[];
+  try {
+    words = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+  } catch {
+    return undefined;
+  }
+  if (words.at(-1) === '') words.pop();
+  const after = lookup(pid);
+  if (after.state !== 'running' || after.start !== before.start || after.parent !== before.parent) return undefined;
+  return { pid, ppid: before.parent, start: before.start, words, args: words.join(' ') };
+}
+
+/** Every process with its identity, parent and command line, taken in one pass. */
+export function processTable(): readonly TableRow[] {
+  if (procfs())
+    return readdirSync('/proc')
+      .filter(entry => /^\d+$/u.test(entry))
+      .flatMap(entry => procRow(Number(entry)) ?? []);
+  const listed = spawnSync('/bin/ps', ['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'args='], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (listed.error !== undefined || listed.status !== 0) throw new UnreadableTableError('ps could not list processes');
+  // `lstart` is five words ("Mon Dec 20 10:00:00 2026"), joined as `lookup` joins them.
+  return listed.stdout.split('\n').flatMap(line => {
+    const [, pid, ppid, start, args = ''] =
+      /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/u.exec(line) ?? [];
+    return pid === undefined || ppid === undefined || start === undefined
+      ? []
+      : [{ pid: Number(pid), ppid: Number(ppid), start: start.split(/\s+/u).join('_'), args }];
+  });
+}
+
+/**
+ * The processes of `table` that descend from `top`, proven. A row's `ppid` is a number, and a number is reused, so each
+ * child is read AGAIN (same start, same parent) and its parent is then read again too: the parent held that pid on both
+ * sides of the read that named it. Any change drops that process and everything under it, and a `top` that changed
+ * drops them all.
+ */
+export function provenDescendants(
+  table: readonly TableRow[],
+  top: Identified,
+  look: (pid: number) => Lookup = lookup,
+): readonly Identified[] {
+  if (!stillRuns(top, look)) return [];
+  const found: Identified[] = [];
+  const seen = new Set([top.pid]);
+  const parents: Identified[] = [top];
+  for (const parent of parents) {
+    for (const row of table) {
+      if (row.ppid !== parent.pid || seen.has(row.pid)) continue;
+      const now = look(row.pid);
+      if (now.state !== 'running' || now.start !== row.start || now.parent !== parent.pid) continue;
+      if (!stillRuns(parent, look)) break;
+      seen.add(row.pid);
+      const child = { pid: row.pid, start: row.start };
+      found.push(child);
+      parents.push(child);
+    }
+  }
+  return stillRuns(top, look) ? found : [];
 }
 
 /** When the process under `pid` started, or `undefined` when it is not running (or cannot be told). */

@@ -6,10 +6,14 @@ import {
   lookup,
   namespaceToken,
   ownerStatus,
+  processTable,
+  provenDescendants,
   signalIfSame,
   startOf,
   stillRuns,
+  type TableRow,
 } from './process-identity.ts';
+import { socketOf } from './tmux-sweep.ts';
 
 const children: number[] = [];
 
@@ -87,6 +91,63 @@ describe('signalling by identity', () => {
     expect(signalIfSame({ pid, start }, 'SIGKILL')).toBe('sent');
     for (let waited = 0; waited < 5_000 && stillRuns({ pid, start }); waited += 50) await Bun.sleep(50);
     expect(stillRuns({ pid, start })).toBe(false);
+  });
+});
+
+describe('one snapshot', () => {
+  test('gives each process its identity, its parent and its own arguments together', () => {
+    const pid = sleeper();
+    const row = processTable().find(each => each.pid === pid);
+    expect(row).toMatchObject({ pid, ppid: process.pid, start: startOf(pid) });
+    expect(row?.args).toContain('sleep 300');
+  });
+
+  const row = (pid: number, ppid: number, start: string): TableRow => ({ pid, ppid, start, args: '' });
+  /** A table read later: every pid with its start and parent as they are NOW. */
+  const now =
+    (rows: Record<number, [string, number]>) =>
+    (pid: number): Lookup => {
+      const found = rows[pid];
+      return found === undefined ? { state: 'gone' } : { state: 'running', start: found[0], parent: found[1] };
+    };
+  const table = [row(10, 1, 'a'), row(11, 10, 'b'), row(12, 11, 'c'), row(20, 1, 'd')];
+  const top = { pid: 10, start: 'a' };
+  const pids = (look: (pid: number) => Lookup) => provenDescendants(table, top, look).map(each => each.pid);
+
+  test('accepts the descendants of a server that is still the same process', () => {
+    expect(pids(now({ 10: ['a', 1], 11: ['b', 10], 12: ['c', 11], 20: ['d', 1] }))).toEqual([11, 12]);
+  });
+
+  test('accepts NOTHING when the server changed: its number is another process, whose children are not its own', () => {
+    expect(pids(now({ 10: ['z', 1], 11: ['b', 10], 12: ['c', 11] }))).toEqual([]);
+    expect(pids(now({ 11: ['b', 10], 12: ['c', 11] }))).toEqual([]);
+  });
+
+  test('drops a child that changed or moved to another parent, and everything under it', () => {
+    expect(pids(now({ 10: ['a', 1], 11: ['z', 10], 12: ['c', 11] }))).toEqual([]);
+    expect(pids(now({ 10: ['a', 1], 11: ['b', 1], 12: ['c', 11] }))).toEqual([]);
+    expect(pids(now({ 10: ['a', 1], 11: ['b', 10], 12: ['z', 11] }))).toEqual([11]);
+  });
+
+  test('drops what was read while the server changed under it', () => {
+    let reads = 0;
+    const look = now({ 10: ['a', 1], 11: ['b', 10], 12: ['c', 11] });
+    // The server answers as itself at first, and as another process from its third read on.
+    expect(pids(pid => (pid === 10 && ++reads > 2 ? { state: 'running', start: 'z', parent: 1 } : look(pid)))).toEqual(
+      [],
+    );
+  });
+});
+
+describe('the socket a tmux argument list names', () => {
+  test('is the `-S` among tmux’s own options, and nothing after its command', () => {
+    expect(socketOf(['tmux', '-S', '/tmp/r/s', 'new-session'])).toBe('/tmp/r/s');
+    expect(socketOf(['/usr/bin/tmux', '-f', '/dev/null', '-u', '-S/tmp/r/s'])).toBe('/tmp/r/s');
+    expect(socketOf(['tmux', 'send-keys', 'x -S /tmp/r/s'])).toBeUndefined();
+    expect(socketOf(['tmux', 'new-session', '-S', '/tmp/r/s'])).toBeUndefined();
+    expect(socketOf(['tmux', '-Z', '-S', '/tmp/r/s'])).toBeUndefined();
+    expect(socketOf(['bash', '-S', '/tmp/r/s'])).toBeUndefined();
+    expect(socketOf(['tmux', '-S'])).toBeUndefined();
   });
 });
 
