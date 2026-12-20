@@ -47,7 +47,7 @@ function isCountable(value: number | undefined): value is number {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** One turn's usage as pricing wants it. `inputTokens` is the GROSS input: cache reads and writes are subsets of it. */
+/** One turn's usage as pricing wants it: `inputTokens` is the UNCACHED input and the cache counts stand beside it (`TurnUsage`). */
 export function turnTokenUsage(turn: TurnUsage): AnalyticsTokenUsage {
   const cacheWrite = turn.cacheWriteTokens ?? 0;
   return {
@@ -85,10 +85,9 @@ function foldTurnUsage(
   const models = new Set<string>();
   for (const turn of evidence) {
     const figures = [turn.inputTokens, turn.outputTokens, turn.cacheReadTokens ?? 0, turn.cacheWriteTokens ?? 0];
-    // A negative or fractional token count is not a small error, it is a record this daemon does not understand.
+    // A negative or fractional token count is not a small error, it is a record this daemon does not understand. A
+    // cache count larger than the input is NOT one: input is uncached only, so real turns read far more than they send.
     if (!figures.every(isCountable)) return { kind: 'refused', reason: 'ambiguous_token_accounting' };
-    if ((turn.cacheReadTokens ?? 0) + (turn.cacheWriteTokens ?? 0) > turn.inputTokens)
-      return { kind: 'refused', reason: 'ambiguous_token_accounting' };
     input += turn.inputTokens;
     output += turn.outputTokens;
     cachedRead += turn.cacheReadTokens ?? 0;

@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { type McpInventoryServer, mcpProjectSubject } from '../../../contract/index.ts';
+import { type McpInventoryServer, mcpProjectSubject, sha256Hex } from '../../../contract/index.ts';
 import should from 'should';
 import { McpInventoryRefusal, McpInventoryService } from '../../../daemon/lib/inventory/service.ts';
 import { mcpInventoryFolders } from '../../../daemon/lib/inventory/folders.ts';
@@ -21,6 +21,86 @@ const byName = (servers: readonly McpInventoryServer[], name: string, scope?: st
 };
 
 describe('McpInventoryService', () => {
+  it('keeps a full opaque definition id stable only within its injected daemon key', async () => {
+    // Arrange: fixed, obviously fake process keys, created only for this test.
+    const files = new Map<string, unknown>([
+      [
+        `${CLAUDE_HOME}/.claude.json`,
+        {
+          mcpServers: {
+            first: { url: 'https://mcp.example/mcp' },
+            alias: { url: 'https://mcp.example/mcp' },
+          },
+        },
+      ],
+    ]);
+    const deps = inventoryWorld(files).deps;
+    const subject = new McpInventoryService({ ...deps, definitionKey: new Uint8Array(32).fill(1) });
+    const otherDaemon = new McpInventoryService({ ...deps, definitionKey: new Uint8Array(32).fill(2) });
+
+    // Act
+    const actual = await subject.machine();
+    const again = await subject.machine();
+    const other = await otherDaemon.machine();
+
+    // Assert
+    const identity = byName(actual.servers, 'first').definitionId;
+    should(identity).match(/^[a-f0-9]{64}$/u);
+    should(identity).not.equal(sha256Hex('url:https://mcp.example/mcp'));
+    should(identity).not.equal(byName(other.servers, 'first').definitionId);
+    should(identity).equal(byName(actual.servers, 'alias').definitionId);
+    should(identity).equal(byName(again.servers, 'first').definitionId);
+  });
+  it('identifies definitions using the catalog rule before redacting programs and addresses', async () => {
+    // Arrange
+    const files = new Map<string, unknown>([
+      [
+        `${CLAUDE_HOME}/.claude.json`,
+        {
+          mcpServers: {
+            notes: { command: 'npx', args: ['package-a'] },
+            alias: { command: 'npx', args: ['package-a'] },
+            first: { url: 'https://mcp.example/mcp?account=one' },
+            second: { url: 'https://mcp.example/mcp?account=two' },
+            firstAlias: { url: 'HTTPS://MCP.EXAMPLE/mcp?account=one#ignored' },
+          },
+        },
+      ],
+      [`${CODEX_HOME}/config.toml`, { mcp_servers: { notes: { command: 'npx', args: ['package-b'] } } }],
+    ]);
+    const subject = new McpInventoryService(inventoryWorld(files).deps);
+
+    // Act
+    const actual = await subject.machine();
+    const notes = actual.servers.filter(server => server.name === 'notes');
+
+    // Assert
+    should(notes).have.length(2);
+    should(notes[0]?.definitionId).match(/^[a-f0-9]{64}$/u);
+    should(notes[0]?.definitionId).not.equal(notes[1]?.definitionId);
+    should(byName(actual.servers, 'alias').definitionId).equal(notes[0]?.definitionId);
+    should(byName(actual.servers, 'first').definitionId).not.equal(byName(actual.servers, 'second').definitionId);
+    should(byName(actual.servers, 'first').definitionId).equal(byName(actual.servers, 'firstAlias').definitionId);
+    should(byName(actual.servers, 'first').target).equal(byName(actual.servers, 'second').target);
+    should(JSON.stringify(actual)).not.containEql('package-a');
+    should(JSON.stringify(actual)).not.containEql('account=');
+  });
+  it('keeps credential-bearing URL paths out of inventory display targets', async () => {
+    // Arrange
+    const marker = ['FAKE', 'PATH', 'CREDENTIAL'].join('-');
+    const files = new Map<string, unknown>([
+      [`${CLAUDE_HOME}/.claude.json`, { mcpServers: { remote: { url: `https://mcp.example/${marker}/mcp` } } }],
+    ]);
+    const subject = new McpInventoryService(inventoryWorld(files).deps);
+
+    // Act
+    const actual = await subject.machine();
+
+    // Assert
+    should(byName(actual.servers, 'remote').target).equal('https://mcp.example');
+    should(JSON.stringify(actual)).not.containEql(marker);
+  });
+
   describe('one ferret', () => {
     it('should list what a Claude ferret sees from every scope, with each project server’s approval', async () => {
       // Arrange

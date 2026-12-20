@@ -240,12 +240,12 @@ describe('turnTokensSince', () => {
     should(turnTokensSince(events, START, true)).deepEqual({ outputTokens: 1, inputTokens: 175 });
   });
 
-  it('should count Codex input as the reported input alone', () => {
-    // Codex already folds its cached tokens into `input_tokens`; adding the cached count again would
-    // count them twice.
-    const events = [usage({ harness: 'codex', at: 1, output: 2, input: 100, cacheRead: 80 })];
+  it('should count Codex input as every part sent, like Claude: its record already holds the uncached input alone', () => {
+    // One meaning everywhere (`TurnUsage`): the Codex reader took the cache out of `input_tokens`, so what was sent
+    // is the three parts added. A real call: 148 uncached + 12,992 read.
+    const events = [usage({ harness: 'codex', at: 1, output: 2, input: 148, cacheRead: 12_992 })];
 
-    should(turnTokensSince(events, START, true)).deepEqual({ outputTokens: 2, inputTokens: 100 });
+    should(turnTokensSince(events, START, true)).deepEqual({ outputTokens: 2, inputTokens: 13_140 });
   });
 
   it('should count a usage record that omits a field as zero for that field', () => {
