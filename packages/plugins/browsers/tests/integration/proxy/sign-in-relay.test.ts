@@ -392,7 +392,17 @@ describe('ProxySignInRelay', () => {
   });
 
   it('should forward a plain request through a SOCKS5 proxy', async () => {
-    const proxy = await socksProxy(await origin());
+    const destination = await listen(
+      createServer(socket =>
+        socket.once('data', data => {
+          const body = `echo:${data}`;
+          socket.end(
+            `HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+          );
+        }),
+      ),
+    );
+    const proxy = await socksProxy(destination);
     const started = await relay('socks5', proxy);
     const reply = await exchange(
       started.port,

@@ -247,7 +247,7 @@ export class ProxySignInRelay {
         declined = result.code === 407;
         why = declined
           ? 'the browser proxy refused the username and password'
-          : 'the browser proxy did not answer with final HTTP';
+          : 'the browser proxy did not answer with HTTP';
         break;
       }
     } catch {
@@ -265,6 +265,24 @@ export class ProxySignInRelay {
           'The proxy connection ended after this request was sent. Check whether it completed before retrying; it was not repeated directly.',
         ),
       );
+    if (!sent) {
+      // This is the first delivery, not a replay: stream the framed body without keeping an unbounded copy.
+      const opened = await this.direct(plain.destination);
+      if (typeof opened === 'string') return this.refuse(client, gatewayFailure(opened));
+      socket = opened.socket;
+      if (this.closed || client.destroyed) {
+        socket.destroy();
+        return;
+      }
+      socket.write(forwardedHead(head, plain.path));
+      socket.write(early);
+      replay = undefined;
+      written = true;
+      socket.on('error', () => client.destroy());
+      socket.pipe(client);
+      client.resume();
+      return;
+    }
     if (replay === undefined)
       return this.refuse(
         client,
