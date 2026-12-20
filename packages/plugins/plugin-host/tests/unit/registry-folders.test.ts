@@ -54,6 +54,15 @@ const wrapper = (root: RootHandle, overrides: Partial<RootHandle>): RootHandle =
   });
 
 describe('whole-folder registry writes through the fenced root', () => {
+  test('a backup beside an unproven destination is retained instead of cleaned', async () => {
+    const { root, host } = await memoryRoot();
+    const source = new RootSourceFolders(root);
+    await source.create('.registry-stage/standup/before', files({ 'manifest.ts': 'old' }));
+    await source.create('standup', files({ 'manifest.ts': 'new local folder' }));
+    await expect(new RootPluginInstallFolders(root, sha256).recover()).rejects.toThrow('backup was kept');
+    expect((await source.read('.registry-stage/standup/before'))?.ok).toBe(true);
+    await host.stop();
+  });
   test('a save during capture is preserved and refuses the replacement', async () => {
     const { root, host } = await memoryRoot();
     const source = new RootSourceFolders(root);

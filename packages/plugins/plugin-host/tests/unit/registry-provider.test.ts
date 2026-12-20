@@ -4,6 +4,36 @@ import { contentHash } from '../../daemon/lib/files.ts';
 import { registryRig, partOf, packageOf, provenance, target } from './registry-support.ts';
 import { files, sha256 } from './support.ts';
 
+test('an orphan adoption refuses a generated extra file at review and a later save at apply', async () => {
+  const rig = registryRig();
+  await rig.install();
+  const retry = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+  rig.edit('plugin.yaml', new TextEncoder().encode('an extra file'));
+  await expect(retry.apply({ provenance, bindings: {}, governance: undefined })).rejects.toThrow(
+    'changed after review',
+  );
+  await expect(rig.provider.prepare({ part: partOf(), target, previous: undefined })).rejects.toThrow('another plugin');
+  await rig.host.stop();
+});
+
+test('a first-install rollback keeps later edits and forgets only its marker when source is already absent', async () => {
+  for (const edited of [true, false]) {
+    const rig = registryRig();
+    const op = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+    await op.apply({ provenance, bindings: {}, governance: undefined });
+    if (edited) {
+      rig.edit('mine.txt', new Uint8Array([1]));
+      await expect(op.rollback()).rejects.toThrow('changes were kept');
+      expect(rig.source.folders.get('standup')?.has('mine.txt')).toBe(true);
+    } else {
+      rig.source.folders.clear();
+      await op.rollback();
+      expect(await rig.origins.all()).toEqual({});
+    }
+    await rig.host.stop();
+  }
+});
+
 test('a receipt cannot remove a same-byte local plugin recreated after Settings removal', async () => {
   const rig = registryRig();
   const receipt = await rig.install();

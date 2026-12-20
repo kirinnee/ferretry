@@ -95,7 +95,11 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
       }
       const before = await snapshot(next.pkg.id);
       const beforeHash = await hashOf(before);
-      if (old === undefined && before !== undefined && (beforeHash !== next.hash || originBefore === undefined))
+      if (
+        old === undefined &&
+        before !== undefined &&
+        (beforeHash !== next.hash || before.size !== next.files.size || originBefore === undefined)
+      )
         return refusePlugin(`${next.pkg.id}: this folder already belongs to another plugin. Nothing was written.`);
       if (old !== undefined && beforeHash !== old.hash && beforeHash !== next.hash && replaceEdited !== true)
         return refusePlugin(
@@ -138,6 +142,11 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
               return refusePlugin(`You already have a plugin called ${next.pkg.id}. Remove it first.`);
             if (!sameOrigin((await deps.origins.all())[next.pkg.id], originBefore))
               return refusePlugin('This registry receipt does not own this plugin folder.');
+            if (old === undefined && beforeHash === next.hash) {
+              const current = await snapshot(next.pkg.id);
+              if (current?.size !== next.files.size || (await hashOf(current)) !== next.hash)
+                return refusePlugin(`${next.pkg.id}: the plugin changed after review. Review it again.`);
+            }
             const origin = RegistryPluginOriginSchema.parse({
               id: next.pkg.id,
               publisher: provenance.publisherName,
