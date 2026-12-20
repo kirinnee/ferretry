@@ -4,7 +4,7 @@
  *
  *   ?theme=<family>-<mode>
  */
-import { RouterProvider, ShellContext } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
 import type { LiveFerretsClient } from '../../../../app/lib/client.ts';
@@ -66,11 +66,9 @@ const shell = {
 } as never;
 
 createRoot(document.getElementById('root') as HTMLElement).render(
-  <ShellContext.Provider value={shell}>
-    <RouterProvider screens={[{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }]}>
-      <div style={{ boxSizing: 'border-box', margin: '0 auto', maxWidth: 420, padding: 8 }} data-scene="">
-        <ActionsPanel client={client} subject="f-ora" />
-      </div>
-    </RouterProvider>
-  </ShellContext.Provider>,
+  <RouterProvider screens={[{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }]} shell={shell}>
+    <div style={{ boxSizing: 'border-box', margin: '0 auto', maxWidth: 420, padding: 8 }} data-scene="">
+      <ActionsPanel client={client} subject="f-ora" />
+    </div>
+  </RouterProvider>,
 );
