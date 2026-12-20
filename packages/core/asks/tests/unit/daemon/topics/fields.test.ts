@@ -188,7 +188,7 @@ test('a verified proof still requires an open real topic and its document', asyn
   const fake = make({
     store: {
       one: async (plan: { sql: string }) =>
-        plan.sql.startsWith('SELECT ask_id') ? undefined : await real.one(plan as never),
+        plan.sql.startsWith('SELECT o.ask_id') ? undefined : await real.one(plan as never),
       ask: real.ask.bind(real),
     } as never,
   });
@@ -196,7 +196,7 @@ test('a verified proof still requires an open real topic and its document', asyn
   const huge = make({
     store: {
       one: async (plan: { sql: string }) =>
-        plan.sql.startsWith('SELECT ask_id')
+        plan.sql.startsWith('SELECT o.ask_id')
           ? {
               body_json: JSON.stringify({
                 tabs: [{ id: 'big', title: 'Big', type: 'text', body: '"'.repeat(200_000) }],

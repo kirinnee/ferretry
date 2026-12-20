@@ -133,7 +133,9 @@ test('only a plugin acting as itself may write on a topic that is not its own: a
   );
   // The plugin flag alone is not enough: a write BY a ferret through a transport is still the ferret's.
   await refused(
-    topics.createAgenda('asks', agenda(made.id), { ...meta(), by: 'f-stranger' }, 'f.key2', { plugin: true }),
+    topics.createAgenda('asks', agenda(made.id), { ...meta(), by: 'f-stranger' }, 'f.key2', undefined, {
+      plugin: true,
+    }),
     'neither the owner nor the lead',
   );
 });

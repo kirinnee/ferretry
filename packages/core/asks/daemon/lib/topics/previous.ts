@@ -63,11 +63,14 @@ export const previousTopic = (row: AskDb, rows: readonly unknown[]): TopicPrevio
   if (found === undefined) return undefined;
   const stored = JSON.parse(found.content_json) as Stored;
   const id = idText(row.id);
+  const document = stored.document as Pick<TopicBody, 'tabs'> & Partial<Pick<TopicBody, 'autonomy' | 'pinned'>>;
   const topic: TopicBody = {
     title: stored.title,
     premise: stored.why,
     context: stored.context,
-    tabs: (stored.document as Pick<TopicBody, 'tabs'>).tabs,
+    tabs: document.tabs,
+    ...(document.autonomy === undefined ? {} : { autonomy: document.autonomy }),
+    pinned: document.pinned ?? [],
   };
   return { id, etag: etagOf(id, found.v), of: etagOf(id, row.version), at: found.at, topic };
 };

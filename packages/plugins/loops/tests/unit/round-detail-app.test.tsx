@@ -84,7 +84,8 @@ describe('the loops-owned rounds panel', () => {
     ])
       expect(root.textContent).toContain(text);
     expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(4);
-    expect(root.querySelector('a')?.getAttribute('href')).toBe('/agenda?ask=A12');
+    // Under a machine the link carries its place (`/d/<daemon>`): another suite may have noted one for the process.
+    expect(root.querySelector('a')?.getAttribute('href')).toMatch(/\/agenda\?ask=A12$/u);
     expect(root.querySelector('.fy-work-tag')).toBeNull();
   });
 

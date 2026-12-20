@@ -114,7 +114,7 @@ describe('the previous stored version of a topic', () => {
       etag: string;
     };
     await send('PUT', `/v1/topics/${made.id}`, agentIn(LEAD), { etag: put.etag, topic: second });
-    expect((await read(`/v1/topics/${made.id}/previous`)).topic).toEqual(TOPIC);
+    expect((await read(`/v1/topics/${made.id}/previous`)).topic).toEqual({ ...TOPIC, pinned: [] });
   });
 
   test('an archive and the topic coming back move its version but never what is previous', async () => {
@@ -130,7 +130,7 @@ describe('the previous stored version of a topic', () => {
     const archived = await read(`/v1/topics/${made.id}`);
     expect(archived.state).toBe('archived');
     expect(archived.previous.etag).toBe(made.etag);
-    expect((await read(`/v1/topics/${made.id}/previous`)).topic).toEqual(TOPIC);
+    expect((await read(`/v1/topics/${made.id}/previous`)).topic).toEqual({ ...TOPIC, pinned: [] });
   });
 
   test('is only for a topic: an agenda, an old ask and an unknown id are not found', async () => {

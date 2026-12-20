@@ -6,7 +6,7 @@ const REQUESTS = ASKS_SCHEMA.findIndex(statement => statement.includes('CREATE T
 
 test('the Request fields are a table of their own: everything from it on is a CREATE, never an ALTER of a released table', () => {
   expect(REQUESTS).toBeGreaterThan(0);
-  for (const statement of ASKS_SCHEMA.slice(REQUESTS)) expect(statement).toMatch(/^\s*CREATE (TABLE|INDEX) /u);
+  for (const statement of ASKS_SCHEMA.slice(REQUESTS)) expect(statement).toMatch(/^\s*CREATE (TABLE|INDEX|TRIGGER) /u);
   // An existing file is opened by applying only the statements it lacks: the tail alone builds on a file that has the released prefix.
   const db = new Database(':memory:');
   try {

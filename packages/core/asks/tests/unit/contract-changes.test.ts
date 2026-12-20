@@ -20,6 +20,7 @@ const topic = (over: Partial<TopicBody> = {}): TopicBody => ({
   premise: 'P',
   context: '',
   tabs: [tab('status', 'On track')],
+  pinned: [],
   ...over,
 });
 

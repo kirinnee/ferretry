@@ -26,6 +26,7 @@ export const topicRead = (over: Partial<TopicReadView> = {}): TopicReadView => (
     premise: 'The owner reads one topic on one page.',
     context: 'Work wiring E16.',
     tabs: [{ id: 'status', title: 'Status', type: 'status', body: 'Building.' }],
+    pinned: [],
   },
   agendas: [],
   updatedAt: '2026-12-18T09:00:00.000Z',
