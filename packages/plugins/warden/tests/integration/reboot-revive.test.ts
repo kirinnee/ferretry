@@ -321,3 +321,31 @@ for (const hasLead of [true, false])
       expect(JSON.stringify(open)).toContain('its work folder is missing');
     }
   });
+
+test('a prior budget-hold notice never silences a later definite launch refusal', async () => {
+  const options: { budget?: 'over' | 'unreadable' } = { budget: 'over' };
+  const w = world(options);
+  await w.seed;
+  w.ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
+  w.ferrets.add({
+    id: ferretId('dead'),
+    parent: ferretId('boss'),
+    mode: 'auto',
+    runtime: 'work-wrapper',
+    state: 'stopped',
+    stateAt: at,
+    cause: { kind: 'terminal_gone' },
+  });
+  await w.mount().run(false);
+  await Bun.sleep(20);
+  options.budget = undefined;
+  w.ferrets.resume = async () => ({ ok: false, error: { code: 'failed', reason: 'its work folder is missing' } });
+  await w.mount().run(false);
+  await Bun.sleep(20);
+  await w.mount().run(false);
+  await Bun.sleep(20);
+  const sent = (await w.conversation.sends(ferretId('boss'))).sends;
+  expect(sent.filter(row => row.message.includes('its start was refused'))).toHaveLength(1);
+  expect(sent.at(-1)?.message).toContain('was running when the machine restarted');
+  expect(sent.at(-1)?.message).toContain('fy resume dead');
+});

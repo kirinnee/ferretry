@@ -371,11 +371,23 @@ export class WardenReviveService {
     return none;
   }
 
-  private async tellDied(subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt'>, outcome: DiedOutcome): Promise<void> {
+  private async tellDied(
+    subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt'>,
+    outcome: DiedOutcome,
+    phase?: string,
+  ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
-      causeKey: deathKey(subject),
-      cause: { kind: 'died', dying: `died because ${causeText(subject.cause)}`, diedAt: subject.diedAt, outcome },
+      causeKey: deathKey(subject) + (phase === undefined ? '' : `@${phase}`),
+      cause: {
+        kind: 'died',
+        dying:
+          subject.cause.kind === 'reboot'
+            ? 'was running when the machine restarted'
+            : `died because ${causeText(subject.cause)}`,
+        diedAt: subject.diedAt,
+        outcome,
+      },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
       ...(outcome.status === 'left' && outcome.why.code === 'hourly_cap' ? { ownerFallback: false } : {}),
     });
@@ -789,7 +801,17 @@ export class WardenReviveService {
     if (!outcome.ok) {
       const why: ReviveRefusal = `refused:${outcome.reason}`;
       await this.refuse(planned.id, why);
-      await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: outcome.reason } });
+      await this.tellDied(
+        planned,
+        {
+          status: 'left',
+          why: {
+            code: 'refused',
+            reason: planned.cause.kind === 'reboot' ? `its start was refused: ${outcome.reason}` : outcome.reason,
+          },
+        },
+        planned.cause.kind === 'reboot' ? 'launch-refused' : undefined,
+      );
       return {
         state: { ...state, refused: { ...state.refused, [key]: at } },
         action: {

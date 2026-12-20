@@ -164,7 +164,6 @@ export interface WardenSubsystem {
    * A scope narrows the ROWS of every list before its cut (see `WardenReadScope`). What a ferret is TOLD of the answer
    * is `ferretWardenView`'s, applied by the route: a scoped answer is never served as it is.
    */
-  takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
   status(scope?: WardenReadScope): Promise<WardenStatusView>;
   verdicts(scope?: WardenReadScope): Promise<readonly WardenVerdict[]>;
   /** One report's text: the owner's and a person's. The route never asks for it on a ferret's behalf. */
@@ -211,7 +210,10 @@ export interface WardenDialogs {
   learn(request: DialogLearnRequest): Promise<DialogLearnAnswer>;
 }
 
-export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { readonly dialogs: WardenDialogs } {
+export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
+  readonly dialogs: WardenDialogs;
+  takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
+} {
   const { kernel, ferrets, conversation, asks } = host;
   const nowMs = (): number => kernel.clock.nowMs();
   const turns = new TurnOrdinals();
