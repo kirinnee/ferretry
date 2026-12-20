@@ -19,7 +19,7 @@ function rig() {
         return socket;
       },
     },
-    { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', speaker: 'on' },
+    { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1', speaker: 'on' },
     mic,
     { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
   );
