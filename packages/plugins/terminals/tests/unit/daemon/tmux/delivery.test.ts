@@ -981,6 +981,22 @@ describe('a submission Codex 0.166 parks until its startup ends', () => {
   });
 });
 
+describe('claude development-channels warning (2.1.353 draws the hint in lowercase)', () => {
+  const screen = (): string =>
+    readFileSync(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-dev-channels.txt'), 'utf8');
+
+  it('should be recognised and answered with option 1, exactly as the 2.1.317 text is (measured on a real 2.1.353 pane)', () => {
+    // Act
+    const actual = [startupDialogAction(screen()), devChannelsAction(screen())];
+
+    // Assert
+    should(actual).deepEqual([
+      { kind: 'dev-channels', keys: ['Enter'] },
+      { kind: 'dev-channels', keys: ['Enter'] },
+    ]);
+  });
+});
+
 describe('claude development-channels warning (2.1.317)', () => {
   const screen = (): string =>
     readFileSync(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.317-dev-channels.txt'), 'utf8');

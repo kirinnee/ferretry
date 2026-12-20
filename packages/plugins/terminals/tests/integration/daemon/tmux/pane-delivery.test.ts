@@ -1016,6 +1016,51 @@ describe('tmux pane delivery — the development-channels confirm at launch (ans
     should(server.submitted).deepEqual([]);
   });
 
+  it('should answer the 2.1.353 confirm (hint in lowercase) with its first row', async () => {
+    // Arrange
+    const server = new FakeTmuxServer();
+    server.modalReplacesComposer = true;
+    server.modal = (
+      await readFile(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-dev-channels.txt'), 'utf8')
+    ).trimEnd();
+    const { subject } = delivery(server);
+
+    // Act
+    const answer = await subject.answerDevChannels(SESSION);
+
+    // Assert
+    should(answer).equal('answered');
+    should(keys(server)).deepEqual(['Enter']);
+  });
+
+  it('should keep watching past another screen that only a person answers, and answer the confirm when it comes', async () => {
+    // Arrange — Claude drew the folder-trust screen first; the confirm is drawn once that is answered, later than the first look.
+    const server = new FakeTmuxServer();
+    server.modalReplacesComposer = true;
+    const trust = 'Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit';
+    const confirm = (
+      await readFile(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-dev-channels.txt'), 'utf8')
+    ).trimEnd();
+    server.modal = trust;
+    let sleeps = 0;
+    const subject = new TmuxPaneDelivery(
+      new TmuxController(server),
+      async milliseconds => {
+        server.advance(milliseconds);
+        sleeps += 1;
+        if (sleeps === 2) server.modal = confirm;
+      },
+      {},
+    );
+
+    // Act
+    const answer = await subject.answerDevChannels(SESSION);
+
+    // Assert — the trust screen got nothing; only the confirm took its one Enter.
+    should(answer).equal('answered');
+    should(keys(server)).deepEqual(['Enter']);
+  });
+
   it('should press nothing at any OTHER startup dialog, leaving it for a person', async () => {
     // Arrange — the folder-trust screen: a dialog the first turn's delivery answers, but never this launch step.
     const server = new FakeTmuxServer();

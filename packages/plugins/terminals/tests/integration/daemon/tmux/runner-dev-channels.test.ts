@@ -27,6 +27,17 @@ describe('answering the development-channels confirm at launch, through the guar
     expect(world.guards[0]?.[4]).toContain('#{C:❯ 1. I am using this for local development}');
   });
 
+  it('answers the 2.1.353 confirm (hint in lowercase) through the same guard', async () => {
+    const world = subject();
+    world.server.modalReplacesComposer = true;
+    world.server.modal = await dialog('claude-2.1.353-dev-channels.txt');
+
+    expect(await world.runner.answerDevChannels(world.handle)).toBe('answered');
+
+    expect(enters(world)).toBe(1);
+    expect(world.guards).toHaveLength(1);
+  });
+
   it('sends no key when another dialog replaces it between the frame that recognised it and the write', async () => {
     const world = subject();
     world.server.modalReplacesComposer = true;
