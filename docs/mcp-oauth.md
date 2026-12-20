@@ -87,6 +87,9 @@ then deletes every token, client secret and record the sign-in left.
   AND the server's canonical address. Change a component's `url` — by hand, in the PWA, or by importing
   a same-named component — and the runtime names a secret the store does not hold: the launch is
   **refused**, nothing is sent, and the component reads **Needs sign-in**.
+  The canonical address has a lower-case scheme and host, no default port and no `#…`; the path and query are exact,
+  so `…/mcp` and `…/mcp/` are two servers, each with its own sign-in (`mcpServerAddress` in `packages/std`, the one
+  comparison every part uses). Adding one when the other is already added says so in one line first.
 - **A code from one provider finishing a flow with another (the mix-up attack).** Every authorization
   server gets its own callback address — a path on the PWA, a port on loopback — and `iss` is required whenever the provider advertises
   `authorization_response_iss_parameter_supported` (RFC 9207). See [the callback rules](#the-rules-a-pasted-or-delivered-address-must-pass).
