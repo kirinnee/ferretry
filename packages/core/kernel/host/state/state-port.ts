@@ -788,7 +788,9 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
 
     pathOf(def: StateFileDef, name?: string): string {
       const at = locate(def, name);
-      if (def.store !== 'opaque') throw new TypeError(`state ${def.name}: only an opaque file's path is handed out`);
+      // A jsonl is the plugin's own append-only record file: naming it lets a reader follow it (the Tail host). Nothing is opened.
+      if (def.store !== 'opaque' && def.store !== 'jsonl')
+        throw new TypeError(`state ${def.name}: only an opaque or an append-only record file's path is handed out`);
       return at.path;
     },
 

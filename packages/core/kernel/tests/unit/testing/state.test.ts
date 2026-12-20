@@ -148,6 +148,17 @@ describe('LL the test host state port: opaque bytes and sqlite collections, as t
 });
 
 describe('SS the test host state port hands out an opaque file path only', () => {
+  test('an append-only record file yes: its records are not moved to a real file', () => {
+    const Log = defineState({
+      name: 'log',
+      path: 'log/*.jsonl',
+      store: 'jsonl',
+      format: 1,
+      schema: z.strictObject({}),
+    });
+    expect(new MemoryStateFolder().port([Log]).pathOf(Log, 'x')).toEndWith('/log/x.jsonl');
+  });
+
   test('opaque yes, json no', () => {
     const port = new MemoryStateFolder().port([Blob]);
     expect(port.pathOf(Blob, 'x')).toContain('x');

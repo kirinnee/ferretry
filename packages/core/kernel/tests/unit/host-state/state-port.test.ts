@@ -843,7 +843,13 @@ describe('StatePort: records() and tail() check each line on its own', () => {
   });
 });
 
-describe('SS pathOf: the absolute path of an own declared opaque file only', () => {
+describe('SS pathOf: the absolute path of an own declared opaque or append-only record file only', () => {
+  test('a jsonl file’s path is named so a reader can follow it, and nothing is opened or made for it', () => {
+    const { port, path, fs } = memoryStore();
+    expect(port.pathOf(logFile)).toBe(path('log.jsonl'));
+    expect(fs.snapshot().has(path('log.jsonl'))).toBe(false);
+  });
+
   test('an opaque file gets its path under the plugin’s state folder; any other store or an undeclared file throws', () => {
     const { port, path } = memoryStore();
     expect(port.pathOf(blobFile)).toBe(path('blob.bin'));
