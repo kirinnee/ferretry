@@ -1,0 +1,88 @@
+import type { FerretTailView, SendPort, SendProof, TailRecord } from '@ferretry/core-ferrets/contract';
+import type { AttemptEvidence, Evidence } from './ledger.ts';
+
+const PROOFS_LIMIT = 1024;
+
+/** Native receipts come from committed `sent` fields or this process's live proof events. Words supply no native key. */
+export class NativeProofs implements AttemptEvidence {
+  readonly port: SendPort;
+  private readonly proofs = new Map<string, SendProof>();
+  private readonly listeners = new Set<(proof: SendProof) => void>();
+  private readonly stops = new Set<() => void>();
+  private stopped = false;
+
+  constructor(view: FerretTailView, upstream: SendPort) {
+    const remember = (record: TailRecord): void => {
+      if (record.sent !== undefined) this.remember({ ...record.sent, recordId: record.recordId });
+    };
+    // Follow before reading the snapshot, without an await: detach can now drain this exact window, and no receipt falls
+    // between the initial rows and live delivery. The runtime, rather than this reader, decided which key belongs to a row.
+    this.stops.add(
+      view.subscribe(event => {
+        if (event.type === 'reset') this.proofs.clear();
+        else remember(event.record);
+      }),
+    );
+    for (const record of view.all()) remember(record);
+    this.stops.add(upstream.onProof(proof => this.remember(proof)));
+    this.port = {
+      deliver: async request => {
+        if (this.stopped) throw new Error('the native proof follower is stopped');
+        await upstream.deliver(request);
+      },
+      onSettled: listener => {
+        if (this.stopped) return () => {};
+        const stop = upstream.onSettled(listener);
+        this.stops.add(stop);
+        return () => {
+          this.stops.delete(stop);
+          stop();
+        };
+      },
+      onProof: listener => {
+        if (this.stopped) return () => {};
+        this.listeners.add(listener);
+        for (const proof of this.proofs.values()) this.tell(listener, proof);
+        return () => {
+          this.listeners.delete(listener);
+        };
+      },
+    };
+  }
+
+  look(query: Parameters<AttemptEvidence['look']>[0]): Promise<Evidence> {
+    if (this.stopped || query.attempt.channel === 'typed') return Promise.resolve({ kind: 'unknown' });
+    const key = query.attempt.key ?? (query.attempt.channel === 'mcp-channel' ? query.sendId : undefined);
+    const proof = key === undefined ? undefined : [...this.proofs.values()].find(proof => proof.key === key);
+    return Promise.resolve(proof === undefined ? { kind: 'unknown' } : { kind: 'found', key, proof });
+  }
+
+  /** Explicit native keys are aliases of their canonical record; matching words never establish a name. */
+  aliases(recordId: string): readonly string[] {
+    return [...new Set([...this.proofs.values()].filter(proof => proof.recordId === recordId).map(proof => proof.key))];
+  }
+
+  dispose(): void {
+    this.stopped = true;
+    for (const stop of this.stops) stop();
+    this.stops.clear();
+    this.listeners.clear();
+    this.proofs.clear();
+  }
+
+  private remember(proof: SendProof): void {
+    if (this.stopped) return;
+    const id = JSON.stringify([proof.recordId, proof.key]);
+    this.proofs.set(id, proof);
+    while (this.proofs.size > PROOFS_LIMIT) this.proofs.delete(this.proofs.keys().next().value!);
+    for (const listener of this.listeners) this.tell(listener, proof);
+  }
+
+  private tell(listener: (proof: SendProof) => void, proof: SendProof): void {
+    try {
+      listener(proof);
+    } catch {
+      /* A broken consumer cannot discard a committed receipt for another one. */
+    }
+  }
+}
