@@ -419,7 +419,13 @@ export class WardenLivenessMonitor {
         // Only time after the resume words were DELIVERED, and never time the owner held it (a hold, or one that cannot be read, restarts it).
         const before = this.silent.get(target.id);
         const counting =
-          watch.messaged === 'delivered' && read && !late && !ownerHeld && !grace && !declaredLongWork(target, nowMs);
+          watch.messaged === 'delivered' &&
+          read &&
+          !late &&
+          timely &&
+          !ownerHeld &&
+          !grace &&
+          !declaredLongWork(target, nowMs);
         const same = before !== undefined && before.key === watch.pressedAt;
         const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
         this.silent.set(target.id, { key: watch.pressedAt, ms: counted, lastMono: mono });
