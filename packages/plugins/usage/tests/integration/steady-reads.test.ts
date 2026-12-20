@@ -18,7 +18,7 @@ const environment = sampleLogin('provider', {
     preset: { id: 'zai-glm', label: 'Fixture quota', docs: 'https://example.test/quota' },
     variables: [
       { name: 'ANTHROPIC_BASE_URL', kind: 'plain', value: 'https://api.z.ai/api/anthropic' },
-      { name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['fixture_quota_key'], set: true },
+      { name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['FIXTURE_QUOTA_KEY'], set: true },
     ],
     quotaSource: 'zai-coding-plan',
     missingSecrets: [],
@@ -50,6 +50,7 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
       const rows = await api.readings({ logins: ['native', 'provider', 'missing'], busy: ['provider'] });
       expect(rows[0]).toEqual({ login: native.id, reading: native.usage, source: 'cached-native' });
       expect(rows[1]?.source).toBe('provider');
+      expect(rows[1]?.reading?.provider?.note).toBeUndefined();
       expect(rows[1]?.freshAt).toBe(host.clock.now());
       expect(rows[1]?.reading?.fiveHour.usedPercent).toBe(96);
       expect(rows[1]?.reading?.weekly.usedPercent).toBeUndefined();
