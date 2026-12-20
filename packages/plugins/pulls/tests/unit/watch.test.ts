@@ -192,8 +192,13 @@ describe('watch: what is asked, and when', () => {
     await host.clock.advance(61_000);
     await host.runJob('pulls-watch');
     expect(looks(github)).toBe(quiet + 1);
-    for (const query of [{ passive: '0' }, { passive: ['1', '1'] }, { other: '1' }, { passive: '1', other: '1' }])
-      expect((await host.request('GET', '/v1/pulls/watch', { query })).status).toBe(400);
+    const refused: Record<string, string | readonly string[]>[] = [
+      { passive: '0' },
+      { passive: ['1', '1'] },
+      { other: '1' },
+      { passive: '1', other: '1' },
+    ];
+    for (const query of refused) expect((await host.request('GET', '/v1/pulls/watch', { query })).status).toBe(400);
   });
 
   test("one project's hot repository is looked at on its own cadence while its quiet one is left alone", async () => {

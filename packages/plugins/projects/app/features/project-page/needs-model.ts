@@ -1,7 +1,7 @@
 import type { ProjectNeed, ProjectNeedReading } from '../../../contract/index.ts';
 
 /** The kinds of thing the strip counts, in the order it shows them. */
-export const NEED_KINDS = ['asks', 'checks'] as const;
+const NEED_KINDS = ['asks', 'checks'] as const;
 export type NeedKind = (typeof NEED_KINDS)[number];
 
 /** What each source has said so far. A kind that has not said anything yet is read as `loading`. */
