@@ -61,7 +61,7 @@ test('the captured frame carries the exact launch shared by conditional stop, ke
   expect(await f.pane.frame('ferret-1')).toBeUndefined();
 });
 
-test('a modern host confirms inside keyOnly then captures the matching frame before the key', async () => {
+test('a modern host captures the final frame first, then runs the hold and spend checks, then types the key', async () => {
   const f = fixture();
   const order: string[] = [];
   expect(
@@ -82,9 +82,26 @@ test('a modern host confirms inside keyOnly then captures the matching frame bef
       },
     ),
   ).toBe(true);
-  expect(order).toEqual(['confirm', 'frame']);
+  expect(order).toEqual(['frame', 'confirm']);
   expect(f.guards).toEqual(['launch-1']);
   expect(f.sent).toEqual(['Enter']);
+});
+
+test('a frame that is no longer the prompt is never confirmed, so nothing is spent', async () => {
+  const f = fixture();
+  f.setVisible('another prompt');
+  let confirmed = false;
+  expect(
+    await f.pane.key('ferret-1', 'Enter', same, {
+      launch: 'launch-1',
+      required: true,
+      confirm: async () => {
+        confirmed = true;
+        return true;
+      },
+    }),
+  ).toBe(false);
+  expect(confirmed).toBe(false);
 });
 
 for (const reason of ['launch changed', 'declined', 'frame changed', 'frame unreadable', 'host refused'] as const)

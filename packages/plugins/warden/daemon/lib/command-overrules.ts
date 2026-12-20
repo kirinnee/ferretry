@@ -1,8 +1,9 @@
 import { SerialQueue } from './serial-queue.ts';
 
 /**
- * `refused`: offered, not yet allowed. `masked`: held hidden text, never offered. `allowed`: the owner's one permission.
- * `used`: the allowance is SPENT (durable before the key). `pressed`: the Yes was seen to be typed. `expired`: gone.
+ * `refused`: offered, not yet allowed. `masked`: the text or the pane held a mask marker: never offered. `allowed`: the owner's
+ * one permission. `used`: the allowance is SPENT (durable before the key). `pressed`: the Yes was seen to be typed.
+ * `expired`: gone.
  */
 type OverruleState = 'refused' | 'masked' | 'allowed' | 'used' | 'pressed' | 'expired';
 export interface CommandRefusal {
@@ -14,15 +15,13 @@ export interface CommandRefusal {
   readonly state: OverruleState;
   readonly allowedAt?: number;
   readonly until?: number;
-  /** The retry note reached the ferret's Mailbox. */
-  readonly told?: boolean;
 }
 export type CommandRefusals = Readonly<Record<string, CommandRefusal>>;
 export interface CommandOverrulePorts {
   readonly store: { read(): Promise<CommandRefusals>; write(rows: CommandRefusals): Promise<void> };
-  /** The wall clock: only the 24 hours to allow, and what is shown. */
+  /** The wall clock: only what is shown. */
   nowMs(): number;
-  /** A clock that only goes forward: the 15 minutes of a grant are counted on it. */
+  /** A clock that only goes forward: the 24 hours to allow and the 15 minutes of a grant are counted on it. */
   monotonicMs(): number;
   id(): string;
   launch(ferret: string): Promise<string | undefined>;
@@ -39,99 +38,128 @@ const MAX_ROWS = 1_024;
 const MAX_BYTES = 512 * 1_024;
 const REFUSED = 'This refusal is gone, already used, expired, or belongs to another launch.';
 
-/** Only a digest and masked display text are kept. The durable transition to used always precedes the key. */
+/** What the masker writes in place of a secret (`[redacted]`, `[redacted:NAME]`, `…[cut]`) and the form a secret reference shows. */
+const MASK_MARKERS = ['[redacted', '…[cut]', '[secret:'] as const;
+export const hasMaskMarker = (text: string): boolean => MASK_MARKERS.some(marker => text.includes(marker));
+
+interface Eligible {
+  readonly ferret: string;
+  readonly launch: string;
+  readonly until: number;
+}
+
+/**
+ * Only a digest and masked display text are kept on disk, to SHOW. What may be allowed or pressed lives in MEMORY alone, on the
+ * clock that only goes forward: a launch announced for a ferret drops it synchronously, and a daemon restart starts with none,
+ * so a refusal or grant from before it is shown but never allowable. The durable transition to used always precedes the key.
+ */
 export class CommandOverrules {
   private readonly queue = new SerialQueue();
-  /** The forward-only deadline of each grant this daemon run made. Never saved: a grant of an earlier run has none, so it is expired at once (fail closed at a restart). */
-  private readonly deadlines = new Map<string, number>();
+  private readonly eligible = new Map<string, Eligible>();
+  private readonly grants = new Map<string, Eligible>();
   constructor(private readonly ports: CommandOverrulePorts) {}
 
-  private async rows(): Promise<Record<string, CommandRefusal>> {
-    const before = await this.ports.store.read();
-    const rows = { ...before };
-    const now = this.ports.nowMs();
-    const mono = this.ports.monotonicMs();
-    if (!Number.isFinite(now) || !Number.isFinite(mono)) throw new Error(REFUSED);
-    for (const [id, row] of Object.entries(rows)) {
-      if (row.state === 'used' || row.state === 'pressed' || row.state === 'expired') continue;
-      const open =
-        row.state === 'allowed'
-          ? mono < (this.deadlines.get(id) ?? Number.NEGATIVE_INFINITY)
-          : now >= row.at && now < row.at + DAY;
-      if (!open || (await this.ports.launch(row.ferret)) !== row.launch) rows[id] = { ...row, state: 'expired' };
-    }
-    if (JSON.stringify(rows) !== JSON.stringify(before)) await this.ports.store.write(rows);
-    return rows;
+  /** The entry while its deadline has not passed; an expired one is deleted, never kept. */
+  private live(map: Map<string, Eligible>, id: string): Eligible | undefined {
+    const entry = map.get(id);
+    if (entry === undefined) return undefined;
+    const now = this.ports.monotonicMs();
+    if (Number.isFinite(now) && now < entry.until) return entry;
+    map.delete(id);
+    return undefined;
   }
 
   /** A refusal the owner may allow once; a masked one is kept with its reason and never offered. `undefined`: nothing kept. */
-  remember(ferret: string, launch: string, command: string): Promise<string | undefined> {
+  remember(ferret: string, launch: string, command: string, masked = false): Promise<string | undefined> {
     return this.queue.run(async () => {
       if ((await this.ports.launch(ferret)) !== launch) return undefined;
       const digest = await this.ports.digest(command);
-      const masked = await this.ports.mask(command);
-      const rows = await this.rows();
+      const shown = await this.ports.mask(command);
+      const rows = await this.ports.store.read();
       // History is bounded in rows and in bytes; an unavailable receipt offers no overrule, never an implicit permission.
-      const retained = Object.fromEntries(
+      const retained: Record<string, CommandRefusal> = Object.fromEntries(
         Object.entries(rows).filter(([, row]) => this.ports.nowMs() - row.at < 2 * DAY),
       );
       const id = this.ports.id();
       if (Object.hasOwn(retained, id)) throw new Error(REFUSED);
+      const hidden = masked || shown !== command || hasMaskMarker(command) || hasMaskMarker(shown);
       retained[id] = {
         ferret,
         launch,
         digest,
-        masked,
+        masked: shown,
         at: this.ports.nowMs(),
-        state: masked === command ? 'refused' : 'masked',
+        state: hidden ? 'masked' : 'refused',
       };
       if (Object.keys(retained).length > MAX_ROWS || JSON.stringify(retained).length > MAX_BYTES) return undefined;
       await this.ports.store.write(retained);
+      if (!hidden) this.eligible.set(id, { ferret, launch, until: this.ports.monotonicMs() + DAY });
       return id;
     });
   }
 
+  /** What a person sees: a refusal or grant this run holds no deadline for (an earlier run's, or a dropped one) reads as expired. */
   list() {
-    return this.queue.run(async () =>
-      Object.entries(await this.rows()).map(([id, row]) => ({
-        id,
-        ferret: row.ferret,
-        command: row.masked,
-        at: row.at,
-        state: row.state,
-        ...(row.until === undefined ? {} : { until: row.until }),
-        ...(row.told === undefined ? {} : { told: row.told }),
-      })),
-    );
+    return this.queue.run(async () => {
+      const shown = [];
+      for (const [id, row] of Object.entries(await this.ports.store.read())) {
+        const open =
+          row.state === 'refused'
+            ? this.live(this.eligible, id)
+            : row.state === 'allowed'
+              ? this.live(this.grants, id)
+              : undefined;
+        const here = open !== undefined && (await this.ports.launch(row.ferret)) === row.launch;
+        shown.push({
+          id,
+          ferret: row.ferret,
+          command: row.masked,
+          at: row.at,
+          state: (row.state === 'refused' || row.state === 'allowed') && !here ? ('expired' as const) : row.state,
+          ...(row.until === undefined ? {} : { until: row.until }),
+        });
+      }
+      return shown;
+    });
   }
 
   /**
-   * Grants once, then tells the ferret. A note that could not be sent leaves the grant in force and `told: false`; allowing
-   * again retries the note under the same send id and never grants a second time.
+   * Grants once, then tells the ferret, and answers with the Mailbox's own result: a note that could not be sent leaves the grant
+   * in force, and allowing again sends the note again under the same send id, never a second grant.
    */
   allow(id: string): Promise<{ readonly told: boolean }> {
     return this.queue.run(async () => {
-      const rows = await this.rows();
+      const rows = await this.ports.store.read();
       const row = rows[id];
-      if (row?.state !== 'refused' && row?.state !== 'allowed') throw new Error(REFUSED);
-      if (row.state === 'allowed' && row.told === true) return { told: true };
-      let current = row;
-      if (row.state === 'refused') {
+      if (row === undefined || (await this.ports.launch(row.ferret)) !== row.launch) throw new Error(REFUSED);
+      let until: number;
+      if (row.state === 'allowed') {
+        const grant = this.live(this.grants, id);
+        if (grant === undefined || grant.launch !== row.launch) throw new Error(REFUSED);
+        until = row.until ?? 0;
+      } else {
+        const entry = row.state === 'refused' ? this.live(this.eligible, id) : undefined;
+        if (entry === undefined || entry.launch !== row.launch) throw new Error(REFUSED);
         const now = this.ports.nowMs();
-        current = { ...row, state: 'allowed', allowedAt: now, until: now + ALLOWED_MS, told: false };
-        this.deadlines.set(id, this.ports.monotonicMs() + ALLOWED_MS);
-        await this.ports.store.write({ ...rows, [id]: current });
+        until = now + ALLOWED_MS;
+        const granted = { ...row, state: 'allowed' as const, allowedAt: now, until };
+        await this.ports.store.write({ ...rows, [id]: granted });
+        // A launch announced during the write took the entry away: nothing is granted.
+        const kept = this.live(this.eligible, id);
+        if (kept === undefined) throw new Error(REFUSED);
+        this.eligible.delete(id);
+        this.grants.set(id, { ferret: kept.ferret, launch: kept.launch, until: this.ports.monotonicMs() + ALLOWED_MS });
       }
+      const clock = new Date(until).toISOString().slice(11, 16);
       try {
         await this.ports.tell(
           row.ferret,
-          `The owner allowed this command once: ${row.masked}\nRun exactly this again, once. The permission lasts 15 minutes, only in this launch.`,
+          `The owner allowed this command once, until ${clock} UTC, and only in this run of you: ${row.masked}\nRun exactly this again, once. If you were restarted, ask again.`,
           id,
         );
       } catch {
         return { told: false };
       }
-      await this.ports.store.write({ ...rows, [id]: { ...current, told: true } });
       return { told: true };
     });
   }
@@ -139,26 +167,44 @@ export class CommandOverrules {
   matching(ferret: string, launch: string, command: string): Promise<string | undefined> {
     return this.queue.run(async () => {
       const digest = await this.ports.digest(command);
-      return Object.entries(await this.rows()).find(
-        ([, row]) => row.state === 'allowed' && row.ferret === ferret && row.launch === launch && row.digest === digest,
-      )?.[0];
+      const rows = await this.ports.store.read();
+      return Object.entries(rows).find(([id, row]) => {
+        const grant = this.live(this.grants, id);
+        return (
+          row.state === 'allowed' &&
+          grant !== undefined &&
+          grant.ferret === ferret &&
+          grant.launch === launch &&
+          row.ferret === ferret &&
+          row.launch === launch &&
+          row.digest === digest
+        );
+      })?.[0];
     });
   }
 
-  /** Spends the allowance, durably, before any key. False: nothing is spent. */
+  /** Spends the allowance, in memory first and then durably, before any key. False: nothing is spent. */
   take(id: string, ferret: string, launch: string, command: string): Promise<boolean> {
     return this.queue.run(async () => {
-      const rows = await this.rows();
+      const rows = await this.ports.store.read();
       const row = rows[id];
+      const digest = await this.ports.digest(command);
+      const current = await this.ports.launch(ferret);
+      const grant = this.live(this.grants, id);
       if (
         row?.state !== 'allowed' ||
+        grant === undefined ||
+        grant.ferret !== ferret ||
+        grant.launch !== launch ||
         row.ferret !== ferret ||
         row.launch !== launch ||
-        row.digest !== (await this.ports.digest(command))
+        current !== launch ||
+        row.digest !== digest
       )
         return false;
+      this.grants.delete(id);
       await this.ports.store.write({ ...rows, [id]: { ...row, state: 'used' } });
-      return true;
+      return this.ports.monotonicMs() < grant.until;
     });
   }
 
@@ -171,19 +217,9 @@ export class CommandOverrules {
     });
   }
 
-  /** A launch was announced for this ferret: no open refusal or grant of it survives into the new launch. */
-  dropFerret(ferret: string): Promise<void> {
-    return this.queue.run(async () => {
-      const rows = await this.ports.store.read();
-      const next = Object.fromEntries(
-        Object.entries(rows).map(([id, row]) => [
-          id,
-          row.ferret === ferret && (row.state === 'refused' || row.state === 'masked' || row.state === 'allowed')
-            ? { ...row, state: 'expired' as const }
-            : row,
-        ]),
-      );
-      if (JSON.stringify(next) !== JSON.stringify(rows)) await this.ports.store.write(next);
-    });
+  /** A launch was announced for this ferret: no open refusal or grant of it is honoured any more. Synchronous: no write is awaited. */
+  dropFerret(ferret: string): void {
+    for (const map of [this.eligible, this.grants])
+      for (const [id, entry] of map) if (entry.ferret === ferret) map.delete(id);
   }
 }

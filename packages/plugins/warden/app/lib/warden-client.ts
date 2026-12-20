@@ -5,7 +5,12 @@
  */
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { CommandRefusalsViewSchema, type CommandRefusalView } from '../../contract/command-overrule.ts';
+import {
+  CommandOverruleAnswerSchema,
+  CommandRefusalsViewSchema,
+  type CommandOverruleAnswer,
+  type CommandRefusalView,
+} from '../../contract/command-overrule.ts';
 import {
   type DialogLearnAnswer,
   DialogLearnAnswerSchema,
@@ -29,7 +34,7 @@ import type {
 
 export interface WardenClient {
   commandRefusals?(): Promise<readonly CommandRefusalView[]>;
-  overruleCommand?(refusal: string): Promise<void>;
+  overruleCommand?(refusal: string): Promise<CommandOverruleAnswer>;
   status(): Promise<WardenStatusView>;
   verdicts(): Promise<readonly WardenVerdict[]>;
   /** The markdown of one investigation's report. */
@@ -55,10 +60,12 @@ export const wardenClientOf = (client: PluginClient): WardenClient => ({
   commandRefusals: async () =>
     CommandRefusalsViewSchema.parse(await client.call<unknown>('GET /v1/warden/command-refusals')),
   overruleCommand: async refusal => {
-    await client.call('POST /v1/warden/command-overrule', {
-      body: { refusal },
-      headers: { 'x-fy-request-id': crypto.randomUUID() },
-    });
+    return CommandOverruleAnswerSchema.parse(
+      await client.call<unknown>('POST /v1/warden/command-overrule', {
+        body: { refusal },
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+      }),
+    );
   },
   status: () => client.call<WardenStatusView>('GET /v1/warden/status'),
   verdicts: () => client.call<readonly WardenVerdict[]>('GET /v1/warden/verdicts'),

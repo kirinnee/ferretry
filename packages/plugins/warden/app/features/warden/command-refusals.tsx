@@ -27,7 +27,8 @@ export function CommandRefusals({
     try {
       const client = await createClient(connection);
       if (client.overruleCommand === undefined) throw new Error('Allow once is unavailable on this daemon.');
-      await client.overruleCommand(refusal);
+      const answer = await client.overruleCommand(refusal);
+      if (!answer.told) setError(answer.message ?? 'Allowed, but the ferret could not be told yet.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The permission could not be saved.');
     } finally {
@@ -62,31 +63,29 @@ export function CommandRefusals({
               >
                 Allow once
               </button>
-            ) : row.state === 'allowed' && row.told === false ? (
+            ) : row.state === 'allowed' ? (
               <span className="flex items-center gap-sm">
-                <span className="text-meta text-muted">Allowed · the ferret could not be told yet</span>
+                <span className="text-meta text-muted">Allowed once · 15 minutes</span>
                 <button
                   type="button"
                   className="kt-btn kt-btn--sm"
                   disabled={pending !== undefined || state.status !== 'ready'}
                   onClick={() => void allow(row.id)}
                 >
-                  Tell the ferret again
+                  Send the note again
                 </button>
               </span>
             ) : (
               <span className="text-meta text-muted">
                 {row.state === 'masked'
                   ? 'Hidden text: it cannot be allowed'
-                  : row.state === 'allowed'
-                    ? 'Allowed once · 15 minutes'
-                    : row.state === 'used'
-                      ? 'Allowance spent'
-                      : row.state === 'pressed'
-                        ? 'Yes pressed'
-                        : row.until === undefined
-                          ? 'Expired'
-                          : 'Expired unused'}
+                  : row.state === 'used'
+                    ? 'Allowance spent'
+                    : row.state === 'pressed'
+                      ? 'Yes pressed'
+                      : row.until === undefined
+                        ? 'Expired'
+                        : 'Expired unused'}
               </span>
             )}
           </li>

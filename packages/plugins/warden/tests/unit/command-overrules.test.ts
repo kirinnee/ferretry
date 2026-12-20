@@ -45,6 +45,9 @@ function fixture() {
     clock: (value: number) => {
       now = value;
     },
+    monotonic: (value: number) => {
+      mono = value;
+    },
     launch: (value?: string) => {
       launch = value;
     },
@@ -145,7 +148,7 @@ test('an unallowed refusal expires at exactly 24 hours', async () => {
   const f = fixture();
   const id = (await f.remember())!;
   f.advance(DAY);
-  await expect(f.service.allow(id)).rejects.toThrow('expired');
+  await expect(f.service.allow(id)).rejects.toThrow('gone');
   expect((await f.service.list())[0]?.state).toBe('expired');
 });
 
@@ -156,7 +159,7 @@ for (const next of [undefined, 'another-launch']) {
     const second = (await f.remember())!;
     await f.service.allow(second);
     f.launch(next);
-    await expect(f.service.allow(first)).rejects.toThrow('another launch');
+    await expect(f.service.allow(first)).rejects.toThrow('gone');
     expect(await f.service.take(second, 'ferret-1', 'launch-1', 'git push origin')).toBe(false);
     expect((await f.service.list()).map(row => row.state)).toEqual(['expired', 'expired']);
   });
@@ -172,21 +175,21 @@ test('an old launch cannot create a new refusal receipt', async () => {
 test('unknown rows, duplicate ids and a broken clock never allow anything', async () => {
   const f = fixture();
   await expect(f.service.allow('unknown')).rejects.toThrow('gone');
-  await f.remember();
+  const id = (await f.remember())!;
   f.ports.id = () => 'refusal-1';
   await expect(f.remember()).rejects.toThrow('gone');
-  f.clock(Number.NaN);
-  await expect(f.service.list()).rejects.toThrow('gone');
+  f.monotonic(Number.NaN);
+  await expect(f.service.allow(id)).rejects.toThrow('gone');
+  expect((await f.service.list())[0]?.state).toBe('expired');
 });
 
-test('a clock moved before a refusal and a malformed allowed deadline fail closed', async () => {
+test('an allowed row this run holds no grant for is never spent, and reads as expired', async () => {
   const f = fixture();
   const id = (await f.remember())!;
-  f.clock(1);
-  expect((await f.service.list())[0]?.state).toBe('expired');
   const row = f.rows()[id]!;
-  f.seed({ malformed: { ...row, at: 0, state: 'allowed' } });
+  f.seed({ malformed: { ...row, state: 'allowed' } });
   expect(await f.service.take('malformed', 'ferret-1', 'launch-1', 'git push origin')).toBe(false);
+  expect((await f.service.list()).find(item => item.id === 'malformed')?.state).toBe('expired');
 });
 
 test('retention and the receipt bound refuse new receipts without granting or discarding live old ones', async () => {
@@ -240,13 +243,17 @@ test('a command whose text was masked is kept hidden, shown masked, and can neve
   expect(f.notes).toEqual([]);
 });
 
-test('an open grant of an earlier daemon run is never honoured', async () => {
+test('a refusal or grant from before a daemon restart is shown but never allowable', async () => {
   const f = fixture();
-  const id = (await f.remember())!;
-  await f.service.allow(id);
+  const open = (await f.remember())!;
+  const granted = (await f.remember())!;
+  await f.service.allow(granted);
   const restarted = new CommandOverrules(f.ports);
+  expect((await restarted.list()).map(row => row.state)).toEqual(['expired', 'expired']);
+  await expect(restarted.allow(open)).rejects.toThrow('gone');
+  await expect(restarted.allow(granted)).rejects.toThrow('gone');
   expect(await restarted.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
-  expect(f.rows()[id]!.state).toBe('expired');
+  expect(await restarted.take(granted, 'ferret-1', 'launch-1', 'git push origin')).toBe(false);
 });
 
 test('the 15 minutes of a grant run on the monotonic clock, whatever the wall clock does', async () => {
@@ -256,23 +263,45 @@ test('the 15 minutes of a grant run on the monotonic clock, whatever the wall cl
   f.clock(1_700_000_000_000);
   f.advance(16 * 60_000);
   expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
-  expect(f.rows()[id]!.state).toBe('expired');
+  expect((await f.service.list())[0]?.state).toBe('expired');
 });
 
-test('a note that could not be sent keeps the grant and a second allow retries it under the same id once', async () => {
+test('the 24 hours to allow also run on the monotonic clock', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  f.monotonic(DAY);
+  await expect(f.service.allow(id)).rejects.toThrow('gone');
+});
+
+test('a grant whose deadline passes while its spend is written is spent but never pressed', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  await f.service.allow(id);
+  const save = f.ports.store.write;
+  f.ports.store.write = async rows => {
+    await save(rows);
+    f.advance(16 * 60_000);
+  };
+  expect(await f.service.take(id, 'ferret-1', 'launch-1', 'git push origin')).toBe(false);
+  expect(f.rows()[id]?.state).toBe('used');
+});
+
+test('the route result is the Mailbox own: a note that failed keeps the grant and allowing again sends it under the same id', async () => {
   const f = fixture();
   const id = (await f.remember())!;
   let fail = true;
   const sends: string[] = [];
-  f.ports.tell = async (_ferret, _text, refusal) => {
+  f.ports.tell = async (_ferret, text, refusal) => {
     sends.push(refusal);
+    if (!text.includes('until') || !text.includes('If you were restarted, ask again')) throw new Error('note');
     if (fail) throw new Error('queue down');
   };
+  const before = f.writes.length;
   expect(await f.service.allow(id)).toEqual({ told: false });
-  expect((await f.service.list())[0]).toMatchObject({ state: 'allowed', told: false });
+  expect(f.writes.length).toBe(before + 1);
   fail = false;
   expect(await f.service.allow(id)).toEqual({ told: true });
-  expect(await f.service.allow(id)).toEqual({ told: true });
+  expect(f.writes.length).toBe(before + 1);
   expect(sends).toEqual([id, id]);
   expect(f.rows()[id]!.allowedAt).toBe(1_800_000_000_000);
 });
@@ -288,19 +317,48 @@ test('a spent allowance is marked pressed only once the Yes was typed', async ()
   expect(f.rows()[id]!.state).toBe('pressed');
 });
 
-test('a launch announced for a ferret ends its open refusals and grants, and nothing else', async () => {
+test('a launch announced for a ferret ends its open refusals and grants at once, and nothing else', async () => {
   const f = fixture();
   const open = (await f.remember())!;
   const granted = (await f.remember())!;
   await f.service.allow(granted);
   const other = (await f.service.remember('ferret-2', 'launch-1', 'ls'))!;
-  await f.service.dropFerret('ferret-1');
-  expect(f.rows()[open]!.state).toBe('expired');
-  expect(f.rows()[granted]!.state).toBe('expired');
-  expect(f.rows()[other]!.state).toBe('refused');
   const writes = f.writes.length;
-  await f.service.dropFerret('ferret-1');
+  f.service.dropFerret('ferret-1');
   expect(f.writes.length).toBe(writes);
+  await expect(f.service.allow(open)).rejects.toThrow('gone');
+  expect(await f.service.take(granted, 'ferret-1', 'launch-1', 'git push origin')).toBe(false);
+  expect((await f.service.list()).map(row => [row.id, row.state])).toEqual([
+    [open, 'expired'],
+    [granted, 'expired'],
+    [other, 'refused'],
+  ]);
+});
+
+test('a launch announced while the grant is being written leaves nothing granted', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  const save = f.ports.store.write;
+  f.ports.store.write = async rows => {
+    await save(rows);
+    f.service.dropFerret('ferret-1');
+  };
+  await expect(f.service.allow(id)).rejects.toThrow('gone');
+  expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
+});
+
+for (const text of ['echo [redacted]', 'echo [redacted:TOKEN]', 'echo abc…[cut]', 'echo [secret:TOKEN]'])
+  test(`a command holding the mask marker ${JSON.stringify(text)} is hidden and never offered, whatever the masker said`, async () => {
+    const f = fixture();
+    const id = (await f.service.remember('ferret-1', 'launch-1', text))!;
+    expect(f.rows()[id]!.state).toBe('masked');
+    await expect(f.service.allow(id)).rejects.toThrow('gone');
+  });
+
+test('a refusal whose pane held a marker is hidden too', async () => {
+  const f = fixture();
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'ls', true))!;
+  expect(f.rows()[id]!.state).toBe('masked');
 });
 
 test('receipts are bounded in bytes as well as in rows', async () => {

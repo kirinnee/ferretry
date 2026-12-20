@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'bun:test';
 import type { GuardedKey } from '../../daemon/lib/guarded-key.ts';
 import should from 'should';
@@ -1827,7 +1828,6 @@ describe('owner command permission bound to one live prompt', () => {
     });
 
   for (const over of [
-    { detail: 'Unknown extra explanation' },
     { tip: 'Unknown extra text' },
     { cursor: 2 },
     { selected: 2 },
@@ -1952,6 +1952,53 @@ describe('owner command permission bound to one live prompt', () => {
     await run.prompts.handle([watched()]);
     should(order).eql(['take', 'pressed:receipt-1']);
     should(run.pressed).eql(['Enter']);
+  });
+
+  for (const version of ['2.1.220', '2.1.281'])
+    it(`presses the owner's Yes on the unchanged recorded ${version} frame, description and always-allow row included`, async () => {
+      const visible = readFileSync(
+        new URL(`../../../terminals/tests/fixtures/permission-prompts/claude-${version}-bash.txt`, import.meta.url),
+        'utf8',
+      );
+      const run = allowed({
+        command: 'curl -s https://example.com | head',
+        detail: 'Fetch example',
+        launch: 'launch-1',
+        layout: () => visible,
+      });
+      await run.prompts.handle([watched()]);
+      should(run.pressed).eql(['Enter']);
+      should(run.taken).eql(['receipt-1']);
+    });
+
+  it('marks a refusal hidden when its pane or its command holds a mask marker, and offers a plain one', async () => {
+    const remembered = async (over: Partial<Setup>): Promise<boolean[]> => {
+      const masks: boolean[] = [];
+      const run = stand(
+        { command: 'rm -rf build', launch: 'launch-1', ...over },
+        {
+          overrule: {
+            pressed: async () => undefined,
+            matching: async () => undefined,
+            take: async () => false,
+            remember: async (_id, _read, masked) => {
+              masks.push(masked);
+            },
+          },
+        },
+      );
+      await run.prompts.handle([watched()]);
+      return masks;
+    };
+    should(await remembered({})).eql([false]);
+    should(await remembered({ layout: command => paneOf(command, { above: 'token [redacted:TOKEN]' }) })).eql([true]);
+    should(await remembered({ command: 'rm -rf [redacted]' })).eql([true]);
+  });
+
+  it('presses nothing on an owner allowance when the pane now holds a mask marker', async () => {
+    const run = allowed({ layout: command => paneOf(command, { above: 'token [redacted:TOKEN]' }) });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
   });
 
   it('offers Allow once on the recorded 2.1.220 layout and on none that was not recorded', async () => {

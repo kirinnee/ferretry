@@ -25,6 +25,7 @@ test('Activity keeps the masked refusal and Allow once together, sends only its 
       overruleCommand: async (id: string) => {
         calls.push(id);
         rows = rows.map(value => (value.id === id ? { ...value, state: 'allowed' as const } : value));
+        return { refusal: id, state: 'allowed' as const, told: true };
       },
     };
   }) as unknown as WardenClientFactory;
@@ -36,7 +37,7 @@ test('Activity keeps the masked refusal and Allow once together, sends only its 
     await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Allow once').click());
     expect(calls).toEqual([refused.id]);
     expect(view.container.textContent).toContain('Allowed once');
-    expect(view.container.querySelector('button')).toBeNull();
+    expect(view.container.querySelector('button')?.textContent).toBe('Send the note again');
   } finally {
     await view.unmount();
   }
@@ -83,25 +84,46 @@ test('an unreadable refusal list shows a read failure and offers no act', async 
   }
 });
 
-test('hidden text offers no act, a pressed Yes is told apart from a spent allowance, a failed note offers a retry, and whitespace is kept', async () => {
-  const told = { ...row('allowed'), told: false, command: 'echo  a\n b' };
-  const calls: string[] = [];
+test('hidden text offers no act, a pressed Yes is told apart from a spent allowance, and whitespace is kept', async () => {
+  const kept = { ...row('refused'), command: 'echo  a\n b' };
   const factory = (async () => ({
-    commandRefusals: async () => [row('masked'), row('pressed'), told],
-    overruleCommand: async (id: string) => {
-      calls.push(id);
-    },
+    commandRefusals: async () => [row('masked'), row('pressed'), kept],
+    overruleCommand: async () => ({ refusal: kept.id, state: 'allowed' as const, told: true }),
   })) as unknown as WardenClientFactory;
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
     const text = view.container.textContent ?? '';
     expect(text).toContain('Hidden text: it cannot be allowed');
     expect(text).toContain('Yes pressed');
-    expect(text).toContain('could not be told yet');
     expect(view.container.querySelectorAll('button')).toHaveLength(1);
     expect(view.container.querySelector('code.whitespace-pre-wrap')).not.toBeNull();
-    await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Tell again').click());
-    expect(calls).toEqual([told.id]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('when the Mailbox could not take the note the plain sentence is shown, and the note can be sent again', async () => {
+  const granted = { ...row('allowed'), until: 5 };
+  const calls: string[] = [];
+  const factory = (async () => ({
+    commandRefusals: async () => [granted],
+    overruleCommand: async (id: string) => {
+      calls.push(id);
+      return {
+        refusal: id,
+        state: 'allowed' as const,
+        told: false,
+        message: 'Allowed; the ferret could not be told yet.',
+      };
+    },
+  })) as unknown as WardenClientFactory;
+  const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
+  try {
+    await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Send again').click());
+    expect(calls).toEqual([granted.id]);
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
+      'Allowed; the ferret could not be told yet.',
+    );
   } finally {
     await view.unmount();
   }

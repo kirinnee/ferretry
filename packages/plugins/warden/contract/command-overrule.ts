@@ -10,7 +10,14 @@ const CommandRefusalViewSchema = z.strictObject({
   at: z.number().finite(),
   state: z.enum(['refused', 'masked', 'allowed', 'used', 'pressed', 'expired']),
   until: z.number().finite().optional(),
-  told: z.boolean().optional(),
 });
+/** The route's answer: the Mailbox's own result for the note, and a plain sentence when it could not be sent. */
+export const CommandOverruleAnswerSchema = z.strictObject({
+  refusal: z.string().uuid(),
+  state: z.literal('allowed'),
+  told: z.boolean(),
+  message: z.string().optional(),
+});
+export type CommandOverruleAnswer = z.infer<typeof CommandOverruleAnswerSchema>;
 export const CommandRefusalsViewSchema = z.array(CommandRefusalViewSchema);
 export type CommandRefusalView = z.infer<typeof CommandRefusalViewSchema>;

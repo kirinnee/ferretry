@@ -73,6 +73,8 @@ import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
 import type { GuardedKey } from './guarded-key.ts';
 import { fyRmPaths } from './fy-rm-command.ts';
+import { hasMaskMarker } from './command-overrules.ts';
+import { isRecordedBashPrompt } from './owner-prompt-frame.ts';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
@@ -152,7 +154,7 @@ export interface CommandPromptPorts {
   readonly overrule?: {
     matching(sessionId: string, read: CommandPromptRead): Promise<string | undefined>;
     take(id: string, sessionId: string, read: CommandPromptRead): Promise<boolean>;
-    remember(sessionId: string, read: CommandPromptRead): Promise<void>;
+    remember(sessionId: string, read: CommandPromptRead, masked: boolean): Promise<void>;
     /** The Yes of a spent allowance was typed. */
     pressed(id: string): Promise<void>;
   };
@@ -384,39 +386,31 @@ export function yesIsSelected(frame: ClearFrame, read: CommandPromptRead): boole
 const sameSource = (fresh: CommandPromptRead, read: CommandPromptRead): boolean =>
   fresh.provenance === read.provenance && fresh.toolUseId === read.toolUseId && fresh.launch === read.launch;
 
-/** An owner Yes still needs a known, unambiguous prompt; no extra row, text, source or command bytes are accepted. */
-function ownerCommandPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
-  if (
-    read.launch === undefined ||
-    read.provenance !== 'transcript' ||
-    read.command === undefined ||
-    read.command.length >= COMMAND_SHOWN_LIMIT ||
-    !isPlainCommand(read.command) ||
-    !recordSaysYes(read) ||
-    !showsPrompt(frame, read, true) ||
-    !yesIsSelected(frame, read)
-  )
-    return false;
-  const at = locate(frame, read)!;
-  const below = at.shown.slice(at.questionAt + 1);
-  const row2 = `2. Yes, and don’t ask again for: ${read.command}`;
-  // The two recorded Claude Bash layouts (2.1.220: three rows; 2.1.281: four rows with the auto-mode row), nothing else.
-  const layouts: readonly (readonly string[])[] = [
-    [row2, '3. No', 'Esc to cancel · Tab to amend · ctrl+e to explain'],
-    [
-      row2,
-      '3. Yes, and switch to auto mode · auto mode handles these prompts for you',
-      '4. No',
-      'Esc to cancel · Tab to amend',
-    ],
-  ];
+/**
+ * The prompt is exactly one recorded Claude Bash layout for the command the record names (see {@link isRecordedBashPrompt}), on a
+ * transcript record that says Yes: the only prompt a refusal is offered on, and an owner Yes is pressed on.
+ */
+function ownerShape(frame: ClearFrame, read: CommandPromptRead): boolean {
   return (
-    /^Do you want to proceed\?(?: \(auto-refuse in #\))?$/u.test(withoutCountdown(at.shown[at.questionAt] ?? '')) &&
-    layouts.some(
-      layout => layout.length === below.length - 1 && layout.every((line, index) => below[index + 1] === line),
-    )
+    read.launch !== undefined &&
+    read.provenance === 'transcript' &&
+    read.command !== undefined &&
+    read.command.length < COMMAND_SHOWN_LIMIT &&
+    isPlainCommand(read.command) &&
+    recordSaysYes(read) &&
+    frame.blocking === 'permission' &&
+    isRecordedBashPrompt(frame.visible, read.command, read.detail) &&
+    withoutCountdown(read.question).startsWith('Do you want to proceed')
   );
 }
+
+/** Whether a mask marker is in the text or on the pane: whatever was hidden may be in what a person would be allowing. */
+const marked = (frame: ClearFrame, read: CommandPromptRead): boolean =>
+  hasMaskMarker(read.command ?? '') || hasMaskMarker(frame.visible);
+
+/** An owner Yes presses only on that prompt, with nothing masked in it. */
+const ownerCommandPrompt = (frame: ClearFrame, read: CommandPromptRead): boolean =>
+  ownerShape(frame, read) && !marked(frame, read);
 
 type PromptJudgement = CommandJudgement & { readonly by?: 'jev' | 'owner'; readonly overrule?: string };
 
@@ -556,8 +550,20 @@ export class WardenCommandPrompts {
     )
       return this.theOwners(sessionId, episode, next);
     // Offered only for a refusal the replay can actually press: the very frame shown now is one of the recorded layouts.
-    const offerable = ownerCommandPrompt(frame, read);
-    const answered = await this.answer(watched, read, judged, episode, next, driven, tries, heldLooks, offerable);
+    const offerable = ownerShape(frame, read);
+    const hidden = marked(frame, read);
+    const answered = await this.answer(
+      watched,
+      read,
+      judged,
+      episode,
+      next,
+      driven,
+      tries,
+      heldLooks,
+      offerable,
+      hidden,
+    );
     // A person took the screen between the look and the key: what was told stays told.
     return driven && toldBefore && !answered.tell && answered.pressed === 0
       ? this.stillTold(sessionId, episode, next)
@@ -610,6 +616,7 @@ export class WardenCommandPrompts {
     tries: number,
     heldLooks: number,
     offerable: boolean,
+    hidden: boolean,
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
     // A try that came to nothing (the prompt moved, a person may hold the pane) keeps the counts of the keys that did not land.
@@ -663,7 +670,7 @@ export class WardenCommandPrompts {
       this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
       if (offerable)
         await this.ports.overrule
-          ?.remember(sessionId, read)
+          ?.remember(sessionId, read, hidden)
           .catch(() => this.ports.record('fleet.warden_overrule_unavailable', { sessionId }));
     }
     this.ports.acted(
@@ -703,12 +710,12 @@ export class WardenCommandPrompts {
     )
       return 'stale';
     const stillOn = (live: ClearFrame): boolean =>
-      showsPrompt(live, fresh, approve) &&
-      (!approve || (recordSaysYes(fresh) && yesIsSelected(live, fresh))) &&
-      (overrule === undefined || ownerCommandPrompt(live, fresh));
+      overrule === undefined
+        ? showsPrompt(live, fresh, approve) && (!approve || (recordSaysYes(fresh) && yesIsSelected(live, fresh)))
+        : ownerCommandPrompt(live, fresh);
     const before = await this.ports.frame(sessionId);
     if (before === undefined) return 'stale';
-    if (!stillOn(before)) return approve && showsPrompt(before, fresh) ? 'unproven' : 'stale';
+    if (!stillOn(before)) return approve && showsPrompt(before, fresh, false) ? 'unproven' : 'stale';
     // The write path's own guard: a refusal by THIS test is a stale screen, not a key that failed to land.
     let guarded = false;
     const guard = (live: ClearFrame): boolean => {

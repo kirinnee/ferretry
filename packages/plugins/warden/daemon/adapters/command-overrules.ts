@@ -16,7 +16,6 @@ const ROW = z.strictObject({
   state: z.enum(['refused', 'masked', 'allowed', 'used', 'pressed', 'expired']),
   allowedAt: z.number().finite().optional(),
   until: z.number().finite().optional(),
-  told: z.boolean().optional(),
 });
 
 /** The shared state writer preserves every other feature's members; no raw command is ever handed to it. */

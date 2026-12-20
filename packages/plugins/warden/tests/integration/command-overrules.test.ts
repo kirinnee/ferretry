@@ -7,6 +7,11 @@ import { commandOverruleRoutes } from '../../daemon/adapters/command-overrule-ro
 import { StateMachineMembers } from '../../daemon/adapters/state-store.ts';
 import { fakeKernel } from '../support/kernel.ts';
 import manifest from '../../manifest.ts';
+import { SecretRedactor } from '../../../../core/vault/daemon/lib/secrets/redaction.ts';
+
+/** The production scrub: the vault's own redactor over one saved secret, not a stub. */
+const SECRET = 's3cr3t-token-value-0123456789';
+const redactor = new SecretRedactor({ values: async () => new Map([['TOKEN', SECRET]]) });
 
 function fixture() {
   const f = fakeKernel();
@@ -14,8 +19,7 @@ function fixture() {
     ...f.kernel,
     redaction: {
       ...f.kernel.redaction,
-      read: async (work: (scope: never) => unknown) =>
-        await work({ text: (text: string) => text.replaceAll('PRIVATE', '[masked]') } as never),
+      read: async (work: (scope: never) => Promise<unknown>) => await redactor.scoped(work as never),
     },
   } as typeof f.kernel;
   const sent: unknown[] = [];
@@ -38,10 +42,10 @@ function fixture() {
   };
 }
 
-test('masked receipts survive a daemon reload; exact digests match and the ordinary mailbox receives one stable send id', async () => {
+test('receipts survive a daemon reload but are never allowable after it; exact digests match and the ordinary mailbox receives one stable send id', async () => {
   const f = fixture();
-  const hidden = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
-  expect(JSON.stringify(await f.members.read())).not.toContain('PRIVATE');
+  const hidden = (await f.service.remember('ferret-1', 'launch-1', `git push ${SECRET}`))!;
+  expect(JSON.stringify(await f.members.read())).not.toContain(SECRET);
   await expect(f.service.allow(hidden)).rejects.toThrow('gone');
   const id = (await f.service.remember('ferret-1', 'launch-1', 'git push origin'))!;
   expect(id).toMatch(/^[a-f0-9-]{36}$/u);
@@ -49,10 +53,11 @@ test('masked receipts survive a daemon reload; exact digests match and the ordin
   expect(JSON.parse(raw[id]![0]!).digest).toMatch(/^[a-f0-9]{64}$/u);
   const restarted = commandOverrules(f.kernel, () => performance.now(), f.ferrets, f.conversation);
   expect((await restarted.list()).map(row => [row.command, row.state])).toEqual([
-    ['git push [masked]', 'masked'],
-    ['git push origin', 'refused'],
+    ['git push [redacted:TOKEN]', 'masked'],
+    ['git push origin', 'expired'],
   ]);
-  await restarted.allow(id);
+  await expect(restarted.allow(id)).rejects.toThrow('gone');
+  await f.service.allow(id);
   expect(f.sent).toEqual([
     {
       ferret: 'ferret-1',
@@ -64,9 +69,10 @@ test('masked receipts survive a daemon reload; exact digests match and the ordin
       },
     },
   ]);
-  expect(await restarted.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
-  expect(await restarted.matching('ferret-1', 'launch-1', 'git  push origin')).toBeUndefined();
-  expect(await restarted.take(id, 'ferret-1', 'launch-1', 'git push origin')).toBe(true);
+  expect(await restarted.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
+  expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
+  expect(await f.service.matching('ferret-1', 'launch-1', 'git  push origin')).toBeUndefined();
+  expect(await f.service.take(id, 'ferret-1', 'launch-1', 'git push origin')).toBe(true);
   expect(
     await commandOverrules(f.kernel, () => performance.now(), f.ferrets, f.conversation).matching(
       'ferret-1',
@@ -89,7 +95,7 @@ test('a refused ordinary mailbox note leaves the single saved permission, and a 
   const id = (await f.service.remember('ferret-1', 'launch-1', 'git push origin'))!;
   f.conversation.send = async () => ({ ok: false, error: { code: 'held', message: 'held' } });
   expect(await f.service.allow(id)).toEqual({ told: false });
-  expect((await f.service.list())[0]).toMatchObject({ state: 'allowed', told: false });
+  expect((await f.service.list())[0]).toMatchObject({ state: 'allowed' });
   f.conversation.send = async (ferret, caller, request) => {
     f.sent.push({ caller, request });
     return { ok: true, value: { ferret, disposition: 'queued' } };
@@ -124,7 +130,7 @@ test('the owner route accepts only the immutable refusal id and reads no command
   const response = await post(call(owner, { refusal: id }));
   expect(JSON.parse(response.body)).toEqual({ refusal: id, state: 'allowed', told: true });
   const listed = await routes['GET /v1/warden/command-refusals']!(call(owner));
-  expect(JSON.parse(listed.body)[0]).toMatchObject({ id, command: 'git push origin', state: 'allowed', told: true });
+  expect(JSON.parse(listed.body)[0]).toMatchObject({ id, command: 'git push origin', state: 'allowed' });
   expect(listed.body).not.toContain('digest');
   expect(listed.body).not.toContain('launch');
   await expect(post(call(owner, { refusal: crypto.randomUUID() }))).rejects.toMatchObject({
@@ -173,4 +179,17 @@ test('the owner route tells the truth when the ferret could not be told, and kee
   const post = commandOverruleRoutes(f.service)['POST /v1/warden/command-overrule']!;
   const body = JSON.parse((await post(call(owner, { refusal: id }))).body);
   expect(body).toMatchObject({ state: 'allowed', told: false, message: expect.stringContaining('could not be told') });
+});
+
+test('text the production scrub already marked, and an unscrubbed secret, are both hidden and never offered', async () => {
+  const f = fixture();
+  const marked = (await f.service.remember('ferret-1', 'launch-1', 'echo [redacted:TOKEN]'))!;
+  const leaked = (await f.service.remember('ferret-1', 'launch-1', `echo ${SECRET}`))!;
+  expect(JSON.stringify(await f.members.read())).not.toContain(SECRET);
+  expect((await f.service.list()).map(row => [row.id, row.state])).toEqual([
+    [marked, 'masked'],
+    [leaked, 'masked'],
+  ]);
+  await expect(f.service.allow(marked)).rejects.toThrow('gone');
+  await expect(f.service.allow(leaked)).rejects.toThrow('gone');
 });
