@@ -287,12 +287,12 @@ export const STOP_DECLINED = 'stop_declined';
  * A CONDITIONAL stop ("stop only if"), judged INSIDE the ferret's own queue right before anything is done, so no start,
  * resume or restart queued ahead can complete between the caller's look and the stop:
  *
- * - `launch` is the identity the caller saw (`ferret.stopping`'s `launch`). A ferret that is no longer in that launch is
+ * - `launch` is the identity the caller saw (`ferret.stop_intent`'s `launch`). A ferret that is no longer in that launch is
  *   not stopped: the call is refused `409 stop_launch_moved`. A ferret already stopped is left as it is (nothing to stop).
- * - `confirm` is asked next, in the queue; `false` (or a throw) refuses `409 stop_declined`. It runs while the ferret's
- *   queue is held, so it must be quick and must never wait on this ferret's own lifecycle.
+ * - `confirm` is asked next, in the queue; anything but `true`, a throw, or no answer within Ferrets' deadline refuses
+ *   `409 stop_declined`. It runs while the ferret's queue is held, so it must never wait on this ferret's own lifecycle.
  *
- * A refused conditional stop writes no cause line and says no `ferret.stopping`.
+ * A refused conditional stop writes no cause line and says no `ferret.stopping` or `ferret.stop_intent`.
  */
 export interface StopOnly {
   readonly launch: string;

@@ -16,7 +16,15 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
 const TICK = 5_000;
 
-type Surfaces = 'clear' | 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail';
+type Surfaces =
+  | 'clear'
+  | 'viewed'
+  | 'page'
+  | 'terminals-fail'
+  | 'terminals-swallowed'
+  | 'console-open'
+  | 'console-unreadable'
+  | 'browsers-fail';
 
 function world(
   options: {
@@ -51,9 +59,21 @@ function world(
     createdAt: '2026-12-19T17:00:00.000Z' as never,
     lastActivityAt: '2026-12-19T17:00:00.000Z' as never,
   };
-  const plain = fakeTerminals(surfaces === 'viewed' ? [view] : []);
+  const plain = fakeTerminals(surfaces === 'viewed' || surfaces === 'terminals-swallowed' ? [view] : [], {
+    watchers:
+      surfaces === 'console-open'
+        ? { stubborn: { kind: 'read', watchers: 1 } }
+        : surfaces === 'console-unreadable'
+          ? { stubborn: { kind: 'unreadable', reason: 'tmux did not answer' } }
+          : {},
+  });
   const terminals =
-    surfaces === 'terminals-fail' ? { ...plain, of: async () => Promise.reject(new Error('unreadable')) } : plain;
+    surfaces === 'terminals-fail'
+      ? { ...plain, of: async () => Promise.reject(new Error('unreadable')) }
+      : // What the real Terminals does with a list it could not read: an empty one, while its own count still has the terminal.
+        surfaces === 'terminals-swallowed'
+        ? { ...plain, of: async () => [] }
+        : plain;
   const browsers =
     surfaces === 'page'
       ? { pagesOf: async () => [{ id: 'p1' }] }
@@ -189,7 +209,15 @@ describe('a child that ignores its stop', () => {
 });
 
 describe('a survivor somebody is looking at', () => {
-  for (const surfaces of ['viewed', 'page', 'terminals-fail', 'browsers-fail'] as const) {
+  for (const surfaces of [
+    'viewed',
+    'page',
+    'terminals-fail',
+    'terminals-swallowed',
+    'console-open',
+    'console-unreadable',
+    'browsers-fail',
+  ] as const) {
     it(`should not be stopped while its surfaces read ${surfaces}`, async () => {
       // Arrange — the survivor's terminal has a viewer, holds a page that may be handed over, or a surface cannot be read.
       const w = world({ surfaces });

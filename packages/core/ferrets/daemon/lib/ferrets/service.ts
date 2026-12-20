@@ -2783,7 +2783,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
    * `answer`, or `late` when it has not settled within {@link RUNTIME_START_DEADLINE_MS}. A late answer is dropped (the
    * caller has already refused, so nothing launches on it) and the wait ends, so a serial queue held across it is released.
    */
-  private async withinDeadline<T>(answer: Promise<T>, late: T): Promise<T> {
+  async withinDeadline<T>(answer: Promise<T>, late: T): Promise<T> {
     const after = this.ports.after;
     if (after === undefined) return await answer;
     let cancel: () => void = () => {};

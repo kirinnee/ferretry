@@ -1065,7 +1065,7 @@ export class FakeFerrets implements FerretsApi {
   readonly #launches = new Map<FerretId, number>();
   /** How many of a ferret's next stops fail the way a real one does: the harness stop throws and the ferret stays live. */
   readonly #failing = new Map<FerretId, number>();
-  /** TEST ONLY: the launch the ferret is in now (what `ferret.stopping` carries as `launch`). */
+  /** TEST ONLY: the launch the ferret is in now (what `ferret.stop_intent` carries as `launch`). */
   launchOf(ferret: FerretId): string {
     return `pane-${ferret}-${this.#launches.get(ferret) ?? 0}`;
   }
@@ -1084,7 +1084,7 @@ export class FakeFerrets implements FerretsApi {
       // The real conditional stop's order: a stopped ferret is left alone, then the launch, then the caller's own check.
       if (current === undefined || current.state === 'stopped') return;
       if (only.launch !== this.launchOf(ferret)) throw new ApiError(409, 'no longer in that launch', STOP_LAUNCH_MOVED);
-      if (only.confirm !== undefined && !(await only.confirm().catch(() => false)))
+      if (only.confirm !== undefined && (await only.confirm().catch(() => false)) !== true)
         throw new ApiError(409, 'the stop was called off', STOP_DECLINED);
     }
     this.stops.push({ ferret, how, ...(reason === undefined ? {} : { reason }) });

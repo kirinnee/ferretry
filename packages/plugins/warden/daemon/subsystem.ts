@@ -93,7 +93,9 @@ import {
   WardenStopCheck,
   WardenSweepService,
   liveGate,
+  ownPaneViewers,
   parseWardenRuntimeState,
+  sideTerminalViewers,
   type WardenSpawner,
   type WardenReadScope,
   wardenTriggerEnabled,
@@ -597,11 +599,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const ladderHeld = async (id: string): Promise<string | undefined> => {
     const held = await ownerHeld(id);
     if (held !== undefined) return held;
-    const pane = terminals();
-    if (pane === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
-    const open = await pane.of(id as FerretId).catch(() => undefined);
-    if (open === undefined) return 'whether it has a terminal open could not be read';
-    if (open.some(terminal => terminal.viewers > 0)) return 'someone has a terminal of it open';
+    if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
+    const viewers = await sideTerminalViewers(terminals(), id as FerretId);
+    if (viewers === undefined) return 'whether it has a terminal open could not be read';
+    if (viewers > 0) return 'someone has a terminal of it open';
+    const watchers = await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
+    if (watchers === undefined) return 'whether someone has its own screen open could not be read';
+    if (watchers > 0) return 'someone has its own screen open';
     // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.
     const pages = await browsers()
       ?.pagesOf(id as FerretId)

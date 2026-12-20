@@ -8,7 +8,8 @@
  *
  * - the ferret is gone or already stopped: nothing to do, nothing written;
  * - the ferret is in another launch: refused `409 stop_launch_moved`, nothing written or stopped;
- * - `confirm` says no, throws or never answers a yes: refused `409 stop_declined`, nothing written or stopped;
+ * - `confirm` answers anything but `true`, throws, or does not answer before the deadline: refused `409 stop_declined`, nothing
+ *   written or stopped. The deadline is Ferrets' own, so a caller's check can never hold the ferret's queue for longer;
  * - otherwise the ordinary stop, as `by`, runs (its cause line and `ferret.stopping` included).
  */
 
@@ -28,6 +29,8 @@ export interface StopOnlyHost {
   exclusive<T>(ferret: FerretId, work: () => Promise<T>): Promise<T>;
   get(ferret: FerretId): Promise<FerretSummary | undefined>;
   handle(ferret: FerretId): Promise<RunnerHandle | undefined>;
+  /** The answer, or `late` once Ferrets' deadline passes; a later answer is dropped. */
+  withinDeadline<T>(answer: Promise<T>, late: T): Promise<T>;
   stopHeld(
     ferret: FerretId,
     how: 'polite' | 'now',
@@ -35,6 +38,15 @@ export interface StopOnlyHost {
     cause: { readonly kind: 'stopped' },
     by: CauseActor,
   ): Promise<void>;
+}
+
+/** The caller's own check: only a literal `true` is a yes, and a throw (at once or later) is a no. */
+async function confirmed(confirm: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return (await confirm()) === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function stopOnly(
@@ -50,7 +62,7 @@ export async function stopOnly(
     if (found === undefined || found.state === 'stopped') return;
     if ((await host.handle(ferret)) !== only.launch)
       throw new ApiError(409, 'this ferret is no longer in the launch the stop was for', STOP_LAUNCH_MOVED);
-    if (only.confirm !== undefined && !(await only.confirm().catch(() => false)))
+    if (only.confirm !== undefined && !(await host.withinDeadline(confirmed(only.confirm), false)))
       throw new ApiError(409, 'the stop was called off when it was checked again', STOP_DECLINED);
     await host.stopHeld(ferret, how, reason, { kind: 'stopped' }, by);
   });

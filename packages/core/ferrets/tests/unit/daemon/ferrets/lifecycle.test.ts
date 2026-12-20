@@ -1,4 +1,9 @@
-import { PERSON_ORIGIN, STOP_DECLINED, STOP_LAUNCH_MOVED } from '../../../../contract/index.ts';
+import {
+  PERSON_ORIGIN,
+  RUNTIME_START_DEADLINE_MS,
+  STOP_DECLINED,
+  STOP_LAUNCH_MOVED,
+} from '../../../../contract/index.ts';
 import { expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
 import type { FerretRecord } from '../../../../contract/index.ts';
@@ -825,7 +830,14 @@ test('a conditional stop is refused 409 when the ferret is in another launch, an
 });
 
 test('a conditional stop is refused 409 when its confirm says no, throws, or is stale; the ferret is left as it was', async () => {
-  for (const confirm of [async () => false, async () => Promise.reject(new Error('unreadable'))]) {
+  for (const confirm of [
+    async () => false,
+    async () => Promise.reject(new Error('unreadable')),
+    () => {
+      throw new Error('at once');
+    },
+    async () => 'yes' as unknown as boolean,
+  ]) {
     const f = fixture();
     await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
     const handle = (await f.service.handle(f.id))!;
@@ -838,6 +850,55 @@ test('a conditional stop is refused 409 when its confirm says no, throws, or is 
     expect(f.registry.get(f.id)?.state).toBe('working');
     expect(await f.runner.alive(handle as never)).toBe(true);
   }
+});
+
+test('a confirm that never answers is refused at Ferrets’ deadline, and the ferret’s queue is free again', async () => {
+  const f = fixture();
+  await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+  const handle = (await f.service.handle(f.id))!;
+  const waits: { ms: number; fire: () => void }[] = [];
+  f.ports.after = (ms, fire) => {
+    waits.push({ ms, fire });
+    return () => {};
+  };
+  let answer: (yes: boolean) => void = () => {};
+  const stopping = stopOnly(f.service, f.id, 'polite', 'still running', DAEMON_ACTOR, {
+    launch: handle,
+    confirm: async () => await new Promise<boolean>(resolve => (answer = resolve)),
+  });
+  const refused = stopping.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  for (let turn = 0; turn < 200 && waits.length === 0; turn += 1) await new Promise(resolve => setTimeout(resolve, 1));
+  expect(waits.map(wait => wait.ms)).toEqual([RUNTIME_START_DEADLINE_MS]);
+  waits[0]?.fire();
+  expect(await refused).toMatchObject({ status: 409, code: STOP_DECLINED });
+  delete f.ports.after;
+  // A yes that comes late stops nothing, and the next act on the ferret runs.
+  answer(true);
+  expect(f.registry.get(f.id)?.state).toBe('working');
+  expect(await f.runner.alive(handle as never)).toBe(true);
+  await f.service.stop(f.id, 'now');
+  expect(f.registry.get(f.id)?.state).toBe('stopped');
+});
+
+test('a conditional stop queued behind a relaunch sees the NEW launch and stops nothing', async () => {
+  const f = fixture();
+  await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+  const old = (await f.service.handle(f.id))!;
+  let asked = false;
+  // Both are queued before either runs: the relaunch first, then the stop that still names the old launch.
+  const relaunch = f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
+  const stopping = stopOnly(f.service, f.id, 'polite', 'still running', DAEMON_ACTOR, {
+    launch: old,
+    confirm: async () => (asked = true),
+  });
+  await expect(stopping).rejects.toMatchObject({ status: 409, code: STOP_LAUNCH_MOVED });
+  await relaunch;
+  expect(asked).toBe(false);
+  expect(f.registry.get(f.id)?.state).toBe('working');
+  expect(await f.runner.alive((await f.service.handle(f.id)) as never)).toBe(true);
 });
 
 test('a conditional stop of a ferret that already ended, or that is unknown, does nothing and says nothing', async () => {
