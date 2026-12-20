@@ -31,6 +31,7 @@ interface Live {
   readonly output: ReadableStreamDefaultController<Uint8Array>;
   readonly ended: (end: RemoteEnd) => void;
   closing: boolean;
+  discard: boolean;
 }
 
 /**
@@ -103,17 +104,19 @@ class LinkChannels {
         sentence: 'The browser proxy choice changed; start the browser again from Settings › Proxies.',
       };
     const ch = this.#next++;
-    const process = this.#adopt(ch);
+    const channel = this.#adopt(ch);
     try {
-      started?.(process);
+      started?.(channel);
     } catch {
       this.#finish(ch, this.#live.get(ch)!, { code: null, sentence: 'The launch could not be tracked safely.' });
       return { ok: false, sentence: 'The browser launch could not be tracked safely.' };
     }
     return await new Promise<RemoteOpen>(resolve => {
       const cancel = this.clock.after(milliseconds(OPEN_DEADLINE_MS), () => {
+        const live = this.#live.get(ch);
+        if (live !== undefined) live.discard = true;
         this.#pending.delete(ch);
-        this.#frames.send({ t: 'close', ch });
+        channel.close();
         resolve({ ok: false, sentence: `The machine "${name}" did not answer in time.` });
       });
       this.#pending.set(ch, { done: resolve, cancel });
@@ -159,8 +162,9 @@ class LinkChannels {
     }
     const live = this.#live.get(frame.ch);
     if (live === undefined) return; // late: a channel this side already closed
-    if (frame.t === 'data') live.output.enqueue(new TextEncoder().encode(frame.text));
-    else
+    if (frame.t === 'data') {
+      if (!live.discard) live.output.enqueue(new TextEncoder().encode(frame.text));
+    } else
       this.#finish(frame.ch, live, {
         code: frame.code,
         sentence: frame.sentence ?? `The process on "${this.worker.name}" ended.`,
@@ -180,8 +184,8 @@ class LinkChannels {
     const settled = new Promise<RemoteEnd>(resolve => {
       ended = resolve;
     });
-    this.#live.set(ch, { output, ended, closing: false });
-    const process: RemoteProcess = {
+    this.#live.set(ch, { output, ended, closing: false, discard: false });
+    const remote: RemoteProcess = {
       output: stream,
       ended: settled,
       write: text => {
@@ -192,12 +196,13 @@ class LinkChannels {
         const live = this.#live.get(ch);
         if (live !== undefined && !live.closing) {
           live.closing = true;
+          if (this.#pending.has(ch)) live.discard = true;
           this.#frames.send({ t: 'close', ch });
         }
       },
     };
-    this.#processes.set(ch, process);
-    return process;
+    this.#processes.set(ch, remote);
+    return remote;
   }
 
   #finish(ch: number, live: Live, end: RemoteEnd): void {

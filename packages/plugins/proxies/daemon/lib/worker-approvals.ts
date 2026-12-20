@@ -84,7 +84,8 @@ export class WorkerProxyApprovals {
     await this.writes;
     const workers = await this.ports.workers();
     const found = workers.find(one => one.id === worker && one.platform === 'worker');
-    const entry = this.ports.file().pool[proxy];
+    const pool = this.ports.file().pool;
+    const entry = Object.hasOwn(pool, proxy) ? pool[proxy] : undefined;
     if (found === undefined || entry === undefined || this.removed.has(worker))
       throw new ApiError(409, 'Choose a current worker and proxy in Settings › Proxies.', 'proxy_pair_missing');
     const revision = this.revision;

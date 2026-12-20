@@ -291,7 +291,7 @@ test('a proxy decision changed while its audit was pending sends no launch bytes
 test('an unanswered launch is tracked and can be retired; a timeout never pretends the program exited', async () => {
   // Arrange
   const { hub, worker, clock } = rig();
-  let tracked: import('../../contract/index.ts').RemoteProcess | undefined;
+  let tracked!: import('../../contract/index.ts').RemoteProcess;
   let ended = false;
   // Act
   const opening = hub.open('mac-mini', 'browser', LAUNCH, {
@@ -308,15 +308,17 @@ test('an unanswered launch is tracked and can be retired; a timeout never preten
   clock.fire();
   expect(await opening).toMatchObject({ ok: false, sentence: expect.stringContaining('in time') });
   expect(ended).toBe(false);
+  worker.say({ t: 'data', ch: 1, text: 'discard output after an unanswered open was retired' });
   worker.say({ t: 'ended', ch: 1, code: 0 });
-  await tracked?.ended;
+  expect(await read(tracked.output)).toBe('');
+  await tracked.ended;
   expect(ended).toBe(true);
 });
 
 test('a late refusal ends the tracked process, and a failed tracking callback sends nothing', async () => {
   // Arrange
   const { hub, worker, clock } = rig();
-  let tracked: import('../../contract/index.ts').RemoteProcess | undefined;
+  let tracked!: import('../../contract/index.ts').RemoteProcess;
   // Act
   const opening = hub.open('mac-mini', 'browser', LAUNCH, {
     started: process => {

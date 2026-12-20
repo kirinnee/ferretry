@@ -233,26 +233,43 @@ export function buildBrowsers(
           const placement = JSON.stringify([own, current?.proxy]);
           const valid = () => JSON.stringify([config()?.identities?.[identity], config()?.proxy]) === placement;
           if (own?.proxyDirect === true) return { inherited: false, valid };
-          const explicit = own?.proxy;
-          if (explicit !== undefined)
-            return { proxy: resolveBrowserProxy(explicit, await proxySecrets(explicit)), inherited: false, valid };
+          if (own?.proxy !== undefined)
+            return { proxy: resolveBrowserProxy(own.proxy, await proxySecrets(own.proxy)), inherited: false, valid };
           const pooled = await poolRouting.route(identity);
-          if (pooled !== undefined) return { proxy: pooled, inherited: false, valid: () => true };
+          if (pooled !== undefined) return { proxy: pooled, inherited: false, valid };
+          if (current?.proxy !== undefined)
+            return {
+              proxy: resolveBrowserProxy(current.proxy, await proxySecrets(current.proxy)),
+              inherited: false,
+              valid,
+            };
           const proxies = ctx.uses.proxies.current();
-          if (proxies === undefined) return { inherited: true, valid: () => ctx.uses.proxies.current() === undefined };
+          if (proxies === undefined)
+            return { inherited: true, valid: () => valid() && ctx.uses.proxies.current() === undefined };
           if (proxies.workerProxy === undefined)
-            throw new Error('Update the Proxies plugin before launching this worker browser.');
+            throw new Error(
+              'The worker proxy choice cannot be checked. Check Settings › Proxies before launching this browser.',
+            );
           const choice = await proxies.workerProxy(machine);
           const proxy = choice.proxy;
           return {
             inherited: true,
-            valid: choice.valid,
+            valid: () => valid() && choice.valid() && ctx.uses.proxies.current() === proxies,
             onDown: choice.onDown,
             ...(proxy === undefined
               ? {}
               : {
                   proxy: {
-                    setting: { url: proxy.url, bypass: [] },
+                    setting: {
+                      url: proxy.url,
+                      bypass: [],
+                      ...(proxy.credentials === undefined
+                        ? {}
+                        : {
+                            username: `\${secret:${proxy.credentials.username.name}}`,
+                            password: `\${secret:${proxy.credentials.password.name}}`,
+                          }),
+                    },
                     ...(proxy.credentials === undefined
                       ? {}
                       : {
