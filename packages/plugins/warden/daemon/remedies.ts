@@ -1,4 +1,5 @@
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '@ferretry/core-ferrets/contract';
 import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import type { BrowsersApi, LeftoverBrowsersClosed } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -52,6 +53,18 @@ export interface WardenRemedies {
   readonly remedies: WardenRemedyPort;
   /** An automatic resume (today's `resume` with actor `warden`): refused where today's `authorizeResume` refuses. */
   readonly resume: (ferret: string, message: string | undefined, origin: LaunchOrigin) => Promise<WardenResumeOutcome>;
+  /**
+   * The stop check's second stop: CONDITIONAL on the launch the first one was of, and `confirm` asked inside Ferrets' queue for
+   * that ferret right before it (Ferrets' `stop` `only`). A refusal Ferrets answers by its code (`stop_launch_moved`,
+   * `stop_declined`) is an outcome, not a failure: nothing was stopped and nothing is recorded as a Warden act. Any other
+   * error is a failed stop, recorded as one, and rethrown.
+   */
+  readonly stopIf: (
+    ferret: string,
+    launch: string,
+    reason: string,
+    confirm: () => Promise<boolean>,
+  ) => Promise<'stopped' | 'moved' | 'declined'>;
 }
 
 export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
@@ -211,6 +224,21 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
 
   return {
     remedies,
+    stopIf: async (ferret, launch, reason, confirm) => {
+      try {
+        await ferrets.stop(ferret as FerretId, 'polite', reason, { launch, confirm });
+        acted(ferret, 'stop', 'done');
+        return 'stopped';
+      } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code;
+        if ((error as { status?: unknown } | null)?.status === 409) {
+          if (code === STOP_LAUNCH_MOVED) return 'moved';
+          if (code === STOP_DECLINED) return 'declined';
+        }
+        acted(ferret, 'stop', 'failed');
+        throw error;
+      }
+    },
     // Total, as the auto-revive wants it: a refusal is `{ ok: false }`, never a throw.
     resume: async (ferret, message, origin) => {
       // Fail closed: once Ferrets was asked to start the ferret, anything but its own refusal counts as a revive, so

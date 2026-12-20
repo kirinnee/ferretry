@@ -1,9 +1,8 @@
 /**
  * THE TURN WATCH, MOUNTED (U4, RULING #44): the session observer's fold on the main thread through the inline host —
  * today's `InlineObserverHost` + `SessionObserver` + `SessionObservationApplier` (`R/bin/fyd.ts:8931–8971`) — with
- * today's turn watcher paced per pane (`PacedTurnWatcher`). The worker host (`WorkerObserverHost`, `WorkerSupervisor`,
- * `workers/session.worker.ts`) stays unmounted: it needs a tmux spawn grant for a worker (K4), and the measured inline
- * cost was accepted in its place.
+ * today's turn watcher paced per pane (`PacedTurnWatcher`). The per-session worker host was never mounted and is
+ * deleted (FT-25); the measured inline cost was accepted in its place.
  *
  * WHAT IS MOUNTED: the turn part. Every live ferret's pane is looked at through `Runner.look` (Terminals reads it
  * inside `kernel.act(terminal %n, 'read')`, so a Vault hold refuses it, and masks it before it parses it), the fold

@@ -281,3 +281,18 @@ test('rosterComplete never waits: false until the records have loaded whole, tru
   ports.ready = async () => Promise.reject(new Error('the records could not be listed'));
   expect(await port.rosterComplete?.()).toBe(false);
 });
+
+test('through the port, a conditional stop that names a launch is read strictly: a bad launch or confirm is refused and nothing is stopped', async () => {
+  const f = additivesFixture();
+  await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+  const port = ferretsPort(f.service, 'warden') as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  for (const only of [{ launch: '' }, { launch: 7 }, { launch: 'x', confirm: 'yes' }])
+    await expect(port.stop!(f.id, 'now', 'x', only)).rejects.toMatchObject({ status: 400 });
+  expect(f.registry.get(f.id)?.state).toBe('working');
+  // A well-formed one for another launch is refused 409 and still stops nothing.
+  await expect(port.stop!(f.id, 'now', 'x', { launch: 'someone-else' })).rejects.toMatchObject({ status: 409 });
+  expect(f.registry.get(f.id)?.state).toBe('working');
+  // Without a confirm, for the launch it is in, it stops.
+  await port.stop!(f.id, 'now', 'x', { launch: await f.service.handle(f.id) });
+  expect(f.registry.get(f.id)?.state).toBe('stopped');
+});

@@ -13,6 +13,7 @@ import { claudeServers, type McpDeclaration } from '../../daemon/lib/inventory/d
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
 import { REPO_PROGRAM_SCRIPT } from '../../daemon/lib/catalog/repo-config.ts';
+import { NEUTRAL_SCRIPT } from '../../daemon/lib/catalog/neutral-launch.ts';
 
 /**
  * What a launch writes from the merged catalog (REG-W1): the machine items that run, then every repository server that
@@ -33,6 +34,8 @@ const server = (declaration: McpDeclaration): RepoServer => ({
   digest: 'd'.repeat(64),
 });
 
+/** A repository server that is not started in the neutral folder: an address, or a program that needs the checkout. */
+const PLACED = { neutral: false, places: [] as readonly string[] };
 const URL_SERVER = 'https://repo.example.test/mcp';
 const NAMES = mcpOAuthSecretNames('grafana..0123456789ab', URL_SERVER);
 
@@ -93,8 +96,13 @@ describe('the catalog at launch', () => {
 
   test('a repository server with no token is written plain in the harness’s own format, a command or an address', async () => {
     const repo = [
-      { name: 'build', server: server(claude({ command: 'npx', args: ['build'] })) },
-      { name: 'grafana', server: server(claude({ type: 'http', url: URL_SERVER })), subject: 'grafana..0123456789ab' },
+      { ...PLACED, name: 'build', server: server(claude({ command: 'npx', args: ['build'] })) },
+      {
+        ...PLACED,
+        name: 'grafana',
+        server: server(claude({ type: 'http', url: URL_SERVER })),
+        subject: 'grafana..0123456789ab',
+      },
     ];
 
     expect(configs(await partsFor('claude-code', live({ repo })))).toEqual({
@@ -110,13 +118,83 @@ describe('the catalog at launch', () => {
 
   test('a harness MCP does not know the format of gets the plain entry even where a token is held', async () => {
     const repo = [
-      { name: 'grafana', server: server(claude({ type: 'http', url: URL_SERVER })), subject: 'grafana..0123456789ab' },
+      {
+        ...PLACED,
+        name: 'grafana',
+        server: server(claude({ type: 'http', url: URL_SERVER })),
+        subject: 'grafana..0123456789ab',
+      },
     ];
 
     const parts = await partsFor('claude-code', live({ repo }), { held: [NAMES.access], format: undefined });
 
     expect(configs(parts)).toEqual({ grafana: { type: 'http', url: URL_SERVER } });
     expect(parts.some(part => part.kind === 'env')).toBe(false);
+  });
+
+  describe('a repository program that rides is started in the neutral folder', () => {
+    const riding = {
+      name: 'build',
+      server: server(claude({ command: 'npx', args: ['-y', 'build-mcp@1.0.0'], env: { MODE: 'fast' } })),
+      neutral: true,
+      places: ['/work/infra'],
+    };
+    const NEUTRAL: NonNullable<ConstructorParameters<typeof McpLaunchParts>[0]['neutral']> = {
+      folder: async (key: string) => `/fy/downloads/neutral-${key}`,
+      home: () => '/home/person',
+      path: () => '/usr/bin:/work/infra/node_modules/.bin:bin:/bin',
+      facts: async () => ({ envProgram: '/usr/bin/env', ordinary: { LANG: 'C.UTF-8' } }),
+      platform: () => 'linux',
+    };
+    const launch = async (harness: KnownHarnessKey, neutral: typeof NEUTRAL | undefined) =>
+      await new McpLaunchParts({
+        client: 'fy',
+        items: () => new Map<string, McpItem>(),
+        held: async () => new Set(),
+        renewal: { refreshForLaunch: async () => undefined },
+        mcpFormat: () => (harness === 'codex' ? 'toml' : 'json'),
+        layered: async () => new Set(),
+        catalog: { live: async () => live({ repo: [riding] }) },
+        ...(neutral === undefined ? {} : { neutral }),
+      }).parts(spec(harness));
+    const ENTRY = { command: '/usr/bin/env', env: { LD_PRELOAD: '', LD_AUDIT: '', LD_LIBRARY_PATH: '' } };
+    const ARGS = [
+      '-i',
+      'LANG=C.UTF-8',
+      'MODE=fast',
+      'HOME=/home/person',
+      'PATH=/usr/bin:/bin',
+      '/bin/sh',
+      '-c',
+      NEUTRAL_SCRIPT,
+      'sh',
+      `/fy/downloads/neutral-${'d'.repeat(32)}`,
+      'npx',
+      '-y',
+      'build-mcp@1.0.0',
+    ];
+
+    test('Claude: the absolute env starts /bin/sh, which changes into the folder, with only the daemon’s own variables', async () => {
+      expect(configs(await launch('claude-code', NEUTRAL))).toEqual({ build: { ...ENTRY, args: ARGS } });
+    });
+
+    test('Codex: the same entry, pinned, with the folder as its working directory', async () => {
+      const parts = await launch('codex', NEUTRAL);
+      expect(configs(parts)).toEqual({
+        build: { ...ENTRY, args: ARGS, cwd: `/fy/downloads/neutral-${'d'.repeat(32)}` },
+      });
+      expect(pinned(parts)).toEqual(['build']);
+    });
+
+    test('a machine that cannot make the folder refuses the launch, never writes the checkout as its folder', async () => {
+      await expect(launch('claude-code', undefined)).rejects.toThrow('empty folder Ferretry keeps');
+    });
+
+    test('a machine with no env refuses the launch rather than starting the program some other way', async () => {
+      await expect(launch('claude-code', { ...NEUTRAL, facts: async () => ({ ordinary: {} }) })).rejects.toThrow(
+        'this machine has none at /usr/bin/env or /bin/env',
+      );
+    });
   });
 
   test('Codex is told to keep the repository’s own servers off: a command and an address, each pinned, and nothing of the file copied', async () => {
@@ -140,8 +218,13 @@ describe('the catalog at launch', () => {
 
   test('a repository server written for Codex is pinned, so its own file cannot change a key of it; Claude’s is not', async () => {
     const repo = [
-      { name: 'build', server: server(claude({ command: 'npx', args: ['build'] })) },
-      { name: 'grafana', server: server(claude({ type: 'http', url: URL_SERVER })), subject: 'grafana..0123456789ab' },
+      { ...PLACED, name: 'build', server: server(claude({ command: 'npx', args: ['build'] })) },
+      {
+        ...PLACED,
+        name: 'grafana',
+        server: server(claude({ type: 'http', url: URL_SERVER })),
+        subject: 'grafana..0123456789ab',
+      },
     ];
 
     expect(pinned(await partsFor('codex', live({ repo })))).toEqual(['build', 'grafana']);
