@@ -11,6 +11,8 @@ import type { HostRunner, Starts } from './starts.ts';
 
 /** How often what is to be stopped is looked at. */
 const STOPS_MS = 1_000;
+/** Every this many looks, the ferrets that ended by themselves are recorded. */
+const LOOKS_PER_SETTLE = 10;
 
 type Served = Pick<TailHost, 'methods' | 'handlers'>;
 
@@ -49,6 +51,7 @@ export function runnerOf(ferrets: LinkedFerrets): HostRunner {
 export function withStarts(host: Served, deps: LinkedDeps): LinkedStarts {
   let cancel: Cancel | undefined;
   let looking = false;
+  let looks = 0;
   const look = async (): Promise<void> => {
     if (looking) return;
     looking = true;
@@ -57,8 +60,10 @@ export function withStarts(host: Served, deps: LinkedDeps): LinkedStarts {
       if (orders.revoked) await deps.starts.stopAll(undefined, 'the daemon revoked this machine');
       else if (orders.folders.length > 0)
         await deps.starts.stopAll(orders.folders, 'its folder was taken back with --stop');
+      looks += 1;
+      if (looks % LOOKS_PER_SETTLE === 0) await deps.starts.settle();
     } catch {
-      deps.say('what is to be stopped could not be read; looking again');
+      deps.say('what runs here could not be looked after; looking again');
     } finally {
       looking = false;
     }

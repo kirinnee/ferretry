@@ -33,6 +33,7 @@ function linked() {
       return await ledger({ answer: 'done' } as never);
     },
     stopAll: async (folders, why) => void did.push(['stopAll', folders, why]),
+    settle: async () => void did.push('settle'),
     reconcile: async () => {
       did.push('reconcile');
       await ledger(undefined);
@@ -106,6 +107,18 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
     expect(await call('tails.resume', null)).toMatchObject({ ok: false });
   });
 
+  test('every tenth look, records the ferrets that ended by themselves', async () => {
+    const { served, did, state } = linked();
+    served.start();
+    await settle();
+    for (let turn = 0; turn < 19; turn += 1) {
+      state.tick?.();
+      await settle();
+    }
+    expect(did.filter(line => line === 'settle')).toHaveLength(2);
+    served.stop();
+  });
+
   test('settles what the last run left, then looks each second at what is to be stopped, until it is stopped', async () => {
     const { served, did, state } = linked();
     served.start();
@@ -142,7 +155,7 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
     await settle();
     expect(said).toEqual([
       'the launch ledger could not be used',
-      'what is to be stopped could not be read; looking again',
+      'what runs here could not be looked after; looking again',
     ]);
     state.tick?.();
     await settle();

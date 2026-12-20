@@ -76,6 +76,8 @@ export interface Starts {
   stop(body: unknown): Promise<HostControlAnswerWire>;
   /** Stops every ferret in these folders (all of them when none is named): a folder taken back, or a revoked machine. */
   stopAll(folders: readonly string[] | undefined, why: string): Promise<void>;
+  /** Records the ferrets that ended by themselves, and ends what is left of each: its pane and its home. */
+  settle(): Promise<void>;
   /** At the host's start: settles what the last one left half done. Nothing is ever started again here. */
   reconcile(): Promise<void>;
   /** What runs here and what ended lately, for the daemon to ask after a drop. */
@@ -220,7 +222,26 @@ export function createStarts(ports: StartPorts): Starts {
     return { answer: 'done' };
   };
 
+  /** One `running` ferret that no longer is; the caller has its turn. */
+  const endedByItself = async (ferret: string, held: LaunchEntry): Promise<void> => {
+    const runner = ports.runner;
+    if (runner === undefined || held.state !== 'running' || (await runner.alive(ferret))) return;
+    // Its corpse pane and any child it left go too; while they will not, it stays `running` and is tried again.
+    if (!(await runner.stop(ferret, 'now'))) return;
+    await ports.ledger.put(ferret, { ...held, state: 'stopped' });
+    ports.say(`ended: ferret ${ferret}`);
+  };
+
   return {
+    settle: async () => {
+      for (const [ferret, seen] of await ports.ledger.all()) {
+        if (seen.state !== 'running') continue;
+        await inTurn(ferret, async () => {
+          const held = (await ports.ledger.all()).get(ferret);
+          if (held !== undefined) await endedByItself(ferret, held);
+        });
+      }
+    },
     start: async body => {
       const parsed = HostStartRequestSchema.safeParse(body);
       if (!parsed.success) return refuse('bad request');
@@ -270,8 +291,7 @@ export function createStarts(ports: StartPorts): Starts {
             if (ports.runner !== undefined && !(await ports.runner.stop(ferret, 'now'))) return;
             const sentence = 'the host restarted during the start';
             await ports.ledger.put(ferret, { ...held, state: 'failed', sentence });
-          } else if (ports.runner !== undefined && !(await ports.runner.alive(ferret)))
-            await ports.ledger.put(ferret, { ...held, state: 'stopped' });
+          } else await endedByItself(ferret, held);
         });
       }
     },

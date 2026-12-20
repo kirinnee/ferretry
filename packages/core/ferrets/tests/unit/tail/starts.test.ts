@@ -249,6 +249,25 @@ describe('a start happens once', () => {
     expect(did.filter(line => line.startsWith('stop '))).toEqual([]);
   });
 
+  test('records a ferret that ended by itself once what is left of it is gone, and frees its place', async () => {
+    const { starts, held, running, state, did } = machine();
+    await starts.start(request());
+    await starts.start(request({ ferretId: 'f2' }));
+    await starts.settle();
+    expect(held.f1?.state).toBe('running');
+
+    running.delete('f1');
+    state.stuck = true;
+    await starts.settle();
+    expect(held.f1?.state).toBe('running');
+
+    state.stuck = false;
+    await starts.settle();
+    expect([held.f1?.state, held.f2?.state]).toEqual(['stopped', 'running']);
+    expect(did.filter(line => line === 'say ended: ferret f1')).toHaveLength(1);
+    expect(did).toContain('stop f1 now');
+  });
+
   test('says when the first prompt was not typed, and says it again when asked again', async () => {
     const { starts, state, held, did } = machine();
     state.unprompted = true;
