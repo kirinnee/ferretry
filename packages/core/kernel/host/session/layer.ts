@@ -1061,14 +1061,9 @@ class SealedSession implements CarrierLink {
     );
     if (!this.#live()) return;
     const paired = redeemed !== undefined && redeemed.outcome === 'paired';
-    // The name is kept only once the code was accepted, so the answer and the passkey made next already carry it. A HOST
-    // key redeemed it (the mode says so): a host is not the owner's device, so it never names this machine.
+    // The name is kept only once the code was accepted, so the answer and the passkey made next already carry it.
     const response = paired
-      ? await answerWithMachineName(
-          redeemed.fields.response,
-          redeemed.fields.host === true ? undefined : request.machineName,
-          this.deps.nameMachine,
-        )
+      ? await answerWithMachineName(redeemed.fields, request.machineName, this.deps.nameMachine)
       : undefined;
     if (!this.#live()) return;
     this.#queue(paired ? { t: 'paired', protocol: SESSION_PROTOCOL_ID, response } : refused);
