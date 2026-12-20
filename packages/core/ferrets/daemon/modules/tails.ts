@@ -4,6 +4,7 @@ import type { FerretId, HarnessKey } from '../../contract/index.ts';
 import type { TailApi } from '../../contract/ports/tail.port.ts';
 import type manifest from '../../manifest.ts';
 import type { TailsApi } from '../../tail/lib/api.ts';
+import { createTailDeliveryListener } from '../../tail/lib/delivery.ts';
 import { createTailMirror } from '../../tail/lib/mirror.ts';
 import { createTailRoster } from '../../tail/lib/roster.ts';
 import { createTailSupervisor } from '../../tail/lib/supervisor.ts';
@@ -54,6 +55,8 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     return `tails-${boot}-${requests}` as BusRequestId;
   };
   const mirror = createTailMirror({ newId, clock: kernel.clock });
+  // A tail send: the Tail host announces an attempt and this puts it on the channel (the Mailbox registers how).
+  const delivery = createTailDeliveryListener({ newId });
   const supervisor = createTailSupervisor({
     mirror,
     roster,
@@ -64,14 +67,20 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
   const stopState = kernel.hosted.onState('tails', state => {
     supervisor.onState(state);
     sweep.onState(state);
+    delivery.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
   });
   kernel.lifecycle.onStop(async () => {
     sweep.stop();
     stopState();
     supervisor.stop();
+    delivery.stop();
   });
   return {
     refresh: ferret => void roster.refreshFerret(ferret),
-    port: { tailFeed: mirror.feed, tailView: ferret => mirror.view(ferret) },
+    port: {
+      tailFeed: mirror.feed,
+      tailView: ferret => mirror.view(ferret),
+      registerTailDelivery: handler => delivery.register(handler),
+    },
   };
 }
