@@ -36,7 +36,7 @@
   border: var(--stroke-control) solid var(--fy-border);
   border-radius: var(--radius-control);
   color: var(--fy-fg);
-  flex: 1 1 auto;
+  flex: 1 1 0;
   font-size: 16px;
   min-width: 0;
   padding: 6px 10px;
@@ -44,6 +44,21 @@
 .fy-chat-search__input:focus-visible {
   border-color: var(--fy-accent);
   outline: none;
+}
+.fy-chat-search__navigation {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+@media (max-width: 600px) {
+  .fy-chat-search__row {
+    flex-wrap: wrap;
+  }
+  .fy-chat-search__navigation {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
 }
 .fy-chat-search__count {
   color: var(--fy-muted);

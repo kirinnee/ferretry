@@ -201,6 +201,41 @@ describe('phone search filter chips', () => {
     }, 30_000);
 });
 
+describe('phone search input', () => {
+  for (const scheme of ['light', 'dark'] as const)
+    it(`gives the search input its row width and an unclipped placeholder in ${scheme}`, async () => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
+      try {
+        const tab = await context.newPage();
+        await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}&search=1`);
+        const input = tab.getByRole('searchbox', { name: 'Search this conversation', exact: true });
+        await input.waitFor({ state: 'visible' });
+        await tab.evaluate(() => document.fonts.ready);
+        await framesSettled(tab);
+        const layout = await input.evaluate(element => {
+          const field = element as HTMLInputElement;
+          const style = getComputedStyle(field);
+          const canvas = document.createElement('canvas').getContext('2d')!;
+          canvas.font = style.font;
+          return {
+            input: field.getBoundingClientRect().width,
+            row: field.closest('.fy-chat-search__row')!.getBoundingClientRect().width,
+            scroll: field.scrollWidth,
+            client: field.clientWidth,
+            placeholder: canvas.measureText(field.placeholder).width,
+            available: field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+          };
+        });
+        expect(layout.input).toBeGreaterThanOrEqual(layout.row * 0.6);
+        expect(layout.scroll).toBeLessThanOrEqual(layout.client);
+        expect(layout.placeholder).toBeLessThanOrEqual(layout.available);
+        await shoot(tab, `phone-${scheme}-search-input`);
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+});
+
 describe('scrolling a long chat back to its first message', () => {
   for (const { name, viewport, deviceScaleFactor } of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
