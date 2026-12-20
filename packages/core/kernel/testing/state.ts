@@ -19,6 +19,7 @@ import {
   type StateVersion,
 } from '../contract/ports.ts';
 import { scanJsonlWindow } from '../host/state/jsonl-scan.ts';
+import { checkedJsonlBytes } from '../host/state/checked-records.ts';
 
 /** Thrown by the write that `crashAfterNextWrite()` armed: the write landed, then the process "died". */
 export class SimulatedCrash extends Error {
@@ -390,6 +391,16 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
       guard(file);
       if (file.store !== 'jsonl') throw new TypeError(`state ${file.name}: only a jsonl file is read line by line`);
       return lenientLines(file, folder.files.get(pathOf(file, name)) ?? '');
+    },
+    async checkedRecords(file, options) {
+      guard(file);
+      const text = folder.files.get(pathOf(file, options.name));
+      return checkedJsonlBytes(
+        file,
+        file.path,
+        text === undefined ? undefined : new TextEncoder().encode(text),
+        options.maxBytes,
+      );
     },
     async tail(file, options) {
       guard(file);

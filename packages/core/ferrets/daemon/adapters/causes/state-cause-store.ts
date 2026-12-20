@@ -6,14 +6,14 @@ import type { CauseStore } from '../../lib/ferrets/causes.ts';
 /** How much of the end of `causes.jsonl` a read looks at: more than the file is allowed to grow to, so a read sees it all. */
 const READ_WINDOW_BYTES = 1024 * 1024;
 
-/** How big `causes.jsonl` may get before it is cut back (about 400 lines): the log is for `fy status`, never for a decision. */
+/** How big `causes.jsonl` may get before it is cut back (about 400 lines); decision readers still check the whole log. */
 export const CAUSES_MAX_BYTES = 256 * 1024;
 
 /** How many of the latest lines a cut keeps: far more than `fy status` shows. */
 export const CAUSES_KEPT_LINES = 100;
 
 /** The part of the kernel's state port the cause store uses. */
-export type CauseState = Pick<StatePort, 'append' | 'tail' | 'read' | 'write' | 'remove' | 'version'>;
+export type CauseState = Pick<StatePort, 'append' | 'tail' | 'read' | 'write' | 'remove' | 'checkedRecords'>;
 
 /**
  * A ferret's cause lines (`state/ferrets/<ferret>/causes.jsonl`) and the owner's stop while it holds
@@ -35,10 +35,10 @@ export function stateCauseStore(state: CauseState): CauseStore {
     },
     read: async ferret => (await read(ferret)).records,
     checked: async ferret => {
-      // No file is not "no lines": a reader must be able to tell a ferret that never had a cause from one whose are unreadable.
-      if ((await state.version(FerretCauseFiles, ferret)) === undefined) return { kind: 'absent' };
-      const tail = await state.tail(FerretCauseFiles, { maxBytes: READ_WINDOW_BYTES, name: ferret });
-      return { kind: 'read', records: tail.records, unreadable: tail.unreadable };
+      const read = await state.checkedRecords(FerretCauseFiles, { maxBytes: READ_WINDOW_BYTES, name: ferret });
+      if (!read.ok) throw new Error('the cause record could not be read completely');
+      if (read.value === undefined) return { kind: 'absent' };
+      return { kind: 'read', records: read.value.records, unreadable: read.value.unreadable };
     },
     heldStop: async ferret => {
       const held = await state.read(FerretOwnerStopFiles, ferret);
