@@ -4,7 +4,7 @@ import { FloatingHost } from '@ferretry/app/ui';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import { LazyForkDialog } from '../../../../app/fork/fork-control.ts';
-import { ForkRowPanel, FORK_ROW_ID } from '../../../../app/slots/fork-row-panel.tsx';
+import { FORK_CHUNK_FAILED, ForkRowPanel, FORK_ROW_ID } from '../../../../app/slots/fork-row-panel.tsx';
 import { type FakeClient, fakeClient, refusal } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/client.tsx';
 
@@ -161,7 +161,7 @@ describe('Fork into a new ferret… in the Actions menu', () => {
 
   describe('when the menu that offered the row is shut', () => {
     /** The Options menu: its panels sit in a surface that is hidden once a row has run; floating things go to the body. */
-    const mountInShutMenu = async (client: FakeClient, held: Offers) => {
+    const mountInShutMenu = async (client: FakeClient, held: Offers, notify?: (sentence: string) => void) => {
       const surface = document.createElement('div');
       surface.hidden = true;
       const floating = document.createElement('div');
@@ -172,7 +172,15 @@ describe('Fork into a new ferret… in the Actions menu', () => {
         withClient(
           client,
           <FloatingHost dismiss={() => undefined} element={floating} open={false}>
-            <ForkRowPanel {...slot({ canControl: true, ferret: 'f1', name: 'Ferret', offer: held.offer })} />
+            <ForkRowPanel
+              {...slot({
+                canControl: true,
+                ferret: 'f1',
+                name: 'Ferret',
+                offer: held.offer,
+                ...(notify ? { notify } : {}),
+              })}
+            />
           </FloatingHost>,
         ),
       );
@@ -196,7 +204,39 @@ describe('Fork into a new ferret… in the Actions menu', () => {
       surface.remove();
     });
 
-    test('draws a failed chunk line and its Reload and Dismiss there too, and Dismiss takes them away', async () => {
+    test('a chunk that cannot be fetched is said in the menu\u2019s toast: nothing is drawn, nothing opens', async () => {
+      const quiet = [
+        spyOn(console, 'warn').mockImplementation(() => undefined),
+        spyOn(console, 'error').mockImplementation(() => undefined),
+      ];
+      const restore = LazyForkDialog.swapLoader(async () => {
+        throw new Error('Failed to fetch dynamically imported module');
+      });
+      const said: string[] = [];
+      const held = offers();
+      const { view, surface, floating } = await mountInShutMenu(
+        fakeClient({ [MESSAGES]: () => page }),
+        held,
+        sentence => void said.push(sentence),
+      );
+      try {
+        await interact(async () => await held.current()?.run());
+        await settle();
+
+        expect(said).toEqual([FORK_CHUNK_FAILED]);
+        expect(FORK_CHUNK_FAILED).toContain('Reload');
+        expect(view.container.querySelector('[data-lazy-piece-failed]')).toBeNull();
+        expect(floating.querySelector('[data-lazy-piece-failed]')).toBeNull();
+        expect(floating.querySelector('[data-fork-dialog]')).toBeNull();
+      } finally {
+        restore();
+        for (const spy of quiet) spy.mockRestore();
+        floating.remove();
+        surface.remove();
+      }
+    });
+
+    test('with no toast to say it in, the same failure is the run\u2019s own, for the menu\u2019s alert line', async () => {
       const quiet = [
         spyOn(console, 'warn').mockImplementation(() => undefined),
         spyOn(console, 'error').mockImplementation(() => undefined),
@@ -207,16 +247,22 @@ describe('Fork into a new ferret… in the Actions menu', () => {
       const held = offers();
       const { view, surface, floating } = await mountInShutMenu(fakeClient({ [MESSAGES]: () => page }), held);
       try {
-        await interact(async () => await held.current()?.run());
+        let failure: unknown = null;
+        await interact(async () => {
+          try {
+            await held.current()?.run();
+          } catch (reason) {
+            failure = reason;
+          }
+        });
         await settle();
 
+        expect(failure).toBeInstanceOf(Error);
+        expect((failure as Error).message).toBe(FORK_CHUNK_FAILED);
+        expect(FORK_CHUNK_FAILED).toContain('Reload');
         expect(view.container.querySelector('[data-lazy-piece-failed]')).toBeNull();
-        const line = must(floating.querySelector('[data-lazy-piece-failed]'), 'the failure line');
-        expect([...line.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Reload', 'Dismiss']);
-
-        await interact(() => must(line.querySelectorAll('button')[1], 'Dismiss').click());
-        await settle();
         expect(floating.querySelector('[data-lazy-piece-failed]')).toBeNull();
+        expect(floating.querySelector('[data-fork-dialog]')).toBeNull();
       } finally {
         restore();
         for (const spy of quiet) spy.mockRestore();

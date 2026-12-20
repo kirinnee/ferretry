@@ -1,18 +1,21 @@
 /**
  * A FORK FORM THAT FAILS TO LOAD COSTS THE READER NO CONTROL, in a real browser (`fixtures/lazy-piece-failure-scene.tsx`): a
- * chat page's header (Back, Search, Options), its log, and the REAL `Composer` under the REAL notice row, with the real
- * `LazyForkDialog` whose chunk always fails. The row is opened the way a person does: Options → Actions → Fork.
+ * chat page's header (Back, Search, Options), the phone's tabs (Chat, Files, Terminal with a key bar), a log, and the REAL
+ * `Composer` under the REAL notice row, with the real `LazyForkDialog` whose chunk always fails. Two ways to the form:
  *
+ * A message's "Fork from here…" (Chat tab only):
  *  - the failure line stands in the chat's flow above the composer and shares no pixel with ANY interactive control on the
- *    page (every button, field and link is measured against it), at a phone (390 × 844) and a desktop (1280 × 713);
- *  - `elementFromPoint` at the centre of Options, every header control, the log's control, the editor and Send reaches that
- *    very control, with the line up, and the line's own Reload and Dismiss are reachable too;
- *  - Dismiss takes the line away and the composer keeps its place; Reload keeps what was typed: words typed and Reload
- *    clicked inside the 400 ms before the local draft save come back whole after the real page reload;
- *  - so does an ordinary reload of the page (pagehide);
- *  - on a phone's Files tab (the chat is mounted behind it with `display: none`), the same Options → Actions → Fork by pointer
- *    shows the failure where the person is: Reload and Dismiss are on screen and reached by `elementFromPoint`, the line is
- *    NOT in the hidden chat's row (a card fixed to the bottom), and Dismiss takes it away.
+ *    page, at a phone (390 × 844) and a desktop (1280 × 713); `elementFromPoint` reaches every control and the line's Reload;
+ *  - Dismiss takes the line away; Reload keeps what was typed (words typed and Reload clicked inside the 400 ms before the
+ *    local draft save come back whole after the real page reload), and so does an ordinary reload (pagehide);
+ *  - the line stays in ITS chat: switch to Files and back, it is not drawn over Files, and it is there again on Chat.
+ *
+ * Options → Actions → Fork (any tab): the row fetches the chunk first and says a failure in the menu's own toast, so
+ *  - from Chat, Files and Terminal (phone) the toast is on screen with its words, nothing is drawn in a chat row, and the
+ *    header, the tabs, the composer and every Terminal key still reach themselves by `elementFromPoint`;
+ *  - a toast said on Files is still on screen after switching to Chat, and the other way round;
+ *  - the toast's ✕ takes it away.
+ * (The scene's toast waits 60 s instead of 6 s so a measurement is not racing its own timer.)
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -96,17 +99,33 @@ const open = async (size: (typeof WINDOWS)[number], failed = true, tabName = '')
   );
   // On the Files tab the chat is mounted but hidden: its Send is attached, never visible.
   await tab.waitForSelector('[data-composer-send]', { state: tabName === '' ? 'visible' : 'attached' });
-  if (failed) await openFork(tab);
+  if (failed) await openForkFromMessage(tab);
   return { tab, close: async () => await context.close() };
 };
 
-/** Options → Actions → Fork into a new ferret…, by pointer, as a person does. */
-const openFork = async (tab: Page): Promise<void> => {
+/** A message's "Fork from here…", by pointer: the failure is the chat's own row. */
+const openForkFromMessage = async (tab: Page): Promise<void> => {
+  await tab.locator('[data-message-fork]').click();
+  await tab.waitForSelector(CARD);
+};
+
+const TOAST = '[data-action-toast] [role="status"]';
+
+/** Options → Actions → Fork into a new ferret…, by pointer, as a person does: the failure is the menu's toast. */
+const openForkFromOptions = async (tab: Page): Promise<void> => {
   await tab.locator(CONTROLS.options).click();
   await tab.locator('[data-menu-actions]').click();
   await tab.locator('[data-menu-row="fork"]').click();
-  await tab.waitForSelector(CARD);
+  await tab.waitForFunction(query => (document.querySelector(query)?.textContent ?? '') !== '', TOAST);
 };
+
+const switchTab = async (tab: Page, name: 'chat' | 'files' | 'terminal'): Promise<void> => {
+  await tab.locator(`[data-tab="${name}"]`).click();
+  await tab.waitForSelector(name === 'chat' ? '[data-composer-send]' : `[data-${name}-panel]`, { state: 'visible' });
+};
+
+const box = async (tab: Page, query: string): Promise<DOMRect> =>
+  await tab.evaluate(selector => document.querySelector(selector)?.getBoundingClientRect().toJSON() as DOMRect, query);
 
 /** What a pointer reaches at the centre of `query`: the element itself (or inside it), never something laid over it. */
 const reachable = async (tab: Page, query: string): Promise<boolean> =>
@@ -186,7 +205,7 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
         await tab.locator(FIELD).first().click();
         await tab.keyboard.type('first part saved. ');
         await tab.waitForTimeout(700);
-        await openFork(tab);
+        await openForkFromMessage(tab);
         await tab.locator(FIELD).first().click();
         await tab.keyboard.type('and the newer suffix');
         // Inside the same 400 ms: the click that reloads the page, from the line's own button.
@@ -205,30 +224,81 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
     });
   }
 
-  it('on the phone\u2019s Files tab the failure is on screen with Reload and Dismiss, not in the hidden chat row', async () => {
-    const { tab, close } = await open(WINDOWS[1], true, 'files');
+  it('the message path\u2019s line stays in its own chat: Files and back (and Files first, then Chat)', async () => {
+    const { tab, close } = await open(WINDOWS[1]);
     try {
       expect(
-        await tab.evaluate(() => getComputedStyle(document.querySelector('[data-phone-chat]') as Element).display),
-      ).toBe('none');
-      expect(
-        await tab.evaluate(card => document.querySelector(card)?.getAttribute('data-lazy-piece-place'), CARD),
-        'the line is a card fixed on screen',
-      ).toBe('floating');
-      expect(await tab.evaluate(card => document.querySelector(`[data-phone-chat] ${card}`) === null, CARD)).toBe(true);
-      const box = await tab.evaluate(
-        query => document.querySelector(query)?.getBoundingClientRect().toJSON() as DOMRect,
-        CARD,
-      );
-      expect(box.width).toBeGreaterThan(0);
-      expect(box.top).toBeGreaterThanOrEqual(0);
-      expect(box.left).toBeGreaterThanOrEqual(0);
-      expect(box.right).toBeLessThanOrEqual(WINDOWS[1].width);
-      expect(box.bottom).toBeLessThanOrEqual(WINDOWS[1].height);
-      expect(await reachable(tab, `${CARD} button:nth-of-type(1)`), 'Reload is what a pointer reaches').toBe(true);
-      expect(await reachable(tab, `${CARD} button:nth-of-type(2)`), 'Dismiss is what a pointer reaches').toBe(true);
+        await tab.evaluate(card => getComputedStyle(document.querySelector(card) as Element).position, CARD),
+      ).not.toBe('fixed');
+      await switchTab(tab, 'files');
+      expect(await tab.locator(CARD).isVisible(), 'not drawn over Files').toBe(false);
+      expect(await reachable(tab, '[data-files-control]'), 'a Files control is what a pointer reaches').toBe(true);
+      expect(await tab.evaluate(card => document.querySelectorAll(card).length, CARD)).toBe(1);
+      await switchTab(tab, 'chat');
+      expect(await tab.locator(CARD).isVisible(), 'it is there again on Chat').toBe(true);
+      expect(await overlapping(tab), 'interactive things under the line').toEqual([]);
+      expect(await reachable(tab, `${CARD} button`), 'Reload is what a pointer reaches').toBe(true);
+      await switchTab(tab, 'terminal');
+      expect(await tab.locator(CARD).isVisible()).toBe(false);
+      await switchTab(tab, 'chat');
       await tab.locator(`${CARD} button`, { hasText: 'Dismiss' }).click();
       await tab.waitForSelector(CARD, { state: 'detached' });
+    } finally {
+      await close();
+    }
+  });
+
+  it('Options \u2192 Actions \u2192 Fork says a failed form in the toast, on Chat, and every control still reaches itself', async () => {
+    const { tab, close } = await open(WINDOWS[1], false);
+    try {
+      await openForkFromOptions(tab);
+      expect(await tab.textContent(TOAST)).toContain('Could not load the fork form. Reload this page, then try again.');
+      expect(await tab.locator(CARD).count(), 'nothing is drawn in a chat row').toBe(0);
+      const toast = await box(tab, '[data-action-toast]');
+      expect(toast.left).toBeGreaterThanOrEqual(0);
+      expect(toast.right).toBeLessThanOrEqual(WINDOWS[1].width);
+      expect(toast.bottom).toBeLessThanOrEqual(WINDOWS[1].height);
+      for (const [name, query] of Object.entries(CONTROLS))
+        expect(await reachable(tab, query), `${name} is what a pointer reaches`).toBe(true);
+      for (const name of ['chat', 'files', 'terminal'])
+        expect(await reachable(tab, `[data-tab="${name}"]`), `the ${name} tab is what a pointer reaches`).toBe(true);
+      expect(await reachable(tab, '[data-action-toast] button'), 'the toast\u2019s own \u2715 is reachable').toBe(true);
+      await tab.locator('[data-action-toast] button').click();
+      await tab.waitForFunction(query => (document.querySelector(query)?.textContent ?? '') === '', TOAST);
+    } finally {
+      await close();
+    }
+  });
+
+  it('a toast said from Files-first is still on screen on Chat, and one said on Chat is still there on Files', async () => {
+    const { tab, close } = await open(WINDOWS[1], false, 'files');
+    try {
+      await openForkFromOptions(tab);
+      expect(await tab.locator('[data-action-toast]').isVisible()).toBe(true);
+      expect(await reachable(tab, '[data-files-control]'), 'a Files control is what a pointer reaches').toBe(true);
+      await switchTab(tab, 'chat');
+      expect(await tab.locator('[data-action-toast] [role="status"]').textContent()).toContain(
+        'Could not load the fork form',
+      );
+      expect(await tab.locator(CARD).count()).toBe(0);
+      for (const [name, query] of Object.entries(CONTROLS))
+        expect(await reachable(tab, query), `${name} is what a pointer reaches`).toBe(true);
+      await switchTab(tab, 'files');
+      expect(await tab.locator('[data-action-toast]').isVisible()).toBe(true);
+      expect(await reachable(tab, '[data-files-control]')).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
+  it('on the Terminal tab the toast leaves every key of the key bar reaching itself', async () => {
+    const { tab, close } = await open(WINDOWS[1], false, 'terminal');
+    try {
+      await openForkFromOptions(tab);
+      expect(await tab.locator('[data-action-toast]').isVisible()).toBe(true);
+      for (const key of ['Esc', 'Tab', 'Ctrl', 'Up', 'Down'])
+        expect(await reachable(tab, `[data-terminal-key="${key}"]`), `${key} is what a pointer reaches`).toBe(true);
+      expect(await tab.evaluate(card => document.querySelectorAll(card).length, CARD)).toBe(0);
     } finally {
       await close();
     }

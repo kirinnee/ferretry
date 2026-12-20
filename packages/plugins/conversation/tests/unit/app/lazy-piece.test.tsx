@@ -189,7 +189,7 @@ describe('lazyPiece', () => {
     );
   });
 
-  test('a notice row in a panel that is not on screen takes no notice: the line is a card fixed on screen', async () => {
+  test('a notice row stays in its own chat: nothing moves the line out of it when that chat is behind a tab', async () => {
     const piece = make({ notice: () => 'zoe' });
     failing(piece, { n: 0 });
     const Piece = piece;
@@ -199,9 +199,7 @@ describe('lazyPiece', () => {
           <Piece word="a" />
         </section>
         <div data-panel="chat" style={{ display: 'none' }}>
-          <div>
-            <LazyNoticeHost ferret="zoe" />
-          </div>
+          <LazyNoticeHost ferret="zoe" />
         </div>
       </main>,
     );
@@ -209,31 +207,26 @@ describe('lazyPiece', () => {
     await settle();
 
     const line = must(view.container.querySelector<HTMLElement>('[data-lazy-piece-failed]'), 'the failure line');
-    expect(line.dataset.lazyPiecePlace).toBe('floating');
-    expect(line.className).toContain('fixed');
-    expect(line.textContent).toContain('Reload');
-    expect(view.container.querySelector('[data-where="piece"] [data-lazy-piece-failed]')).not.toBeNull();
-    expect(view.container.querySelector('[data-lazy-notices] [data-lazy-piece-failed]')).toBeNull();
+    expect(line.dataset.lazyPiecePlace).toBe('notices');
+    expect(line.className).not.toContain('fixed');
+    expect(view.container.querySelector('[data-where="piece"] [data-lazy-piece-failed]')).toBeNull();
   });
 
-  test('a notice row in a panel that is on screen still takes the line (the chat tab\u2019s path)', async () => {
-    const piece = make({ notice: () => 'zoe' });
-    failing(piece, { n: 0 });
-    const Piece = piece;
-    const view = await mount(
-      <main>
-        <section data-where="piece">
-          <Piece word="a" />
-        </section>
-        <div data-panel="chat">
-          <LazyNoticeHost ferret="zoe" />
-        </div>
-      </main>,
+  test('preload fetches the chunk and resolves, or rejects with the load failure, without drawing anything', async () => {
+    const piece = make();
+    const loads = { n: 0 };
+    restores.push(
+      piece.swapLoader(async () => {
+        loads.n += 1;
+        return { default: Word };
+      }),
     );
-    mounted.push(view);
-    await settle();
-    expect(view.container.querySelector('[data-lazy-notices] [data-lazy-piece-failed]')).not.toBeNull();
-    expect(view.container.querySelector('[data-where="piece"] [data-lazy-piece-failed]')).toBeNull();
+    await piece.preload();
+    expect(loads.n).toBe(1);
+
+    const broken = make();
+    failing(broken, { n: 0 });
+    await expect(broken.preload()).rejects.toThrow('Failed to fetch dynamically imported module');
   });
 
   test('a piece that names no ferret never looks for a row', async () => {

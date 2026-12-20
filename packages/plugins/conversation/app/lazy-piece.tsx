@@ -22,7 +22,7 @@
 import { Component, type ComponentType, createElement, type ErrorInfo, lazy, type ReactNode, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { flushPendingDrafts } from './composer/use-saved-draft.ts';
-import { useNoticeHost, useNoticeHostHidden } from './lazy-notice-host.tsx';
+import { useNoticeHost } from './lazy-notice-host.tsx';
 
 type LoadPiece<Props> = () => Promise<{ readonly default: ComponentType<Props> }>;
 
@@ -46,6 +46,8 @@ export interface LazyPiece<Props> {
   (props: Props): ReactNode;
   /** For suites: load the piece from `next` until the returned function restores the real chunk. */
   swapLoader: (next: LoadPiece<Props>) => () => void;
+  /** Fetches the chunk now and says whether it came: a caller that must report a failure itself asks before it draws. */
+  preload: () => Promise<void>;
 }
 
 /**
@@ -93,19 +95,13 @@ function FailureLine({
   readonly what: string;
 }): ReactNode {
   const host = useNoticeHost(notice);
-  // The chat's row exists but its panel is behind another phone tab: a card fixed to the bottom, where the person is.
-  const floating = useNoticeHostHidden(notice);
   const line = (
     <div
       className={
-        floating
-          ? 'fy-lazy-piece kt-chrome fixed inset-x-2 bottom-2 z-[60] mx-auto flex max-w-md flex-wrap items-center gap-sm rounded-panel border border-border bg-surface p-3'
-          : host === null
-            ? 'fy-lazy-piece kt-chrome'
-            : 'fy-lazy-piece kt-chrome flex flex-wrap items-center gap-sm py-2'
+        host === null ? 'fy-lazy-piece kt-chrome' : 'fy-lazy-piece kt-chrome flex flex-wrap items-center gap-sm py-2'
       }
       data-lazy-piece-failed=""
-      data-lazy-piece-place={floating ? 'floating' : host === null ? 'inline' : 'notices'}
+      data-lazy-piece-place={host === null ? 'inline' : 'notices'}
       role="alert"
     >
       <p>{`Could not load ${what}. Reloading brings this chat back.`}</p>
@@ -140,6 +136,9 @@ export function lazyPiece<Props extends object>(
   }
 
   return Object.assign(Piece, {
+    preload: async (): Promise<void> => {
+      await loadNow();
+    },
     swapLoader: (next: LoadPiece<Props>): (() => void) => {
       loadNow = next;
       shared.current = fresh();
