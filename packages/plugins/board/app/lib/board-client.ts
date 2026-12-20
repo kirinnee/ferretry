@@ -53,6 +53,8 @@ import {
   readTask,
   readWorkSpec,
   type WorkSpecResponse,
+  type WorkSpecState,
+  WorkSpecStateSchema,
   safeReadTask,
   safeReadTaskStart,
 } from '../../contract/index.ts';
@@ -131,6 +133,14 @@ export interface BoardPort {
   ): Promise<BoardResult<TaskResponse, BoardWriteError>>;
   /** Starts a NEW ferret on the task, as the owner (`POST /v1/board/cards/:cardId/start`). */
   start(daemon: DaemonConnection, id: TaskId, key?: string): Promise<BoardResult<TaskStartResponse, BoardWriteError>>;
+  /** Where a Work task's spec yes stands NOW, as the daemon decides it; `null` when it cannot say. */
+  specState(daemon: DaemonConnection, id: TaskId): Promise<WorkSpecState | null>;
+  /** The owner's yes to a task's spec (`POST .../spec/approve`); the refusal comes back as a value. */
+  approveSpec(
+    daemon: DaemonConnection,
+    id: TaskId,
+    version?: number,
+  ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
   /** Opens a task the owner writes, on the machine that will hold it. */
   create(
     daemon: DaemonConnection,
@@ -306,6 +316,17 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       writeError,
       'the daemon answered with a start this app cannot read',
     ),
+  specState: async (_daemon, id) => {
+    try {
+      const parsed = WorkSpecStateSchema.safeParse(
+        await client.call<unknown>('GET /v1/board/tasks/:taskId/spec', { params: { taskId: id } }),
+      );
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  },
+  approveSpec: async (_daemon, id, version) => await approveSpec(client, id, version),
   create: async (_daemon, request) => {
     const checked = CardCreateRequestSchema.safeParse(request);
     if (!checked.success) return boardErr(writeError(0, checked.error.message, 'invalid'));

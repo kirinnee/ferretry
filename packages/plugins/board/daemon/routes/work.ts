@@ -8,6 +8,7 @@ import {
   type WorkSpecRequest,
   WorkSpecRequestSchema,
   type WorkSpecResponse,
+  type WorkSpecState,
   type WorkStageRequest,
   WorkStageRequestSchema,
   type WorkSupersedeRequest,
@@ -26,6 +27,8 @@ export interface WorkSubsystem {
   move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   writeSpec(id: TaskId, request: WorkSpecRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   approve(id: TaskId, request: WorkApproveRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
+  /** Where approval stands now (nothing written): the label and the button of a screen. */
+  specState(id: TaskId, caller: BoardCaller): Promise<WorkSpecState>;
   supersede(
     id: TaskId,
     request: WorkSupersedeRequest,
@@ -40,6 +43,7 @@ type WorkRoutes = {
     | 'POST /v1/board/tasks/:taskId/stage'
     | 'PUT /v1/board/tasks/:taskId/spec'
     | 'POST /v1/board/tasks/:taskId/spec/approve'
+    | 'GET /v1/board/tasks/:taskId/spec'
     | 'POST /v1/board/tasks/:taskId/supersede']: RouteHandler;
 };
 
@@ -60,6 +64,7 @@ export const workSubsystem = (
   spec: {
     write: WorkSubsystem['writeSpec'];
     approve: WorkSubsystem['approve'];
+    approvalState: WorkSubsystem['specState'];
     supersede: WorkSubsystem['supersede'];
   },
 ): WorkSubsystem => ({
@@ -67,6 +72,7 @@ export const workSubsystem = (
   move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
   approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),
+  specState: (id, caller) => spec.approvalState(id, caller),
   supersede: (id, request, caller, requestId) => spec.supersede(id, request, caller, requestId),
 });
 
@@ -93,6 +99,11 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       const id = pathTaskId(call);
       const request = await parseBody(call, WorkSpecRequestSchema);
       return await answer(async () => workWire(await work.writeSpec(id, request, caller, requestIdOf(call))));
+    },
+    'GET /v1/board/tasks/:taskId/spec': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      return await answer(async () => await work.specState(id, caller));
     },
     'POST /v1/board/tasks/:taskId/spec/approve': async call => {
       const caller = boardCaller(call);

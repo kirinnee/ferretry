@@ -176,6 +176,14 @@ export default definePlugin({
         naturallyIdempotent: STORED,
       }),
       // E9: the round store. A reviewer ferret's words arrive here (the daemon checks it was started for the round); anyone reads.
+      route('GET /v1/rounds/:task/detail', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
       route('GET /v1/rounds/:task', {
         minimum: 'operator',
         caller: 'any',
@@ -533,6 +541,7 @@ export default definePlugin({
     panels: [
       panel(TOPIC_WATCHES_SLOT, { id: 'topic-watches', order: 10 }),
       panel(TOPIC_CHECKS_SLOT, { id: 'topic-checks', order: 10 }),
+      panel('card.detail', { id: 'rounds', order: 20 }),
     ],
   },
 

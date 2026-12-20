@@ -304,3 +304,47 @@ describe('the owner’s yes to a spec, in place', () => {
     expect(specApprovalRefusal(error(500))).toBe('The yes was not saved: m');
   });
 });
+
+describe('the Work detail reads and the yes, through the port', () => {
+  const state = {
+    task: { id: 'F1' },
+    stage: 'spec',
+    version: 2,
+    state: 'waiting-owner',
+    approver: 'owner',
+    canApprove: true,
+    reasons: [],
+  };
+
+  it('should read where the yes stands from the daemon, and say null when it cannot say or answers oddly', async () => {
+    const client = clientOf({ 'GET /v1/board/tasks/:taskId/spec': state });
+    const read = await clientBoardPort(client).specState(laptop, 'F1' as never);
+    expect(read).toMatchObject({ version: 2, state: 'waiting-owner', canApprove: true });
+    expect(client.calls[0]).toMatchObject({
+      route: 'GET /v1/board/tasks/:taskId/spec',
+      init: { params: { taskId: 'F1' } },
+    });
+    expect(
+      await clientBoardPort(clientOf({ 'GET /v1/board/tasks/:taskId/spec': { nonsense: true } })).specState(
+        laptop,
+        'F1' as never,
+      ),
+    ).toBeNull();
+    expect(await clientBoardPort(clientOf({})).specState(laptop, 'F1' as never)).toBeNull();
+  });
+
+  it('should post the yes through the port with the version', async () => {
+    const client = clientOf({
+      'POST /v1/board/tasks/:taskId/spec/approve': {
+        task: boardTask('F1'),
+        laneSet: laneSetFor(),
+        made: [],
+        approval: { state: 'approved', approver: 'owner', reasons: [] },
+        retriage: [],
+      },
+    });
+    const said = await clientBoardPort(client).approveSpec(laptop, 'F1' as never, 3);
+    expect(said.ok).toBe(true);
+    expect(client.calls[0]?.init.body).toEqual({ version: 3 });
+  });
+});

@@ -43,6 +43,8 @@ import {
   type TaskResponse,
   type TaskStartResponse,
   type TaskView,
+  type WorkSpecResponse,
+  type WorkSpecState,
   boardErr,
   boardOk,
   WORK_LANES,
@@ -1139,6 +1141,20 @@ export class DaemonBoardStore {
       }
     }
     return boardOk(answer.value.card);
+  }
+
+  /** Where a Work task's spec yes stands now, read from the machine that owns it (`null` when it cannot say). */
+  specState(machine: DaemonConnection, id: TaskId): Promise<WorkSpecState | null> {
+    return this.#port.specState(machine, id);
+  }
+
+  /** The owner's yes to a task's spec; the task itself moves when the feed says so. */
+  approveSpec(
+    machine: DaemonConnection,
+    id: TaskId,
+    version?: number,
+  ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> {
+    return this.#port.approveSpec(machine, id, version);
   }
 
   /** Starts a new ferret on the task on the machine that holds it; the task itself moves when the feed says so. */

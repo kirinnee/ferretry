@@ -339,6 +339,15 @@ export default definePlugin({
         guard: taskText,
       }),
       // Work (E3'): a spec is written whole (a new version each time), the yes is said once, a change of mind supersedes. The same grant, audit and keyed replay as any act on a task.
+      // Where approval stands now, as the daemon decides it for the stored task: the label and the button of the detail.
+      route('GET /v1/board/tasks/:taskId/spec', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       route('PUT /v1/board/tasks/:taskId/spec', {
         minimum: 'operator',
         caller: 'any',

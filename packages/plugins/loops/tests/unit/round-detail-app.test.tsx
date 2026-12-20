@@ -1,0 +1,261 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { ensureDom, interact, mount, type Mounted, RouterProvider } from '@ferretry/app/testing';
+import { instantFromEpochMs } from '@ferretry/std';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { createRoundsPanel, RoundDetailSections } from '../../app/views/round-detail.tsx';
+import { type DetailState, type DetailTimer, followDetail } from '../../app/lib/detail-client.ts';
+import { ageLabel, runText, watchFacts } from '../../app/lib/detail-view.ts';
+import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
+import { ROUND, RUN, WATCH, detailFacts, finding, TRIP, ledger } from '../support/detail-facts.ts';
+import type { RoundDetail } from '../../contract/index.ts';
+
+ensureDom();
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+const flush = async () => {
+  for (let n = 0; n < 8; n++) await Promise.resolve();
+};
+const empty = () => projectRoundDetail(detailFacts({ run: undefined, round: undefined, judgement: null }));
+const fakeClient = (read: () => unknown | Promise<unknown>): Pick<PluginClient, 'call'> => ({
+  call: async <T,>() => (await read()) as T,
+});
+const fakeTimer = () => {
+  let tick = () => {};
+  let released = 0;
+  let delay = 0;
+  const timer: DetailTimer = {
+    every: (fn, milliseconds) => {
+      tick = fn;
+      delay = milliseconds;
+      return () => {
+        released++;
+      };
+    },
+  };
+  return { timer, tick: () => tick(), released: () => released, delay: () => delay };
+};
+
+describe('the loops-owned rounds panel', () => {
+  test('nothing draws null; rounds, watch, pending approval and tripped choices draw in their own sections', async () => {
+    expect(RoundDetailSections({ detail: empty(), now: 10 })).toBeNull();
+    const held = ledger([
+      finding({ file: 'a.ts', line: 2 }),
+      finding({
+        id: 'v',
+        issue: 'v',
+        file: 'b.ts',
+        severity: 'medium',
+        evidence: [{ kind: 'code-reading', detail: 'read this' }],
+      }),
+      finding({ id: 'n', issue: 'n', severity: 'low', evidence: [] }),
+    ]);
+    const detail = projectRoundDetail(
+      detailFacts({
+        run: { ...RUN, state: 'tripped', reason: 'deadline' },
+        ledger: held,
+        queue: { toStart: held.rounds.at(-1)?.verify ?? [], pending: [] },
+        round: { ...ROUND, missed: true },
+        decision: TRIP,
+        watch: WATCH,
+        askId: '^A12',
+      }),
+    );
+    mounted = await mount(<RoundDetailSections detail={detail} now={10} />);
+    const root = mounted.container;
+    expect([...root.querySelectorAll('[data-section]')].map(node => node.getAttribute('data-section'))).toEqual([
+      'rounds',
+      'watch',
+    ]);
+    for (const text of [
+      'Needs',
+      'To verify',
+      'Notes',
+      'Recorded judge outcome',
+      'stop',
+      'More rounds',
+      'Split it',
+      'Change the spec',
+      'Drop it',
+      '^A12',
+      'waiting for the spec to be approved: no probe has run',
+    ])
+      expect(root.textContent).toContain(text);
+    expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(4);
+    expect(root.querySelector('a')?.getAttribute('href')).toBe('/agenda?ask=A12');
+    expect(root.querySelector('.fy-work-tag')).toBeNull();
+  });
+
+  test('the breaker link opens the Inbox decision on THIS machine through the router, and is a real tap target', async () => {
+    const detail = projectRoundDetail(
+      detailFacts({
+        run: { ...RUN, state: 'tripped', reason: 'deadline' },
+        round: { ...ROUND, missed: true },
+        decision: TRIP,
+        askId: '^A12',
+      }),
+    );
+    const here = window.location.pathname;
+    window.history.pushState(null, '', '/d/lap/board/F4');
+    try {
+      mounted = await mount(
+        <RouterProvider>
+          <RoundDetailSections detail={detail} now={10} />
+        </RouterProvider>,
+      );
+      const link = mounted.container.querySelector('a') as HTMLAnchorElement;
+      expect(link.getAttribute('href')).toBe('/d/lap/agenda?ask=A12');
+      expect(link.className).toContain('fy-round-detail__link');
+      await interact(() => link.click());
+      expect(window.location.pathname + window.location.search).toBe('/d/lap/agenda?ask=A12');
+    } finally {
+      window.history.pushState(null, '', here);
+    }
+  });
+
+  test('watch-only and current judge gaps, waiting reads and missing Inbox decisions stay visible', async () => {
+    const watch = {
+      ...WATCH,
+      approval: 'approved' as const,
+      recent: [
+        { tickAt: WATCH.stats.startedAt, at: WATCH.stats.startedAt, outcome: 'quiet' as const, reason: 'unchanged' },
+        {
+          tickAt: instantFromEpochMs(Date.parse(WATCH.stats.startedAt) + 60_000),
+          at: instantFromEpochMs(Date.parse(WATCH.stats.startedAt) + 60_000),
+          outcome: 'wake' as const,
+          reason: 'changed',
+        },
+      ],
+    };
+    const detail = { ...empty(), watch };
+    mounted = await mount(<RoundDetailSections detail={detail} now={10} />);
+    expect(mounted.container.querySelector('[data-section="rounds"]')).toBeNull();
+    expect(mounted.container.textContent).toContain('unchanged');
+    await mounted.unmount();
+    const tripped = projectRoundDetail(detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, decision: TRIP }));
+    mounted = await mount(<RoundDetailSections detail={tripped} now={10} />);
+    expect(mounted.container.textContent).toContain('The Inbox decision is being prepared.');
+    expect(mounted.container.textContent).toContain('The deadline has passed.');
+    await mounted.unmount();
+    mounted = await mount(
+      <RoundDetailSections
+        detail={projectRoundDetail(
+          detailFacts({ verdicts: [], judgement: 'waiting for the reviewers to send their verdicts' }),
+        )}
+        now={10}
+      />,
+    );
+    expect(mounted.container.textContent).toContain('waiting for the reviewers');
+  });
+
+  test('the mounted panel polls quiet watch changes independently of Board and cleans up on subject change', async () => {
+    const timer = fakeTimer();
+    let detail: RoundDetail = empty();
+    const Panel = createRoundsPanel(
+      fakeClient(() => detail),
+      timer.timer,
+    );
+    mounted = await mount(<Panel subject="F12" />);
+    await interact(flush);
+    expect(mounted.container.textContent).toBe('');
+    expect(timer.delay()).toBe(15_000);
+    detail = { ...detail, watch: { ...WATCH, stats: { ...WATCH.stats, checks: 7, quietRun: 7 } } };
+    await interact(async () => {
+      timer.tick();
+      await flush();
+    });
+    expect(mounted.container.textContent).toContain('7 in a row');
+    await mounted.render(<Panel subject="F13" />);
+    expect(timer.released()).toBe(1);
+    await mounted.unmount();
+    mounted = null;
+    expect(timer.released()).toBe(2);
+  });
+
+  test('no subject starts no read and an unavailable read shows an error', async () => {
+    const timer = fakeTimer();
+    let reads = 0;
+    const Panel = createRoundsPanel(
+      fakeClient(() => {
+        reads++;
+        throw new Error('offline');
+      }),
+      timer.timer,
+    );
+    mounted = await mount(<Panel />);
+    expect(reads).toBe(0);
+    await mounted.render(<Panel subject="F12" />);
+    await interact(flush);
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain('offline');
+  });
+});
+
+describe('detail reads and wording', () => {
+  test('one request stays in flight, responses are parsed, failures are explicit, unmount fences late results', async () => {
+    const timer = fakeTimer();
+    const states: DetailState[] = [];
+    let resolve!: (value: unknown) => void;
+    let reject!: (error: Error) => void;
+    let reads = 0;
+    const client = fakeClient(() => {
+      reads++;
+      return new Promise((yes, no) => {
+        resolve = yes;
+        reject = no;
+      });
+    });
+    const stop = followDetail(client, 'F12', timer.timer, state => states.push(state));
+    timer.tick();
+    expect(reads).toBe(1);
+    resolve(empty());
+    await flush();
+    expect(states[0]?.detail).toEqual(empty());
+    timer.tick();
+    reject(new Error('offline'));
+    await flush();
+    expect(states.at(-1)?.error).toContain('offline');
+    timer.tick();
+    resolve({ wrong: true });
+    await flush();
+    expect(states.at(-1)?.error).not.toBeNull();
+    timer.tick();
+    stop();
+    resolve(empty());
+    await flush();
+    expect(states).toHaveLength(3);
+    expect(timer.released()).toBe(1);
+    const stop2 = followDetail(client, 'F12', timer.timer, state => states.push(state));
+    stop2();
+    reject(new Error('late failure'));
+    await flush();
+    expect(states).toHaveLength(3);
+  });
+
+  test('watch facts and age labels preserve the moved wording, including every window state', () => {
+    const at = '2027-01-01T00:00:00.000Z';
+    const start = Date.parse(at);
+    expect(ageLabel(undefined, start)).toBeNull();
+    expect(ageLabel('bad', start)).toBeNull();
+    expect(ageLabel(at, start - 1)).toBe('now');
+    expect(ageLabel(at, start + 60_000)).toBe('1m');
+    expect(ageLabel(at, start + 3_600_000)).toBe('1h');
+    expect(ageLabel(at, start + 86_400_000)).toBe('1d');
+    for (const state of ['active', 'passed', 'tripped', 'stopped'] as const) expect(runText(state)).not.toBe('');
+    for (const state of ['running', 'passed-quiet', 'passed-with-wakes', 'stopped'] as const) {
+      const facts = watchFacts(
+        {
+          ...WATCH,
+          approval: 'approved',
+          window: { state, canProve: true },
+          stats: { ...WATCH.stats, lastRunAt: instantFromEpochMs(start) },
+        },
+        start,
+      );
+      expect(facts.find(row => row.label === 'Last check')?.value).toBe('now ago');
+      expect(facts.find(row => row.label === 'Proves')?.value).toContain('yes');
+    }
+    expect(watchFacts(WATCH, start).find(row => row.label === 'Last check')?.value).toBe('none yet');
+  });
+});
