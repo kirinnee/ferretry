@@ -67,6 +67,51 @@ describe('a relay address a host may dial', () => {
   });
 });
 
+describe("an address the directory gave, which is not the owner's own word", () => {
+  const offered = async (relayUrl: string) => {
+    const { dial, dialled } = scripted({ directory: async () => ({ kind: 'available', relayUrl }) });
+    await dial.dial(new AbortController().signal);
+    return { dialled, why: dial.why?.() };
+  };
+
+  test.each([
+    'ws://127.0.0.1:8787',
+    'http://localhost:8787',
+    'wss://127.0.0.1',
+    'wss://10.1.2.3',
+    'wss://2130706433',
+    'wss://[::1]',
+    'wss://[fd00::2]',
+    'wss://localhost',
+    'wss://router',
+    'wss://box.localhost',
+    'wss://nas.local',
+    'wss://db.internal.',
+    'ws://relay.test',
+  ])('is not dialled: %s', async relayUrl => {
+    const { dialled, why } = await offered(relayUrl);
+    expect(dialled).toEqual([]);
+    expect(why).toBe('relay: the advertised relay address is not one this machine may dial');
+  });
+
+  test('is dialled when it is TLS to a public host name', async () => {
+    expect((await offered('wss://relay.example.test/base')).dialled).toEqual(['wss://relay.example.test/base']);
+  });
+
+  test("leaves the owner's own --relay as it was: this machine's loopback is theirs to name", async () => {
+    const { dial, dialled } = scripted({ explicit: 'ws://127.0.0.1:8787' });
+    await dial.dial(new AbortController().signal);
+    expect(dialled).toEqual(['ws://127.0.0.1:8787/']);
+  });
+
+  test('cannot make a log line read as another: no separators, direction marks or control characters', async () => {
+    const { dial, end } = scripted();
+    await dial.dial(new AbortController().signal);
+    end({ code: 4400, reason: 'a\u2028b\u2029c\u202ed\u200be\nf' });
+    expect(dial.why?.()).toBe('relay: it closed the connection (4400 a b c d e f)');
+  });
+});
+
 describe('the relay as a second carrier', () => {
   test('asks the directory at every dial, so a moved relay is followed', async () => {
     let at = 'wss://one.test';
