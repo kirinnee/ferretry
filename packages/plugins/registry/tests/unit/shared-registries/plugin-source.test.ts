@@ -160,6 +160,31 @@ test('a partial export signs only the chosen plugin entries and authorizes only 
   expect(partial.signedManifest.manifest.withdrawn).toEqual([]);
 });
 
+test('export proof covers every selected non-plugin item and the full-versus-partial mode', async () => {
+  const source = sourceProvider();
+  const subject = await rig({ parts: () => source.provider });
+  const registry = await subject.service.create({ name: 'Team' });
+  const input = { source: { kind: 'plugin' as const, plugin: 'standup' } };
+  const preview = await subject.service.previewItem(registry.id, input);
+  const plugin = await subject.service.addItem(registry.id, { ...input, digest: preview.digest }, () => {});
+  const mcpInput = { source: { kind: 'mcp' as const, mcp: 'files' } };
+  const mcpPreview = await subject.service.previewItem(registry.id, mcpInput);
+  const mcp = await subject.service.addItem(registry.id, { ...mcpInput, digest: mcpPreview.digest });
+  const held: `pcp_${string}`[] = [];
+  const wait = (id: `pcp_${string}`) => {
+    held.push(id);
+    throw new Error('waiting');
+  };
+  for (const request of [{ itemIds: [plugin.itemId] }, { itemIds: [plugin.itemId, mcp.itemId] }, {}])
+    await expect(subject.service.exportRegistry(registry.id, request, wait)).rejects.toThrow('waiting');
+  expect(new Set(held).size).toBe(3);
+  await expect(
+    subject.service.exportRegistry(registry.id, { itemIds: [plugin.itemId, mcp.itemId] }, id => {
+      if (id !== held[0]) throw new Error('another preview');
+    }),
+  ).rejects.toThrow('another preview');
+});
+
 test('unanswered code reviews are bounded and evict the oldest preview', async () => {
   const source = sourceProvider();
   const subject = await rig({ parts: () => source.provider });

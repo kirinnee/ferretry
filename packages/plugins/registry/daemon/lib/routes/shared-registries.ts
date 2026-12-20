@@ -1,4 +1,5 @@
-import { CAPABILITIES, STEP_UP_ACTS, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
+import { CAPABILITIES, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { CODE_PUBLICATION_REFUSAL } from '../../../contract/wire/shared-registry-owner.ts';
 /**
  * The registries this machine publishes (docs/registry.md § The publisher side). The domain is
  * `shared-registries/`; the wire is `@ferretry/protocol` shared-registry-owner.
@@ -47,11 +48,11 @@ const pluginAuthorization =
     ownerOnly(context, 'publish or export a plugin');
     if (context.claimFreshStepUp?.(STEP_UP_ACTS.publishCode, subject) === true) return;
     throw new ApiError(
-      403,
-      'Publishing or exporting a plugin needs a fresh passkey confirmation for these reviewed bytes.',
-      STEP_UP_REQUIRED_CODE,
+      CODE_PUBLICATION_REFUSAL.status,
+      CODE_PUBLICATION_REFUSAL.body.error,
+      CODE_PUBLICATION_REFUSAL.body.code,
       undefined,
-      { demand: { ...SHARING_USE, act: STEP_UP_ACTS.publishCode, subject } },
+      { demand: { ...CODE_PUBLICATION_REFUSAL.body.demand, subject } },
     );
   };
 

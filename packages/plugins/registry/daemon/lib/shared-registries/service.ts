@@ -1149,8 +1149,9 @@ export class SharedRegistryService {
       const preview = {
         registryId,
         revision: registry.revision,
+        mode: request.itemIds === undefined ? 'full' : 'partial',
         items: await Promise.all(
-          plugins.map(async item => ({
+          items.map(async item => ({
             id: item.itemId,
             digest: (await canonicalOrRefuse(this.deps.crypto, item)).digest,
           })),

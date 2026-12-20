@@ -1999,6 +1999,7 @@ Every confirmation re-reads the approved source and binds it to the reviewed dig
 an item holding a plugin require a fresh `publish-code` passkey proof, including the machine's own CLI. It is bound to a held review id,
 which covers that operation and its reviewed digest. Unanswered reviews last two minutes, are bounded,
 and are discarded after a successful confirmation. Partial exports sign only the selected entries.
+An export confirmation covers every selected item and whether the manifest is full or partial.
 A ferret may prepare a preview but cannot publish or export with any proof.
 Declared runtime loading stays eligible; both reviews say, “This plugin loads code while it runs. Ferretry cannot
 check whether everything it needs is inside.” Code plugins leave as signed registry files,

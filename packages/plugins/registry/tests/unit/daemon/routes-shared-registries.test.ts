@@ -6,6 +6,8 @@ import { describe, expect, it } from 'bun:test';
 import { sharedRegistryRoutes, type SharedRegistrySubsystem } from '../../../daemon/lib/routes/shared-registries.ts';
 import { RegistryRefusal } from '../../../daemon/lib/shared-registries/refusal.ts';
 import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
+import { errorResponse } from '@ferretry/kernel/contract';
+import { CODE_PUBLICATION_REFUSAL } from '../../../contract/wire/shared-registry-owner.ts';
 import { type Answered, bodyOf, callRoute, recordingService } from '../../support/route-driver.ts';
 
 const REGISTRY = `cat_${'c'.repeat(22)}`;
@@ -14,6 +16,23 @@ const UNDO = `cqu_${'u'.repeat(22)}`;
 const OTHER = `itm_${'o'.repeat(22)}`;
 const PREVIEW = `pcp_${'a'.repeat(24)}`;
 const DIGEST = `sha256:${'a'.repeat(64)}`;
+
+it('the real code-export route answers the shared contract refusal with the held review id', async () => {
+  const { routes } = table({
+    exportRegistry: async (...args: unknown[]) => {
+      (args.at(-1) as (subject: `pcp_${string}`, digest: string) => void)(PREVIEW, DIGEST);
+      throw new Error('Expected a refusal');
+    },
+  });
+  const result = await callRoute(routes, 'POST', '/v1/registries/:id/export', { params: { id: REGISTRY }, body: {} });
+  if (result.error === undefined) throw new Error('Expected the Registry refusal');
+  const response = errorResponse(result.error.status, result.error.message, result.error.code, result.error.extra);
+  expect(response.status).toBe(CODE_PUBLICATION_REFUSAL.status);
+  expect(JSON.parse(response.body)).toEqual({
+    ...CODE_PUBLICATION_REFUSAL.body,
+    demand: { ...CODE_PUBLICATION_REFUSAL.body.demand, subject: PREVIEW },
+  });
+});
 
 it('requires fresh proof for plugin mutations and export even for local callers, binds id and digest, and refuses ferrets', async () => {
   const operations = [

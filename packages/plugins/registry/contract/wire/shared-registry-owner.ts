@@ -16,6 +16,7 @@
  * is NOT the digest in the signed manifest, which covers the identity as well.
  */
 import { z } from 'zod';
+import { CAPABILITIES, STEP_UP_ACTS, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { RegistryPackageSchema } from '../items/package.ts';
 import { InstantSchema } from './foreign.ts';
 import { DaemonIdSchema } from './foreign.ts';
@@ -40,6 +41,16 @@ export const SHARED_REGISTRIES_PATH = '/v1/registries';
 
 /** `GET /v1/registry-items`: the shared items this machine keeps, whichever registries list them. */
 export const REGISTRY_ITEMS_PATH = '/v1/registry-items';
+
+/** Registry's code-signing refusal; the held review id is added as its demand's subject. */
+export const CODE_PUBLICATION_REFUSAL = {
+  status: 403,
+  body: {
+    error: 'Publishing or exporting a plugin needs a fresh passkey confirmation for these reviewed bytes.',
+    code: STEP_UP_REQUIRED_CODE,
+    demand: { capability: CAPABILITIES.sharing, axis: 'use', act: STEP_UP_ACTS.publishCode },
+  },
+} as const;
 
 export const REGISTRIES_MAX_PER_PUBLISHER = 256;
 
