@@ -4,6 +4,7 @@ import type { PluginChannel } from './channel.ts';
 import { type ProxyRequest, type ProxyResponse, RunningVersion, type RunningOptions } from './running.ts';
 import type { AddedDaemonHooks } from './daemon-hooks.ts';
 import type { LiveDaemonHooks } from './live-hooks.ts';
+import type { PluginLimits } from './os-limits.ts';
 
 /** What starting one approved version needs: the folder it runs from is the approved copy, never the editable one. */
 export interface LaunchSpec {
@@ -15,6 +16,7 @@ export interface LaunchSpec {
   /** The approved copy's folder: where the process starts, so no config or `.env` is read from anywhere else. */
   readonly cwd: FencedPath;
   readonly hooks?: AddedDaemonHooks;
+  readonly limits?: PluginLimits;
   /** Re-read the durable approval for this hash before every hook, including scheduled jobs. */
   readonly approved?: () => Promise<boolean>;
 }

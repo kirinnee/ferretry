@@ -31,12 +31,18 @@ const check = (
 const problems = (verdict: ManifestVerdict): readonly string[] => (verdict.ok ? [] : verdict.problems);
 
 describe('an added manifest', () => {
-  test('keeps approved job declarations and reports malformed hooks before approval', () => {
-    const verdict = check({ jobs: [{ id: 'refresh', everyMs: 60_000 }] });
+  test('keeps approved jobs and concrete OS limits with the same version', () => {
+    const verdict = check({
+      jobs: [{ id: 'refresh', everyMs: 60_000 }],
+      osLimits: true,
+      limits: { memoryMiB: 128, folders: [{ path: '/srv/standup', write: false }] },
+    });
     expect(verdict.ok).toBe(true);
     if (!verdict.ok) throw new Error(verdict.problems.join('\n'));
     expect(verdict.manifest.daemonHooks?.jobs).toEqual([{ id: 'refresh', everyMs: 60_000 }]);
+    expect(verdict.manifest.limits).toEqual({ memoryMiB: 128, folders: [{ path: '/srv/standup', write: false }] });
     expect(verdict.manifest.hookPoints).toContain('job refresh every 60000 ms');
+    expect(verdict.manifest.hookPoints).toContain('OS limits: 128 MiB; extra folders: 1 (manifest.ts)');
     expect(problems(check({ jobs: [{ id: 'refresh', everyMs: 0 }] })).length).toBeGreaterThan(0);
   });
   test('a good one is accepted, with its hook points named', () => {
@@ -72,6 +78,7 @@ describe('an added manifest', () => {
       'layout wide',
       'theme dusk',
       'starts program grafana-cli',
+      'OS limits: 512 MiB; extra folders: 0 (manifest.ts)',
     ]);
   });
 

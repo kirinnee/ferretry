@@ -473,6 +473,7 @@ export class PluginHost {
           entry: this.#deps.copies.builtPath(id, target.hash, 'daemon'),
           cwd: directory,
           hooks: target.manifest?.daemonHooks,
+          limits: target.manifest?.limits,
           approved: async () => {
             const record = (await this.#deps.approvals.all())[id];
             // A failed update preserves the last proven, previously approved version.

@@ -6,6 +6,7 @@ import { StateApprovalRecord } from './adapters/approval-record.ts';
 import { RootApprovedCopies } from './adapters/approved-copies.ts';
 import { BunHalfBundler } from './adapters/bun-bundler.ts';
 import { BunLauncher } from './adapters/bun-launcher.ts';
+import { LimitedPluginLauncher } from './adapters/limited-launcher.ts';
 import { IdentityListSigner } from './adapters/list-signer.ts';
 import { RuntimePrograms } from './adapters/programs.ts';
 import { webSha256 } from './adapters/sha256.ts';
@@ -47,7 +48,20 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         kernel.events.publish(PluginListChanged, { generation });
       };
       const supervisor = new Supervisor({
-        launcher: options.launcher ?? new BunLauncher(kernel.spawn, programs),
+        launcher:
+          options.launcher ??
+          new LimitedPluginLauncher(new BunLauncher(kernel.spawn, programs), kernel.spawn, programs, {
+            platform: () => kernel.hostFacts.platform,
+            executable: async () => await kernel.paths.which('bun'),
+            path: () => kernel.hostFacts.launchGuard().searchPath ?? '/usr/bin:/bin',
+            exists: async path => (await kernel.paths.checkDirectory(path)).ok,
+            memoryController: async () =>
+              (await kernel.hostFacts.cgroupFile('', 'cgroup.controllers')).split(/\s+/u).includes('memory'),
+            directory: async path => {
+              const checked = await kernel.paths.checkDirectory(path);
+              return checked.ok ? checked.value.realPath : undefined;
+            },
+          }),
         hooks: liveHooks,
         clock: kernel.clock,
         log: kernel.log,
