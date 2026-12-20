@@ -13,7 +13,7 @@ import {
   MAX_GAPS,
   MAX_IDLE_ENTRIES,
 } from './limits.ts';
-import { LinkKeeper, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
+import { LinkKeeper, type LinkState, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
 
 /**
  * How one KIND of object (the text before the first `:` of its id) shows the acts a person made: given a row the daemon
@@ -21,7 +21,7 @@ import { LinkKeeper, type SyncTransport, type TimerPort, type WakePort } from '.
  * echo in the SAME update that publishes the row, so a screen never draws the act twice. A kind with no entry here settles
  * no echo by itself.
  */
-export interface ObjectKind {
+interface ObjectKind {
   requestIds(row: JsonValue): readonly string[];
   /** Whether this app can read a document of this kind. A throw refuses it too. */
   validate?(value: JsonValue): boolean;
@@ -354,6 +354,11 @@ export class SyncStore {
     return this.#connection;
   }
 
+  /** Why the link is not live, for a screen that says it: `refused` and `locked` wait for a person or a wake, `waiting` retries. */
+  link(): LinkState {
+    return this.#keeper.state;
+  }
+
   /** Every change to anything, for `useSyncExternalStore`: the snapshot (`get`, `connection`) is stable between calls. */
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
@@ -452,15 +457,17 @@ export class SyncStore {
     return objects.length > 0 && this.#keeper.send(subscribeText(objects));
   }
 
-  #received(raw: string | Uint8Array): void {
+  /** Handles one frame; whether it was one this store can read (an unreadable one drops the link: backoff, then dial again). */
+  #received(raw: string | Uint8Array): boolean {
     const frame = parseDaemonFrame(raw);
-    // A frame this store cannot read means the two ends no longer speak the same thing: every object is asked for again.
+    // A frame this store cannot read means the two ends no longer speak the same thing: the link is lost and dialled again on
+    // the backoff, and every copy stays on screen as stale until the daemon says otherwise.
     if (frame === undefined) {
-      this.#resubscribe();
-      return;
+      this.#keeper.fail('the machine sent something this page cannot read');
+      return false;
     }
     const entry = this.#entries.get(frame.object);
-    if (entry === undefined || entry.followers === 0 || entry.view.status === 'unsupported') return;
+    if (entry === undefined || entry.followers === 0 || entry.view.status === 'unsupported') return true;
     const shown = this.#apply(entry, frame);
     entry.usedAt = this.deps.now();
     // The daemon's row and the end of the echo that stood for it are ONE update: the echo is settled before anyone is told.
@@ -468,6 +475,7 @@ export class SyncStore {
     this.echo.confirmMany(shown);
     this.#inFrame = false;
     this.#changed();
+    return true;
   }
 
   /** Applies one frame; returns the request ids of the acts the daemon's own row now shows (their echoes are done). */
