@@ -143,7 +143,7 @@ describe('turning a stored server on and off', () => {
 
   test('a write that waits for the owner is said, not claimed', async () => {
     const { service, state, etag } = world();
-    state.outcome = { kind: 'held', sentences: ['It waits for you.'] } as ConfigWriteOutcome;
+    state.outcome = { kind: 'held', etag: 'e2', id: 'held-1', sentences: ['It waits for you.'] };
     expect(await service.use('acme', { etag: etag(), everywhere: true }, OWNER)).toMatchObject({
       everywhere: false,
       held: ['It waits for you.'],

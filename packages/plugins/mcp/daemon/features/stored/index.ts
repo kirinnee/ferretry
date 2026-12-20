@@ -73,6 +73,8 @@ export function storedRoutes({ kernel, runtimes }: StoredFeatureDeps): {
     'POST /v1/mcp/stored/:name/use': async call => {
       const request = await parseBody(call.request, McpStoredUseRequestSchema);
       const name = decodeParameter(call.params.get('name') ?? '');
+      if (name === undefined || name === '')
+        throw new ApiError(400, 'the server name in the path is not usable', 'mcp_name_unusable');
       return await reply(async () => {
         const used = McpStoredUsedSchema.parse(await service.use(name, request, call.governance));
         if (!('off' in request) && used.held.length === 0)

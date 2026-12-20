@@ -146,7 +146,7 @@ describe('Stored, not on', () => {
 
   it('turns off a server that is on from its row below', async () => {
     const named = MCP.servers.find(entry => entry.scope === 'component');
-    const name = must(named?.declaration?.name ?? named?.name, 'a component server in the fixture');
+    const name = must(named?.name, 'a component server in the fixture');
     const { root, calls } = await settings(listed([server(name, { everywhere: true })]), {
       'POST /v1/mcp/stored/:name/use': { name, everywhere: false, profiles: [], held: [] },
     });

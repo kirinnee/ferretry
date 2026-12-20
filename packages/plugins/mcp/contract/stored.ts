@@ -10,7 +10,7 @@ const { command, args, url, env, headers, everywhere, profiles, blocked, name } 
 /** A keyed digest of the whole item as shown: a `use` carries it back, so a changed item is refused. */
 const Etag = McpAdoptCandidateSchema.shape.id;
 
-export const McpStoredServerSchema = z.strictObject({
+const McpStoredServerSchema = z.strictObject({
   name,
   etag: Etag,
   command,
