@@ -20,7 +20,7 @@ const PeekSchema = z.strictObject({
   expiresAt: z.iso.datetime().optional(),
 });
 export type DownloadPeek = z.infer<typeof PeekSchema>;
-export const LINK_OFFLINE = 'The link store could not be reached. Try again when you are online.';
+const LINK_OFFLINE = 'The link store could not be reached. Try again when you are online.';
 export interface DownloadLinkNetwork {
   peek(seed: RegistryLinkSeed, shownOrigin: string): Promise<DownloadPeek>;
   open(seed: RegistryLinkSeed, shownOrigin: string, fetched: () => void): Promise<SharedRegistryLinkBundle>;
