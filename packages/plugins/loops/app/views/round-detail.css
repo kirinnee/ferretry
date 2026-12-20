@@ -73,3 +73,12 @@
   min-height: var(--target-floor, 36px);
   align-items: center;
 }
+/* A badge keeps its own size: the row's `overflow-wrap: anywhere` lets a flex item shrink to nothing, so the text ran over it. */
+.fy-round-detail__list .kt-badge {
+  flex: none;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+.fy-round-detail__list li > :not(.kt-badge) {
+  min-width: 0;
+}
