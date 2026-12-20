@@ -71,8 +71,10 @@ function useReading(
     setReading(held === undefined ? { phase: 'reading' } : { phase: 'ready', summary: held });
     latest.current(client, projectId).then(
       summary => {
+        // A read that a newer one replaced must not put its older answer back in the cache.
+        if (stale) return;
         remember(client, key, summary);
-        if (!stale) setReading({ phase: 'ready', summary });
+        setReading({ phase: 'ready', summary });
       },
       (cause: unknown) => {
         if (stale) return;

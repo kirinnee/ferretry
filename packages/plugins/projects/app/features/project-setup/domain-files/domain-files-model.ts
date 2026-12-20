@@ -114,35 +114,38 @@ export interface Summary {
 
 const WITHHELD_MARK = 'the text of this file is not shown';
 
-/** The daemon's first problem with a file: an error before a warning, in its own words. */
-const firstProblem = (view: z.output<typeof ConfigFileViewSchema>): string | undefined =>
-  (view.issues.find(issue => issue.severity === 'error') ?? view.issues[0])?.message;
+/** The daemon's first problem with a file: an error before a warning, in its own words (a withheld text is not one). */
+const firstProblem = (view: z.output<typeof ConfigFileViewSchema>): string | undefined => {
+  const problems = view.issues.filter(issue => !issue.message.includes(WITHHELD_MARK));
+  return (problems.find(issue => issue.severity === 'error') ?? problems[0])?.message;
+};
 
 /**
  * What a domain's config file comes to, in one line. A broken file is said broken (with the daemon's first problem; the
  * last good version stays in effect), a held one is said to wait for the owner's yes, a withheld text is said withheld,
- * and none of them is summarised as if it were in effect. "No file yet" is only a file that does not exist.
+ * and none of them is summarised as if it were in effect. A broken or held file whose text is withheld says both. "No file yet" is only a file that does not exist.
  */
 const fileSummary = (input: ConfigFileView, noun: (keys: readonly string[]) => string): Summary => {
   const view = ConfigFileViewSchema.parse(input);
   const withheld = view.issues.find(issue => issue.message.includes(WITHHELD_MARK));
-  if (withheld !== undefined)
-    return {
-      tone: 'attention',
-      line: `This device cannot see what is in it: ${withheld.message.replace(/^the text of this file is not shown because /u, 'it is not shown because ')}.`,
-    };
+  const unseen =
+    withheld === undefined
+      ? ''
+      : `This device cannot see what is in it: ${withheld.message.replace(/^the text of this file is not shown because /u, 'it is not shown because ')}.`;
+  const also = unseen === '' ? '' : ` ${unseen}`;
   if (view.state === 'invalid') {
     const problem = firstProblem(view);
     return {
       tone: 'attention',
-      line: `The file has a problem${problem === undefined ? '' : `: ${problem}`}. The last good version stays in effect.`,
+      line: `The file has a problem${problem === undefined ? '' : `: ${problem}`}. The last good version stays in effect.${also}`,
     };
   }
   if (view.state === 'pending')
     return {
       tone: 'attention',
-      line: 'A change to this file is waiting for your yes. The version before it stays in effect.',
+      line: `A change to this file is waiting for your yes. The version before it stays in effect.${also}`,
     };
+  if (unseen !== '') return { tone: 'attention', line: unseen };
   if (!view.exists) return { tone: 'ok', line: 'No file yet. The defaults apply.' };
   const keys = topLevelKeys(view.text);
   return { tone: 'ok', line: keys.length === 0 ? 'Sets nothing yet. The defaults apply.' : noun(keys) };

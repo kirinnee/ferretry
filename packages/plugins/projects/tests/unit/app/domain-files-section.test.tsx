@@ -118,6 +118,27 @@ describe('LoopsFilePanel', () => {
     await withheld.unmount();
   });
 
+  it.each([
+    ['invalid', 'run.minutes must be a number'],
+    ['pending', 'waiting for your yes'],
+  ])('a %s file whose text is withheld says both, and what stays in effect', async (state, said) => {
+    const answer = file({
+      text: '# hidden\n',
+      state,
+      issues: [
+        { severity: 'error', message: 'the text of this file is not shown because it holds a raw secret' },
+        ...(state === 'invalid' ? [{ severity: 'error', message: 'run.minutes must be a number' }] : []),
+      ],
+    });
+    const mounted = await mount(<LoopsFilePanel client={scripted({ [FILE]: answer })} projectId={ID} />);
+    await ready(mounted.container, 'loops');
+    const line = lineOf(mounted.container, 'loops')?.textContent;
+    expect(line).toContain(said);
+    expect(line).toContain('stays in effect');
+    expect(line).toContain('This device cannot see what is in it');
+    await mounted.unmount();
+  });
+
   it('says the daemon’s sentence when the read fails', async () => {
     const client = scripted({ [FILE]: refusal(500, 'the store is unreadable') });
     const mounted = await mount(<LoopsFilePanel client={client} projectId={ID} />);
@@ -157,6 +178,27 @@ describe('LoopsFilePanel', () => {
     expect(c.querySelector('[data-domain-stale="loops"]')?.textContent).toContain('the daemon is unreachable');
     expect(c.querySelector('[data-domain-failed]')).toBeNull();
     await second.unmount();
+  });
+
+  it('an older read that answers last never replaces the newer reading', async () => {
+    const slow = Promise.withResolvers<object>();
+    const answers: (() => unknown)[] = [
+      () => slow.promise,
+      () => file({ text: 'review:\n  rounds: 2\n' }),
+      () => refusal(503, 'down'),
+    ];
+    const client = scripted({ [FILE]: () => answers.shift()?.() });
+    const first = await mount(<LoopsFilePanel client={client} projectId={ID} />);
+    await first.unmount(); // folded while the first read is still on its way
+    const second = await mount(<LoopsFilePanel client={client} projectId={ID} />);
+    await ready(second.container, 'loops');
+    await second.unmount();
+    await interact(() => slow.resolve(file({ text: 'run:\n  minutes: 5\n' })));
+    const third = await mount(<LoopsFilePanel client={client} projectId={ID} />);
+    const c = third.container;
+    await settleUntil(() => c.querySelector('[data-domain-stale="loops"]') !== null, 'stale', interact);
+    expect(lineOf(c, 'loops')?.textContent).toBe('Sets review.');
+    await third.unmount();
   });
 
   it('never shows a reading for another project or another machine', async () => {
