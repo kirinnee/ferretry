@@ -5,8 +5,10 @@ import {
   MCP_REGISTRY_URL,
   McpRegistryCacheHeadSchema,
   McpRegistryCachePartSchema,
+  McpRegistryStatusSchema,
   McpRegistryCachedRowSchema,
 } from '../../contract/index.ts';
+import { ADD_LIST_STATES } from '@ferretry/plugin-registry/contract';
 import manifest from '../../manifest.ts';
 
 describe('the MCP Registry manifest', () => {
@@ -53,5 +55,11 @@ describe('the cache file shape', () => {
       McpRegistryCacheHeadSchema.safeParse({ since: 'x', fullAt: 1, checkedAt: 1, parts: [{ name: '../x', rows: 1 }] })
         .success,
     ).toBe(false);
+  });
+});
+
+describe('the states a row says', () => {
+  test('are the four every public list row shares', () => {
+    expect(McpRegistryStatusSchema.shape.state.options).toEqual([...ADD_LIST_STATES]);
   });
 });
