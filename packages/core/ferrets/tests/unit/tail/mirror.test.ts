@@ -1100,11 +1100,11 @@ describe('the tail mirror: a stop and a revive never leave a follower without a 
     expect(mirror.view('oak')).toBeDefined();
   });
 
-  test('a window that is empty has nothing to read from, and a read that answers nothing leaves the window as it was', async () => {
+  test('an empty stopped window verifies the final empty read, and a failed read leaves it as it was', async () => {
     const { mirror, log } = await rig(0);
     mirror.view('oak')?.subscribe(() => undefined);
     await mirror.detach('oak');
-    expect(log.reads).toEqual([]);
+    expect(log.reads).toEqual([{ ferretId: 'oak', epoch: 0, after: 0 }]);
     const second = await rig(2);
     second.mirror.view('oak')?.subscribe(() => undefined);
     await turns();
