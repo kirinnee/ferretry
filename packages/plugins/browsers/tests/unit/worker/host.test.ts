@@ -284,6 +284,36 @@ describe('the browser host on a worker machine', () => {
     expect(w.said[0]).toMatchObject({ type: 'fatal', error: expect.stringContaining('stopped') });
   });
 
+  test('a stop while Chrome’s debugging port is being asked, and never answers, ends the probe, reaps Chrome and frees the profile', async () => {
+    const order: string[] = [];
+    const w = world();
+    const stop = new AbortController();
+    const chrome = fakeChild((signal, child) => {
+      order.push(`chrome ${signal}`);
+      child.exit(null);
+    });
+    w.ports = {
+      ...w.ports,
+      lease: async directory => ({ path: directory, release: async () => void order.push('released') }),
+      startChrome: (program, args, env) => {
+        w.started.push({ program, args, env });
+        queueMicrotask(() => chrome.say(`DevTools listening on ${ENDPOINT}\n`));
+        return chrome.handle;
+      },
+      // A Chrome that accepted the connection and never answers: the probe ends only when it is stopped.
+      debuggerUrl: async (_port, signal) =>
+        await new Promise<undefined>(resolve => {
+          order.push('probing');
+          signal.addEventListener('abort', () => resolve(undefined), { once: true });
+          queueMicrotask(() => stop.abort());
+        }),
+    };
+    expect(await startHost(w.ports, go(), stop.signal)).toBeUndefined();
+    expect(order).toEqual(['probing', 'chrome SIGTERM', 'released']);
+    expect(w.workers).toEqual([]);
+    expect(w.said[0]).toMatchObject({ type: 'fatal', error: expect.stringContaining('stopped') });
+  });
+
   test('a stop that arrived before the profile was taken starts nothing, and one that arrives while it is taken frees it', async () => {
     const early = world();
     const gone = new AbortController();

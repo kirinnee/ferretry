@@ -265,7 +265,9 @@ export function buildBrowsers(
           const proxy = choice.proxy;
           return {
             inherited: true,
-            valid: () => valid() && choice.valid() && ctx.uses.proxies.current() === proxies,
+            // The kernel hands every lookup its own live wrapper of the provider, so identity is never compared: the provider must
+            // still be serving, and the decision it handed out carries its own lifetime (a stop or any change ends it).
+            valid: () => valid() && choice.valid() && ctx.uses.proxies.current() !== undefined,
             onDown: choice.onDown,
             ...(proxy === undefined
               ? {}

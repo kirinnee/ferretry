@@ -20,7 +20,10 @@ export class WorkerProxyApprovals {
   private readonly listeners = new Set<() => void>();
   private readonly removed = new Set<string>();
   private readonly loaded: Promise<void>;
-  private writes = Promise.resolve();
+  /** The tail of the write queue. It never rejects: one failed write must not stop the next from being tried. */
+  private writes: Promise<void> = Promise.resolve();
+  /** A save failed and nothing since has reached storage: the stored record may still hold consent that memory dropped. */
+  private unresolved = false;
 
   constructor(
     private readonly ports: {
@@ -55,11 +58,31 @@ export class WorkerProxyApprovals {
       if (Buffer.byteLength(encoded) > APPROVALS_MAX_BYTES) throw new Error('approval record is full');
       await this.ports.document.put('approvals', encoded);
       this.problem = undefined;
+      this.unresolved = false;
     } catch {
       this.approvals = [];
+      this.unresolved = true;
       this.problem = 'Worker approvals could not be saved. No proxy sign-in is approved; check Settings › Proxies.';
       throw new Error(this.problem);
     }
+  }
+
+  /**
+   * Runs one persistence step after every earlier one, whatever became of them. The caller gets this step's own result; the
+   * queue itself only moves on. While an earlier save is unresolved the step first tries to write what memory holds (nothing
+   * is approved after a failure), so a later success also lands the earlier invalidation.
+   */
+  private enqueue<T>(step: () => Promise<T>): Promise<T> {
+    const run = this.writes.then(async () => {
+      await this.loaded;
+      if (this.unresolved) await this.save(this.approvals).catch(() => undefined);
+      return await step();
+    });
+    this.writes = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   stamp(): () => boolean {
@@ -78,34 +101,36 @@ export class WorkerProxyApprovals {
     const before = this.previous;
     this.previous = current;
     this.revision = randomUUID();
-    this.writes = this.writes.then(async () => {
-      await this.loaded;
+    void this.enqueue(async () => {
       this.approvals = this.approvals.filter(
         one =>
           !reset && same(before.pool[one.proxy], current.pool[one.proxy]) && same(one.entry, current.pool[one.proxy]),
       );
       await this.save(this.approvals);
-    });
-    void this.writes.catch(() => undefined);
+    }).catch(() => undefined);
     for (const listener of this.listeners) listener();
   }
 
-  removedWorker(worker: string): void {
+  /** Invalidates at once; the returned promise is THIS withdrawal's own write (it rejects when this write failed). */
+  removedWorker(worker: string): Promise<void> {
     this.removed.add(worker);
     this.revision = randomUUID();
-    this.writes = this.writes.then(async () => {
-      await this.loaded;
+    const written = this.enqueue(async () => {
       this.approvals = this.approvals.filter(one => one.worker !== worker);
       await this.save(this.approvals);
     });
-    void this.writes.catch(() => undefined);
+    // A caller that does not wait still must not leave an unhandled rejection; the sentence is already on `sentence()`.
+    void written.catch(() => undefined);
     for (const listener of this.listeners) listener();
+    return written;
   }
 
   async stop(): Promise<void> {
     this.revision = randomUUID();
     for (const listener of this.listeners) listener();
-    await this.writes.catch(() => undefined);
+    await this.writes;
+    // One last try for an invalidation an earlier failure left only in memory.
+    if (this.unresolved) await this.enqueue(async () => undefined);
   }
 
   async pair(worker: string, proxy: string) {
@@ -146,7 +171,7 @@ export class WorkerProxyApprovals {
     if (!pair.valid())
       throw new ApiError(409, 'The proxy changed; approve it again in Settings › Proxies.', 'proxy_changed');
     // Share the persistence queue with revocations: a slower approval write must never overwrite a later deletion.
-    const write = this.writes.then(async () => {
+    await this.enqueue(async () => {
       if (!pair.valid())
         throw new ApiError(409, 'The proxy changed during approval; approve it again.', 'proxy_changed');
       const next = WorkerProxyRecordsSchema.parse([
@@ -167,15 +192,15 @@ export class WorkerProxyApprovals {
       this.revision = randomUUID();
       for (const listener of this.listeners) listener();
     });
-    this.writes = write.catch(() => undefined);
-    await write;
     return undefined;
   }
 
   async remove(worker: string): Promise<void> {
-    this.removedWorker(worker);
-    await this.writes;
-    this.removed.delete(worker);
+    try {
+      await this.removedWorker(worker);
+    } finally {
+      this.removed.delete(worker);
+    }
   }
 
   async view() {

@@ -1,6 +1,6 @@
 import { secretMemoryRefusal } from '@ferretry/kernel/worker';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeSync } from 'node:fs';
 import { mkdir, open, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { arch, homedir, platform } from 'node:os';
@@ -24,6 +24,26 @@ export const stateDirectory = (
     'browsers',
   );
 
+/** How long one `/json/version` probe may take: Chrome announced the port, so a healthy one answers at once. */
+const DEBUGGER_PROBE_MS = 2_000;
+
+/**
+ * The worker that started this host may give it a pipe (the descriptor this names) to tell which process groups the host leaves
+ * behind it: `+<pgid>` once Chrome's group exists, `-<pgid>` once it is confirmed gone. If this host is killed, the worker signals
+ * the groups still named and waits for them to end before it says the browser is over. Absent, nothing is told.
+ */
+const groupReports = (): ((line: string) => void) => {
+  const fd = Number(env.FYW_GROUPS_FD);
+  if (!Number.isInteger(fd) || fd < 3) return () => undefined;
+  return line => {
+    try {
+      writeSync(fd, `${line}\n`);
+    } catch {
+      // The worker is gone: its pipe has nobody to tell.
+    }
+  };
+};
+
 function child(
   program: string,
   args: readonly string[],
@@ -43,6 +63,13 @@ function child(
   stream.setEncoding('utf8');
   const exited = new Promise<number | null>(resolve => run.once('close', code => resolve(code)));
   run.once('error', () => undefined);
+  if (group && run.pid !== undefined) {
+    const report = groupReports();
+    const pgid = run.pid;
+    // Told in the same turn as the spawn, so no await lies between a running Chrome and its record.
+    report(`+${pgid}`);
+    void exited.then(() => report(`-${pgid}`));
+  }
   return {
     output: stream as unknown as AsyncIterable<string>,
     write: text => void run.stdin.write(text),
@@ -147,9 +174,13 @@ export const hostPorts = (): HostPorts => ({
         );
       });
     }),
-  debuggerUrl: async port => {
+  debuggerUrl: async (port, signal) => {
     try {
-      const answer = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as {
+      const answer = (await (
+        await fetch(`http://127.0.0.1:${port}/json/version`, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(DEBUGGER_PROBE_MS)]),
+        })
+      ).json()) as {
         webSocketDebuggerUrl?: unknown;
       };
       return typeof answer.webSocketDebuggerUrl === 'string' ? answer.webSocketDebuggerUrl : undefined;

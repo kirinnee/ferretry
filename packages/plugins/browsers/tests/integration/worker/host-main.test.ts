@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync } from 'node:fs';
+import { closeSync, existsSync, openSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -324,16 +324,68 @@ describe('browser host — each real port', () => {
 
   test('asks a port for Chrome’s debugger address, and has none for one that does not answer that', async () => {
     const ports = hostPorts();
+    const signal = new AbortController().signal;
     const answers = [{ webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/x' }, { webSocketDebuggerUrl: 7 }];
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json(answers.shift() ?? {}) });
     try {
-      expect(await ports.debuggerUrl(server.port as number)).toBe('ws://127.0.0.1:1/devtools/browser/x');
-      expect(await ports.debuggerUrl(server.port as number)).toBeUndefined();
+      expect(await ports.debuggerUrl(server.port as number, signal)).toBe('ws://127.0.0.1:1/devtools/browser/x');
+      expect(await ports.debuggerUrl(server.port as number, signal)).toBeUndefined();
     } finally {
       await server.stop(true);
     }
-    expect(await ports.debuggerUrl(await ports.freePort())).toBeUndefined();
+    expect(await ports.debuggerUrl(await ports.freePort(), signal)).toBeUndefined();
   });
+
+  test('a debugger probe that is never answered ends when it is stopped, and ends on its own deadline', async () => {
+    const ports = hostPorts();
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Promise<Response>(() => undefined) });
+    try {
+      // Stopped: ends at once.
+      const stop = new AbortController();
+      const stopped = ports.debuggerUrl(server.port as number, stop.signal);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      stop.abort();
+      expect(await stopped).toBeUndefined();
+      // Never stopped: the probe's own deadline ends it.
+      const before = Date.now();
+      expect(await ports.debuggerUrl(server.port as number, new AbortController().signal)).toBeUndefined();
+      expect(Date.now() - before).toBeGreaterThanOrEqual(1_500);
+    } finally {
+      await server.stop(true);
+    }
+  }, 30_000);
+
+  test('tells the worker which group Chrome runs in and when it is gone, and tells nobody when there is no worker to tell', async () => {
+    const { root } = await world();
+    const ports = hostPorts();
+    const program = join(root, 'short.sh');
+    await writeFile(program, '#!/bin/sh\nexit 0\n');
+    await chmod(program, 0o755);
+    const report = join(root, 'groups.txt');
+    const fd = openSync(report, 'w');
+    const before = process.env.FYW_GROUPS_FD;
+    try {
+      // Told by descriptor: `+pid` in the turn of the spawn, `-pid` once it is gone.
+      process.env.FYW_GROUPS_FD = String(fd);
+      const reported = ports.startChrome(program, [], { PATH: process.env.PATH ?? '' });
+      await reported.exited;
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const lines = (await readFile(report, 'utf8')).trim().split('\n');
+      expect(lines).toHaveLength(2);
+      expect(lines[0]?.startsWith('+')).toBe(true);
+      expect(lines[1]).toBe(`-${(lines[0] ?? '').slice(1)}`);
+      // A descriptor that is closed (the worker is gone) is not an error.
+      closeSync(fd);
+      const orphan = ports.startChrome(program, [], { PATH: process.env.PATH ?? '' });
+      expect(await orphan.exited).toBe(0);
+      // No descriptor named: nothing is told.
+      delete process.env.FYW_GROUPS_FD;
+      expect(await ports.startChrome(program, [], { PATH: process.env.PATH ?? '' }).exited).toBe(0);
+    } finally {
+      if (before === undefined) delete process.env.FYW_GROUPS_FD;
+      else process.env.FYW_GROUPS_FD = before;
+    }
+  }, 30_000);
 
   test('keeps the clock and the sleep honest', async () => {
     const ports = hostPorts();

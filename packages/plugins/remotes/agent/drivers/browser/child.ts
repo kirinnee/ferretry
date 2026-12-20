@@ -21,18 +21,78 @@ const BROWSER_ENVIRONMENT = [
   'FYW_STATE',
 ] as const;
 
+/** The descriptor the host reports on. The host reads its number from `FYW_GROUPS_FD`; both programs spell it. */
+const GROUPS_FD = 3;
+const SWEEP_POLL_MS = 50;
+
+const present = (group: number): boolean => {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Ends every process group the host left behind and waits until none is left. A group id is only ever signalled while it still
+ * has a member (its id cannot be reused until then), and it is forgotten the moment it has none.
+ */
+async function sweep(groups: Set<number>): Promise<void> {
+  while (groups.size > 0) {
+    for (const group of groups) {
+      if (!present(group)) groups.delete(group);
+      else
+        try {
+          process.kill(-group, 'SIGKILL');
+        } catch {
+          // Gone between the check and the signal.
+        }
+    }
+    if (groups.size > 0) await new Promise(resolve => setTimeout(resolve, SWEEP_POLL_MS));
+  }
+}
+
+/**
+ * Starts the browser program. `exited` settles when the program AND every process group it reported (Chrome's, which it starts
+ * apart from itself) have ended: a program killed while Chrome still ran is not "gone" until its Chrome is.
+ */
 export function startBrowserProgram(
   command: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
 ): DriverChild {
   const [program = '', ...args] = command;
-  const environment = Object.fromEntries(
-    BROWSER_ENVIRONMENT.flatMap(name => (env[name] === undefined ? [] : [[name, env[name]]])),
-  );
-  const child = spawn(program, args, { env: environment, stdio: ['pipe', 'pipe', 'inherit'] });
+  const groupsKnown = process.platform !== 'win32';
+  const environment = Object.fromEntries([
+    ...BROWSER_ENVIRONMENT.flatMap(name => (env[name] === undefined ? [] : [[name, env[name]]])),
+    ...(groupsKnown ? [['FYW_GROUPS_FD', String(GROUPS_FD)]] : []),
+  ]);
+  const child = spawn(program, args, {
+    env: environment,
+    stdio: groupsKnown ? ['pipe', 'pipe', 'inherit', 'pipe'] : ['pipe', 'pipe', 'inherit'],
+  });
   child.stdout.setEncoding('utf8');
   child.stdin.on('error', () => undefined);
-  const exited = new Promise<number | null>(resolve => child.once('close', code => resolve(code)));
+  const groups = new Set<number>();
+  let partial = '';
+  const reports = child.stdio[GROUPS_FD] as NodeJS.ReadableStream | null | undefined;
+  reports?.setEncoding('utf8');
+  reports?.on('data', (text: string) => {
+    partial += text;
+    for (let end = partial.indexOf('\n'); end >= 0; end = partial.indexOf('\n')) {
+      const line = partial.slice(0, end);
+      partial = partial.slice(end + 1);
+      const group = Number(line.slice(1));
+      // Never this process, never "every process" (-1) or "this group" (0): only a real id the host named.
+      if (!Number.isSafeInteger(group) || group <= 1 || group === process.pid) continue;
+      if (line.startsWith('+')) groups.add(group);
+      else if (line.startsWith('-')) groups.delete(group);
+    }
+  });
+  reports?.on('error', () => undefined);
+  const exited = new Promise<number | null>(resolve =>
+    child.once('close', code => void sweep(groups).then(() => resolve(code))),
+  );
   child.once('error', () => undefined);
   return {
     output: child.stdout as unknown as AsyncIterable<string>,

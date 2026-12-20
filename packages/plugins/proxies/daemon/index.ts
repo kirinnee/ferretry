@@ -48,7 +48,7 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         'access.devices-changed': async ({ device, change }) => {
-          if (change === 'revoked' || change === 'expired') approvals.removedWorker(String(device));
+          if (change === 'revoked' || change === 'expired') void approvals.removedWorker(String(device));
         },
       },
       provides: {

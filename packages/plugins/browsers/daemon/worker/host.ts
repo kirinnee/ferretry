@@ -53,8 +53,11 @@ export interface HostPorts {
   /** The browser worker (this program, as a child) with its arguments and environment. */
   readonly startWorker: (args: readonly string[], environment: Readonly<Record<string, string>>) => HostChild;
   readonly freePort: () => Promise<number>;
-  /** `/json/version`'s `webSocketDebuggerUrl` on a loopback port, or undefined. */
-  readonly debuggerUrl: (port: number) => Promise<string | undefined>;
+  /**
+   * `/json/version`'s `webSocketDebuggerUrl` on a loopback port, or undefined. It ends when `signal` aborts and carries a deadline
+   * of its own: a Chrome that accepts the connection and never answers must not hold the host past a stop.
+   */
+  readonly debuggerUrl: (port: number, signal: AbortSignal) => Promise<string | undefined>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now: () => number;
   /** One JSON record line to the daemon. */
@@ -234,7 +237,8 @@ async function announced(ports: HostPorts, chrome: HostChild, port: number, abor
   const deadline = ports.now() + CDP_WAIT_MS;
   while (ports.now() < deadline && !exited && !abort.aborted) {
     const own = LISTENING.exec(tail);
-    if (own?.[1] !== undefined && Number(own[2]) === port && (await ports.debuggerUrl(port)) === own[1]) return own[1];
+    if (own?.[1] !== undefined && Number(own[2]) === port && (await ports.debuggerUrl(port, abort)) === own[1])
+      return own[1];
     await ports.sleep(100);
   }
   if (abort.aborted) throw new BrowserControlError('launch_failed', STOPPED);

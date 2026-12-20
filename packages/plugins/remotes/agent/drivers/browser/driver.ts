@@ -20,6 +20,7 @@ export interface DriverChild {
   /** What it wrote, as text, in order; ends when it does. */
   readonly output: AsyncIterable<string>;
   write(text: string): void;
+  /** Settles only when the program AND everything it started (Chrome, in a group of its own) are gone: only then is its identity free. */
   readonly exited: Promise<number | null>;
   kill(signal: 'SIGTERM' | 'SIGKILL'): void;
 }

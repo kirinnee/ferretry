@@ -287,3 +287,90 @@ test('sealed approvals retain the existing 128 KiB payload bound on load and wri
   expect((await oversize.pair(worker, 'home')).approved).toBe(false);
   expect(oversize.sentence()).toContain('could not be opened');
 });
+
+/** A store that fails on demand and otherwise keeps what it was given, as a restarted daemon would read it. */
+function flaky() {
+  let stored: string | undefined;
+  let failing = false;
+  let file = ProxiesFileSchema.parse({ pool: { home: entry }, machine: { via: 'home' } });
+  const ports = {
+    file: () => file,
+    workers: async () => [{ id: worker, name: 'worker', platform: 'worker', createdAt: '2026-12-20T00:00:00.000Z' }],
+    now: () => '2026-12-20T01:00:00.000Z',
+    document: {
+      get: async () => stored,
+      put: async (_name: unknown, value: unknown) => {
+        if (failing) throw new Error('disk full');
+        stored = value as string;
+      },
+    },
+  };
+  return {
+    subject: new WorkerProxyApprovals(ports),
+    restart: () => new WorkerProxyApprovals(ports),
+    stored: () => stored,
+    fail: (on: boolean) => {
+      failing = on;
+    },
+    edit: (raw: unknown) => {
+      file = ProxiesFileSchema.parse(raw);
+    },
+  };
+}
+const approveClaim = (() => true) as ClaimFreshStepUp;
+
+test('a failed withdrawal write is retried by the next withdrawal, which reports its own result, and a restart refuses', async () => {
+  // Arrange
+  const { subject, restart, stored, fail } = flaky();
+  await subject.approve(worker, 'home', approveClaim);
+  const prior = await subject.pair(worker, 'home');
+  expect((await restart().pair(worker, 'home')).approved).toBe(true);
+  // Act: the withdrawal's write fails, then storage recovers and the same withdrawal is made again.
+  fail(true);
+  await expect(subject.remove(worker)).rejects.toThrow('could not be saved');
+  // Assert: consent stays invalid while persistence is unresolved, though the record on disk still holds it.
+  expect(prior.valid()).toBe(false);
+  expect((await subject.pair(worker, 'home')).approved).toBe(false);
+  expect(JSON.parse(stored() ?? '[]')).toHaveLength(1);
+  fail(false);
+  await expect(subject.remove(worker)).resolves.toBeUndefined();
+  expect(JSON.parse(stored() ?? '[]')).toHaveLength(0);
+  expect(subject.sentence()).toBeUndefined();
+  expect((await restart().pair(worker, 'home')).approved).toBe(false);
+});
+
+test('a failed background save leaves the queue usable: a later approval and a later withdrawal both reach storage', async () => {
+  // Arrange
+  const { subject, restart, stored, fail, edit } = flaky();
+  await subject.approve(worker, 'home', approveClaim);
+  fail(true);
+  // Act: a configuration change and a withdrawal each fail to save in the background.
+  edit({ pool: { home: { ...entry, url: 'http://other.test:8080' } } });
+  subject.changed();
+  await expect(subject.remove(worker)).rejects.toThrow('could not be saved');
+  expect(subject.sentence()).toContain('could not be saved');
+  // Assert: nothing is approved while the record is unresolved
+  expect((await subject.view())[0]?.approved).toEqual([]);
+  fail(false);
+  edit({ pool: { home: entry }, machine: { via: 'home' } });
+  subject.changed();
+  expect(await subject.approve(worker, 'home', approveClaim)).toBeUndefined();
+  expect(JSON.parse(stored() ?? '[]')).toHaveLength(1);
+  expect((await restart().pair(worker, 'home')).approved).toBe(true);
+  await subject.remove(worker);
+  expect((await restart().pair(worker, 'home')).approved).toBe(false);
+});
+
+test('a shutdown after a failed withdrawal write makes one more attempt, so a restart cannot restore the consent', async () => {
+  // Arrange
+  const { subject, restart, fail } = flaky();
+  await subject.approve(worker, 'home', approveClaim);
+  fail(true);
+  void subject.removedWorker(worker).catch(() => undefined);
+  await subject.view();
+  // Act
+  fail(false);
+  await subject.stop();
+  // Assert
+  expect((await restart().pair(worker, 'home')).approved).toBe(false);
+});
