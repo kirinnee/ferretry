@@ -11,7 +11,9 @@ import {
   waitingFerrets,
 } from '../../daemon/lib/auto-move.ts';
 import { moveNote, type StoppedAgentJobs, WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
-import { type MoveProposal, proposalKey } from '../../daemon/lib/move-proposal.ts';
+import { type MoveProposal, proposalKey, proposalWords } from '../../daemon/lib/move-proposal.ts';
+import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
+import { wardenAsks } from '../support/asks.ts';
 import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
@@ -131,7 +133,12 @@ function subject(
     readonly stop?: () => StoppedAgentJobs;
     readonly move?: () => Promise<void> | void;
     /** What the Asks port answers a proposal with (default: it is raised). */
-    readonly propose?: () => 'raised' | { readonly refused: string };
+    readonly propose?: (
+      proposal: MoveProposal,
+      because: string,
+      reading?: string,
+    ) => Promise<'raised'> | 'raised' | { readonly refused: string };
+    readonly readLedger?: () => unknown;
     readonly facts?: () => Promise<typeof fleetFacts>;
     readonly launchOf?: () => Promise<{ readonly model: string; readonly effort?: string } | undefined>;
     readonly ledger?: unknown;
@@ -191,7 +198,7 @@ function subject(
     },
     propose: async (proposal, because, reading) => {
       recorded.proposed.push({ ...proposal, because, ...(reading === undefined ? {} : { reading }) });
-      const outcome = options.propose?.() ?? 'raised';
+      const outcome = (await options.propose?.(proposal, because, reading)) ?? 'raised';
       if (outcome === 'raised' && !raised.some(row => row.from === proposal.from && row.trigger === proposal.trigger))
         raised.push({
           askId: 'A' + (raised.length + 1),
@@ -216,7 +223,7 @@ function subject(
       return recorded.agents.get(sessionId);
     },
     ledger: {
-      read: async () => recorded.ledger,
+      read: async () => (options.readLedger === undefined ? recorded.ledger : options.readLedger()),
       write: async memory => {
         recorded.ledger = memory;
       },
@@ -1018,6 +1025,98 @@ describe('a move to a login with no fresh reading', () => {
     should(target.note).match(
       /^claude-a-wrapper was turned down \(.*\), so it went to claude-b instead\. claude-b-wrapper has no fresh reading/,
     );
+  });
+});
+
+describe('the words of a proposal raised for a reason that is not an investigation', () => {
+  it('should say the same reason when the owner declines as it was raised with', async () => {
+    // Arrange: exercise the actual Asks adapter rather than supplying a reason in a fake approval.
+    const reason = 'it died 3 times in a row on claude-a-wrapper';
+    const { asks } = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    const { service, recorded } = subject({
+      approvals: (...args) => agenda.moveApprovals(...args),
+      propose: async (proposal, because, reading) => {
+        await agenda.proposeMove(proposal, proposalWords(proposal, 's1', because, reading));
+        return 'raised' as const;
+      },
+    });
+    await service.failover(
+      {
+        sessionId: 's1',
+        source: { agent: 'claude-a-wrapper', harness: 'claude' },
+        named: '',
+        because: 'it died 3 times in a row on claude-a-wrapper',
+      },
+      config(),
+      NOW,
+    );
+    const proposal = recorded.proposed.at(-1);
+    if (proposal === undefined) throw new Error('nothing was proposed');
+    const { because: raisedWith, reading: _reading, ...asked } = proposal;
+    const seen = await agenda.moveApprovals('s1', 'claude-a-wrapper');
+    const row = await asks.show(seen.approval?.askId as never);
+    should(row?.why).not.containEql('Investigation');
+
+    // Act
+    await service.declined(asked);
+
+    // Assert
+    should(raisedWith).equal('it died 3 times in a row on claude-a-wrapper');
+    should(JSON.stringify(recorded.leads.at(-1)?.cause)).containEql('it died 3 times in a row on claude-a-wrapper');
+    should(JSON.stringify(recorded.leads.at(-1)?.cause)).not.containEql('investigation');
+
+    // Approval reporting must use those same words, including when a safety check refuses it.
+    recorded.agents.set('s1', 'claude-c-wrapper');
+    await service.approve(asked, config(), NOW, seen.approval?.askId ?? '');
+    should(JSON.stringify(recorded.leads.at(-1)?.cause)).containEql(reason);
+  });
+
+  it('should still report an approval refusal and a decline when the optional reason cannot be read', async () => {
+    // Arrange
+    const { service, recorded } = subject({
+      readLedger: () => {
+        throw new Error('unreadable');
+      },
+    });
+    const proposal: MoveProposal = {
+      sessionId: 's1',
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      trigger: 'verdict',
+      episode: 'h1',
+    };
+    recorded.agents.set('s1', 'claude-c-wrapper');
+
+    // Act
+    const approved = await service.approve(proposal, config(), NOW, 'A1');
+    const declined = await service.declined(proposal);
+
+    // Assert
+    should(approved).not.equal('moved');
+    should(declined).be.true();
+    should(recorded.leads).have.length(2);
+  });
+
+  it('should still say investigation for a verdict that gave no reason of its own', async () => {
+    // Arrange
+    const { service, recorded } = subject();
+    await service.failover(
+      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: '' },
+      config(),
+      NOW,
+    );
+    const {
+      because: _because,
+      reading: _reading,
+      ...asked
+    } = recorded.proposed.at(-1) as (typeof recorded.proposed)[number];
+
+    // Act
+    await service.declined(asked);
+
+    // Assert
+    should(JSON.stringify(recorded.leads.at(-1)?.cause)).containEql('investigation');
   });
 });
 
