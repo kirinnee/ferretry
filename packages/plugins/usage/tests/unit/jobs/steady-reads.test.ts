@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { SteadyUsageReads } from '../../../daemon/lib/jobs/steady-reads.ts';
-import { serialExecutor } from '../../../daemon/lib/ports.ts';
 
 const BUSY = 15_000;
 const IDLE = 60 * 60_000;
@@ -22,7 +21,6 @@ function fixture(read: (login: string) => Promise<boolean | void> = async () => 
         failures.set(login, succeeded ? 0 : (failures.get(login) ?? 0) + 1);
       },
     },
-    exclusive: serialExecutor(),
     read: async login => {
       reads.push(login);
       return await read(login);
@@ -39,25 +37,32 @@ describe('steady Usage reads', () => {
       { login: 'idle', everyMs: IDLE },
     ];
     await job.run(policy);
+    await settle();
     expect(reads).toEqual(['busy', 'idle']);
     clock.now = BUSY - 1;
     await job.run(policy);
+    await settle();
     expect(reads).toHaveLength(2);
     clock.now = BUSY;
     await job.run(policy);
+    await settle();
     expect(reads).toEqual(['busy', 'idle', 'busy']);
     clock.now = IDLE;
     await job.run(policy);
+    await settle();
     expect(reads).toEqual(['busy', 'idle', 'busy', 'busy', 'idle']);
   });
 
   test('an idle login that becomes busy is due according to its latest policy', async () => {
     const { job, clock, reads } = fixture();
     await job.run([{ login: 'work', everyMs: IDLE }]);
+    await settle();
     clock.now = BUSY;
     await job.run([{ login: 'work', everyMs: BUSY }]);
+    await settle();
     clock.now += BUSY;
     await job.run([{ login: 'work', everyMs: IDLE }]);
+    await settle();
     expect(reads).toEqual(['work', 'work']);
   });
 
@@ -68,8 +73,10 @@ describe('steady Usage reads', () => {
       { login: 'work', everyMs: IDLE },
     ];
     await job.run(policy);
+    await settle();
     clock.now = BUSY;
     await job.run(policy);
+    await settle();
     expect(reads).toEqual(['work', 'work']);
   });
 
@@ -82,15 +89,19 @@ describe('steady Usage reads', () => {
       { login: 'ready', everyMs: BUSY },
     ];
     await job.run(policy);
+    await settle();
     expect(attempts.get('unanswered')).toBe(0);
     clock.now = BUSY - 1;
     await job.run(policy);
+    await settle();
     expect(reads).toEqual(['unanswered', 'ready']);
     clock.now = BUSY;
     await job.run(policy);
+    await settle();
     expect(reads).toEqual(['unanswered', 'ready', 'ready']);
     clock.now = BUSY * 2;
     await job.run(policy);
+    await settle();
     expect(reads).toEqual(['unanswered', 'ready', 'ready', 'unanswered', 'ready']);
   });
 
@@ -99,20 +110,25 @@ describe('steady Usage reads', () => {
     const { job, clock, reads } = fixture(async () => succeeded);
     const policy = [{ login: 'work', everyMs: BUSY }];
     await job.run(policy);
+    await settle();
     for (let failure = 1; failure <= 10; failure++) {
       const interval = Math.min(IDLE, BUSY * 2 ** failure);
       clock.now += interval - 1;
       await job.run(policy);
+      await settle();
       expect(reads).toHaveLength(failure);
       clock.now += 1;
       await job.run(policy);
+      await settle();
       expect(reads).toHaveLength(failure + 1);
     }
     succeeded = true;
     clock.now += IDLE;
     await job.run(policy);
+    await settle();
     clock.now += BUSY;
     await job.run(policy);
+    await settle();
     expect(reads).toHaveLength(13);
   });
 
@@ -130,6 +146,7 @@ describe('steady Usage reads', () => {
     expect(reads).toEqual(['work']);
     release();
     await Promise.all([first, second]);
+    await settle();
     expect(reads).toEqual(['work']);
   });
 
@@ -153,9 +170,60 @@ describe('steady Usage reads', () => {
     const second = job.run(policy);
     release();
     await Promise.all([first, second]);
+    await settle();
     expect(reads).toEqual(['work']);
     clock.now += BUSY;
     await job.run(policy);
+    await settle();
     expect(reads).toEqual(['work', 'work']);
   });
+});
+
+// Drain promise continuations without advancing the fake clock.
+async function settle() {
+  for (let step = 0; step < 30; step++) await Promise.resolve();
+}
+
+test('a held login never holds a tick or a new login while a healthy peer keeps 15 seconds', async () => {
+  let release = () => {};
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const { job, clock, reads } = fixture(async login => {
+    if (login === 'held') await held;
+  });
+  const policy = [
+    { login: 'held', everyMs: BUSY },
+    { login: 'healthy', everyMs: BUSY },
+  ];
+  try {
+    let returned = false;
+    void job.run(policy).then(() => {
+      returned = true;
+    });
+    await settle();
+    expect(returned).toBe(true);
+    for (let tick = 1; tick <= 4; tick++) {
+      clock.now = tick * BUSY;
+      void job.run([...policy, { login: 'new', everyMs: IDLE }]);
+      await settle();
+      expect(reads.filter(login => login === 'healthy')).toHaveLength(tick + 1);
+      expect(reads.filter(login => login === 'held')).toHaveLength(1);
+      expect(reads.filter(login => login === 'new')).toHaveLength(1);
+    }
+  } finally {
+    release();
+    await settle();
+  }
+});
+
+test('an attempt in the future is due after the wall clock moves back', async () => {
+  const { job, clock, reads } = fixture();
+  clock.now = BUSY;
+  await job.run([{ login: 'work', everyMs: BUSY }]);
+  await settle();
+  clock.now = 0;
+  await job.run([{ login: 'work', everyMs: BUSY }]);
+  await settle();
+  expect(reads).toEqual(['work', 'work']);
 });

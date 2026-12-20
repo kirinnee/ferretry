@@ -21,13 +21,13 @@
  * Rate-limit headers on a ferret's own requests would sit between 1 and 2; the CLI talks to its
  * provider directly, so the daemon never sees them. That is a declared gap.
  */
-import { instantFromEpochMs } from '@ferretry/std';
+import { epochMs, instantFromEpochMs } from '@ferretry/std';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 import { QUOTA_NO_NUMBERS_NOTES } from '@ferretry/plugin-logins/contract';
-import type { ProviderQuotaReading, ProviderQuotaSpend } from '../../../../contract/index.ts';
+import type { ProviderQuotaReading, ProviderQuotaSpend, QuotaFile } from '../../../../contract/index.ts';
 import type { ParsedProviderQuota, ProviderQuotaParse } from './parse.ts';
 import { hasQuotaEndpoint, type ProviderQuotaLogin, planProviderQuota } from './plan.ts';
-import { BUSY_USAGE_READ_MS } from '../../../../contract/readings.ts';
+import { BUSY_USAGE_READ_MS, IDLE_USAGE_READ_MS } from '../../../../contract/readings.ts';
 
 /** The fewest milliseconds between watcher-driven reads of one login's quota. */
 export const PROVIDER_QUOTA_MIN_INTERVAL_MS = 60_000;
@@ -68,12 +68,18 @@ export interface ProviderQuotaDeps {
   readonly authorizer: OutboundAuthorizerPort;
   readonly spend?: TranscriptSpendPort;
   readonly clock: { nowMs(): number };
+  readonly saved?: {
+    read(login: string): Promise<QuotaFile | undefined>;
+    write(login: string, quota: QuotaFile): Promise<void>;
+  };
 }
 
 interface CacheEntry {
   readonly reading: ProviderQuotaReading;
   readonly attemptedAt: number;
   readonly failed: boolean;
+  readonly failures: number;
+  readonly retryMs: number;
 }
 
 /** The fixed sentence for each way an endpoint read can fail to produce a quota. */
@@ -120,11 +126,36 @@ function outcomeOf(
 
 export class ProviderQuotaService {
   readonly #cache = new Map<string, CacheEntry>();
+  readonly #restoring = new Map<string, Promise<void>>();
   readonly #pending = new Map<string, Promise<void>>();
   /** Each login's feed name, as of the last watch. */
   #byAgent: ReadonlyMap<string, string> = new Map();
 
   constructor(private readonly deps: ProviderQuotaDeps) {}
+
+  /** Load the saved read timestamp once, without asking a provider. */
+  async lastAttempt(id: string): Promise<number | undefined> {
+    if (this.deps.saved !== undefined && !this.#restoring.has(id)) {
+      this.#restoring.set(
+        id,
+        this.deps.saved
+          .read(id)
+          .then(saved => {
+            if (saved !== undefined)
+              this.#cache.set(id, {
+                reading: saved.reading,
+                attemptedAt: epochMs(saved.readAt),
+                failed: false,
+                failures: 0,
+                retryMs: 0,
+              });
+          })
+          .catch(() => undefined),
+      );
+    }
+    await this.#restoring.get(id);
+    return this.#cache.get(id)?.attemptedAt;
+  }
 
   /** The last reading of one login, or `undefined` when nobody has watched it yet. Never reads. */
   peek(id: string): ProviderQuotaReading | undefined {
@@ -146,8 +177,8 @@ export class ProviderQuotaService {
   }
 
   /** One login due in Usage's steady-read job; the shared cache and in-flight read still apply. */
-  async readLogin(id: string): Promise<boolean> {
-    const found = await this.#watch(id, BUSY_USAGE_READ_MS);
+  async readLogin(id: string, everyMs = BUSY_USAGE_READ_MS): Promise<boolean> {
+    const found = await this.#watch(id, everyMs);
     return found && this.#cache.get(id)?.failed === false;
   }
 
@@ -171,14 +202,21 @@ export class ProviderQuotaService {
   async #due(login: ProviderQuotaLogin, minimumIntervalMs: number): Promise<void> {
     const pending = this.#pending.get(login.id);
     if (pending !== undefined) return await pending;
-    const last = this.#cache.get(login.id);
-    if (last !== undefined && this.deps.clock.nowMs() - last.attemptedAt < minimumIntervalMs) return;
-    const read = this.#read(login, last).finally(() => this.#pending.delete(login.id));
+    const read = this.#refresh(login, minimumIntervalMs).finally(() => this.#pending.delete(login.id));
     this.#pending.set(login.id, read);
     await read;
   }
 
-  async #read(login: ProviderQuotaLogin, last: CacheEntry | undefined): Promise<void> {
+  async #refresh(login: ProviderQuotaLogin, minimumIntervalMs: number): Promise<void> {
+    await this.lastAttempt(login.id);
+    const last = this.#cache.get(login.id);
+    const now = this.deps.clock.nowMs();
+    const floor = Math.max(minimumIntervalMs, last?.retryMs ?? 0);
+    if (last !== undefined && last.attemptedAt <= now && now - last.attemptedAt < floor) return;
+    await this.#read(login, last, minimumIntervalMs);
+  }
+
+  async #read(login: ProviderQuotaLogin, last: CacheEntry | undefined, minimumIntervalMs: number): Promise<void> {
     const attemptedAt = this.deps.clock.nowMs();
     const source = login.source;
     const unverifiedPreset = login.unverified;
@@ -198,8 +236,14 @@ export class ProviderQuotaService {
       ...(fields.note === undefined ? {} : { note: fields.note }),
       at: instantFromEpochMs(this.deps.clock.nowMs()),
     });
-    const settle = (reading: ProviderQuotaReading, failed = false): void => {
-      this.#cache.set(login.id, { reading, attemptedAt, failed });
+    const settle = async (reading: ProviderQuotaReading, failed = false): Promise<void> => {
+      const completedAt = this.deps.clock.nowMs();
+      const failures = failed ? (last?.failures ?? 0) + 1 : 0;
+      const retryMs = failed ? Math.min(IDLE_USAGE_READ_MS, minimumIntervalMs * 2 ** failures) : 0;
+      this.#cache.set(login.id, { reading, attemptedAt: completedAt, failed, failures, retryMs });
+      await this.deps.saved
+        ?.write(login.id, { readAt: instantFromEpochMs(completedAt), reading })
+        .catch(() => undefined);
     };
 
     if (source === 'none') return settle(stamp('unknown', { note: PROVIDER_QUOTA_NOTES.local }));

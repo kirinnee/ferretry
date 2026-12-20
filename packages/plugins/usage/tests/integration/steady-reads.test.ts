@@ -8,6 +8,10 @@ import { instantFromEpochMs } from '@ferretry/std';
 import { LoginIdSchema, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 
+async function settle() {
+  for (let step = 0; step < 80; step++) await Promise.resolve();
+}
+
 const OLD = instantFromEpochMs(Date.parse('2026-11-01T00:00:00.000Z'));
 const native = sampleLogin('native', {
   usage: { fiveHour: { usedPercent: 20 }, weekly: { usedPercent: 30 }, source: 'codex-rollout', at: OLD },
@@ -40,7 +44,13 @@ async function fixture() {
     plugins: [usage],
     fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), logins, vault: new FakeVault() },
   });
-  return { host, logins, api: host.provided(UsagePort) };
+  const api = host.provided(UsagePort);
+  const readings: typeof api.readings = async request => {
+    await api.readings(request);
+    await settle();
+    return await api.readings(request);
+  };
+  return { host, logins, api: { ...api, readings } };
 }
 
 describe('Usage owns steady readings through its daemon port and kernel job', () => {
@@ -68,9 +78,11 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
       await api.readings(request);
       await host.clock.advance(14_999);
       await host.runJob('usage-steady-reads');
+      await settle();
       expect(logins.spends).toHaveLength(1);
       await host.clock.advance(1);
       await host.runJob('usage-steady-reads');
+      await settle();
       const rows = await api.readings(request);
       expect(logins.spends).toHaveLength(2);
       expect(rows[0]?.freshAt).toBeUndefined();
@@ -87,9 +99,11 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
       await api.readings({ logins: ['provider'], busy: [] });
       await host.clock.advance(3_599_999);
       await host.runJob('usage-steady-reads');
+      await settle();
       expect(logins.spends).toHaveLength(1);
       await host.clock.advance(1);
       await host.runJob('usage-steady-reads');
+      await settle();
       expect(logins.spends).toHaveLength(2);
     } finally {
       await host.stop();
@@ -104,15 +118,18 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
       logins.answerSpend({ kind: 'unreachable' });
       await host.clock.advance(15_000);
       await host.runJob('usage-steady-reads');
+      await settle();
       const after = await api.readings(request);
       expect(after[0]?.freshAt).toBe(before[0]?.freshAt);
       expect(after[0]?.reading).toEqual(before[0]?.reading);
       expect(logins.spends).toHaveLength(2);
       await host.clock.advance(15_000);
       await host.runJob('usage-steady-reads');
+      await settle();
       expect(logins.spends).toHaveLength(2);
       await host.clock.advance(15_000);
       await host.runJob('usage-steady-reads');
+      await settle();
       expect(logins.spends).toHaveLength(3);
       logins.answerSpend({
         kind: 'completion',
@@ -124,9 +141,11 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
       });
       await host.clock.advance(60_000);
       await host.runJob('usage-steady-reads');
+      await settle();
       expect(logins.spends).toHaveLength(4);
       await host.clock.advance(15_000);
       await host.runJob('usage-steady-reads');
+      await settle();
       expect(logins.spends).toHaveLength(5);
     } finally {
       await host.stop();
@@ -140,6 +159,7 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
       await api.readings({ logins: [], busy: ['provider'] });
       await host.clock.advance(30_000);
       await host.runJob('usage-steady-reads');
+      await settle();
       expect(logins.spends).toHaveLength(1);
       await api.readings({ logins: ['provider', 'provider'], busy: ['provider'] });
       expect(logins.spends).toHaveLength(2);
@@ -147,4 +167,30 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
       await host.stop();
     }
   });
+});
+
+test('daemon restart restores quotas readAt before either steady or watched reads', async () => {
+  const { host, api, logins } = await fixture();
+  let current = host;
+  try {
+    const request = { logins: ['provider'], busy: ['provider'] };
+    const before = await api.readings(request);
+    expect(logins.spends).toHaveLength(1);
+    current = await host.restart();
+    const restarted = current.provided(UsagePort);
+    await restarted.readings(request);
+    await settle();
+    expect(logins.spends).toHaveLength(1);
+    expect((await restarted.readings(request))[0]?.freshAt).toBe(before[0]?.freshAt);
+    await current.clock.advance(14_999);
+    await current.runJob('usage-steady-reads');
+    await settle();
+    expect(logins.spends).toHaveLength(1);
+    await current.clock.advance(1);
+    await current.runJob('usage-steady-reads');
+    await settle();
+    expect(logins.spends).toHaveLength(2);
+  } finally {
+    await current.stop();
+  }
 });

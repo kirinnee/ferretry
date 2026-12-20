@@ -100,6 +100,7 @@ describe('ProviderQuotaService — when it reads', () => {
     const steady = service.readLogin('glm');
     await Promise.resolve();
     await Promise.resolve();
+    for (let step = 0; step < 10; step++) await Promise.resolve();
     should(authorizer.calls).have.length(1);
     release();
     await watcher;
@@ -269,7 +270,7 @@ describe('ProviderQuotaService — in which order', () => {
 
     for (const blip of blips) {
       outcome = blip;
-      clock.now += PROVIDER_QUOTA_MIN_INTERVAL_MS;
+      clock.now += 3_600_000;
 
       // Act
       await service.watch();
@@ -384,5 +385,93 @@ describe('monthStartMs', () => {
   it('should be the first instant of the UTC month', () => {
     // Act & Assert
     should(new Date(monthStartMs(NOW_MS)).toISOString()).equal('2026-10-01T00:00:00.000Z');
+  });
+});
+
+describe('provider quota shared deadlines', () => {
+  it('lets a watched idle login refresh at 60 seconds but preserves failure backoff across callers', async () => {
+    const { service, authorizer, clock } = harness([GLM]);
+    await service.readLogin('glm', 3_600_000);
+    clock.now += 60_000;
+    await service.watch();
+    should(authorizer.calls).have.length(2);
+    authorizer.answer = () => ({ kind: 'unreachable' });
+    for (const interval of [15_000, 30_000, 60_000]) {
+      clock.now += interval;
+      await service.readLogin('glm');
+    }
+    should(authorizer.calls).have.length(5);
+    const measured = service.peek('glm');
+    clock.now += 60_000;
+    await service.watch();
+    await service.readLogin('glm');
+    should(authorizer.calls).have.length(5);
+    should(service.peek('glm')).equal(measured);
+    clock.now += 60_000;
+    authorizer.answer = () => ({ kind: 'completion', payload: ZAI_QUOTA });
+    await service.watch();
+    should(authorizer.calls).have.length(6);
+    clock.now += 15_000;
+    await service.readLogin('glm');
+    should(authorizer.calls).have.length(7);
+  });
+
+  it('treats future attempts as due after a backward wall-clock jump', async () => {
+    const { service, authorizer, clock } = harness([GLM]);
+    await service.watch();
+    clock.now -= 1;
+    await service.watch();
+    should(authorizer.calls).have.length(2);
+  });
+
+  it('starts a restarted reader from saved readAt, keeping measurement time separate', async () => {
+    const { service: first, clock, authorizer } = harness([GLM]);
+    await first.watch();
+    const reading = ProviderQuotaReadingSchema.parse(first.peek('glm'));
+    const saved = { readAt: instantFromEpochMs(clock.now + 30_000), reading };
+    const writes: unknown[] = [];
+    const service = new ProviderQuotaService({
+      logins: async () => [GLM],
+      authorizer,
+      clock: { nowMs: () => clock.now },
+      saved: {
+        read: async () => saved,
+        write: async (_login, value) => {
+          writes.push(value);
+        },
+      },
+    });
+    clock.now += 30_000;
+    await Promise.all([service.lastAttempt('glm'), service.readLogin('glm')]);
+    should(authorizer.calls).have.length(1);
+    should(service.peek('glm')).equal(reading);
+    clock.now += 14_999;
+    await service.readLogin('glm');
+    should(authorizer.calls).have.length(1);
+    clock.now += 1;
+    await service.readLogin('glm');
+    should(authorizer.calls).have.length(2);
+    should(writes).have.length(1);
+  });
+
+  it('still caches a reading when saved state is absent or storage fails', async () => {
+    for (const fails of [false, true]) {
+      const service = new ProviderQuotaService({
+        logins: async () => [GLM],
+        authorizer: new ScriptedAuthorizer(),
+        clock: { nowMs: () => NOW_MS },
+        saved: {
+          read: async () => {
+            if (fails) throw new Error('state unavailable');
+            return undefined;
+          },
+          write: async () => {
+            throw new Error('write unavailable');
+          },
+        },
+      });
+      should(await service.readLogin('glm')).equal(true);
+      should(service.peek('glm')?.via).equal('endpoint');
+    }
   });
 });

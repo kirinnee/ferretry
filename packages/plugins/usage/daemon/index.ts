@@ -32,6 +32,7 @@ import { StatePricingConfiguration } from './adapters/pricing/pricing-state.ts';
 import { CachedUsageFeed } from './adapters/usage/cached-usage-feed.ts';
 import { StateCompactionHistory } from './adapters/usage/state-compaction-history.ts';
 import { StateReminderZone } from './adapters/usage/state-reminder-zone.ts';
+import { StateProviderQuotas } from './adapters/usage/provider-quota/state.ts';
 import { AnalyticsTranscriptSpend } from './adapters/usage/provider-quota/analytics-spend.ts';
 import { endedStatus, type WatchedOutcome } from './lib/analytics/ended-status.ts';
 import { JscStackSampler } from './adapters/performance/jsc-stack-sampler.ts';
@@ -255,6 +256,7 @@ export default implementDaemon(manifest, {
           await needs.logins.authorizeFetch(loginId as LoginId, variable, hosts, request, placement),
       },
       spend: new AnalyticsTranscriptSpend(ingestion, nowMs),
+      saved: new StateProviderQuotas(kernel.state),
       clock: { nowMs },
     });
     const readings = steadyUsageReadings(kernel, needs.logins, quota);
