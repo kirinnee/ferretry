@@ -27,6 +27,11 @@ import type {
 } from '../../../contract/index.ts';
 import type { AnalyticsPricingUnknownReason, AnalyticsUsagePricingSnapshot } from '../../lib/analytics/pricing.ts';
 import type { AnalyticsUsageRefusal } from '../../lib/analytics/turn-fold.ts';
+import {
+  ANALYTICS_VERSION_TABLE,
+  readAnalyticsIndexVersion,
+  writeAnalyticsIndexVersion,
+} from './sqlite-analytics-version.ts';
 import { applyAnalyticsWrites, COLUMNS } from './sqlite-analytics-statements.ts';
 
 /** The only denomination a stored snapshot's amounts can be in; see `pricingProvenanceFromRow`. */
@@ -374,7 +379,8 @@ class SqliteAnalyticsStore implements AnalyticsIndexStore {
 function tableNames(database: SqliteHandle): readonly string[] {
   return database
     .query<{ name: string }>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> ? ORDER BY name",
+      [ANALYTICS_VERSION_TABLE],
     )
     .map(row => row.name);
 }
@@ -474,7 +480,7 @@ function configure(database: SqliteHandle): void {
  * still discarded by `decideAnalyticsIndexSchema`.
  */
 function addPurposeColumn(database: SqliteHandle): void {
-  const found = database.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version ?? 0;
+  const found = readAnalyticsIndexVersion(database);
   const withoutPurpose = COLUMNS.filter(column => column !== 'purpose');
   if (
     found === ANALYTICS_INDEX_SCHEMA_VERSION &&
@@ -497,7 +503,7 @@ function addPurposeColumn(database: SqliteHandle): void {
  * One transaction with the version bump, and idempotent, so a crash part-way leaves a schema-4 file that carries again.
  */
 function carryFromSchema4(database: SqliteHandle): void {
-  const found = database.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version ?? 0;
+  const found = readAnalyticsIndexVersion(database);
   if (found !== ANALYTICS_UPGRADABLE_FROM_VERSION || !sameNames(tableNames(database), EXPECTED_TABLES)) return;
   const names = columnNames(database, 'analytics_sessions');
   const lacksPurpose = sameNames(
@@ -551,7 +557,7 @@ function carryFromSchema4(database: SqliteHandle): void {
          signature = CASE WHEN signature LIKE ? THEN signature ELSE ? || signature END`,
       [`${CARRIED_SIGNATURE_PREFIX}%`, CARRIED_SIGNATURE_PREFIX],
     );
-    database.run(`PRAGMA user_version = ${String(ANALYTICS_INDEX_SCHEMA_VERSION)}`);
+    writeAnalyticsIndexVersion(database, ANALYTICS_INDEX_SCHEMA_VERSION);
   });
 }
 
@@ -565,7 +571,7 @@ export function openAnalyticsIndexStore(database: SqliteHandle): OpenedAnalytics
   const hasTables = tableNames(database).length > 0;
   addPurposeColumn(database);
   const decision = decideAnalyticsIndexSchema({
-    foundVersion: database.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version ?? 0,
+    foundVersion: readAnalyticsIndexVersion(database),
     hasTables,
     hasExpectedShape:
       sameNames(tableNames(database), EXPECTED_TABLES) &&
@@ -575,6 +581,6 @@ export function openAnalyticsIndexStore(database: SqliteHandle): OpenedAnalytics
     for (const table of tableNames(database)) database.run(`DROP TABLE IF EXISTS "${table.replaceAll('"', '""')}"`);
   }
   configure(database);
-  database.run(`PRAGMA user_version = ${String(ANALYTICS_INDEX_SCHEMA_VERSION)}`);
+  writeAnalyticsIndexVersion(database, ANALYTICS_INDEX_SCHEMA_VERSION);
   return { store: new SqliteAnalyticsStore(database), rebuildRequired: decision !== 'use' };
 }

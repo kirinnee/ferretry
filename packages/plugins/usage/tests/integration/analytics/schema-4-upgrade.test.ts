@@ -1,11 +1,14 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import should from 'should';
 import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
+import { state } from '@ferretry/kernel/host';
+import { INSIGHTS_STATE } from '../../../contract/state.ts';
+import manifest from '../../../manifest.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import { CARRIED_SIGNATURE_PREFIX } from '../../../daemon/lib/analytics/store.ts';
 import { openAnalyticsIndexStore } from '../../../daemon/adapters/analytics/sqlite-analytics-store.ts';
@@ -125,6 +128,7 @@ function ageToSchema4(database: Database, row: { input?: number; tokens?: number
   database.exec(`UPDATE analytics_sessions SET signature = 'schema-4-signature'`);
   if (row.input !== undefined) database.exec(`UPDATE analytics_sessions SET input_tokens = ${String(row.input)}`);
   if (row.tokens !== undefined) database.exec(`UPDATE analytics_sessions SET tokens = ${String(row.tokens)}`);
+  database.exec('DROP TABLE IF EXISTS analytics_metadata');
   database.exec('PRAGMA user_version = 4');
 }
 
@@ -140,6 +144,42 @@ async function seedSchema4(evidence: TurnEvidence, row: { input?: number; tokens
 }
 
 describe('the analytics index a schema-4 daemon left behind', () => {
+  it('should preserve real schema-4 history through kernel.state.sqlite and two daemon starts', async () => {
+    const source = await seedSchema4([{ ...SPEND[0]!, cacheReadTokens: 900 }]);
+    const old = openDatabase(source);
+    old.exec("UPDATE analytics_sessions SET harness = 'codex', input_tokens = 1200, output_tokens = 50, tokens = 1250");
+    old.close();
+    const home = await mkdtemp(join(tmpdir(), 'fy-usage-state-upgrade-'));
+    directories.add(home);
+    const file = join(home, 'state', 'usage', INSIGHTS_STATE.path);
+    await mkdir(dirname(file), { recursive: true });
+    await rename(source, file);
+
+    for (let start = 0; start < 2; start += 1) {
+      const port = state.createStatePort({
+        home,
+        pluginId: 'usage',
+        files: manifest.data.state,
+        fs: state.createNodeHostFs(),
+      });
+      const handle = port.sqlite(INSIGHTS_STATE);
+      try {
+        const opened = openAnalyticsIndexStore(handle);
+        should(opened.rebuildRequired).be.false();
+        const [row] = opened.store.rows();
+        should(opened.store.rows()).have.length(1);
+        should(row?.raw.inputTokens).equal(300);
+        should(row?.raw.tokens).equal(1250);
+        should(row?.raw.equivalentApiCostUsdMicros).equal(53_850);
+        should(handle.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version).equal(
+          INSIGHTS_STATE.format,
+        );
+      } finally {
+        handle.close();
+      }
+    }
+  });
+
   it('should keep a row with no cache counts, token total and cost included, when the transcript cannot be folded', async () => {
     // Arrange — 1,000 input + 500 output, no cache: the figures mean the same under both schemas.
     const file = await seedSchema4(SPEND);
