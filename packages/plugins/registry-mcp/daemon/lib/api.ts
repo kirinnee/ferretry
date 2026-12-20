@@ -47,6 +47,8 @@ const cut = (text: string | undefined, max: number): string | undefined => {
 export function readMcpRegistryPage(body: unknown): McpRegistryPage | undefined {
   const page = PageSchema.safeParse(body);
   if (!page.success) return undefined;
+  // More than the 100 a page may hold is not the registry's page: refused before one entry is looked at.
+  if (page.data.servers.length > MCP_REGISTRY_PAGE_SIZE) return undefined;
   const changes: McpRegistryChange[] = [];
   let skipped = 0;
   for (const raw of page.data.servers) {

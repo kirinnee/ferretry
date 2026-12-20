@@ -157,6 +157,74 @@ describe('the MCP Registry row in "Add a registry"', () => {
   });
 });
 
+describe('the row keeps up with the list', () => {
+  test('after a failed read it asks again, slower, so a later success shows', async () => {
+    // Arrange
+    const c = client(status({ state: 'failed', note: 'The MCP Registry answered 500.' }));
+    const view = await mount(<McpRegistryRow client={c} pollMs={1_000} failedPollMs={5} />);
+    await settle();
+    const first = q('[data-add-list="mcp-registry"]')?.getAttribute('data-state');
+
+    // Act
+    c.box.status = status({});
+    await settle();
+    await settle();
+
+    // Assert
+    expect([first, q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')]).toEqual(['failed', 'on']);
+    await view.unmount();
+  });
+
+  test('when the machine cannot be asked it keeps asking, gently, and shows the answer once it comes', async () => {
+    // Arrange
+    const c = client(status({}));
+    c.box.failReads = true;
+    const view = await mount(<McpRegistryRow client={c} failedPollMs={5} />);
+    await settle();
+    const before = q('[data-add-list]');
+
+    // Act
+    c.box.failReads = false;
+    await settle();
+    await settle();
+
+    // Assert
+    expect([before, q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')]).toEqual([null, 'on']);
+    await view.unmount();
+  });
+
+  test('an answer asked for before Add or Remove is thrown away', async () => {
+    // Arrange: the list has failed, so the row asks again; that second read is slow and will still say "failed".
+    const failed = status({ state: 'failed', note: 'The MCP Registry answered 500.' });
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let reads = 0;
+    const c = {
+      call: async <Answer,>(route: string): Promise<Answer> => {
+        if (route.startsWith('PUT')) return { added: false, state: 'off', rows: 0 } as Answer;
+        reads += 1;
+        if (reads === 2) await slow;
+        return failed as Answer;
+      },
+    };
+    const view = await mount(<McpRegistryRow client={c} failedPollMs={5} />);
+    await settle();
+    await settle();
+
+    // Act: Remove is pressed while that read is on its way, and then the read arrives.
+    await click('[data-add-list-remove]');
+    release();
+    await settle();
+
+    // Assert
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')).toBe('off');
+    await view.unmount();
+  });
+});
+
 describe('the words', () => {
   test('every state has one line, and a count is singular for one', () => {
     expect(serversOf(1)).toBe('1 server');

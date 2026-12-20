@@ -82,3 +82,11 @@ describe('one page of the official MCP Registry', () => {
     });
   });
 });
+
+describe('a page larger than the registry gives', () => {
+  test('more than a hundred servers is refused before any entry is looked at', () => {
+    const many = Array.from({ length: 101 }, (_, at) => server(`x/${String(at)}`));
+    expect(readMcpRegistryPage({ servers: many, metadata: { count: 101 } })).toBeUndefined();
+    expect(readMcpRegistryPage({ servers: many.slice(0, 100), metadata: { count: 100 } })?.changes).toHaveLength(100);
+  });
+});

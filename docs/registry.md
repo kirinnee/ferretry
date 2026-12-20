@@ -105,8 +105,15 @@ The official MCP Registry is the first public list: its own small plugin (`packa
   deprecated leaves) and hands Find the whole set. No new ask comes sooner than 55 minutes after the last; a `429`/`503`
   or a `Retry-After` is waited out; a read that cannot reach it waits five minutes. The whole list is read again once
   a week, as a check on what incremental reads cannot see.
-- **The kept rows are a cache** (`state/registry-mcp/cache.json`, at most 150,000 rows and 24 MiB). Delete it any time:
-  the list is read in full again. A damaged one reads as empty.
+- **The kept rows are a cache**, in parts (`state/registry-mcp/cache/<part>.json`, at most 1,000 rows each, at most 150,000
+  rows) with a small head file (`cache-head.json`) written LAST that names them: a set of parts with no head is never
+  read and is removed by the next save, and only the parts that changed are written. Each part is encoded, written, read
+  and handed to Find on its own with the thread given back between two, so no step holds the daemon for long. A page of
+  more than 100 servers is refused before any entry of it is looked at. Delete the cache any time: the list is read in
+  full again. A damaged part or head reads as no cache.
+- **A read belongs to one activation of the list.** Taking the list away aborts its reads and deletes the cache; adding
+  it again starts a new activation. A read of an older one can neither save nor hand Find a page (checked right before
+  each write and each page), and its end is never shown as the list failing.
 - **Late or failed, in words.** A read that does not work leaves the older rows and Find calls the list `failed` (an
   answer that is not the registry's list, a refusal, no connection); one not read for three hours is `late`.
 - **Never signed.** Every row is `signed: false`. A row says `mcp` because the list is of MCP servers, and carries no

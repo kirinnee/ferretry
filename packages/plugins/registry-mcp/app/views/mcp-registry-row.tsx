@@ -20,12 +20,15 @@ import {
 export function McpRegistryRow({
   client,
   pollMs,
+  failedPollMs,
 }: {
   readonly client: Pick<PluginClient, 'call'>;
   /** How often the row asks while the first read runs; a test shortens it. */
   readonly pollMs?: number;
+  /** How often it asks again after a failed read; a test shortens it. */
+  readonly failedPollMs?: number;
 }) {
-  const { status, busy, failed, set } = useMcpRegistryRow(client, pollMs);
+  const { status, busy, failed, set } = useMcpRegistryRow(client, pollMs, failedPollMs);
   // Nothing is drawn until the machine has answered once: a row that says "off" and then "on" is a flicker, not a state.
   if (status === undefined) return null;
   const state: AddListState = status.state;

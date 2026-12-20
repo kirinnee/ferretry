@@ -9,9 +9,9 @@ import {
   OVERLAP_MS,
   PAGE_GAP_MS,
   REFUSED_WAIT_MS,
-  SERVE_SLICE,
   retryAfterMs,
 } from '../../daemon/lib/list.ts';
+import { MCP_REGISTRY_PART_ROWS as PART } from '../../contract/index.ts';
 import { answer, harness, HOUR, NOW, server, type Harness } from './support.ts';
 
 const signal = new AbortController().signal;
@@ -99,7 +99,7 @@ describe('the MCP Registry list, read in full', () => {
     const list = new McpRegistryList(h.deps);
 
     // Act
-    const stranded = list.page('f:a/one:1.0.0', signal);
+    const stranded = list.page('f:0:a/one:1.0.0', signal);
 
     // Assert
     await expect(stranded).rejects.toThrow('interrupted');
@@ -218,11 +218,7 @@ describe('the MCP Registry list, read again', () => {
   test('serves a long list in slices Find can take in turn', async () => {
     // Arrange
     const h = harness();
-    const rows = Array.from({ length: SERVE_SLICE + 5 }, (_, at): [string, string, string] => [
-      `x/${String(at)}`,
-      '',
-      '',
-    ]);
+    const rows = Array.from({ length: PART + 5 }, (_, at): [string, string, string] => [`x/${String(at)}`, '', '']);
     readBefore(h, { rows, checkedAt: NOW });
     const list = new McpRegistryList(h.deps);
 
@@ -232,13 +228,13 @@ describe('the MCP Registry list, read again', () => {
 
     // Assert
     expect([first.entries.length, first.next, second.entries.length, second.next]).toEqual([
-      SERVE_SLICE,
-      `k:${String(SERVE_SLICE)}`,
+      PART,
+      'k:0:1',
       5,
       undefined,
     ]);
-    await expect(list.page('k:-1', signal)).rejects.toThrow('never gave');
-    await expect(list.page('k:x', signal)).rejects.toThrow('never gave');
+    await expect(list.page('k:0:-1', signal)).rejects.toThrow('never gave');
+    await expect(list.page('k:0:x', signal)).rejects.toThrow('never gave');
     await expect(list.page('weird', signal)).rejects.toThrow('never gave');
   });
 
@@ -481,17 +477,23 @@ describe('a first read that stops part way', () => {
     const list = new McpRegistryList(h.deps);
 
     // Act and assert
-    await expect(list.page('b:0', signal)).rejects.toThrow('interrupted');
+    await expect(list.page('b:0:0', signal)).rejects.toThrow('interrupted');
   });
 
   test('hands a long held read in slices, and a bad place is refused', async () => {
     // Arrange
     const h = harness();
-    const many = Array.from({ length: SERVE_SLICE + 3 }, (_, at) => server(`x/${String(at)}`));
-    h.replies = [answer(many, 'x/last:1.0.0'), new Response('', { status: 500 })];
+    const pages = Array.from({ length: 11 }, (_, page) =>
+      answer(
+        Array.from({ length: page === 10 ? 3 : 100 }, (_, at) => server(`x/${String(page * 100 + at)}`)),
+        `x/p${String(page)}:1.0.0`,
+      ),
+    );
+    h.replies = [...pages, new Response('', { status: 500 })];
     const list = new McpRegistryList(h.deps);
-    const first = await list.page(undefined, signal);
-    await expect(list.page(first.next, signal)).rejects.toThrow('answered 500');
+    let next: string | undefined;
+    for (let page = 0; page < 11; page += 1) next = (await list.page(page === 0 ? undefined : next, signal)).next;
+    await expect(list.page(next, signal)).rejects.toThrow('answered 500');
     h.clock.now += HOUR;
     h.replies = [answer([])];
 
@@ -500,13 +502,8 @@ describe('a first read that stops part way', () => {
     const b = await list.page(a.next, signal);
 
     // Assert
-    expect([a.entries.length, a.next, b.entries.length, b.next]).toEqual([
-      SERVE_SLICE,
-      `b:${String(SERVE_SLICE)}`,
-      3,
-      'f:x/last:1.0.0',
-    ]);
-    await expect(list.page('b:-1', signal)).rejects.toThrow('interrupted');
+    expect([a.entries.length, a.next, b.entries.length, b.next]).toEqual([PART, 'b:0:1', 3, 'f:0:x/p10:1.0.0']);
+    await expect(list.page('b:0:-1', signal)).rejects.toThrow('never gave');
   });
 });
 
@@ -518,5 +515,99 @@ describe('Retry-After', () => {
     expect(retryAfterMs('0', NOW)).toBeUndefined();
     expect(retryAfterMs('soon', NOW)).toBeUndefined();
     expect(retryAfterMs(null, NOW)).toBeUndefined();
+  });
+});
+
+/** A page the registry has not answered yet: the test says when it does. */
+function held(servers: readonly unknown[], next?: string) {
+  let arrive: () => void = () => undefined;
+  const arrived = new Promise<void>(resolve => {
+    arrive = resolve;
+  });
+  const reply = async (): Promise<Response> => {
+    await arrived;
+    return answer(servers, next);
+  };
+  return { reply, arrive };
+}
+
+describe('a read belongs to one activation', () => {
+  test('taking the list away while the last page is on its way: that page neither saves nor publishes', async () => {
+    // Arrange
+    const h = harness();
+    const last = held([server('a/two')]);
+    h.replies = [answer([server('a/one')], 'a/one:1.0.0'), last.reply];
+    const list = new McpRegistryList(h.deps);
+    const first = await list.page(undefined, signal);
+    const reading = list.page(first.next, signal);
+    reading.catch(() => undefined);
+
+    // Act
+    await list.reset();
+    last.arrive();
+
+    // Assert
+    await expect(reading).rejects.toThrow('taken away or added again');
+    expect(h.saved).toEqual([]);
+    expect(h.cache).toBeUndefined();
+    expect(h.cleared).toBeGreaterThan(0);
+    expect(await list.status()).toMatchObject({ rows: 0 });
+  });
+
+  test('taking it away, then adding it again, while the old read still runs: the old read is over, the new one is whole', async () => {
+    // Arrange
+    const h = harness();
+    const old = held([server('old/two')]);
+    h.replies = [answer([server('old/one')], 'old/one:1.0.0'), old.reply];
+    const list = new McpRegistryList(h.deps);
+    const first = await list.page(undefined, signal);
+    const reading = list.page(first.next, signal);
+    reading.catch(() => undefined);
+
+    // Act
+    await list.reset();
+    list.activate();
+    h.replies = [answer([server('new/one')])];
+    const entries = await readAll(list);
+    old.arrive();
+
+    // Assert
+    await expect(reading).rejects.toThrow('taken away or added again');
+    expect(names(entries)).toEqual(['new/one']);
+    expect(h.saved).toHaveLength(1);
+    expect(h.saved[0]?.rows.map(row => row[0])).toEqual(['new/one']);
+    expect(h.cache?.rows.map(row => row[0])).toEqual(['new/one']);
+  });
+
+  test('the cache is not written when the activation ends between the last page and the save', async () => {
+    // Arrange
+    const h = harness();
+    h.replies = [answer([server('a/one')])];
+    const list = new McpRegistryList(h.deps);
+    h.beforeWrite = () => list.activate();
+
+    // Act and assert
+    await expect(readAll(list)).rejects.toThrow('taken away or added again');
+    expect(h.saved).toEqual([]);
+  });
+
+  test('a read that ended because of its activation is not shown as the list failing', async () => {
+    // Arrange
+    const h = harness();
+    const last = held([server('a/two')]);
+    h.replies = [answer([server('a/one')], 'a/one:1.0.0'), last.reply];
+    const list = new McpRegistryList(h.deps);
+    const first = await list.page(undefined, signal);
+    const reading = list.page(first.next, signal);
+    reading.catch(() => undefined);
+    await list.reset();
+    list.activate();
+
+    // Act
+    last.arrive();
+    await reading.catch(() => undefined);
+
+    // Assert
+    expect((await list.status()).state).toBe('reading');
   });
 });

@@ -10,7 +10,8 @@ import {
 import {
   MCP_REGISTRY_HOST,
   MCP_REGISTRY_LIST_ID,
-  McpRegistryCacheFile,
+  McpRegistryCacheHeadFile,
+  McpRegistryCachePartFile,
   McpRegistrySwitch,
   REGISTRY_MCP,
 } from './contract/index.ts';
@@ -53,7 +54,7 @@ export default definePlugin({
   // Its row in "Add a registry": Registries offers the slot, this plugin draws into it. Off, the row is gone.
   ui: { panels: [panel(REGISTRY_ADD_LIST_SLOT, { id: 'mcp-registry', order: 10 })] },
 
-  data: { state: [McpRegistrySwitch, McpRegistryCacheFile] },
+  data: { state: [McpRegistrySwitch, McpRegistryCacheHeadFile, McpRegistryCachePartFile] },
   hooks: { takes: [{ hook: RegistryFindSources, key: MCP_REGISTRY_LIST_ID }] },
 
   // The list's one official host, and nothing else.

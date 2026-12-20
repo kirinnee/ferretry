@@ -1,7 +1,7 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
-import { MCP_REGISTRY_LIST_ID, McpRegistryCacheFile } from '../contract/index.ts';
+import { MCP_REGISTRY_LIST_ID } from '../contract/index.ts';
 import { cacheStore, loadSwitch, saveSwitch } from './adapters/state.ts';
 import { McpRegistryList } from './lib/list.ts';
 import { registryMcpRoutes } from './lib/routes.ts';
@@ -17,7 +17,8 @@ export default implementDaemon(manifest, {
       request: async (url, init) => await kernel.fetch.request(url, init),
       now: () => kernel.clock.nowMs(),
       sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
-      ...cacheStore(kernel.state),
+      // The thread is given back between two parts of the cache, so reading or writing it never holds the daemon.
+      cache: cacheStore(kernel.state, async () => await kernel.clock.sleep(milliseconds(0))),
       added: () => added,
       userAgent: `${kernel.identity.binaries.daemon} (MCP Registry list)`,
     });
@@ -29,13 +30,13 @@ export default implementDaemon(manifest, {
         },
         set: async value => {
           await ready;
+          if (value === added) return;
           await saveSwitch(kernel.state, value);
           added = value;
-          // Taking it away is at once: its rows leave Find (`active()` is false), and what was read is deleted.
-          if (!value) {
-            list.reset();
-            await kernel.state.remove(McpRegistryCacheFile);
-          }
+          // A new activation: what the one before was reading is over. Taking it away is at once: its rows leave Find
+          // (`active()` is false), a read in progress is aborted, and what was kept is deleted.
+          if (value) list.activate();
+          else await list.reset();
         },
       }),
       hooks: { [`registry.find-sources:${MCP_REGISTRY_LIST_ID}`]: list },
