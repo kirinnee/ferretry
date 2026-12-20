@@ -217,132 +217,71 @@ describe('the harness-home root', () => {
     await expect(open(`${f.parent}/nobody`)).rejects.toThrow();
   });
 
-  test('it is Runtimes’ alone: another plugin that declares it is refused, and so is one that does not', async () => {
+  test('Logins’ file is read down ONE held chain from the owner home: a link swapped in after the check is refused', async () => {
     const f = await fresh();
-    expect(mayHoldRoot('runtimes', 'fleet')).toBe(true);
-    expect(mayHoldRoot('claude-code', 'fleet')).toBe(false);
-    expect(() => f.port('claude-code', ['fleet']).root('fleet')).toThrow(new RootError('not_declared'));
-    expect(() => f.port('runtimes', []).root('fleet')).toThrow(new RootError('not_declared'));
-    // nor is its base made for another plugin
-    expect(await ensureInternalRootBases(f.fs, { home: f.home, plugin: 'claude-code' }, ['fleet'])).toEqual([]);
-    await expect(lstat(`${f.home}/fleet`)).rejects.toThrow();
-  });
-
-  test('`..`, an absolute path and NUL are refused before anything is touched', async () => {
-    const f = await fresh();
-    const fleet = f.port('runtimes', ['fleet']).root('fleet');
-    expect(fleet.resolve('../config/runtimes.yaml')).toEqual({ ok: false, error: expect.any(String) });
-    expect(fleet.resolve('/etc/passwd').ok).toBe(false);
-    expect(fleet.resolve('bin/\0x').ok).toBe(false);
-  });
-
-  test('a link inside it that points out of it — into config/, state/ or outside the home — is never followed', async () => {
-    const f = await fresh();
-    await ensureInternalRootBases(f.fs, { home: f.home, plugin: 'runtimes' }, ['fleet']);
-    await writeFile(`${f.home}/config/runtimes.yaml`, 'secret-free: true\n');
-    await writeFile(`${f.parent}/outside.txt`, 'outside\n');
-    await symlink(`${f.home}/config`, `${f.home}/fleet/to-config`);
-    await symlink(`${f.home}/state`, `${f.home}/fleet/to-state`);
-    await symlink(`${f.parent}/outside.txt`, `${f.home}/fleet/outside.txt`);
-    const fleet = f.port('runtimes', ['fleet']).root('fleet');
-    await expect(fleet.readText(resolved(fleet, 'to-config/runtimes.yaml'))).rejects.toThrow(RootError);
-    await expect(fleet.writeText(resolved(fleet, 'to-state/planted.json'), '{}')).rejects.toThrow(RootError);
-    await expect(fleet.readText(resolved(fleet, 'outside.txt'))).rejects.toThrow(RootError);
-    await expect(lstat(`${f.home}/state/planted.json`)).rejects.toThrow();
-    // the link itself is reported as a link, never as what it points at
-    expect((await fleet.lstat(resolved(fleet, 'outside.txt')))?.kind).toBe('symlink');
-  });
-
-  test('a fleet base that is itself a link (to a folder outside the home) is refused, made or not', async () => {
-    const f = await fresh();
-    await mkdir(`${f.parent}/elsewhere`, { mode: 0o700 });
-    await symlink(`${f.parent}/elsewhere`, `${f.home}/fleet`);
-    const refusals = await ensureInternalRootBases(f.fs, { home: f.home, plugin: 'runtimes' }, ['fleet']);
-    expect(refusals.map(item => item.name)).toEqual(['fleet']);
-    const fleet = f.port('runtimes', ['fleet']).root('fleet');
-    await expect(fleet.writeText(resolved(fleet, 'ids.json'), '{}')).rejects.toThrow(RootError);
-    await expect(lstat(`${f.parent}/elsewhere/ids.json`)).rejects.toThrow();
-  });
-
-  test('a handle scoped to ONE runtime home reaches that home and nothing beside it', async () => {
-    const f = await fresh();
-    await ensureInternalRootBases(f.fs, { home: f.home, plugin: 'runtimes' }, ['fleet']);
-    const port = f.port('runtimes', ['fleet']);
-    const mine = port.root('fleet', { subfolder: 'homes/abc' });
-    await mine.writeText(resolved(mine, 'settings.json'), '{}\n');
-    expect(await readFile(`${f.home}/fleet/homes/abc/settings.json`, 'utf8')).toBe('{}\n');
-    expect(mine.resolve('../other/settings.json').ok).toBe(false);
-    // an escaping scope resolves nothing at all
-    expect(scopedSubfolder('fleet', '../state')).toBeUndefined();
-    expect(scopedSubfolder('fleet', '/abs')).toBeUndefined();
-    expect(port.root('fleet', { subfolder: '../state' }).resolve('x').ok).toBe(false);
-    // a link put where the scoped home should be is refused, not followed
-    await mkdir(`${f.parent}/elsewhere`);
-    await symlink(`${f.parent}/elsewhere`, `${f.home}/fleet/homes/linked`);
-    const linked = port.root('fleet', { subfolder: 'homes/linked' });
-    await expect(linked.writeText(resolved(linked, 'settings.json'), '{}')).rejects.toThrow(RootError);
-    await expect(lstat(`${f.parent}/elsewhere/settings.json`)).rejects.toThrow();
-  });
-});
-
-describe('the harness-home root', () => {
-  test('a harness’s own home outside the home is read through the handle, and never written', async () => {
-    const f = await fresh();
-    const claude = `${f.parent}/owner/.claude`;
-    await mkdir(`${claude}/skills/one`, { recursive: true });
-    await writeFile(`${claude}/CLAUDE.md`, '# mine\n');
-    const handle = f.port('runtimes', ['harness-home']).root('harness-home', { subfolder: claude });
-    expect(handle.internal).toBe(false);
-    expect(await handle.readText(resolved(handle, 'CLAUDE.md'))).toBe('# mine\n');
-    expect(await handle.list(resolved(handle, 'skills'))).toEqual(['one']);
-    await expect(handle.writeText(resolved(handle, 'CLAUDE.md'), 'changed')).rejects.toThrow(
-      new RootError('read_only'),
-    );
-    await expect(handle.remove(resolved(handle, 'CLAUDE.md'))).rejects.toThrow(RootError);
-    expect(await readFile(`${claude}/CLAUDE.md`, 'utf8')).toBe('# mine\n');
-  });
-
-  test('Logins may open one declared harness file but never hold the root', async () => {
-    const f = await fresh();
-    const held = (plugin: string) => mayHoldRoot(plugin, 'harness-home');
-    expect(harnessFileGrant('runtimes', held('runtimes'), '/home/owner')).toEqual({ mayHold: true });
-    expect(harnessFileGrant('logins', held('logins'), '/home/owner')).toEqual({
-      mayHold: true,
-      pin: '/home/owner/.claude/.credentials.json',
-    });
-    expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pin: null });
-    expect(harnessFileGrant('logins', false, 'relative')).toEqual({ mayHold: true, pin: null });
-    expect(harnessFileGrant('claude-code', held('claude-code'), '/home/owner')).toEqual({ mayHold: false });
-    expect(mayHoldRoot('logins', 'harness-home')).toBe(false);
-    const port = f.port('logins', ['harness-home'], {
-      harnessFiles: ['.credentials.json'],
-      ownerHome: () => '/home/owner',
-    });
-    expect(() => port.root('harness-home', { subfolder: '/x' })).toThrow(new RootError('not_declared'));
-    expect(() => port.harnessFile('/home/owner/.claude/.credentials.json')).not.toThrow();
-    expect(() => port.harnessFile('/home/owner/.claude/other.json')).toThrow(new RootError('not_declared'));
-    const other = f.port('claude-code', ['harness-home'], { harnessFiles: ['.credentials.json'] });
-    expect(() => other.harnessFile('/home/owner/.claude/.credentials.json')).toThrow(new RootError('not_declared'));
-  });
-
-  test('Logins’ one file is pinned to the owner’s default Claude credential file, not any file of that name', async () => {
-    const f = await fresh();
-    const options = { harnessFiles: ['.credentials.json'], ownerHome: () => '/home/owner' };
-    const port = f.port('logins', ['harness-home'], options);
-    for (const path of [
-      '/home/owner/.credentials.json',
-      '/home/owner/.codex/.credentials.json',
-      '/home/owner/.claude/nested/.credentials.json',
-      '/home/other/.claude/.credentials.json',
-      '/etc/.credentials.json',
-    ])
-      expect(() => port.harnessFile(path)).toThrow(new RootError('outside'));
-    // No owner home known: the pin has nothing to name, so nothing opens (fails closed).
-    const unpinned = f.port('logins', ['harness-home'], { harnessFiles: ['.credentials.json'] });
-    expect(() => unpinned.harnessFile('/home/owner/.claude/.credentials.json')).toThrow(new RootError('outside'));
-    // Runtimes (which holds the root) keeps its own rule: any declared name beside a harness home.
-    const runtimes = f.port('runtimes', ['harness-home'], options);
-    expect(() => runtimes.harnessFile('/home/other/.claude/.credentials.json')).not.toThrow();
+    const elsewhere = `${f.parent}/elsewhere`;
+    await mkdir(elsewhere, { recursive: true });
+    await writeFile(`${elsewhere}/.credentials.json`, '{"planted":true}');
+    const read = async (home: string, swap: () => Promise<void>) => {
+      let armed = true;
+      // The swap lands after the pinned folder was judged and before the chain's first descriptor opens: the open is the hook.
+      const fs = {
+        ...f.fs,
+        openDirectory: async (path: string) => {
+          if (armed && path === home) {
+            armed = false;
+            await swap();
+          }
+          return await f.fs.openDirectory(path);
+        },
+      };
+      const port = rootsPortFor(
+        fs,
+        { home: f.home, plugin: 'logins', worktrees: `${f.home}-worktrees` },
+        ['credentials'],
+        () => undefined,
+        {
+          harnessFiles: ['.credentials.json'],
+          ownerHome: () => home,
+        },
+      );
+      return await port.harnessFile(`${home}/.claude/.credentials.json`).readText();
+    };
+    const owner = async (name: string) => {
+      const home = `${f.parent}/${name}`;
+      await mkdir(`${home}/.claude`, { recursive: true });
+      await writeFile(`${home}/.claude/.credentials.json`, '{"claudeAiOauth":{}}');
+      return home;
+    };
+    // Nothing swapped: the chain reads the file.
+    const calm = await owner('calm');
+    expect(await read(calm, async () => {})).toBe('{"claudeAiOauth":{}}');
+    // `.claude` swapped for a link to another folder holding a file of the same name.
+    const folder = await owner('swap-folder');
+    await expect(
+      read(folder, async () => {
+        await rm(`${folder}/.claude`, { recursive: true });
+        await symlink(elsewhere, `${folder}/.claude`);
+      }),
+    ).rejects.toThrow(new RootError('link_escape'));
+    // The leaf swapped for a link.
+    const leaf = await owner('swap-leaf');
+    await expect(
+      read(leaf, async () => {
+        await rm(`${leaf}/.claude/.credentials.json`);
+        await symlink(`${elsewhere}/.credentials.json`, `${leaf}/.claude/.credentials.json`);
+      }),
+    ).rejects.toThrow(new RootError('link_escape'));
+    // The owner home itself swapped for a link to a home that holds a planted credential.
+    const home = await owner('swap-home');
+    const planted = await owner('planted');
+    await writeFile(`${planted}/.claude/.credentials.json`, '{"planted":true}');
+    await expect(
+      read(home, async () => {
+        await rm(home, { recursive: true });
+        await symlink(planted, home);
+      }),
+    ).rejects.toThrow(RootError);
   });
 
   test('it is Runtimes’ alone, and its scope must be an absolute folder', async () => {

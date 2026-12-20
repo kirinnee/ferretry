@@ -38,7 +38,7 @@ import type {
   SharedTreeSource,
 } from '../contract/ports.ts';
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
-import { pinnedFolderHolds } from './harness-pin.ts';
+import { pinnedHome } from './harness-pin.ts';
 import { rootQuarantine, rootRemoval } from './root-removal.ts';
 import {
   readBytesOf,
@@ -1918,7 +1918,7 @@ interface HarnessFileSetup {
   readonly home: string;
   readonly absolutePath: string;
   readonly privateFiles: PrivatePlaces;
-  /** The one path a PINNED plugin (Logins) may open: its folder must really BE the pin's folder (`pinnedFolderHolds`). */
+  /** The one path a PINNED plugin (Logins) may open: its folder must really BE the pin's folder and the read walks down from the owner home (`pinnedHome`). */
   readonly pin?: string;
 }
 
@@ -1939,10 +1939,11 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
     const resolved = await resolveChecked(fs, home, folder, true, folder, undefined, privateFiles);
     if (!resolved.ok) return refuse(resolved.error);
     const base = resolved.value.base;
-    if (pin !== undefined && !(await pinnedFolderHolds(fs, pin, base.real))) return refuse('link_escape');
+    // A pinned file is read down ONE descriptor chain from its owner home (`heldFrom`), never by a path a link could redirect.
+    const heldFrom = pin === undefined ? undefined : ((await pinnedHome(fs, pin, base.real)) ?? refuse('link_escape'));
     const full = join(base.real, leaf);
     if (base.fence !== undefined && fencedByName(base.fence, full)) refuse('fenced');
-    return { full, scope: { fs, base, ownerRoot: true, immutable: noImmutable } };
+    return { full, scope: { fs, base, ownerRoot: true, immutable: noImmutable, ...(heldFrom ? { heldFrom } : {}) } };
   };
   const read = async <T>(use: (file: OpenedFile) => Promise<T>): Promise<T> => {
     const { full, scope } = await placed();
