@@ -52,7 +52,11 @@ describe('the facts one agent per unit needs: the unit of a step, the busy units
     });
     expect(entries(steps.candidates)).toEqual([['F2', ['h1']]]);
     expect(
-      entries(unitStepsOf([step('F2', ['a.ts'])], live(), { predecessors: new Map([['F2', ['h1']]]) }).candidates),
+      entries(
+        unitStepsOf([step('F2', ['a.ts'])], live(), {
+          all: [step('F1', ['a.ts'], { stage: 'done' }, { assignee: 'h1' }), step('F2', ['a.ts'])],
+        }).candidates,
+      ),
     ).toEqual([]);
   });
 

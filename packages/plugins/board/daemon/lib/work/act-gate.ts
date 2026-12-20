@@ -5,11 +5,14 @@ import type { BoardIndex, WriteGuard } from '../board/index.ts';
 import { openNonCardBlocks } from '../../../contract/index.ts';
 import { unitStepsOf } from './unit-steps.ts';
 
+export const ACT_REVISION = Symbol('work plan revision');
+
 /** W2 eligibility and all roster holdings belong to the SAME guarded board revision. */
 export interface WorkSnapshot {
   readonly tasks: readonly Task[];
   readonly index: BoardIndex;
   readonly revision: number;
+  readonly dispatchMode?: 'off' | 'on';
   readonly eligible?: readonly Task[];
   readonly roles?: readonly RoundRole[];
   readonly live?: ReadonlySet<string>;
@@ -59,7 +62,7 @@ export class ActGate {
     };
   }
 
-  async act<T>(task: Task, effect: () => Promise<T>, carrier?: string): Promise<T | undefined> {
+  async act<T>(task: Task, effect: () => Promise<T>, carrier?: string, starting = false): Promise<T | undefined> {
     let snapshot: WorkSnapshot;
     try {
       snapshot = await this.ports.snapshot();
@@ -75,12 +78,15 @@ export class ActGate {
       why = 'the board changed since the plan';
     else if (!sameDispatchTask(current, task)) why = 'the task changed before the effect';
     else if (task.work?.stage === 'work' && openNonCardBlocks(task).length > 0) why = 'the task has an open block';
-    else if (carrier !== undefined) {
+    else if (starting && task.assignee !== null && snapshot.live?.has(task.assignee)) why = 'its holder is live now';
+    else if (carrier !== undefined || starting) {
       const steps = unitStepsOf(snapshot.eligible, snapshot.live ?? new Set(), {
         all: snapshot.tasks,
         roles: snapshot.roles ?? [],
       });
-      if (!steps.candidates.get(task.id)?.includes(carrier)) why = 'its unit agent is no longer idle in this project';
+      if (carrier !== undefined && !steps.candidates.get(task.id)?.includes(carrier))
+        why = 'its unit agent is no longer idle in this project';
+      else if (steps.active.has(steps.units.get(task.id) ?? '')) why = 'its unit has a live worker now';
     }
     if (why !== undefined) {
       this.refused(task.id, `${why}: it is planned again next tick`);

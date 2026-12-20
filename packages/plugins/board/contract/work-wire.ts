@@ -159,6 +159,7 @@ export const WorkBlockSchema = z
         ferret: z.string(),
         message: z.string(),
         retries: NonNegativeIntegerSchema,
+        abandoned: z.literal(true).optional(),
         attemptedAt: BoardInstantSchema,
       })
       .optional(),

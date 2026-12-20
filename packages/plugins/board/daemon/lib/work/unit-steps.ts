@@ -69,7 +69,7 @@ export function unitStepsOf(
         task =>
           task.dropped === null &&
           task.assignee !== null &&
-          !['built', 'proven', 'done', 'superseded'].includes(stageOf(task)),
+          (!['built', 'proven', 'done', 'superseded'].includes(stageOf(task)) || task.work.proof !== undefined),
       )
       .flatMap(task => (task.assignee === null ? [] : [task.assignee])),
     ...(context.roles ?? []).map(role => role.ferret).filter(ferret => live.has(ferret)),
@@ -99,7 +99,14 @@ export function unitStepsOf(
     );
     for (const step of members.filter(task => isReadyStep(task, live, parents))) {
       const previous = (continuity.get(step.id) ?? []).flatMap(task => (task.assignee === null ? [] : [task.assignee]));
-      const found = [...new Set([...idle, ...previous])].filter(ferret => live.has(ferret) && !busy.has(ferret)).sort();
+      const found = [...new Set([...idle, ...previous])]
+        .filter(
+          ferret =>
+            live.has(ferret) &&
+            !busy.has(ferret) &&
+            !(step.work.delivery?.abandoned === true && step.work.delivery.ferret === ferret),
+        )
+        .sort();
       if (found.length > 0) candidates.set(step.id, found);
     }
   }

@@ -42,7 +42,10 @@ export interface Rig {
 export const rig = (
   tasks: readonly Task[],
   work: unknown = {},
-  over: Partial<PlannerPorts & Pick<DeadlineSweepPorts, 'candidates'>> = {},
+  over: Partial<PlannerPorts & Pick<DeadlineSweepPorts, 'candidates'>> & {
+    eligible?: () => Promise<readonly Task[]>;
+    taskById?: (id: string) => Promise<Task | undefined>;
+  } = {},
   dispatcher?: Pick<WorkDispatcher, 'run'>,
 ): Rig => {
   const map = new Map(tasks.map(task => [task.id as string, task]));
@@ -107,6 +110,16 @@ export const rig = (
     diagnostics: { warn: message => warnings.push(message) },
     ...over,
   };
+  // Test worlds supply W2 eligibility INSIDE their board snapshot, just like production wiring.
+  const read = ports.board;
+  const boardPorts = {
+    ...ports,
+    board: async (live: ReadonlySet<string>) => {
+      const board = await read(live);
+      const eligible = board.eligible ?? (over.eligible === undefined ? board.tasks : await over.eligible());
+      return { ...board, eligible };
+    },
+  };
   const commit = (change: () => void): void => {
     change();
     set.revision += 1;
@@ -125,7 +138,7 @@ export const rig = (
             {},
           )) as DeadlineSweepPorts['write'],
       }),
-      new WorkPlanner(ports),
+      new WorkPlanner(boardPorts),
       dispatcher as WorkDispatcher | undefined,
     ),
     tasks: map,

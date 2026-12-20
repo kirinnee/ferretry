@@ -509,3 +509,21 @@ describe('the units of the plan are W2’s own, on board.sqlite (E6h, W1 r1 4)',
     should((await stored(rig, 'F3'))?.assignee).equal('h-9');
   });
 });
+
+it('should retain file-only continuity after completion without a dependency and leave W2 eligibility alone', async () => {
+  // Arrange: completed F2 no longer appears in W2; its live helper is idle in this project.
+  const ferrets = roster(['lead', 'h-9']);
+  const { rig, planner } = await world(
+    [top(), child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a.ts'] }), child('F3', {}, { files: ['a.ts'] })],
+    { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    ferrets,
+  );
+
+  // Act
+  const out = await planner.tick();
+
+  // Assert
+  should(out.dispatch?.continued).deepEqual([{ task: 'F3', ferret: 'h-9' }]);
+  should(ferrets.calls.starts).deepEqual([]);
+  should((await stored(rig, 'F3'))?.assignee).equal('h-9');
+});

@@ -86,7 +86,7 @@ describe('E6h round one regressions', () => {
         dispatch: async () => {
           calls++;
           r.set.enabled = false;
-          return { taken: false };
+          return { taken: false, why: 'declined' };
         },
       },
       {
@@ -186,4 +186,67 @@ describe('E6h round one regressions', () => {
     r.set.live.add('helper-1');
     expect((await r.planner.preview()).continues).toEqual([]);
   });
+});
+
+test('the real sender re-enters the act gate after its awaited Mailbox record read', async () => {
+  let reads = 0;
+  let retries = 0;
+  const api = {
+    sendRecord: async () => {
+      if (++reads === 2) r.set.enabled = false;
+      return { fate: 'unaccounted', acceptedAt: '2026-10-30T09:00:00.000Z', attempt: 1 };
+    },
+    retrySend: async () => {
+      retries++;
+      return { ok: true, value: { fate: 'delivered' } };
+    },
+  };
+  const sender = new HandOverSender(
+    () => api as never,
+    () => Date.parse(LATER),
+    { warn: () => undefined },
+  );
+  const r = dispatchRig([step('F2', { starts: 1, delivery: intent() }, { assignee: 'helper-1' })], {
+    delivery: sender,
+  });
+  r.live.add('helper-1');
+  await r.dispatcher.run(held(), []);
+  expect(reads).toBe(2);
+  expect(retries).toBe(0);
+});
+
+test('four durable failed retries back off by a minute doubling and then exclude the abandoned carrier', async () => {
+  let now = Date.parse(LATER);
+  let retries = 0;
+  const r = dispatchRig(
+    [
+      source(),
+      step('F2', { starts: 1, launches: 0, delivery: { ...intent(), attemptedAt: LATER } }, { assignee: 'helper-1' }),
+    ],
+    {
+      now: () => new Date(now).toISOString(),
+      delivery: {
+        send: async () => 'failed',
+        fateOf: async () => 'failed',
+        retry: async () => {
+          retries++;
+          return 'failed';
+        },
+      },
+    },
+  );
+  r.live.add('helper-1');
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await r.dispatcher.run(held(), []);
+    expect(retries).toBe(attempt);
+    now += 60_000 * 2 ** attempt;
+    await r.dispatcher.run(held(), []);
+    expect(retries).toBe(attempt + 1);
+  }
+  await r.dispatcher.run(held(), []);
+  const target = r.tasks.get('F2')!;
+  expect(target.assignee).toBeNull();
+  expect(target.work?.delivery?.abandoned).toBe(true);
+  const facts = unitStepsOf([source(), target], r.live, { all: [source(), target] });
+  expect(facts.candidates.get('F2')).toBeUndefined();
 });

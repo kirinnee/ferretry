@@ -134,6 +134,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
           tasks: whole,
           index: new BoardIndex(whole, needs.machineId() ?? ''),
           revision,
+          dispatchMode: on ? ('on' as const) : ('off' as const),
           live,
           ...(on ? { eligible: await needs.store.workAt(UNIT_READ_STAGES), roles: await readRoles(live) } : {}),
         };
