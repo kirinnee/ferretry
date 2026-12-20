@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { fail, type RawHandler } from '../../../bus/index.ts';
+import { type EngineMethod, fail, type RawHandler } from '../../../bus/index.ts';
 import { type BusPayload, REDACTION_MASK_LIMITS } from '../../../contract/bus/index.ts';
 import type { Redaction } from '../../../contract/bound.ts';
 
@@ -7,6 +7,13 @@ const requestSchema = z.object({
   ferret: z.string().min(1).max(64),
   texts: z.array(z.string()).max(REDACTION_MASK_LIMITS.texts),
 });
+
+/**
+ * What the engine knows of `redaction.mask`. NEVER REPLAYED: a completed answer repeated for the same id would hand back the
+ * masks of the moment it was first made, and a secret added since would then go unmasked. A repeat that arrives while the first is
+ * still being answered still shares that one answer.
+ */
+export const MASK_METHOD: EngineMethod = { effect: 'none', replay: false };
 
 /** The shortest start of a secret a matcher cannot see: this many trailing characters of a text are always held back (docs: a prefix under 12 is not found). */
 const ALWAYS_HELD = 11;

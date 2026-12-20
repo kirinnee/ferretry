@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { RedactionScope } from '../../../contract/bound.ts';
 import { REDACTION_MASK_LIMITS } from '../../../contract/bus/index.ts';
-import { maskHandler } from '../../../host/hosted/lib/mask-handler.ts';
+import { MASK_METHOD, maskHandler } from '../../../host/hosted/lib/mask-handler.ts';
 
 const SECRET = 'sk-live-0123456789abcdef';
 const context = {} as never;
@@ -65,5 +65,11 @@ describe('the daemon masking for a hosted process', () => {
       context,
     );
     expect(unavailable.ok === false && unavailable.error.code).toBe('failed');
+  });
+});
+
+describe('what the engine is told of redaction.mask', () => {
+  test('a completed answer is never replayed: the masks may have changed since', () => {
+    expect(MASK_METHOD).toEqual({ effect: 'none', replay: false });
   });
 });

@@ -1002,7 +1002,17 @@ async function bootLocked(
       (
         records.get(id)?.half?.resolvers as Readonly<Record<string, (() => readonly string[]) | undefined>> | undefined
       )?.[name];
-  const hosted = hostedAtBoot(adapters.hosted, manifests, home, clock, log, redaction);
+  // Only a plugin of the accepted graph can own the Tail host, and only while it is serving: one that is off, refused or left out by
+  // Simple mode owns nothing, and ambiguity (two owners) still starts nothing.
+  const hosted = hostedAtBoot(
+    adapters.hosted,
+    order,
+    home,
+    clock,
+    log,
+    redaction,
+    plugin => records.get(plugin)?.status === 'serving',
+  );
   const portsFor = (manifest: Manifest, lifecycle: PluginLifecycle): KernelPorts => {
     const rootsPort = rootsPortFor(
       adapters.fs,
@@ -1774,6 +1784,7 @@ async function bootLocked(
     )
       sessionLayer.close();
     dispatcher.reauthorizeStreams();
+    hosted.reconcile();
   };
   servingChanged = reconcileServing;
   reconcileServing();
