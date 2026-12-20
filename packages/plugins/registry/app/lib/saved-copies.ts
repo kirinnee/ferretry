@@ -259,11 +259,13 @@ export class SavedCopies {
     itemId: string,
   ): Promise<CopyResult<{ readonly signed: SignedRegistryManifest; readonly item: SharedRegistryItem } | undefined>> {
     try {
-      const read = await this.#read();
-      const copy = read.index.copies.find(copy => same(copy, publisher, registryId));
+      const read = await this.#change(index => ({
+        value: index.copies.find(copy => same(copy, publisher, registryId)),
+      }));
+      const copy = read.value;
       const held = copy?.items.find(item => item.itemId === itemId);
       if (copy === undefined || held === undefined)
-        return { value: undefined, ...(read.damaged ? { notice: COPY_DAMAGED } : {}) };
+        return { value: undefined, ...(read.notice === undefined ? {} : { notice: read.notice }) };
       const body = SharedRegistryItemSchema.safeParse(await this.database.body(held.key));
       const verified = body.success
         ? await verifyRegistryItem(this.crypto, copy.signed.manifest, body.data)
@@ -323,6 +325,7 @@ export class SavedCopies {
         index.copies = index.copies.filter(keep);
         return { value: undefined, remove: removed.flatMap(copy => copy.items.map(item => item.key)) };
       });
+      await this.database.sweep(new Set());
       return result.notice;
     } catch {
       return COPY_UNAVAILABLE;

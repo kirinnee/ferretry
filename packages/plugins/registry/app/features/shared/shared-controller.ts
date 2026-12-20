@@ -37,6 +37,7 @@ import {
 } from '../../lib/registry-signature.ts';
 import type { MemberClient } from '../../lib/member-client.ts';
 import type { MemberKeyStore, MemberSubscription, MintedMemberKeys } from '../../lib/member-keys.ts';
+import { COPY_OLDER, type SavedCopies, type SavedCopy } from '../../lib/saved-copies.ts';
 import {
   assertPasskey,
   type CredentialsPort,
@@ -91,6 +92,7 @@ export interface UpdateSource {
 }
 
 export interface OpenedItemValue {
+  readonly notice?: string;
   readonly item: SharedRegistryItem;
   readonly opened: OpenedRegistryFile;
   /** The manifest line the item verified against: everything shown is built from this and the item, never from the tap. */
@@ -98,6 +100,7 @@ export interface OpenedItemValue {
 }
 
 export interface SharedControllerPorts {
+  readonly savedCopies?: SavedCopies;
   readonly keys: MemberKeyStore;
   readonly mint: () => Promise<MintedMemberKeys>;
   readonly join: (options: {
@@ -166,6 +169,9 @@ export type Attempt<T> =
   | { readonly kind: 'failed'; readonly problem: Problem };
 
 export interface SharedRegistryView {
+  readonly saved?: SavedCopy;
+  readonly offline?: boolean;
+  readonly notice?: string;
   readonly registryId: string;
   readonly name: string;
   readonly revision: number;
@@ -176,7 +182,9 @@ export interface SharedRegistryView {
 }
 
 export interface SharedBrowse {
-  readonly me: SharedMe;
+  /** Only present when the publisher answered; a saved list is never an authentication answer. */
+  readonly me?: SharedMe;
+  readonly notice?: string;
   readonly registries: readonly SharedRegistryView[];
 }
 
@@ -196,7 +204,11 @@ export class SharedController {
 
   /** Every publisher this browser belongs to, refused ones included. */
   async list(): Promise<readonly MemberSubscription[]> {
-    return await this.#ports.keys.list();
+    const subscriptions = await this.#ports.keys.list();
+    await this.#ports.savedCopies?.retainPublishers(
+      subscriptions.filter(sub => sub.status === 'active').map(sub => sub.daemonId),
+    );
+    return subscriptions;
   }
 
   /** Reads a link's fragment and says whether this browser already has a key for that publisher. */
@@ -292,6 +304,7 @@ export class SharedController {
       boxPrivateKey: keys.boxPrivateKey,
     };
     this.#dropClient(subscription.daemonId);
+    await this.#ports.savedCopies?.remove(subscription.daemonId);
     await this.#ports.keys.save(subscription);
     return { kind: 'joined', subscription, proved: passkey !== undefined };
   }
@@ -330,14 +343,49 @@ export class SharedController {
 
   /** What is shared with this member, each manifest verified before it is returned. */
   async browse(subscription: MemberSubscription): Promise<Attempt<SharedBrowse>> {
-    return await this.#attempt(subscription, async client => {
+    if (!(await this.#membership(subscription))) return { kind: 'refused' };
+    const attempt = await this.#attempt(subscription, async client => {
       const me = await readMe(client);
+      if (
+        me.daemonId !== subscription.daemonId ||
+        me.memberId !== subscription.memberId ||
+        me.keyId !== subscription.keyId
+      )
+        throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+      await this.#ports.savedCopies?.retain(
+        subscription.daemonId,
+        me.registries.map(registry => registry.registryId),
+      );
       const registries: SharedRegistryView[] = [];
       for (const listed of me.registries) {
         registries.push(await this.#viewRegistry(client, subscription, listed));
       }
       return { me, registries };
     });
+    if (attempt.kind !== 'failed' || attempt.problem.kind !== 'unreachable' || this.#ports.savedCopies === undefined)
+      return attempt;
+    if (!(await this.#membership(subscription))) return { kind: 'refused' };
+    const saved = await this.#ports.savedCopies.list(subscription.daemonId);
+    if (!(await this.#membership(subscription))) return { kind: 'refused' };
+    if (saved.value.length === 0)
+      return saved.notice === undefined
+        ? attempt
+        : { kind: 'failed', problem: { kind: 'unreachable', sentence: saved.notice } };
+    return {
+      kind: 'ok',
+      value: {
+        registries: saved.value.map(copy => ({
+          registryId: copy.signed.manifest.registryId,
+          name: copy.signed.manifest.name,
+          revision: copy.signed.manifest.revision,
+          signed: copy.signed,
+          manifest: copy.signed.manifest,
+          saved: copy,
+          offline: true,
+        })),
+        ...(saved.notice === undefined ? {} : { notice: saved.notice }),
+      },
+    };
   }
 
   /** One item, fetched at the version the verified manifest lists and verified against it. */
@@ -346,18 +394,32 @@ export class SharedController {
     view: SharedRegistryView,
     entry: SharedRegistryManifestEntry,
   ): Promise<Attempt<OpenedItemValue>> {
+    if (!(await this.#membership(subscription))) return { kind: 'refused' };
     const { signed, manifest } = view;
     if (signed === undefined || manifest === undefined) {
       return { kind: 'failed', problem: { kind: 'gone', sentence: NOT_SHOWN_SENTENCE } };
     }
-    return await this.#attempt(subscription, async client => {
-      const item = await readSharedItem(client, view.registryId, entry.itemId, entry.version);
+    if (view.offline === true) return await this.#savedItem(subscription, view, entry);
+    const attempt = await this.#attempt(subscription, async client => {
+      let item: SharedRegistryItem;
+      try {
+        item = await readSharedItem(client, view.registryId, entry.itemId, entry.version);
+      } catch (error) {
+        if (error instanceof DaemonCallError && error.carrier !== true && error.code === 'registry_unknown')
+          await this.#ports.savedCopies?.remove(subscription.daemonId, view.registryId);
+        throw error;
+      }
       const checked = await verifyRegistryItem(this.#ports.crypto, manifest, item);
       if (!checked.ok) throw new ItemNotVerifiedError(checked.reason);
       if (checked.value.itemId !== entry.itemId || item.itemVersion !== entry.version) {
         throw new ItemNotVerifiedError(ITEM_NOT_THE_LISTED_ONE);
       }
+      if (!(await this.#membership(subscription))) throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+      const saved = await this.#ports.savedCopies?.remember(subscription.daemonId, signed, item);
+      if (!(await this.#membership(subscription))) throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+      if (saved?.kind === 'older') throw new ItemNotVerifiedError(COPY_OLDER);
       return {
+        ...(saved?.notice === undefined ? {} : { notice: saved.notice }),
         item,
         entry: checked.value,
         opened: {
@@ -372,6 +434,66 @@ export class SharedController {
         },
       };
     });
+    return attempt.kind === 'failed' && attempt.problem.kind === 'unreachable'
+      ? await this.#savedItem(subscription, view, entry)
+      : attempt;
+  }
+
+  async #savedItem(
+    subscription: MemberSubscription,
+    view: SharedRegistryView,
+    entry: SharedRegistryManifestEntry,
+  ): Promise<Attempt<OpenedItemValue>> {
+    if (!(await this.#membership(subscription))) return { kind: 'refused' };
+    const copy = await this.#ports.savedCopies?.item(subscription.daemonId, view.registryId, entry.itemId);
+    if (!(await this.#membership(subscription))) return { kind: 'refused' };
+    if (copy?.value === undefined)
+      return {
+        kind: 'failed',
+        problem: {
+          kind: 'unreachable',
+          sentence: copy?.notice ?? `Needs ${subscription.ownLabel}. This item has not been saved on this browser.`,
+        },
+      };
+    const { signed, item } = copy.value;
+    const checked = signed.manifest.items.find(
+      candidate =>
+        candidate.itemId === entry.itemId && candidate.version === entry.version && candidate.digest === entry.digest,
+    );
+    if (checked === undefined) return { kind: 'failed', problem: { kind: 'gone', sentence: COPY_OLDER } };
+    return {
+      kind: 'ok',
+      value: {
+        item,
+        entry: checked,
+        opened: {
+          manifest: signed.manifest,
+          file: {
+            format: SHARED_REGISTRY_FILE_FORMAT,
+            version: 1,
+            exportedAt: this.#ports.now().toISOString(),
+            signedManifest: signed,
+            items: [item],
+          },
+        },
+      },
+    };
+  }
+
+  closeItem(daemonId: string, registryId: string, itemId: string): void {
+    this.#ports.savedCopies?.closeItem(daemonId, registryId, itemId);
+  }
+  async removeSavedCopy(daemonId: string, registryId: string): Promise<string | undefined> {
+    return await this.#ports.savedCopies?.remove(daemonId, registryId);
+  }
+
+  /** Membership records are separate from saved data; a cache cannot grant itself membership. */
+  async #membership(subscription: MemberSubscription): Promise<boolean> {
+    if (this.#ports.savedCopies === undefined) return true;
+    const current = await this.#ports.keys.load(subscription.daemonId);
+    if (current?.status === 'active' && current.keyId === subscription.keyId) return true;
+    await this.#ports.savedCopies.remove(subscription.daemonId);
+    return false;
   }
 
   /**
@@ -464,6 +586,7 @@ export class SharedController {
   async forget(daemonId: string): Promise<void> {
     this.#dropClient(daemonId);
     await this.#ports.keys.forget(daemonId);
+    await this.#ports.savedCopies?.remove(daemonId);
   }
 
   async rename(daemonId: string, ownLabel: string): Promise<boolean> {
@@ -477,7 +600,10 @@ export class SharedController {
   #dropClient(daemonId: string): void {
     const held = this.#clients.get(daemonId);
     this.#clients.delete(daemonId);
-    void held?.then(client => client.close());
+    void held?.then(
+      client => client.close(),
+      () => undefined,
+    );
   }
 
   #clientFor(subscription: MemberSubscription): Promise<MemberClient> {
@@ -494,13 +620,33 @@ export class SharedController {
     listed: SharedMe['registries'][number],
   ): Promise<SharedRegistryView> {
     const base = { registryId: listed.registryId, name: listed.name, revision: listed.revision };
-    const signed = await readSharedManifest(client, listed.registryId);
+    let signed: SignedRegistryManifest;
+    try {
+      signed = await readSharedManifest(client, listed.registryId);
+    } catch (error) {
+      if (error instanceof DaemonCallError && error.carrier !== true && error.code === 'registry_unknown')
+        await this.#ports.savedCopies?.remove(subscription.daemonId, listed.registryId);
+      throw error;
+    }
     const verified = await verifySignedRegistryManifest(this.#ports.crypto, signed);
     const trusted =
       verified.ok &&
       verified.value.publisher === subscription.daemonId &&
       verified.value.registryId === listed.registryId;
-    return trusted ? { ...base, signed, manifest: verified.value } : { ...base, problem: NOT_SHOWN_SENTENCE };
+    if (!trusted || !verified.ok) return { ...base, problem: NOT_SHOWN_SENTENCE };
+    if (!(await this.#membership(subscription))) throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+    const saved = await this.#ports.savedCopies?.remember(subscription.daemonId, signed);
+    if (!(await this.#membership(subscription))) throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+    if (saved?.kind === 'older')
+      return { ...base, problem: COPY_OLDER, ...(saved.copy === undefined ? {} : { saved: saved.copy }) };
+    return {
+      ...base,
+      revision: verified.value.revision,
+      signed,
+      manifest: verified.value,
+      ...(saved?.copy === undefined ? {} : { saved: saved.copy }),
+      ...(saved?.notice === undefined ? {} : { notice: saved.notice }),
+    };
   }
 
   /** Runs one call; a refused key is marked (never deleted) and said apart from every other failure. */
@@ -514,6 +660,7 @@ export class SharedController {
       if (isKeyRefused(error)) {
         this.#dropClient(subscription.daemonId);
         await this.#ports.keys.markRefused(subscription.daemonId, this.#ports.now().toISOString());
+        await this.#ports.savedCopies?.remove(subscription.daemonId);
         return { kind: 'refused' };
       }
       if (error instanceof ItemNotVerifiedError) {

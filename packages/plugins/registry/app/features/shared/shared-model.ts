@@ -4,7 +4,7 @@
  */
 
 import { revealHidden, type SharedRedeemResponse } from '../../../contract/wire/index.ts';
-import { DaemonCallError } from '@ferretry/app';
+import { DaemonCallError, RelaySessionError } from '@ferretry/app';
 import { MemberRefusedError, MemberUnreachableError } from '../../lib/member-client.ts';
 import { fingerprintHead, type MemberSubscription } from '../../lib/member-keys.ts';
 import { PasskeyCeremonyError, passkeySentence } from '@ferretry/app';
@@ -13,12 +13,13 @@ export const JOIN_REFUSED_SENTENCE = 'This link did not work: it may be used, ex
 export const NOT_A_SHARE_LINK = 'This is not a share link. Ask the person who sent it for a new one.';
 export const REFUSED_TITLE = 'Access refused';
 export const REFUSED_SENTENCE =
-  'This machine refused this browser just now. It may have revoked access, or the connection may have been interrupted. Nothing was deleted here.';
+  'This machine refused this browser just now. Its saved copies were removed; your member key and installed items were kept.';
 export const STILL_REFUSED_SENTENCE = 'It refused again. If you were taken off, ask the owner for a new link.';
 export const REFUSED_JOIN_AGAIN = 'Join with a new link';
 export const REFUSED_JOIN_AGAIN_NOTE = 'Ask the owner for a new link, then open it here.';
 export const FORGET_REGISTRY = 'Forget this registry';
-export const FORGET_NOTE = 'This removes the key from this browser. You can join again later with a new link.';
+export const FORGET_NOTE =
+  'This removes the key and saved copies from this browser. You can join again later with a new link.';
 export const LEAVE = 'Unsubscribe';
 export const LEAVE_NOTE =
   'You will stop seeing this publisher’s registries. What you installed stays, and keeps working.';
@@ -121,7 +122,11 @@ const CODE_SENTENCES: Readonly<Record<string, Problem>> = {
 
 /** The sentence and kind for anything a member call can throw (a refusal of the key is handled apart). */
 export function problemFor(error: unknown, origin: string): Problem {
-  if (error instanceof MemberUnreachableError)
+  if (
+    error instanceof MemberUnreachableError ||
+    error instanceof RelaySessionError ||
+    (error instanceof DaemonCallError && error.carrier === true)
+  )
     return { kind: 'unreachable', sentence: 'Could not reach the publisher. Check you are online, then try again.' };
   if (error instanceof PasskeyCeremonyError) return { kind: 'ceremony', sentence: passkeySentence(error.kind, origin) };
   if (error instanceof DaemonCallError && error.code !== undefined) {
