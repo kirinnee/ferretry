@@ -278,3 +278,32 @@ export const hiddenPack = (): PackTable => ({
     { ...without(ODO), spendWhy: 'Not shown to this device.', spendHidden: true },
   ],
 });
+
+const unread = (member: PackRow | PackSelfRow, why: string) => ({ ...without(member), spendWhy: why });
+
+/** The pack on a cold first load: Usage has queued every session and read none, so no member has a number. */
+export const pendingPack = (): PackTable => {
+  const queued = 'Usage has not read this session yet; it is queued and will show on a later refresh.';
+  return {
+    ...base,
+    self: unread(MARA, queued) as PackSelfRow,
+    rows: [TOBI, INES, WREN, ODO].map(member => unread(member, queued) as PackRow),
+  };
+};
+
+/** The pack with Usage off: every row says so and none has a number. */
+export const usageOffPack = (): PackTable => {
+  const off = 'Usage is off, so no spend is read.';
+  return {
+    ...base,
+    self: unread(MARA, off) as PackSelfRow,
+    rows: [TOBI, INES, WREN, ODO].map(member => unread(member, off) as PackRow),
+  };
+};
+
+/** A pack that really spent nothing: every session was read, and every one came to zero. */
+export const zeroPack = (): PackTable => {
+  const nothing = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, turns: 0, costUsd: 0 };
+  const done = (member: PackRow): PackRow => ({ ...member, state: 'ended', ferretState: 'stopped', spend: nothing });
+  return { ...base, self: { ...MARA, state: 'ended', ferretState: 'stopped', spend: nothing }, rows: [done(TOBI)] };
+};

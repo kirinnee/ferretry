@@ -137,6 +137,10 @@ export interface PackTotals {
   readonly unmeasured: number;
   /** Members whose spend this device may not read: no number came for them, and the totals leave them out. */
   readonly hidden: number;
+  /** Members with a token reading (counts really measured, even if the measure is zero): a total of tokens exists only above 0. */
+  readonly measured: number;
+  /** Members with a cost (even a cost of zero): a total cost exists only above 0, and is never made up from the accumulator's own 0. */
+  readonly priced: number;
 }
 
 export function totalsOf(members: readonly Member[]): PackTotals {
@@ -158,6 +162,8 @@ export function totalsOf(members: readonly Member[]): PackTotals {
     partials: 0,
     unmeasured: 0,
     hidden: 0,
+    measured: 0,
+    priced: 0,
   };
   for (const member of members) {
     const tone = toneOf(member);
@@ -176,13 +182,17 @@ export function totalsOf(members: readonly Member[]): PackTotals {
       totals.unpriced += 1;
       continue;
     }
+    totals.measured += 1;
     totals.turns += spend.turns;
     totals.inputTokens += spend.inputTokens;
     totals.outputTokens += spend.outputTokens;
     totals.cachedInputTokens += spend.cachedInputTokens;
     if (spend.partial !== undefined) totals.partials += 1;
     if (spend.costUsd === undefined) totals.unpriced += 1;
-    else totals.costUsd += spend.costUsd;
+    else {
+      totals.priced += 1;
+      totals.costUsd += spend.costUsd;
+    }
     const kind = costKindOf(member);
     if (kind === 'floor') totals.floors += 1;
     else if (kind === 'running') totals.running += 1;
@@ -193,9 +203,37 @@ export function totalsOf(members: readonly Member[]): PackTotals {
 /** Whether a total is only a floor of what the pack spent, because some member's cost is missing or incomplete. */
 export const totalIsFloor = (totals: PackTotals): boolean => totals.unpriced > 0 || totals.floors > 0;
 
-/** The pack's total with its mark: `≥` when it is a floor, `~` while any ferret is still at work, else plain. */
-export const formatTotalCost = (totals: PackTotals): string =>
-  `${totalIsFloor(totals) ? '≥' : totals.running > 0 ? '~' : ''}${formatCost(totals.costUsd)}`;
+/**
+ * The pack's total with its mark: `≥` when it is a floor, `~` while any ferret is still at work, else plain. `undefined` when
+ * NO member has a cost: the sum then is only the accumulator's own 0, which is not a reading, so there is no number to show
+ * ({@link totalWhy} says why). A floor is always over at least one really measured member.
+ */
+export const formatTotalCost = (totals: PackTotals): string | undefined =>
+  totals.priced === 0
+    ? undefined
+    : `${totalIsFloor(totals) ? '≥' : totals.running > 0 ? '~' : ''}${formatCost(totals.costUsd)}`;
+
+/** The token counts' mark: `≥` when some member has none or only part of its session is read; `undefined` when nothing was read. */
+export const tokenFloor = (totals: PackTotals): '' | '≥' | undefined =>
+  totals.measured === 0 ? undefined : totals.unmeasured + totals.partials > 0 ? '≥' : '';
+
+/** One sentence on why a total is unavailable: the first distinct reason the members gave, and how many others there are. */
+export function totalWhy(members: readonly Member[]): string {
+  const reasons: string[] = [];
+  for (const member of members) {
+    if (member.spendHidden === true) continue;
+    const why = member.spend?.costWhy ?? member.spendWhy;
+    if (why !== undefined && !reasons.includes(why)) reasons.push(why);
+  }
+  const [first, ...others] = reasons;
+  if (first === undefined)
+    return members.length > 0 && members.every(member => member.spendHidden === true)
+      ? 'Not shown to this device.'
+      : 'Nothing has been read for these ferrets yet.';
+  return others.length === 0
+    ? first
+    : `${first} (and ${others.length} other ${others.length === 1 ? 'reason' : 'reasons'})`;
+}
 
 /** What a total says when some members' spend was not sent to this device: they are in the count and not in the sum. */
 export const hiddenNote = (totals: PackTotals): string | undefined =>

@@ -5,6 +5,9 @@ import { type Mounted, mount } from '../../support/dom.ts';
 import {
   bigPack,
   hiddenPack,
+  pendingPack,
+  usageOffPack,
+  zeroPack,
   INES,
   MARA,
   mockupEvents,
@@ -580,6 +583,43 @@ describe('the Pack panel', () => {
     expect(view.container.querySelector('[data-pack-row="f-tobi"] [data-cost-hidden]')).toBeNull();
     // They are not "no price yet" either: nothing in the notes calls them unpriced.
     expect(view.container.querySelector('[data-pack-ledger-note]')?.textContent).not.toContain('no complete price');
+  });
+  it('shows no total, no ≥ and no zero, only the reason, when nothing has been read (cold first load)', async () => {
+    const Panel = draw(createPanel(client(pendingPack()) as never));
+    view = await mount(<Panel subject="f-mara" />);
+    await settle();
+    const summary = view.container.querySelector('[data-pack-summary]')?.textContent ?? '';
+    expect(summary).toContain('No total yet');
+    expect(summary).toContain('Usage has not read this session yet');
+    expect(summary).not.toContain('$');
+    expect(summary).not.toContain('≥');
+    const foot = view.container.querySelector('[data-pack-total]')?.textContent ?? '';
+    expect(foot).not.toContain('≥');
+    expect(foot).not.toMatch(/\$|\b0\b/u);
+    expect(
+      [...(view.container.querySelectorAll('[data-pack-total] td.r') ?? [])].map(cell => cell.textContent),
+    ).toEqual(['—', '—', '—', '—', '—']);
+    expect(view.container.querySelector('[data-pack-ledger-note] [data-pack-unavailable]')?.textContent).toContain(
+      'No total yet: Usage has not read this session yet',
+    );
+  });
+  it('says Usage is off as the reason for the missing total', async () => {
+    const Panel = draw(createPanel(client(usageOffPack()) as never));
+    view = await mount(<Panel subject="f-mara" />);
+    await settle();
+    expect(view.container.querySelector('[data-pack-total-cost]')?.textContent).toBe(
+      'No total yet · Usage is off, so no spend is read.',
+    );
+  });
+  it('shows a pack that really spent nothing as a plain $0.00 with no floor mark', async () => {
+    const Panel = draw(createPanel(client(zeroPack()) as never));
+    view = await mount(<Panel subject="f-mara" />);
+    await settle();
+    expect(view.container.querySelector('[data-pack-total-cost]')?.textContent).toBe('$0.00 so far');
+    const foot = view.container.querySelector('[data-pack-total]')?.textContent ?? '';
+    expect(foot).toContain('$0.00');
+    expect(foot).not.toContain('≥');
+    expect(view.container.querySelector('[data-pack-unavailable]')).toBeNull();
   });
   it('reads again every ten seconds, with two reads and never one per ferret', async () => {
     const fake = client(mockupPack());

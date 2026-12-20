@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import type { PackRow } from '../../../../contract/index.ts';
+import type { PackRow, PackTable } from '../../../../contract/index.ts';
 import {
   cachePercent,
   defaultHideEnded,
   depthsOf,
   formatCost,
   formatTokens,
+  formatTotalCost,
   heldBack,
   hiddenNote,
   MANY_MEMBERS,
@@ -18,6 +19,8 @@ import {
   stateWord,
   taskRef,
   toneOf,
+  tokenFloor,
+  totalWhy,
   totalsOf,
   treeOf,
   visibleMembers,
@@ -31,8 +34,12 @@ import {
   mockupPack,
   ODO,
   PACK_NOW,
+  pendingPack,
+  readingPack,
   TOBI,
+  usageOffPack,
   WREN,
+  zeroPack,
 } from '../../support/pack-fixtures.ts';
 
 describe('the words and figures', () => {
@@ -103,6 +110,50 @@ describe('totals', () => {
       { ...TOBI, ferretState: 'starting' },
     ]);
     expect(partial).toMatchObject({ unmeasured: 1, unpriced: 2, starting: 1 });
+  });
+});
+
+describe('a total exists only over readings', () => {
+  const all = (table: PackTable) => membersOf(table);
+  it('has no cost, no token total and no ≥ when nothing was read yet (a cold first load)', () => {
+    const totals = totalsOf(all(pendingPack()));
+    expect(totals).toMatchObject({ measured: 0, priced: 0, costUsd: 0, inputTokens: 0 });
+    expect(formatTotalCost(totals)).toBeUndefined();
+    expect(tokenFloor(totals)).toBeUndefined();
+    expect(totalWhy(all(pendingPack()))).toContain('Usage has not read this session yet');
+  });
+  it('says Usage is off, once, when that is every member’s reason', () => {
+    const members = all(usageOffPack());
+    expect(formatTotalCost(totalsOf(members))).toBeUndefined();
+    expect(totalWhy(members)).toBe('Usage is off, so no spend is read.');
+  });
+  it('names the first reason and counts the others when the members disagree', () => {
+    const [mara, tobi, ...rest] = all(pendingPack());
+    const mixed = [mara, { ...tobi, spendWhy: 'Its transcript is gone.' }, ...rest] as PackRow[];
+    expect(totalWhy(mixed)).toMatch(/\(and 1 other reason\)$/u);
+    const three = [mara, { ...tobi, spendWhy: 'A.' }, { ...rest[0], spendWhy: 'B.' }, { ...rest[1], spendWhy: 'C.' }];
+    expect(totalWhy(three as PackRow[])).toBe(
+      'Usage has not read this session yet; it is queued and will show on a later refresh. (and 3 other reasons)',
+    );
+  });
+  it('says only that nothing was read when no member gave a reason, and that it is not shown when all are hidden', () => {
+    const bare = [{ ...WREN, spend: undefined, spendWhy: undefined }] as PackRow[];
+    expect(totalWhy(bare)).toBe('Nothing has been read for these ferrets yet.');
+    expect(totalWhy([{ ...WREN, spend: undefined, spendHidden: true }])).toBe('Not shown to this device.');
+    expect(totalWhy([])).toBe('Nothing has been read for these ferrets yet.');
+  });
+  it('shows a genuine zero as a plain zero: measured, priced, and no floor', () => {
+    const totals = totalsOf(all(zeroPack()));
+    expect(totals).toMatchObject({ measured: 2, priced: 2, unmeasured: 0 });
+    expect(formatTotalCost(totals)).toBe('$0.00');
+    expect(tokenFloor(totals)).toBe('');
+  });
+  it('is a floor only with at least one real reading: one measured member and one pending is ≥', () => {
+    const [, tobi, , wren] = all(readingPack());
+    const totals = totalsOf([tobi as PackRow, wren as PackRow, ODO]);
+    expect(totals.measured).toBeGreaterThan(0);
+    expect(formatTotalCost(totals)?.startsWith('≥')).toBe(true);
+    expect(tokenFloor(totals)).toBe('≥');
   });
 });
 

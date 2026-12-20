@@ -11,7 +11,9 @@ import {
   heldBack,
   type PackTotals,
   hiddenNote,
+  tokenFloor,
   totalIsFloor,
+  totalWhy,
 } from '../../lib/pack-model.ts';
 import { Button } from '../../ui.ts';
 import { Cost, ModelName, PrChip, StateDot, StateWord } from './pack-parts.tsx';
@@ -97,7 +99,10 @@ export function PackLedger({
   const rows = members.slice(0, shown);
   const note = heldBack(rows.length, members.length, 'ferrets');
   // A total over ferrets with no token reading, or read only in part, is a floor: it says so with the same mark as a cost.
-  const floor = totals.unmeasured + totals.partials > 0 ? '≥' : '';
+  // With no reading at all there is no number, only the reason.
+  const floor = tokenFloor(totals);
+  const cost = formatTotalCost(totals);
+  const count = (value: string): string => (floor === undefined ? '—' : `${floor}${value}`);
   const cacheShare =
     totals.inputTokens > 0 ? Math.round((totals.cachedInputTokens / totals.inputTokens) * 100) : undefined;
   return (
@@ -214,22 +219,27 @@ export function PackLedger({
                 {totals.members} ferrets{hiddenEnded > 0 ? `, ${hiddenEnded} ended not counted` : ''}
               </td>
             )}
-            {compact ? null : <td className="r">{`${floor}${totals.turns}`}</td>}
-            <td className="r">{`${floor}${formatTokens(totals.inputTokens)}`}</td>
-            {compact ? null : <td className="r">{`${floor}${formatTokens(totals.outputTokens)}`}</td>}
+            {compact ? null : <td className="r">{count(String(totals.turns))}</td>}
+            <td className="r">{count(formatTokens(totals.inputTokens))}</td>
+            {compact ? null : <td className="r">{count(formatTokens(totals.outputTokens))}</td>}
             <td className="r">{percent(cacheShare)}</td>
             {compact ? null : <td />}
-            <td className="r">{formatTotalCost(totals)}</td>
+            <td className="r">{cost ?? '—'}</td>
           </tr>
         </tfoot>
       </table>
-      {totalIsFloor(totals) || totals.unmeasured > 0 || totals.running > 0 || totals.hidden > 0 ? (
+      {cost === undefined ||
+      totalIsFloor(totals) ||
+      totals.unmeasured > 0 ||
+      totals.running > 0 ||
+      totals.hidden > 0 ? (
         <div className="fy-pk-note" data-pack-ledger-note="">
+          {cost === undefined ? <span data-pack-unavailable="">No total yet: {totalWhy(members)} </span> : null}
           {totals.hidden > 0 ? <span data-pack-hidden="">{hiddenNote(totals)}. </span> : null}
           {totalIsFloor(totals) || totals.unmeasured > 0 ? (
             <span>
-              {totalIsFloor(totals)
-                ? `${formatTotalCost(totals)} is a floor: ${totals.unpriced + totals.floors} of ${totals.members} ferrets have no complete price. `
+              {totalIsFloor(totals) && cost !== undefined
+                ? `${cost} is a floor: ${totals.unpriced + totals.floors} of ${totals.members} ferrets have no complete price. `
                 : ''}
               {totals.unmeasured > 0 ? `${totals.unmeasured} have no token reading.` : ''}
             </span>

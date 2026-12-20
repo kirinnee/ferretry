@@ -18,6 +18,7 @@ import {
   depthsOf,
   formatTotalCost,
   hiddenNote,
+  totalWhy,
   MANY_MEMBERS,
   membersOf,
   totalIsFloor,
@@ -132,6 +133,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
     const tree = useMemo(() => treeOf(shown), [shown]);
     const depths = useMemo(() => depthsOf(shown), [shown]);
     const totals = useMemo(() => totalsOf(shown), [shown]);
+    const cost = formatTotalCost(totals);
     const wide = width >= WIDE_MIN_WIDTH;
     const canDrawTree = width >= TREE_MIN_WIDTH;
     const chosen: ViewMode = mode ?? (shown.length <= TREE_DEFAULT_MAX ? 'tree' : 'list');
@@ -157,9 +159,21 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
           <>
             <div className="fy-pk-summary" data-pack-summary="">
               <b>{totals.members === 1 ? '1 ferret' : `${totals.members} ferrets`}</b>
-              <span className="fy-pk-total">
-                <b>{formatTotalCost(totals)}</b> so far
-                {totalIsFloor(totals) ? (
+              <span className="fy-pk-total" data-pack-total-cost="">
+                {cost === undefined ? (
+                  <>
+                    <b>No total yet</b>
+                    <span className="fy-pk-floor" data-pack-unavailable="">
+                      {' '}
+                      · {totalWhy(shown)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <b>{cost}</b> so far
+                  </>
+                )}
+                {cost !== undefined && totalIsFloor(totals) ? (
                   <span className="fy-pk-floor"> · {totals.unpriced + totals.floors} not fully priced</span>
                 ) : null}
                 {totals.hidden > 0 ? (
