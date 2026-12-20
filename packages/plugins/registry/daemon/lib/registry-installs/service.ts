@@ -515,7 +515,7 @@ export class RegistryInstallService {
             publisher: {
               daemonId: provenance.publisher,
               name: provenance.publisherName,
-              firstSeen: provenance.source === 'registry' && judged.firstSeen,
+              firstSeen: judged.firstSeen,
             },
           }
         : {}),

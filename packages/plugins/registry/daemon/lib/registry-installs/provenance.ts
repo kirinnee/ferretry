@@ -41,12 +41,24 @@ export function judgeProvenance(
         'registry_install_conflict',
         'An installed copy cannot change its kind or installed name; remove the earlier install first.',
       );
-    if (replaces?.provenance.source === 'link' && provenance.version < replaces.provenance.version && !allowOlder)
+    const older = replaces?.provenance.source === 'link' && provenance.version < replaces.provenance.version;
+    if (older && !allowOlder)
       refuse(
         'registry_downgrade',
-        'An older version is already available here; installing an older copy must be chosen.',
+        'A newer version is installed here. Review this older copy before choosing to replace it.',
       );
-    return { replaces, warnings: [], firstSeen: state.publishers[provenance.publisher] === undefined };
+    return {
+      replaces,
+      warnings: older
+        ? [
+            {
+              code: 'older-version',
+              text: `This is version ${provenance.version}; a newer version is installed here now.`,
+            },
+          ]
+        : [],
+      firstSeen: state.publishers[provenance.publisher] === undefined,
+    };
   }
   if (provenance.source === 'public') {
     const replaces = state.installs.find(
@@ -118,6 +130,15 @@ export function rememberOrigin(
   revision: number,
   installedAt: string,
 ) {
+  if (provenance.source === 'link')
+    return {
+      publishers: {
+        ...state.publishers,
+        [provenance.publisher]: state.publishers[provenance.publisher] ?? installedAt,
+      },
+      pins: state.pins,
+      revisions: state.revisions,
+    };
   return provenance.source !== 'registry'
     ? { publishers: state.publishers, pins: state.pins, revisions: state.revisions }
     : {

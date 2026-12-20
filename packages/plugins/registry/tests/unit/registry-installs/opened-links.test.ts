@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test';
 import { RegistryOpenedLinks } from '../../../daemon/lib/registry-installs/opened-links.ts';
-import { RegistryLinkOpenRequestSchema, SharedRegistryLinkBundleSchema } from '../../../contract/wire/index.ts';
+import {
+  RegistryLinkOpenRequestSchema,
+  SharedRegistryLinkBundleSchema,
+  SharedRegistryItemSchema,
+} from '../../../contract/wire/index.ts';
 import { linkWorld, LINK_AT } from '../../support/worker/links.ts';
 import { relayCrypto } from '../../support/worker/identities.ts';
 import { registryItemDigest, signRegistryLink } from '../../../worker/src/lib/registry-signature.ts';
@@ -81,6 +85,7 @@ test('link copies use the existing preview/apply and cannot extend their open li
   const preview = await r.inner.previewLink('project', { openedId: opened.openedId, target: projectTarget() }, caller);
   expect(preview.expiresAt).toBe(opened.expiresAt);
   expect(preview.provenance).toMatchObject({ source: 'link', linkId: w.link.linkId });
+  expect(preview.publisher?.firstSeen).toBe(true);
   expect(r.store.writes).toBe(0);
   const applied = await r.inner.apply(
     'project',
@@ -91,6 +96,21 @@ test('link copies use the existing preview/apply and cannot extend their open li
   expect(applied.install.provenance).toEqual(opened.provenance);
   expect(r.store.state.pins).toEqual({});
   expect(r.store.state.revisions).toEqual({});
+  const next = await r.inner.previewLink('project', { openedId: opened.openedId, target: projectTarget() }, caller);
+  expect(next.publisher?.firstSeen).toBe(false);
+  const record = r.store.state.installs[0];
+  if (record === undefined || record.provenance.source !== 'link') throw Error('missing link install');
+  r.store.state = { ...r.store.state, installs: [{ ...record, provenance: { ...record.provenance, version: 99 } }] };
+  await expect(
+    r.inner.previewLink('project', { openedId: opened.openedId, target: projectTarget() }, caller),
+  ).rejects.toMatchObject({ code: 'registry_downgrade' });
+  const older = await r.inner.previewLink(
+    'project',
+    { openedId: opened.openedId, target: projectTarget(), allowOlder: true },
+    caller,
+  );
+  expect(older.warnings).toContainEqual(expect.objectContaining({ code: 'older-version' }));
+  expect(older.expiresAt).toBe(opened.expiresAt);
 });
 
 test('an MCP link is stored without a profile using the ordinary public storage transaction', async () => {
@@ -102,7 +122,7 @@ test('an MCP link is stored without a profile using the ordinary public storage 
     harness: 'claude',
     mcp: { transport: 'command', command: 'npx', args: ['-y', 'example@1.0.0'], env: {} },
   } as const;
-  const measured = await registryItemDigest(relayCrypto, item);
+  const measured = await registryItemDigest(relayCrypto, SharedRegistryItemSchema.parse(item));
   if (measured === null) throw Error('test item failed');
   const link = {
     ...w.link,

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { DaemonIdSchema, InstantSchema } from './foreign.ts';
 import { SharedRegistryLinkBundleSchema } from './shared-registry-link.ts';
 import { RegistryInstallPreviewIdSchema, RegistryInstallTargetSchema } from './registry-install.ts';
-import { RegistryProvenanceSchema } from './registry-provenance.ts';
+import { RegistryLinkProvenanceSchema } from './registry-provenance.ts';
 import { RegistrySummarySchema } from './shared-registry.ts';
 
 export const REGISTRY_LINK_OPEN_PATH = '/v1/registry/links/open';
@@ -18,7 +18,7 @@ export type RegistryLinkOpenRequest = z.infer<typeof RegistryLinkOpenRequestSche
 export const RegistryLinkOpenedSchema = z.strictObject({
   openedId: RegistryInstallPreviewIdSchema,
   expiresAt: InstantSchema,
-  provenance: RegistryProvenanceSchema,
+  provenance: RegistryLinkProvenanceSchema,
   summary: RegistrySummarySchema,
   kind: z.enum(['one-time', 'public']),
 });
@@ -28,5 +28,6 @@ export const RegistryLinkInstallPreviewRequestSchema = z.strictObject({
   openedId: RegistryInstallPreviewIdSchema,
   target: RegistryInstallTargetSchema,
   replaceEdited: z.literal(true).optional(),
+  allowOlder: z.literal(true).optional(),
 });
 export type RegistryLinkInstallPreviewRequest = z.infer<typeof RegistryLinkInstallPreviewRequestSchema>;

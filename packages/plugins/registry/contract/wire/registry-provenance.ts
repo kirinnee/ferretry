@@ -57,7 +57,7 @@ const publicOrigin = z.strictObject({
     .optional(),
 });
 
-const linkOrigin = z.strictObject({
+export const RegistryLinkProvenanceSchema = z.strictObject({
   source: z.literal('link'),
   publisher: DaemonIdSchema,
   publisherName: RegistryLabelSchema,
@@ -77,7 +77,7 @@ export const RegistryProvenanceSchema = z.preprocess(
       return { ...value, source: 'registry' };
     return value;
   },
-  z.discriminatedUnion('source', [signed, publicOrigin, linkOrigin]),
+  z.discriminatedUnion('source', [signed, publicOrigin, RegistryLinkProvenanceSchema]),
 );
 
 export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
