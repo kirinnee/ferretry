@@ -19,6 +19,7 @@ const green = (r: Rig, sha: string): void => {
 /** The verbs a ferret reaches over HTTP, over the same store the runner reads. */
 const verbs = (r: Rig) =>
   new RoundsService({
+    nowMs: () => r.fakes.now,
     store: r.rounds,
     authority: new RoundAuthority({
       roleOf: (task, round, ferret) => r.rounds.roleOf(task, round, ferret),
@@ -219,6 +220,8 @@ describe('the step back beside the breaker, over the needs ledger', () => {
     { n: 2, findings: [need('b', 'src/b.ts')], missed: false },
     { n: 3, findings: [need('c', 'src/c.ts')], missed: false },
   ];
+  /** What the judge saw OPEN at the two earlier CHANGES judgements. */
+  const before = [[{ issue: 'iss-a', file: 'src/a.ts' }], [{ issue: 'iss-b', file: 'src/b.ts' }]];
   const judged = (over: { roundCap?: number; stepBackFired?: boolean }) =>
     judgeRound({
       head: HEAD_A,
@@ -235,6 +238,7 @@ describe('the step back beside the breaker, over the needs ledger', () => {
       verdicts: [{ reviewer: 'fy-r1', sha: HEAD_A, verdict: 'blocked' }],
       deadlineMs: undefined,
       nowMs: 1,
+      judgedBefore: before,
       ...over,
     });
 
@@ -270,6 +274,7 @@ describe('the step back beside the breaker, over the needs ledger', () => {
       },
       verdicts: [{ reviewer: 'fy-r1', sha: HEAD_A, verdict: 'blocked' }],
       ledger: needsLedger({ rounds, rulings: [], rankedParams: undefined, closed: new Set(['a']) }),
+      judgedBefore: before,
     });
     expect(out.outcome.outcome).toBe('another-round');
   });
@@ -314,10 +319,44 @@ describe('what the design reviewer is told', () => {
     });
     expect(prompt).toContain(`git diff ${HEAD_A}..${HEAD_C}`);
     expect(prompt).toContain('ruled by fy-lead: it does not block');
-    expect(prompt).toContain(
-      '- b (issue iss-b, high): too long to quote here: read it with `fy round show F12 --round 1`',
-    );
+    expect(prompt).toContain('- ...and 2 more: read them with `fy round show F12 --round 1`');
     expect(prompt).toContain('src/c.ts');
+  });
+
+  test('the whole prompt is bounded however many findings and rulings there are, and says where the rest is', () => {
+    const many = Array.from({ length: 132 }, (_, i) => need(`n${String(i)}`, 'y'.repeat(2000)));
+    const rulings: Ruling[] = many.map(each => ({
+      finding: each,
+      round: 1,
+      ruledBy: 'fy-lead',
+      reason: 'z'.repeat(2000),
+      evidenceSeen: [],
+    }));
+    const prompt = designReviewerPrompt({
+      ...base,
+      base: HEAD_A,
+      rounds: [
+        { n: 1, findings: many.slice(0, 66) },
+        { n: 2, findings: many.slice(66) },
+      ],
+      rulings,
+    });
+    expect(prompt.length).toBeLessThan(120_000);
+    expect(prompt).toMatch(/- \.\.\.and \d+ more: read them with `fy round show F12 --round 1`/u);
+    expect(prompt).toMatch(/- \.\.\.and \d+ more rulings: read them with `fy round show F12`/u);
+    expect(prompt).toContain('fy round design F12 --decision');
+  });
+
+  test('a task with a pull request: the whole change is read against the PR base, not the first worker start', () => {
+    const prompt = designReviewerPrompt({
+      ...base,
+      base: HEAD_A,
+      prUrl: 'https://github.com/o/r/pull/9',
+      rounds: [{ n: 1, findings: [] }],
+    });
+    expect(prompt).toContain('gh pr view https://github.com/o/r/pull/9 --json baseRefName,baseRefOid');
+    expect(prompt).toContain(`git diff <baseRefOid>...${HEAD_C}`);
+    expect(prompt).not.toContain(`git diff ${HEAD_A}`);
   });
 });
 
@@ -361,10 +400,11 @@ describe('who may answer, and what the store keeps', () => {
 
   test('the review is marked started once per run generation, and only for an active run', async () => {
     const r = await rig();
-    await r.rounds.designs.start({ task: 'F12', generation: 1 }, 2, 5);
-    await r.rounds.designs.start({ task: 'F12', generation: 1 }, 3, 6);
+    await r.rounds.designs.start({ task: 'F12', generation: 1 }, { round: 2, head: HEAD_A, visit: 1 }, 5);
+    await r.rounds.designs.start({ task: 'F12', generation: 1 }, { round: 3, head: HEAD_B, visit: 1 }, 6);
     expect((await r.rounds.designs.of('F12', 1))?.round).toBe(2);
-    await r.rounds.designs.start({ task: 'F99', generation: 1 }, 2, 5);
+    expect((await r.rounds.designs.of('F12', 1))?.headSha).toBe(HEAD_A);
+    await r.rounds.designs.start({ task: 'F99', generation: 1 }, { round: 2, head: HEAD_A, visit: 1 }, 5);
     expect(await r.rounds.designs.of('F99', 1)).toBeUndefined();
   });
 });
@@ -389,5 +429,177 @@ describe('a design answer out of turn', () => {
         (error: unknown) => (error instanceof ApiError ? error.status : -1),
       );
     expect(status).toBe(409);
+  });
+});
+
+const statusOf = async (work: Promise<unknown>): Promise<number> => {
+  try {
+    await work;
+    return 0;
+  } catch (error) {
+    return error instanceof ApiError ? error.status : -1;
+  }
+};
+
+describe('the open-needs snapshots decide "different code paths"', () => {
+  test('an issue carried across rounds is open in both snapshots: round 3 resolving a newer one and raising a third does NOT step back', async () => {
+    const r = await rig();
+    await changes(r, 1, HEAD_A, 'src/a.ts'); // A raised
+    await changes(r, 2, HEAD_B, 'src/b.ts'); // A stays open, B raised
+    await changes(r, 3, HEAD_C, 'src/c.ts', 'fnd-2'); // B resolved, A stays open, C raised
+    expect((await r.round(3))?.state).toBe('closed');
+    expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(false);
+    expect(await r.rounds.designs.of('F12', 1)).toBeUndefined();
+    const snapshots = await r.rounds.designs.judged('F12', 1);
+    expect(snapshots.map(each => each.round)).toEqual([1, 2, 3]);
+    expect(snapshots[2]?.needs.map(each => each.file).sort()).toEqual(['src/a.ts', 'src/c.ts']);
+  });
+
+  test('the snapshot is stored with the step back too, and the older issue closed means it fires', async () => {
+    const r = await toStepBack();
+    const snapshots = await r.rounds.designs.judged('F12', 1);
+    expect(snapshots.map(each => each.round)).toEqual([1, 2, 3]);
+    expect(snapshots[1]?.needs.map(each => each.file)).toEqual(['src/b.ts']);
+  });
+});
+
+describe('a push after the trigger voids the design review', () => {
+  test('a head that moved before the reviewer started: no review for the old head, the rule reads the new one afresh', async () => {
+    const r = await toStepBack();
+    r.fakes.head = { ok: true, value: HEAD_D };
+    green(r, HEAD_D);
+    await r.ticks(1);
+    expect((await r.round(3))?.state).toBe('reviewing');
+    expect((await r.round(3))?.visit).toBe(2);
+    expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(false);
+    expect(await r.rounds.designs.of('F12', 1)).toBeUndefined();
+  });
+
+  test('a decision about an old head is dropped: the round is not closed on it and the card is told nothing', async () => {
+    const r = await toStepBack();
+    await r.ticks(1);
+    const designer = r.fakes.ferretOf(3, 'design');
+    await verbs(r).submitDesign({ kind: 'ferret', ferret: designer }, 'd-1', 'F12', DESIGN);
+    r.fakes.head = { ok: true, value: HEAD_D };
+    green(r, HEAD_D);
+    await r.ticks(1);
+    expect((await r.round(3))?.state).toBe('reviewing');
+    expect((await r.round(3))?.visit).toBe(2);
+    expect(r.fakes.notes.some(note => note.startsWith('Stepped back'))).toBe(false);
+    expect(await r.rounds.designs.of('F12', 1)).toBeUndefined();
+    expect(await r.fakes.ferrets.standing(designer)).toBe('ended');
+  });
+
+  test('a live design reviewer is asked to stop when the head moves under it', async () => {
+    const r = await toStepBack();
+    await r.ticks(1);
+    const designer = r.fakes.ferretOf(3, 'design');
+    r.fakes.head = { ok: true, value: HEAD_D };
+    green(r, HEAD_D);
+    await r.ticks(1);
+    expect(r.fakes.stopped).toContain(designer);
+  });
+
+  test('a head nobody can read waits: nothing is decided on it', async () => {
+    const r = await toStepBack();
+    r.fakes.head = { ok: false, error: 'git is gone' };
+    await r.ticks(2);
+    expect((await r.round(3))?.state).toBe('designing');
+    expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(false);
+  });
+});
+
+describe('a design launch that cannot happen', () => {
+  test('a refused launch is counted apart from a wait for capacity and reaches the missed-round path', async () => {
+    const r = await toStepBack();
+    r.fakes.startRefusal = 'the runtime cannot launch';
+    await r.ticks(6);
+    expect((await r.rounds.designs.of('F12', 1))?.launchFailures).toBe(3);
+    expect((await r.round(3))?.missed).toBe(true);
+    expect((await r.round(3))?.state).toBe('closed');
+    expect(r.fakes.notes.some(note => note.includes('could not be started'))).toBe(true);
+  });
+
+  test('a wait for capacity is not a failure: the round stays designing however long it waits', async () => {
+    const r = await toStepBack();
+    r.fakes.gateRefusal = 'the machine is busy';
+    await r.ticks(6);
+    expect((await r.rounds.designs.of('F12', 1))?.launchFailures).toBe(0);
+    expect((await r.round(3))?.state).toBe('designing');
+    r.fakes.gateRefusal = undefined;
+    await r.ticks(1);
+    expect(r.fakes.started.some(each => each.requestId === 'round:F12:3:design')).toBe(true);
+  });
+});
+
+describe('one durable deadline', () => {
+  test('the deadline is stored with the seat when it is launched', async () => {
+    const r = await toStepBack();
+    const at = r.fakes.now;
+    await r.ticks(1);
+    expect((await r.rounds.designs.of('F12', 1))?.deadline).toBe(at + r.fakes.roleMs);
+  });
+
+  test('an answer after the deadline is refused and never used: the round is missed', async () => {
+    const r = await toStepBack();
+    await r.ticks(1);
+    const designer = r.fakes.ferretOf(3, 'design');
+    r.fakes.advance(r.fakes.roleMs + 1);
+    expect(await statusOf(verbs(r).submitDesign({ kind: 'ferret', ferret: designer }, 'd-1', 'F12', DESIGN))).toBe(409);
+    await r.ticks(1);
+    expect((await r.round(3))?.missed).toBe(true);
+    expect(r.fakes.notes.some(note => note.startsWith('Stepped back'))).toBe(false);
+  });
+
+  test('an answer exactly on the deadline is on time', async () => {
+    const r = await toStepBack();
+    await r.ticks(1);
+    const designer = r.fakes.ferretOf(3, 'design');
+    r.fakes.advance(r.fakes.roleMs);
+    await verbs(r).submitDesign({ kind: 'ferret', ferret: designer }, 'd-1', 'F12', DESIGN);
+    r.fakes.end(designer);
+    await r.ticks(2);
+    expect((await r.round(3))?.missed).toBe(false);
+  });
+
+  test('an on-time answer that lands while the runner is deciding a miss still advances the round and tells the card', async () => {
+    const r = await toStepBack();
+    await r.ticks(1);
+    const designer = r.fakes.ferretOf(3, 'design');
+    const service = verbs(r);
+    let landed = false;
+    // The designer answers and ends in the gap between the runner's read of the row and its miss.
+    r.fakes.ferrets.standing = async ferret => {
+      if (ferret === designer && !landed) {
+        landed = true;
+        await service.submitDesign({ kind: 'ferret', ferret: designer }, 'd-1', 'F12', DESIGN);
+        return 'ended';
+      }
+      return 'ended';
+    };
+    await r.ticks(3);
+    expect((await r.round(3))?.state).toBe('closed');
+    expect((await r.round(3))?.missed).toBe(false);
+    expect(r.fakes.notes.filter(note => note.startsWith('Stepped back after round 3'))).toHaveLength(1);
+  });
+});
+
+describe('an exact retry of the answer that won', () => {
+  test('is the same answer after the run has moved on to the next round, not a refusal', async () => {
+    const r = await toStepBack();
+    await r.ticks(1);
+    const designer = r.fakes.ferretOf(3, 'design');
+    const service = verbs(r);
+    await service.submitDesign({ kind: 'ferret', ferret: designer }, 'd-1', 'F12', DESIGN);
+    r.fakes.end(designer);
+    await r.ticks(3);
+    expect((await r.round(4))?.state).toBe('building');
+    const again = await service.submitDesign({ kind: 'ferret', ferret: designer }, 'd-1', 'F12', DESIGN);
+    expect(again).toEqual({ task: 'F12', round: 3, decision: 'redesign', invariant: INVARIANT });
+    expect(
+      await statusOf(
+        service.submitDesign({ kind: 'ferret', ferret: designer }, 'd-9', 'F12', { ...DESIGN, why: 'else' }),
+      ),
+    ).toBe(409);
   });
 });

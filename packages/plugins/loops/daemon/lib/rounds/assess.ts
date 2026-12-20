@@ -18,6 +18,7 @@ import {
   type JudgeOutcome,
   type Lens,
   type MakeSpecChecks,
+  type NeedMark,
   type PerformanceSpec,
   PerformanceSpecSchema,
   type ReviewPlan,
@@ -304,6 +305,8 @@ export interface JudgementInput {
   readonly nowMs: number;
   /** Verifiers that have not finished: an unfinished verify is a pending review (it can never pass, and blocks auto-merge). */
   readonly pendingReviewers?: readonly string[];
+  /** What the judge saw open at each earlier CHANGES judgement of this run, oldest first (the step back compares two snapshots). */
+  readonly judgedBefore?: readonly (readonly NeedMark[])[];
   /** The design review of this run was already started: the step back fires at most once. */
   readonly stepBackFired?: boolean;
 }
@@ -318,6 +321,10 @@ export interface Judgement {
   /** Whether auto-merge MAY be armed on this judgement (Part C's `mayArmAutoMerge`): never while a review or verify is pending. */
   readonly mayArmAutoMerge: boolean;
 }
+
+/** A need as the step-back comparison reads it. */
+export const markOf = (need: Finding): NeedMark =>
+  need.file === undefined ? { issue: need.issue } : { issue: need.issue, file: need.file };
 
 /** The judge and the breaker over a snapshot of the head. Total on parsed input; an input the judge refuses is a bug, so it throws. */
 export const judgeRound = (input: JudgementInput): Judgement => {
@@ -334,7 +341,8 @@ export const judgeRound = (input: JudgementInput): Judgement => {
   const stepBack =
     trip === null &&
     evaluateStepBack({
-      rounds: input.ledger.rounds.map(round => [...round.needs]),
+      previous: input.judgedBefore ?? [],
+      current: needs.map(markOf),
       fired: input.stepBackFired === true,
     }) !== null;
   const parsed = JudgeInputSchema.parse({

@@ -276,17 +276,30 @@ export const LOOPS_SCHEMA: readonly string[] = [
      ended_at INTEGER NOT NULL,
      board_reason TEXT,
      PRIMARY KEY (task, generation)) WITHOUT ROWID`,
-  // STEP BACK AFTER ROUND 3: the one design review of a run generation. The row is written when the review STARTS (so the rule never
-  // fires twice, even when the review is missed) and the design reviewer's answer fills it in. `round` is the round that was stepped
-  // back from. Keyed (task, generation).
+  // STEP BACK AFTER ROUND 3. `round_judged`: what the judge saw OPEN when it gave a round its CHANGES verdict (issue and file of each
+  // need), written in the transaction that moves the round on; the step-back rule compares two of them. `round_designs`: the one design
+  // review of a run generation, written when the review STARTS (so the rule never fires twice, even when the review is missed) with
+  // the head and visit it was started for; `deadline` is stored when the seat is launched, `launch_failures` counts refusals to start
+  // it. Keyed (task, generation).
+  `CREATE TABLE round_judged (
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     round INTEGER NOT NULL,
+     needs TEXT NOT NULL,
+     PRIMARY KEY (task, generation, round)) WITHOUT ROWID`,
   `CREATE TABLE round_designs (
      task TEXT NOT NULL,
      generation INTEGER NOT NULL,
      round INTEGER NOT NULL,
+     head_sha TEXT NOT NULL,
+     visit INTEGER NOT NULL,
      ferret TEXT,
      decision TEXT CHECK (decision IN (${words(STEP_BACK_DECISIONS)})),
      invariant TEXT,
      why TEXT,
      started_at INTEGER NOT NULL,
+     deadline INTEGER,
+     answered_at INTEGER,
+     launch_failures INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (task, generation)) WITHOUT ROWID`,
 ];

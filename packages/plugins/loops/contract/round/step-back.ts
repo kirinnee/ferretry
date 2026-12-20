@@ -5,18 +5,26 @@
  * (`breaker.ts`) asks "is the loop converging?" and stops; this rule asks "is the approach the problem?" and goes on, so it sits
  * beside the breaker and never replaces it: the breaker is read first and a trip wins.
  *
- * "Different code paths" is decided from the findings alone, over the same input the breaker gets (each completed round's needs after
- * the dampener, oldest first, the last entry being the round just judged):
- *  - none of the round's issue ids repeats one from the round before (a repeat is the breaker's `repeat-need`, and a repeated issue
- *    means the same path is still open, whatever else the round brought), AND
- *  - at least one of its needs names a file the round before did not name.
- * A need with no file is no evidence either way. It fires at most ONCE per run: `fired` says the design review was already started.
- * Pure and total: the same rounds always answer the same way.
+ * "Different code paths" is decided from the OPEN-NEEDS SNAPSHOTS of two judgements: what the judge saw open when it gave the round
+ * before its CHANGES verdict, and what it sees open now (the runner stores each snapshot with the judgement, `round_judged`). It
+ * is NOT read from the breaker's history of newly reported findings: an issue that stays open across rounds is still open in both
+ * snapshots, and it keeps the rule quiet however many newer issues come and go beside it.
+ *  - none of the current open issues is an issue the previous snapshot already held (a carried issue means the same path is still
+ *    open: the breaker's `repeat-need` is that, and a round that reuses ONE id and also brings new needs in new files does not
+ *    fire), AND
+ *  - at least one current need names a file the previous snapshot's needs did not. A need with no file is no evidence either way.
+ * It fires when the judgement is the 3rd (or a later) CHANGES verdict, and at most ONCE per run: `fired` says the design review was
+ * already started. Pure and total: the same snapshots always answer the same way.
  */
-import type { Finding } from './finding.ts';
 
 /** The CHANGES verdict that starts the step back: the 3rd, or a later one when the first 3 did not qualify. */
 export const STEP_BACK_ROUND = 3;
+
+/** What each open need is reduced to for the comparison: its issue and, when it has one, its file. */
+export interface NeedMark {
+  readonly issue: string;
+  readonly file?: string;
+}
 
 /** What a design reviewer answers. */
 export const STEP_BACK_DECISIONS = ['patch', 'redesign'] as const;
@@ -31,32 +39,35 @@ export interface StepBackDecision {
 }
 
 export interface StepBackInput {
-  /** Each completed round's needs after the dampener, oldest first: the breaker's own input. */
-  readonly rounds: readonly (readonly Finding[])[];
+  /** The open-needs snapshots of the judgements BEFORE this one that gave a CHANGES verdict, oldest first. */
+  readonly previous: readonly (readonly NeedMark[])[];
+  /** What is open now, at the judgement being given. */
+  readonly current: readonly NeedMark[];
   /** The design review was already started in this run: the rule never fires twice. */
   readonly fired: boolean;
 }
 
-/** Why it fires: the files the judged round names that the round before did not. */
+/** Why it fires: the files the current needs name that the previous snapshot did not. */
 export interface StepBackTrigger {
   readonly newFiles: readonly string[];
 }
 
-const issuesOf = (round: readonly Finding[]): ReadonlySet<string> => new Set(round.map(need => need.issue));
+const filesOf = (needs: readonly NeedMark[]): ReadonlySet<string> =>
+  new Set(needs.flatMap(need => (need.file === undefined ? [] : [need.file])));
 
-const filesOf = (round: readonly Finding[]): ReadonlySet<string> =>
-  new Set(round.flatMap(need => (need.file === undefined ? [] : [need.file])));
+/** The files `current` names that `before` did not, sorted. */
+export const newFilesOf = (before: readonly NeedMark[], current: readonly NeedMark[]): readonly string[] => {
+  const known = filesOf(before);
+  return [...filesOf(current)].filter(file => !known.has(file)).sort();
+};
 
 /** `null` when the loop goes on with another fix round. Total. */
 export const evaluateStepBack = (input: StepBackInput): StepBackTrigger | null => {
-  const { rounds } = input;
-  const last = rounds.at(-1);
-  const before = rounds.at(-2);
-  if (input.fired || rounds.length < STEP_BACK_ROUND || last === undefined || before === undefined) return null;
-  const earlier = issuesOf(before);
-  if (last.some(need => earlier.has(need.issue))) return null;
-  const known = filesOf(before);
-  const newFiles = [...filesOf(last)].filter(file => !known.has(file)).sort();
+  const before = input.previous.at(-1);
+  if (input.fired || input.previous.length + 1 < STEP_BACK_ROUND || before === undefined) return null;
+  const carried = new Set(before.map(need => need.issue));
+  if (input.current.some(need => carried.has(need.issue))) return null;
+  const newFiles = newFilesOf(before, input.current);
   return newFiles.length === 0 ? null : { newFiles };
 };
 
@@ -66,6 +77,6 @@ export const stepBackBrief = (decision: Pick<StepBackDecision, 'decision' | 'inv
     ? `patch: keep the approach, enforce ${decision.invariant}`
     : `redesign: rebuild around ${decision.invariant}`;
 
-/** The one line the owner reads on the card (and in the rounds panel). */
+/** The one line the owner reads on the task (and in the rounds panel). */
 export const stepBackLine = (round: number, decision: Pick<StepBackDecision, 'decision' | 'invariant'>): string =>
   `Stepped back after round ${String(round)}: ${decision.decision}, invariant: ${decision.invariant}`;

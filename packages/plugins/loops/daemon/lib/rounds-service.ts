@@ -26,6 +26,8 @@ import { LoopsStoreError } from './store.ts';
 export interface RoundsServiceDeps {
   readonly store: RoundStore;
   readonly authority: RoundAuthority;
+  /** The clock a design answer is held to its deadline by. */
+  readonly nowMs?: () => number;
 }
 
 /** Finding ids in number order (fnd-9 before fnd-10). */
@@ -175,20 +177,22 @@ export class RoundsService {
       const { store, authority } = this.deps;
       const round = await store.latestRoundMeta(task);
       if (round === undefined) throw new ApiError(404, `${task} has no round`, 'not-found');
-      const verdict = await authority.mayDesign(caller, task, round.n);
-      if (!verdict.allowed) throw forbidden(verdict.reason);
-      const told = (): DesignAnswer => ({
+      // The answer already given by THIS ferret is read before authority: the run may have moved on to the next round since, and an
+      // exact retry of the call that won is the same answer, never a refusal.
+      const held = await store.designs.of(task, round.generation);
+      const told = (answered: number): DesignAnswer => ({
         task,
-        round: round.n,
+        round: answered,
         decision: request.decision,
         invariant: request.invariant,
       });
-      const held = await store.designs.of(task, round.generation);
-      if (isAnswered(held)) {
+      if (isAnswered(held) && held.ferret === callerKey(caller)) {
         if (held.decision === request.decision && held.invariant === request.invariant && held.why === request.why)
-          return told();
+          return told(held.round);
         throw conflict(`${task} already has a design answer (${held.decision}): the first answer is final`);
       }
+      const verdict = await authority.mayDesign(caller, task, round.n);
+      if (!verdict.allowed) throw forbidden(verdict.reason);
       if (round.state !== 'designing')
         throw conflict(
           `${task} round ${String(round.n)} is ${round.state}: a design answer is taken only while it is designing`,
@@ -197,9 +201,13 @@ export class RoundsService {
         { caller: callerKey(caller), requestId },
         { task, generation: round.generation, round: round.n, ferret: callerKey(caller) },
         request,
+        (this.deps.nowMs ?? Date.now)(),
       );
-      if (!landed) throw conflict(`${task} round ${String(round.n)} cannot take a design answer now`);
-      return told();
+      if (!landed)
+        throw conflict(
+          `${task} round ${String(round.n)} cannot take a design answer now (it is answered, past its time, or its head moved)`,
+        );
+      return told(round.n);
     });
   }
 

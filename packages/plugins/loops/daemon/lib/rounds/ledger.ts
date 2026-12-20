@@ -16,7 +16,7 @@
  */
 import { SELF_CALLER, type Statement, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { z } from 'zod';
-import { BreakerReasonSchema, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
+import { BreakerReasonSchema, type NeedMark, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
 import { type RoundPatch, roundSets } from '../round-store.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 
@@ -94,6 +94,13 @@ export interface StartIntent {
   readonly baseSha: string;
   /** The ferret the launch answered; `null` until it landed. */
   readonly ferret: string | null;
+}
+
+/** What a guarded round write may add: a guard it loses to, and the open-needs snapshot of the CHANGES judgement it records. */
+export interface StepOptions {
+  /** The write lands only when NO row answers this query (an answer that won the race, for a miss). */
+  readonly unless?: { readonly sql: string; readonly params: readonly unknown[] };
+  readonly judged?: readonly NeedMark[];
 }
 
 /** The run generation is still the task's ACTIVE one. Its two parameters: the task, the generation. */
@@ -187,8 +194,10 @@ export class Ledger {
     given: RoundPatch,
     startedAt: number,
     outbox: readonly OutboxEntry[] = [],
+    opts: StepOptions = {},
   ): Promise<boolean> {
     const { sets, params, patch } = roundSets(epoch.task, epoch.n, given);
+    const unless = opts.unless === undefined ? '' : ` AND NOT EXISTS (${opts.unless.sql})`;
     const written = await this.store.write(
       {
         caller: SELF_CALLER,
@@ -197,10 +206,11 @@ export class Ledger {
       },
       [
         {
-          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE ${ROUND_AT} AND ${RUN_ACTIVE}`,
-          params: [...params, ...roundAt(epoch), ...runActive(epoch)],
+          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE ${ROUND_AT} AND ${RUN_ACTIVE}${unless}`,
+          params: [...params, ...roundAt(epoch), ...runActive(epoch), ...(opts.unless?.params ?? [])],
           expectChanges: 1,
         },
+        ...(opts.judged === undefined ? [] : [this.judgedRow(epoch, opts.judged)]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, startedAt)),
       ],
       { entity: 'round', id: epoch.task },
@@ -213,7 +223,12 @@ export class Ledger {
    * holds. The next round opens under the same spec digest. `outbox` is what the decision tells (the step back), stored in the same
    * transaction.
    */
-  async advance(epoch: Epoch, at: number, outbox: readonly OutboxEntry[] = []): Promise<boolean> {
+  async advance(
+    epoch: Epoch,
+    at: number,
+    outbox: readonly OutboxEntry[] = [],
+    judged?: readonly NeedMark[],
+  ): Promise<boolean> {
     const written = await this.store.write(
       {
         caller: SELF_CALLER,
@@ -231,6 +246,7 @@ export class Ledger {
                   VALUES (?, ?, 'building', ?, ?, ?) ON CONFLICT (task, n) DO NOTHING`,
           params: [epoch.task, epoch.n + 1, at, epoch.generation, epoch.spec],
         },
+        ...(judged === undefined ? [] : [this.judgedRow(epoch, judged)]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, at)),
       ],
       { entity: 'round', id: epoch.task },
@@ -283,6 +299,15 @@ export class Ledger {
     );
     // A replay of this generation's ending is somebody else's ending (a stop racing a pass): not ours.
     return written.ok && !written.value.replayed;
+  }
+
+  /** The snapshot of what the judge saw open at a CHANGES verdict, kept per round (a round judged again replaces it). */
+  private judgedRow(epoch: Epoch, needs: readonly NeedMark[]): Statement {
+    return {
+      sql: `INSERT INTO round_judged (task, generation, round, needs) VALUES (?, ?, ?, ?)
+              ON CONFLICT (task, generation, round) DO UPDATE SET needs = excluded.needs`,
+      params: [epoch.task, epoch.generation, epoch.n, JSON.stringify(needs)],
+    };
   }
 
   // ── the open-needs view ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -373,7 +398,14 @@ export class Ledger {
    * active at its generation and the round is not closed. `false` says it was not (the caller stops the ferret it started,
    * which nothing else knows).
    */
-  async launched(intent: StartIntent, ferret: string, lead: string, at: number): Promise<boolean> {
+  async launched(
+    intent: StartIntent,
+    ferret: string,
+    lead: string,
+    at: number,
+    /** For a design reviewer: the ONE time limit of its review, stored with its seat. */
+    deadline?: number,
+  ): Promise<boolean> {
     const open = `${RUN_ACTIVE} AND EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND generation = ? AND state != 'closed')`;
     const where = [intent.task, intent.generation, intent.task, intent.round, intent.generation];
     const written = await this.store.write(
@@ -404,6 +436,14 @@ export class Ledger {
           ],
           expectChanges: 1,
         },
+        ...(deadline === undefined
+          ? []
+          : [
+              {
+                sql: `UPDATE round_designs SET deadline = ? WHERE task = ? AND generation = ? AND deadline IS NULL`,
+                params: [deadline, intent.task, intent.generation],
+              },
+            ]),
       ],
       { entity: 'round', id: intent.task },
     );

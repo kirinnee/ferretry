@@ -10,6 +10,7 @@ import {
   stepBackBrief,
   stepBackLine,
   type Finding,
+  type NeedMark,
 } from '../../../../contract/index.ts';
 import { finding, sha } from './support.ts';
 
@@ -24,70 +25,113 @@ const a = need('a', 'src/a.ts');
 const b = need('b', 'src/b.ts');
 const c = need('c', 'src/c.ts');
 
-const rule = (rounds: readonly (readonly Finding[])[], fired = false) => evaluateStepBack({ rounds, fired });
+/** What the rule reads of a need: its issue and its file. */
+const mark = (each: Finding): NeedMark =>
+  each.file === undefined ? { issue: each.issue } : { issue: each.issue, file: each.file };
+const rule = (previous: readonly (readonly Finding[])[], current: readonly Finding[], fired = false) =>
+  evaluateStepBack({ previous: previous.map(each => each.map(mark)), current: current.map(mark), fired });
 
 describe('evaluateStepBack: when the 3rd CHANGES verdict is in different code paths', () => {
+  /** `previous` and `current` are the OPEN-NEEDS snapshots of the judgements before this one and of this one. */
   const table: readonly {
     readonly name: string;
-    readonly rounds: readonly (readonly Finding[])[];
+    readonly previous: readonly (readonly Finding[])[];
+    readonly current: readonly Finding[];
     readonly fired?: boolean;
     readonly newFiles: readonly string[] | null;
   }[] = [
-    { name: 'round 3 with all-new issues in a new file fires', rounds: [[a], [b], [c]], newFiles: ['src/c.ts'] },
+    {
+      name: 'round 3 with all-new issues in a new file fires',
+      previous: [[a], [b]],
+      current: [c],
+      newFiles: ['src/c.ts'],
+    },
     {
       name: 'a later round fires too when the first three did not',
-      rounds: [[a], [a], [b], [c]],
+      previous: [[a], [a], [b]],
+      current: [c],
       newFiles: ['src/c.ts'],
     },
     {
       name: 'new issues that name several new files list them sorted',
-      rounds: [[a], [b], [need('z', 'src/z.ts'), need('y', 'src/y.ts')]],
+      previous: [[a], [b]],
+      current: [need('z', 'src/z.ts'), need('y', 'src/y.ts')],
       newFiles: ['src/y.ts', 'src/z.ts'],
     },
     {
       name: 'a file-less need beside a new-file need still fires on the file',
-      rounds: [[a], [b], [need('f', undefined), c]],
+      previous: [[a], [b]],
+      current: [need('f', undefined), c],
       newFiles: ['src/c.ts'],
     },
-    { name: 'only two rounds: not the 3rd CHANGES verdict', rounds: [[a], [b]], newFiles: null },
-    { name: 'no rounds at all', rounds: [], newFiles: null },
+    { name: 'only two judgements: not the 3rd CHANGES verdict', previous: [[a]], current: [b], newFiles: null },
+    { name: 'no earlier judgement at all', previous: [], current: [a], newFiles: null },
     {
-      name: 'round 3 repeats an issue of round 2: the breaker owns repeats',
-      rounds: [[a], [b], [need('b3', 'src/c.ts', 'I-b')]],
+      name: 'round 3 repeats an issue still open from round 2: the breaker owns repeats',
+      previous: [[a], [b]],
+      current: [need('b3', 'src/c.ts', 'I-b')],
       newFiles: null,
     },
     {
       name: 'round 3 reuses ONE id AND brings new needs in new files: the repeated issue means the same path is still open',
-      rounds: [[a], [b], [need('b3', 'src/b.ts', 'I-b'), c, need('d', 'src/d.ts')]],
+      previous: [[a], [b]],
+      current: [need('b3', 'src/b.ts', 'I-b'), c, need('d', 'src/d.ts')],
       newFiles: null,
     },
     {
+      name: 'an issue carried open across several rounds keeps the rule quiet when a newer issue comes and one resolves (A stays, B closes, C is new)',
+      previous: [[a], [a, b]],
+      current: [a, c],
+      newFiles: null,
+    },
+    {
+      name: 'a carried issue still open from round 1 keeps it quiet however many new ones come',
+      previous: [[a], [a, b]],
+      current: [a, c, need('d', 'src/d.ts')],
+      newFiles: null,
+    },
+    {
+      name: 'the older issue was resolved too: everything open is new, so it fires',
+      previous: [[a], [a, b]],
+      current: [c],
+      newFiles: ['src/c.ts'],
+    },
+    {
       name: 'all-new issues but only the files round 2 already named',
-      rounds: [[a], [b], [need('b2', 'src/b.ts')]],
+      previous: [[a], [b]],
+      current: [need('b2', 'src/b.ts')],
       newFiles: null,
     },
     {
       name: 'all-new issues with file-less needs only are no evidence',
-      rounds: [[a], [b], [need('f', undefined)]],
+      previous: [[a], [b]],
+      current: [need('f', undefined)],
       newFiles: null,
     },
-    { name: 'an empty judged round names nothing', rounds: [[a], [b], []], newFiles: null },
-    { name: 'the rule already fired in this run: never twice', rounds: [[a], [b], [c]], fired: true, newFiles: null },
+    { name: 'nothing open names nothing', previous: [[a], [b]], current: [], newFiles: null },
+    {
+      name: 'the rule already fired in this run: never twice',
+      previous: [[a], [b]],
+      current: [c],
+      fired: true,
+      newFiles: null,
+    },
     {
       name: 'a file that only round 1 named is new compared with the round BEFORE',
-      rounds: [[a], [b], [need('a3', 'src/a.ts')]],
+      previous: [[a], [b]],
+      current: [need('a3', 'src/a.ts')],
       newFiles: ['src/a.ts'],
     },
   ];
   for (const row of table)
     test(row.name, () => {
-      const out = rule(row.rounds, row.fired ?? false);
+      const out = rule(row.previous, row.current, row.fired ?? false);
       if (row.newFiles === null) should(out).be.null();
       else should(out?.newFiles).eql(row.newFiles);
     });
 
-  test('it is pure and total: the same rounds always answer the same way', () => {
-    should(rule([[a], [b], [c]])).eql(rule([[a], [b], [c]]));
+  test('it is pure and total: the same snapshots always answer the same way', () => {
+    should(rule([[a], [b]], [c])).eql(rule([[a], [b]], [c]));
     should(STEP_BACK_ROUND).equal(3);
   });
 });

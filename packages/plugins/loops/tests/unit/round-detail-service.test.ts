@@ -72,6 +72,11 @@ describe('the read-only detail service', () => {
       invariant: null,
       why: null,
       startedAt: 1,
+      headSha: 'a'.repeat(40),
+      visit: 1,
+      deadline: null,
+      answeredAt: null,
+      launchFailures: 0,
     };
     expect((await r.service.show('F12')).stepBack).toBeNull();
     expect((await outcome(r))?.outcome).toBe('waiting');
@@ -85,6 +90,11 @@ describe('the read-only detail service', () => {
       invariant: 'one owner per row',
       why: 'three doors',
       startedAt: 1,
+      headSha: 'a'.repeat(40),
+      visit: 1,
+      deadline: null,
+      answeredAt: 5,
+      launchFailures: 0,
     };
     expect((await r.service.show('F12')).stepBack).toEqual({
       afterRound: 3,
