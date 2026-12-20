@@ -766,7 +766,7 @@ export function SessionTerminalDeck({
   const linkOf = (id: string): TerminalLinkState => (id in endedTerminals ? 'ended' : (link[id] ?? 'idle'));
   const workspace = useWorkspaceInstanceList(
     'terminals.terminals',
-    listed.map(item => terminalInstance(item, linkOf(item.id) === 'ended')),
+    listed.map(item => terminalInstance(item, linkOf(item.id) === 'ended', linkOf(item.id))),
     {
       select: setActiveId,
       // The tab's × goes through the SAME close as the toolbar: one ask, only when a ferret or a job is using the shell.

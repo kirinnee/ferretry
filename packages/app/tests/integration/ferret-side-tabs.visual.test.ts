@@ -214,7 +214,8 @@ describe('the ferret page’s side panel at a desk', () => {
           expect(labels).not.toContain(kind);
         await tab.locator('[data-phone-new-tab]').click();
         const choices = await tab.getByRole('menuitem').allTextContents();
-        for (const kind of ['Terminal', 'Browser', 'Files', 'Queue', 'Warden', 'MCP']) expect(choices).toContain(kind);
+        for (const kind of ['New terminal', 'New page', 'Files', 'Queue', 'Warden', 'MCP'])
+          expect(choices.map(choice => choice.trim())).toContain(kind);
         await tab.keyboard.press('Escape');
         const rowHeight = await widthOf(tab, '[data-side-tab-row]');
         expect(rowHeight).toBeGreaterThan(0);

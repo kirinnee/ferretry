@@ -68,7 +68,6 @@ const ASIDE = '[data-ferret-side]';
 
 const openMorePanel = async (tab: Page, label: string): Promise<void> => {
   await tab.locator('[data-phone-new-tab]').click();
-  await tab.getByRole('menuitem', { name: 'More panels…', exact: true }).click();
   await tab.getByRole('menuitem', { name: label, exact: true }).click();
 };
 
