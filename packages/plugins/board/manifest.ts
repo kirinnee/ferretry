@@ -29,7 +29,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
-import { LoopsWatchStartedV1 } from '@ferretry/plugin-loops/contract';
+import { LoopsPort, LoopsWatchStartedV1 } from '@ferretry/plugin-loops/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
   BOARD_SKIPPED_AUDIT,
@@ -126,7 +126,8 @@ export default definePlugin({
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): reopen and done delivery, nudges, alerts and the transcript tail. Off: held with a warning.
-  uses: { projects: ProjectsPort, conversation: ConversationPort },
+  // Loops (optional, E17): the detail's rounds and watch sections read its routes and its contract; off: the sections are empty.
+  uses: { projects: ProjectsPort, conversation: ConversationPort, loops: LoopsPort },
   provides: { board: BoardPort },
 
   actions: {

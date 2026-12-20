@@ -43,6 +43,7 @@ import {
   type TaskResponse,
   type TaskStartResponse,
   type TaskView,
+  type WorkSpecResponse,
   boardErr,
   boardOk,
   WORK_LANES,
@@ -53,6 +54,7 @@ import {
 } from '../../contract/index.ts';
 import type { BoardPort, BoardWriteError, LaneWriteError } from './board-client.ts';
 import { isPrivateTask } from './board-human.ts';
+import type { WorkLoopsRead } from './work-detail-client.ts';
 import { laneNamed, showsCategory } from './board-work-lanes.ts';
 import {
   laneKeyOf,
@@ -1139,6 +1141,20 @@ export class DaemonBoardStore {
       }
     }
     return boardOk(answer.value.card);
+  }
+
+  /** What a Work task's loops hold, read from the machine that owns it. */
+  workLoops(machine: DaemonConnection, id: TaskId): Promise<WorkLoopsRead> {
+    return this.#port.workLoops(machine, id);
+  }
+
+  /** The owner's yes to a task's spec; the task itself moves when the feed says so. */
+  approveSpec(
+    machine: DaemonConnection,
+    id: TaskId,
+    version?: number,
+  ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> {
+    return this.#port.approveSpec(machine, id, version);
   }
 
   /** Starts a new ferret on the task on the machine that holds it; the task itself moves when the feed says so. */

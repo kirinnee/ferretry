@@ -21,6 +21,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { heldRead, peekHeld, type HeldReadClient } from '@ferretry/kernel/manifest';
 import { type BoardServerQuery, type BoardUnit, changesParams, countsParams, findParams } from './board-model.ts';
 import type { DaemonConnection } from './machine.ts';
+import { type WorkLoopsRead, clientWorkLoops } from './work-detail-client.ts';
 import {
   type BoardErrorCode,
   BoardErrorCodeSchema,
@@ -131,6 +132,14 @@ export interface BoardPort {
   ): Promise<BoardResult<TaskResponse, BoardWriteError>>;
   /** Starts a NEW ferret on the task, as the owner (`POST /v1/board/cards/:cardId/start`). */
   start(daemon: DaemonConnection, id: TaskId, key?: string): Promise<BoardResult<TaskStartResponse, BoardWriteError>>;
+  /** What a Work task's loops hold (its latest round, its run, its watch); any part `null` when the daemon has none. */
+  workLoops(daemon: DaemonConnection, id: TaskId): Promise<WorkLoopsRead>;
+  /** The owner's yes to a task's spec (`POST .../spec/approve`); the refusal comes back as a value. */
+  approveSpec(
+    daemon: DaemonConnection,
+    id: TaskId,
+    version?: number,
+  ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
   /** Opens a task the owner writes, on the machine that will hold it. */
   create(
     daemon: DaemonConnection,
@@ -306,6 +315,8 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       writeError,
       'the daemon answered with a start this app cannot read',
     ),
+  workLoops: async (_daemon, id) => await clientWorkLoops(client)(id),
+  approveSpec: async (_daemon, id, version) => await approveSpec(client, id, version),
   create: async (_daemon, request) => {
     const checked = CardCreateRequestSchema.safeParse(request);
     if (!checked.success) return boardErr(writeError(0, checked.error.message, 'invalid'));

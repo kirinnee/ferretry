@@ -5,7 +5,7 @@
  * who and where), then the task read top to bottom as an agenda task reads — the status, then premise and context
  * as two tinted blocks, the ask, How to test as a numbered list (its boxes are a reading aid), the brief, the terms
  * (each also a tap tip, drawn by the prose view wherever a text uses it) — then the plain headed sections and a timeline. Nothing folds.
- * The owner has NO hand controls here: no lane menu, no Done, no Not good, no Reopen, no dependency form, no
+ * The one hand control is the owner's yes on a spec that waits for it (Work tasks: `work-sections.tsx`). The owner has NO other hand controls here: no lane menu, no Done, no Not good, no Reopen, no dependency form, no
  * comment box, no reparent or drop. The board runs itself and the owner answers where a task asks, in the agenda;
  * a ferret is spoken to in its own chat ("Open chat"). The only buttons are reading aids: Open chat, Copy link,
  * and links to the agenda items, sub-cards and sessions. A side drawer on a wide screen and a full-screen page on
@@ -32,6 +32,9 @@ import type { RunningOnMachine } from '../../lib/board-model.ts';
 import type { FerretNames } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
+import { useWorkLoops } from '../../hooks/use-work-detail.ts';
+import { roundsView, specView, triageView, watchView } from '../../lib/work-detail.ts';
+import { WorkSections } from './work-sections.tsx';
 import { agendaAskPath, boardPath, ferretPath } from '../../lib/paths.ts';
 import { taskProse, termedProse } from '../prose.tsx';
 import { TaskReferences } from '../task-references.tsx';
@@ -231,6 +234,16 @@ function DetailBody({
   const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const asks = useTaskAsks(store, machine.connection, task);
   const firstPr = task.links.prs[0] ?? null;
+  const { loops } = useWorkLoops(store, machine.connection, task);
+  const work = useMemo(
+    () => ({
+      triage: triageView(task.work),
+      spec: specView(task, now),
+      rounds: task.work === undefined ? null : roundsView(loops.rounds, loops.run),
+      watch: watchView(loops.watch, now),
+    }),
+    [task, loops, now],
+  );
 
   const copyLink = (): void => {
     const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
@@ -344,6 +357,14 @@ function DetailBody({
             <TermsTable terms={task.terms} />
           </DetailSection>
         )}
+        <WorkSections
+          onApprove={version => store.approveSpec(machine.connection, task.id, version)}
+          rounds={work.rounds}
+          spec={work.spec}
+          task={task}
+          triage={work.triage}
+          watch={work.watch}
+        />
       </div>
 
       {children.length === 0 ? null : (
