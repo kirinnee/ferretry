@@ -144,6 +144,50 @@ describe('pair --open', () => {
   });
 });
 
+describe('pair --host', () => {
+  it('should mint the host set under --host', async () => {
+    // Arrange + Act
+    const { code, gateway } = run(['--host', '--no-wait']);
+    await code;
+
+    // Assert
+    should(gateway.mintedWith).eql(['host']);
+  });
+
+  it('should refuse --phone or --laptop beside --host and mint nothing: a host is not a device', async () => {
+    for (const flag of ['--phone', '--laptop']) {
+      // Arrange + Act
+      const { code, errors, gateway } = run(['--host', flag, '--no-wait']);
+
+      // Assert
+      should(await code).equal(1);
+      should(errors.join('')).containEql('not a device');
+      should(gateway.minted).equal(0);
+    }
+  });
+});
+
+describe('pair --host --worker', () => {
+  it('should mint a worker code, never a host-only one, when both flags are named', async () => {
+    // Arrange + Act
+    const { code, gateway } = run(['--host', '--worker', '--no-wait']);
+    await code;
+
+    // Assert
+    should(gateway.mintedKinds).eql(['worker']);
+  });
+
+  it('should send a form beside --host --worker as written, so the daemon refuses it', async () => {
+    // Arrange + Act
+    const { code, gateway } = run(['--host', '--worker', '--phone', '--no-wait']);
+    await code;
+
+    // Assert
+    should(gateway.mintedKinds).eql(['worker']);
+    should(gateway.mintedForm).eql(['phone']);
+  });
+});
+
 describe('pair --phone | --laptop', () => {
   it('should say nothing about the form unless asked, so the daemon reads a laptop', async () => {
     const { code, gateway } = run(['--no-wait']);

@@ -213,6 +213,23 @@ describe('webhook registration', () => {
     expect(w.secrets.size).toBe(0);
   });
 
+  test('a repository present with no readable remote keeps its project’s hooks: it may be the one they belong to', async () => {
+    const w = world();
+    await w.service.enable(P1, 'octo', 'widgets');
+    w.list([
+      {
+        ...project,
+        repos: [{ path: '.' }, { path: 'other', provider: 'github', remote: 'https://github.com/octo/other' }],
+      },
+    ]);
+    await w.service.retireUnlisted();
+    expect(w.file()?.hooks).toHaveLength(1);
+    expect(w.calls.some(call => call.method === 'DELETE')).toBe(false);
+    w.list([{ ...project, repos: [{ path: 'other', provider: 'github', remote: 'https://github.com/octo/other' }] }]);
+    await w.service.retireUnlisted();
+    expect(w.file()?.hooks).toEqual([]);
+  });
+
   test('a project the list no longer names is left to its removal event, not read as a dropped repository', async () => {
     const w = world();
     await w.service.enable(P1, 'octo', 'widgets');

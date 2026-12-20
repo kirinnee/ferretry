@@ -7,6 +7,7 @@ summary: Declared gaps in the security model, one row each.
 
 | Gap                                                                                                                   | Where it is declared                                                             |
 | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| A linked Tail host's key sits in a `0600` file on its machine, not in a non-extractable store like a phone's          | [pairing](../pairing.md#pairing-a-host)                                          |
 | Code in the app has full access on every unlocked machine                                                             | [zero-trust](../design/zero-trust.md)                                            |
 | On a ferret set to `allow-once`, an unlocked `fleet.use` device can run an MCP App's tool with no person looking      | [grants](../grants.md#declared-gaps)                                             |
 | A refusal before a route runs (no credential, switched-off grant, missing step-up) isn't in the audit log             | [audit](../audit.md)                                                             |
