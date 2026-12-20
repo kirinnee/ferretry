@@ -2799,6 +2799,18 @@ still holding more than 2 MiB for (one catch-up plus a buffer) is closed
 with `1013 sync reader fell behind`, like the event stream; a frame that is not understood is `1008 sync frame not
 understood`, a binary one `1003`, and a sixty-fifth object `1008 too many sync objects followed at once`.
 
+**What the device keeps.** One row per object per daemon (`packages/app/src/sync/cache.ts`): value, version, whether the page
+is the whole state (`more`) and the gaps the source reported, written together in one transaction, so a resume point is
+never newer than the value it stands for and a partial page is never drawn as complete after a reload. **Every row is sealed**
+with the held reads' own vault (AES-GCM, a non-extractable key per daemon; additional data = daemon id and the row's name),
+and the version, size and last use are the only clear fields; docs/security/sync-cache.md owns what that protects and what it
+does not. **A version never goes backwards by number alone:** the cache compares inside its transaction and an older reset
+replaces a newer held view only when the daemon said so explicitly, by answering a `from` with a reset at an earlier version
+or another epoch. A wipe of the machine's held store (unpair, refusal, standing change) wipes these rows, the in-memory values
+and the echo texts, starts a new generation (a load or a write across it is dropped) and asks every followed object again as
+new. A stream refused with `unlock_required` is not redialled on a clock: it waits for a wake or a retry. The device's bounds
+are in `packages/app/src/sync/limits.ts`.
+
 **No compression.** A frame is sealed as plain JSON. The relay sees every record's size, and compressing before
 sealing would make those sizes depend on what is in the object (the length side channel §14 names for terminal output).
 
