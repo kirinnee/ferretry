@@ -106,9 +106,7 @@ const markTopRow = async (tab: Page): Promise<number> =>
   await tab.evaluate(() => {
     const viewport = document.querySelector('.fy-transcript') as HTMLElement;
     const top = viewport.getBoundingClientRect().top;
-    const rows = [
-      ...document.querySelectorAll('.fy-transcript-content > :not(.fy-transcript-history)'),
-    ] as HTMLElement[];
+    const rows = [...document.querySelectorAll('.fy-transcript-content [data-transcript-kind]')] as HTMLElement[];
     const row = rows.find(candidate => candidate.getBoundingClientRect().bottom > top + 40) as HTMLElement;
     (window as unknown as { __row: HTMLElement }).__row = row;
     return row.getBoundingClientRect().top;
