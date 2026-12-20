@@ -6,6 +6,7 @@ import type { RunnerHandle, RunSpec } from '@ferretry/core-ferrets/contract';
 import type { CodexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { FakeAppServer, fakeProxy } from '../support/fake-app-server.ts';
 import { registeredCodex } from '../support/registered.ts';
+import { realClock } from '../support/ports.ts';
 
 async function until(predicate: () => boolean | Promise<boolean>): Promise<void> {
   const deadline = AbortSignal.timeout(10_000);
@@ -19,7 +20,7 @@ test('a refused resume bounds each draft read while the shared connection retrie
   const dir = await mkdtemp(join(tmpdir(), 'codex-draft-refused-'));
   const server = await FakeAppServer.start(join(dir, 'app.sock'));
   const proxy = fakeProxy(server);
-  const box = registeredCodex(proxy.port.start);
+  const box = registeredCodex(proxy.port.start, realClock());
   const threadId = 'native-refused';
   server.addThread(threadId);
   server.refusing.set('thread/resume', { code: -32600, message: 'rollout not ready' });

@@ -8,7 +8,7 @@ import { catalogSpawn, type Started } from './catalog-child.ts';
 import daemon from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 
-export function registeredCodex(proxyStart?: SpawnPort['start']) {
+export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelPorts['clock']) {
   const home = mkdtempSync(join(tmpdir(), 'fy-codex-r1-'));
   const oldHome = process.env.FY_HOME;
   process.env.FY_HOME = home;
@@ -218,7 +218,7 @@ export function registeredCodex(proxyStart?: SpawnPort['start']) {
         return await fn({ text: s => s.replaceAll('fixture-sensitive', '[redacted]') });
       },
     },
-    clock: {
+    clock: clock ?? {
       now: () => at,
       nowMs: () => nowMs,
       after: () => () => undefined,
