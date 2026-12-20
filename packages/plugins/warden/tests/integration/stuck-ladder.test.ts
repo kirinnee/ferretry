@@ -24,7 +24,7 @@ function world(
     readonly config?: unknown;
     /** These cases exercise resume/stop; the rolling restart rung has its own case. */
     readonly restartRung?: boolean;
-    readonly restartRefusal?: 'machine' | 'login' | 'folder' | 'unreadable' | 'cause' | 'owner-stop';
+    readonly restartRefusal?: 'machine' | 'login' | 'folder' | 'unreadable' | 'cause' | 'owner-stop' | 'start-fails';
     /** Something of the owner's is open on the ferret. */
     readonly held?: boolean;
     /** The ferret has a lead; `false`: it is a top-level ferret and the owner is told instead. */
@@ -197,6 +197,17 @@ function world(
     settings.decided?.(stopped ? 'relaunching' : 'running');
     if (!stopped) return { ok: true, value: id };
     const answer = await resume(id, message, settings);
+    if (answer.ok && options.restartRefusal === 'start-fails') {
+      const target = await ferrets.get(id);
+      if (target === undefined) throw Error('missing fixture ferret');
+      ferrets.add({
+        ...target,
+        state: 'stopped',
+        cause: { kind: 'start_failed' },
+        finishedAt: new Date(fake.clock.nowMs()).toISOString() as never,
+      });
+      return { ok: false, error: { code: 'failed', reason: 'the new harness failed to start' } };
+    }
     if (answer.ok) {
       ferrets.relaunch(id);
       subsystem.launched(id);
@@ -495,6 +506,22 @@ describe('a ferret that ignores Escape', () => {
       should(w.ferrets.stops).eql([]);
     }
   });
+});
+
+it('a failed ordinary start is left stopped by auto-revive too, with one attempt and one lead word', async () => {
+  const w = world({
+    restartRung: true,
+    restartRefusal: 'start-fails',
+    config: { enabled: true, mayActAlone: { kill: false } },
+  });
+  await w.pass(60 * 60);
+  await w.sweep();
+  should(w.ferrets.resumes.filter(r => r.ferret === 'f1')).have.length(1);
+  should(w.ferrets.stops).have.length(1);
+  should((await w.ferrets.get(ferretId('f1')))?.state).equal('stopped');
+  const told = await w.typedTo('boss');
+  should(told).have.length(1);
+  should(told[0]).containEql('could not be started again');
 });
 
 it('conditionally stops and ordinarily resumes once, ending the episode while its budget survives a daemon restart', async () => {
