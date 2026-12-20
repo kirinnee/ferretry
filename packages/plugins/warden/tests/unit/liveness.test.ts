@@ -340,6 +340,24 @@ describe('what Terminals says a live child is', () => {
     should(afterGone.ledger.subprocessSince).equal(at(210));
   });
 
+  it('should not hand an old age to the same process id after a long time in which no look could read it', () => {
+    // Arrange: seen once, then every look fails, so the episode stays open
+    const key = 'pid:7';
+    const fold = (from: LivenessTrack | undefined, sample: LivenessSample, seconds: number) =>
+      foldLivenessSample(from, sample, 1, NOW + seconds * 1_000);
+    const unread = fold(fold(undefined, { subprocessAlive: true, subprocessKey: key }, 0), {}, 600);
+
+    // Act
+    const soon = fold(unread, { subprocessAlive: true, subprocessKey: key }, 900);
+    const late = fold(unread, { subprocessAlive: true, subprocessKey: key }, 901);
+
+    // Assert
+    should(unread.ledger.subprocessSince).equal(at(0));
+    should(soon.ledger.subprocessSince).equal(at(0));
+    should(late.ledger).match({ subprocessSince: at(901), subprocessKey: key, lastRealChildAt: at(901) });
+    should(late.realChild).eql({ key, since: at(901), seenAt: at(901) });
+  });
+
   it('should end the episode when a real command becomes a footer, and when a footer becomes a real command', () => {
     // Arrange
     const real = foldLivenessSample(undefined, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW);

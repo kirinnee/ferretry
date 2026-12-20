@@ -154,14 +154,11 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
   // The harness says it is working right now ("esc to interrupt", its clock): a command it is waiting on is not a wedge to flag.
   const workedAt = instantMs(ledger.lastActiveWorkAt);
   const showsWork = workedAt !== undefined && nowMs - workedAt <= activeWithin * 1_000;
-  // The harness's background-terminal footer, with no concrete command beside it, is shells at rest after the turn ended — not a command
-  // awaited. A real child (a pid Terminals named) is never that, whatever footer is painted: it keeps the normal rule.
+  // The harness's background-terminal footer, with no concrete command beside it, is shells at rest — not a command awaited, in any turn
+  // state. A real child (a pid Terminals named) is never that, whatever footer is painted: it keeps the normal rule.
   const footerAt = instantMs(ledger.lastFooterOnlyAt);
   const backgroundAtRest =
-    options.turnState === 'your-turn' &&
-    footerAt !== undefined &&
-    nowMs - footerAt <= activeWithin * 1_000 &&
-    (realAt === undefined || realAt < footerAt);
+    footerAt !== undefined && nowMs - footerAt <= activeWithin * 1_000 && (realAt === undefined || realAt < footerAt);
   // BOUNDED, NEVER FOR EVER: a visibly working command, or one left running after the turn, is waited out longer, up to a cap. The same
   // screen over the same live child for that long is a hung tool, whatever indicator the pane still paints.
   const patient = showsWork || options.turnState === 'your-turn';

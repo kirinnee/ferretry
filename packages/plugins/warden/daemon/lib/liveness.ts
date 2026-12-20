@@ -218,7 +218,9 @@ export function foldLivenessSample(
     !missedLook &&
     base.ledger.subprocessSince !== undefined &&
     (sample.subprocessKey === undefined) !== (base.ledger.subprocessKey === undefined);
-  const episodeOpen = sample.subprocessAlive !== false && !otherCommand && !otherKind;
+  // The key is a process id: unseen for longer than REAL_CHILD_RESUME_MS it may name another process, so its open episode is over too.
+  const expired = realChild && base.ledger.subprocessKey !== undefined && !(nowMs - realSeenMs <= REAL_CHILD_RESUME_MS);
+  const episodeOpen = sample.subprocessAlive !== false && !otherCommand && !otherKind && !expired;
   const commandKey = sample.subprocessKey ?? (episodeOpen ? base.ledger.subprocessKey : undefined);
   const known = base.realChild;
   const resumed =

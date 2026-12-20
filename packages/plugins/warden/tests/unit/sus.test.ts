@@ -385,7 +385,7 @@ describe('a ferret that is plainly working is not stuck in a command', () => {
     should(susFindings(frozenSpinner(4_000), NOW, { ...stuck, susSubprocessSeconds: 5_000 })).be.empty();
   });
 
-  it('should not flag a footer-only child (no concrete command) after the turn ended, however long it runs', () => {
+  it('should not flag a footer-only child (no concrete command) in any turn state, however long it runs', () => {
     // Arrange
     const idle: WardenLivenessLedger = {
       lastSubprocessAt: ago(5),
@@ -397,10 +397,9 @@ describe('a ferret that is plainly working is not stuck in a command', () => {
 
     // Act / Assert
     should(susFindings(idle, NOW, { ...stuck, turnState: 'your-turn' })).be.empty();
-    // Mid-turn the footer is no proof the command is at rest: it can be the one awaited
-    should(susFindings(idle, NOW, { ...stuck, turnState: 'working' }).map(finding => finding.kind)).eql([
-      'sus_subprocess',
-    ]);
+    // Mid-turn too: a command Terminals can see always carries its process id, so a footer alone proves none is awaited
+    should(susFindings(idle, NOW, { ...stuck, turnState: 'working' })).be.empty();
+    should(susFindings(idle, NOW, { ...stuck, turnState: undefined })).be.empty();
     // A footer last seen long ago says nothing about now
     should(
       susFindings({ ...idle, lastFooterOnlyAt: ago(500) }, NOW, { ...stuck, turnState: 'your-turn' }).map(
