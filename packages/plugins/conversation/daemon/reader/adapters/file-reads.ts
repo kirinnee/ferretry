@@ -488,7 +488,7 @@ export class FileTranscriptReads
     const after = await where.handle.stat().catch(() => undefined);
     if (
       after === undefined ||
-      after.size < revision[1] ||
+      after.size < Math.max(revision[1], read.end) ||
       (after.size === revision[1] && after.mtimeMs !== revision[2]) ||
       this.runtime.handle(where.token) !== where.handle ||
       this.runtime.released(ferret, generation)
