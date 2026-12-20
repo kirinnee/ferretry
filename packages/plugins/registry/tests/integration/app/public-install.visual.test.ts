@@ -111,12 +111,15 @@ for (const width of [390, 1280])
             expect(await page.locator('[data-registry-confirm]').innerText()).toContain(
               'npx -y @example/weather@2.3.4 --mode=read-only',
             );
+            expect(await page.locator('[data-review-line^="REGION suggestion"] .font-mono').innerText()).toBe('west');
           }
+          if (kind === 'error') expect(await page.locator('[data-public-mcp-note]').count()).toBe(0);
           if (kind === 'signed') expect(await page.locator('[data-registry-first-seen]').count()).toBe(1);
-          if (kind === 'skill')
-            expect(await page.locator('[data-registry-sheet="public-install"]').innerText()).toContain(
-              'main, at commit bbbbbbb',
-            );
+          if (kind === 'skill') {
+            const text = await page.locator('[data-registry-sheet="public-install"]').innerText();
+            expect(text).toContain('main, at commit bbbbbbb');
+            expect(text).toContain('notes · commit bbbbbbb');
+          }
           if (shots !== '') await page.screenshot({ path: join(shots, `public-${kind}-${width}-${mode}.png`) });
           if (kind === 'mcp') {
             await page.locator('[data-registry-install]').click();

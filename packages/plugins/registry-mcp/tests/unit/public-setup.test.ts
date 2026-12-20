@@ -47,7 +47,11 @@ describe('public MCP exact-version interpretation', () => {
     const result = read({ packages: [pkg({ environmentVariables: [{ name: 'OPTION', placeholder: 'read-only' }] })] });
     expect(result.kind).toBe('setup');
     if (result.kind !== 'setup') throw new Error(result.sentence);
-    expect(result.review[0]?.text).toBe('read-only\nShown only; never filled in automatically.');
+    expect(result.review[0]).toEqual({
+      label: 'OPTION suggestion · Shown only. Never filled in for you.',
+      text: 'read-only',
+      document: false,
+    });
     expect(JSON.stringify(result.setup)).not.toContain('read-only');
   });
   test('asks by encoded name and exact version, never latest', () => {

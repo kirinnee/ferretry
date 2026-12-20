@@ -54,7 +54,7 @@ const preview = RegistryInstallPreviewSchema.parse({
     : [
         { label: 'Starts', text: 'npx -y @example/weather@2.3.4 --mode=read-only', document: false },
         { label: 'Network host', text: 'weather.example.org', document: false },
-        { label: 'REGION suggestion', text: 'west\nShown only; never filled in automatically.', document: false },
+        { label: 'REGION suggestion · Shown only. Never filled in for you.', text: 'west', document: false },
       ],
   secrets: [],
   warnings: [],

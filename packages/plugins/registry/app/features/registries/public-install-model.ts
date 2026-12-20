@@ -9,7 +9,7 @@ import {
 import { daemonSettingsHref } from '@ferretry/app';
 
 export const PUBLIC_LISTING_NOTE = 'Public listing. Nobody at Ferretry checked it.';
-export const PUBLIC_MCP_REVIEW_NOTE = 'It is installed switched off. Turn it on for a runtime in Settings > MCP.';
+export const PUBLIC_MCP_REVIEW_NOTE = 'It is installed switched off. Turn it on for a runtime in Settings › MCP.';
 export const QUERY_OMITTED_NOTE = 'Address shown without its query.';
 export const CODE_REGISTRY_NOTE =
   'Code plugins require a registry you joined; they cannot be installed through a public address.';

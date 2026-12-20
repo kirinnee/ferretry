@@ -88,7 +88,7 @@ test('an exact Find MCP opening shows its whole command and host, never asks for
   expect(text()).toContain('registry.modelcontextprotocol.io');
   expect(text()).toContain('npx -y example@2.3.4 --mode=read');
   expect(text()).toContain('weather.example.org');
-  expect(text()).toContain('It is installed switched off. Turn it on for a runtime in Settings > MCP.');
+  expect(text()).toContain('It is installed switched off. Turn it on for a runtime in Settings › MCP.');
   expect(q('[data-registry-target]')).toBeNull();
   expect(w.projects).toEqual([]);
   expect(w.calls).toEqual([
@@ -123,10 +123,26 @@ test('an update describes preserved activation instead of claiming it will switc
   await w.view.unmount();
 });
 
+test('a failed review says nothing was installed and shows no switched-off claim', async () => {
+  const w = await show({
+    'POST /v1/registry-installs/machine/public-preview': () => {
+      throw new DaemonCallError(
+        409,
+        'registry_not_installable',
+        'This version was removed, so it cannot be installed.',
+      );
+    },
+  });
+  expect(text()).toContain('This version was removed');
+  expect(text()).not.toContain('It is installed switched off');
+  expect(q('[data-registry-install]')).toBeNull();
+  await w.view.unmount();
+});
+
 test('a secret suggestion is not a binding: each placeholder needs an explicit choice', async () => {
   const preview = previewOf({
     secrets: [{ placeholder: 'WEATHER_KEY', held: true }],
-    review: [{ label: 'REGION suggestion', text: 'west\nShown only; never filled in automatically.', document: false }],
+    review: [{ label: 'REGION suggestion · Shown only. Never filled in for you.', text: 'west', document: false }],
   });
   const w = await show({
     'POST /v1/registry-installs/machine/public-preview': () => preview,
@@ -139,7 +155,8 @@ test('a secret suggestion is not a binding: each placeholder needs an explicit c
     'POST /v1/registry-installs/machine': () => installedOf(preview),
   });
   expect((q('[data-registry-install]') as HTMLButtonElement).disabled).toBe(true);
-  expect(text()).toContain('Shown only; never filled in automatically.');
+  expect(text()).toContain('Shown only. Never filled in for you.');
+  expect(q('[data-review-line] .font-mono')?.textContent).toBe('west');
   const picker = q('[data-registry-secret-picker]');
   if (picker === null) throw new Error('expected explicit secret choice');
   await choose(picker, 'Leave unbound');
@@ -336,6 +353,8 @@ test('a GitHub skill uses the resolved commit and shows every file before the ex
   expect(text()).toContain(full);
   expect(text()).toContain('main, at commit aaaaaaa');
   expect(text()).toContain('# Entire skill');
+  expect(text()).toContain('example · commit aaaaaaa');
+  expect(text()).not.toContain(`example · version ${full}`);
   expect(text()).toContain('script.sh (executable in source)');
   expect(text()).toContain('echo all-lines');
   expect(q('[data-registry-install]')).not.toBeNull();

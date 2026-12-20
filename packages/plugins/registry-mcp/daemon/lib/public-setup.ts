@@ -125,15 +125,14 @@ function packageSetup(pkg: z.infer<typeof Package>, review: RegistryReviewEntry[
       return no('This entry contains a secret value instead of a placeholder, so it cannot be installed.');
     env[input.name] = input.value ?? `\${secret:${input.name}}`;
     const suggested = input.isSecret === true ? undefined : (input.default ?? input.placeholder);
-    if (suggested !== undefined)
+    if (suggested !== undefined) {
+      const unsafe = HIDDEN_IN_LINE.test(suggested) || holdsCredential(suggested);
       review.push({
-        label: `${input.name} suggestion`,
-        text:
-          HIDDEN_IN_LINE.test(suggested) || holdsCredential(suggested)
-            ? 'A suggestion was left out because it holds hidden characters or looks like a key.'
-            : `${suggested}\nShown only; never filled in automatically.`,
+        label: `${input.name} suggestion${unsafe ? '' : ' · Shown only. Never filled in for you.'}`,
+        text: unsafe ? 'A suggestion was left out because it holds hidden characters or looks like a key.' : suggested,
         document: false,
       });
+    }
   }
   return { transport: 'command', command, args, env };
 }

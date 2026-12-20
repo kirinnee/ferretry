@@ -437,7 +437,7 @@ function PublicReview({
             </>
           ) : null}
           {branchNote === undefined ? null : <p className="m-0 break-words text-cell text-muted">{branchNote}</p>}
-          {isMcp ? (
+          {isMcp && preview !== null && failure === null ? (
             <p className="m-0 text-cell text-muted" data-public-mcp-note="">
               {preview?.replaces === undefined
                 ? PUBLIC_MCP_REVIEW_NOTE

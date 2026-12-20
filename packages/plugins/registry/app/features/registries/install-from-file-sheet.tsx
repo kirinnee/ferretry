@@ -787,8 +787,17 @@ export function Confirm({
         ) : null}
         <Fact label="Into">{preview.destination}</Fact>
         <Fact label="Version">
-          {preview.provenance.name} · version {provenanceVersion(preview.provenance)}
-          {preview.replaces === undefined ? null : ` · replaces version ${preview.replaces.version}`}
+          {preview.provenance.name} ·{' '}
+          {preview.provenance.source === 'public' &&
+          preview.provenance.kind === 'skill' &&
+          /^[0-9a-f]{40}$/u.test(preview.provenance.revision)
+            ? `commit ${preview.provenance.revision.slice(0, 7)}`
+            : `version ${provenanceVersion(preview.provenance)}`}
+          {preview.replaces === undefined
+            ? null
+            : typeof preview.replaces.version === 'string' && /^[0-9a-f]{40}$/u.test(preview.replaces.version)
+              ? ` · replaces commit ${preview.replaces.version.slice(0, 7)}`
+              : ` · replaces version ${preview.replaces.version}`}
         </Fact>
         <Fact label="Digest">
           <TapToExpand label="Digest" short={shortDigest(preview.provenance.digest)} full={preview.provenance.digest} />
