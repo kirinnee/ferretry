@@ -1,4 +1,3 @@
-import { stat } from 'node:fs/promises';
 import { createMachineLoopMeter as createLoopMeter, type MachineLoopHealth } from './machine-loop.ts';
 import { join, relative } from 'node:path';
 import type {
