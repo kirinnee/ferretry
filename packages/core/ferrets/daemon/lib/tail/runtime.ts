@@ -22,7 +22,7 @@ import type {
   TranslatorOutput,
   UnifiedRecord,
 } from '../../../contract/index.ts';
-import { RECORD_IDENTITY, RecordSourceSchema } from '../../../contract/index.ts';
+import { RECORD_IDENTITY, RecordSourceSchema, recordFieldsOf } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
@@ -382,7 +382,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
    * left out). A row from a pane or a protocol has no file, and a place that is not whole counts is dropped: the row is still a row.
    */
   const withPlace = (record: UnifiedRecord, identity: string | undefined, fromFile: boolean): UnifiedRecord => {
-    const { source: given, ...rest } = record;
+    // The other fields are checked as the contract spells them (an app's csp over its cap is left off): one that does not fit is left out.
+    const { source: given, by, clipped, images, failed, app, ...words } = record;
+    const rest: UnifiedRecord = { ...words, ...recordFieldsOf({ by, clipped, images, failed, app }) };
     if (!fromFile || given === undefined) return rest;
     const parsed = RecordSourceSchema.safeParse({
       via: 'transcript',
@@ -539,7 +541,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       ...out.records,
     ].map(record =>
       shorten(
-        withPlace(maskRecord(deps.masker, record), identity, source.source === 'transcript'),
+        maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript')),
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
       ),
     );
