@@ -1393,8 +1393,6 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
       },
       ...overrides,
     });
-  const MORE = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
-  const mergedGreen = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
   const settling = (service: BoardService) => ({
     snapshot: async () => await service.snapshot(),
     act: async (...parameters: Parameters<BoardService['act']>) => await service.act(...parameters),
