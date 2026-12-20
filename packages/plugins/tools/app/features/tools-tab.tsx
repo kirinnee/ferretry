@@ -144,7 +144,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
   );
   /** A message that did not go, wherever its tool is drawn: send it again, ask another ferret, or let it go. */
   const failedActions = (entry: Sent) => (
-    <div className="flex flex-wrap gap-2" data-tools-failed="">
+    <div className="flex flex-wrap items-center gap-2" data-tools-failed="">
       <Button type="button" size="sm" onClick={() => void deliver(entry)}>
         Try again
       </Button>
@@ -297,7 +297,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
                 entry.state === 'failed' ? (
                   failedActions(entry)
                 ) : (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {link(chat(entry.ferret.id), 'Open chat')}
                     {dismissButton(entry)}
                   </div>
