@@ -101,6 +101,14 @@ export const buildViteScene = async (
     plugins: [
       durianBuild.plugin,
       {
+        // The app's testing kit (a scene that stands in for the shell imports it) reaches the voice worker's on-device engine,
+        // which a scene never starts: its glue module is an empty one here, as the other scenes' asset URLs are.
+        name: 'scene-no-voice-engine',
+        enforce: 'pre' as const,
+        resolveId: (source: string) => (source === 'sherpa-glue' ? '\0sherpa-glue-stub' : null),
+        load: (id: string) => (id === '\0sherpa-glue-stub' ? 'export default {};' : null),
+      },
+      {
         // The package is `sideEffects`-free (the stylesheet import is kept by the Durian plugin); this one scene file RUNS (it mounts the page), so the build is
         // told it has effects, or its bare import is dropped and the scene is an empty file.
         name: 'scene-has-effects',
