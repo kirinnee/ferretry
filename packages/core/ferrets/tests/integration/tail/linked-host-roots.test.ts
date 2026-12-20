@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { HostedProgramFactory } from '@ferretry/kernel/contract/bus';
+import type { HostedProgramContext, HostedProgramFactory, ProcessIdentity } from '@ferretry/kernel/contract/bus';
 import { link } from '@ferretry/kernel/host';
+import { fixedClock } from '@ferretry/kernel/testing';
 import { nodeTranscriptFiles } from '../../../tail/adapters/transcript-files.ts';
+import tailsProgram from '../../../tail/hosted.ts';
 import { transcriptRootsOf } from '../../../tail/lib/roots.ts';
 
 let folder = '';
@@ -68,5 +70,33 @@ describe('the transcripts a linked Tail host may read', () => {
     expect(read.ok && new TextDecoder().decode(read.value.bytes)).toBe('a line of invented talk\n');
     expect(await files.read(outside, 0, 1024)).toMatchObject({ ok: false, error: 'unreadable' });
     expect((await files.read(linkOut, 0, 1024)).ok).toBe(false);
+  });
+});
+
+describe('a linked Tail host on a machine that runs Ferretry itself', () => {
+  /** The real program, built as a hosted process builds it. */
+  const built = async (environment: Readonly<Record<string, string>>) => {
+    const context: HostedProgramContext = {
+      clock: fixedClock(),
+      say: () => undefined,
+      identity: {} as ProcessIdentity,
+      halves: [],
+      environment,
+      host: (async () => ({ ok: true, value: { masked: [], partial: [] } })) as never,
+      announce: () => undefined,
+    };
+    return await tailsProgram.build(context);
+  };
+
+  test("holds its own log beside the machine's own Tail host, both open at once", async () => {
+    // Arrange: the daemon's own Tail host is up, on the folder the daemon gives it.
+    const own = await built({ STATE: join(folder, 'home', 'state', 'tails'), ROOTS: '[]' });
+
+    // Act
+    const linked = await built(await environmentOfLinkedHost());
+
+    // Assert
+    expect(['refused' in own, 'refused' in linked]).toEqual([false, false]);
+    for (const program of [own, linked]) if (!('refused' in program)) await program.stop();
   });
 });

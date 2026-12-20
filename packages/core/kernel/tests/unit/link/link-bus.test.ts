@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { milliseconds } from '@ferretry/std';
 import {
   BUS_PROTOCOL,
   type BuildHash,
@@ -18,7 +19,13 @@ import type { PortToken } from '../../../contract/define.ts';
 import { BusEngine, FramedTransport, type RawHandler } from '../../../bus/index.ts';
 import { HostedRegistry } from '../../../host/hosted/lib/registry.ts';
 import { hostLinksAtBoot } from '../../../host/link/lib/boot.ts';
-import { createHostLinks, LINK_HOST_METHODS, linkedKind, linkWelcome } from '../../../host/link/lib/link-bus.ts';
+import {
+  createHostLinks,
+  LINK_HOST_METHODS,
+  linkedKind,
+  linkWelcome,
+  REFUSAL_LINGER_MS,
+} from '../../../host/link/lib/link-bus.ts';
 import { openHostLink } from '../../../host/link/lib/open-link.ts';
 import { SessionClient } from '../../../host/session/client/lib/client.ts';
 import { toBase64Url } from '../../../host/session/index.ts';
@@ -78,15 +85,16 @@ async function world(options: { readonly owned?: boolean } = {}) {
       status: () => ({ state: 'up' }),
     });
   }
+  const clock = fixedClock();
   const links = createHostLinks({
     admitter: fakeGate(verdicts),
     build: BUILD,
-    clock: fixedClock(),
+    clock,
     redaction: masking(reads),
     registry,
   });
   const linked = await makeLinkRig({ dispatch: links.dispatch });
-  return { verdicts, reads, registry, links, rig: linked };
+  return { verdicts, reads, registry, links, rig: linked, clock };
 }
 
 interface Host {
@@ -246,6 +254,39 @@ describe('the per-link host bus', () => {
     expect(gateless).toBeUndefined();
     expect(registry.ownerOf(linkedKind('host-x'))).toBeUndefined();
     expect(registry.ownerOf(linkedKind('host-b'))).toBeUndefined();
+  });
+
+  test('a refused host reads why before its link ends, and one that stays is closed after a moment', async () => {
+    // Arrange: a host on another build that reads and never closes.
+    const { verdicts, rig, clock } = await world();
+    verdicts.live.add('host-a');
+    const key = await hostKey('host-a');
+    rig.mode.keys.set('host-a', key.spki);
+    const client = new SessionClient({ crypto: relayCrypto, daemonId: rig.daemonId, carrier: rig.connect().carrier });
+    await client.handshake();
+    const opened = await openHostLink(client, key, toBase64Url(relayCrypto.randomBytes(16)));
+    if (!opened.ok) throw new Error('the link did not open');
+    const transport = new FramedTransport<unknown>(opened.link, 1024 * 1024);
+    const heard: unknown[] = [];
+    let ended = false;
+    transport.onFrame(frame => heard.push(frame));
+    transport.onClosed(() => (ended = true));
+
+    // Act
+    transport.send({
+      t: 'hello',
+      protocol: BUS_PROTOCOL,
+      build: 'b'.repeat(64),
+      identity: { kind: 'tails', owner: 'ferrets', instance: 'host-a', epoch: 1 },
+    });
+    await until(() => heard.length === 1, 'the refusal');
+    const endedBefore = ended;
+    await clock.advance(milliseconds(REFUSAL_LINGER_MS));
+    await until(() => ended, 'the daemon closing');
+
+    // Assert
+    expect(heard[0]).toMatchObject({ t: 'refused', code: 'host-build-mismatch' });
+    expect(endedBefore).toBe(false);
   });
 
   test('refuses a link when no plugin owns the Tail host, so there is nobody to hand its peer to', async () => {

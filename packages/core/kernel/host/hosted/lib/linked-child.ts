@@ -1,9 +1,11 @@
 import {
   BUS_ERROR_SENTENCES,
   BUS_PROTOCOL,
+  HELLO_REFUSALS,
   type BuildHash,
   type BusPayload,
   type BusPeer,
+  type HelloRefusalCode,
   type HostApi,
   type HostedProgramFactory,
   type ProcessIdentity,
@@ -11,13 +13,15 @@ import {
 } from '../../../contract/bus/index.ts';
 import type { TailImplementation } from '../../../contract/kernel.ts';
 import type { Clock } from '../../../contract/ports/clock.ts';
-import { BusEngine, type FramedTransport } from '../../../bus/index.ts';
+import { BusEngine, type FramedTransport, type SizedTransport } from '../../../bus/index.ts';
 import { CHILD_EXIT } from './child.ts';
 
 /** What carries the bus between the host and the daemon, kept alive by something else: a new transport per connection. */
 interface LinkRunner {
   /** Starts walking to the daemon; `onConnected` is called with a fresh transport for every connection that opens. */
   start(): void;
+  /** The daemon welcomed the current connection's hello. */
+  welcomed(): void;
   /** Ends whatever is open and stops walking. */
   stop(): void;
 }
@@ -34,6 +38,28 @@ export interface LinkedChildPorts {
   readonly runner: (onConnected: (transport: FramedTransport<unknown>) => void) => LinkRunner;
   /** Resolves when the operator asks the host to stop. */
   readonly stopped: Promise<void>;
+}
+
+/** The link's transport, telling which refusal the daemon answered the hello with: the engine only says that it closed. */
+function hearingRefusal(
+  transport: SizedTransport<ProcessToHostFrame>,
+  refused: (sentence: string) => void,
+): SizedTransport<ProcessToHostFrame> {
+  return {
+    send: frame => transport.send(frame),
+    measure: frame => transport.measure(frame),
+    onFrame: listener =>
+      transport.onFrame(raw => {
+        const frame = raw as { readonly t?: unknown; readonly code?: unknown };
+        // This build's own sentence for the code, never text off the wire.
+        if (frame.t === 'refused' && Object.hasOwn(HELLO_REFUSALS, String(frame.code)))
+          refused(HELLO_REFUSALS[frame.code as HelloRefusalCode]);
+        listener(raw);
+      }),
+    onDrain: listener => transport.onDrain(listener),
+    onClosed: listener => transport.onClosed(listener),
+    close: closed => transport.close(closed),
+  };
 }
 
 /**
@@ -65,10 +91,13 @@ export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
     ports.say(built.refused);
     return CHILD_EXIT.notStarted;
   }
+  // The refusal already said, so a daemon that keeps refusing is not repeated at each try.
+  let told: string | undefined;
   const runner = ports.runner(transport => {
+    let refusal: string | undefined;
     const next = new BusEngine({
       side: 'process',
-      transport: transport as FramedTransport<ProcessToHostFrame>,
+      transport: hearingRefusal(transport as FramedTransport<ProcessToHostFrame>, sentence => (refusal = sentence)),
       clock: ports.clock,
       hello: { t: 'hello', protocol: BUS_PROTOCOL, build: ports.build, identity: ports.identity },
       methods: built.methods,
@@ -79,7 +108,14 @@ export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
     engine = next;
     next.onClosed(closed => {
       if (engine === next) engine = undefined;
-      ports.say(closed.sentence);
+      if (refusal === undefined) ports.say(closed.sentence);
+      else if (refusal !== told) ports.say(refusal);
+      told = refusal ?? told;
+    });
+    void next.ready.then(welcome => {
+      if (welcome === undefined) return;
+      told = undefined;
+      runner.welcomed();
     });
     next.start();
   });
