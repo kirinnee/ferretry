@@ -13,8 +13,10 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import type { TranscriptHistoryStatus } from '../../../app/chat/transcript-history-row.tsx';
+import type { TranscriptHistoryControl } from '../../../app/chat/transcript-history-row.tsx';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+
+type TranscriptHistoryStatus = TranscriptHistoryControl['status'];
 
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
 const packageRoot = import.meta.dir;
@@ -360,14 +362,16 @@ describe('searching a long chat and jumping to a match', () => {
           expect(placed.text).toContain('Question 420:');
           expect(placed.inView).toBe(true);
           expect(placed.painted).toBe(1);
-          // The bar is two rows: the box, and who and what in ONE row that scrolls sideways when it must.
-          const filterTops = await tab.evaluate(() =>
-            [...document.querySelectorAll('.fy-chat-search__chip')].map(chip =>
-              Math.round(chip.getBoundingClientRect().top),
-            ),
-          );
-          expect(filterTops.length).toBe(4);
-          expect(new Set(filterTops).size).toBe(1);
+          // Every filter stays visible inside its row as the phone wraps the controls.
+          const filters = await tab.evaluate(() => {
+            const clip = document.querySelector('.fy-chat-search__filters')!.getBoundingClientRect();
+            return [...document.querySelectorAll('.fy-chat-search__chip')].map(chip => {
+              const box = chip.getBoundingClientRect();
+              return box.left >= clip.left && box.right <= clip.right;
+            });
+          });
+          expect(filters.length).toBe(4);
+          expect(filters.every(Boolean)).toBe(true);
           await shoot(tab, `${name}-${scheme}-search`);
 
           // Many matches: the newest first, Enter walks back, and every step stays on its own row.

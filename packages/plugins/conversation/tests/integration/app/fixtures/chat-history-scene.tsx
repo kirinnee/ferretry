@@ -34,7 +34,8 @@ import { JsonValueSchema } from '@ferretry/std';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { TranscriptHistoryControl } from '../../../../app/chat/transcript-history-row.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
-import type { TranscriptHistoryStatus } from '../../../../app/chat/transcript-history-row.tsx';
+
+type TranscriptHistoryStatus = TranscriptHistoryControl['status'];
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
