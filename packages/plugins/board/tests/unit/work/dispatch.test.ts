@@ -537,6 +537,7 @@ test('dispatch OFF starts, stops, orders and resumes NOTHING whatever the plan s
   expect(off).toEqual({
     held: 'dispatch off',
     started: [],
+    continued: [],
     resumed: [],
     ordered: [],
     stopped: [],
@@ -559,7 +560,7 @@ test('the log line says what a pass did, and nothing when it did none of it', as
   const r = dispatchRig([named('F1')]);
   expect(dispatchLine(await r.dispatcher.run(readable(), []))).toBeUndefined();
   expect(dispatchLine(await r.dispatcher.run(readable({ plan: assign('F1') }), []))).toBe(
-    'the work dispatch: started 1, resumed 0, stopped 0',
+    'the work dispatch: started 1, continued 0, resumed 0, stopped 0',
   );
 });
 
@@ -600,4 +601,97 @@ test('a hand-back for a task whose deadline passed while it was written is refus
   const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
   expect(out.refused[0]?.why).toContain('deadline');
   expect([out.handedBack, r.tasks.get('F1')?.work?.stage]).toEqual([[], 'work']);
+});
+
+// ── one agent per unit (W1): the next step goes to the unit's own idle agent ──────────────────────────────────────
+const continues = (task: string, ferret: string) => readable({ plan: planOf(), continues: [{ task, ferret }] });
+
+test('the next step of a unit is handed to the unit’s idle agent: no new ferret, the same agent is told and focused', async () => {
+  const r = dispatchRig([named('F1', { stage: 'built' }, { assignee: 'h1' }), named('F2')]);
+  r.live.add('h1');
+  const out = await r.dispatcher.run(continues('F2', 'h1'), []);
+  expect(out.continued).toEqual([{ task: 'F2', ferret: 'h1' }]);
+  expect(out.started).toEqual([]);
+  expect(r.starts).toEqual([]);
+  expect(r.tasks.get('F2')?.assignee).toBe('h1');
+  expect(r.tasks.get('F2')?.work?.starts).toBe(1);
+  expect(r.told).toEqual([
+    { ferret: 'h1', message: expect.stringContaining('next step of your unit'), key: 'work-next:work:F2:0' },
+  ]);
+  expect(r.focused).toEqual(['h1']);
+  expect(dispatchLine(out)).toBe('the work dispatch: started 0, continued 1, resumed 0, stopped 0');
+});
+
+test('an agent that is no live helper (ended, a lead, or unclassifiable) is refused in words and nothing changes', async () => {
+  const gone = dispatchRig([named('F2')]);
+  const goneOut = await gone.dispatcher.run(continues('F2', 'h1'), []);
+  expect(goneOut.continued).toEqual([]);
+  expect(goneOut.refused).toEqual([{ task: 'F2', why: expect.stringContaining('no live helper') }]);
+  expect(gone.tasks.get('F2')?.assignee).toBeNull();
+  const lead = dispatchRig([named('F2')]);
+  lead.live.add('lead');
+  const leadOut = await lead.dispatcher.run(continues('F2', 'lead'), []);
+  expect(leadOut.continued).toEqual([]);
+  expect(leadOut.refused[0]?.why).toContain('no live helper');
+  const unclassified = dispatchRig([named('F2')]);
+  unclassified.live.add('h1');
+  unclassified.set.helper = () => false;
+  expect((await unclassified.dispatcher.run(continues('F2', 'h1'), [])).continued).toEqual([]);
+  expect(unclassified.tasks.get('F2')?.assignee).toBeNull();
+});
+
+test('a step a live ferret already holds, or one that left work, is not handed over', async () => {
+  const held = dispatchRig([named('F2', {}, { assignee: 'h2' })]);
+  held.live.add('h1').add('h2');
+  expect((await held.dispatcher.run(continues('F2', 'h1'), [])).continued).toEqual([]);
+  expect(held.tasks.get('F2')?.assignee).toBe('h2');
+  const moved = dispatchRig([named('F2', { stage: 'built' })]);
+  moved.live.add('h1');
+  const out = await moved.dispatcher.run(continues('F2', 'h1'), []);
+  expect(out.continued).toEqual([]);
+  expect(out.refused[0]?.why).toContain('not at work');
+});
+
+test('nothing continues while the plan is not one to act on (a problem, spend unread) or dispatch is off', async () => {
+  const r = dispatchRig([named('F2')]);
+  r.live.add('h1');
+  expect((await r.dispatcher.run({ ...continues('F2', 'h1'), problem: 'roster unknown' }, [])).continued).toEqual([]);
+  r.set.enabled = false;
+  expect((await r.dispatcher.run(continues('F2', 'h1'), [])).continued).toEqual([]);
+  expect(r.tasks.get('F2')?.assignee).toBeNull();
+});
+
+test('a step that moved between the plan and the hand-over is refused and left as it is, and a failed focus or write is said and never stops the pass', async () => {
+  const raced = dispatchRig([named('F2')]);
+  raced.live.add('h1');
+  raced.set.write = () => {
+    raced.set.write = undefined;
+    raced.tasks.set('F2', {
+      ...(raced.tasks.get('F2') as Task),
+      work: { ...(raced.tasks.get('F2') as Task).work, stage: 'built' } as never,
+    });
+  };
+  const racedOut = await raced.dispatcher.run(continues('F2', 'h1'), []);
+  expect(racedOut.continued).toEqual([]);
+  expect(racedOut.refused).toEqual([{ task: 'F2', why: expect.stringContaining('changed before') }]);
+  expect(raced.tasks.get('F2')?.assignee).toBeNull();
+
+  const unfocused = dispatchRig([named('F2')]);
+  unfocused.live.add('h1');
+  unfocused.set.focus = () => {
+    throw new Error('no focus');
+  };
+  const unfocusedOut = await unfocused.dispatcher.run(continues('F2', 'h1'), []);
+  expect(unfocusedOut.continued).toEqual([{ task: 'F2', ferret: 'h1' }]);
+  expect(unfocused.warnings.join(' ')).toContain('could not focus h1');
+
+  const broken = dispatchRig([named('F2')]);
+  broken.live.add('h1');
+  broken.set.write = () => {
+    broken.set.write = undefined;
+    throw new Error('the daemon died before the write');
+  };
+  const brokenOut = await broken.dispatcher.run(continues('F2', 'h1'), []);
+  expect(brokenOut.refused[0]?.why).toContain('the daemon died');
+  expect(broken.warnings.join(' ')).toContain('could not continue');
 });
