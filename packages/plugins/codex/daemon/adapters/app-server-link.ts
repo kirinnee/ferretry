@@ -282,12 +282,17 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     );
   }
 
-  /** Let go of a stream nobody reads; a stream that cannot be cancelled is already finished. */
+  /** Drain without retaining or logging diagnostics. Closing this pipe can kill a proxy that writes a warning. */
   async #discard(stream: ReadableStream<Uint8Array>): Promise<void> {
+    const reader = stream.getReader();
     try {
-      await stream.cancel();
+      while (!(await reader.read()).done) {
+        // Discard each chunk as it arrives; even an unbounded diagnostic stream uses bounded memory.
+      }
     } catch {
-      // Nothing to release.
+      // The proxy's diagnostics cannot break its protocol connection.
+    } finally {
+      reader.releaseLock();
     }
   }
 
