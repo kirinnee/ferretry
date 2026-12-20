@@ -80,11 +80,6 @@ export const ONE_TIME_UNWIRED_ALLOWANCE: readonly { readonly seam: string; reado
     reason:
       'RG-0b opens the package-parts extension hook; its first real takers are R-acp ACP harness entries and TL-6 tool bundles. Until they land, ports-pending/unwired/hook-catalog-parts.json records the unavailable providers; package installs refuse without writing.',
   },
-  {
-    seam: 'hook:registry.find-sources',
-    reason:
-      'Find opens the seam a public list plugs into (RG-1a/1b); the first taker is the MCP Registry list (RG-4). Until it lands, packages/plugins/registry/ports-pending/unwired/hook-registry-find-sources.json records it.',
-  },
 ];
 
 // ─── facts ────────────────────────────────────────────────────────────────────────────────────────────────────────

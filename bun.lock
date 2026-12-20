@@ -935,6 +935,19 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/registry-mcp": {
+      "name": "@ferretry/plugin-registry-mcp",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-registry": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@ferretry/core-gate": "workspace:*",
+      },
+    },
     "packages/plugins/relocate": {
       "name": "@ferretry/plugin-relocate",
       "version": "5.0.0",
@@ -1431,6 +1444,8 @@
     "@ferretry/plugin-pulls": ["@ferretry/plugin-pulls@workspace:packages/plugins/pulls"],
 
     "@ferretry/plugin-registry": ["@ferretry/plugin-registry@workspace:packages/plugins/registry"],
+
+    "@ferretry/plugin-registry-mcp": ["@ferretry/plugin-registry-mcp@workspace:packages/plugins/registry-mcp"],
 
     "@ferretry/plugin-relocate": ["@ferretry/plugin-relocate@workspace:packages/plugins/relocate"],
 
