@@ -32,6 +32,8 @@ function fixture(options: {
   readonly unknownSecrets?: readonly string[];
   readonly harness?: string;
   readonly subscriptionRefused?: boolean;
+  /** The Vault refuses the launch on a resolved secret's own program limit, with this sentence. */
+  readonly secretLimited?: string;
 }) {
   const registry = new FerretRegistry([]);
   const tokens = new FerretTokenDirectory();
@@ -43,6 +45,7 @@ function fixture(options: {
       : new FakeHarness(key);
   const runner = new FakeRunner();
   const asked: Env[] = [];
+  const programs: (string | undefined)[] = [];
   let next = 0;
   const ports: FerretsPorts = {
     now: () => T0,
@@ -67,18 +70,21 @@ function fixture(options: {
     ...(options.loginEnv === undefined ? {} : { loginEnv: options.loginEnv }),
     ...(options.loginLaunchEnv === undefined ? {} : { loginLaunchEnv: options.loginLaunchEnv }),
     vault: {
-      childEnvironment: async (_ferret, env, refuseSubscription) => {
+      childEnvironment: async (_ferret, env, refuseSubscription, program) => {
+        programs.push(program);
         // Told to refuse a subscription exactly when the harness declares its refusal sentence.
         expect(refuseSubscription).toBe((harness as Harness).subscriptionRefusal !== undefined);
         asked.push({ ...env });
         if (options.subscriptionRefused) return err({ unknown: [], code: 'subscription_login' });
+        if (options.secretLimited !== undefined)
+          return err({ unknown: [], code: 'secret_limited', sentence: options.secretLimited });
         const unknown = options.unknownSecrets ?? [];
         return unknown.length > 0 ? err({ unknown: [...unknown] }) : ok(emptyChildEnvironment());
       },
     },
     asks: NO_ASKS,
   };
-  return { asked, harness, runner, ports, service: new FerretsService(registry, tokens, ports) };
+  return { asked, programs, harness, runner, ports, service: new FerretsService(registry, tokens, ports) };
 }
 
 const env =
@@ -386,6 +392,45 @@ describe('a ferret launch carries its login’s environment', () => {
     if (started.ok) return;
     expect(started.error.code).toBe('login_unavailable');
     expect(started.error.reason).toBe('unknown secrets: MISSING');
+  });
+
+  test('the Vault is told the program the launch runs, and a secret refused on its program limit refuses the launch with the Vault’s sentence', async () => {
+    const sentence =
+      'API_KEY (project shop) may only be given to curl; /usr/bin/fake-harness is not one of them (the secret’s program limit)';
+    const f = fixture({ loginEnv: env({ ANTHROPIC_AUTH_TOKEN: '${secret:API_KEY}' }), secretLimited: sentence });
+
+    const started = await f.service.start(
+      { folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+
+    expect(started.ok).toBe(false);
+    if (started.ok) return;
+    expect(started.error.code).toBe('refused');
+    expect(started.error.reason).toBe(sentence);
+    expect(f.programs).toEqual(['/usr/bin/fake-harness']);
+    expect(f.harness.launched).toHaveLength(0);
+  });
+
+  test('a launch that references no secret names no program, so nothing is discovered for it', async () => {
+    const f = fixture({ loginEnv: env({ PLAIN: 'value' }) });
+
+    const started = await f.service.start(
+      { folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+
+    expect(started.ok).toBe(true);
+    expect(f.programs).toEqual([undefined]);
+  });
+
+  test('a harness that cannot say where its program is names none the Vault can prove: an empty program', async () => {
+    const f = fixture({ loginEnv: env({ TOKEN: '${secret:API_KEY}' }) });
+    f.harness.discover = async () => ({ found: false as const, reason: 'not installed' });
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.programs).toEqual(['']);
   });
 
   test('the port is asked with the ferret’s own harness, so a codex ferret gets the codex half', async () => {

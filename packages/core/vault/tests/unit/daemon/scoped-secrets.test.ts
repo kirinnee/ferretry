@@ -174,3 +174,60 @@ describe('a ferret secret ends with the ferret for good, unless the owner keeps 
     expect(all.some(secret => secret.scope === undefined)).toBe(true);
   });
 });
+
+describe('a launch asks the resolved secret’s own program limit', () => {
+  const HARNESS = '/usr/bin/claude';
+
+  async function limited() {
+    const made = await world(projects);
+    await made.owner('API_KEY', 'machine-value-0001');
+    await made.owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+    const set = await made.host.request('PUT', `/v1/secrets/project:${SHOP}:API_KEY/limits`, {
+      body: { programs: ['curl'] },
+    });
+    expect(set.status).toBe(200);
+    return made;
+  }
+  const launch = async (made: Awaited<ReturnType<typeof world>>, ferret: string, program?: string) =>
+    await made.api.childEnvironment(ferret as never, { KEY: ref('API_KEY') }, false, program);
+
+  test('a project secret limited to another program refuses the launch of a ferret in that project, naming the secret and the limit, never the value', async () => {
+    const made = await limited();
+
+    const refused = await launch(made, 'lead', HARNESS);
+
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error.code).toBe('secret_limited');
+    expect(refused.error.sentence).toContain('API_KEY (project');
+    expect(refused.error.sentence).toContain('program limit');
+    expect(JSON.stringify(refused)).not.toContain('shop-value-0002');
+  });
+
+  test('a program that cannot be told fails closed on a program-limited secret', async () => {
+    const made = await limited();
+
+    expect((await launch(made, 'lead', '')).ok).toBe(false);
+  });
+
+  test('a ferret outside the project resolves the unlimited machine secret and launches; so does a launch that names no program', async () => {
+    const made = await limited();
+
+    const outside = await launch(made, 'other', HARNESS);
+    const unchecked = await launch(made, 'lead');
+
+    expect(outside.ok).toBe(true);
+    expect(unchecked.ok).toBe(true);
+    if (outside.ok)
+      expect(made.host.provided(ChildEnvironmentPort).open(outside.value as never)?.KEY).toBe('machine-value-0001');
+  });
+
+  test('an unlimited secret launches with the program named', async () => {
+    const made = await world(projects);
+    await made.owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+
+    const launched = await launch(made, 'lead', HARNESS);
+
+    expect(launched.ok).toBe(true);
+  });
+});

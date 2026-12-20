@@ -57,13 +57,19 @@ function reach(caller: SecretCaller): readonly SecretTarget[] {
 }
 
 /**
+ * Whether `name` is a plain (machine-spelled) name. A scoped key (`project:<id>:NAME`) is never a name: it has a colon, which
+ * no secret name has. The ONE check every by-name door shares, so a stored key cannot be passed as a name.
+ */
+export const isPlainName = (name: string): boolean => !name.includes(':');
+
+/**
  * `name` for `caller`: the narrowest scope that holds it, or refused. `values` is keyed by scoped key.
  *
  * A NAME NEVER CONTAINS A COLON. A caller that passed `project:<id>:NAME` as the name would otherwise hit that key as a
  * machine lookup and read another project's secret; such a name is refused, whatever the store holds.
  */
 export function resolveSecret(name: string, caller: SecretCaller, values: ReadonlyMap<string, string>): Resolution {
-  if (name.includes(':')) return { kind: 'refused' };
+  if (!isPlainName(name)) return { kind: 'refused' };
   for (const target of reach(caller)) {
     const value = values.get(scopedKey(target, name));
     if (value !== undefined) return { kind: 'resolved', scope: target.scope, key: scopedKey(target, name), value };

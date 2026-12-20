@@ -2406,6 +2406,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       login.value,
       signedIn.value,
       harness.subscriptionRefusal,
+      harness,
     );
     if (!env.ok)
       return typeof env.error === 'string'
@@ -2933,7 +2934,13 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     login: Readonly<Record<string, string>>,
     signedIn: Readonly<Record<string, string>>,
     subscriptionRefusal: string | undefined,
-  ): Promise<Result<ChildEnvironment, string | { readonly kind: 'subscription_login'; readonly sentence: string }>> {
+    harness: Pick<Harness, 'discover'>,
+  ): Promise<
+    Result<
+      ChildEnvironment,
+      string | { readonly kind: 'subscription_login' | 'secret_limited'; readonly sentence: string }
+    >
+  > {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
     for (const part of parts) if (part.kind === 'env' || part.kind === 'shell') Object.assign(env, part.env);
     // What a plugin gives THIS pane (the Git account's ssh-agent and git settings): judged by name, refused naming the plugin.
@@ -2966,12 +2973,26 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     if (steps !== undefined && !steps.sealed()) return err(LAUNCH_STEPS_UNSEALED);
     Object.assign(env, await paneVariables(steps?.stores() ?? [], ferret));
     await this.ports.recordLaunchSecrets?.(ferret, secretReferencesIn(JSON.stringify([parts, env])));
-    const resolved = await this.ports.vault.childEnvironment(ferret, env, subscriptionRefusal !== undefined);
+    // THE PROGRAM THIS LAUNCH RUNS, told to the Vault so a secret a reference resolves to is asked its own program limit.
+    // Only when the launch references a secret at all (nothing is discovered otherwise); a harness that cannot say where
+    // its program is answers `''`, which a program-limited secret fails closed on.
+    const program = JSON.stringify([parts, env]).includes('${secret')
+      ? await this.withinDeadline(
+          harness.discover().then(
+            found => (found.found ? found.binary : ''),
+            () => '',
+          ),
+          '',
+        )
+      : undefined;
+    const resolved = await this.ports.vault.childEnvironment(ferret, env, subscriptionRefusal !== undefined, program);
     if (!resolved.ok)
       return err(
         resolved.error.code === 'subscription_login' && subscriptionRefusal !== undefined
           ? { kind: 'subscription_login' as const, sentence: subscriptionRefusal }
-          : `unknown secrets: ${resolved.error.unknown.join(', ')}`,
+          : resolved.error.code === 'secret_limited' && resolved.error.sentence !== undefined
+            ? { kind: 'secret_limited' as const, sentence: resolved.error.sentence }
+            : `unknown secrets: ${resolved.error.unknown.join(', ')}`,
       );
     await this.ports.launchEnvironment?.write(ferret, recordedSwitches(env)).catch(() => undefined);
     return ok(resolved.value);

@@ -46,7 +46,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
-import { type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
+import { admitUse, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -66,7 +66,7 @@ import { type SecretCloneIdentitySource, SecretExportService, SecretImportServic
 import { HoldRegistry } from './lib/secrets/output-guard.ts';
 import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
-import { callerOf, lookupFor, type SecretCaller } from './lib/secrets/resolve.ts';
+import { callerOf, isPlainName, lookupFor, resolveSecret, type SecretCaller } from './lib/secrets/resolve.ts';
 import { DeclaredMaskSource } from './lib/secrets/mask-source.ts';
 import { combinedValues, SecretRedactor } from './lib/secrets/redaction.ts';
 import { savedRedaction } from './lib/secrets/saved-redaction.ts';
@@ -165,13 +165,14 @@ export default implementDaemon(manifest, {
           .catch(() => undefined);
       },
     };
+    const programProof = new KernelProgramProof(kernel.paths);
     const uses = new SecretUseService(
       vault,
       new KernelSecretChildRunner(kernel.spawn, kernel.clock),
       environments,
       recipes,
       masks,
-      { limits, proof: new KernelProgramProof(kernel.paths), refusals: limitRefusals },
+      { limits, proof: programProof, refusals: limitRefusals },
     );
     const mints = new MintLedger({
       read: async () => {
@@ -260,15 +261,28 @@ export default implementDaemon(manifest, {
       requester: string | undefined,
       ferret: string | undefined,
       refuseSubscriptionLogin?: boolean,
+      program?: string,
     ): ReturnType<VaultApi['childEnvironment']> => {
       // ONE reading of the caller's object: the PATH judged for a secret reference is the PATH that is resolved.
       const asked: Readonly<Record<string, string>> = Object.freeze({ ...env });
       // The ferret's own view: its ferret scope, its project's and the machine's, the narrowest winning.
       const caller = await callerFor(ferret);
       const noted = auditScope('launch', 'secrets.used', ferret);
-      const values = lookupFor(await vault.values(), caller, noted);
+      const held = await vault.values();
+      const values = lookupFor(held, caller, noted);
       const resolved = launchEnvironment(asked, values);
       if (!resolved.ok) return err({ unknown: resolved.unknown });
+      // EACH RESOLVED SECRET'S OWN PROGRAM LIMIT, against the program this launch runs: the stored key the name resolved
+      // to for THIS caller (a ferret's, a project's or the machine's) is what is asked, as a use asks it.
+      if (program !== undefined) {
+        const keys: string[] = [];
+        for (const name of secretsNamedBy({ secrets: [], env: asked })) {
+          const found = resolveSecret(name, caller, held);
+          if (found.kind === 'resolved') keys.push(found.key);
+        }
+        const admission = await admitUse(limits, programProof, limitRefusals, keys, program);
+        if (admission.kind === 'refused') return err({ unknown: [], code: 'secret_limited', sentence: admission.why });
+      }
       // Classify only inside the sealed Vault -> child path, regardless of variable or provider.
       if (refuseSubscriptionLogin === true) {
         const referenced = Object.values(asked).flatMap(raw => {
@@ -291,8 +305,9 @@ export default implementDaemon(manifest, {
       ferret: FerretId,
       env: Readonly<Record<string, string>>,
       refuseSubscriptionLogin?: boolean,
+      program?: string,
     ): ReturnType<VaultApi['childEnvironment']> =>
-      await mintChildEnvironment(env, undefined, ferret, refuseSubscriptionLogin);
+      await mintChildEnvironment(env, undefined, ferret, refuseSubscriptionLogin, program);
 
     // Kernel-only `${secret:NAME}` lookup: an unreadable store raises, answered as `unknown`.
     // No route, tool or other plugin receives this resolver.
@@ -317,6 +332,7 @@ export default implementDaemon(manifest, {
       },
       // A core caller's create-only write is not recorded: the ledger is for what a non-core plugin placed itself.
       putNew: async (name, value) => {
+        if (!isPlainName(String(name))) throw new Error('a stored key is not a secret name');
         const written = await directory.putNewIdentified(name, value);
         if (written.kind === 'stored') changed();
         return written.kind;
@@ -414,6 +430,8 @@ export default implementDaemon(manifest, {
       neederId: string,
       name: SecretName,
     ): Promise<{ readonly write: string; readonly value: string } | undefined> => {
+      // A STORED KEY is never a name: refused before the store is opened, so a scoped entry cannot be read as a plugin's mint.
+      if (!isPlainName(name)) return undefined;
       const opened = await vault.openEntry(name);
       return opened !== undefined && (await mints.mintedBy(neederId, name, opened.write)) ? opened : undefined;
     };
@@ -511,8 +529,8 @@ export default implementDaemon(manifest, {
      */
     const apiFor = (needer: Needer): VaultApi => {
       // Every needer's handles name it as their requester (`searchPathOf`), the core ones included.
-      const ownChildEnvironment: VaultApi['childEnvironment'] = async (ferret, env, refuseSubscriptionLogin) =>
-        await mintChildEnvironment(env, needer.id, ferret, refuseSubscriptionLogin);
+      const ownChildEnvironment: VaultApi['childEnvironment'] = async (ferret, env, refuseSubscriptionLogin, program) =>
+        await mintChildEnvironment(env, needer.id, ferret, refuseSubscriptionLogin, program);
       if (isCoreNeeder(needer)) return { ...full, childEnvironment: ownChildEnvironment };
       // The phone approval's reach is by name: the service that looks (Accounts) and the tools that raise (Browsers, Terminals).
       // Every other needer is handed none of it, so a plugin cannot read a page's number or the prompt of
@@ -571,6 +589,8 @@ export default implementDaemon(manifest, {
           ? {
               putNew: async (name: SecretName, value: string) => {
                 const secret = String(name);
+                // A stored key is never a name: refused before anything is created or recorded as this plugin's mint.
+                if (!isPlainName(secret)) throw new UndeclaredSecretError(needer, secret, 'write');
                 const written = await directory.putNewIdentified(secret as SecretName, value);
                 if (written.kind === 'exists') {
                   await auditCreate(needer.id, secret, 'refused');
@@ -626,11 +646,11 @@ export default implementDaemon(manifest, {
             placed?.data,
           );
         },
-        childEnvironment: async (ferret, asked, refuseSubscriptionLogin) => {
+        childEnvironment: async (ferret, asked, refuseSubscriptionLogin, program) => {
           const env = SecretUseRequestSchema.shape.env.parse({ ...asked });
           const refused = secretsNamedBy({ secrets: [], env }).filter(name => !mayUseSecret(needer, name));
           if (refused.length > 0) return err({ unknown: refused });
-          return await ownChildEnvironment(ferret, env, refuseSubscriptionLogin);
+          return await ownChildEnvironment(ferret, env, refuseSubscriptionLogin, program);
         },
         ...(needer.permissions.profileSecrets === true
           ? {

@@ -17,6 +17,7 @@ import {
   type SecretSummary,
 } from '../../../contract/index.ts';
 import { NO_LIMITS, type SecretLimitsSource } from './limits.ts';
+import type { SecretCaller } from './resolve.ts';
 import { SecretStoreError, type SecretReferenceSource } from './types.ts';
 import type { SecretDirectory } from './vault.ts';
 
@@ -73,6 +74,12 @@ async function withHides(
   );
 }
 
+/** Whether `viewer` (absent: the owner, who sees all) reaches this row: the same reach the resolver gives that caller. */
+function reaches(viewer: SecretCaller | undefined, row: SecretSummary): boolean {
+  if (viewer === undefined || row.scope === undefined) return true;
+  return row.scope === 'project' ? row.scopeId === viewer.project : row.scopeId === viewer.ferret;
+}
+
 /** Why the store cannot answer, in terms an operator can act on. */
 function diagnose(error: SecretStoreError): string {
   switch (error.failure) {
@@ -99,10 +106,13 @@ export async function secretListView(
   references: SecretReferenceSource,
   projectOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
   limits: SecretLimitsSource = NO_LIMITS,
+  viewer?: SecretCaller,
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
-    const secrets = await withHides(await directory.listAll(), projectOf);
+    // A FERRET is shown only what it can reach (the machine's, its own project's, its own ferret's: the resolver's reach);
+    // the owner and devices (no viewer) see every scope. The "hides" notes are worked out over everything, then trimmed.
+    const secrets = (await withHides(await directory.listAll(), projectOf)).filter(row => reaches(viewer, row));
     // A configured reference resolves against the machine's secrets: configuration has no ferret or project.
     const held = new Set(secrets.filter(secret => secret.scope === undefined).map(secret => secret.name));
     return {

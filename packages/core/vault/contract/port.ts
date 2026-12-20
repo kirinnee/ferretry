@@ -145,8 +145,23 @@ export interface VaultApi {
     env: Readonly<Record<string, string>>,
     /** Refuse an Anthropic subscription credential for this launch; enforced INSIDE the sealed use path on all resolved variable values. */
     refuseSubscriptionLogin?: boolean,
+    /**
+     * The program this launch runs (the harness's binary). Given, each secret a reference resolves to is asked its own
+     * PROGRAM limit against it, and a refused one refuses the launch (`secret_limited`, with a plain `sentence` naming the
+     * secret and its limit, never a value). `''` is "could not be told": a program-limited secret then fails closed.
+     * Absent: no program is checked (a plugin's own check or tool, which launches no harness).
+     */
+    program?: string,
   ): Promise<
-    Result<ChildEnvironment, { readonly unknown: readonly SecretName[]; readonly code?: 'subscription_login' }>
+    Result<
+      ChildEnvironment,
+      {
+        readonly unknown: readonly SecretName[];
+        readonly code?: 'subscription_login' | 'secret_limited';
+        /** The plain sentence for `secret_limited`. */
+        readonly sentence?: string;
+      }
+    >
   >;
   /**
    * {@link childEnvironment} for ONE command started for `runtime`: besides what the caller may use, the secrets that

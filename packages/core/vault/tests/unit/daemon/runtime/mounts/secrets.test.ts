@@ -928,3 +928,59 @@ describe('the secret routes: limits of a scoped secret', () => {
     ).equal(400);
   });
 });
+
+describe('the secret listing: a ferret sees only what it can reach', () => {
+  const A = 'proj-a';
+  const B = 'proj-b';
+  const callerFor = async (ferret: string | undefined) => (ferret === undefined ? {} : { ferret, project: A });
+
+  async function held() {
+    const made = subsystem(undefined, undefined, callerFor);
+    await made.directory.put('TOKEN', 'machine-value-0001');
+    await made.directory.put(`project:${A}:TOKEN`, 'project-a-value-0002');
+    await made.directory.put(`project:${B}:B_ONLY`, 'project-b-value-0003');
+    await made.directory.put('ferret:F1:OWN', 'ferret-one-value-0004');
+    await made.directory.put('ferret:F2:OTHER', 'ferret-two-value-0005');
+    await made.handlers['PUT /v1/secrets/:name/limits'](
+      call(ownerStanding(), { hosts: ['b.example'] }, { name: `project:${B}:B_ONLY` }),
+    );
+    return made;
+  }
+  const names = (body: string): string[] =>
+    JSON.parse(body).secrets.map((row: { name: string; scope?: string; scopeId?: string }) =>
+      [row.scope ?? 'machine', row.scopeId ?? '', row.name].join(':'),
+    );
+
+  it('ferret F1 in project A is shown the machine, its project and itself — not project B or ferret F2, names or limits', async () => {
+    const { handlers } = await held();
+
+    const listing = await handlers['GET /v1/secrets'](call(FERRET));
+
+    should(names(listing.body).sort()).deepEqual([`ferret:F1:OWN`, `machine::TOKEN`, `project:${A}:TOKEN`]);
+    should(listing.body).not.containEql('B_ONLY').and.not.containEql('OTHER').and.not.containEql('b.example');
+    should(
+      JSON.parse(listing.body)
+        .limits.map((view: { name: string }) => view.name)
+        .sort(),
+    ).deepEqual(['OWN', 'TOKEN', 'TOKEN']);
+  });
+
+  it('the owner is shown every scope, limits included', async () => {
+    const { handlers } = await held();
+
+    const listing = await handlers['GET /v1/secrets'](call(ownerStanding()));
+
+    should(names(listing.body)).have.length(5);
+    should(listing.body).containEql('b.example');
+  });
+
+  it('a ferret the project of which Ferrets cannot say is shown the machine and its own ferret scope only', async () => {
+    const made = subsystem(undefined, undefined, async ferret => (ferret === undefined ? {} : { ferret }));
+    await made.directory.put('TOKEN', 'machine-value-0001');
+    await made.directory.put(`project:${A}:TOKEN`, 'project-a-value-0002');
+
+    const listing = await made.handlers['GET /v1/secrets'](call(FERRET));
+
+    should(names(listing.body)).deepEqual(['machine::TOKEN']);
+  });
+});

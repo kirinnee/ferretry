@@ -83,6 +83,12 @@ fy secret rm STRIPE_KEY --project <project-id>
   the machine's secrets only; `authorizeFetch` and the kernel's resolver serve plugins, not ferrets, so they resolve the
   machine's. Per-secret hosts and programs (`Per-secret limits`, below) attach to the `Resolution` `resolveSecret` returns for each
   resolved secret: a use asks the limits of the secret the name RESOLVED to for that caller, never of one it hides.
+- **Plugin ports take plain names only.** A stored key (`project:<id>:NAME`, a name with a colon) is refused before the
+  store is opened or anything is created on every machine-name port: the minted-secret reads (`filedSame`, `mintedValue`,
+  `fetchMinted`), the create-only `putNew` and a core caller's `putNew` (`isPlainName`, the resolver's own check).
+- **The listing shows a ferret only what it reaches.** `GET /v1/secrets` answers a FERRET caller the machine's rows, its
+  own project's (Ferrets' answer, as the resolver asks it) and its own ferret's, with their limits; another project's or
+  another ferret's names and limits are not sent. The owner and devices are shown every scope.
 - **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
   (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
   delete's subject is the scoped key. Never a value.
@@ -1663,9 +1669,14 @@ programs: [curl]
   program can send it anywhere".
 - A limits file that cannot be read refuses its secret (fail closed), so a ferret that writes a broken file for a
   secret can stop that secret from being used until the file is fixed. It cannot widen one.
-- **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the
-  program there is the harness the machine launches under the owner's own configuration, not a command an agent named.
-  A secret limited to programs is still handed to such a launch if the owner's configuration names it.
+- **A ferret's launch asks the same program limit.** Ferrets tells the Vault the program the launch runs (the harness's
+  binary, `discover()`; `''` when it cannot say) when the launch references any secret, and the Vault asks each secret a
+  reference RESOLVED to for that ferret (its own, its project's or the machine's) as a use does: a secret limited to other
+  programs, or to programs that cannot be proven for this harness's binary, refuses the launch with a plain sentence naming
+  the secret and its limit (never a value). The launch's environment is the machine's own composition, so the use's
+  environment allowlist does not apply to it.
+- **GAP:** a plugin's own `childEnvironment` (an MCP server's variables, a check) names no program and resolves machine
+  scope only, so it is not program-checked; a program-limited secret there is handed over if that plugin's manifest names it.
 - **GAP:** a secret's limits file stays when the secret is deleted, and a ferret secret's stays after the ferret ends (a
   later secret with the same scope and name is then limited the same way: fail-safe, and visible as a file).
 - **GAP:** `kernel.secrets.resolve`, a plugin's minted exchange and `authorizeFetch` serve plugins and are machine-scope
