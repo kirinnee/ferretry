@@ -24,7 +24,7 @@ const deliverer = () => {
       log: { info: () => undefined },
     },
     announcer: new Announcer(undefined),
-    out: { said: createSaid(), onCut: () => undefined },
+    out: { said: createSaid(), onCut: () => () => undefined },
     ended: () => false,
     ferretId: () => 'ferret',
     idle: () => true,
