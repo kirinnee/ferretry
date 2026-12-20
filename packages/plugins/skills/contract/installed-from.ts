@@ -45,10 +45,4 @@ const publicOrigin = z.strictObject({
     .optional(),
 });
 
-export const InstalledFromSchema = z.preprocess(
-  value => {
-    if (typeof value !== 'object' || value === null || Array.isArray(value) || 'source' in value) return value;
-    return { ...value, source: 'registry' };
-  },
-  z.discriminatedUnion('source', [registryOrigin, publicOrigin]),
-);
+export const InstalledFromSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin]);

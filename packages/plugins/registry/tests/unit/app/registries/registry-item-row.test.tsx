@@ -1,4 +1,3 @@
-import { NO_REGISTRY_FEATURES } from '../../../../app/features/registries/registries-api.ts';
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { OwnedRegistrySchema } from '../../../../contract/wire/index.ts';
 import { DaemonCallError } from '@ferretry/app';
@@ -60,9 +59,7 @@ const baseHandlers = (
 
 async function show(handlers: Parameters<typeof fakeClient>[0], overrides?: RowOverrides) {
   const fake = fakeClient(handlers);
-  const view = await mount(
-    <Row host={{ connection, createClient: fake.factory, features: NO_REGISTRY_FEATURES }} overrides={overrides} />,
-  );
+  const view = await mount(<Row host={{ connection, createClient: fake.factory }} overrides={overrides} />);
   await settle();
   return { fake, view };
 }
@@ -119,7 +116,7 @@ describe('RegistryItemRow rendering', () => {
     await view.unmount();
   });
 
-  it('an own skill in no registry has no Share or Add on the row, and Publish in a registry… in the ⋯', async () => {
+  it('an own skill in no registry has no Share or Add on the row, and one-tap Publish in the ⋯', async () => {
     const { view } = await show(baseHandlers([]));
     expect(q('[data-row-share]')).toBeNull();
     expect(q('[data-row-add]')).toBeNull();
@@ -127,7 +124,7 @@ describe('RegistryItemRow rendering', () => {
     expect(q('[data-row-version]')).toBeNull();
     expect(q('[data-row-from]')).toBeNull();
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
+    expect(menu()).toEqual(['Publish in a new registry, My skills', 'Share…']);
     await view.unmount();
   });
 
@@ -136,7 +133,7 @@ describe('RegistryItemRow rendering', () => {
     expect(q('[data-row-version]')?.textContent).toBe('v2');
     await tap('[data-row-more]');
     expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('More for /pdf-tools');
-    expect(menu()).toEqual(['Publish in another registry…', 'Share…']);
+    expect(menu()).toEqual(['Publish in a new registry, My skills', 'Publish in another registry…', 'Share…']);
     await view.unmount();
   });
 
@@ -206,33 +203,11 @@ describe('RegistryItemRow rendering', () => {
 });
 
 describe('RegistryItemRow Publish', () => {
-  it('Publish in a registry… opens the add sheet, ends with Done, and reads the lists again when it saves', async () => {
-    let registries = [] as ReturnType<typeof ownedRegistry>[];
-    const { fake, view } = await show({
-      ...baseHandlers([]),
-      'GET /v1/registries': () => ({ registries }),
-      [`POST /v1/registries/${REGISTRY}/items/preview`]: () => itemPreview(),
-      [`POST /v1/registries/${REGISTRY}/items`]: () => {
-        registries = [ownedRegistry()];
-        return { itemId: ITEM, kind: 'skill', name: 'pdf-tools', itemVersion: 3, digest: DIGEST };
-      },
-    });
-    registries = [ownedRegistry({ items: [] })];
-    await pickMenu('Publish in a registry…');
-    expect(q('[data-registry-sheet="add"]')).not.toBeNull();
-    await tap('[data-registry-preview]');
-    await tap('[data-registry-add]');
-    expect(q('[data-registry-landed]')).not.toBeNull();
-    expect(q('[data-registry-done]')?.textContent).toBe('Done');
-    expect(fake.calls.filter(call => call.path === '/v1/registry-installs').length).toBeGreaterThan(1);
-    await tap('[data-registry-done]');
-    expect(q('[data-registry-sheet="add"]')).toBeNull();
-    expect(q('[data-row-version]')?.textContent).toBe('v2');
-    await view.unmount();
-  });
-
   it('Publish in another registry… from the ⋯ opens the same sheet', async () => {
-    const { view } = await show(baseHandlers([ownedRegistry()]));
+    const { view } = await show({
+      ...baseHandlers([ownedRegistry()]),
+      'GET /v1/registry-items': () => ({ publisher: `fy_daemon_${'p'.repeat(43)}`, items: [] }),
+    });
     await pickMenu('Publish in another registry…');
     expect(q('[data-registry-sheet="add"]')).not.toBeNull();
     await view.unmount();
@@ -289,7 +264,7 @@ describe('RegistryItemRow Uninstall', () => {
     expect(q('[data-registry-remove-confirm]')).toBeNull();
     expect(q('[data-row-from]')).toBeNull();
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
+    expect(menu()).toEqual(['Publish in a new registry, My skills', 'Share…']);
     await view.unmount();
   });
 
@@ -347,7 +322,7 @@ describe('RegistryItemRow Uninstall', () => {
 });
 
 describe('RegistryItemRow without a readable registry list', () => {
-  it('still offers Publish in a registry… when the lists cannot be read', async () => {
+  it('still offers one-tap Publish when the lists cannot be read', async () => {
     const { view } = await show({
       'GET /v1/registry-installs': () => {
         throw new DaemonCallError(500, 'x', 'boom');
@@ -357,7 +332,7 @@ describe('RegistryItemRow without a readable registry list', () => {
       },
     });
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
+    expect(menu()).toEqual(['Publish in a new registry, My skills', 'Share…']);
     await view.unmount();
   });
 
