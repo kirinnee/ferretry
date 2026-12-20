@@ -754,6 +754,9 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         (next): SendRecord | SendRetypeWithheld | undefined => next,
         (error: unknown) => (error instanceof SendRetypeWithheld ? error : undefined),
       );
+      // The absence proof preceded this typing: an unknown failure may have sent keys, so it
+      // cannot prove the new attempt absent or offer the sender an unqualified Retry.
+      if (retried === undefined) return await this.settle(id, record, 'unaccounted', 'landing_unconfirmed');
       // The pane, re-read under the send lock, said not to type: held or mid-turn is waiting, and a
       // pane that could not rule a held copy out is unconfirmed — never "not delivered".
       if (retried instanceof SendRetypeWithheld)
@@ -761,8 +764,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
           ? await this.settle(id, record, 'unaccounted', 'pane_unreadable')
           : await this.holdOff(id, record, now);
       // A retry that found the send held proved it `queued` instead of typing it, and waits like one.
-      if (retried !== undefined)
-        return retried.attempt === record.attempt ? await this.holdOff(id, retried, now) : retried;
+      return retried.attempt === record.attempt ? await this.holdOff(id, retried, now) : retried;
     }
     return await this.settle(id, record, 'timed_out', reason);
   }

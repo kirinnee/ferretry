@@ -155,6 +155,8 @@ class World {
   pane: SendPaneObservation | undefined = pane();
   inPane: SendHeldAt | false | undefined = false;
   retypeFails = false;
+  /** The resend was counted and its keys went, then the transport's answer was lost. */
+  retypeFailsAfterKeys = false;
   /** The service, re-reading the pane under its lock, refuses to type — and why. */
   withhold: SendRetypeWithholding | undefined;
   /** The service's re-read finds the send held, and proves it queued instead of typing it. */
@@ -267,6 +269,7 @@ class World {
             delete (next as { deadlineAt?: string }).deadlineAt;
             delete (next as { untyped?: boolean }).untyped;
             this.records.set(sendId, next);
+            if (this.retypeFailsAfterKeys) throw new Error('resend answer lost after keys');
             return next;
           },
           // The service's own re-checks are its to test; here an Enter either takes or it does not.
@@ -497,13 +500,21 @@ describe('a send past its deadline', () => {
     should(world.only).match({ fate: 'timed_out', unaccountedReason: 'composer_discarded' });
   });
 
-  it('times out at once when the retype itself could not be made', async () => {
+  it('keeps an unknown retype failure unconfirmed instead of claiming no keys could have gone', async () => {
+    // SendRetypeWithheld is the explicit BEFORE-KEY refusal: busy/held wait, unreadable stays
+    // unconfirmed (those paths are tested below). A plain Error carries no such guarantee,
+    // even when this fake happens to throw before writing its key counter.
     const world = new World(record());
     world.retypeFails = true;
 
     await world.checkAt(60_000);
 
-    should(world.only).match({ fate: 'timed_out', attempt: 1 });
+    should(world.only).match({
+      fate: 'unaccounted',
+      unaccountedReason: 'landing_unconfirmed',
+      attempt: 1,
+      retryable: false,
+    });
   });
 
   it('waits — never settles — while a long transcript is still being read, then proves the send', async () => {
@@ -693,6 +704,27 @@ describe('an agent-to-agent send', () => {
     await world.checkAt(15_000);
 
     should(world.notices[0]?.record).match({ fate: 'unaccounted', unaccountedReason: 'transcript_unreadable' });
+  });
+
+  it('never calls a resend absent when its keys went but its answer was lost, including after restart', async () => {
+    const world = new World(agentSend());
+    world.retypeFailsAfterKeys = true;
+    await world.checkAt(15_000);
+    should(world.only).match({
+      fate: 'unaccounted',
+      unaccountedReason: 'landing_unconfirmed',
+      attempt: 2,
+      retryable: false,
+    });
+    should(world.retyped).eql(['send-1']);
+    should(world.notices).have.length(1);
+    should(world.notices[0]?.record.fate).equal('unaccounted');
+    const boot = new World(world.only);
+    await boot.checkAt(30_000);
+    await boot.checkAt(60_000);
+    should(boot.retyped).be.empty();
+    should(boot.notices).be.empty();
+    should(boot.only.message).equal(world.only.message);
   });
 });
 
