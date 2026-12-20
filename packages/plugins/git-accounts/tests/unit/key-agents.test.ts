@@ -89,12 +89,7 @@ describe('Git accounts borrows Accounts’ one supervisor', () => {
     await borrowed.stopAll();
     expect(borrowed.generateKey('me').publicKey).toBe('pub me');
     expect(lent.made).toHaveLength(1);
-    expect(lent.events).toEqual([
-      `socket ${NAME} KEY`,
-      `pub ${NAME} ssh-ed25519 AAAA`,
-      `release ${NAME}`,
-      'stopAll',
-    ]);
+    expect(lent.events).toEqual([`socket ${NAME} KEY`, `pub ${NAME} ssh-ed25519 AAAA`, `release ${NAME}`, 'stopAll']);
   });
 
   test('the supervisor is made over Git accounts’ own folder, its GitHub host keys and its own refusal; no process table goes with it', async () => {
