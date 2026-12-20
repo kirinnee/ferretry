@@ -289,3 +289,40 @@ test('1.0.121: an idle footer followed by a state this reader has not seen is no
   ])
     expect(copilotScreen.read({ visible: withFooter(footer), cursorX: 2, cursorY: 37 }).atPrompt).toBe(true);
 });
+
+test('1.0.121: a model-less idle prefix followed by a stray word is not ready; only a right-aligned model id is', async () => {
+  const lines = (await frame('idle')).split('\n');
+  const withFooter = (footer: string) => [...lines.slice(0, -1), footer].join('\n');
+  const prefix = ' ↑ open sidebar · Interactive · Allow All · / commands · ? help · tab next tab';
+  for (const footer of [
+    `${prefix} Pending`,
+    `${prefix}  Pending`,
+    `${prefix}    Approval`,
+    `${prefix}    Pending approval`,
+  ])
+    expect(copilotScreen.read({ visible: withFooter(footer), cursorX: 2, cursorY: 37 })).toEqual(UNREADABLE);
+  // A model id is right-aligned (padded off the key list) and carries a digit, a dot or a dash, as every recorded one does.
+  for (const model of ['glm-4.7', 'gpt-5', 'claude-sonnet-4.5', 'o3', 'fake-model'])
+    expect(copilotScreen.read({ visible: withFooter(`${prefix}    ${model}`), cursorX: 2, cursorY: 37 }).atPrompt).toBe(
+      true,
+    );
+});
+
+test('the 1.0 banner matches 1.x and later only: a 0.x banner is the pre-1.0 layout', () => {
+  const unframed = (banner: string) => ({ visible: `${banner}\n> `, cursorX: 2, cursorY: 1 });
+  // A 1.x or later banner without the 1.0 frame around the composer is never read through the legacy fallback.
+  for (const banner of [
+    'GitHub Copilot v1.0.114',
+    'Copilot v1.0.121 uses AI.',
+    'GitHub Copilot v2.3.0',
+    'GitHub Copilot v10.0.0',
+  ])
+    expect(copilotScreen.read(unframed(banner))).toEqual(UNREADABLE);
+  // A versioned 0.x banner is pre-1.0 and reads through the legacy layout.
+  for (const banner of ['GitHub Copilot v0.0.403', 'GitHub Copilot v0.9.12'])
+    expect(copilotScreen.read(unframed(banner))).toEqual({
+      working: false,
+      atPrompt: true,
+      composer: { text: '', placeholder: false, pasted: false },
+    });
+});

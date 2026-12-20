@@ -22,8 +22,8 @@ const INPUT_COLUMN = 2;
 const ASCII = /^[\x20-\x7e]*$/u;
 /** The pre-1.0 banner; it scrolls away after the first turn. */
 const PRE_ONE_BANNER = /GitHub Copilot/u;
-/** The 1.0 banner (`Copilot v1.0.121 uses AI.`): a screen carrying it is a 1.0 frame and never takes the legacy fallback. */
-const MODERN_BANNER = /Copilot v\d+\.\d+\.\d+/u;
+/** The 1.0 banner (`Copilot v1.0.121 uses AI.`), version 1.x or later: a screen carrying it is a 1.0 frame and never takes the legacy fallback. A 0.x banner is the pre-1.0 layout. */
+const MODERN_BANNER = /Copilot v[1-9]\d*\.\d+\.\d+/u;
 /** A full-width rule: 1.0 draws one above and one below the composer. */
 const RULE = /^─{8,}$/u;
 /** 1.0's footer while a turn runs (measured, 1.0.121: `● Working · 154 B ctrl+c interrupt`). */
@@ -41,7 +41,9 @@ const IDLE_FOOTER = new RegExp(
     '(?:[↑←] open sidebar · )?',
     'Interactive · (?:Allow All|Manual Approval) · ',
     '(?:\\/ commands(?: · \\? help)?(?: · tab next tab)?|@ files\\/sessions · # issues)',
-    '(?:\\s+[\\w.:\\/-]+)?', // the model name, right-aligned
+    // The model name, right-aligned: padded off the key list (two or more spaces) and shaped like an id (every recorded one
+    // carries a digit, a dot or a dash). A bare word after the keys (`Pending`) is a state this reader has not seen.
+    '(?:\\s{2,}(?=[\\w.:\\/-]*[\\d.:\\/-])[\\w.:\\/-]+)?',
     '\\s*$',
   ].join(''),
   'u',
