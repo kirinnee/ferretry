@@ -37,6 +37,7 @@ function rig(
     resolution?: ProxyResolution | undefined;
     audit?: boolean;
     refuse?: boolean;
+    beforeAudit?: (machine: MachineSwitch) => void;
     duringAudit?: (machine: MachineSwitch) => void;
   } = {},
 ) {
@@ -59,6 +60,7 @@ function rig(
       linked: () => linked as never,
       open: async (_machine, _kind, text, openOptions): Promise<RemoteOpen> => {
         if (options.refuse === true) return { ok: false, sentence: 'The machine did not answer in time.' };
+        options.beforeAudit?.(state.machine);
         await openOptions?.before?.(WORKER);
         if (openOptions?.current?.() === false) return { ok: false, sentence: 'approval changed' };
         let end!: () => void;
@@ -100,6 +102,18 @@ function rig(
 const sent = (text: string | undefined) => JSON.parse(text ?? 'null') as Record<string, unknown>;
 
 describe('the worker proxy switch, daemon side', () => {
+  test('approval removed while the remote open waits is rejected before any audit or send', async () => {
+    const r = rig({
+      beforeAudit: machine => {
+        machine.approvedWorkers = [];
+      },
+    });
+    await r.pusher.syncAll();
+    expect(r.audits).toEqual([]);
+    expect(r.opened).toEqual([]);
+    expect(r.warnings).toHaveLength(1);
+  });
+
   test('the machine switch approves nobody by itself, including a worker linked later', async () => {
     const r = rig({ machine: { via: 'us1', onDown: 'direct', scope: ['ferrets'] } });
     await r.pusher.syncAll();

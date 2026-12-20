@@ -34,7 +34,7 @@ const scope = [...WORKER_SWITCH_SCOPES];
  * The channel IS the switch: closing it (switch off, a different proxy, the link dropping) takes the switch off that machine.
  *
  * It fails closed on the daemon's side: a proxy it cannot hand over (a secret missing, no way to record the sign-in's sending) is
- * pushed as `blocked`, which makes the worker refuse its browsers, unless the owner chose `onDown: direct`. A new switch is opened
+ * pushed as `blocked`, which makes the worker refuse inherited browsers even with `onDown: direct`. A new switch is opened
  * BEFORE the old channel is closed, so a worker is never left without one between the two.
  */
 export class WorkerSwitchPusher {
