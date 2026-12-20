@@ -18,7 +18,9 @@ const GAP = /^gap:(reconnect|too-large|source-rotated)(?::(.+))?$/su;
 
 export type ConversationRow = { readonly [key: string]: JsonValue };
 
-export const jsonBytes = (value: JsonValue): number => new TextEncoder().encode(JSON.stringify(value)).length;
+const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
+
+export const jsonBytes = (value: JsonValue): number => utf8Bytes(JSON.stringify(value));
 
 function gapRow(record: TailRecord): ConversationRow | undefined {
   if (record.kind !== 'turn' || !record.recordId.startsWith('gap:')) return undefined;
@@ -41,17 +43,25 @@ function bounded(row: ConversationRow, text: string | undefined, maxBytes: numbe
   return clipped;
 }
 
+/**
+ * A row is one record. A `tool-result` carries NO words (the tail's own rule: a result's body is omitted unless asked for):
+ * the row says `omitted: <bytes>` when there was a body, and the body is read by a request. So a page of results still shows the
+ * conversation, however large they are. A `tool-call` keeps its words, clipped to the bound.
+ */
 export function rowOf(record: TailRecord, maxBytes: number = ROW_MAX_BYTES): ConversationRow {
   const gap = gapRow(record);
   if (gap !== undefined) return gap;
+  const bodyless = record.kind === 'tool-result';
+  const text = bodyless ? undefined : record.text;
   const row: ConversationRow = {
     id: record.recordId,
     kind: record.kind,
-    ...(record.text === undefined ? {} : { text: record.text }),
+    ...(text === undefined ? {} : { text }),
+    ...(bodyless && record.text !== undefined ? { omitted: utf8Bytes(record.text) } : {}),
     ...(record.tool === undefined ? {} : { tool: { name: record.tool.name, id: record.tool.id } }),
     ...(record.at === undefined ? {} : { at: record.at }),
   };
-  return bounded(row, record.text, maxBytes);
+  return bounded(row, text, maxBytes);
 }
 
 export interface ConversationPage {

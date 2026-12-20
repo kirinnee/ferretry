@@ -23,6 +23,40 @@ describe('rowOf', () => {
     expect(rowOf(record(1, { text: undefined }))).toStrictEqual({ id: 'r1', kind: 'assistant-text' });
   });
 
+  test('a tool result carries no words and says how many bytes it left out', () => {
+    const at = InstantSchema.parse('2026-12-20T10:00:00.000Z');
+    const result = record(2, { kind: 'tool-result', text: 'é'.repeat(500), tool: { name: 'Bash', id: 't1' }, at });
+
+    expect(rowOf(result)).toStrictEqual({
+      id: 'r2',
+      kind: 'tool-result',
+      tool: { name: 'Bash', id: 't1' },
+      at,
+      omitted: 1000,
+    });
+    expect(rowOf(record(2, { kind: 'tool-result', text: '' }))).toStrictEqual({
+      id: 'r2',
+      kind: 'tool-result',
+      omitted: 0,
+    });
+  });
+
+  test('a tool result with no body at all has nothing omitted', () => {
+    expect(rowOf(record(2, { kind: 'tool-result', text: undefined }))).toStrictEqual({ id: 'r2', kind: 'tool-result' });
+  });
+
+  test('a tool call keeps its words, clipped like any other row', () => {
+    const call = record(1, {
+      kind: 'tool-call',
+      text: 'a'.repeat(ROW_MAX_BYTES * 2),
+      tool: { name: 'Bash', id: 't1' },
+    });
+
+    expect(rowOf(call)).toMatchObject({ kind: 'tool-call', clipped: true });
+    expect(String(rowOf(call).text).length).toBeGreaterThan(ROW_MAX_BYTES / 2);
+    expect(rowOf(record(1, { kind: 'tool-call' })).text).toBe('words 1');
+  });
+
   test('missing records are a gap row that says why, and what stands in for them', () => {
     expect(rowOf(gap('gap:reconnect'))).toEqual({ id: 'gap:reconnect:abc', kind: 'gap', reason: 'reconnect' });
     expect(rowOf(gap('gap:too-large:r9'))).toEqual({
@@ -91,6 +125,20 @@ describe('pageOf', () => {
     expect(page.whole).toBe(false);
     expect(jsonBytes([...page.rows])).toBeLessThanOrEqual(two);
     expect(pageOf(records, two - 1).rows.map(row => row.id)).toEqual(['r3']);
+  });
+
+  test('ten results of 1 MiB each leave the whole conversation in the page', () => {
+    const records = Array.from({ length: 10 }, (_, i) => [
+      record(2 * i + 1, { kind: 'tool-call', text: 'ls', tool: { name: 'Bash', id: 't' + i } }),
+      record(2 * i + 2, { kind: 'tool-result', text: 'x'.repeat(1024 * 1024), tool: { name: 'Bash', id: 't' + i } }),
+    ]).flat();
+
+    const page = pageOf(records, 64 * 1024);
+
+    expect(page.whole).toBe(true);
+    expect(page.rows).toHaveLength(20);
+    expect(page.rows.filter(row => row.kind === 'tool-result').every(row => row.omitted === 1024 * 1024)).toBe(true);
+    expect(jsonBytes([...page.rows])).toBeLessThan(8 * 1024);
   });
 
   test('the newest row always fits, clipped if it must be', () => {

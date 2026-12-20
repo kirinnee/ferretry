@@ -153,6 +153,30 @@ describe('conversation:<ferretId> over /v1/sync', () => {
     expect(device.wire.of('sync-gone')).toHaveLength(0);
   });
 
+  test('a tool result is a row without words that says what it left out, in the page and live', async () => {
+    const r = rig();
+    r.window.push(record(1));
+    for (let seq = 2; seq <= 11; seq += 1)
+      r.window.push(
+        record(seq, { kind: 'tool-result', text: 'x'.repeat(1024 * 1024), tool: { name: 'Bash', id: 't' + seq } }),
+      );
+    const device = await r.connect();
+    device.subscribe();
+    r.window.push(record(12, { kind: 'tool-result', text: 'yy', tool: { name: 'Bash', id: 't12' } }));
+
+    const page = device.wire.of('sync-reset')[0] as {
+      snapshot: { id: string; text?: string; omitted?: number }[];
+      more: boolean;
+    };
+    expect(page.more).toBe(false);
+    expect(page.snapshot.map(row => row.id)).toEqual(['r1', ...Array.from({ length: 10 }, (_, i) => 'r' + (i + 2))]);
+    expect(page.snapshot.slice(1).every(row => row.text === undefined && row.omitted === 1024 * 1024)).toBe(true);
+    const live = device.wire.of('sync-change')[0] as { change: { items: unknown[] } };
+    expect(live.change.items).toEqual([
+      { id: 'r12', kind: 'tool-result', tool: { name: 'Bash', id: 't12' }, omitted: 2 },
+    ]);
+  });
+
   test('a caller that is not a paired device is told the object is gone, as for a ferret that does not exist', async () => {
     const r = rig();
     r.window.push(record(1));
