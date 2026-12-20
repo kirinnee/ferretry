@@ -29,8 +29,15 @@ export function tailTypeChecks(feed: TailFeed, ferret: FerretId, translator: Tra
   // @ts-expect-error a version has both an epoch and a seq
   ({ seq: 1 }) satisfies TailVersion;
 
-  // The five record kinds, nothing else.
-  ['assistant-text', 'tool-call', 'tool-result', 'user', 'turn'] as const satisfies readonly TailRecord['kind'][];
+  // The six record kinds, nothing else (`error` is the harness's own failure words).
+  [
+    'assistant-text',
+    'tool-call',
+    'tool-result',
+    'user',
+    'turn',
+    'error',
+  ] as const satisfies readonly TailRecord['kind'][];
   // @ts-expect-error `system` is not a record kind
   'system' satisfies TailRecord['kind'];
 

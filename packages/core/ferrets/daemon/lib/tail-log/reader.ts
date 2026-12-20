@@ -55,7 +55,7 @@ const RowShape = z.object({
   epoch: count,
   v: count,
   record_id: z.string(),
-  kind: z.enum(['assistant-text', 'tool-call', 'tool-result', 'user', 'turn']),
+  kind: z.enum(['assistant-text', 'tool-call', 'tool-result', 'user', 'turn', 'error', 'note']),
   body: z.string(),
   at: count,
   src_offset: count,
