@@ -198,6 +198,29 @@ describe('applyPrUpdate', () => {
     ).not.be.null();
   });
 
+  it('should cache the head and base branch of a PR, keep them when a poll does not say, and write a change of base', () => {
+    const open = withPr({ state: 'open', checks: 'passing', polledAt: NOW }, { laneId: 'review' });
+    const read = apply(open, { observed: [observed({ headRef: 'feature/a', baseRef: 'main' })] });
+    should(read.task?.links.prs[0]).match({ headRefName: 'feature/a', baseRefName: 'main' });
+    const kept = withPr(
+      { state: 'open', checks: 'passing', polledAt: NOW, headRefName: 'feature/a', baseRefName: 'main' },
+      { laneId: 'review' },
+    );
+    // A poll that named neither leaves what the cache has; the same names write nothing.
+    should(apply(kept, { observed: [observed({ checks: 'failing' })] }).task?.links.prs[0]).match({
+      headRefName: 'feature/a',
+      baseRefName: 'main',
+    });
+    should(
+      apply(kept, { observed: [observed({ checks: 'passing', headRef: 'feature/a', baseRef: 'main' })] }).task,
+    ).be.null();
+    // A retarget moves the base, and that alone is written.
+    should(
+      apply(kept, { observed: [observed({ checks: 'passing', headRef: 'feature/a', baseRef: 'develop' })] }).task?.links
+        .prs[0]?.baseRefName,
+    ).equal('develop');
+  });
+
   it('should drop a kept kind when a poll that cannot read the files sees another commit, or no commit at all', () => {
     const kept = withPr(
       { state: 'open', checks: 'passing', polledAt: NOW, changes: 'docs-tests', changesRevision: HEAD },

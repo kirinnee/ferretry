@@ -94,14 +94,24 @@ const inShell = (surfaces: readonly SurfaceEntry[], child: ReactNode, daemon = '
 
 let view: Mounted | null = null;
 let restore: () => void = () => undefined;
+/**
+ * happy-dom's own viewport switch: assigning `window.innerWidth` leaves an own property that shadows `setViewport` for every
+ * later file in the process.
+ */
+const setWidth = (width: number): void =>
+  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport(
+    {
+      width,
+      height: window.innerHeight,
+    },
+  );
 /** The window's own width, as the box's room when nothing around it scrolls or clips: none until a test says (heights are then kept at width 0). */
-const windowWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+const windowWidth = window.innerWidth;
 beforeEach(() => {
-  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 0 });
+  setWidth(0);
 });
 afterEach(async () => {
-  if (windowWidth === undefined) delete (window as { innerWidth?: number }).innerWidth;
-  else Object.defineProperty(window, 'innerWidth', windowWidth);
+  setWidth(windowWidth);
   await view?.unmount();
   view = null;
   restore();
@@ -119,7 +129,7 @@ const measuring = (
   initialWidth = 0,
 ): { set: (next: number) => void; width: (next: number) => void } => {
   let height = initial;
-  (window as { innerWidth: number }).innerWidth = initialWidth;
+  setWidth(initialWidth);
   const proto = HTMLElement.prototype;
   // HTMLElement itself has no method of its own (it is inherited from Element): put back exactly what was there, so another file's stub on
   // Element.prototype is not shadowed by a leftover own property.
@@ -137,7 +147,7 @@ const measuring = (
       height = next;
     },
     width: next => {
-      (window as { innerWidth: number }).innerWidth = next;
+      setWidth(next);
     },
   };
 };

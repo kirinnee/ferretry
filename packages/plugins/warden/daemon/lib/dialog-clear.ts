@@ -33,6 +33,7 @@ import type { DialogRule } from '../../contract/dialog-rules.ts';
 import { cursorRow, frameShows, planKeys, ruleFor } from './dialog-rules.ts';
 import type { WatchedDialog } from './dialog-watch.ts';
 import type { ClearableDialogWords } from './dialog-words.ts';
+import { interactiveMayPress, isDriven, type ScreenState, stateAllows } from './interactive-gate.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
 
@@ -41,6 +42,12 @@ export const DIALOG_CLEAR_REF = 'warden:dialog-clear';
 
 /** The second member of a keyed episode that has already been reported failed, so it is journalled once. */
 const FAILED = 'failed';
+
+/**
+ * The second member of a screen of an interactive ferret that was TOLD (the owner heard of it because its state could not be
+ * read). While that episode lasts, a look that finds it held or typing keeps it told, so the notice is not closed and raised again.
+ */
+const TOLD = 'told';
 
 /** How long the pane gets to redraw after the cursor moved, before it is read again. */
 const CURSOR_SETTLE_MS = 200;
@@ -65,6 +72,11 @@ const blocksAs = (rule: DialogRule, dialog: ClearableDialogWords, frame: ClearFr
 export interface DialogClearPorts {
   /** The rules in effect right now: the built-in ones the harness plugins provide and the ones the owner taught. */
   rules(): Promise<readonly DialogRule[]>;
+  /**
+   * Whether a rule `rules` returned is a BUILT-IN one (a harness plugin's), not one the owner wrote in `warden-dialogs.yaml`.
+   * The owner's list for an interactive ferret is a list of built-in rules: absent, no rule counts, so none is pressed there.
+   */
+  builtIn?(rule: DialogRule): boolean;
   /** What the ferret is told after `ruleId` declined its prompt (the harness plugin's fixed words), or `undefined`: nothing. */
   nudgeOf?(ruleId: string): string | undefined;
   /** The words of the ferret's dialog, read for this press only (pane text: never logged, stored or told). */
@@ -79,6 +91,11 @@ export interface DialogClearPorts {
   /** Types a message to the ferret as its next turn. Never awaited, never fails the clear: it may wait for the pane. */
   nudge(sessionId: string, text: string): void;
   sleep(ms: number): Promise<void>;
+  /**
+   * What can be proved of an interactive ferret's screen right now (`interactive-gate.ts`). Absent: nothing can, so a
+   * ferret the owner drives is never pressed. Never asked for an autonomous ferret.
+   */
+  screenState?(sessionId: string): Promise<ScreenState>;
   /** `[dialogId]` per ferret already keyed this episode. */
   readonly memory: MachineMembersStore;
   record(type: string, data: Readonly<Record<string, string>>): void;
@@ -122,7 +139,14 @@ export class WardenDialogClear {
           toTell.push(watched);
           continue;
         }
-        if (memory[sessionId]?.[0] === dialog.id) {
+        // A ferret the owner drives: only the screens on the owner's list (`interactive-gate.ts`), and only while idle.
+        const driven = isDriven(watched.mode);
+        if (driven && !interactiveMayPress(rule.id, this.ports.builtIn?.(rule) === true)) {
+          toTell.push(watched);
+          continue;
+        }
+        const toldBefore = memory[sessionId]?.[0] === dialog.id && memory[sessionId]?.[1] === TOLD;
+        if (memory[sessionId]?.[0] === dialog.id && !toldBefore) {
           // Keyed already. Still on screen: the keys failed, and the owner is told once. Gone from it: they worked.
           const frame = await this.ports.frame(sessionId);
           const reported = memory[sessionId]?.[1] === FAILED;
@@ -141,8 +165,25 @@ export class WardenDialogClear {
           }
           continue;
         }
-        const pressed = await this.press(sessionId, dialog, rule);
-        if (pressed === 'stale') continue;
+        if (driven) {
+          const verdict = stateAllows(await this.screenStateOf(sessionId));
+          // Held or typing: a person has the screen, so nothing is pressed and nothing is said, unless the owner was already
+          // told of this very screen: then it stays told (no close and raise again). Unknown: told, never pressed.
+          if (verdict === 'tell' || (verdict === 'wait' && toldBefore)) {
+            toTell.push(watched);
+            next[sessionId] = [dialog.id, TOLD];
+          }
+          if (verdict !== 'press') continue;
+        }
+        const pressed = await this.press(sessionId, dialog, rule, driven);
+        if (pressed === 'stale') {
+          // A person took the screen between the look and the key: the told stays told.
+          if (toldBefore) {
+            toTell.push(watched);
+            next[sessionId] = [dialog.id, TOLD];
+          }
+          continue;
+        }
         if (pressed === 'failed') {
           next[sessionId] = [dialog.id, FAILED];
           toTell.push(watched);
@@ -156,12 +197,31 @@ export class WardenDialogClear {
     });
   }
 
-  /** `stale`: the frame does not show the screen, nothing was pressed. `failed`: a plan or a key did not go. */
+  /** A ferret whose state cannot be read is held: unknown. */
+  private async screenStateOf(sessionId: string): Promise<ScreenState> {
+    return (await this.ports.screenState?.(sessionId).catch(() => undefined)) ?? 'unknown';
+  }
+
+  /**
+   * `stale`: the frame does not show the screen, or (a ferret the owner drives) a person has the screen now; nothing was
+   * pressed, or no more was. `failed`: a plan or a key did not go.
+   */
   private async press(
     sessionId: string,
     dialog: ClearableDialogWords,
     rule: DialogRule,
+    driven: boolean,
   ): Promise<'sent' | 'failed' | 'stale'> {
+    // The gate is asked again immediately before EVERY key of a ferret the owner drives, not once per press.
+    let handedOver = false;
+    const send = async (key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean> => {
+      if (driven && stateAllows(await this.screenStateOf(sessionId)) !== 'press') {
+        handedOver = true;
+        return false;
+      }
+      return await this.ports.key(sessionId, key, stillOn);
+    };
+    const failed = (): 'failed' | 'stale' => (handedOver ? 'stale' : 'failed');
     const frame = await this.ports.frame(sessionId);
     if (frame === undefined || !blocksAs(rule, dialog, frame) || !frameShows(rule, dialog, frame)) return 'stale';
     const stillOn = (live: ClearFrame): boolean => blocksAs(rule, dialog, live) && frameShows(rule, dialog, live);
@@ -175,7 +235,7 @@ export class WardenDialogClear {
       });
       return 'failed';
     }
-    for (const move of plan.moves) if (!(await this.ports.key(sessionId, move, stillOn))) return 'failed';
+    for (const move of plan.moves) if (!(await send(move, stillOn))) return failed();
     if (plan.row !== undefined) {
       await this.ports.sleep(CURSOR_SETTLE_MS);
       const after = await this.ports.frame(sessionId);
@@ -185,7 +245,7 @@ export class WardenDialogClear {
     }
     const onRow = (live: ClearFrame): boolean =>
       stillOn(live) && (plan.row === undefined || cursorRow(live.visible, dialog) === plan.row);
-    if (!(await this.ports.key(sessionId, plan.confirm, onRow))) return 'failed';
+    if (!(await send(plan.confirm, onRow))) return failed();
     const nudge = this.ports.nudgeOf?.(rule.id);
     if (nudge !== undefined) this.ports.nudge(sessionId, nudge);
     this.ports.record('fleet.warden_dialog_autocleared', {

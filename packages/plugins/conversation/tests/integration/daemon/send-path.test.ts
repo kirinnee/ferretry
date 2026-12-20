@@ -17,7 +17,7 @@ import type {
   StartFailure,
   TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
-import { AGENT_ORIGIN, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
+import { PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { RouteHandler, StatePort } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -1234,51 +1234,35 @@ describe('M3 a send to a stopped ferret revives it and carries the message', () 
     await host.stop();
   });
 
-  test('M3 the Warden’s send to a stopped ferret revives it as the Warden, so its words are never the owner’s', async () => {
+  test('M3 the Warden’s send to a stopped ferret never revives it: a stop stays stopped, and nothing is typed', async () => {
     const { host, ferrets, warden } = await conversation(stopped);
 
-    await warden().send(F3, { kind: 'warden' }, { message: 'FIXTURE warden wake', sendId: 's-revive-warden' });
+    const sent = await warden().send(
+      F3,
+      { kind: 'warden' },
+      { message: 'FIXTURE warden wake', sendId: 's-revive-warden' },
+    );
 
-    expect(ferrets.resumed).toEqual([
-      { ferret: F3, message: 'FIXTURE warden wake', actor: 'warden', origin: AGENT_ORIGIN },
-    ]);
+    expect(sent).toMatchObject({ ok: false, error: { code: 'send_refused' } });
+    expect(JSON.stringify(sent)).toContain('never revives it');
+    expect(ferrets.resumed).toEqual([]);
+    expect(ferrets.typed).toEqual([]);
     await host.stop();
   });
 
-  test('M3 a peer’s send to a stopped ferret revives it with the peer’s banner in front of the message', async () => {
+  test('M3 a peer’s send to a stopped ferret never revives it: it goes back to the peer, saying the ferret is stopped', async () => {
     const { host, ferrets, api } = await conversation(stopped);
 
-    await api().send(
+    const sent = await api().send(
       F3,
       { kind: 'ferret', ferret: F2 },
       { message: 'FIXTURE peer wake', sendId: 's-revive-peer', label: 'blocker' },
     );
 
-    expect(ferrets.resumed[0]?.message).toContain('FIXTURE peer wake');
-    expect(ferrets.resumed[0]?.message).not.toBe('FIXTURE peer wake');
-    await host.stop();
-  });
-
-  test('M3 a peer’s revive names the peer as its author, so a relaunch that fails leaves its words out of the owner’s', async () => {
-    const { host, ferrets, api } = await conversation(f => {
-      stopped(f);
-      f.resumeAs = 'writes-then-fails';
-    });
-
-    const sent = await api().send(
-      F3,
-      { kind: 'ferret', ferret: F2 },
-      { message: 'FIXTURE peer wake', sendId: 's-peer-fail', label: 'blocker' },
-    );
-
     expect(sent).toMatchObject({ ok: false, error: { code: 'send_refused' } });
-    expect(ferrets.resumed[0]).toMatchObject({ ferret: F3, actor: 'peer' });
-    // The turn list names a ferret as the document's author (v4's `{ kind: 'ferret' }`), and the owner's words do not
-    // carry it: the document stays on disk though the row was taken back.
-    expect(ferrets.stored).toEqual([expect.objectContaining({ turn: 5, by: { kind: 'ferret' } })]);
-    const words = await api().ownerWords(F3);
-    expect(words).toMatchObject({ ok: true });
-    expect((words.ok ? words.value.words : []).join('\n')).not.toContain('FIXTURE peer wake');
+    expect(JSON.stringify(sent)).toContain('the ferret is stopped');
+    expect(ferrets.resumed).toEqual([]);
+    expect(ferrets.typed).toEqual([]);
     await host.stop();
   });
 
@@ -1294,7 +1278,7 @@ describe('M3 a send to a stopped ferret revives it and carries the message', () 
     await host.stop();
   });
 
-  test('M3 a revive keeps the ORIGIN of the credential that sent: the owner is a person, a ferret and the Warden are agents', async () => {
+  test('M3 only the owner’s own send revives: a ferret’s and the Warden’s are refused, the owner’s keeps its person origin', async () => {
     const { host, ferrets, api, warden } = await conversation(f => {
       stopped(f);
       f.resumeAs = 'nothing';
@@ -1308,11 +1292,7 @@ describe('M3 a send to a stopped ferret revives it and carries the message', () 
     );
     await warden().send(F3, { kind: 'warden' }, { message: 'FIXTURE three', sendId: 's-origin-warden' });
 
-    expect(ferrets.resumed.map(resumed => resumed.origin)).toEqual([
-      PERSON_ORIGIN,
-      { kind: 'agent', ferret: F2 },
-      AGENT_ORIGIN,
-    ]);
+    expect(ferrets.resumed.map(resumed => resumed.origin)).toEqual([PERSON_ORIGIN]);
     await host.stop();
   });
 });

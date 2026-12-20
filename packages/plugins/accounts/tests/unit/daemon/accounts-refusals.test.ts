@@ -271,3 +271,28 @@ describe('the boot step when reading the index fails for another reason', () => 
     should(sealed.writes).equal(0);
   });
 });
+
+describe('a part that cannot be sealed is a failure, never a refusal', () => {
+  it('lets a cipher that fails while sealing a private note surface as itself, and writes nothing', async () => {
+    const index = new MemoryLoginIndex();
+    const sealed = new CountingSealed();
+    const cipher = new FakeSecretCipher();
+    const failing = {
+      algorithm: cipher.algorithm,
+      openAll: cipher.openAll.bind(cipher),
+      seal: async (name: string, plaintext: string) => {
+        if (plaintext === 'a private note') throw new Error('the cipher is gone');
+        return await cipher.seal(name, plaintext);
+      },
+    };
+    const directory = new AccountDirectory(index, sealed, failing, CLOCK, { hostName: 'kirin-box.local' });
+
+    const failed = await failure(
+      directory.putAccount('GITHUB', { label: 'GitHub', note: { text: 'a private note', private: true } }),
+    );
+
+    should(failed.message).equal('the cipher is gone');
+    should(failed).not.be.instanceOf(LoginEntryError);
+    should(sealed.writes).equal(0);
+  });
+});

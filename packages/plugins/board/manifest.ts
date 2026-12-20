@@ -1,5 +1,5 @@
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
-import { type ConfigDef, defineConfig, defineState, neverLoosens } from '@ferretry/kernel/contract';
+import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
 import {
   appAction,
   definePlugin,
@@ -30,6 +30,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
 import { LoopsWatchStartedV1 } from '@ferretry/plugin-loops/contract';
+import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
   BOARD_SKIPPED_AUDIT,
@@ -38,6 +39,7 @@ import {
   BoardConfigSchema,
   BoardFileSchema,
   BoardPort,
+  workLoosenings,
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
   TASK_STARTED_AUDIT,
@@ -45,6 +47,7 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
+  RoundRoles,
   cap,
   formerPath,
   GithubFileSchema,
@@ -79,7 +82,8 @@ const BOARD_CONFIG = defineConfig({
   file: 'board.yaml',
   schema: BoardConfigSchema,
   axis: 'configure',
-  loosens: neverLoosens,
+  // Nothing in the file widens authority except the Work limits: a higher cap or a lifted spend limit is held for the owner.
+  loosens: (before, after) => workLoosenings(before?.work, after.work),
 }) as ConfigDef;
 
 /** A route about one task, and the same route under its former path: one descriptor, so the guard, grant and audit are one. */
@@ -126,7 +130,8 @@ export default definePlugin({
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): reopen and done delivery, nudges, alerts and the transcript tail. Off: held with a warning.
-  uses: { projects: ProjectsPort, conversation: ConversationPort },
+  // Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
+  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
   provides: { board: BoardPort },
 
   actions: {
@@ -150,6 +155,15 @@ export default definePlugin({
         guard: taskText,
       }),
       route('GET /v1/board/merge-gate', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // What the scheduler would do with the board now: a reading, it writes nothing (`fy board plan`).
+      route('GET /v1/board/work/plan', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
@@ -390,6 +404,11 @@ export default definePlugin({
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--md', help: 'render the board as markdown' },
         ],
+      }),
+      verb('board plan', {
+        summary: 'what the scheduler would start, pause or leave waiting now; it changes nothing',
+        args: [],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
       }),
       verb('board status', {
         summary: 'whether this project uses the board',
@@ -1020,7 +1039,8 @@ export default definePlugin({
       // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
       { hook: LaunchParts },
     ],
-    offers: [{ hook: CardMoving, timeoutMs: 200 }],
+    // The live ferrets of a task's rounds, for the planner's capacity: Board DECLARES the source and Loops contributes it.
+    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
