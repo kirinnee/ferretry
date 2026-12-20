@@ -49,6 +49,7 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS items_id ON items (item_id)',
   'CREATE INDEX IF NOT EXISTS items_public_sort ON items (sort, item_id) WHERE private = 0',
   'CREATE INDEX IF NOT EXISTS items_public_name ON items (name_fold) WHERE private = 0',
+  'CREATE INDEX IF NOT EXISTS items_public_text ON items (haystack) WHERE private = 0',
   'CREATE TABLE IF NOT EXISTS admitted (id TEXT PRIMARY KEY) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS installed (match TEXT PRIMARY KEY, version TEXT NOT NULL) WITHOUT ROWID',
 ];
@@ -111,6 +112,7 @@ const TIERS = { exact: 0, prefix: 1, text: 2 } as const;
 interface Where {
   readonly sql: string[];
   readonly params: unknown[];
+  readonly empty?: boolean;
 }
 
 export function openFindStore(db: SqliteHandle): FindStore {
@@ -140,7 +142,26 @@ export function openFindStore(db: SqliteHandle): FindStore {
     if (search.sources !== undefined)
       add("(l.type <> 'public' OR l.id IN (SELECT value FROM json_each(?)))", JSON.stringify(search.sources));
     if (search.kind !== undefined) add(`${hold}i.kind = ?`, search.kind);
-    if (search.list !== undefined) add('l.display_id = ?', search.list);
+    if (search.list !== undefined) {
+      // A point for BOTH list and generation lets the list/sort index stop at the page.
+      // Distinct hook/registry identities may share an outward id; retain every visible one.
+      const heads = db.query<{ id: string; live: number }>(
+        `SELECT id, live FROM lists WHERE display_id = ? AND gone = 0 AND (? OR type <> 'yours')
+           AND (? IS NULL OR type <> 'public' OR id IN (SELECT value FROM json_each(?))) LIMIT ?`,
+        [
+          search.list,
+          search.includeYours ? 1 : 0,
+          search.sources === undefined ? null : JSON.stringify(search.sources),
+          JSON.stringify(search.sources ?? []),
+          REGISTRY_FIND_MAX_LISTS,
+        ],
+      );
+      if (heads.length === 0) return { ...where, empty: true };
+      add(
+        `(${heads.map(() => `(${hold}i.list_id = ? AND ${hold}i.generation = ?)`).join(' OR ')})`,
+        ...heads.flatMap(head => [head.id, head.live]),
+      );
+    }
     if (after !== undefined) add('(i.sort, i.item_id) > (?, ?)', after.sort, after.id);
     return where;
   };
@@ -154,6 +175,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
   ): readonly ItemRecord[] => {
     const { q } = search;
     const where = narrowed(search, after, q !== '' && tier === TIERS.exact);
+    if (where.empty) return [];
     const add = (sql: string, ...params: unknown[]): void => {
       where.sql.push(sql);
       where.params.push(...params);
@@ -165,7 +187,11 @@ export function openFindStore(db: SqliteHandle): FindStore {
         if (tier === TIERS.prefix) add('i.sort >= ? AND i.sort < ?', q, q + END);
         else {
           add('NOT (i.sort >= ? AND i.sort < ?)', q, q + END);
-          for (const word of q.split(' ')) add('instr(i.haystack, ?) > 0', word);
+          // Test text from the public-only index before fetching the rest of a non-matching row.
+          for (const word of q.split(' ')) {
+            where.sql.unshift('instr(i.haystack, ?) > 0');
+            where.params.unshift(word);
+          }
         }
       }
     }
@@ -179,9 +205,11 @@ export function openFindStore(db: SqliteHandle): FindStore {
       group === 0
         ? 'installed n CROSS JOIN items i INDEXED BY items_match ON i.match = n.match'
         : !search.includeYours
-          ? `items i INDEXED BY ${q !== '' && tier === TIERS.exact ? 'items_public_name' : 'items_public_sort'}`
+          ? `items i INDEXED BY ${q !== '' && tier === TIERS.exact ? 'items_public_name' : q !== '' && tier === TIERS.text ? 'items_public_text' : 'items_public_sort'}`
           : `items i${scan ? '' : ` INDEXED BY ${index}`}`;
-    if (group === 1) where.sql.push('NOT EXISTS (SELECT 1 FROM installed n WHERE n.match = i.match)');
+    // Joined rows on this machine are projections of downloads, so removal hides them immediately.
+    if (group === 1)
+      where.sql.push("l.type <> 'joined' AND NOT EXISTS (SELECT 1 FROM installed n WHERE n.match = i.match)");
     const order = group === 0 || scan ? '+i.sort, +i.item_id' : 'i.sort, i.item_id';
     return db.query<ItemRecord>(
       `SELECT i.item_id, i.kind, i.name, i.summary, i.version, i.screens, i.sort, l.display_id AS list_id,
@@ -252,6 +280,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
            FROM items i INDEXED BY items_id CROSS JOIN lists l ON l.id = i.list_id AND l.live = i.generation
            LEFT JOIN installed n ON n.match = i.match
           WHERE i.item_id = ? AND l.gone = 0 AND (? OR l.type <> 'yours')
+            AND (l.type <> 'joined' OR n.match IS NOT NULL)
             AND (? IS NULL OR l.type <> 'public' OR l.id IN (SELECT value FROM json_each(?))) LIMIT 1`,
         [
           id,
