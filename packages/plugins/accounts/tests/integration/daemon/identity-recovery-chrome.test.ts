@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
 import { createElement } from 'react';
+import { interact, mount, must, unregisterDom } from '@ferretry/app/testing';
 import { padInputValue, type TypeResult } from '@ferretry/core-vault/contract';
 import type { BrowserIdentityGuide } from '@ferretry/plugin-browsers/contract';
 import { InputRequestService } from '../../../../../core/vault/daemon/lib/inputs/service.ts';
@@ -25,8 +26,6 @@ import {
   stepsRecipe,
 } from '../../../contract/routes/index.ts';
 import { AccountPassword } from '../../../app/features/accounts/account-password.tsx';
-import { mount } from '../../support/app/dom.ts';
-import { click, settle } from '../../support/app/dom-form.ts';
 import { fakeClient } from '../../support/app/fake-client.ts';
 import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
 import { IdentityObserver } from '../../../daemon/lib/identity-observer.ts';
@@ -896,6 +895,8 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
   }, 120_000);
 
   it('should carry a real password box through recovery and the approved recipe into one-tap generation, refusing an impossible minimum before any write', async () => {
+    const click = async (element: Element | null) =>
+      await interact(() => (must(element, 'generator button') as HTMLElement).click());
     for (const minimum of [10, 10000]) {
       const server = Bun.serve({
         hostname: '127.0.0.1',
@@ -967,7 +968,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         );
         view = await mount(
           createElement(AccountPassword, {
-            account: listing.accounts[0]!,
+            account: must(listing.accounts[0], 'limited account'),
             signIns: listing.signIns,
             client: transport.client,
             busy: false,
@@ -978,7 +979,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         await click(view.container.querySelector('[data-accounts-generator-open]'));
         await click(view.container.querySelector('[data-accounts-generator-make]'));
         await click(view.container.querySelector('[data-accounts-generator-make]'));
-        await settle();
+        await interact(async () => await new Promise(resolve => setTimeout(resolve, 0)));
         should(transport.calls.length).equal(1);
         if (minimum === 10) {
           const password = await w.vault.fill('LIMITED', 'password', 0);
@@ -993,6 +994,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         }
       } finally {
         await view?.unmount();
+        await unregisterDom();
         await pages.closePage(SESSION, opened.id);
         server.stop(true);
       }
