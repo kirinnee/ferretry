@@ -364,7 +364,8 @@ export function fileFleetCatalogDeps(options: FileFleetCatalogOptions): FleetCat
     mint: () => crypto.randomUUID(),
     mintId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 22),
     now: () => Date.now(),
-    claudeStatusline: own => claudeStatuslineCommand(options.clientName, own),
+    claudeStatusline: (own, usageIntervalSeconds) =>
+      claudeStatuslineCommand(options.clientName, own, usageIntervalSeconds),
     fyCommand: options.clientName,
     ...(options.hostCodexHome === undefined ? {} : { hostCodexHome: options.hostCodexHome }),
     // Measured on the pinned Claude (measured-facts.md); nothing is launched to find out.

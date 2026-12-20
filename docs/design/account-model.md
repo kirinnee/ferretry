@@ -880,8 +880,8 @@ interval (on macOS one `security` process), and listing logins costs none.
    `seven_day` `{used_percentage, resets_at}` on statusLine stdin. Each runtime's materialised
    settings set `statusLine.command` to a small `sh` wrapper that starts `fy statusline` at most once per half the
    fleet's `usage.interval` (10–60 s) per credential, so a passive reading lands before the daemon's active-read
-   deadline. The claim is atomic (a `mkdir` lock around a stamp file under `<FY_HOME>/state/`, stale locks
-   recovered); between starts it only runs the person's own command,
+   deadline. The claim is atomic (a `mkdir` lock around a stamp file under `<FY_HOME>/state/`; only its owner writes the lock's time, and an abandoned lock is recovered by one atomic rename, by its age or, with no readable time, its directory's age;
+   the stamp is read as current when a few seconds ahead); between starts it only runs the person's own command,
    which writes the block to the credential's `usage.json` (atomic) and then runs the person's own statusLine command, if their settings named
    one, passing stdin through. The wrapper exports `FY_CREDENTIAL=<C>`, which the statusLine child
    inherits (INFERRED). Only interactive TUI sessions render a statusLine.

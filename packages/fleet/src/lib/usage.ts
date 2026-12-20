@@ -269,6 +269,8 @@ export const STATUSLINE_RECORD_MAX_SECONDS = 60;
 const USAGE_INTERVAL_DEFAULT_SECONDS = 60;
 /** A claim older than this was abandoned: the critical section it guards takes milliseconds. */
 const STATUSLINE_CLAIM_STALE_SECONDS = 10;
+/** A lock with no readable time is abandoned once its directory is this many whole minutes old (`find -mmin +N`). */
+const STATUSLINE_CLAIM_MALFORMED_MINUTES = 1;
 
 export function statuslineRecordSeconds(usageIntervalSeconds?: number): number {
   const interval =
@@ -295,10 +297,14 @@ export function statuslineRecordSeconds(usageIntervalSeconds?: number): number {
  * last start) guarded by `statusline-<credential>.lock`, a directory made with `mkdir`: one creator wins.
  * The winner re-reads the stamp, writes it (by rename, so never torn) and only then releases, so two
  * sessions that both saw an expired stamp cannot both start `fy`; the loser, and anyone who finds the lock
- * held, just runs the own command. A lock older than {@link STATUSLINE_CLAIM_STALE_SECONDS} was abandoned
- * by a killed session: the first caller to find it removes it, and the next one claims. GAP: if several
- * callers meet the same abandoned lock in the same instant, one extra start can follow — bounded, and only
- * after a crash. With no `FY_HOME`, `FY_CREDENTIAL` or `date`, or a state directory that cannot be
+ * held, just runs the own command. ONLY THE OWNER WRITES THE LOCK'S TIME (`t`): a caller that finds the lock held
+ * never creates or repairs it, so a normal release (remove `t`, then `rmdir`) can never be undone by a competitor. A
+ * lock is abandoned when its time is {@link STATUSLINE_CLAIM_STALE_SECONDS} or more from now in EITHER direction (the
+ * clock may have moved back), or, with no readable time (killed after truncating it, or before writing it), when the
+ * directory is more than `STATUSLINE_CLAIM_MALFORMED_MINUTES` whole minute(s) old. Recovery is one atomic `mv` of the lock
+ * directory, so exactly one caller removes it and the next one claims. GAP: a holder that stalls past the stale age
+ * can lose its lock to a recoverer and a late release can remove a successor's lock — one extra start, bounded, and only
+ * after a stall or crash. With no `FY_HOME`, `FY_CREDENTIAL` or `date`, or a state directory that cannot be
  * written, there is nothing to claim and `fy` runs every time, as before.
  *
  * `binary` is the derived binary name (the `bin` key of the CLI package), never a literal here.
@@ -314,12 +320,17 @@ export function claudeStatuslineCommand(binary: string, ownCommand?: string, usa
   return [
     `s=; [ -n "${home}" ] && [ -n "${credential}" ] && s="${home}/state/statusline-${credential}"`,
     `n=$(date +%s 2>/dev/null); case "$n" in ""|*[!0-9]*) s=;; esac`,
-    // Is the last start younger than the window? A stamp from the future is not: the clock moved back.
-    `w() { t=$(cat "$s.stamp" 2>/dev/null); case "$t" in ""|*[!0-9]*) return 1;; esac; [ "$n" -ge "$t" ] && [ $((n-t)) -lt ${seconds} ]; }`,
+    // Is the last start younger than the window? A stamp from the future is not: the clock moved back. A few seconds ahead is
+    // only a session whose date ran just before the winner's: its clock is the same one.
+    `w() { t=$(cat "$s.stamp" 2>/dev/null); case "$t" in ""|*[!0-9]*) return 1;; esac; [ $((n-t)) -lt ${seconds} ] && [ $((t-n)) -lt ${STATUSLINE_CLAIM_STALE_SECONDS} ]; }`,
     `u() { rm -f "$s.lock/t"; rmdir "$s.lock" 2>/dev/null; }`,
+    // Recovery of an abandoned lock: one atomic rename, so exactly one caller removes it and only the OWNER ever writes the lock's time.
+    `r() { mv "$s.lock" "$s.lock.x.$$" 2>/dev/null && rm -rf "$s.lock.x.$$"; }`,
     `if [ -n "$s" ]; then w && ${skip}`,
     `if mkdir "$s.lock" 2>/dev/null; then echo "$n" > "$s.lock/t" 2>/dev/null; w && { u; ${skip}; }; echo "$n" > "$s.stamp.$$" 2>/dev/null && mv -f "$s.stamp.$$" "$s.stamp" 2>/dev/null; u; rm -f "$s.stamp.$$"`,
-    `elif [ -d "$s.lock" ]; then l=$(cat "$s.lock/t" 2>/dev/null); case "$l" in ""|*[!0-9]*) [ -e "$s.lock/t" ] || echo "$n" > "$s.lock/t" 2>/dev/null;; *) [ "$n" -ge "$l" ] && [ $((n-l)) -ge ${STATUSLINE_CLAIM_STALE_SECONDS} ] && u;; esac; ${skip}`,
+    // A lock that was released between the failed mkdir and this test left a fresh stamp (written before the release): current, not a start.
+    // A held lock is judged by its time when it has one (abandoned when 10 s or more away from now, EITHER direction: the clock may have moved back), and by the directory's age when its time is missing, empty or malformed. Nobody but the owner writes `t`.
+    `elif [ -d "$s.lock" ] || w; then l=$(cat "$s.lock/t" 2>/dev/null); case "$l" in ""|*[!0-9]*) [ -n "$(find "$s.lock" -prune -mmin +${STATUSLINE_CLAIM_MALFORMED_MINUTES} 2>/dev/null)" ] && r;; *) d=$((n-l)); { [ "$d" -ge ${STATUSLINE_CLAIM_STALE_SECONDS} ] || [ "$d" -le -${STATUSLINE_CLAIM_STALE_SECONDS} ]; } && r;; esac; ${skip}`,
     `fi; fi`,
     `exec ${chained}`,
   ].join('; ');

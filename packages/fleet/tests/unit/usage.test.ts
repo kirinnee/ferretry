@@ -1,5 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'bun:test';
@@ -211,6 +220,18 @@ describe('claudeStatuslineCommand', () => {
       should(starts()).have.length(2);
     });
 
+    it('should treat a stamp a few seconds ahead (a session whose clock read ran just earlier) as current', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+      writeFileSync(stamp(), `${now() + 2}\n`);
+
+      // Act
+      run(command, known());
+
+      // Assert
+      should(starts()).have.length(0);
+    });
+
     it('should start fy exactly once when many sessions see an expired stamp at the same moment', async () => {
       // Arrange
       const command = claudeStatuslineCommand('fy', 'true');
@@ -258,18 +279,57 @@ describe('claudeStatuslineCommand', () => {
       should(starts()).have.length(1);
     });
 
-    it('should recover a claim whose holder died before writing its time', () => {
+    /** The lock directory as if it was made `ageSeconds` ago. */
+    const lockAged = (ageSeconds: number): void => {
+      const then = new Date(Date.now() - ageSeconds * 1000);
+      utimesSync(lock(), then, then);
+    };
+
+    it.each([
+      { name: 'no time at all', time: undefined },
+      { name: 'an empty time (killed after truncating it)', time: '' },
+      { name: 'a malformed time', time: 'garbage\n' },
+    ])('should recover a claim with $name once the lock is old, and never write its time itself', ({ time }) => {
       // Arrange
       const command = claudeStatuslineCommand('fy');
       mkdirSync(lock());
+      if (time !== undefined) writeFileSync(join(lock(), 't'), time);
 
       // Act
       run(command, known());
-      writeFileSync(join(lock(), 't'), `${now() - 30}\n`);
+      const whileFresh = starts().length;
+      const timeWritten = existsSync(join(lock(), 't')) && readFileSync(join(lock(), 't'), 'utf8') !== (time ?? '');
+      lockAged(300);
       run(command, known());
+      const recovering = starts().length;
       run(command, known());
 
       // Assert
+      should(whileFresh).equal(0);
+      should(timeWritten).be.false();
+      should(recovering).equal(0);
+      should(existsSync(lock())).be.false();
+      should(starts()).have.length(1);
+    });
+
+    it('should recover a claim whose time is in the future (the clock moved back), but not one a few seconds ahead', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+      mkdirSync(lock());
+      writeFileSync(join(lock(), 't'), `${now() + 5}\n`);
+
+      // Act
+      run(command, known());
+      const nearby = starts().length;
+      writeFileSync(join(lock(), 't'), `${now() + 3600}\n`);
+      run(command, known());
+      const recovering = starts().length;
+      run(command, known());
+
+      // Assert
+      should(nearby).equal(0);
+      should(recovering).equal(0);
+      should(existsSync(lock())).be.false();
       should(starts()).have.length(1);
     });
 
