@@ -38,7 +38,8 @@ const usesEscape = (target: EventTarget | null): boolean => {
 
 /**
  * The expanded state of the page this is called from, and the Esc that leaves it. The column goes back to the chat when the page
- * goes away (a different ferret, another screen): the state is the visit's, never a ferret's.
+ * goes away (a different ferret, another screen): the state is the visit's, never a ferret's. While it is not `available` (the
+ * column is shut, or Chat is the selected tab) the choice is dropped, so the next side tab opens beside the chat.
  */
 export function useSideExpand(available: boolean): boolean {
   const expanded = useSyncExternalStore(sideExpand.subscribe, sideExpand.get, sideExpand.get);
@@ -52,6 +53,9 @@ export function useSideExpand(available: boolean): boolean {
     document.addEventListener('keydown', leave);
     return () => document.removeEventListener('keydown', leave);
   }, [on]);
+  useEffect(() => {
+    if (!available) sideExpand.set(false);
+  }, [available]);
   useEffect(() => () => sideExpand.set(false), []);
   return on;
 }

@@ -176,7 +176,9 @@ function FerretWorkspaceBody({
   const tabs = [{ key: CHAT_TAB, label: 'Chat' }, ...instances];
   const { intent, choose, ask } = usePanelIntent(setChosenTab);
   // Wide only (this branch is the side-by-side workspace): the column may take the whole row; the chat stays mounted behind it.
-  const expanded = useSideExpand(open && panels.length > 0);
+  // Only over a side tab: on Chat (clicked, reached with the arrow keys, or left over when the last tab closes) there is nothing to expand.
+  const onSideTab = activeInstance !== '' && activeInstance !== CHAT_TAB;
+  const expanded = useSideExpand(open && panels.length > 0 && onSideTab);
   useEffect(() => {
     if (open) setMounted(true);
   }, [open]);
@@ -263,7 +265,7 @@ function FerretWorkspaceBody({
                   onSelect={setChosenTab}
                   rowId={rowId}
                   tabs={tabs}
-                  expand={{ expanded, onToggle: () => sideExpand.set(!expanded) }}
+                  {...(onSideTab ? { expand: { expanded, onToggle: () => sideExpand.set(!expanded) } } : {})}
                 />
                 {instances.length === 0 ? <EmptyWorkspace /> : null}
                 <PanelSlot

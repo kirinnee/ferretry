@@ -88,18 +88,22 @@ const open = async (): Promise<HTMLElement> => {
 const button = (page: HTMLElement): HTMLButtonElement | null => page.querySelector('[data-side-expand]');
 const row = (page: HTMLElement): HTMLElement | null => page.querySelector('.fy-ferret-row');
 const expanded = (page: HTMLElement): boolean => row(page)?.hasAttribute('data-side-expanded') ?? false;
+/** The column open on a real side tab: with none there is only the Chat tab, and nothing to expand. */
 const opened = async (): Promise<HTMLElement> => {
   const page = await open();
-  await interact(() => page.querySelector<HTMLButtonElement>('[data-side-toggle]')?.click());
+  await interact(() => requestSidePanel({ daemon: 'd1', ferret: 'zoe', panelId: 'note' }));
   await settle();
   return page;
 };
 
 describe('Expand / Back to chat', () => {
-  test('is offered in the open column’s tab row, says Expand, and is not there while the column is shut', async () => {
+  test('is offered beside a side tab, says Expand, and is not there while the column is shut or holds no side tab', async () => {
     const page = await open();
     expect(button(page)).toBeNull();
     await interact(() => page.querySelector<HTMLButtonElement>('[data-side-toggle]')?.click());
+    await settle();
+    expect(button(page)).toBeNull();
+    await interact(() => requestSidePanel({ daemon: 'd1', ferret: 'zoe', panelId: 'note' }));
     await settle();
     expect(button(page)?.getAttribute('aria-label')).toBe('Expand');
     expect(expanded(page)).toBe(false);
@@ -153,6 +157,54 @@ describe('Expand / Back to chat', () => {
     expect(expanded(page)).toBe(true);
     await interact(() => requestSidePanel({ daemon: 'd1', ferret: 'zoe', panelId: 'chat' }));
     await settle();
+    expect(expanded(page)).toBe(false);
+  });
+
+  const tab = (page: HTMLElement, label: string): HTMLButtonElement => {
+    const found = [...page.querySelectorAll<HTMLButtonElement>('.fy-ferret-side [role="tab"]')].find(
+      candidate => candidate.textContent === label,
+    );
+    if (found === undefined) throw new Error(`no ${label} tab`);
+    return found;
+  };
+
+  test('choosing the Chat tab goes back to the chat, and the next side tab opens beside it', async () => {
+    const page = await opened();
+    const draft = page.querySelector('[data-testid="draft"]');
+    const side = page.querySelector<HTMLButtonElement>('.fy-ferret-side [role="tab"][aria-selected="true"]');
+    await interact(() => button(page)?.click());
+    await settle();
+    expect(expanded(page)).toBe(true);
+    await interact(() => tab(page, 'Chat').click());
+    await settle();
+    expect(expanded(page)).toBe(false);
+    expect(page.querySelector('[data-testid="draft"]')).toBe(draft);
+    expect(button(page)).toBeNull();
+    await interact(() => side?.click());
+    await settle();
+    expect(expanded(page)).toBe(false);
+    expect(button(page)?.getAttribute('aria-label')).toBe('Expand');
+  });
+
+  test('reaching the Chat tab with the arrow keys goes back to the chat too', async () => {
+    const page = await opened();
+    await interact(() => button(page)?.click());
+    await settle();
+    const side = page.querySelector<HTMLButtonElement>('.fy-ferret-side [role="tab"][aria-selected="true"]');
+    await interact(() => side?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    await settle();
+    expect(tab(page, 'Chat').getAttribute('aria-selected')).toBe('true');
+    expect(expanded(page)).toBe(false);
+  });
+
+  test('closing the last side tab goes back to the chat', async () => {
+    const page = await opened();
+    await interact(() => button(page)?.click());
+    await settle();
+    expect(expanded(page)).toBe(true);
+    await interact(() => page.querySelector<HTMLButtonElement>('.fy-ferret-side [data-close-instance]')?.click());
+    await settle();
+    expect(page.querySelector('.fy-ferret-side [data-close-instance]')).toBeNull();
     expect(expanded(page)).toBe(false);
   });
 
