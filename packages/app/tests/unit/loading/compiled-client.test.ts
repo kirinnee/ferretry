@@ -233,3 +233,41 @@ test('a socket revoked before the transport returns it is closed once it does, a
   expect(again).toEqual([]);
   other.subject.close();
 });
+
+test('a feed with none on the client hears not-live once; a revoked plugin and a closed client hear nothing more', () => {
+  const s = setup();
+  const heard: boolean[] = [];
+  const stop = s.subject.feed(live => heard.push(live));
+  expect(heard).toEqual([false]);
+  stop();
+  let hear: ((live: boolean) => void) | undefined;
+  s.client.feed = {
+    isLive: () => true,
+    subscribeLive: listener => {
+      hear = listener;
+      return () => {
+        hear = undefined;
+      };
+    },
+  };
+  const live: boolean[] = [];
+  const cancel = s.subject.feed(value => live.push(value));
+  hear?.(false);
+  s.revoke();
+  hear?.(true);
+  expect(live).toEqual([true, false]);
+  cancel();
+  cancel();
+  expect(hear).toBeUndefined();
+  s.subject.close();
+});
+
+test('a socket send after revocation ends the socket instead of reaching the daemon', () => {
+  const s = setup();
+  const socket = s.subject.socket('GET /v1/notes/live', {}, { onFrame: () => undefined, onClose: () => undefined });
+  s.revoke();
+  socket.send('refused');
+  socket.send('again');
+  expect(s.seen.filter(item => (item as unknown[])[0] === 'send')).toEqual([]);
+  s.subject.close();
+});

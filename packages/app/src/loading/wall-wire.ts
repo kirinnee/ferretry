@@ -29,6 +29,13 @@ const DescribedSchema = z.strictObject({
 });
 export type Described = z.infer<typeof DescribedSchema>;
 
+/** The largest frame a plugin's socket carries either way. */
+export const MAX_SOCKET_FRAME = 1024 * 1024;
+const SocketFrameSchema = z.union([
+  z.string().max(MAX_SOCKET_FRAME),
+  z.instanceof(Uint8Array).refine(bytes => bytes.byteLength <= MAX_SOCKET_FRAME),
+]);
+
 export const FromFrameSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('described'), described: DescribedSchema }),
   z.strictObject({ kind: z.literal('failed'), reason: z.string().max(300) }),
@@ -52,6 +59,25 @@ export const FromFrameSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('listen'), event: z.string().max(128) }),
   z.strictObject({ kind: z.literal('unlisten'), event: z.string().max(128) }),
   z.strictObject({ kind: z.literal('cancel'), id: z.number().int().nonnegative() }),
+  // A socket: the frame names a compiled key and its parameters; the wall decides. There is no 'confirm' field: a frame
+  // cannot claim a person pressed anything, so a refused stream is reported and never re-asked for a passkey.
+  z.strictObject({
+    kind: z.literal('socket-open'),
+    id: z.number().int().nonnegative(),
+    key: z.string().max(512),
+    params: z.record(z.string().max(128), z.string().max(2048)),
+    query: z.record(z.string().max(128), z.string().max(2048)).optional(),
+  }),
+  z.strictObject({ kind: z.literal('socket-send'), id: z.number().int().nonnegative(), frame: SocketFrameSchema }),
+  z.strictObject({
+    kind: z.literal('socket-close'),
+    id: z.number().int().nonnegative(),
+    code: z.number().int().min(1000).max(4999).optional(),
+    reason: z.string().max(123).optional(),
+  }),
+  // The shared context a frame may hear: whether this daemon's event feed is live.
+  z.strictObject({ kind: z.literal('feed-listen') }),
+  z.strictObject({ kind: z.literal('feed-unlisten') }),
 ]);
 
 /** The shell's one global message, before any port exists. */
@@ -85,4 +111,15 @@ export type ToFrame =
       readonly body: unknown;
       readonly etag?: string;
     }
-  | { readonly kind: 'event'; readonly event: string; readonly payload: unknown };
+  | { readonly kind: 'event'; readonly event: string; readonly payload: unknown }
+  | { readonly kind: 'socket'; readonly id: number; readonly event: 'open' }
+  | { readonly kind: 'socket'; readonly id: number; readonly event: 'frame'; readonly frame: string | Uint8Array }
+  | {
+      readonly kind: 'socket';
+      readonly id: number;
+      readonly event: 'close';
+      readonly reason: string;
+      readonly code?: number;
+      readonly refusal?: { readonly status: number; readonly body: unknown };
+    }
+  | { readonly kind: 'feed'; readonly live: boolean };

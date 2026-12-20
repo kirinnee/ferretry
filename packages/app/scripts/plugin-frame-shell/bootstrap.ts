@@ -50,7 +50,8 @@ type Incoming =
   | { readonly kind: 'paint'; readonly paint: Paint }
   | { readonly kind: 'view'; readonly view: FrameView }
   | { readonly kind: 'response'; readonly id: number; readonly status: number; readonly body: unknown }
-  | { readonly kind: 'event'; readonly event: string; readonly payload: unknown };
+  | { readonly kind: 'event'; readonly event: string; readonly payload: unknown }
+  | { readonly kind: 'socket' | 'feed' };
 
 type Half = AppImplementation<Manifest>;
 
@@ -206,6 +207,8 @@ type Half = AppImplementation<Manifest>;
         portClient.receive(message);
         return;
       case 'event':
+      case 'socket':
+      case 'feed':
         portClient.receive(message);
         return;
     }

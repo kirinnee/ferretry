@@ -2,6 +2,7 @@ import type {
   PluginClient,
   PluginConditionalAnswer,
   PluginConditionalInit,
+  PluginFeed,
   PluginSocket,
   PluginSocketListeners,
 } from '@ferretry/kernel/manifest';
@@ -124,6 +125,28 @@ export class CompiledClient {
         raw?.close(code, reason);
       },
     };
+  }
+
+  /**
+   * The event feed's liveness, the one piece of shared context a frame hears. The listener is told the current state at
+   * once and on every change; with no feed on the client it hears `false` once.
+   */
+  feed(listener: (live: boolean) => void): () => void {
+    const access = this.#access();
+    const feed: PluginFeed | undefined = access.client.feed;
+    if (feed === undefined) {
+      listener(false);
+      return () => undefined;
+    }
+    listener(feed.isLive());
+    const stop = feed.subscribeLive(live => {
+      if (!this.#closed && this.lookup() !== undefined) listener(live);
+    });
+    const cancel = (): void => {
+      if (this.#stops.delete(cancel)) stop();
+    };
+    this.#stops.add(cancel);
+    return cancel;
   }
 
   /** A frame's destruction ends every live contribution from this client exactly once. */

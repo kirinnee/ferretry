@@ -1,5 +1,6 @@
 import { allowedCallHeaders, type PluginCallHeaders } from '@ferretry/kernel/manifest';
 import { isFetchedMethod, isOwnEvent, MAX_FETCHED_BODY_CHARS, ownPath, ownQuery } from './path-guard.ts';
+import type { PluginSocket } from '@ferretry/kernel/manifest';
 import { type Described, FromFrameSchema, type ToFrame } from './wall-wire.ts';
 import type { CompiledAccess } from './compiled-access.ts';
 import { COMPILED_REFUSED, CompiledClient } from './compiled-client.ts';
@@ -46,6 +47,9 @@ export interface FrameHandlers {
 /** Requests one frame may have in flight at once, and events it may listen to. */
 const MAX_IN_FLIGHT = 32;
 const MAX_LISTENS = 16;
+/** Sockets one frame may hold open at once. */
+const MAX_SOCKETS = 4;
+const SOCKET_REFUSED = 'This app does not allow this plugin socket.';
 
 const REFUSED = { status: 0, body: { code: 'plugin_request_refused', error: 'This request was not sent.' } };
 
@@ -82,6 +86,8 @@ export class FrameGate {
   #closed = false;
   #stopFeed: (() => void) | undefined;
   readonly #compiled: CompiledClient;
+  readonly #sockets = new Map<number, PluginSocket>();
+  #stopLive: (() => void) | undefined;
 
   constructor(
     private readonly pluginId: string,
@@ -127,6 +133,25 @@ export class FrameGate {
         return;
       case 'listen':
         this.#listen(message.event);
+        return;
+      case 'socket-open':
+        this.#socketOpen(message);
+        return;
+      case 'socket-send':
+        this.#sockets.get(message.id)?.send(message.frame);
+        return;
+      case 'socket-close': {
+        const socket = this.#sockets.get(message.id);
+        this.#sockets.delete(message.id);
+        socket?.close(message.code, message.reason);
+        return;
+      }
+      case 'feed-listen':
+        this.#feedListen();
+        return;
+      case 'feed-unlisten':
+        this.#stopLive?.();
+        this.#stopLive = undefined;
         return;
       case 'unlisten':
         this.#listens.get(message.event)?.();
@@ -219,6 +244,61 @@ export class FrameGate {
     }
   }
 
+  #socketOpen(message: Extract<ReturnType<typeof FromFrameSchema.parse>, { kind: 'socket-open' }>): void {
+    const refuse = (reason: string): void => {
+      if (!this.#closed) this.send({ kind: 'socket', id: message.id, event: 'close', reason, code: 1008 });
+    };
+    if (this.#sockets.has(message.id)) return;
+    const query = message.query === undefined ? undefined : ownQuery(message.query);
+    if (this.#sockets.size >= MAX_SOCKETS || (message.query !== undefined && query === undefined)) {
+      refuse(SOCKET_REFUSED);
+      return;
+    }
+    let over = false;
+    try {
+      const socket = this.#compiled.socket(
+        message.key,
+        message.params,
+        {
+          onOpen: () => {
+            if (!this.#closed) this.send({ kind: 'socket', id: message.id, event: 'open' });
+          },
+          onFrame: frame => {
+            if (!this.#closed) this.send({ kind: 'socket', id: message.id, event: 'frame', frame });
+          },
+          onClose: (reason, code, refusal) => {
+            over = true;
+            this.#sockets.delete(message.id);
+            if (this.#closed) return;
+            this.send({
+              kind: 'socket',
+              id: message.id,
+              event: 'close',
+              reason: reason.slice(0, 200),
+              ...(code === undefined ? {} : { code }),
+              ...(refusal === undefined ? {} : { refusal }),
+            });
+          },
+        },
+        query,
+      );
+      if (!over) this.#sockets.set(message.id, socket);
+    } catch (error) {
+      refuse(error instanceof DaemonCallError && error.code === COMPILED_REFUSED ? error.message : SOCKET_REFUSED);
+    }
+  }
+
+  #feedListen(): void {
+    if (this.#stopLive !== undefined) return;
+    try {
+      this.#stopLive = this.#compiled.feed(live => {
+        if (!this.#closed) this.send({ kind: 'feed', live });
+      });
+    } catch {
+      /* A plugin the app no longer admits hears nothing more. */
+    }
+  }
+
   #listen(event: string): void {
     if (this.#listens.has(event) || this.#listens.size >= MAX_LISTENS) return;
     if (this.lookupCompiled() !== undefined) {
@@ -246,6 +326,8 @@ export class FrameGate {
   close(): void {
     this.#closed = true;
     this.#compiled.close();
+    this.#sockets.clear();
+    this.#stopLive = undefined;
     for (const controller of this.#requests.values()) controller.abort();
     this.#requests.clear();
     this.#stopFeed?.();
