@@ -26,7 +26,8 @@ import {
 import { isSseAddress } from './inventory/declarations.ts';
 import { FERRETRY_TOOLS_SERVER } from './inventory/service.ts';
 import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
-import { repoConfig, withDeclaredHeaders } from './catalog/repo-config.ts';
+import { withDeclaredHeaders } from './catalog/repo-config.ts';
+import { type NeutralMachine, repoEntry } from './catalog/neutral-entry.ts';
 
 /** What a server the launch turns off is written as: it never runs, and no repository text is copied into it. */
 const BLOCKED_COMMAND = 'false';
@@ -146,6 +147,8 @@ export interface McpLaunchPartsDeps {
    * servers run, for every harness alike. Absent: every item the profile names, and no repository server.
    */
   readonly catalog?: { live(subject: McpCatalogSubject): Promise<LiveCatalog> };
+  /** This machine, for a riding server's neutral launch; absent, a launch that holds one is refused ({@link repoEntry}). */
+  readonly neutral?: NeutralMachine;
   /** The product's client binary name (`kernel.identity.binaries.client`): the command a `headersHelper` runs. */
   readonly client: string;
   /**
@@ -351,7 +354,7 @@ export class McpLaunchParts implements LaunchPartSource {
           });
         continue;
       }
-      const plain = repoConfig(declaration, format);
+      const plain = await repoEntry(entry, format, this.deps.neutral);
       if (bindsSignIn && format !== undefined && server !== undefined && held.has(server.names.access)) {
         env[server.names.variable] = optionalSecretReference(server.names.access);
         parts.push({
