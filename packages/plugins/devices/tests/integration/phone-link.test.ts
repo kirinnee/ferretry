@@ -167,11 +167,20 @@ describe('a phone over a real worker link', () => {
     const listed = PhonesAnswerSchema.parse((await host.request('GET', '/v1/devices', { as: SEER })).json()).phones;
     expect(listed.map(phone => phone.id)).toEqual([IPHONE.id]);
     worker.picture(IPHONE.id, 1, 1); // not opened: dropped, nothing breaks
-    worker.link.handler?.fromClient(new Uint8Array([0, 0, 0, 0]));
+    // A frame on the phones lane that the phone channel cannot read (its own length is 0): the channel ends the link.
+    worker.link.handler?.fromClient(new Uint8Array([0, 0, 0, 5, 1, 0, 0, 0, 0]));
     expect(worker.link.closed).toBeDefined();
     expect(PhonesAnswerSchema.parse((await host.request('GET', '/v1/devices', { as: SEER })).json()).phones).toEqual(
       [],
     );
+    await host.stop();
+  });
+
+  test('a frame the link cannot place on any lane closes the link too', async () => {
+    const host = await testHost({ plugins: [remotes, devices], fakes: { gate } });
+    const worker = await linkWorker(host, ['android']);
+    worker.link.handler?.fromClient(new Uint8Array([0, 0, 0, 2, 99, 1])); // lane 99 does not exist
+    expect(worker.link.closed).toBeDefined();
     await host.stop();
   });
 

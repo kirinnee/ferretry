@@ -60,7 +60,7 @@ describe('the phone service', () => {
     const w = link('w1', 1);
     await open(w, 'p0');
     // A link that takes nothing: the outbox fills to its limit and the next input is refused with a sentence.
-    w.worker.bytes.write = () => 0;
+    w.worker.lane('phones').write = () => 0;
     let refused: unknown;
     for (let i = 0; i < 2000 && refused === undefined; i += 1)
       try {
@@ -96,7 +96,13 @@ const recordingSink = () => {
   const chunks: Uint8Array[] = [];
   return {
     chunks,
-    sink: { send: (chunk: string | Uint8Array) => (chunks.push(chunk as Uint8Array), 1), buffered: () => 0 },
+    sink: {
+      send: (chunk: string | Uint8Array) => {
+        chunks.push(chunk as Uint8Array);
+        return 1;
+      },
+      buffered: () => 0,
+    },
   };
 };
 

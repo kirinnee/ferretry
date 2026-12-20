@@ -50,7 +50,7 @@ export class PhoneService {
   readonly #linked = new Map<string, Linked>();
 
   constructor(
-    private readonly remotes: RemotesApi,
+    private readonly remotes: Pick<RemotesApi, 'linked' | 'onLinked' | 'offers'>,
     private readonly clock: Pick<Clock, 'after' | 'nowMs'>,
     private readonly log: Log,
   ) {}
