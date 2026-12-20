@@ -11,7 +11,6 @@ import {
   AGENT_ORIGIN,
   type FerretsApi,
   type FerretTurnAuthor,
-  type LaunchOrigin,
   type QueueOutcome,
 } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
@@ -21,7 +20,6 @@ import {
   peerSender,
   type PeerMessageLabel,
   type QueuedMessage,
-  type QueueAuthor,
   type SendRecord,
   type SendResult,
 } from '../contract/index.ts';
@@ -98,7 +96,9 @@ import type { SessionView } from '../contract/index.ts';
 import { handoffReader } from './handoff.ts';
 import { ferretryAuthor } from './lib/ferretry-author.ts';
 import { oneSendAtATime } from './send-serial.ts';
-import { type SendLaps, sendTiming } from './send-timing.ts';
+import { sendTiming } from './send-timing.ts';
+import type { TypedSend, UnwiredSend } from './send-request.ts';
+export type { UnwiredSend } from './send-request.ts';
 
 const pending = (sentence: string): never => {
   throw new ApiError(503, sentence, 'conversation_terminal_unavailable');
@@ -117,23 +117,6 @@ const UNSETTLED_SENTENCE =
  * in `reason`, and a sentence may quote a prompt or a person's words, so it is not here.
  */
 const JOURNAL_LOG_KEYS = ['sendId', 'outcome', 'effect', 'from', 'by', 'turn', 'direct', 'proof'] as const;
-
-/**
- * What a send can carry beyond its text. `attachmentIds` are handed to the agent as files ({@link deliverAttachments}).
- * `label` is the sender's own (`blocker`, `action`, `fyi`): the queue holds and batches by it, and the banner it is typed under
- * names it.
- */
-export interface UnwiredSend {
-  /**
-   * Who a revive this send causes is FOR: the admitted credential's, never the sender's attribution. Required, so a caller
-   * that does not say who is sending does not compile.
-   */
-  readonly origin: LaunchOrigin;
-  readonly attachmentIds?: readonly string[] | undefined;
-  readonly label?: unknown;
-  readonly now?: boolean | undefined;
-  readonly replyExpected?: boolean | undefined;
-}
 
 /** The message a send carries (today's `sendPayload`, trimmed), an empty one refused 409 before anything is kept. */
 const payloadOf = (message: string): string => {
@@ -695,36 +678,6 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * the tracker's, so a delivered send's fate stays `accepted` here. A send to a ferret still working on its turn goes
    * to the harness's own queue ({@link deliverOrQueue}): `queued` once the pane shows it held there.
    */
-  type TypedSend = UnwiredSend & {
-    readonly message: string;
-    readonly sendId: string;
-    readonly senderSessionId?: string | undefined;
-    /** The Warden is speaking (`ConversationCaller` `warden`): typed bare, recorded as the daemon's own. */
-    readonly warden?: true;
-    /** The Warden's passive inbox receipt for a live autonomous lead: never typed, queued, revived or tracked. */
-    readonly liveLead?: true;
-    /** Agenda's turn-end check is speaking (`ConversationCaller` `agenda`): typed bare, recorded as the daemon's own. */
-    readonly agenda?: true;
-    /** The loops runner is speaking (`ConversationCaller` `loops`): typed bare, recorded as the daemon's own, never reviving. */
-    readonly loops?: true;
-    /**
-     * The daemon itself is the sender (a failed-send notice): recorded as the daemon's own under the Delivery feature,
-     * with no sender session, so nothing retries it and a notice that cannot be delivered never notifies anybody.
-     */
-    readonly notice?: true;
-    /** The terminals plugin's notice (also a `notice`): its sender chip reads Terminals, not Delivery. */
-    readonly terminals?: true;
-    /** The session monitor is waking a ferret whose declared wait ended: Ferretry · Monitor, never reviving a stopped one. */
-    readonly monitor?: true;
-    /** The queue's own entry under `sendId` is what is delivered, so it is not an earlier send of that id. */
-    readonly queued?: true;
-    /** Who the daemon is, when it is the sender: the sender chip, in place of the one a flag names. */
-    readonly by?: QueueAuthor | undefined;
-    /** Two or more ferret messages delivered as one turn (the queue's combined delivery). */
-    readonly parts?: QueuedSend['parts'];
-    /** The port's own timing record of this send (log-only, owned by that request). */
-    readonly timing?: SendLaps | undefined;
-  };
   /** One typed send on the ferret's one lane ({@link lane}): nothing else presses a key on this ferret meanwhile. */
   const typeMessage = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     try {
