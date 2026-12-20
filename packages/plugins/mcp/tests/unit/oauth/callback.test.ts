@@ -7,6 +7,8 @@ const EXPECTED = {
   state: 'the-flow-state-0123456789abcdef',
   issuer: 'https://auth.example.com/tenant',
   requireIss: false,
+  serverUrl: 'https://mcp.example.net/mcp',
+  authorizeUrl: 'https://auth.example.com/tenant/authorize',
 };
 
 const CODE = 'code-SECRET-VALUE-0123456789';
@@ -93,7 +95,9 @@ describe('the MCP sign-in addresses', () => {
         `${EXPECTED.redirectUri}?error=${error}&error_description=${encodeURIComponent('attacker text')}&state=${EXPECTED.state}${extra}`;
       should(reason(checkCallback(failed('access_denied'), EXPECTED))).match(/declined/u);
       should(reason(checkCallback(failed('invalid_scope'), EXPECTED))).match(/would not grant/u);
-      should(reason(checkCallback(failed('unauthorized_client'), EXPECTED))).match(/does not let Ferretry/u);
+      should(reason(checkCallback(failed('unauthorized_client'), EXPECTED))).match(
+        /^auth\.example\.com does not let Ferretry sign in from this app address\./u,
+      );
       should(reason(checkCallback(failed('server_error'), EXPECTED))).equal(
         'The provider says that sign-in did not finish. Start again.',
       );
@@ -138,5 +142,58 @@ describe('checkCallback — RFC 9207', () => {
 
   it('should accept a missing iss from a provider that never said it sends one', () => {
     should(checkCallback(withoutIss, EXPECTED)).deepEqual({ kind: 'code', code: CODE });
+  });
+});
+
+describe('checkCallback — an address that is not the callback says what it is', () => {
+  const FLOW = {
+    ...EXPECTED,
+    redirectUri: 'https://ferretry.example.test/oauth/mcp-callback/0123456789abcdef',
+    issuer: 'https://abcdproject.auth-host.example/auth/v1',
+    serverUrl: 'https://api.mcp-site.example/mcp',
+    authorizeUrl: 'https://abcdproject.auth-host.example/auth/v1/oauth/authorize?client_id=x',
+  };
+  const CONSENT = `https://mcp-site.example/oauth/consent?authorization_id=${CODE}`;
+
+  it('names the server’s own site (its consent page) and says to finish there, never echoing the address', () => {
+    const said = reason(checkCallback(CONSENT, FLOW));
+    should(said).equal(
+      'This is mcp-site.example’s page, not the address Ferretry waits for. Finish signing in there; when it says done, it sends you back to Ferretry by itself.',
+    );
+    should(said).not.containEql('authorization_id');
+    should(reason(checkCallback('https://www.mcp-site.example/login', FLOW))).match(
+      /^This is www\.mcp-site\.example’s page/u,
+    );
+  });
+
+  it('names the provider’s own page, by the authorize host or the issuer host', () => {
+    should(
+      reason(checkCallback(`https://abcdproject.auth-host.example/auth/v1/oauth/authorize?x=${CODE}`, FLOW)),
+    ).match(/^This is abcdproject\.auth-host\.example’s page, not the address Ferretry waits for\./u);
+    should(
+      reason(checkCallback('https://login.issuer.example/x', { ...FLOW, issuer: 'https://login.issuer.example' })),
+    ).match(/^This is login\.issuer\.example’s page/u);
+  });
+
+  it('on a paste-way sign-in, says the page it ends on fails to load and is the one to paste', () => {
+    const loopback = { ...FLOW, redirectUri: 'http://localhost:49152/callback' };
+    should(reason(checkCallback(CONSENT, loopback))).equal(
+      'This is mcp-site.example’s page, not the address Ferretry waits for. Finish signing in there; the page it ends on will fail to load — paste that page’s address here.',
+    );
+  });
+
+  it('keeps the strict check: Ferretry’s own callback without its per-provider segment is still refused', () => {
+    const bare = `https://ferretry.example.test/oauth/mcp-callback?code=${CODE}&state=${FLOW.state}`;
+    should(reason(checkCallback(bare, FLOW))).match(/not the one this sign-in is waiting for/u);
+    should(
+      reason(checkCallback(`https://elsewhere.example/oauth/mcp-callback/0123456789abcdef?code=${CODE}`, FLOW)),
+    ).match(/not the one this sign-in is waiting for/u);
+  });
+
+  it('when the provider refuses the return address, names it and the way that works today', () => {
+    const failed = `${FLOW.redirectUri}?error=unauthorized_client&state=${FLOW.state}`;
+    should(reason(checkCallback(failed, FLOW))).equal(
+      'abcdproject.auth-host.example does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through a localhost address.',
+    );
   });
 });
