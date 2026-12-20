@@ -1,0 +1,114 @@
+/**
+ * SETTINGS › PROJECT TOOLS in a real browser over fake data, at 1280 and 390 wide, light and dark: the tools, the waiting
+ * request, a search and an ask draw without sideways scrolling, and on a phone every button is a full touch target.
+ *
+ * Set `FY_TOOLS_SHOTS_DIR` to keep `<viewport>-<scheme>-<step>.jpg`.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm as removeTree } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import type { Browser, Page } from 'playwright-core';
+
+const shotsDir = process.env.FY_TOOLS_SHOTS_DIR ?? '';
+
+let browser: Browser;
+let built = '';
+let server: ReturnType<typeof Bun.serve> | undefined;
+
+beforeAll(async () => {
+  built = await mkdtemp(join(tmpdir(), 'ferretry-tools-settings-'));
+  const child = Bun.spawn(
+    [process.execPath, sceneBuilder, '--out', built, '--entry', 'fixtures/tools-settings-scene.tsx'],
+    { cwd: import.meta.dir, stderr: 'pipe', stdout: 'pipe' },
+  );
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) throw new Error(`the tools settings scene did not build (${code}):\n${stderr}\n${stdout}`);
+  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
+  const css = await readFile(manifest.css, 'utf8');
+  const js = await readFile(manifest.js, 'utf8');
+  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: request =>
+      new URL(request.url).pathname === '/app.js'
+        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
+        : new Response(page, { headers: { 'content-type': 'text/html' } }),
+  });
+  browser = await sharedChromium();
+  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
+}, 240_000);
+
+afterAll(async () => {
+  server?.stop(true);
+  if (built !== '') await removeTree(built, { force: true, recursive: true });
+});
+
+const VARIANTS = [
+  { name: '1280', width: 1_280, height: 900, phone: false },
+  { name: '390', width: 390, height: 844, phone: true },
+] as const;
+
+const sideways = async (page: Page): Promise<number> =>
+  await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+describe('Settings › Project tools', () => {
+  for (const variant of VARIANTS)
+    for (const scheme of ['light', 'dark'] as const)
+      it(`draws the tools, a search and an ask (${variant.name}, ${scheme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: variant.width, height: variant.height },
+          colorScheme: scheme,
+          hasTouch: variant.phone,
+          isMobile: variant.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const page = await context.newPage();
+        const shot = async (step: string): Promise<void> => {
+          if (shotsDir === '') return;
+          await page.screenshot({
+            path: join(shotsDir, `${variant.name}-${scheme}-${step}.jpg`),
+            type: 'jpeg',
+            quality: 55,
+            fullPage: true,
+          });
+        };
+        const address = `${origin}/?theme=studio-${scheme}`;
+        try {
+          await page.goto(address);
+          await page.waitForSelector('[data-tool-row="AWS CLI"]');
+          expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          await shot('tools');
+
+          await page.fill('input[type="search"]', 'ripgrep');
+          await page.click('button[type="submit"]');
+          await page.waitForSelector('[data-tool-row="ripgrep"]');
+          await page.click('[data-tool-row="ripgrep"] button');
+          await page.waitForSelector('text=mira has your message');
+          expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          if (variant.phone) {
+            const heights = await page.$$eval('[data-tools-tab] button, [data-tools-tab] a.kt-btn', nodes =>
+              nodes.map(node => node.getBoundingClientRect().height),
+            );
+            for (const height of heights) expect(height, 'a touch target').toBeGreaterThanOrEqual(40);
+          }
+          await shot('asked');
+
+          await page.goto(`${address}&ferrets=none`);
+          await page.waitForSelector('[data-tools-no-ferret]');
+          expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          await shot('no-ferret');
+        } finally {
+          await context.close();
+        }
+      }, 60_000);
+});
