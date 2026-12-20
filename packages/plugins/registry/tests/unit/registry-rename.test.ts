@@ -24,6 +24,9 @@ const path = '/d/d1/sharing/${plural}';`;
     const file = 'packages/app/tests/unit/shell/registries-join-arrival.test.tsx';
     const input = "const join = entries.find(entry => entry.id === 'registries');";
     expect(renameCode(file, input, false, new Set())).toContain("entry.id === 'registry'");
+    const originalFile = `packages/app/tests/unit/shell/${plural}-join-arrival.test.tsx`;
+    const original = `const join = entries.find(entry => entry.id === '${plural}');`;
+    expect(renameCode(originalFile, original, true, new Set())).toContain("entry.id === 'registry'");
   });
 
   test('moves the CLI default table and bare invocation to the same verb', () => {

@@ -396,7 +396,10 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
       .replace(/\/sharing\/(?:catalogs|registry)(?=[/'"`?\s]|$)/gu, '/sharing/registries');
   if (file === 'packages/app/tests/unit/router/routes.test.ts')
     source = source.replaceAll("tab: 'registry'", "tab: 'registries'");
-  if (file === 'packages/app/tests/unit/shell/registries-join-arrival.test.tsx')
+  if (
+    file === 'packages/app/tests/unit/shell/catalogs-join-arrival.test.tsx' ||
+    file === 'packages/app/tests/unit/shell/registries-join-arrival.test.tsx'
+  )
     source = source.replaceAll("entry.id === 'registries'", "entry.id === 'registry'");
   if (file === 'packages/cli/tests/unit/group-default.test.ts')
     source = source.replace(/\bcatalog\b/gu, 'registry').replace(/\bcatalogs\b/gu, 'registries');
