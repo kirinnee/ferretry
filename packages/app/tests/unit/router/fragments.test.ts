@@ -337,7 +337,7 @@ describe('early arrival', () => {
     for (const pathname of ['/pair/extra', '/settings', '/d/d1/settings']) {
       const taker = new AddressTaker(declared, withEarly(browserAt(pathname), pathname, EARLY));
       expect(taker.take('path:access.pair')).toBeUndefined();
-      expect(taker.take('path:catalogs.join')).toBeUndefined();
+      expect(taker.take('path:registry.join')).toBeUndefined();
     }
   });
 
@@ -399,7 +399,7 @@ describe('a credential on an undeclared path', () => {
       expect(browser.href()).toBe(path);
       expect(browser.replaced).toEqual([{ state: { fyEntry: 'e1', fyIndex: 0 }, url: path }]);
       expect(taker.take('path:access.pair')).toBeUndefined();
-      expect(taker.take('path:catalogs.join')).toBeUndefined();
+      expect(taker.take('path:registry.join')).toBeUndefined();
     }
   });
 

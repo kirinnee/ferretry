@@ -30,7 +30,7 @@ import {
 } from '../inventory/service.ts';
 import { type CatalogEntry, mergeCatalog } from './merge.ts';
 import { type CatalogProject, catalogRepos, codexChain } from './repos.ts';
-import { isPlaceOnly } from './repo-files.ts';
+import { isPlaceOnly, repoPlaces } from './repo-files.ts';
 import { githubOwner, type RepoFacts, repoIdentity } from './repo-identity.ts';
 import {
   type Cover,
@@ -98,6 +98,10 @@ interface LiveRepoServer {
   readonly server: RepoServer;
   /** The sign-in subject of a server reached at an address (`mcpFolderSubject`); `undefined` for a command. */
   readonly subject?: string;
+  /** Whether the server rides, so it is started in the neutral folder (never the checkout); a place-only one is started as before. */
+  readonly neutral: boolean;
+  /** Every folder this repository may be reached at (`repoPlaces`): what the neutral PATH leaves out. */
+  readonly places: readonly string[];
 }
 
 /** What a launch carries from the catalog. */
@@ -121,6 +125,8 @@ interface Resolved {
   readonly state: McpCatalogStateFile;
   /** Why a Codex launch must not start (see `RepoServersRead.refusals`); empty for every other harness. */
   readonly refusals: readonly string[];
+  /** The folders each repository of a declared server may be reached at, by the repository's root. */
+  readonly places: ReadonlyMap<string, readonly string[]>;
 }
 
 /** The machine items a ferret may be given, by layer: `everywhere` ones are global, the profile's are personal. */
@@ -207,9 +213,17 @@ export class McpCatalog {
     const orgs = serverRoots.length === 0 ? [] : this.deps.orgs.effective();
     const covers = new Map<string, readonly Cover[]>();
     const identities = new Map<string, McpRepoIdentity>();
+    const places = new Map<string, readonly string[]>();
     for (const root of serverRoots) {
       const identity = await this.#identity(root);
       identities.set(root, identity);
+      places.set(
+        root,
+        repoPlaces(
+          repos.map(repo => repo.root),
+          identity,
+        ),
+      );
       covers.set(root, coversOf(state.grants, identity, orgs));
     }
     const candidates = machineCandidates(this.deps.items(), layered, subject);
@@ -226,7 +240,9 @@ export class McpCatalog {
           covers.get(server.repo.root) ?? [],
           server.declaration.name,
           server.digest,
-          isPlaceOnly(server.declaration) ? identities.get(server.repo.root) : undefined,
+          isPlaceOnly(server.declaration, places.get(server.repo.root) ?? [])
+            ? identities.get(server.repo.root)
+            : undefined,
         ),
       off: key => (ferretOff[key] ?? projectOff[key]) === false,
     });
@@ -236,6 +252,7 @@ export class McpCatalog {
       folder,
       codexNames,
       state,
+      places,
       refusals: [
         ...refusals,
         ...(this.deps.mcpFormat(subject.harness) === 'toml' ? reads.flatMap(read => read.refusals) : []),
@@ -245,7 +262,7 @@ export class McpCatalog {
 
   /** What a launch carries: the machine items that run and the repository servers that run, each under its final name. */
   async live(subject: McpCatalogSubject): Promise<LiveCatalog> {
-    const { entries, codexNames, refusals } = await this.#resolve(subject);
+    const { entries, codexNames, refusals, places } = await this.#resolve(subject);
     // A refusal the catalog makes is a `LaunchPartsRefusal`: Ferrets refuses the launch with this sentence (the launch source is required).
     if (refusals.length > 0) throw new LaunchPartsRefusal(refusals.join(' '));
     const items = new Map<string, McpItem>();
@@ -269,7 +286,14 @@ export class McpCatalog {
           server.declaration.transport === 'stdio'
             ? undefined
             : mcpFolderSubject(await this.deps.folders.forCwd(server.repo.root), server.declaration.name);
-        repo.push({ name: entry.name, server, ...(subjectName === undefined ? {} : { subject: subjectName }) });
+        const own = places.get(server.repo.root) ?? [];
+        repo.push({
+          name: entry.name,
+          server,
+          neutral: server.declaration.transport === 'stdio' && !isPlaceOnly(server.declaration, own),
+          places: own,
+          ...(subjectName === undefined ? {} : { subject: subjectName }),
+        });
       }
     }
     return { items, repo, blocked: [...blocked.values()] };
@@ -344,8 +368,21 @@ export class McpCatalog {
     return repoIdentity(await this.deps.facts(root.replace(/\/+$/u, '')));
   }
 
+  /** Whether this server of the repository at `root` is place-only (`isPlaceOnly`, with every folder the repository may be reached at). */
+  async placeOnly(root: string, declaration: McpDeclaration): Promise<boolean> {
+    const project = await this.deps.folders.forCwd(root);
+    const repos = catalogRepos(project.root, await this.deps.project(project.project));
+    return isPlaceOnly(
+      declaration,
+      repoPlaces(
+        repos.map(repo => repo.root),
+        await this.#identity(root),
+      ),
+    );
+  }
+
   /** What the tap shows for a repository: which repository it is, what already covers it, and the scopes it may pick. */
-  async trustContext(root: string, placeOnly = false): Promise<McpApproveTrust> {
+  async trustContext(root: string, placeOnly = false, neutral = false): Promise<McpApproveTrust> {
     const identity = await this.#identity(root);
     const state = await this.deps.store.read();
     const covered = coversOf(state.grants, identity, this.deps.orgs.effective())[0];
@@ -359,6 +396,7 @@ export class McpCatalog {
       defaultScope: 'repo',
       defaultRides: true,
       ...(placeOnly ? { placeOnly: true as const } : {}),
+      ...(neutral ? { neutral: true as const } : {}),
     };
   }
 

@@ -38,7 +38,8 @@
     "@ferretry/plugin-access": "workspace:*",
     "@ferretry/plugin-registry": "workspace:*",
     "@ferretry/plugin-connections": "workspace:*",
-    "@ferretry/plugin-proxies": "workspace:*"
+    "@ferretry/plugin-proxies": "workspace:*",
+    "@ferretry/plugin-remotes": "workspace:*"
   },
   "sideEffects": false,
   "devDependencies": {

@@ -13,6 +13,19 @@ const OLD_HOME = 'packages/plugins/catalogs';
 const HOME = 'packages/plugins/registry';
 const SELF = 'scripts/local/rename-registry.ts';
 const SYMBOLS = 'scripts/local/registry-rename-symbols.json';
+const CONSUMER_FIXTURES = new Set([
+  'packages/app/tests/unit/router/fragments.test.ts',
+  'packages/app/tests/unit/router/routes.test.ts',
+  'packages/app/tests/unit/shell/command-bar-parity.test.ts',
+  'packages/app/tests/unit/shell/hand-off.test.tsx',
+  'packages/app/tests/unit/shell/plugin-command-sources.test.ts',
+  'packages/app/tests/unit/shell/registries-join-arrival.test.tsx',
+  'packages/cli/tests/unit/group-default.test.ts',
+  'packages/core/kernel/tests/unit/host-config/agent-reach-table.test.ts',
+  'packages/core/kernel/tests/unit/host-session/signer.test.ts',
+  'packages/core/kernel/tests/unit/host-session/layer.test.ts',
+  'packages/core/vault/tests/unit/daemon/per-needer.test.ts',
+]);
 const REFERENCE_FILES = [
   'catalog-signature.ts',
   'catalog-runtime.ts',
@@ -361,8 +374,11 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     source = source
       .replaceAll("catalogs: ['app']", "registry: ['app']")
       .replaceAll('pendingHalves catalogs app', 'pendingHalves registry app');
-  if (file === 'packages/plugins/mcp/composition.tsv' && !source.includes('oversize\tmanifest.ts\t'))
-    source += 'oversize\tmanifest.ts\t513\t2027-01-31\trename only\n';
+  if (file === 'packages/plugins/mcp/composition.tsv') {
+    // A merge may put our row among later host rows; keep all rows and a stable order.
+    source = source.replace(/^oversize\tmanifest.ts\t513\t2027-01-31\trename only\n?/gmu, '');
+    if (!source.includes('oversize\tmanifest.ts\t')) source += 'oversize\tmanifest.ts\t513\t2027-01-31\trename only\n';
+  }
   if (file === 'packages/cli/tests/unit/plugin-switch.test.ts')
     source = renameWords(file, source.replace(/\bcatalogs\b/gu, 'registry').replaceAll('Catalogs', 'Registry'), true);
   if (file === 'packages/cli/tests/unit/s6-small.test.ts')
@@ -372,6 +388,30 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
         .replace(/\bcatalogs(?=\s*:)/gu, 'registries')
         .replaceAll(".property('registry')", ".property('registries')"),
       true,
+    );
+  // These are references to the owner's live screen ids and addresses, including test map keys.
+  if (file.startsWith('packages/app/'))
+    source = source
+      .replace(/\b(?:catalogs|registries)\.(join|sharing)(?=[/'"`\s-]|$)/gu, 'registry.$1')
+      .replace(/\/sharing\/(?:catalogs|registry)(?=[/'"`?\s]|$)/gu, '/sharing/registries');
+  if (file === 'packages/app/tests/unit/router/routes.test.ts')
+    source = source.replaceAll("tab: 'registry'", "tab: 'registries'");
+  if (file === 'packages/app/tests/unit/shell/registries-join-arrival.test.tsx')
+    source = source.replaceAll("entry.id === 'registries'", "entry.id === 'registry'");
+  if (file === 'packages/cli/tests/unit/group-default.test.ts')
+    source = source.replace(/\bcatalog\b/gu, 'registry').replace(/\bcatalogs\b/gu, 'registries');
+  if (file === 'packages/core/kernel/tests/unit/host-config/agent-reach-table.test.ts')
+    source = source.replaceAll('catalogs.yaml', 'registries.yaml');
+  if (file === 'packages/core/vault/tests/unit/daemon/per-needer.test.ts')
+    source = source.replace(/\bcatalogs(?=\s*:)/gu, 'registry');
+  if (
+    file === 'packages/core/kernel/tests/unit/host-session/signer.test.ts' ||
+    file === 'packages/core/kernel/tests/unit/host-session/layer.test.ts'
+  )
+    // Changing an API method's spelling changes its lexical position, never its signed label.
+    source = source.replace(
+      /(Object\.keys\([^\n]+\)\.sort\(\)\)\.toEqual\()(\[[^\]]*\b(?:signCatalog|signRegistry)\b[^\]]*\])(?=\);)/gu,
+      '$1$2.sort()',
     );
   if (file === 'scripts/validate/ports-pending.ts')
     source = source.replace(
@@ -470,6 +510,7 @@ if (import.meta.main) {
       'packages/cli/tests/unit/plugin-switch.test.ts',
       'packages/cli/tests/unit/s6-small.test.ts',
       'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts',
+      ...CONSUMER_FIXTURES,
       ...git(['grep', '-Il', '-e', 'catalog', '-e', 'Catalog', '-e', 'CATALOG', '--', '.']).trim().split('\n'),
       ...git(['ls-files', '--', OLD_HOME, HOME]).trim().split('\n'),
       ...git(['ls-files', '--others', '--exclude-standard', '--', OLD_HOME, HOME]).trim().split('\n'),
@@ -540,6 +581,8 @@ if (import.meta.main) {
       before.includes('catalog.items') ||
       before.includes('catalog.parts') ||
       before.includes('catalogs→') ||
+      (file.startsWith('packages/app/') &&
+        /\bcatalogs\.(?:join|sharing)\b|\/sharing\/(?:catalogs|registry)\b/gu.test(before)) ||
       file === 'scripts/validate/migration-isolated.sh' ||
       file === 'scripts/validate/unwired-seams.ts' ||
       file === 'scripts/gen/tests/checks.test.ts' ||
@@ -547,6 +590,7 @@ if (import.meta.main) {
       file === 'packages/cli/tests/unit/plugin-switch.test.ts' ||
       file === 'packages/cli/tests/unit/s6-small.test.ts' ||
       file === 'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts' ||
+      CONSUMER_FIXTURES.has(file) ||
       INFRASTRUCTURE.has(file) ||
       symbolic(before);
     if (!reference && !file.startsWith('docs/') && !file.startsWith('migration/v4-to-v5/')) continue;
@@ -579,7 +623,9 @@ if (import.meta.main) {
     if (result.exitCode !== 0) throw new Error(result.stderr.toString() + result.stdout.toString());
   }
   // A base merge can restore whitespace in an already-renamed composition root.
-  const budgeted = [...new Set([...formatted, 'packages/plugins/mcp/daemon/index.ts'])].filter(existsSync);
+  const budgeted = [
+    ...new Set([...formatted, 'packages/plugins/mcp/daemon/index.ts', 'packages/plugins/mcp/manifest.ts']),
+  ].filter(existsSync);
   changed += retainSizeBudgets(budgeted).filter(file => !formatted.includes(file)).length;
   console.log(`${mode}: ${changed} files changed`);
 }

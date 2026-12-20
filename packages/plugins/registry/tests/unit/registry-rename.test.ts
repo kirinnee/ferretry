@@ -8,6 +8,59 @@ const plural = `${word}s`;
 const oldPackage = `@ferretry/plugin-${plural}`;
 
 describe('registry rename invariants', () => {
+  test('moves shell screen map keys, command ids and sharing addresses together', () => {
+    const file = 'packages/app/tests/unit/shell/hand-off.test.tsx';
+    const input = `const screens = { '${plural}.join': { plugin: '${plural}' } };
+const command = 'screen-${plural}.sharing-shared';
+const path = '/d/d1/sharing/${plural}';`;
+    const actual = renameCode(file, input, false, new Set());
+    expect(actual).toContain("'registry.join': { plugin: 'registry' }");
+    expect(actual).toContain("'screen-registry.sharing-shared'");
+    expect(actual).toContain("'/d/d1/sharing/registries'");
+    expect(renameCode(file, actual, false, new Set())).toBe(actual);
+  });
+
+  test('finds the singular owner in an already renamed join-arrival fixture', () => {
+    const file = 'packages/app/tests/unit/shell/registries-join-arrival.test.tsx';
+    const input = "const join = entries.find(entry => entry.id === 'registries');";
+    expect(renameCode(file, input, false, new Set())).toContain("entry.id === 'registry'");
+  });
+
+  test('moves the CLI default table and bare invocation to the same verb', () => {
+    const file = 'packages/cli/tests/unit/group-default.test.ts';
+    const input = `const defaults = { ${word}: '${word} ls' }; bare('${word}', '${word} ls');`;
+    expect(renameCode(file, input, false, new Set())).toBe(
+      "const defaults = { registry: 'registry ls' }; bare('registry', 'registry ls');",
+    );
+  });
+
+  test('keeps the vault fixture owner aligned with its caller', () => {
+    const file = 'packages/core/vault/tests/unit/daemon/per-needer.test.ts';
+    const input = `world({ ${plural}: { secretNamePicker: true } }); of('${plural}');`;
+    expect(renameCode(file, input, false, new Set())).toBe(
+      "world({ registry: { secretNamePicker: true } }); of('registry');",
+    );
+  });
+
+  test('changes the live config expectation without changing a historical input name', () => {
+    const input = `const path = '${plural}.yaml';`;
+    expect(
+      renameCode('packages/core/kernel/tests/unit/host-config/agent-reach-table.test.ts', input, false, new Set()),
+    ).toBe("const path = 'registries.yaml';");
+    expect(renameCode('migration/v4-to-v5/src/v4/paths.ts', input, false, new Set())).toBe(input);
+  });
+
+  test('compares signer method names in their new order without changing signed bytes', () => {
+    const file = 'packages/core/kernel/tests/unit/host-session/signer.test.ts';
+    const input = `expect(Object.keys(signer).sort()).toEqual(['sign', 'sign${cap}', 'signLinkStoreRequest']);
+const domain = 'ferretry-${word}-manifest-v1';`;
+    const names = new Set([`sign${cap}`]);
+    const actual = renameCode(file, input, false, names);
+    expect(actual).toContain("toEqual(['sign', 'signRegistry', 'signLinkStoreRequest'].sort())");
+    expect(actual).toContain(`'ferretry-${word}-manifest-v1'`);
+    expect(renameCode(file, actual, false, names)).toBe(actual);
+  });
+
   test('moves words and addresses without changing code symbols, imports or protocol labels', () => {
     // Arrange
     const input = `import { ${cap}Api } from './${plural}.ts';
