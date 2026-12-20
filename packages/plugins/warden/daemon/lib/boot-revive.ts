@@ -44,7 +44,8 @@ export class BootRevive {
   /** The sweep snapshot cannot judge rows that arrived after it. Always ask Ferrets itself. */
   private async current(row: BootRecoveryRow): Promise<WardenSessionView | undefined> {
     const view = await this.ports.current?.(row.ferret);
-    if (view === undefined || view.state.status !== 'failed') {
+    if (view === undefined) throw new Error('ferret could not be read');
+    if (view === 'gone' || view.state.status !== 'failed') {
       await this.close(row);
       return undefined;
     }
@@ -90,47 +91,57 @@ export class BootRevive {
     if (await this.ports.recovery?.change(row, 'telling', word)) await this.tell({ ...row, phase: 'telling', word });
   }
 
-  async subjects(rows: readonly BootRecoveryRow[], nowMs: number): Promise<readonly ReviveSubject[]> {
+  /** Settle durable outcomes before launch policy; return only obligations still eligible for judgement. */
+  async settle(rows: readonly BootRecoveryRow[], nowMs: number): Promise<readonly ReviveSubject[]> {
     const subjects: ReviveSubject[] = [];
     for (const row of rows) {
-      const view = await this.current(row);
-      if (view === undefined) continue;
-      if (row.phase === 'telling') {
+      try {
+        const view = await this.current(row);
+        if (view === undefined) continue;
         if ((await this.evidence(row)) === false) continue;
-        await this.tell(row);
-        continue;
+        if (row.phase === 'telling') {
+          await this.tell(row);
+          continue;
+        }
+        if (row.phase === 'starting') {
+          await this.end(row, 'uncertain', UNCERTAIN);
+          continue;
+        }
+        if (
+          view.config.label?.trim() === WARDEN_LABEL ||
+          view.config.wardenLineage === true ||
+          view.config.credentialRevoked === true
+        ) {
+          await this.close(row);
+          continue;
+        }
+        const events = await this.ports.events.read(row.ferret);
+        if (events.length === 0) throw new Error('ferret end could not be read');
+        const end = classifyEnd(view.state.status, events);
+        if (end.kind !== 'revive' || Date.parse(end.diedAt) > Date.parse(row.askedAt)) {
+          await this.close(row);
+          continue;
+        }
+        if (nowMs - Date.parse(row.askedAt) >= DAY_MS) {
+          await this.end(row, 'expired', 'its boot recovery waited 24 hours');
+          continue;
+        }
+        subjects.push({
+          id: row.ferret,
+          mode: view.config.mode,
+          cause: { kind: 'reboot' },
+          diedAt: end.diedAt,
+          recovery: row,
+          ...(view.config.agent === undefined ? {} : { login: view.config.agent }),
+          ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
+        });
+      } catch {
+        if (nowMs - Date.parse(row.askedAt) >= DAY_MS)
+          await (row.phase === 'telling'
+            ? this.tell(row)
+            : this.end(row, 'expired', 'it could not be read for 24 hours')
+          ).catch(() => undefined);
       }
-      if (row.phase === 'starting') {
-        if ((await this.evidence(row)) !== false) await this.end(row, 'uncertain', UNCERTAIN);
-        continue;
-      }
-      if (
-        view.config.label?.trim() === WARDEN_LABEL ||
-        view.config.wardenLineage === true ||
-        view.config.credentialRevoked === true
-      ) {
-        await this.close(row);
-        continue;
-      }
-      const end = classifyEnd(view.state.status, await this.ports.events.read(row.ferret));
-      if (end.kind !== 'revive' || Date.parse(end.diedAt) > Date.parse(row.askedAt)) {
-        await this.close(row);
-        continue;
-      }
-      if (nowMs - Date.parse(row.askedAt) >= DAY_MS) {
-        if ((await this.evidence(row)) === false) continue;
-        await this.end(row, 'expired', 'its boot recovery waited 24 hours');
-        continue;
-      }
-      subjects.push({
-        id: row.ferret,
-        mode: view.config.mode,
-        cause: { kind: 'reboot' },
-        diedAt: end.diedAt,
-        recovery: row,
-        ...(view.config.agent === undefined ? {} : { login: view.config.agent }),
-        ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
-      });
     }
     return subjects;
   }
@@ -165,27 +176,33 @@ export class BootRevive {
   }
 
   private async check(subject: ReviveSubject): Promise<BootHold | undefined> {
-    const row = handoff(subject);
-    if ((await this.current(row)) === undefined)
-      return { reason: 'its end changed after the revive was planned', settled: true };
-    const evidence = await this.evidence(row);
-    if (evidence === false) return { reason: 'somebody started or stopped it after the boot handoff', settled: true };
-    if (evidence !== undefined) {
-      await this.end(row, 'cause', evidence);
-      return { reason: evidence, settled: true };
+    try {
+      const row = handoff(subject);
+      if ((await this.current(row)) === undefined)
+        return { reason: 'its end changed after the revive was planned', settled: true };
+      const evidence = await this.evidence(row);
+      if (evidence === false) return { reason: 'somebody started or stopped it after the boot handoff', settled: true };
+      if (evidence !== undefined) {
+        await this.end(row, 'cause', evidence);
+        return { reason: evidence, settled: true };
+      }
+      const events = await this.ports.events.read(row.ferret);
+      if (events.length === 0) throw new Error('ferret end could not be read');
+      const end = classifyEnd('failed', events);
+      if (end.kind !== 'revive' || end.diedAt !== subject.diedAt) {
+        await this.close(row);
+        return { reason: 'its end changed after the revive was planned', settled: true };
+      }
+      const held =
+        this.ports.ownerHold === undefined
+          ? 'whether a person or question holds it could not be checked'
+          : await this.ports
+              .ownerHold(row.ferret)
+              .catch(() => 'whether a person or question holds it could not be checked');
+      return held === undefined ? undefined : { reason: held };
+    } catch {
+      return { reason: 'its current end could not be read', settled: true };
     }
-    const end = classifyEnd('failed', await this.ports.events.read(row.ferret));
-    if (end.kind !== 'revive' || end.diedAt !== subject.diedAt) {
-      await this.close(row);
-      return { reason: 'its end changed after the revive was planned', settled: true };
-    }
-    const held =
-      this.ports.ownerHold === undefined
-        ? 'whether a person or question holds it could not be checked'
-        : await this.ports
-            .ownerHold(row.ferret)
-            .catch(() => 'whether a person or question holds it could not be checked');
-    return held === undefined ? undefined : { reason: held };
   }
 
   async finish(subject: ReviveSubject, outcome: WardenResumeOutcome): Promise<void> {

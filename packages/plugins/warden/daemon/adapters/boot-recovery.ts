@@ -5,20 +5,12 @@ import { WARDEN_BOOT_RECOVERY, type BootRecoveryRow } from '../../contract/boot-
 
 /** Token matching makes a late write or an old sweep powerless over a newer handoff. */
 export class StateBootRecovery {
-  private readonly granted = new Set<string>();
-  private readonly mounted: Promise<void>;
+  private readonly voided = new Set<string>();
 
   constructor(
     private readonly state: StatePort,
     private readonly clock: Pick<Clock, 'after'>,
-  ) {
-    // Only rows present at mount, or handoffs this process actually granted, can be swept here.
-    this.mounted = this.read()
-      .then(rows => {
-        for (const row of rows) this.granted.add(row.token);
-      })
-      .catch(() => undefined);
-  }
+  ) {}
 
   private async read(): Promise<readonly BootRecoveryRow[]> {
     const read = await this.state.read(WARDEN_BOOT_RECOVERY);
@@ -27,8 +19,15 @@ export class StateBootRecovery {
   }
 
   async owed(): Promise<readonly BootRecoveryRow[]> {
-    await this.mounted;
-    return (await this.read()).filter(row => this.granted.has(row.token));
+    let cancel = (): void => {};
+    const deadline = new Promise<never>((_, reject) => {
+      cancel = this.clock.after(milliseconds(2000), () => reject(new Error('boot recovery ledger read timed out')));
+    });
+    try {
+      return (await Promise.race([this.read(), deadline])).filter(row => !this.voided.has(row.token));
+    } finally {
+      cancel();
+    }
   }
 
   async close(row: BootRecoveryRow): Promise<void> {
@@ -37,7 +36,6 @@ export class StateBootRecovery {
       owed: (current?.owed ?? []).filter(item => item.token !== row.token),
     }));
     if (!saved.ok) throw new Error('boot recovery ledger could not be closed');
-    this.granted.delete(row.token);
   }
 
   async change(
@@ -84,14 +82,15 @@ export class StateBootRecovery {
     const deadline = new Promise<false>(resolve => {
       cancel = this.clock.after(milliseconds(2000), () => {
         voided = true;
+        this.voided.add(row.token);
         resolve(false);
       });
     });
     const durable = (async () => {
       try {
-        await this.mounted;
         const saved = await this.state.update(WARDEN_BOOT_RECOVERY, current => {
           if (voided) return current ?? { format: 1 as const, owed: [] };
+          if (current?.owed.some(item => item.ferret === row.ferret && item.bootId === bootId)) return current;
           return {
             format: 1 as const,
             owed: [...(current?.owed ?? []).filter(item => item.ferret !== row.ferret), row],
@@ -102,7 +101,6 @@ export class StateBootRecovery {
           return false;
         }
         if (!saved.ok) return false;
-        this.granted.add(row.token);
         return true;
       } catch {
         return false;

@@ -390,7 +390,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
     recovery: bootRecovery,
     current: async id => {
       const ferret = await ferrets.get(id as FerretId);
-      return ferret === undefined ? undefined : wardenFleetSession(ferret, 0, undefined, '');
+      return ferret === undefined
+        ? ferrets.rosterComplete?.() === true
+          ? 'gone'
+          : undefined
+        : wardenFleetSession(ferret, 0, undefined, '');
     },
     recoveryFault: async () => {
       await machineNotices.raiseOrUpdate(
