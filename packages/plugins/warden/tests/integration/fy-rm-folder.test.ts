@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { fyRmFolder } from '../../daemon/adapters/fy-rm-folder.ts';
+import { fyRmFolder, localLiveFerrets } from '../../daemon/adapters/fy-rm-folder.ts';
 
 const row = {
   path: '/work',
@@ -36,4 +36,13 @@ test('absent, unreadable or unavailable folder and worktree reads never invent a
     { managedWorktrees: async () => [] },
   ])
     expect(await fyRmFolder({ ...ferrets, ...patch })('s1')).toBeUndefined();
+});
+test('a live linked-host row is never a live local ferret, even beside a live local one', async () => {
+  const ferrets = {
+    list: async () => [
+      { id: 'local', machine: undefined },
+      { id: 'remote', machine: 'host-b' },
+    ],
+  };
+  expect(await localLiveFerrets(ferrets as never)()).toEqual(['local']);
 });

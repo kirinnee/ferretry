@@ -19,3 +19,9 @@ export function fyRmFolder(
       : undefined;
   };
 }
+
+/** The live ferrets THIS machine holds: a row with `machine` set belongs to a linked host, whatever paths it shares with ours. */
+export function localLiveFerrets(ferrets: Pick<FerretsApi, 'list'>): () => Promise<readonly string[]> {
+  return async () =>
+    (await ferrets.list({ live: true })).filter(ferret => ferret.machine === undefined).map(ferret => ferret.id);
+}

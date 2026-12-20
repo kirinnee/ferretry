@@ -13,7 +13,7 @@ import { DIALOG_WATCH_REF, WardenDialogWatch } from '../lib/dialog-watch.ts';
 import { DialogLearnRefused } from '../lib/dialog-learn.ts';
 import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } from '../lib/command-prompt.ts';
 import { decideCommand } from '../lib/command-decide.ts';
-import { fyRmFolder } from '../adapters/fy-rm-folder.ts';
+import { fyRmFolder, localLiveFerrets } from '../adapters/fy-rm-folder.ts';
 import { FyRmHints } from '../lib/fy-rm-hint.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
@@ -79,7 +79,7 @@ function register({
   const fingerprint = episodeFingerprint(kernel.state);
   const trashHints = new FyRmHints({
     folder: fyRmFolder(ferrets),
-    live: async () => (await ferrets.list({ live: true })).map(ferret => ferret.id),
+    live: localLiveFerrets(ferrets),
     fingerprint,
   });
   const commandPrompts = new WardenCommandPrompts({
