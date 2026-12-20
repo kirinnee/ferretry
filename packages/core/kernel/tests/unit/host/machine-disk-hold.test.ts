@@ -23,7 +23,12 @@ test.each([undefined, NaN, Infinity, -1, 1.1])('an unreadable disk %s clears onl
 });
 test('valid disk pressure remains useful when the other machine sample is unavailable', () => {
   const guard = new MachineLoadGuard();
-  expect(guard.sample(0, 0, undefined, 0.01)).toEqual({ shedOptional: true, holdStarts: true, reason: 'disk' });
+  expect(guard.sample(0, 0, undefined, 0.01)).toEqual({
+    shedOptional: true,
+    holdStarts: true,
+    reason: 'disk',
+    pressureMissing: true,
+  });
   expect(guard.sample(1000, 0, undefined, undefined)).toEqual({
     shedOptional: true,
     holdStarts: false,
@@ -45,18 +50,23 @@ test.each([
   [1, 0, undefined],
   [101, 100, undefined],
 ] as const)('disk facts %s / %s give %s', async (free, total, result) => {
-  expect(await diskFreeFraction({ diskFreeBytes: async () => free, diskTotalBytes: async () => total }, '/home')).toBe(
-    result,
-  );
+  expect(
+    await diskFreeFraction(
+      {
+        diskSpace: async () =>
+          free === undefined || total === undefined ? undefined : { freeBytes: free, totalBytes: total },
+      },
+      '/home',
+    ),
+  ).toBe(result);
 });
 test('unreadable filesystem facts give no opinion', async () => {
   expect(
     await diskFreeFraction(
       {
-        diskFreeBytes: async () => {
+        diskSpace: async () => {
           throw new Error('unreadable');
         },
-        diskTotalBytes: async () => 100,
       },
       '/home',
     ),
@@ -141,4 +151,64 @@ test('the existing sampler and its one observer publish disk holds and stop poll
   expect(guard.view().holdStarts).toBe(false);
   guard.stop();
   expect(observe).toBeUndefined();
+});
+
+test('one disk snapshot cannot mix free bytes with another total or read the legacy counters', async () => {
+  let snapshots = 0,
+    legacy = 0;
+  const facts = {
+    diskSpace: async () => {
+      snapshots++;
+      return { freeBytes: 10, totalBytes: 100 };
+    },
+    diskFreeBytes: async () => {
+      legacy++;
+      return 10;
+    },
+    diskTotalBytes: async () => {
+      legacy++;
+      return 1000;
+    },
+  };
+  expect(await diskFreeFraction(facts, '/home')).toBe(0.1);
+  expect(snapshots).toBe(1);
+  expect(legacy).toBe(0);
+});
+test('a failing legacy free read cannot leave five hanging total reads behind a paired sample', async () => {
+  let paired = 0,
+    legacy = 0,
+    now = 0;
+  let release!: (value: { freeBytes: number; totalBytes: number }) => void;
+  const facts = {
+    diskSpace: async () => {
+      paired++;
+      return await new Promise<{ freeBytes: number; totalBytes: number }>(resolve => {
+        release = resolve;
+      });
+    },
+    diskFreeBytes: async () => {
+      legacy++;
+      throw new Error('legacy free failed');
+    },
+    diskTotalBytes: async () => {
+      legacy++;
+      return await new Promise<number>(() => {});
+    },
+  };
+  const cache = new MachineDiskReading(
+    () => diskFreeFraction(facts, '/home'),
+    () => now,
+  );
+  for (let tick = 0; tick < 5; tick++) {
+    expect(cache.sample()).toBeUndefined();
+    await drain();
+    now += 1000;
+  }
+  expect(paired).toBe(1);
+  expect(legacy).toBe(0);
+  cache.stop();
+  release({ freeBytes: 4, totalBytes: 100 });
+  await drain();
+  expect(cache.sample()).toBeUndefined();
+  expect(paired).toBe(1);
 });

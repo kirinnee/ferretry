@@ -6,10 +6,12 @@ export interface MachinePressure {
 }
 
 /**
- * The shared decision, updated at most once a second. Unknown sheds optional work; it never freezes starts.
- * A healthy sample releases both flags immediately, with no hysteresis.
+ * The shared decision, updated at most once a second. Missing CPU/memory sheds optional work; a known nearly-full
+ * disk can still hold starts. CPU/memory recovery releases their holds immediately; disk holds below 5% and releases at 6%.
  */
 export interface MachineHold {
+  /** CPU/memory is still unreadable while a separate known disk opinion holds starts. Keep its missing-reading notice open. */
+  readonly pressureMissing?: true;
   readonly shedOptional: boolean;
   readonly holdStarts: boolean;
   readonly reason: 'healthy' | 'delay' | 'memory' | 'load' | 'disk' | 'unknown';
@@ -24,9 +26,10 @@ export interface LoopPort extends WorkPort {
   pressure?(): MachinePressure | undefined;
   /**
    * Kernel's single pressure decision: Warden sheds optional investigations, Ferrets/Conversation hold new starts
-   * and low-priority turns. Consumers queue, never kill or discard work. No write/restart authority. Absent only
+   * and low-priority turns. Consumers defer or refuse retryably, never kill or discard work. No write/restart authority. Absent only
    * on a host without metrics (older test doubles). An unreadable real sample answers reason `unknown`,
-   * shedOptional true and holdStarts false; Warden names the missing reading once as a machine notice.
+   * shedOptional true; holdStarts is false unless the independent disk snapshot is nearly full (reason disk and
+   * pressureMissing true). Warden names the missing CPU/memory reading once as a machine notice.
    */
   machineHold?(): MachineHold;
   /**
