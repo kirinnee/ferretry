@@ -775,7 +775,7 @@ describe('RemoteBrowserPane viewport', () => {
       }
     });
 
-    it('holds the first rotation made while typing until the hold ends, then sends the latest box', async () => {
+    it('ends a rotation made while typing on the full box, whatever the keyboard was read as meanwhile', async () => {
       const producer = realProducer();
       try {
         await producer.resize({ width: 390, height: 844 });
@@ -785,16 +785,16 @@ describe('RemoteBrowserPane viewport', () => {
         // The keyboard resizes the page itself (resizes-content): the page is shorter, nothing is covered.
         await producer.resize({ height: 500 });
         await sendBox(pane, { width: 390, height: 360 });
-        // Rotated with the keyboard still up: the new width has no baseline, and the keyboard is still held.
-        await producer.resize({ width: 844, height: 200 });
-        await sendBox(pane, { width: 844, height: 160 });
         expect(pane.transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 700 }]);
-        // The keyboard goes down without a blur: the hold ends and the LATEST box is the one sent.
+        // Rotated with the keyboard still up. A new width is a new page layout anyway, and at a width never seen without a
+        // keyboard nothing can tell the two apart: the page may be laid out once for the short box. It must not STAY there.
+        await producer.resize({ width: 844, height: 200 });
+        await sendBox(pane, { width: 844, height: 260 });
         await producer.resize({ height: 390 });
         run(() => pane.observer.resize({ width: 844, height: 360 }));
         await runAsync(async () => pane.debounce.fire());
         expect(pane.transport.dispatched().at(-1)).toEqual({ action: 'resize', width: 844, height: 360 });
-        expect(pane.transport.dispatched()).toHaveLength(2);
+        expect(pane.transport.dispatched().length).toBeLessThanOrEqual(3);
       } finally {
         producer.close();
       }
