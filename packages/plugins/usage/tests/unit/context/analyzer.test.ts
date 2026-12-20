@@ -65,7 +65,7 @@ class Harness {
       const index = Math.floor(from / width);
       const page = transcript.pages[index];
       const end = page === undefined ? from : (index + 1) * width;
-      return ok({ v: 1, file: transcript.file, from, end, size, events: page ?? [] });
+      return ok({ v: 1, spendFromOffset: 0, file: transcript.file, from, end, size, events: page ?? [] });
     },
     get: async ferret => this.ferrets.find(item => item.id === ferret),
     list: async () => this.ferrets,

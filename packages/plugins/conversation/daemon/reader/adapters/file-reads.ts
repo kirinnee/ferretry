@@ -354,6 +354,12 @@ export class FileTranscriptReads
   ): Promise<ContextStreamResult> {
     const where = await this.#located(ferret);
     if (where.kind !== 'found') return where;
+    const spendFromOffset = where.handle.spendFromOffset;
+    if (
+      spendFromOffset !== undefined &&
+      (!Number.isSafeInteger(spendFromOffset) || spendFromOffset < 0 || spendFromOffset > where.size)
+    )
+      return { kind: 'unreadable' };
     if (query.file !== undefined && query.file !== where.token) return { kind: 'stale' };
     if (query.from > where.size) return { kind: 'stale' };
     const read = await readTranscriptEventsFrom(where.source, where.token, ferret, query.from, query.maxBytes).catch(
@@ -361,7 +367,15 @@ export class FileTranscriptReads
     );
     if (read === 'unreadable') return { kind: 'unreadable' };
     if (read === undefined) return { kind: 'stale' };
-    return { kind: 'read', ...read, from: query.from, size: where.size, file: where.token };
+    return {
+      kind: 'read',
+      ...read,
+      from: query.from,
+      size: where.size,
+      file: where.token,
+      ...(spendFromOffset === undefined ? {} : { spendFromOffset }),
+      ...(where.handle.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: where.handle.ownerCreatedAt }),
+    };
   }
 
   // read-scoped: none — returns raw events to the reads service, which masks every snippet through the read-scoped redactor

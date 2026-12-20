@@ -45,6 +45,8 @@ export interface ForkPlan {
   readonly from: FerretId;
   readonly at?: TurnRef;
   readonly harnessConversation: string;
+  /** Exact end of the copied prefix, measured after renaming the copied records. Trusted harness output, never transcript text. */
+  readonly spendFromOffset?: number;
   /**
    * Removes the conversation this fork wrote, and only that one, when the ferret that was to continue it never started.
    * Absent: the unused conversation stays in the history, where nothing refers to it.
@@ -380,6 +382,10 @@ export interface HarnessTranscriptBytes {
   /** The file's size and modification time when the handle was opened. */
   readonly size: number;
   readonly mtimeMs: number;
+  /** Trusted fork boundary for this conversation: earlier bytes are inherited context, not this ferret's spend. */
+  readonly spendFromOffset?: number;
+  /** Original ferret birth, from the daemon record; copied usage keeps its own earlier timestamps. */
+  readonly ownerCreatedAt?: string;
   /**
    * At most `length` bytes from `offset` (`length` at most the kernel's `MAX_ROOT_WINDOW_BYTES`), fewer only where the
    * file ends. Read from the ONE descriptor the handle holds (never a pathname), so the bytes are the proved object's;

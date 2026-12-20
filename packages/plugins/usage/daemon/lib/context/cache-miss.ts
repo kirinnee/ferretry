@@ -56,7 +56,10 @@ const isMiss = (call: MissCall): boolean =>
  */
 export function classifyMiss(call: MissCall, prev: MissCall | undefined, between: MissBetween): CacheMiss | null {
   if (!isMiss(call)) return null;
-  if (prev === undefined) return { reason: 'first-call', detail: 'The first call: nothing was cached yet.' };
+  if (prev === undefined)
+    return call.cachePolicy === 'read-only'
+      ? { reason: 'unknown', detail: 'The harness reports cache reads, but no cause for this cache miss.' }
+      : { reason: 'first-call', detail: 'The first call: nothing was cached yet.' };
   if (prev.model !== undefined && call.model !== undefined && prev.model !== call.model)
     return {
       reason: 'model-switch',
@@ -65,7 +68,7 @@ export function classifyMiss(call: MissCall, prev: MissCall | undefined, between
   // Codex reports cache reads, not a retention guarantee or why a prefix missed. Claude's TTL and write rules
   // cannot explain it, even when a rollout happens to include cache_write_input_tokens: 0.
   if (call.cachePolicy === 'read-only')
-    return { reason: 'unknown', detail: 'Codex reports cache reads, but no cause for this cache miss.' };
+    return { reason: 'unknown', detail: 'The harness reports cache reads, but no cause for this cache miss.' };
   if (between.compaction)
     return {
       reason: 'compaction',

@@ -50,6 +50,10 @@ export interface Read {
   readonly note: string | undefined;
   /** Whether a limit (bytes or time) is why it is not whole. */
   readonly limited: boolean;
+  /** Financial figures could not be computed exactly within the accounting bound; never serve the partial amounts. */
+  readonly unavailable?: boolean;
+  /** This ferret's inherited usage cannot be separated from its own; other members may still be read. */
+  readonly ownershipUnknown?: boolean;
 }
 
 /**
@@ -88,6 +92,22 @@ export class FoldReads {
     budget: Budget,
   ): Promise<Read> {
     let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
+    const unavailable = (): Read => ({
+      fold,
+      status: 'unreadable',
+      limited: false,
+      unavailable: true,
+      note: 'Usage is unknown: this transcript exceeds the bounded request-accounting index. No partial financial figures are shown.',
+    });
+    if (fold.accountingOverflow) return unavailable();
+    const unknown = (): Read => ({
+      fold: emptyFold(),
+      status: 'unreadable',
+      limited: false,
+      ownershipUnknown: true,
+      note: `${fold.accountingDoubt ?? 'Usage ownership is unknown.'} Its financial figures are omitted.`,
+    });
+    if (fold.accountingDoubt !== undefined) return unknown();
     const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
     let restarted = false;
     let progressed = false;
@@ -115,6 +135,18 @@ export class FoldReads {
           return { fold, status: 'unreadable', note: refusalSentence(page.error), limited: false };
         }
         const read = page.value;
+        const spendFromOffset = read.spendFromOffset;
+        if (
+          fold.offset > 0 &&
+          (spendFromOffset !== fold.spendFromOffset || read.ownerCreatedAt !== fold.ownerCreatedAt) &&
+          !restarted
+        ) {
+          restarted = true;
+          fold = emptyFold();
+          continue;
+        }
+        fold.spendFromOffset = spendFromOffset;
+        fold.ownerCreatedAt = read.ownerCreatedAt;
         foldEvents(fold, read.events, catalog);
         const moved = read.end - read.from;
         budget.bytes -= moved;
@@ -122,7 +154,18 @@ export class FoldReads {
         fold.file = read.file;
         fold.size = read.size;
         progressed = progressed || moved > 0;
-        if (read.end >= read.size) return { fold, status: 'read', note: undefined, limited: false };
+        if (fold.accountingOverflow) return unavailable();
+        if (fold.accountingDoubt !== undefined) return unknown();
+        if (read.end >= read.size)
+          return {
+            fold,
+            status: 'read',
+            limited: false,
+            note:
+              fold.carriedCalls === 0
+                ? undefined
+                : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
+          };
         if (moved === 0)
           return {
             fold,

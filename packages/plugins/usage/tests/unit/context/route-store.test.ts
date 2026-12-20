@@ -76,6 +76,7 @@ describe('the cached fold of one ferret', () => {
         costMicros: 0,
         unpricedCalls: 0,
         costWhy: 'x'.repeat(3_000),
+        priceReasons: {},
         models: [],
         lastModel: undefined,
         ctxBefore: null,

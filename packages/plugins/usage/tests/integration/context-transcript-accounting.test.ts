@@ -72,24 +72,63 @@ const CATALOGS: readonly ModelPriceCatalog[] = [
       ],
     },
   },
+  {
+    id: 'anthropic',
+    claude: {
+      models: [
+        {
+          id: 'claude-sonnet-5-5',
+          price: {
+            provider: 'anthropic',
+            input: 3,
+            output: 15,
+            cacheRead: 0.3,
+            cacheWrite5m: 3.75,
+            cacheWrite1h: 6,
+            source: 'https://prices.example.test/catalog',
+            verified: '2026-01-01',
+          },
+        },
+      ],
+    },
+  },
 ];
 
-async function boot(records: readonly object[], format = 'codex') {
+async function boot(records: readonly object[], format = 'codex', spendFromOffset?: number, birth = stamp(0)) {
   const id = ferretId('accounting-fixture');
-  const bytes = new TextEncoder().encode(`${records.map(r => JSON.stringify(r)).join('\n')}\n`);
-  const handle = (): HarnessTranscriptBytes => ({
-    format,
-    file: 'invented-file',
-    size: bytes.length,
-    mtimeMs: 1,
-    read: async (offset, length) => bytes.slice(offset, offset + length),
-    stat: async () => ({ size: bytes.length, mtimeMs: 1 }),
-    close: async () => undefined,
-  });
+  const handles = new Map<FerretId, HarnessTranscriptBytes>();
   const fake = new FakeFerrets();
-  fake.add({ id, harness: format === 'codex' ? 'codex' : 'claude-code', state: 'stopped', login: 'work' });
+  const add = (
+    name: FerretId,
+    lines: readonly object[],
+    ownerCreatedAt: string,
+    parent?: FerretId,
+    offset?: number,
+  ) => {
+    const bytes = new TextEncoder().encode(`${lines.map(r => JSON.stringify(r)).join('\n')}\n`);
+    handles.set(name, {
+      format,
+      file: `invented-file-${name}`,
+      size: bytes.length,
+      mtimeMs: 1,
+      ownerCreatedAt,
+      ...(offset === undefined ? {} : { spendFromOffset: offset }),
+      read: async (offset, length) => bytes.slice(offset, offset + length),
+      stat: async () => ({ size: bytes.length, mtimeMs: 1 }),
+      close: async () => undefined,
+    });
+    fake.add({
+      id: name,
+      harness: format === 'codex' ? 'codex' : 'claude-code',
+      state: 'working',
+      login: 'work',
+      createdAt: ownerCreatedAt,
+      ...(parent === undefined ? {} : { parent }),
+    });
+  };
+  add(id, records, birth, undefined, spendFromOffset);
   const ferrets = Object.assign(fake, {
-    harness: async (_id: FerretId) => ({ transcriptBytes: async () => handle() }) as never,
+    harness: async (id: FerretId) => ({ transcriptBytes: async () => handles.get(id) }) as never,
   });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(CATALOGS);
@@ -98,14 +137,209 @@ async function boot(records: readonly object[], format = 'codex') {
     clock: fixedClock(stamp(100)),
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
   });
-  return { h, id };
+  return { h, id, add };
+}
+
+const human = (n: number) => ({
+  type: 'user',
+  uuid: `user-${n}`,
+  sessionId: 'invented-claude',
+  timestamp: stamp(n),
+  message: { role: 'user', content: 'Invented accounting prompt.' },
+});
+const reply = (
+  n: number,
+  id: string,
+  input: number,
+  cached: number,
+  write: number,
+  output: number,
+  model = 'claude-sonnet-5-5',
+) => ({
+  type: 'assistant',
+  uuid: `block-${n}`,
+  sessionId: 'invented-claude',
+  timestamp: stamp(n),
+  message: {
+    id,
+    model,
+    role: 'assistant',
+    type: 'message',
+    content: [{ type: 'text', text: 'Invented reply.' }],
+    usage: {
+      input_tokens: input,
+      output_tokens: output,
+      cache_read_input_tokens: cached,
+      cache_creation_input_tokens: write,
+      cache_creation: { ephemeral_5m_input_tokens: write, ephemeral_1h_input_tokens: 0 },
+    },
+  },
+});
+
+async function assertSpend(h: Awaited<ReturnType<typeof boot>>['h'], id: FerretId, view: ContextAnalysis) {
+  const api = h.provided(UsagePort);
+  let spend = (await api.sessionSpend([id])).get(id);
+  for (let n = 0; n < 200 && spend?.status !== 'read'; n += 1) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    spend = (await api.sessionSpend([id])).get(id);
+  }
+  expect(spend).toMatchObject({
+    status: 'read',
+    calls: view.kpis.calls,
+    inputTokens: view.kpis.tokensIn,
+    outputTokens: view.kpis.tokensOut,
+    cost: view.kpis.cost,
+  });
 }
 
 describe('real transcript records through Conversation and both Usage views', () => {
+  test('legacy source, fork and fork-of-fork count each request once even while the source continues', async () => {
+    const prefix = [human(0), reply(1, 'original', 100, 900, 1_000, 80)];
+    const fork = [...prefix, human(11), reply(12, 'child-own', 10, 20, 30, 5)];
+    const { h, id, add } = await boot([...prefix, human(23), reply(24, 'source-continues', 2, 0, 0, 2)], 'claude');
+    const child = ferretId('legacy-child');
+    const grandchild = ferretId('legacy-grandchild');
+    add(child, fork, stamp(10), id);
+    add(grandchild, [...fork, human(21), reply(22, 'grandchild-own', 3, 0, 0, 3)], stamp(20), child);
+    try {
+      const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'pack' } });
+      expect(response.status).toBe(200);
+      const view = response.json<ContextAnalysis>();
+      expect(view.kpis).toMatchObject({
+        calls: 4,
+        tokensIn: 2_065,
+        tokensOut: 90,
+        cost: { usdMicros: 5_834, unpricedCalls: 0 },
+      });
+      expect(view.members.find(m => m.id === child)?.note).toContain('1 earlier call');
+      expect(view.members.find(m => m.id === grandchild)?.note).toContain('2 earlier calls');
+      for (const member of [id, child, grandchild]) {
+        const self = (
+          await h.request('GET', `/v1/ferrets/${member}/context`, { query: { scope: 'self' } })
+        ).json<ContextAnalysis>();
+        await assertSpend(h, member, self);
+      }
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('a missing usage timestamp makes only that ferret unknown, leaving the source readable', async () => {
+    const { h, id, add } = await boot([human(0), reply(1, 'source', 1, 0, 0, 1)], 'claude');
+    const child = ferretId('uncertain-child');
+    const { timestamp: _missing, ...withoutTimestamp } = reply(3, 'uncertain', 1, 0, 0, 1);
+    add(child, [human(2), withoutTimestamp], stamp(2), id);
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'pack' } })
+      ).json<ContextAnalysis>();
+      expect(view.kpis.cost).toMatchObject({ usdMicros: 18, unpricedCalls: 0 });
+      expect(view.members.find(m => m.id === child)).toMatchObject({ status: 'unreadable' });
+      expect(view.members.find(m => m.id === child)?.note).toContain('timestamp');
+      expect(view.partial).not.toBeNull();
+      const api = h.provided(UsagePort);
+      let spend = (await api.sessionSpend([child])).get(child);
+      for (let n = 0; n < 200 && spend?.status !== 'unreadable'; n += 1) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        spend = (await api.sessionSpend([child])).get(child);
+      }
+      expect(spend).toMatchObject({ status: 'unreadable' });
+      expect(spend).not.toHaveProperty('cost');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test.each([false, true])(
+    'interleaved Claude blocks replace tokens and prices in their original turn, unpriced=%s',
+    async unpriced => {
+      const records = [
+        human(0),
+        reply(1, 'first', 100, 900, 1_000, 80),
+        human(2),
+        reply(3, 'second', 1_000, 0, 0, 50),
+        reply(4, 'first', 10, 20, 30, 5),
+        ...(unpriced ? [reply(5, 'first', 1, 0, 0, 2, 'unpriced-invented-model')] : []),
+      ];
+      const { h, id } = await boot(records, 'claude');
+      try {
+        const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+        expect(response.status).toBe(200);
+        const view = response.json<ContextAnalysis>();
+        expect(view.kpis).toMatchObject({
+          calls: 2,
+          tokensIn: unpriced ? 1_001 : 1_060,
+          tokensOut: unpriced ? 52 : 55,
+          cost: { usdMicros: unpriced ? 3_750 : 3_974, unpricedCalls: unpriced ? 1 : 0 },
+        });
+        expect(view.turns.find(t => t.n === 1)).toMatchObject({
+          calls: 1,
+          inNew: unpriced ? 1 : 40,
+          inCache: unpriced ? 0 : 20,
+          out: unpriced ? 2 : 5,
+          costUsdMicros: unpriced ? null : 224,
+        });
+        await assertSpend(h, id, view);
+      } finally {
+        await h.stop();
+      }
+    },
+  );
+
+  test('the trusted fork byte boundary preserves copied history as context and excludes its repeated usage from fresh spend', async () => {
+    // Deliberately future-dated copied history: timestamps cannot establish ownership of spend.
+    const prefix = [human(900), reply(901, 'inherited', 100, 900, 1_000, 80)];
+    const boundary = new TextEncoder().encode(`${prefix.map(r => JSON.stringify(r)).join('\n')}\n`).byteLength;
+    const { h, id } = await boot(
+      [...prefix, human(2), reply(3, 'fresh', 10, 20, 30, 5), reply(4, 'inherited', 100, 900, 1_000, 300)],
+      'claude',
+      boundary,
+    );
+    try {
+      const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+      expect(response.status).toBe(200);
+      const view = response.json<ContextAnalysis>();
+      expect(view.kpis).toMatchObject({
+        calls: 1,
+        turns: 1,
+        tokensIn: 60,
+        tokensOut: 5,
+        cost: { usdMicros: 224, unpricedCalls: 0 },
+      });
+      expect(view.turns[0]?.contextAfter).toBe(60);
+      expect(view.growth.series[0]?.points.map(point => point[1])).toEqual([2_000, 60]);
+      await assertSpend(h, id, view);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('capacity is explicit unknown in both views, never partial money', async () => {
+    const { h, id } = await boot(
+      [human(0), reply(1, 'kept', 1, 0, 0, 1), reply(2, 'x'.repeat(600_000), 1, 0, 0, 1)],
+      'claude',
+    );
+    try {
+      const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+      expect(response.status).toBe(503);
+      const api = h.provided(UsagePort);
+      let spend = (await api.sessionSpend([id])).get(id);
+      for (let n = 0; n < 200 && spend?.status !== 'unreadable'; n += 1) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        spend = (await api.sessionSpend([id])).get(id);
+      }
+      expect(spend).toMatchObject({ status: 'unreadable' });
+      expect(spend).not.toHaveProperty('cost');
+      expect(spend).not.toHaveProperty('inputTokens');
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('Codex settings price calls once and a model switch uses Codex cache-read semantics despite zero writes', async () => {
     const { h, id } = await boot(CODEX);
     try {
-      const projected = await h.provided(ConversationPort).events(id);
+      const projected = await h.provided(ConversationPort).events!(id);
       expect(projected.ok).toBe(true);
       if (!projected.ok) throw new Error(projected.error.message);
       expect(projected.value.events.find(e => e.kind === 'settings')).toMatchObject({

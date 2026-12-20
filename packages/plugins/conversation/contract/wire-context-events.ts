@@ -117,6 +117,10 @@ export interface ContextEventsOptions {
 /** One page of context events, oldest first. */
 export interface ContextEventPage {
   readonly v: 1;
+  /** End of the inherited transcript prefix, from Ferrets' trusted fork receipt, repeated on every page. */
+  readonly spendFromOffset?: number;
+  /** Original birth of the ferret, from its trusted record; absent birth leaves legacy ownership unknown. */
+  readonly ownerCreatedAt?: string;
   /** An opaque token naming the transcript file (never its path). */
   readonly file: string;
   /** The byte this page began reading at. */

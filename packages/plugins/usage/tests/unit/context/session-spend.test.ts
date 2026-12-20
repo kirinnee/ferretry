@@ -53,7 +53,15 @@ class World {
       const from = options.from ?? 0;
       const end = Math.min(size, from + (options.maxBytes ?? 0));
       const page = Math.floor(from / (4 * MiB));
-      return ok({ v: 1, file: `f-${ferret}`, from, end, size, events: end > from ? pageEvents(page) : [] });
+      return ok({
+        v: 1,
+        spendFromOffset: 0,
+        file: `f-${ferret}`,
+        from,
+        end,
+        size,
+        events: end > from ? pageEvents(page) : [],
+      });
     },
     store: this.store,
     nowMs: () => this.now,

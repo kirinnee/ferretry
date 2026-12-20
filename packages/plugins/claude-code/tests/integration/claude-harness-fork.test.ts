@@ -141,6 +141,7 @@ describe('Claude Code fork', () => {
     const harness = build();
     const plan = await harness.fork!('src' as FerretId, { turn: 3 }, { folder: FOLDER });
     expect(plan.harnessConversation).toBe(NEW_ID);
+    expect(plan.spendFromOffset).toBe((await readFile(pool(`projects/${spelled(FOLDER)}/${NEW_ID}.jsonl`))).byteLength);
     expect(String(plan.from)).toBe('src');
     const copy = await lines(pool(`projects/${spelled(FOLDER)}/${NEW_ID}.jsonl`));
     expect(copy.map(r => r.uuid)).toEqual(['p1', 'a1', 'p2', 'a2', 'p3', 'a3']);

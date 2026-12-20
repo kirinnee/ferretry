@@ -163,6 +163,10 @@ export const FerretRecordSchema = z.strictObject({
   state: FerretStateSchema,
   /** The harness's own conversation id, for `resume`. */
   harnessConversation: z.string().min(1).max(256).optional(),
+  /** The daemon's fork receipt, bound to its conversation. Never accepted from a start request or a transcript record. */
+  spendFrom: z
+    .strictObject({ conversation: z.string().min(1).max(256), offset: z.number().int().nonnegative() })
+    .optional(),
   /** The runner's handle while it runs (Terminals: the tmux pane id), for `attach` (spine D15). */
   handle: z.string().min(1).max(256).optional(),
   createdAt: InstantSchema,

@@ -32,6 +32,8 @@ export type ContextStreamResult =
       readonly end: number;
       readonly size: number;
       readonly file: string;
+      readonly spendFromOffset?: number;
+      readonly ownerCreatedAt?: string;
     };
 
 export interface ContextEventStream {
@@ -246,6 +248,15 @@ export class ContextEventReads {
       }
       return out;
     });
-    return { v: 1, file: read.file, from: read.from, end: read.end, size: read.size, events };
+    return {
+      v: 1,
+      file: read.file,
+      from: read.from,
+      end: read.end,
+      size: read.size,
+      events,
+      ...(read.spendFromOffset === undefined ? {} : { spendFromOffset: read.spendFromOffset }),
+      ...(read.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: read.ownerCreatedAt }),
+    };
   }
 }

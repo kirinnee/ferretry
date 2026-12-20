@@ -46,6 +46,7 @@ const bigTranscript: FoldReadsEvents = async (ferret, options) => {
   const page = Math.floor(from / (4 * MiB));
   return ok({
     v: 1,
+    spendFromOffset: 0,
     file: 'f',
     from,
     end,

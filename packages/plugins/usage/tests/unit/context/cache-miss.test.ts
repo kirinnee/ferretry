@@ -73,14 +73,14 @@ describe('why a call missed the cache', () => {
 
   test('Codex zero writes use read share, with no inferred Claude retention or settings cause', () => {
     const codex = call({ harness: 'codex', cachePolicy: 'read-only', cacheWrite: 0, cacheRead: 100, writeKnown: true });
-    expect(classifyMiss(codex, undefined, none)?.reason).toBe('first-call');
+    expect(classifyMiss(codex, undefined, none)?.reason).toBe('unknown');
     expect(classifyMiss({ ...codex, cacheRead: 9_000 }, codex, none)).toBeNull();
     expect(
       classifyMiss({ ...codex, at: codex.at + CACHE_TTL_MS.long * 2 }, codex, {
         compaction: true,
         settingsChanged: true,
       }),
-    ).toEqual({ reason: 'unknown', detail: 'Codex reports cache reads, but no cause for this cache miss.' });
+    ).toEqual({ reason: 'unknown', detail: 'The harness reports cache reads, but no cause for this cache miss.' });
     expect(classifyMiss({ ...codex, model: 'next' }, codex, none)?.reason).toBe('model-switch');
   });
 });

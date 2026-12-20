@@ -42,6 +42,28 @@ export interface LastCall {
   readonly costWhy: string | undefined;
 }
 
+/** The financial contribution of a named request. Its latest record replaces it even after its turn row was evicted. */
+export interface CallContribution {
+  readonly at: number;
+  readonly offset: number;
+  readonly context: number;
+  readonly window: number | undefined;
+  readonly model: string | undefined;
+  readonly sources: { fixed: number; fileReads: number; toolResults: number; messages: number };
+  readonly cachePolicy: 'read-only' | 'write-ttl' | undefined;
+  readonly cacheWrite1h: number;
+  readonly between: { compaction: boolean; settingsChanged: boolean };
+  readonly writeKnown: boolean;
+  readonly turn: number;
+  readonly history: boolean;
+  readonly input: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly output: number;
+  readonly costMicros: number | undefined;
+  readonly costWhy: string | undefined;
+}
+
 export interface TurnDraft {
   n: number;
   startAt: number;
@@ -53,6 +75,7 @@ export interface TurnDraft {
   costMicros: number;
   unpricedCalls: number;
   costWhy: string | undefined;
+  priceReasons: Record<string, number>;
   /** Distinct models of its calls (at most 4 kept) and the one of its last call. */
   models: string[];
   lastModel: string | undefined;
@@ -77,6 +100,7 @@ interface Totals {
   costMicros: number;
   unpricedCalls: number;
   costWhy: string | undefined;
+  priceReasons: Record<string, number>;
 }
 
 export interface ToolTotals {
@@ -103,6 +127,15 @@ export interface FerretFold {
   offset: number;
   file: string;
   size: number;
+  spendFromOffset: number | undefined;
+  ownerCreatedAt: string | undefined;
+  accountingDoubt: string | undefined;
+  sawOwnedUsage: boolean;
+  carriedCalls: number;
+  hasUnnamedUsage: boolean;
+  requests: Record<string, CallContribution>;
+  canonicalBytes: number;
+  accountingOverflow: boolean;
   sawStarted: boolean;
   open: boolean;
   /** The harness's last running session total (Codex): a record whose total did not move is no new request. */
@@ -141,6 +174,15 @@ export const emptyFold = (): FerretFold => ({
   offset: 0,
   file: '',
   size: 0,
+  spendFromOffset: 0,
+  ownerCreatedAt: undefined,
+  accountingDoubt: undefined,
+  sawOwnedUsage: false,
+  carriedCalls: 0,
+  hasUnnamedUsage: false,
+  requests: {},
+  canonicalBytes: 2,
+  accountingOverflow: false,
   sawStarted: false,
   open: false,
   sessionTotal: undefined,
@@ -153,7 +195,17 @@ export const emptyFold = (): FerretFold => ({
   window: null,
   firstAt: undefined,
   lastAt: undefined,
-  totals: { calls: 0, turns: 0, inCache: 0, inNew: 0, out: 0, costMicros: 0, unpricedCalls: 0, costWhy: undefined },
+  totals: {
+    calls: 0,
+    turns: 0,
+    inCache: 0,
+    inNew: 0,
+    out: 0,
+    costMicros: 0,
+    unpricedCalls: 0,
+    costWhy: undefined,
+    priceReasons: {},
+  },
   turns: [],
   peak: null,
   tools: {},
