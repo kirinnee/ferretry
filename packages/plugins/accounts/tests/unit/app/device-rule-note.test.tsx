@@ -17,7 +17,7 @@ import manifest from '../../../manifest.ts';
 import { mount } from '../../support/app/dom.ts';
 import { settle } from '../../support/app/dom-form.ts';
 import { refused, ruleClient } from '../../support/app/sign-in-rule-client.ts';
-import { codeRule, pageRule, ruleList, suspendedRule } from '../../support/app/sign-in-rule-fixtures.ts';
+import { codeRule, handRule, ruleList, suspendedRule } from '../../support/app/sign-in-rule-fixtures.ts';
 
 const PHONE = 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA';
 const OTHER = 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB';
@@ -35,13 +35,13 @@ const noteFor = async (world: Parameters<typeof ruleClient>[0], deviceId: string
 
 describe('the rule count under a device’s revoke', () => {
   it('says how many standing rules the device’s passkey approved, leaving out one already suspended', async () => {
-    const { note } = await noteFor({ list: ruleList({ rules: [pageRule(), codeRule(), suspendedRule()] }) }, PHONE);
+    const { note } = await noteFor({ list: ruleList({ rules: [handRule(), codeRule(), suspendedRule()] }) }, PHONE);
     expect(note?.getAttribute('data-device-rules')).toBe(PHONE);
     expect(note?.textContent).toBe(deviceRevokeWarning(2));
   });
 
   it('says nothing for a device whose passkey approved no rule', async () => {
-    const { html } = await noteFor({ list: ruleList({ rules: [pageRule()] }) }, OTHER);
+    const { html } = await noteFor({ list: ruleList({ rules: [handRule()] }) }, OTHER);
     expect(html).toBe('');
   });
 
@@ -56,7 +56,7 @@ describe('the rule count under a device’s revoke', () => {
   });
 
   it('draws only a count: never an account, a username or a rule id', async () => {
-    const { html } = await noteFor({ list: ruleList({ rules: [pageRule()] }) }, PHONE);
+    const { html } = await noteFor({ list: ruleList({ rules: [handRule()] }) }, PHONE);
     expect(html).not.toContain('github work');
     expect(html).not.toContain('kirin@atomi.cloud');
   });
@@ -80,7 +80,7 @@ describe('the panel Accounts places in Access’s device-note slot', () => {
   });
 
   it('counts for the device the slot names as its subject', async () => {
-    const { client } = ruleClient({ list: ruleList({ rules: [pageRule()] }) });
+    const { client } = ruleClient({ list: ruleList({ rules: [handRule()] }) });
     const Panel = deviceRuleNotePanel(client);
     const mounted = await mount(<Panel subject={PHONE} />);
     try {
@@ -92,7 +92,7 @@ describe('the panel Accounts places in Access’s device-note slot', () => {
   });
 
   it('draws nothing, and reads nothing, without a subject', async () => {
-    const { client, keys } = ruleClient({ list: ruleList({ rules: [pageRule()] }) });
+    const { client, keys } = ruleClient({ list: ruleList({ rules: [handRule()] }) });
     const Panel = deviceRuleNotePanel(client);
     const mounted = await mount(<Panel />);
     try {

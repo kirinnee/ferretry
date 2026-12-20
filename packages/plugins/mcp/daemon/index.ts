@@ -15,6 +15,7 @@ import {
   parseMcpProjectSubject,
   McpWrapperAddressSchema,
   type McpOAuthConnection,
+  McpHarnessTrust,
   McpServerAdded,
   McpSignInChanged,
   type McpApi,
@@ -124,7 +125,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { asks, ferrets, vault, sealed } = ctx.needs;
-    const { claudeCode, kiro, projects, runtimes } = ctx.uses;
+    const { claudeCode, projects, runtimes } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
@@ -325,7 +326,10 @@ export default implementDaemon(manifest, {
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
     const inventory = new McpInventoryService({
-      ...harnessFacts({ claudeCode, kiro }),
+      ...harnessFacts({
+        claudeCode,
+        harnessTrust: () => ctx.hooks.contributions(McpHarnessTrust).map(contribution => contribution.item),
+      }),
       catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),

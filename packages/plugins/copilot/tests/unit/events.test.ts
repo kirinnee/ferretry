@@ -77,19 +77,115 @@ test('usage is one turn per well-formed assistant.usage event, numbered in order
   expect(turns[1]).not.toHaveProperty('cacheReadTokens');
 });
 
-test('a reported input that includes the cache has the cache subtracted, never below zero', () => {
-  const line = (id: string, data: unknown) =>
-    JSON.stringify({ id, type: 'assistant.usage', timestamp: '2026-11-28T08:00:00.000Z', data });
-  const turns = eventUsage(
-    decodeEvents(
-      [
-        line('a', { inputTokens: 1000, outputTokens: 5, cacheReadTokens: 600, cacheWriteTokens: 250 }),
-        line('b', { inputTokens: 100, outputTokens: 5, cacheReadTokens: 900 }),
-      ].join('\n'),
-    ),
+test('1.0.121: each session.usage_record is one turn (real capture; the file has no assistant.usage event)', async () => {
+  const events = decodeEvents(
+    await readFile(new URL('../fixtures/events-1.0.121-usage.jsonl', import.meta.url), 'utf8'),
   );
-  expect(turns.map(turn => turn.inputTokens)).toEqual([150, 0]);
-  expect(turns[0]).toMatchObject({ cacheReadTokens: 600, cacheWriteTokens: 250 });
+  expect(eventUsage(events)).toEqual([
+    {
+      turn: 1,
+      at: '2026-12-17T04:36:16.274Z',
+      model: 'glm-4.7',
+      inputTokens: 15843,
+      outputTokens: 49,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+    {
+      turn: 2,
+      at: '2026-12-17T04:36:18.677Z',
+      model: 'glm-4.7',
+      inputTokens: 102, // 15,910 sent in all, 15,808 of them read from the cache
+      outputTokens: 8,
+      cacheReadTokens: 15808,
+      cacheWriteTokens: 0,
+    },
+  ] as never);
+});
+
+const usageLine = (id: string, type: string, data: unknown, at = '2026-12-17T04:36:16.000Z') =>
+  JSON.stringify({ id, type, timestamp: at, data });
+const usageOf = (...lines: string[]) =>
+  eventUsage(decodeEvents(lines.join('\n'))).map(turn => [turn.inputTokens, turn.outputTokens]);
+
+test('older and new records are both read: an upgrade mid-session loses no earlier usage', () => {
+  expect(
+    usageOf(
+      usageLine('a', 'assistant.usage', { inputTokens: 5, outputTokens: 1 }),
+      usageLine('b', 'session.usage_record', { usage: { inputTokens: 7, outputTokens: 2 } }),
+      usageLine('c', 'assistant.usage', { inputTokens: 9, outputTokens: 3 }),
+    ),
+  ).toEqual([
+    [5, 1],
+    [7, 2],
+    [9, 3],
+  ]);
+});
+
+test('one malformed new record neither suppresses valid older ones nor is itself counted', () => {
+  expect(
+    usageOf(
+      usageLine('a', 'assistant.usage', { inputTokens: 5, outputTokens: 1 }),
+      usageLine('b', 'session.usage_record', { usage: { inputTokens: 'many', outputTokens: 2 } }),
+      usageLine('c', 'session.usage_record', { usage: ['not', 'a', 'record'] }),
+      usageLine('d', 'session.usage_record', {}),
+      usageLine('e', 'session.usage_record', { usage: { inputTokens: 7, outputTokens: 2 } }),
+    ),
+  ).toEqual([
+    [5, 1],
+    [7, 2],
+  ]);
+});
+
+test('equal records are separate calls: no merge across formats, repeated calls or timestamps, and prior turn numbers stay', () => {
+  const same = { model: 'm', inputTokens: 50, outputTokens: 4, cacheReadTokens: 10, cacheWriteTokens: 0 };
+  const events = (lines: readonly string[]) => eventUsage(decodeEvents(lines.join('\n')));
+  const older = [
+    usageLine('a', 'assistant.usage', same, '2026-12-17T04:00:00.000Z'),
+    usageLine('b', 'assistant.usage', same, '2026-12-17T04:00:09.000Z'),
+  ];
+  const before = events(older);
+  // A session resumed under the new CLI appends records of the other format with the same figures: three calls, then four.
+  const after = events([
+    ...older,
+    usageLine('c', 'session.usage_record', { usage: same }, '2026-12-17T05:00:00.000Z'),
+    usageLine('d', 'session.usage_record', { usage: same }, '2026-12-17T05:00:00.000Z'),
+    usageLine('e', 'assistant.usage', { ...same, model: 'other' }, '2026-12-17T05:00:01.000Z'),
+  ]);
+  expect(before.map(turn => turn.turn)).toEqual([1, 2]);
+  expect(after.map(turn => [turn.turn, turn.model, turn.at])).toEqual([
+    [1, 'm', '2026-12-17T04:00:00.000Z'],
+    [2, 'm', '2026-12-17T04:00:09.000Z'],
+    [3, 'm', '2026-12-17T05:00:00.000Z'],
+    [4, 'm', '2026-12-17T05:00:00.000Z'],
+    [5, 'other', '2026-12-17T05:00:01.000Z'],
+  ]);
+  expect(after.slice(0, 2)).toEqual([...before]);
+  // The same event id twice is one event (a re-read of an appended file), never two calls.
+  expect(events([older[0] ?? '', older[0] ?? '']).map(turn => turn.turn)).toEqual([1]);
+});
+
+test('records with negative, non-finite or missing figures are skipped one by one', () => {
+  const usage = (data: unknown) => usageOf(usageLine('a', 'session.usage_record', { usage: data }));
+  expect(usage({ inputTokens: -1, outputTokens: 2 })).toEqual([]);
+  expect(usage({ inputTokens: 1, outputTokens: Number.NaN })).toEqual([]);
+  expect(usage({ inputTokens: 1 })).toEqual([]);
+  expect(usage({ outputTokens: 1 })).toEqual([]);
+  expect(usage({ inputTokens: 1, outputTokens: 2 })).toEqual([[1, 2]]);
+});
+
+test('a reported input that includes the cache has the cache subtracted in both formats, never below zero', () => {
+  const turn = (type: string, data: unknown) => eventUsage(decodeEvents(usageLine('a', type, data)))[0];
+  for (const [type, wrap] of [
+    ['assistant.usage', (data: unknown) => data],
+    ['session.usage_record', (data: unknown) => ({ usage: data })],
+  ] as const) {
+    expect(
+      turn(type, wrap({ inputTokens: 1000, outputTokens: 5, cacheReadTokens: 600, cacheWriteTokens: 250 })),
+    ).toMatchObject({ inputTokens: 150, cacheReadTokens: 600, cacheWriteTokens: 250 });
+    expect(turn(type, wrap({ inputTokens: 100, outputTokens: 5, cacheReadTokens: 900 }))?.inputTokens).toBe(0);
+    expect(turn(type, wrap({ inputTokens: 20, outputTokens: 1 }))?.inputTokens).toBe(20);
+  }
 });
 
 test('the session folder and title come from the start and title events, the update time from the last event', async () => {
