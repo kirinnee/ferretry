@@ -31,6 +31,12 @@ import type { ChildEnvironment } from '@ferretry/kernel/contract';
 import type { ScreenSource } from '../../features/screens/exchange.ts';
 import type { ScreenServer } from '../../features/screens/service.ts';
 import { definitionDigest } from '../catalog/digest.ts';
+import { declarationOf } from '../catalog/service.ts';
+import type { McpItem } from '../../../contract/index.ts';
+import { machineScreenBinding, repoScreenBinding, screenServerId } from '../../features/screens/identity.ts';
+import { repoEntry, type NeutralMachine } from '../catalog/neutral-entry.ts';
+import { isPlaceOnly } from '../catalog/repo-files.ts';
+import { z } from 'zod';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { expandVariables } from './json-rpc.ts';
 import {
@@ -89,6 +95,10 @@ export interface McpProbe {
 export interface McpCheckDeps {
   readonly inventory: Pick<McpInventoryService, 'resolve'>;
   readonly probe: McpProbe;
+  readonly neutral?: NeutralMachine;
+  screenItem?(name: string): McpItem | undefined;
+  screenProject?(root: string): Promise<string>;
+  screenPlaces?(root: string): Promise<readonly string[]>;
   /**
    * What a runtime's harness is launched with, resolved — its profile's secrets included — so a
    * component's `${VAR}` fills as it does in the agent. Never answered to anybody.
@@ -153,7 +163,26 @@ export class McpCheckService {
 
   /** Reuse a check's exact reach, secrets and deadline; never call a tool while reading screen resources. */
   async screenServer(id: string, ferretId?: string, requireTrust = true): Promise<ScreenServer> {
+    return this.#screenServer(await this.#screenResolved(id, ferretId), id, requireTrust);
+  }
+
+  async #screenResolved(id: string, ferretId?: string): Promise<ResolvedMcpServer> {
     const server = await this.deps.inventory.resolve(id, ferretId);
+    if (server.scope !== 'component' || this.deps.screenItem === undefined) return server;
+    const name = server.declaration?.name ?? '';
+    const item = this.deps.screenItem(name);
+    if (item === undefined)
+      throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This server is no longer configured.');
+    const { signIn: _previousSignIn, ...entry } = server;
+    return {
+      ...entry,
+      declaration: declarationOf(name, item),
+      screenIdentity: machineScreenBinding(name, item),
+      ...(item.auth === 'oauth' ? { signIn: { subject: name, required: true } } : {}),
+    };
+  }
+
+  async #screenServer(server: ResolvedMcpServer, id: string, requireTrust: boolean): Promise<ScreenServer> {
     if (server.declaration === null)
       throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This server has no screens to review.');
     const trusted =
@@ -167,11 +196,30 @@ export class McpCheckService {
         'mcp_screens_untrusted',
         'Approve and turn on this server before reviewing its screens.',
       );
+    const identity =
+      server.screenIdentity ??
+      (server.scope === 'project' && server.project !== undefined
+        ? repoScreenBinding(
+            (await this.deps.screenProject?.(server.project.root)) ?? server.project.root,
+            server.declaration.name,
+            definitionDigest(server.declaration),
+          )
+        : {
+            serverId: screenServerId(
+              server.scope === 'component' ? 'machine' : `${server.scope}:${server.source ?? ''}`,
+              server.declaration.name,
+            ),
+            definition: definitionDigest({
+              declaration: server.declaration,
+              auth: server.signIn?.required ? 'oauth' : 'plain',
+            }),
+          });
     return {
       id,
+      serverId: identity.serverId,
       name: server.catalog?.name ?? server.declaration.name,
       source: server.source ?? 'This machine',
-      digest: server.catalog?.digest ?? definitionDigest(server.declaration),
+      digest: identity.definition,
       trusted,
     };
   }
@@ -180,15 +228,10 @@ export class McpCheckService {
     id: string,
     ferretId?: string,
   ): Promise<{ readonly server: ScreenServer; readonly screens: readonly ScreenSource[] }> {
-    const server = await this.screenServer(id, ferretId);
-    const resolved = await this.deps.inventory.resolve(id, ferretId);
-    if (
-      resolved.declaration === null ||
-      (resolved.catalog?.digest ?? definitionDigest(resolved.declaration)) !== server.digest
-    )
-      throw new McpInventoryRefusal(409, 'mcp_screens_changed', 'The server changed. Read its screens again.');
+    const resolved = await this.#screenResolved(id, ferretId);
+    const server = await this.#screenServer(resolved, id, true);
     const used = new Set<string>();
-    const spec = await this.#spec(resolved, new Set(), used);
+    const spec = await this.#screenSpec(resolved, used);
     const release = spec.transport === 'stdio' ? this.deps.allowCommand?.(spec.command) : undefined;
     try {
       const answer = await this.deps.probe.probe(
@@ -218,6 +261,37 @@ export class McpCheckService {
     } finally {
       release?.();
     }
+  }
+
+  async #screenSpec(server: ResolvedMcpServer, used: Set<string>): Promise<McpProbeSpec> {
+    const declaration = server.declaration;
+    if (server.scope !== 'project' || declaration?.transport !== 'stdio') return this.#spec(server, new Set(), used);
+    const root = server.project?.root;
+    if (root === undefined)
+      throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This repository server has no launch origin.');
+    const places = server.screenRepo?.places ?? (await this.deps.screenPlaces?.(root)) ?? [root];
+    const entry = server.screenRepo ?? {
+      name: declaration.name,
+      server: {
+        repo: { root, name: server.project?.name ?? 'Repository' },
+        file: server.source ?? '',
+        format: 'json' as const,
+        declaration,
+        digest: definitionDigest(declaration),
+      },
+      neutral: !isPlaceOnly(declaration, places),
+      places,
+    };
+    if (!entry.neutral) return this.#spec(server, new Set(), used);
+    const config = z
+      .object({
+        command: z.string(),
+        args: z.array(z.string()),
+        env: z.record(z.string(), z.string()),
+        cwd: z.string(),
+      })
+      .parse(await repoEntry(entry, 'toml', this.deps.neutral));
+    return { transport: 'stdio', ...config };
   }
 
   async check(id: string, sessionId?: string): Promise<McpCheckResult> {

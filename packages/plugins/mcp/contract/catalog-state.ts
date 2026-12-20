@@ -16,7 +16,7 @@
  */
 import { z } from 'zod';
 import { RepoFilesApprovalSchema, RepoFilesWaitingSchema } from './repo-files.ts';
-import { McpScreenApprovalSchema } from './screens.ts';
+import { McpScreenApprovalSchema, McpScreenBindingSchema } from './screens.ts';
 
 const Switches = z.record(z.string().min(1).max(1024), z.boolean());
 
@@ -65,10 +65,10 @@ export const McpCatalogStateFileSchema = z.strictObject({
   grants: z.record(z.string().regex(/^[0-9a-f]{16}$/u), McpGrantSchema),
   projects: z.record(z.string().min(1).max(4096), Switches),
   ferrets: z.record(z.string().min(1).max(256), Switches),
-  /** Screens use the same definition digest and approval document as server trust. Missing means OFF. */
+  /** Screen approvals belong to one logical catalog entry and record its complete definition. Missing means OFF. */
   screens: z.record(Sha256, McpScreenApprovalSchema).default({}),
   /** Original identities at launch, by the names the harness sees. Persists across daemon restarts. */
-  screenBindings: z.record(z.string().min(1).max(256), z.record(ServerName, Sha256)).default({}),
+  screenBindings: z.record(z.string().min(1).max(256), z.record(ServerName, McpScreenBindingSchema)).default({}),
   /**
    * The repository harness files the person approved (docs/repo-trust.md), by `<claude|codex>\n<repository key>`: every
    * approved set (digest and the entries it covered), newest last. One approval covers the repository, every branch and

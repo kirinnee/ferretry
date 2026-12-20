@@ -23,14 +23,14 @@ export async function screenHtmlRefusal(html: string): Promise<string | undefine
   if (external || moduleMap) return 'This screen loads scripts from outside the reviewed page. It cannot be approved.';
   const scan = new Bun.Transpiler({ loader: 'js' });
   // Give other daemon work a turn before scanning a bounded page. No third-party code is executed.
-  await Bun.sleep(0);
+  await Bun.sleep(1);
   let yieldedAt = performance.now();
   for (const script of scripts) {
     try {
       if (scan.scanImports(script).some(entry => entry.kind === 'import-statement' || entry.kind === 'dynamic-import'))
         return 'This screen loads scripts from outside the reviewed page. It cannot be approved.';
       if (performance.now() - yieldedAt >= 20) {
-        await Bun.sleep(0);
+        await Bun.sleep(1);
         yieldedAt = performance.now();
       }
     } catch {

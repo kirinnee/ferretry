@@ -557,3 +557,8 @@ describe('Ferretry’s own tools server and a repository', () => {
     await expect(catalog.live({ ...FERRET, harness: 'claude-code' })).resolves.toBeDefined();
   });
 });
+
+test('screen review uses the launch catalog’s complete set of neutral repository places', async () => {
+  const { catalog } = world({ facts: async () => ({ common: '/main/app/.git', top: '/physical/app' }) });
+  expect(await catalog.screenPlaces(PROJECT)).toEqual(['/work/app', '/work/app/infra', '/physical/app', '/main/app']);
+});

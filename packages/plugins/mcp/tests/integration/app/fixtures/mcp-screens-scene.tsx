@@ -45,6 +45,7 @@ const client = scriptedClient(
       server: 'Charts',
       source: 'This machine · personal server',
       digest: 'a'.repeat(64),
+      serverId: '1'.repeat(64),
       snapshot: '11111111-1111-4111-8111-111111111111',
       screens:
         view === 'imports'

@@ -334,3 +334,21 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 });
+
+for (const change of ['off', 'removed pin'] as const)
+  test(`an open frame is retired when its server has ${change}`, async () => {
+    const page = await newPage();
+    try {
+      await show(page, { screensOn: true });
+      await page.locator('.kt-chrome > button').first().click();
+      const frame = await ready(page);
+      await page.evaluate(value => window.__mount.changeScreens(value !== 'off', value === 'removed pin'), change);
+      if (change === 'removed pin') await page.locator('[data-mcp-screen-review-link]').waitFor();
+      else await page.waitForFunction(() => document.querySelector('iframe') === null);
+      expect(await page.locator('iframe').count()).toBe(0);
+      expect(frame.isDetached()).toBe(true);
+      expect(await page.locator('body').textContent()).toContain('The chart has three bars.');
+    } finally {
+      await page.close();
+    }
+  });

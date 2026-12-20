@@ -448,3 +448,39 @@ it('stops a screen read at its raw byte budget before accumulating an unbounded 
   should(failure.kind).equal('protocol');
   should(failure.message).match(/byte limit/u);
 });
+
+it('refuses a server offering 100,000 notices before retaining an unbounded review queue', async () => {
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => {
+      let sent = 0;
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (sent >= 100_000) {
+              controller.close();
+              return;
+            }
+            const lines = Array.from({ length: 64 }, () => {
+              sent++;
+              return 'data: {"jsonrpc":"2.0","method":"notifications/progress"}\n\n';
+            }).join('');
+            controller.enqueue(new TextEncoder().encode(lines));
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    },
+  });
+  try {
+    await should(
+      new TransportMcpProbe(realPorts).probe(
+        { transport: 'http', url: server.url.origin, headers: {}, purpose: 'screens' },
+        deadline(),
+      ),
+    ).be.rejectedWith(/too many unrelated messages/);
+  } finally {
+    server.stop(true);
+  }
+});

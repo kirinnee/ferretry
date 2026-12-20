@@ -44,6 +44,7 @@ declare global {
       sent: number;
       show(config: Config): void;
       setStatus(status: string): void;
+      changeScreens(on: boolean, removePin?: boolean): void;
       scope(): McpAppMountContext | undefined;
     };
   }
@@ -53,8 +54,17 @@ const calls: Recorded[] = [];
 let root: Root | null = null;
 let current: Config | null = null;
 let latest: McpAppMountContext | undefined;
+let refuseScreen = false;
+const listeners = new Set<() => void>();
 
 const client = {
+  subscribe: (_event: unknown, receive: (payload: never) => void) => {
+    const notify = () => receive({} as never);
+    listeners.add(notify);
+    return () => {
+      listeners.delete(notify);
+    };
+  },
   call: (async (key: string, init?: { params?: unknown; body?: unknown }) => {
     calls.push({
       key,
@@ -73,7 +83,11 @@ const client = {
         ],
       };
     }
-    if (key === 'GET /v1/ferrets/:ferretId/apps/:sha256') return { html: current?.html ?? '' };
+    if (key === 'GET /v1/ferrets/:ferretId/apps/:sha256') {
+      if (refuseScreen)
+        throw Object.assign(new Error('This screen is not the one you approved.'), { code: 'mcp_screen_refused' });
+      return { html: current?.html ?? '' };
+    }
     if (key === 'POST /v1/ferrets/:ferretId/apps/:sha256/call')
       return { result: { content: [{ text: 'called', type: 'text' }] }, tool: 'refresh' };
     throw new Error(`no route ${key}`);
@@ -139,6 +153,11 @@ window.__mount = {
   note: null,
   scope: () => latest,
   sent: 0,
+  changeScreens(on, removePin = false) {
+    if (current !== null) current = { ...current, screensOn: on };
+    refuseScreen = removePin;
+    for (const notify of listeners) notify();
+  },
   setStatus(next) {
     status = next;
     render();
@@ -149,6 +168,7 @@ window.__mount = {
     root?.unmount();
     root = createRoot(element);
     current = config;
+    refuseScreen = false;
     status = config.status ?? 'running';
     render();
   },

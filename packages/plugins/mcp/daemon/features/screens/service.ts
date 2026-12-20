@@ -15,9 +15,10 @@ import { screenHash, type ScreenSource } from './exchange.ts';
 
 export interface ScreenServer {
   readonly id: string;
+  readonly serverId: string;
   readonly name: string;
   readonly source: string;
-  /** The whole definition's digest, identical to the repository trust grant's digest. */
+  /** The complete original definition, including the machine entry’s auth kind. */
   readonly digest: string;
   readonly trusted?: boolean;
 }
@@ -82,6 +83,7 @@ export class McpScreens {
       server: read.server.name,
       source: read.server.source,
       digest: read.server.digest,
+      serverId: read.server.serverId,
       snapshot: randomUUID(),
       screens,
     };
@@ -105,6 +107,7 @@ export class McpScreens {
       snapshot.ferretId !== request.ferretId
     )
       refuse('This review expired. Read the screens again before approving them.');
+    this.#snapshots.delete(request.snapshot);
     const review = (snapshot as Snapshot).review;
     if (review.screens.length === 0) refuse('This server has no screens to allow.');
     if (review.screens.some(screen => screen.refusal !== undefined)) refuse('A refused screen cannot be approved.');
@@ -112,22 +115,27 @@ export class McpScreens {
       refuse('These hashes are not the screens you reviewed. Read them again.');
     const server = await this.deps.reader.resolve(request.id, request.ferretId);
     if (server.trusted === false) refuse('Approve and turn on this server before approving its screens.');
-    if (server.digest !== review.digest) refuse('This server changed while you reviewed its screens. Read them again.');
-    await this.deps.state.update(file => ({
-      file: {
-        ...file,
-        screens: {
-          ...file.screens,
-          [server.digest]: {
-            on: true,
-            pins: { ...request.pins },
-            at: new Date(this.deps.now()).toISOString(),
+    if (server.serverId !== review.serverId || server.digest !== review.digest)
+      refuse('This server changed while you reviewed its screens. Read them again.');
+    await this.deps.state.update(file => {
+      if ((snapshot as Snapshot).until <= this.deps.now())
+        refuse('This review expired. Read the screens again before approving them.');
+      return {
+        file: {
+          ...file,
+          screens: {
+            ...file.screens,
+            [server.serverId]: {
+              definition: server.digest,
+              on: true,
+              pins: { ...request.pins },
+              at: new Date(this.deps.now()).toISOString(),
+            },
           },
         },
-      },
-      result: undefined,
-    }));
-    this.#snapshots.delete(request.snapshot);
+        result: undefined,
+      };
+    });
     return { server: server.name, count: review.screens.length };
   }
 
@@ -135,13 +143,19 @@ export class McpScreens {
     const file = await this.deps.state.read();
     const entries =
       id === undefined
-        ? Object.entries(file.screenBindings[ferretId ?? ''] ?? {}).map(([name, digest]) => ({ name, digest }))
+        ? Object.entries(file.screenBindings[ferretId ?? ''] ?? {}).map(([name, binding]) => ({
+            name,
+            serverId: binding.serverId,
+            digest: binding.definition,
+          }))
         : [await this.deps.reader.resolve(id, ferretId)];
     return {
       servers: entries.map(server => ({
         server: server.name,
-        on: file.screens[server.digest]?.on === true,
-        approved: Object.keys(file.screens[server.digest]?.pins ?? {}).length > 0,
+        on: file.screens[server.serverId]?.on === true,
+        approved: Object.keys(file.screens[server.serverId]?.pins ?? {}).length > 0,
+        changed:
+          file.screens[server.serverId] !== undefined && file.screens[server.serverId]?.definition !== server.digest,
       })),
     };
   }
@@ -150,22 +164,14 @@ export class McpScreens {
     const server = await this.deps.reader.resolve(id, ferretId);
     if (on && server.trusted === false) refuse('Approve and turn on this server before turning on its screens.');
     await this.deps.state.update(file => {
-      const approval = file.screens[server.digest];
-      if (on && (approval === undefined || Object.keys(approval.pins).length === 0))
+      const approval = file.screens[server.serverId];
+      if (
+        on &&
+        (approval === undefined || approval.definition !== server.digest || Object.keys(approval.pins).length === 0)
+      )
         refuse('Review and approve this server’s screens before turning them on.');
-      const identities = on
-        ? [server.digest]
-        : [
-            server.digest,
-            ...Object.values(file.screenBindings).flatMap(bindings =>
-              bindings[server.name] === undefined ? [] : [bindings[server.name] as string],
-            ),
-          ];
       const screens = { ...file.screens };
-      for (const digest of identities) {
-        const held = screens[digest];
-        if (held !== undefined) screens[digest] = { ...held, on };
-      }
+      if (approval !== undefined) screens[server.serverId] = { ...approval, on };
       return { file: { ...file, screens }, result: undefined };
     });
     return { server: server.name, on };
@@ -176,9 +182,13 @@ export class McpScreens {
       const server = await this.deps.reader.forUse(use);
       if (server === undefined)
         return { allowed: false, reason: 'This server is not available. Review it in Settings › MCP.' };
-      const approval = (await this.deps.state.read()).screens[server.digest];
+      const approval = (await this.deps.state.read()).screens[server.serverId];
       if (approval?.on !== true) return { allowed: false, reason: 'Screens are off for this server.' };
-      if (approval.pins[use.resourceUri] !== use.sha256 || screenHash(use.html) !== use.sha256)
+      if (
+        approval.definition !== server.digest ||
+        approval.pins[use.resourceUri] !== use.sha256 ||
+        screenHash(use.html) !== use.sha256
+      )
         return { allowed: false, reason: MCP_SCREEN_CHANGED };
       return { allowed: true };
     } catch {

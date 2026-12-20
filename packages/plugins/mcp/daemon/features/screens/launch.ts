@@ -1,15 +1,16 @@
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { McpItem, McpCatalogStateFile } from '../../../contract/index.ts';
-import { declarationOf, type LiveCatalog, type McpCatalog } from '../../lib/catalog/service.ts';
-import { definitionDigest } from '../../lib/catalog/digest.ts';
+import type { LiveCatalog, McpCatalog } from '../../lib/catalog/service.ts';
+import type { McpScreenBinding } from '../../../contract/screens.ts';
+import { machineScreenBinding, repoScreenBinding } from './identity.ts';
 
 /** Bind original definitions to FINAL harness-visible names, after wrappers/neutral launch rewriting and omission. */
 export function screenBindingsOf(
   parts: readonly LaunchPart[],
   items: ReadonlyMap<string, McpItem>,
   repo: LiveCatalog['repo'],
-): Readonly<Record<string, string>> {
-  const bindings: Record<string, string> = {};
+): Readonly<Record<string, McpScreenBinding>> {
+  const bindings: Record<string, McpScreenBinding> = {};
   for (const part of parts) {
     if (part.kind !== 'mcp') continue;
     if (
@@ -21,8 +22,11 @@ export function screenBindingsOf(
       continue;
     const source = repo.find(entry => entry.name === part.name);
     const item = items.get(part.name);
-    if (source !== undefined) bindings[part.name] = source.server.digest;
-    else if (item !== undefined) bindings[part.name] = definitionDigest(declarationOf(part.name, item));
+    if (source !== undefined)
+      bindings[part.name] =
+        source.screenIdentity ??
+        repoScreenBinding(source.server.repo.root, source.server.declaration.name, source.server.digest);
+    else if (item !== undefined) bindings[part.name] = machineScreenBinding(part.name, item);
   }
   return bindings;
 }
@@ -39,7 +43,7 @@ export class ScreenLaunchBindings {
     },
   ) {}
 
-  async record(ferret: string, bindings: Readonly<Record<string, string>>): Promise<void> {
+  async record(ferret: string, bindings: Readonly<Record<string, McpScreenBinding>>): Promise<void> {
     this.#refused.add(ferret);
     try {
       await this.deps.state.update(file => ({
@@ -55,7 +59,7 @@ export class ScreenLaunchBindings {
     }
   }
 
-  async identity(ferret: string, server: string): Promise<string | undefined> {
+  async identity(ferret: string, server: string): Promise<McpScreenBinding | undefined> {
     if (this.#refused.has(ferret)) return undefined;
     return (await this.deps.state.read()).screenBindings[ferret]?.[server];
   }

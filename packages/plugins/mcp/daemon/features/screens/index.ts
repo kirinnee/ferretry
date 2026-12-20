@@ -34,8 +34,16 @@ export function screensFeature({
       resolve: (id, ferret) => check.screenServer(id, ferret, false),
       read: (id, ferret) => check.readScreens(id, ferret),
       forUse: async use => {
-        const digest = await bindings.identity(use.ferretId, use.server);
-        return digest === undefined ? undefined : { id: use.server, name: use.server, source: 'Launch', digest };
+        const binding = await bindings.identity(use.ferretId, use.server);
+        return binding === undefined
+          ? undefined
+          : {
+              id: use.server,
+              name: use.server,
+              source: 'Launch',
+              serverId: binding.serverId,
+              digest: binding.definition,
+            };
       },
     },
   });

@@ -6,9 +6,10 @@ import {
   type McpItem,
   mcpOAuthSecretNames,
 } from '../../contract/index.ts';
+import { machineScreenBinding, repoScreenBinding } from '../../daemon/features/screens/identity.ts';
 import { ScreenLaunchBindings } from '../../daemon/features/screens/launch.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
-import { declarationOf, type LiveCatalog } from '../../daemon/lib/catalog/service.ts';
+import type { LiveCatalog } from '../../daemon/lib/catalog/service.ts';
 import { definitionDigest } from '../../daemon/lib/catalog/digest.ts';
 import { mergeCatalog } from '../../daemon/lib/catalog/merge.ts';
 import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
@@ -114,10 +115,10 @@ test('real launch composition binds plain, wrapped-address, neutral-command and 
     config: { command: expect.not.stringContaining('npx') },
   });
   expect(w.file.screenBindings.f1).toEqual({
-    plain: definitionDigest(declarationOf('plain', items.get('plain') as McpItem)),
-    charts: definitionDigest(declarationOf('charts', items.get('charts') as McpItem)),
-    command: command.digest,
-    remote: remote.digest,
+    plain: machineScreenBinding('plain', items.get('plain') as McpItem),
+    charts: machineScreenBinding('charts', items.get('charts') as McpItem),
+    command: repoScreenBinding(command.repo.root, command.declaration.name, command.digest),
+    remote: repoScreenBinding(remote.repo.root, remote.declaration.name, remote.digest),
   });
   const original = { ...w.file.screenBindings.f1 };
   items.set('charts', { url: 'https://changed.example.test/mcp' });
@@ -159,29 +160,51 @@ test('real layer merging binds the surviving same-name server and keeps reposito
   });
   await composer.parts(spec);
   expect(w.file.screenBindings.f1).toEqual({
-    same: definitionDigest(declarationOf('same', { command: '/personal/server' })),
-    'one-show': one.digest,
-    'two-show': two.digest,
+    same: machineScreenBinding('same', { command: '/personal/server' }),
+    'one-show': repoScreenBinding(one.repo.root, one.declaration.name, one.digest),
+    'two-show': repoScreenBinding(two.repo.root, two.declaration.name, two.digest),
   });
 });
 
 test('binding write failure lets the launch proceed, refuses screens, retries invalidation, and prune removes only deleted/archived ferrets', async () => {
   const w = storage();
-  await w.recorder.record('f1', { charts: 'a'.repeat(64) });
-  expect(w.changes.map(file => file.screenBindings.f1)).toEqual([{ charts: 'a'.repeat(64) }]);
+  await w.recorder.record('f1', { charts: { serverId: '1'.repeat(64), definition: 'a'.repeat(64) } });
+  expect(w.changes.map(file => file.screenBindings.f1)).toEqual([
+    { charts: { serverId: '1'.repeat(64), definition: 'a'.repeat(64) } },
+  ]);
   w.broken = true;
-  await w.recorder.record('f1', { charts: 'b'.repeat(64) });
+  await w.recorder.record('f1', { charts: { serverId: '1'.repeat(64), definition: 'b'.repeat(64) } });
   expect(await w.recorder.identity('f1', 'charts')).toBeUndefined();
   expect(w.warnings).toContain('f1');
   expect(w.changes).toHaveLength(1);
   w.broken = false;
   await w.recorder.retry();
   expect(w.file.screenBindings.f1).toBeUndefined();
-  await w.recorder.record('f1', { charts: 'b'.repeat(64) });
-  await w.recorder.record('ended', { charts: 'c'.repeat(64) });
-  await w.recorder.record('archived', { charts: 'd'.repeat(64) });
+  await w.recorder.record('f1', { charts: { serverId: '1'.repeat(64), definition: 'b'.repeat(64) } });
+  await w.recorder.record('ended', { charts: { serverId: '1'.repeat(64), definition: 'c'.repeat(64) } });
+  await w.recorder.record('archived', { charts: { serverId: '1'.repeat(64), definition: 'd'.repeat(64) } });
   await w.recorder.prune(new Set(['f1', 'ended']));
   expect(Object.keys(w.file.screenBindings)).toEqual(['f1', 'ended']);
   await w.recorder.forget('f1');
   expect(w.file.screenBindings.f1).toBeUndefined();
+});
+
+test('auth changes revise one machine identity, while distinct project origins cannot share an approval', () => {
+  const plain = machineScreenBinding('charts', { url: 'https://charts.example.invalid/mcp' });
+  const signedIn = machineScreenBinding('charts', { url: 'https://charts.example.invalid/mcp', auth: 'oauth' });
+  expect(plain.serverId).toBe(signedIn.serverId);
+  expect(plain.definition).not.toBe(signedIn.definition);
+  expect(repoScreenBinding('/one', 'charts', plain.definition).serverId).not.toBe(
+    repoScreenBinding('/two', 'charts', plain.definition).serverId,
+  );
+});
+
+test('managed worktrees retain the canonical repository origin without sharing another clone’s entry', async () => {
+  const { screenProjectRoot } = await import('../../daemon/features/screens/identity.ts');
+  const main = screenProjectRoot({ root: '/work/app', project: '/work/app' }, '/work/app/infra');
+  const worktree = screenProjectRoot({ root: '/trees/branch', project: '/work/app' }, '/trees/branch/infra');
+  expect(worktree).toBe(main);
+  expect(repoScreenBinding(main, 'chart', 'a'.repeat(64)).serverId).not.toBe(
+    repoScreenBinding('/other/app/infra', 'chart', 'a'.repeat(64)).serverId,
+  );
 });

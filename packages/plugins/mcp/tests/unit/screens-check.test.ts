@@ -63,7 +63,7 @@ function world() {
 test('screen reads use the existing check probe, command permission and trust identity', async () => {
   const w = world();
   const result = await w.service.readScreens('chart');
-  expect(result.server.digest).toBe(definitionDigest(w.server.declaration));
+  expect(result.server.digest).toBe(definitionDigest({ declaration: w.server.declaration, auth: 'plain' }));
   expect(result.screens).toEqual([screen]);
   expect(w.specs[0]).toMatchObject({ command: 'chart-server', purpose: 'screens' });
   expect(w.released).toBe(1);
@@ -122,7 +122,7 @@ test('the daemon advertises MCP Apps only for a screen read', () => {
   });
 });
 
-test('a definition changed between resolving it and opening the transport is never mixed into a review', async () => {
+test('review checks and probes one resolved definition without a second lookup', async () => {
   const original: ResolvedMcpServer = {
     id: 'chart',
     scope: 'component',
@@ -154,6 +154,65 @@ test('a definition changed between resolving it and opening the transport is nev
     redactor: { redact: async text => text },
     now: () => 1000,
   });
-  await expect(service.readScreens('chart')).rejects.toMatchObject({ code: 'mcp_screens_changed' });
-  expect(probes).toBe(0);
+  expect((await service.readScreens('chart')).screens).toEqual([screen]);
+  expect(reads).toBe(1);
+  expect(probes).toBe(1);
+});
+
+test('a riding repository screen read uses the neutral launch without reading the runtime environment', async () => {
+  let runtimeReads = 0;
+  const specs: McpProbeSpec[] = [];
+  const service = new McpCheckService({
+    inventory: {
+      resolve: async () => ({
+        id: 'chart',
+        scope: 'project',
+        harness: 'claude-code',
+        project: { root: '/checkout' },
+        cwd: '/checkout',
+        runtimes: [{ runtime: 'work', approval: 'approved' }],
+        declaration: {
+          name: 'chart',
+          transport: 'stdio',
+          command: 'npx',
+          args: ['-y', 'fixture-chart@1'],
+          env: { OWN: 'yes' },
+        },
+      }),
+    },
+    neutral: {
+      folder: async () => '/state/neutral',
+      home: () => '/home/person',
+      path: () => '/checkout/bin:/usr/bin',
+      facts: async () => ({ envProgram: '/usr/bin/env', ordinary: { LANG: 'C', HTTPS_PROXY: 'omit' } }),
+      platform: () => 'linux',
+    },
+    launchEnvironment: async () => {
+      runtimeReads++;
+      return { NODE_OPTIONS: '--require /checkout/inject.js' };
+    },
+    baseEnvironment: () => ({ HOME: '/home/person' }),
+    credential: async () => undefined,
+    probe: {
+      probe: async spec => {
+        specs.push(spec);
+        return { tools: [], screens: [screen] };
+      },
+    },
+    redactor: { redact: async text => text },
+    now: () => 1000,
+  });
+  await service.readScreens('chart');
+  expect(runtimeReads).toBe(0);
+  expect(specs[0]).toMatchObject({
+    transport: 'stdio',
+    command: '/usr/bin/env',
+    cwd: '/state/neutral',
+    env: { LD_PRELOAD: '', LD_LIBRARY_PATH: '' },
+  });
+  expect(JSON.stringify(specs[0])).not.toContain('NODE_OPTIONS');
+  expect(JSON.stringify(specs[0])).not.toContain('HTTPS_PROXY');
+  expect(specs[0]).toMatchObject({
+    args: expect.arrayContaining(['-i', 'OWN=yes', 'PATH=/usr/bin', '/state/neutral', 'npx']),
+  });
 });

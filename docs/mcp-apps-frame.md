@@ -98,23 +98,23 @@ Someone who previously had that switch on starts with screens off for every serv
 `POST /v1/mcp/screens/read` is person-only and uses Check’s `terminal.use` gate, reach, secret handling and 10-second transport
 deadline. This daemon reads the server’s resources itself, never source text a publisher or list supplied. A server that has
 not passed its repository trust step cannot be read. At most 16 pages and 2 MiB of source fit one review; resource/tool pages,
-raw response bodies and the number and lifetime of in-memory snapshots are bounded too.
+raw response bodies and the number and lifetime of in-memory snapshots are bounded too. Each line/event is assembled incrementally and parsed once; at most 64 unrelated messages and 1 MiB of unrelated traffic are allowed, and input processing yields between messages and while receiving fragmented pages. Riding repository commands use the same neutral launch as a ferret: one resolved entry supplies trust and probe configuration, with the neutral folder and stripped environment.
 
 The server’s page shows each page’s source in full, with hidden characters revealed, and one selected preview in the chat’s
 unchanged sealed shell. The preview has no conversation data, data reads, tool access, link opening or composer messages.
 It answers only SDK initialization with a static empty host, and refuses every request for effects. Its height is fixed,
-its lifetime is 20 seconds, and the app draws the approval button outside it. External script sources, import dependencies
+its lifetime is 20 seconds, and the app draws the approval button outside it. Allow is enabled only after every page has been on screen, with a “2 of 3 looked at” count; full source stays one tap away for each page. External script sources, import dependencies
 found by Bun’s `scanImports` and declared network domains are refused at review; strings and comments containing `import` are not imports. The scan runs only at review, after a yield. Computed `import(variable)` and `importScripts()` are left to the unchanged frame’s script/worker policy, which blocks HTTPS, data and blob module loads and worker imports. The refused page remains readable and cannot be approved. The frame’s
 existing egress and resource-limit residuals below still apply to previews; “no data, no messages” is not a promise of zero egress.
 
 `POST /v1/mcp/screens/approve` requires `fleet.configure` and the same passkey step as the server’s switch. The hashes must
 match the daemon’s own unexpired read snapshot. The only approval store is the existing `state/mcp/catalog.json`:
-`screens[definitionDigest] = { on, pins: { [uri]: sha256 }, at }`. “Allow and turn on” pins the reviewed bytes and sets `on` true in the same write. The later `POST /v1/mcp/screens/switch` turns unchanged pins off and on without another review. The gate never writes: an unpinned page is refused without changing the switch or pins, so old rows cannot undo a newer approval and other matching screens keep working. Allowing a new review replaces the pins.
+`screens[serverId] = { definition, on, pins: { [uri]: sha256 }, at }`. The stable server ID names one machine entry, or the canonical project/repository origin and original server name. The definition covers the complete original entry, including its auth kind; wrapper addresses and short-lived tokens never identify it. “Allow and turn on” pins the reviewed bytes and sets `on` true in the same write. The later `POST /v1/mcp/screens/switch` turns unchanged pins off and on without another review. The gate never writes: an unpinned page is refused without changing the switch or pins, so old rows cannot undo a newer approval and other matching screens keep working. Allowing a new review replaces the definition and pins of that logical server, so running ferrets bound to its former definition are refused too. Off affects exactly that server ID. After a definition edit the panel can still turn its prior approval off and says “On for the version you approved. This server changed: review again.” Each snapshot is claimed before the first asynchronous step and its expiry is checked again inside the serialized catalog write; a duplicate cannot override a later Off or Allow.
 Audit answers contain names/counts/booleans, never source, arguments or credentials.
 
-The MCP launch source records `screenBindings[ferret][harnessVisibleServerName] = originalDefinitionDigest` in that same
+The MCP launch source records `screenBindings[ferret][harnessVisibleServerName] = { serverId, definition }` in that same
 document after composing the actual parts. Wrappers, neutral commands and repository prefixes therefore keep the identity
-that was reviewed. Token renewal does not replace it. Bindings survive daemon restarts, are replaced on relaunch, and are
+that was reviewed. The gate requires the same logical server ID and approved definition before comparing the exact page bytes. A catalog change retires mounted frames and revalidates them, including when the server stays on but a page pin is removed. Token renewal does not replace it. Bindings survive daemon restarts, are replaced on relaunch, and are
 removed on deletion/archive and for missing ferrets at boot; ended ferrets that can still be opened keep theirs.
 
 Both the HTML-serving and app-call routes ask MCP’s daemon policy before returning bytes or invoking the agent. Missing MCP,

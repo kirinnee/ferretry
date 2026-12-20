@@ -22,9 +22,14 @@ export function McpScreensPanel({
 }) {
   const [review, setReview] = useState<McpScreensReview>();
   const [selected, setSelected] = useState(0);
+  const [seen, setSeen] = useState<ReadonlySet<number>>(new Set());
+  useEffect(() => {
+    if (review !== undefined && review.screens[selected] !== undefined)
+      setSeen(before => new Set([...before, selected]));
+  }, [review, selected]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
-  const [switchState, setSwitchState] = useState({ on: false, approved: false });
+  const [switchState, setSwitchState] = useState({ on: false, approved: false, changed: false });
   const status = useCallback(async () => {
     try {
       const answer = McpScreensStatusSchema.parse(
@@ -34,9 +39,9 @@ export function McpScreensPanel({
         }),
       );
       const first = answer.servers[0];
-      setSwitchState({ on: first?.on === true, approved: first?.approved === true });
+      setSwitchState({ on: first?.on === true, approved: first?.approved === true, changed: first?.changed === true });
     } catch {
-      setSwitchState({ on: false, approved: false });
+      setSwitchState({ on: false, approved: false, changed: false });
     }
   }, [client, id, ferretId]);
   useEffect(() => {
@@ -63,6 +68,7 @@ export function McpScreensPanel({
     setBusy(true);
     setNote('');
     setReview(undefined);
+    setSeen(new Set());
     try {
       const answer = McpScreensReviewSchema.parse(
         await client.call('POST /v1/mcp/screens/read', {
@@ -79,7 +85,7 @@ export function McpScreensPanel({
     }
   };
   const approve = async () => {
-    if (busy || review === undefined) return;
+    if (busy || review === undefined || seen.size < review.screens.length) return;
     setBusy(true);
     try {
       await client.call('POST /v1/mcp/screens/approve', {
@@ -91,7 +97,7 @@ export function McpScreensPanel({
         },
       });
       setNote('Screens allowed and on for this server.');
-      setSwitchState({ on: true, approved: true });
+      setSwitchState({ on: true, approved: true, changed: false });
       setReview(undefined);
     } catch (error) {
       setNote(changeRefusalSentence(error));
@@ -116,6 +122,9 @@ export function McpScreensPanel({
         />
         Screens on
       </label>
+      {switchState.changed && switchState.on ? (
+        <p className="m-0 text-meta text-muted">On for the version you approved. This server changed: review again.</p>
+      ) : null}
       <p className="m-0 text-meta text-muted">
         Show this server’s approved screens in the chat. Off, only the tool’s text answer stays.
       </p>
@@ -169,11 +178,19 @@ export function McpScreensPanel({
               </details>
             </article>
           )}
-          <footer className="sticky bottom-0 flex flex-wrap gap-xs bg-bg py-2">
+          <footer className="sticky bottom-0 flex flex-wrap items-center gap-xs bg-bg py-2">
+            <p className="m-0 text-meta text-muted" data-mcp-screen-progress="">
+              {seen.size} of {review.screens.length} looked at
+            </p>
             <button
               type="button"
               className="kt-btn"
-              disabled={busy || review.screens.length === 0 || review.screens.some(item => item.refusal !== undefined)}
+              disabled={
+                busy ||
+                seen.size < review.screens.length ||
+                review.screens.length === 0 ||
+                review.screens.some(item => item.refusal !== undefined)
+              }
               onClick={() => void approve()}
             >
               {review.screens.length === 1

@@ -76,6 +76,7 @@ describe('useMcpAppScope', () => {
       { servers: [] },
       { state: 'ok', text: 'mcpApps: true' },
       { servers: [{ server: 'chart', on: false, approved: true }] },
+      { servers: [{ server: 'chart', on: true, approved: true, changed: true }] },
     ]) {
       await mount(<Probe client={clientSaying(async () => answer)} status="running" />);
       should(seen.scope?.enabled).be.false();

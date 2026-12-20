@@ -22,11 +22,18 @@ const source = (html = '<h1>Chart</h1>'): ScreenSource => ({
 function world() {
   let now = 1_000;
   let state: McpCatalogStateFile = { ...EMPTY_MCP_CATALOG_STATE, screens: {} };
-  let server: ScreenServer = { id: 'charts', name: 'Charts', digest: 'a'.repeat(64), source: 'This machine' };
+  let server: ScreenServer = {
+    id: 'charts',
+    name: 'Charts',
+    digest: 'a'.repeat(64),
+    serverId: '1'.repeat(64),
+    source: 'This machine',
+  };
   let screens = [source()];
   let available = true;
   let scans = 0;
   let writes = 0;
+  let beforeWrite = () => {};
   const service = new McpScreens({
     now: () => now,
     refusal: async html => {
@@ -42,6 +49,7 @@ function world() {
       read: async () => state,
       update: async change => {
         writes++;
+        beforeWrite();
         const result = change(state);
         if (result.file !== undefined) state = result.file;
         return result.result;
@@ -52,6 +60,9 @@ function world() {
     service,
     get scans() {
       return scans;
+    },
+    set beforeWrite(next: () => void) {
+      beforeWrite = next;
     },
     get writes() {
       return writes;
@@ -93,7 +104,7 @@ describe('screen approval belongs to the existing catalog', () => {
     expect(w.state.screens).toEqual({});
     expect(review.screens[0]).toMatchObject({ html: source().html, sha256: screenHash(source().html), bytes: 14 });
     await w.service.approve(approval(review));
-    expect(w.state.screens[w.server.digest]).toMatchObject({
+    expect(w.state.screens[w.server.serverId]).toMatchObject({
       on: true,
       pins: { 'ui://chart': screenHash(source().html) },
     });
@@ -105,8 +116,9 @@ describe('screen approval belongs to the existing catalog', () => {
     await expect(w.service.approve({ ...approval(review), pins: { 'ui://chart': 'b'.repeat(64) } })).rejects.toThrow(
       'hashes',
     );
+    const current = await w.service.read('charts');
     w.server = { ...w.server, digest: 'c'.repeat(64) };
-    await expect(w.service.approve(approval(review))).rejects.toThrow('server changed');
+    await expect(w.service.approve(approval(current))).rejects.toThrow('server changed');
     expect(w.state.screens).toEqual({});
   });
   test('an expired or differently scoped snapshot cannot approve', async () => {
@@ -221,7 +233,7 @@ test('screens start off, require pins to turn on, and one server never borrows a
   await w.service.switch('charts', true);
   expect((await w.service.status('charts')).servers[0]).toMatchObject({ on: true, approved: true });
   const original = w.server;
-  w.server = { ...original, digest: 'b'.repeat(64), name: 'Other server' };
+  w.server = { ...original, serverId: '2'.repeat(64), digest: 'b'.repeat(64), name: 'Other server' };
   expect((await w.service.status('charts')).servers[0]?.on).toBe(false);
   await expect(w.service.switch('charts', true)).rejects.toThrow('Review and approve');
   w.server = { ...original, trusted: false };
@@ -255,11 +267,80 @@ test('screen status is a body-free GET read and rejects ambiguous query paramete
     }) as unknown as CallContext;
   const response = await routes['GET /v1/mcp/screens/status'](call([['id', ['charts']]]));
   expect(JSON.parse(response.body as string)).toEqual({
-    servers: [{ server: 'Charts', on: false, approved: false }],
+    servers: [{ server: 'Charts', on: false, approved: false, changed: false }],
   });
   expect(w.state).toBe(before);
   await expect(routes['GET /v1/mcp/screens/status'](call([]))).rejects.toMatchObject({ status: 400 });
   await expect(routes['GET /v1/mcp/screens/status'](call([['id', ['charts', 'other']]]))).rejects.toMatchObject({
     status: 400,
   });
+});
+
+test('a changed definition stays visibly on for the approved version, Off works, and review replaces that version', async () => {
+  const w = world();
+  await w.service.approve(approval(await w.service.read('charts')));
+  const original = w.server;
+  w.server = { ...original, digest: 'b'.repeat(64) };
+  expect((await w.service.status('charts')).servers[0]).toMatchObject({ on: true, approved: true, changed: true });
+  await expect(w.service.switch('charts', true)).rejects.toThrow('Review and approve');
+  await w.service.switch('charts', false);
+  expect(w.state.screens[original.serverId]?.on).toBe(false);
+  await w.service.approve(approval(await w.service.read('charts')));
+  expect(Object.keys(w.state.screens)).toEqual([original.serverId]);
+  expect(w.state.screens[original.serverId]?.definition).toBe(w.server.digest);
+  w.server = original;
+  expect(
+    (
+      await w.service.allowed({
+        ferretId: 'old',
+        server: 'Charts',
+        resourceUri: 'ui://chart',
+        html: source().html,
+        sha256: screenHash(source().html),
+      })
+    ).allowed,
+  ).toBe(false);
+});
+
+test('Off applies only to one logical origin even when two projects use the same server name and bytes', async () => {
+  const w = world();
+  const first = w.server;
+  await w.service.approve(approval(await w.service.read('charts')));
+  w.server = { ...first, serverId: '2'.repeat(64) };
+  await w.service.approve(approval(await w.service.read('charts')));
+  await w.service.switch('charts', false);
+  expect(w.state.screens[first.serverId]?.on).toBe(true);
+  expect(w.state.screens[w.server.serverId]?.on).toBe(false);
+});
+
+for (const later of ['Off', 'new approval'])
+  test(`a duplicate approval cannot cross a later ${later}`, async () => {
+    const w = world();
+    const request = approval(await w.service.read('charts'));
+    const first = w.service.approve(request);
+    const duplicate = w.service.approve(request).then(
+      () => 'accepted',
+      () => 'refused',
+    );
+    await first;
+    if (later === 'Off') await w.service.switch('charts', false);
+    else {
+      w.screens = [source('<p>New</p>')];
+      await w.service.approve(approval(await w.service.read('charts')));
+    }
+    const before = JSON.stringify(w.state);
+    expect(await duplicate).toBe('refused');
+    expect(JSON.stringify(w.state)).toBe(before);
+    expect(w.state.screens[w.server.serverId]?.on).toBe(later !== 'Off');
+    if (later !== 'Off') expect(w.state.screens[w.server.serverId]?.pins['ui://chart']).toBe(screenHash('<p>New</p>'));
+  });
+
+test('snapshot expiry is checked inside the serialized catalog write', async () => {
+  const w = world();
+  const request = approval(await w.service.read('charts'));
+  w.beforeWrite = () => {
+    w.now = 1_000 + MCP_SCREEN_LIMITS.snapshotMs;
+  };
+  await expect(w.service.approve(request)).rejects.toThrow('expired');
+  expect(w.state.screens).toEqual({});
 });

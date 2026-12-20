@@ -151,6 +151,8 @@ export const FERRETRY_TOOLS_SERVER = 'ferretry';
 
 /** One declaration, with everything a check needs. Never put on the wire as it is. */
 export interface ResolvedMcpServer {
+  readonly screenIdentity?: import('../../../contract/screens.ts').McpScreenBinding;
+  readonly screenRepo?: import('../catalog/service.ts').LiveCatalog['repo'][number];
   readonly id: string;
   readonly scope: McpScope;
   readonly harness: McpHarness;

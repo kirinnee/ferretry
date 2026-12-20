@@ -21,7 +21,8 @@ test('the gate uses the persisted launch identity, never a new definition’s ap
     },
   };
   const recorder = new ScreenLaunchBindings({ state, warn: () => undefined });
-  await recorder.record('f1', { chart: old });
+  const serverId = '1'.repeat(64);
+  await recorder.record('f1', { chart: { serverId, definition: old } });
   const use: McpScreenUse = {
     ferretId: 'f1',
     server: 'chart',
@@ -33,7 +34,7 @@ test('the gate uses the persisted launch identity, never a new definition’s ap
     screensFeature({
       kernel: { clock: { nowMs: () => 1000 }, events: { publish: () => undefined } } as never,
       check: {
-        screenServer: async () => ({ id: 'chart', name: 'chart', source: 'Machine', digest: next }),
+        screenServer: async () => ({ id: 'chart', name: 'chart', source: 'Machine', serverId, digest: next }),
         readScreens: async () => ({
           server: { id: 'chart', name: 'chart', source: 'Machine', digest: next },
           screens: [],
@@ -43,9 +44,19 @@ test('the gate uses the persisted launch identity, never a new definition’s ap
       store: state,
       bindings: new ScreenLaunchBindings({ state, warn: () => undefined }),
     }).service;
-  file.screens[next] = { on: true, pins: { 'ui://chart': use.sha256 }, at: '2026-12-20T00:00:00Z' };
+  file.screens[serverId] = {
+    definition: next,
+    on: true,
+    pins: { 'ui://chart': use.sha256 },
+    at: '2026-12-20T00:00:00Z',
+  };
   expect((await make().allowed(use)).allowed).toBe(false);
-  file.screens[old] = { on: true, pins: { 'ui://chart': use.sha256 }, at: '2026-12-20T00:00:00Z' };
+  file.screens[serverId] = {
+    definition: old,
+    on: true,
+    pins: { 'ui://chart': use.sha256 },
+    at: '2026-12-20T00:00:00Z',
+  };
   expect(await make().allowed(use)).toEqual({ allowed: true });
   expect(await make().allowed({ ...use, html: `${html} ` })).toEqual({ allowed: false, reason: MCP_SCREEN_CHANGED });
   expect(await make().allowed({ ...use, resourceUri: 'ui://another' })).toEqual({
@@ -53,10 +64,10 @@ test('the gate uses the persisted launch identity, never a new definition’s ap
     reason: MCP_SCREEN_CHANGED,
   });
   expect((await make().allowed({ ...use, server: 'unknown' })).allowed).toBe(false);
-  file.screens[old].on = false;
+  file.screens[serverId].on = false;
   expect((await make().allowed(use)).allowed).toBe(false);
-  file.screens[old].on = true;
+  file.screens[serverId].on = true;
   await make().switch('chart', false);
-  expect(file.screens[old].on).toBe(false);
-  expect(file.screens[next].on).toBe(false);
+  expect(file.screens[serverId].on).toBe(false);
+  expect(file.screens[serverId].on).toBe(false);
 });

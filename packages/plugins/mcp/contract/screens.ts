@@ -12,7 +12,13 @@ export const MCP_SCREEN_LIMITS = {
 export const McpScreenHashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 export const McpScreenUriSchema = z.string().min(6).max(2000).startsWith('ui://');
 export const McpScreenPinsSchema = z.record(McpScreenUriSchema, McpScreenHashSchema);
+export const McpScreenBindingSchema = z.strictObject({
+  serverId: McpScreenHashSchema,
+  definition: McpScreenHashSchema,
+});
+export type McpScreenBinding = z.infer<typeof McpScreenBindingSchema>;
 export const McpScreenApprovalSchema = z.strictObject({
+  definition: McpScreenHashSchema,
   on: z.boolean(),
   pins: McpScreenPinsSchema,
   at: z.iso.datetime({ offset: true }),
@@ -37,6 +43,7 @@ export const McpScreensReviewSchema = z.strictObject({
   server: z.string().min(1).max(256),
   source: z.string().max(4096),
   digest: McpScreenHashSchema,
+  serverId: McpScreenHashSchema,
   snapshot: z.string().uuid(),
   screens: z.array(McpScreenSchema).max(MCP_SCREEN_LIMITS.count),
 });
@@ -60,6 +67,7 @@ export const McpScreensStatusSchema = z.strictObject({
         server: z.string().min(1).max(256),
         on: z.boolean(),
         approved: z.boolean(),
+        changed: z.boolean().optional(),
       }),
     )
     .max(1000),

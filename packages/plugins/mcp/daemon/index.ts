@@ -1,3 +1,4 @@
+import { screenProjectRoot } from './features/screens/identity.ts';
 import { ScreenLaunchBindings } from './features/screens/launch.ts';
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
 import { isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
@@ -381,6 +382,13 @@ export default implementDaemon(manifest, {
     };
     const check = new McpCheckService({
       inventory,
+      neutral: neutralMachine(kernel),
+      screenItem: name => items().get(name),
+      screenPlaces: root => catalog.screenPlaces(root),
+      screenProject: async root => {
+        const folder = await folders.forCwd(root);
+        return screenProjectRoot(folder, root);
+      },
       // A command's `${secret:NAME}` values are opened by the Vault into that one child's environment. The Vault reads no
       // ferret for a plugin's own handle, and a check is the machine's, not a ferret's, so none is named. A handle the
       // check already sealed (`sealEnvironment`, below) reaches the probe sealed and passes as it is.

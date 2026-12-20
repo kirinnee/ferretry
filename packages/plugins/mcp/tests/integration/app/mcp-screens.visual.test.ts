@@ -118,6 +118,12 @@ for (const width of [390, 1280])
           if (pictures !== '')
             await page.screenshot({ path: join(pictures, `screens-${view}-${width}-${theme}.png`), fullPage: true });
           if (view === 'review') {
+            expect(await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).isDisabled()).toBe(
+              true,
+            );
+            expect(await page.locator('[data-mcp-screen-progress]').textContent()).toBe('1 of 2 looked at');
+            await page.getByRole('button', { name: 'Data table', exact: true }).click();
+            expect(await page.locator('[data-mcp-screen-progress]').textContent()).toBe('2 of 2 looked at');
             await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).click();
             await page.waitForFunction(
               () => document.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.checked === true,

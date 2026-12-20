@@ -4,6 +4,8 @@
  * One answer for the three readers: the LAUNCH (what to write for the harness), the INVENTORY (the rows a person sees) and
  * the two acts (approve a repository server, switch a row).
  */
+import type { McpScreenBinding } from '../../../contract/screens.ts';
+import { machineScreenBinding, repoScreenBinding, screenProjectRoot } from '../../features/screens/identity.ts';
 import { LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
 import type {
   McpApproval,
@@ -94,6 +96,7 @@ export interface McpTrustChoice {
 
 /** One repository server a launch writes: under the name the ferret sees, with the sign-in subject it would be filed under. */
 interface LiveRepoServer {
+  readonly screenIdentity?: McpScreenBinding;
   readonly name: string;
   readonly server: RepoServer;
   /** The sign-in subject of a server reached at an address (`mcpFolderSubject`); `undefined` for a command. */
@@ -289,6 +292,11 @@ export class McpCatalog {
         const own = places.get(server.repo.root) ?? [];
         repo.push({
           name: entry.name,
+          screenIdentity: repoScreenBinding(
+            await this.#screenProject(server.repo.root),
+            server.declaration.name,
+            server.digest,
+          ),
           server,
           neutral: server.declaration.transport === 'stdio' && !isPlaceOnly(server.declaration, own),
           places: own,
@@ -304,7 +312,7 @@ export class McpCatalog {
     subject: McpCatalogSubject,
     harness: ResolvedMcpServer['harness'],
   ): Promise<{ readonly servers: readonly ResolvedMcpServer[]; readonly problems: readonly McpInventoryProblem[] }> {
-    const { entries, problems: read, refusals, folder, state } = await this.#resolve(subject);
+    const { entries, problems: read, refusals, folder, state, places } = await this.#resolve(subject);
     // A refusal a file's own problem already says is said once.
     const said = new Set(read.map(problem => problem.message));
     const problems = [
@@ -358,10 +366,41 @@ export class McpCatalog {
             ? []
             : [{ runtime: subject.runtime, ...(approval === undefined ? {} : { approval }) }],
         ...(signIn === undefined ? {} : { signIn }),
+        screenIdentity:
+          server === undefined
+            ? machineScreenBinding(entry.declared, entry.item as McpItem)
+            : repoScreenBinding(await this.#screenProject(server.repo.root), server.declaration.name, server.digest),
+        ...(server === undefined
+          ? {}
+          : {
+              screenRepo: {
+                name: entry.name,
+                server,
+                neutral:
+                  server.declaration.transport === 'stdio' &&
+                  !isPlaceOnly(server.declaration, places.get(server.repo.root) ?? [server.repo.root]),
+                places: places.get(server.repo.root) ?? [server.repo.root],
+              },
+            }),
         catalog,
       });
     }
     return { servers: rows, problems };
+  }
+
+  async #screenProject(root: string): Promise<string> {
+    const folder = await this.deps.folders.forCwd(root);
+    return screenProjectRoot(folder, root);
+  }
+
+  /** The same places a launch excludes from its neutral PATH, without reading the definition again. */
+  async screenPlaces(root: string): Promise<readonly string[]> {
+    const folder = await this.deps.folders.forCwd(root);
+    const repos = catalogRepos(folder.root, await this.deps.project(folder.project));
+    return repoPlaces(
+      repos.map(repo => repo.root),
+      await this.#identity(root),
+    );
   }
 
   async #identity(root: string): Promise<McpRepoIdentity> {

@@ -26,6 +26,7 @@ import { FERRETRY_TOOLS_SERVER } from './inventory/service.ts';
 import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
 import { withDeclaredHeaders } from './catalog/repo-config.ts';
 import { type NeutralMachine, repoEntry } from './catalog/neutral-entry.ts';
+import type { McpScreenBinding } from '../../contract/screens.ts';
 import { screenBindingsOf } from '../features/screens/launch.ts';
 import {
   addressEntry,
@@ -93,7 +94,7 @@ interface McpLaunchRenewal {
 
 export interface McpLaunchPartsDeps {
   /** Original identities for the servers actually handed to this launch, before their transport rewrite is forgotten. */
-  bindScreens?(ferret: string, bindings: Readonly<Record<string, string>>): Promise<void>;
+  bindScreens?(ferret: string, bindings: Readonly<Record<string, McpScreenBinding>>): Promise<void>;
   items(): ReadonlyMap<string, McpItem>;
   /** Which secret NAMES the Vault holds — never a value (use, never read). */
   held(): Promise<ReadonlySet<SecretName>>;

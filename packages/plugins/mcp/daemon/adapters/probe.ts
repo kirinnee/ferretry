@@ -10,6 +10,7 @@
 import type { MintedExchangeOutcome, MintedExchangeRequest } from '@ferretry/core-vault/contract';
 import type { ChildEnvironment, ChildHandle, KernelPorts } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import { ProbeInbox, ProbeInput } from '../features/screens/stream.ts';
 import { readScreenResources, screenInitializeRequest } from '../features/screens/exchange.ts';
 import { type McpProbe, type McpProbeAnswer, McpProbeFailure, type McpProbeSpec } from '../lib/inventory/check.ts';
 import {
@@ -17,10 +18,8 @@ import {
   initializeRequest,
   MCP_CHECK_TOOL_PAGES,
   McpRpcError,
-  parseMessage,
   responseFor,
   serverNameOf,
-  sseEvents,
   toolsListRequest,
   toolsPage,
 } from '../lib/inventory/json-rpc.ts';
@@ -165,30 +164,28 @@ async function probeStdio(
 
   const reader = child.stdout.getReader();
   const decoder = new TextDecoder();
-  let buffer = '';
+  const input = new ProbeInput(false, () => ports.clock.sleep(1 as never));
+  const inbox = new ProbeInbox(() => ports.clock.sleep(1 as never));
   let receivedBytes = 0;
-  const messages: unknown[] = [];
   const next = async (): Promise<boolean> => {
     const read = await Promise.race([reader.read(), exited.then(() => ({ done: true, value: undefined }) as const)]);
     if (read.done || read.value === undefined) return false;
     receivedBytes += read.value.byteLength;
     if (spec.purpose === 'screens' && receivedBytes > MAX_BODY_BYTES * 4)
       throw new McpProbeFailure('protocol', 'The screen review response exceeded its byte limit.');
-    buffer += decoder.decode(read.value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      const message = parseMessage(line.trim());
-      if (message !== undefined) messages.push(message);
-    }
+    await input.feed(decoder.decode(read.value, { stream: true }), async data => {
+      if (signal.aborted) throw new McpProbeFailure('timeout', '');
+      await inbox.receive(data);
+    });
     return true;
   };
   try {
     return await exchange(async (message, id) => {
+      if (id !== undefined) inbox.expect(id);
       child.write(`${message}\n`);
       if (id === undefined) return undefined;
       for (;;) {
-        const found = responseFor(messages, id);
+        const found = inbox.answer(id);
         if (found !== undefined) return found;
         if (!(await next())) {
           const failure = timedOut(signal);
@@ -363,37 +360,47 @@ async function send(
 }
 
 /** Reads a body as messages: one JSON document, or every `data` of an event stream until `id` answers. */
-async function messagesOf(response: Reply, id: number | undefined): Promise<unknown[]> {
-  const type = response.header('content-type') ?? '';
+async function messagesOf(
+  response: Reply,
+  id: number | undefined,
+  yieldInput: () => Promise<void>,
+): Promise<unknown[]> {
+  const sse = (response.header('content-type') ?? '').includes('text/event-stream');
   const body = response.pieces();
-  let text = '';
+  const input = new ProbeInput(sse, yieldInput);
+  const inbox = new ProbeInbox();
+  if (id !== undefined) inbox.expect(id);
+  let pieces: string[] = [];
+  const blocks: string[] = [];
+  let lastYield = performance.now();
   let size = 0;
-  const messages: unknown[] = [];
   try {
     for (;;) {
       const piece = await body.next();
       if (piece === undefined) break;
-      size += piece.length;
+      size += Buffer.byteLength(piece, 'utf8');
       if (size > MAX_BODY_BYTES) throw new McpProbeFailure('protocol', 'Its answer was too large.');
-      text += piece;
-      if (type.includes('text/event-stream')) {
-        const parsed = sseEvents(text);
-        text = parsed.rest;
-        for (const event of parsed.events) {
-          const message = parseMessage(event.data);
-          if (message !== undefined) messages.push(message);
+      if (sse) {
+        await input.feed(piece, async data => inbox.receive(data));
+        if (id !== undefined && inbox.answer(id) !== undefined) break;
+      } else {
+        pieces.push(piece);
+        if (pieces.length >= 256) {
+          blocks.push(pieces.join(''));
+          pieces = [];
         }
-        if (id !== undefined && responseFor(messages, id) !== undefined) break;
+        if (performance.now() - lastYield >= 4) {
+          await yieldInput();
+          lastYield = performance.now();
+        }
       }
     }
   } finally {
     await body.cancel();
   }
-  if (!type.includes('text/event-stream')) {
-    const message = parseMessage(text);
-    if (message !== undefined) messages.push(message);
-  }
-  return messages;
+  if (!sse) await inbox.receive(blocks.join('') + pieces.join(''));
+  const found = inbox.message();
+  return found === undefined ? [] : [found];
 }
 
 async function probeHttp(ports: ProbePorts, secrets: ProbeSecrets | undefined, spec: RemoteSpec, signal: AbortSignal) {
@@ -429,7 +436,7 @@ async function probeHttp(ports: ProbePorts, secrets: ProbeSecrets | undefined, s
       await discard(response);
       return undefined;
     }
-    const found = responseFor(await messagesOf(response, id), id);
+    const found = responseFor(await messagesOf(response, id, () => ports.clock.sleep(1 as never)), id);
     if (id === 1 && found !== undefined && typeof found.protocolVersion === 'string') protocol = found.protocolVersion;
     return found;
   }, spec.purpose);
@@ -465,26 +472,21 @@ async function probeSse(ports: ProbePorts, secrets: ProbeSecrets | undefined, sp
     throw statusFailure(stream.status);
   }
   const body = stream.pieces();
-  let text = '';
+  const input = new ProbeInput(true, () => ports.clock.sleep(1 as never));
+  const inbox = new ProbeInbox();
   let receivedBytes = 0;
   let endpoint: string | undefined;
-  const messages: unknown[] = [];
   const pump = async (): Promise<boolean> => {
     const piece = await body.next();
     if (piece === undefined) return false;
     receivedBytes += Buffer.byteLength(piece, 'utf8');
     if (spec.purpose === 'screens' && receivedBytes > MAX_BODY_BYTES * 4)
       throw new McpProbeFailure('protocol', 'The screen review response exceeded its byte limit.');
-    text += piece;
-    const parsed = sseEvents(text);
-    text = parsed.rest;
-    for (const event of parsed.events) {
-      if (event.event === 'endpoint') endpoint = new URL(event.data.trim(), spec.url).toString();
-      else {
-        const message = parseMessage(event.data);
-        if (message !== undefined) messages.push(message);
-      }
-    }
+    await input.feed(piece, async (data, event) => {
+      if (signal.aborted) throw new McpProbeFailure('timeout', '');
+      if (event === 'endpoint') endpoint = new URL(data.trim(), spec.url).toString();
+      else await inbox.receive(data);
+    });
     return true;
   };
   try {
@@ -497,6 +499,7 @@ async function probeSse(ports: ProbePorts, secrets: ProbeSecrets | undefined, sp
         'It named an endpoint on another host; a check does not send headers there.',
       );
     return await exchange(async (message, id) => {
+      if (id !== undefined) inbox.expect(id);
       const response = await send(
         ports,
         target,
@@ -507,7 +510,7 @@ async function probeSse(ports: ProbePorts, secrets: ProbeSecrets | undefined, sp
       if (!response.ok) throw statusFailure(response.status);
       if (id === undefined) return undefined;
       for (;;) {
-        const found = responseFor(messages, id);
+        const found = inbox.answer(id);
         if (found !== undefined) return found;
         if (!(await pump())) throw new McpProbeFailure('protocol', 'Its event stream ended before it answered.');
       }
