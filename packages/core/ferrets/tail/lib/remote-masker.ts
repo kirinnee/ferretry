@@ -19,6 +19,15 @@ export const MASK_REPROBE_MS = 5_000;
 
 /** What one request's `texts` may weigh AS SENT (the JSON of the array on the wire, the daemon's own measure): quotes and escapes count. */
 export const MASK_REQUEST_BYTES = REDACTION_MASK_LIMITS.bytes;
+/**
+ * The most a PREFIX of a text too large to mask whole may weigh as sent: half of one request, so that its two answers (`masked` and
+ * `partial`, which a marker can make longer) stay inside the daemon's one response.
+ */
+export const MASK_CUT_BYTES = REDACTION_MASK_LIMITS.bytes / 2;
+/** What a text is stored as when not even a prefix of it could be masked: a fixed sentence, no word of the original. */
+export const MASK_CUT_REFUSED = '[this text was too large to mask, so none of it is kept]';
+/** A prefix is cut shorter than this no more: below it the text is stored as {@link MASK_CUT_REFUSED}. */
+const MASK_CUT_LEAST = 1024;
 /** What `mask` returns for a text nobody prepared: never equal to a real text, so a cursor check fails and a record is held. */
 export const MASKS_MISSING = '\u0000masks-missing\u0000';
 
@@ -31,6 +40,8 @@ export interface MaskTransport {
 
 interface RemoteMasker extends Masker {
   readonly prepare: NonNullable<Masker['prepare']>;
+  readonly done: NonNullable<Masker['done']>;
+  readonly cutLength: NonNullable<Masker['cutLength']>;
 }
 
 /**
@@ -55,17 +66,37 @@ const isAnswer = (value: unknown, count: number): value is { masked: string[]; p
   return strings(masked) && strings(partial);
 };
 
+/** What a text weighs inside the request array as sent (its encoding, quotes included; no brackets, no comma). */
+const sizeOf = (text: string): number => maskWireBytes([text]) - 2;
+
+/**
+ * The longest prefix of `text` (cut on a whole character) that weighs at most `most` as sent, `undefined` when what fits is under
+ * {@link MASK_CUT_LEAST}.
+ */
+function prefixOf(text: string, most: number): string | undefined {
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (maskWireBytes([text.slice(0, middle)]) <= most) low = middle;
+    else high = middle - 1;
+  }
+  // A cut between the two halves of one character is moved before it.
+  const last = text.charCodeAt(low - 1);
+  const cut = last >= 0xd800 && last <= 0xdbff ? low - 1 : low;
+  return cut < MASK_CUT_LEAST ? undefined : text.slice(0, cut);
+}
+
 /**
  * Splits texts into requests that each fit {@link REDACTION_MASK_LIMITS} as the array is sent (`2` brackets, each text as encoded,
- * a comma between); `undefined` when one text cannot fit alone.
+ * a comma between). Every text is expected to fit alone (a larger one is cut before this).
  */
-function requestsFor(texts: readonly string[]): string[][] | undefined {
+function requestsFor(texts: readonly string[]): string[][] {
   const requests: string[][] = [];
   let current: string[] = [];
   let bytes = 2;
   for (const text of texts) {
-    const size = maskWireBytes([text]) - 2;
-    if (size + 2 > MASK_REQUEST_BYTES) return undefined;
+    const size = sizeOf(text);
     if (current.length >= REDACTION_MASK_LIMITS.texts || bytes + size + current.length > MASK_REQUEST_BYTES) {
       requests.push(current);
       current = [];
@@ -133,22 +164,39 @@ function createRemoteMasker(deps: {
   readonly setAvailable: (value: boolean) => void;
 }): RemoteMasker {
   let answers = new Map<string, Answer>();
+  /** The texts whose answer is only that of a prefix, with the length of the original. */
+  let cuts = new Map<string, number>();
   const setAvailable = deps.setAvailable;
 
   const prepare = async (texts: readonly string[]): Promise<boolean> => {
     // Replaced at once: nothing of an earlier ingest survives, and a failure below leaves no answer to be mistaken for one.
     answers = new Map();
+    cuts = new Map();
     const wanted = [...new Set(texts)].filter(text => text.length > 0);
-    const requests = requestsFor(wanted);
-    if (requests === undefined) return false;
+    // A text too large to mask whole is never a reason to stop the tail: a prefix of it is asked for instead.
+    const asked = new Map<string, string | undefined>();
+    for (const text of wanted) {
+      asked.set(text, sizeOf(text) + 2 > MASK_REQUEST_BYTES ? prefixOf(text, MASK_CUT_BYTES) : text);
+    }
+    const requests = requestsFor([
+      ...new Set([...asked.values()].filter((text): text is string => text !== undefined)),
+    ]);
     if (requests.length === 0) requests.push([]);
     const gathered = new Map<string, Answer>();
+    /** What a text the daemon would not answer whole was asked as instead, and `undefined` where nothing short enough is left. */
+    const shorter = new Map<string, string | undefined>();
     /** One request; one the daemon calls too large (its answer would not fit one response) is halved and asked again. */
     const ask = async (request: string[]): Promise<boolean> => {
       const reply = await deps.transport.ask(deps.ferret, request);
-      if (!reply.ok && reply.error.code === 'too-large' && request.length > 1) {
-        const half = Math.ceil(request.length / 2);
-        return (await ask(request.slice(0, half))) && (await ask(request.slice(half)));
+      if (!reply.ok && reply.error.code === 'too-large') {
+        if (request.length > 1) {
+          const half = Math.ceil(request.length / 2);
+          return (await ask(request.slice(0, half))) && (await ask(request.slice(half)));
+        }
+        const only = request[0] as string;
+        const next = prefixOf(only, Math.floor(sizeOf(only) / 2));
+        shorter.set(only, next);
+        return next === undefined ? true : await ask([next]);
       }
       if (!reply.ok || !isAnswer(reply.value, request.length)) return false;
       const { masked, partial } = reply.value;
@@ -162,7 +210,24 @@ function createRemoteMasker(deps: {
         return false;
       }
     }
-    answers = gathered;
+    const finished = new Map<string, Answer>();
+    const cut = new Map<string, number>();
+    for (const text of wanted) {
+      let at = asked.get(text);
+      while (at !== undefined && shorter.has(at)) at = shorter.get(at);
+      if (at === text) {
+        const whole = gathered.get(text);
+        if (whole !== undefined) finished.set(text, whole);
+        continue;
+      }
+      // Only the PARTIAL of a prefix is used, never its `masked`: the cut may run through the start of a secret, which only the
+      // partial holds back. Nothing safe left: a fixed sentence, none of the original.
+      const safe = at === undefined ? '' : (gathered.get(at)?.partial ?? '');
+      finished.set(text, safe === '' ? { masked: MASK_CUT_REFUSED, partial: '' } : { masked: safe, partial: safe });
+      cut.set(text, text.length);
+    }
+    answers = finished;
+    cuts = cut;
     setAvailable(true);
     return true;
   };
@@ -172,6 +237,11 @@ function createRemoteMasker(deps: {
     longest: 12,
     mask: text => (text.length === 0 ? text : (answers.get(text)?.masked ?? MASKS_MISSING)),
     maskPartial: text => answers.get(text)?.partial ?? '',
+    cutLength: text => cuts.get(text),
     prepare,
+    done: () => {
+      answers = new Map();
+      cuts = new Map();
+    },
   };
 }

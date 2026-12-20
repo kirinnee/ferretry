@@ -44,6 +44,8 @@ export const REFOLLOW_MS = 1_000;
 export const RPC_PARALLEL = 8;
 /** How many times a request that may succeed later is sent, and the first pause between them (it doubles, up to 4 s). */
 export const RPC_TRIES = 5;
+/** How many pages of a stopped ferret's last words the mirror reads: a burst longer than this is brought by the next attach's catch-up. */
+export const LAST_WORDS_PAGES = 8;
 export const RPC_PAUSE_MS = 100;
 /** How long a ferret that could not be caught up waits before its first retry; the pause doubles up to the cap below. */
 export const CATCH_UP_RETRY_MS = 1_000;
@@ -130,28 +132,45 @@ const closedAnswer: BusResult<never> = {
 
 const REGISTER_NAMES = ['turn', 'partial', 'approvals', 'usage'] as const;
 
+/** The start (boot) a snapshot is of: the one that wrote any of its registers. */
+const bootOf = (snapshot: RegisterSnapshot): string | undefined =>
+  REGISTER_NAMES.map(name => (snapshot[name] as Versioned<unknown> | undefined)?.version.boot).find(
+    boot => boot !== undefined,
+  );
+
 /**
- * What a ferret's registers are after `incoming` is heard. A register is never taken back to an older version of the start it
- * is from. A snapshot (`authoritative`) is the host's whole answer: another start's value is taken whole, and a register of
- * a start that is over that the snapshot does not have is dropped. An update (an event) of a start other than the host's
- * current one is an old word and is ignored.
+ * What a ferret's registers are after `incoming` is heard. `host` is the start the host named in this link's resume, and is
+ * unknown until that answers: an update then speaks for itself, because it can only come from the process on this link.
+ *
+ *   - A register never goes back to an older version of the start it is from.
+ *   - A snapshot (`authoritative`) is the host's whole answer, and so is an update that carries a register of the current start
+ *     (the host sends its whole saved snapshot every time): a register of another start that it does not have is over (a
+ *     half-written `partial` never carries over a restart) and is dropped.
+ *   - An update of a start other than the current one is an old word and is ignored; a snapshot's register of another start
+ *     is taken whole.
  */
 function mergeRegisters(
   held: RegisterSnapshot | undefined,
   incoming: RegisterSnapshot,
-  boot: string | undefined,
+  host: string | undefined,
   authoritative: boolean,
 ): RegisterSnapshot {
+  const boot = host ?? bootOf(incoming);
+  const whole =
+    authoritative ||
+    (boot !== undefined &&
+      REGISTER_NAMES.some(name => (incoming[name] as Versioned<unknown> | undefined)?.version.boot === boot));
   const merged: Record<string, unknown> = {};
   for (const name of REGISTER_NAMES) {
     const had = held?.[name] as Versioned<unknown> | undefined;
     const heard = incoming[name] as Versioned<unknown> | undefined;
     let kept = had;
     if (heard === undefined) {
-      if (authoritative && had !== undefined && had.version.boot !== boot) kept = undefined;
-    } else if (had === undefined) kept = heard;
-    else if (heard.version.boot === had.version.boot) kept = heard.version.n > had.version.n ? heard : had;
-    else if (authoritative || boot === undefined || heard.version.boot === boot) kept = heard;
+      if (whole && had !== undefined && had.version.boot !== boot) kept = undefined;
+    } else if (authoritative || heard.version.boot === boot) {
+      if (had === undefined || heard.version.boot !== had.version.boot) kept = heard;
+      else if (heard.version.n > had.version.n) kept = heard;
+    }
     if (kept !== undefined) merged[name] = kept;
   }
   return merged as RegisterSnapshot;
@@ -183,10 +202,22 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   let free = RPC_PARALLEL;
   const waiting: (() => void)[] = [];
 
+  /**
+   * Windows of ferrets the daemon detached that somebody still follows (an open chat, a sync): kept so the follower is neither
+   * left without a word nor lost to a revive, which goes on with the SAME window. The last follower leaving drops it, so memory
+   * is bounded by what is followed.
+   */
+  const parked = new Map<string, { readonly window: TailWindow; readonly release: Cancel }>();
+  const windowOf = (ferret: string): TailWindow | undefined =>
+    ferrets.get(ferret)?.window ?? parked.get(ferret)?.window;
+
   const entryOf = (ferret: string): Followed => {
     const held = ferrets.get(ferret);
     if (held !== undefined) return held;
-    const entry: Followed = { window: createTailWindow(deps.window), failures: 0 };
+    const kept = parked.get(ferret);
+    kept?.release();
+    parked.delete(ferret);
+    const entry: Followed = { window: kept?.window ?? createTailWindow(deps.window), failures: 0 };
     ferrets.set(ferret, entry);
     return entry;
   };
@@ -290,6 +321,26 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       token.told = answer.ok;
       token.sealed = ++tick;
     });
+
+  /**
+   * What a ferret said before the host let it go, read into the window a follower still holds: page after page until an answer is
+   * empty (at most {@link LAST_WORDS_PAGES}). Each page is taken only while the window's head is exactly the one it was read from:
+   * a revive that moved the window meanwhile (its catch-up brings everything after it) is never taken back. Never throws.
+   */
+  const lastWords = async (link: Link, ferret: string, window: TailWindow): Promise<void> => {
+    let from = window.head();
+    for (let page = 0; from !== undefined && page < LAST_WORDS_PAGES; page += 1) {
+      const read = await rpc(link, 'tails.read', { ferretId: ferret, epoch: from.epoch, after: from.seq });
+      const parsed = read.ok ? ReadShape.safeParse(read.value) : undefined;
+      if (parsed === undefined || !parsed.success || parsed.data.records.length === 0) return;
+      const now = window.head();
+      if (now?.epoch !== from.epoch || now.seq !== from.seq) return;
+      const records = parsed.data.records.map(fromWire);
+      if (parsed.data.gapBefore) window.reset(records);
+      else for (const record of records) window.push(record);
+      from = window.head();
+    }
+  };
 
   /** Brings one ferret's window up to `want` from the log; `false` when a read failed or the host had nothing more to give. */
   const pull = async (link: Link, ferret: string, entry: Followed, want: HeadWire): Promise<boolean> => {
@@ -535,12 +586,14 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   };
 
   return {
-    feed: createTailFeed({ get: ferret => ferrets.get(ferret)?.window }),
-    view: ferret => ferrets.get(ferret)?.window,
+    feed: createTailFeed({ get: windowOf }),
+    view: windowOf,
     link: async via => {
       quietAll();
       const link: Link = { peer: via };
       current = link;
+      // The host of this link has not named its start yet: until its resume does, an update speaks for itself.
+      hostBoot = undefined;
       stops = [
         via.onEvent('tails.registers', body => {
           const parsed = EventShape.safeParse(body);
@@ -578,11 +631,25 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (entry === undefined) return;
       quiet(entry);
       ferrets.delete(ferret);
+      // A window somebody follows is parked at once (before any await), so a revive that comes meanwhile goes on with it.
+      const { window } = entry;
+      if (window.followed()) {
+        const release = window.whenUnfollowed(() => {
+          if (parked.get(ferret)?.window === window) parked.delete(ferret);
+        });
+        parked.set(ferret, { window, release });
+      }
       const token: Gone = { told: false };
       gone.set(ferret, token);
+      const link = current;
       // Without a link nobody is told: the next link says so.
-      if (current === undefined) token.sealed = ++tick;
-      else await sendDetach(current, ferret, token);
+      if (link === undefined) {
+        token.sealed = ++tick;
+        return;
+      }
+      await sendDetach(link, ferret, token);
+      // The host settled the tap and flushed before it answered: its last rows are in the log, not on the stream any more.
+      if (token.told && window.followed()) await lastWords(link, ferret, window);
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     linked: () => current !== undefined,
