@@ -340,6 +340,8 @@ export const ContextAnalysisSchema = z.strictObject({
   /** The newest turns, newest last; `turnsTotal` counts them all. */
   turns: z.array(ContextTurnSchema).readonly(),
   turnsTotal: Count,
+  /** The costliest turns of the whole scope, costliest first, even where the newest rows do not reach them. */
+  costliest: z.array(ContextTurnSchema).readonly(),
   tools: z.array(ContextToolSchema).readonly(),
   fixedLoad: ContextFixedLoadSchema,
   /** Files read more than once (the largest by what the extra reads added); `repeatsTotal` counts them all, `repeatsPartial` says a table was full. */

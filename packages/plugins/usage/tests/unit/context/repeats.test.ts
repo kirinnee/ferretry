@@ -237,3 +237,22 @@ describe('sub-ferrets', () => {
     expect(rows.total).toBe(SUB_FERRETS_SHOWN + 5);
   });
 });
+
+describe('the costliest turns of a long ferret', () => {
+  test('a turn that leaves the kept rows stays among the dearest, and the list is bounded', async () => {
+    const { KEPT_COSTLY, KEPT_TURNS } = await import('../../../daemon/lib/context/fold-state.ts');
+    const fold = emptyFold();
+    const events = Array.from({ length: KEPT_TURNS + 40 }, (_, n) => [
+      message(n * 4, 'user', 100),
+      // Turn 5 is the dearest by far; the rest cost the same.
+      usage(n * 4 + 1, { messageId: `u${String(n)}`, input: n === 4 ? 9_000_000 : 100 }),
+    ]).flat();
+    foldEvents(fold, events, CATALOG);
+    expect(fold.turns).toHaveLength(KEPT_TURNS);
+    expect(fold.turns[0]?.n).toBeGreaterThan(5);
+    expect(fold.costly.length).toBeLessThanOrEqual(KEPT_COSTLY);
+    expect(fold.costly[0]?.n).toBe(5);
+    const costs = fold.costly.map(turn => turn.costMicros);
+    expect([...costs].sort((a, b) => b - a)).toEqual(costs);
+  });
+});

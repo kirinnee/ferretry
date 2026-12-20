@@ -10,6 +10,8 @@ import type { AddedItem, CacheMissReason } from '../../../contract/index.ts';
  */
 
 export const KEPT_TURNS = 300;
+/** The costliest turns that have fallen out of {@link KEPT_TURNS}: a pack of 12 000 turns still names its most expensive ones. */
+export const KEPT_COSTLY = 20;
 export const KEPT_POINTS = 600;
 export const KEPT_MISSES = 200;
 export const KEPT_COMPACTIONS = 50;
@@ -185,6 +187,8 @@ export interface FerretFold {
   lastAt: number | undefined;
   totals: Totals;
   turns: TurnDraft[];
+  /** The costliest turns evicted from `turns`, costliest first. */
+  costly: TurnDraft[];
   /** The context the first request of the ferret's own work stated: what it carried before it did anything (measured). */
   firstContext: number | null;
   /** Calls made to each MCP server (its name as `serverKey` spells it) and each skill the ferret loaded, by name. */
@@ -257,6 +261,7 @@ export const emptyFold = (): FerretFold => ({
     priceReasons: {},
   },
   turns: [],
+  costly: [],
   firstContext: null,
   servers: {},
   skills: {},

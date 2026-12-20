@@ -21,6 +21,8 @@ import { estimatedTokens, serverOf } from './tool-kind.ts';
 
 /** The most turn rows one answer carries (the newest); `turnsTotal` counts them all. */
 export const TURNS_SHOWN = 400;
+/** The costliest turns one answer names, whatever turn they were. */
+export const COSTLIEST_SHOWN = 25;
 /** The curves a chart draws: the ferrets with the largest context, one chart colour each (the theme has six). */
 export const GROWTH_SERIES_SHOWN = 6;
 /** The newest compactions an answer marks and names (a chart with more is unreadable); `compactionsTotal` counts them all. */
@@ -176,7 +178,9 @@ export function assembleContext(input: {
   let window: number | null = null;
   const rows: ContextTurn[] = [];
   const compactions: ContextCompaction[] = [];
+  const costly: ContextTurn[] = [];
   for (const { member, fold } of folded) {
+    for (const turn of [...fold.costly, ...fold.turns]) if (turn.calls > 0) costly.push(turnRow(member.id, turn));
     totals.calls += fold.totals.calls;
     totals.turns += fold.totals.turns;
     totals.inCache += fold.totals.inCache;
@@ -248,6 +252,9 @@ export function assembleContext(input: {
     compactions: compactions.slice(-COMPACTIONS_SHOWN),
     compactionsTotal: compactions.length,
     turns: shownTurns,
+    costliest: costly
+      .sort((a, b) => (b.costUsdMicros ?? -1) - (a.costUsdMicros ?? -1) || Date.parse(a.at) - Date.parse(b.at))
+      .slice(0, COSTLIEST_SHOWN),
     turnsTotal: totals.turns,
     tools: toolsOf(folded),
     fixedLoad: input.fixedLoad,

@@ -5,6 +5,7 @@ import { ContextAnalysisSchema, type ContextMember } from '../../../contract/ind
 import {
   assembleContext,
   COMPACTIONS_SHOWN,
+  COSTLIEST_SHOWN,
   type Folded,
   GROWTH_SERIES_SHOWN,
   TURNS_SHOWN,
@@ -324,5 +325,29 @@ describe('a pack of hundreds of ferrets', () => {
       ),
     );
     expect(many.growth.misses.length).toBe(200);
+  });
+});
+
+describe('the costliest turns of a scope', () => {
+  test('are the dearest of every ferret, costliest first, bounded, and name turns the newest rows no longer reach', () => {
+    const long = folded(
+      'lead',
+      Array.from({ length: KEPT_TURNS + 30 }, (_, n) => [
+        message(n * 4, 'user', 100),
+        usage(n * 4 + 1, { messageId: `u${String(n)}`, input: n === 2 ? 9_000_000 : 100 }),
+      ]).flat(),
+    );
+    const other = folded('kid', [message(0, 'user', 100), usage(1, { messageId: 'k1', input: 500_000 })]);
+    const answer = assemble([long, other]);
+    expect(answer.turns.length).toBeLessThanOrEqual(TURNS_SHOWN);
+    expect(answer.turns.some(row => row.ferret === 'lead' && row.n === 3)).toBe(false);
+    expect(answer.costliest.length).toBeLessThanOrEqual(COSTLIEST_SHOWN);
+    expect<unknown>(answer.costliest.slice(0, 2).map(row => [row.ferret, row.n])).toEqual([
+      ['lead', 3],
+      ['kid', 1],
+    ]);
+    const costs = answer.costliest.map(row => row.costUsdMicros ?? -1);
+    expect([...costs].sort((a, b) => b - a)).toEqual(costs);
+    expect(ContextAnalysisSchema.parse(answer)).toEqual(answer);
   });
 });

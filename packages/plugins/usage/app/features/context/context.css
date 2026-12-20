@@ -1,6 +1,6 @@
 /* THE CONTEXT VIEW. Tokens only: every colour, size and radius is the design system's; nothing here invents one. Dense, no boxes,
    hairlines between sections, tabular figures, and the page is written for 390 px first (the wide columns appear from a container
-   of 720 px, never from the window). */
+   of 640 px (a 720 px side pane is 688 px inside its padding), never from the window). */
 .ctx {
   container-type: inline-size;
   padding: var(--gap-md) var(--gap-md) var(--flow-5);
@@ -110,7 +110,7 @@
   min-width: 0;
   font-size: var(--text-xs);
 }
-@container (min-width: 720px) {
+@container (min-width: 640px) {
   .ctx-vt .ctx-hint {
     order: 0;
     flex: 1;
@@ -189,10 +189,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@container (min-width: 720px) {
+@container (min-width: 640px) {
   .ctx-kpis {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     border-bottom: 1px solid var(--border);
+  }
+  .ctx-kpi:nth-child(n + 5) {
+    border-top: 1px solid var(--divider-color);
   }
   .ctx-kpi {
     border-bottom: 0;
@@ -202,7 +205,7 @@
   .ctx-kpi:nth-child(2n) {
     padding-left: var(--gap-md);
   }
-  .ctx-kpi:first-child {
+  .ctx-kpi:nth-child(4n + 1) {
     border-left: 0;
     padding-left: 0;
   }
@@ -211,6 +214,19 @@
   }
   .ctx-kpi-v {
     font-size: 19px;
+  }
+}
+/* seven figures in one row need about 800 px: a 720 px side pane (688 inside) shows two rows of four instead of cutting text */
+@container (min-width: 800px) {
+  .ctx-kpis {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .ctx-kpi:nth-child(n + 5) {
+    border-top: 0;
+  }
+  .ctx-kpi:nth-child(4n + 1):not(:first-child) {
+    border-left: 1px solid var(--divider-color);
+    padding-left: var(--gap-md);
   }
 }
 
@@ -300,7 +316,7 @@
 .ctx-wide {
   display: none;
 }
-@container (min-width: 720px) {
+@container (min-width: 640px) {
   .ctx-t th.ctx-wide {
     display: table-cell;
   }
@@ -378,7 +394,7 @@
   width: 150px;
   max-width: 150px;
 }
-@container (min-width: 720px) {
+@container (min-width: 640px) {
   .ctx-narrow {
     max-width: 620px;
   }
@@ -386,7 +402,7 @@
 .ctx-ctx {
   width: 40%;
 }
-@container (min-width: 720px) {
+@container (min-width: 640px) {
   .ctx-ctx {
     width: 14%;
   }
@@ -397,7 +413,7 @@
   gap: var(--gap-md) var(--flow-5);
   grid-template-columns: minmax(0, 1fr);
 }
-@container (min-width: 720px) {
+@container (min-width: 640px) {
   .ctx-detail {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
@@ -429,6 +445,10 @@
   min-width: 0;
 }
 
+.ctx-order {
+  display: flex;
+  margin: var(--gap-sm) 0;
+}
 .ctx-sub {
   margin: var(--gap-md) 0 0;
   font-size: var(--text-xs);
@@ -598,7 +618,7 @@
   padding-left: 16px;
   font-variant-numeric: tabular-nums;
 }
-@container (min-width: 720px) {
+@container (min-width: 640px) {
   .ctx-ins li {
     flex-direction: row;
     justify-content: space-between;
@@ -646,4 +666,24 @@
 }
 .ctx-range b.ctx-warn {
   background: var(--warn);
+}
+
+/* the fixed-load table has long names and a unit in its last column: on a phone every cell may wrap instead of widening the page */
+.ctx-t.ctx-fixed th,
+.ctx-t.ctx-fixed td {
+  white-space: normal;
+  line-height: 1.3;
+}
+.ctx-t.ctx-fixed td {
+  height: auto;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+/* the turns table is the widest (about 810 px with its wide columns): below that a pane keeps the phone columns, though the other tables go wide earlier */
+@container (max-width: 839px) {
+  .ctx-t.ctx-turns th.ctx-wide,
+  .ctx-t.ctx-turns td.ctx-wide {
+    display: none;
+  }
 }

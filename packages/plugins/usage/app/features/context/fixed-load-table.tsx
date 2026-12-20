@@ -37,7 +37,7 @@ export function FixedLoadTable({ analysis }: { readonly analysis: ContextAnalysi
   const first = fixedLoad.firstRequest;
   return (
     <div data-context-fixed="">
-      <table className="ctx-t ctx-narrow">
+      <table className="ctx-t ctx-narrow ctx-fixed">
         <thead>
           <tr>
             <th>Loaded at start · {name}</th>

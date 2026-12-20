@@ -614,3 +614,50 @@ describe('usage#0 Context panel · suggest a lesson', () => {
     }
   });
 });
+
+describe('usage#0 Context panel · costliest turns first', () => {
+  it('lists the daemon’s costliest turns of a pack of 12 000, which the newest rows do not reach', async () => {
+    const view = await mount(
+      <ContextPanel
+        client={fakeClient({ [ROUTE]: () => bigPackAnalysis() })}
+        subject={bigPackAnalysis().ferret}
+        now={() => NOW}
+      />,
+    );
+    try {
+      const turns = view.container.querySelector('[data-context-turns]') as HTMLElement;
+      expect(turns.querySelectorAll('tbody tr')).toHaveLength(50);
+      const costliest = turns.querySelector('[data-segment="costliest"]') as HTMLButtonElement;
+      await interact(() => costliest.click());
+      const rows = [...view.container.querySelectorAll('[data-context-turns] tbody tr')];
+      expect(rows).toHaveLength(25);
+      expect(text(rows[0] as HTMLElement)).toContain('$9.00');
+      expect(text(view.container.querySelector('[data-context-turns-note]') as HTMLElement)).toContain(
+        'The 25 costliest of 12000 turns, costliest first.',
+      );
+      expect(view.container.querySelector('.ctx-more')).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · compaction labels on a narrow chart', () => {
+  it('gives each label its own row where lines are close, so none overlaps', async () => {
+    const view = await mount(
+      <ContextPanel
+        client={fakeClient({ [ROUTE]: () => bigPackAnalysis() })}
+        subject={bigPackAnalysis().ferret}
+        now={() => NOW}
+      />,
+    );
+    try {
+      const labels = [...view.container.querySelectorAll('[data-compaction-label]')];
+      expect(labels.length).toBeGreaterThan(0);
+      const spots = labels.map(label => `${label.getAttribute('x')}/${label.getAttribute('y')}`);
+      expect(new Set(spots).size).toBe(spots.length);
+    } finally {
+      view.unmount();
+    }
+  });
+});

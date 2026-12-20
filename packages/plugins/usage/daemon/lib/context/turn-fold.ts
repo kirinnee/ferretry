@@ -7,6 +7,7 @@ import { inheritedCall, inheritedEvent } from './call-ownership.ts';
 import {
   type FerretFold,
   KEPT_COMPACTIONS,
+  KEPT_COSTLY,
   KEPT_ITEMS,
   KEPT_MISSES,
   KEPT_PENDING_CALLS,
@@ -49,6 +50,14 @@ function thinned(points: [number, number][]): [number, number][] {
   return merged;
 }
 
+/** A turn leaving the kept rows stays in the costly list when it is among the {@link KEPT_COSTLY} dearest seen. */
+function rememberCostly(fold: FerretFold, turn: TurnDraft): void {
+  if (turn.calls === 0) return;
+  fold.costly.push(turn);
+  fold.costly.sort((a, b) => b.costMicros - a.costMicros || a.n - b.n);
+  if (fold.costly.length > KEPT_COSTLY) fold.costly.length = KEPT_COSTLY;
+}
+
 function startTurn(fold: FerretFold, at: number): TurnDraft {
   fold.totals.turns += 1;
   fold.open = true;
@@ -76,7 +85,7 @@ function startTurn(fold: FerretFold, at: number): TurnDraft {
     toolCalls: 0,
   };
   fold.turns.push(turn);
-  if (fold.turns.length > KEPT_TURNS) fold.turns.shift();
+  if (fold.turns.length > KEPT_TURNS) rememberCostly(fold, fold.turns.shift() as TurnDraft);
   return turn;
 }
 

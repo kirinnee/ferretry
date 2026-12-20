@@ -46,8 +46,8 @@ const turn = (
 export const contextAnalysis = (
   scope: 'pack' | 'self' = 'pack',
   patch: Partial<ContextAnalysis> = {},
-): ContextAnalysis =>
-  ContextAnalysisSchema.parse({
+): ContextAnalysis => {
+  const built = ContextAnalysisSchema.parse({
     v: 1,
     ferret: IDS.mara,
     scope,
@@ -136,6 +136,7 @@ export const contextAnalysis = (
       turn(IDS.mara, 3, 100, { contextAfter: 61_000, added: -52_000 }),
     ],
     turnsTotal: 6,
+    costliest: [],
     tools: [
       { tool: 'Read', server: null, calls: 58, errors: 0, returned: est(214_000), sharePercent: 52 },
       { tool: 'Bash', server: null, calls: 71, errors: 3, returned: est(186_000), sharePercent: 34 },
@@ -254,6 +255,14 @@ export const contextAnalysis = (
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,
     ...patch,
   });
+  // The costliest turns, costliest first, unless the case names its own.
+  return patch.costliest === undefined
+    ? {
+        ...built,
+        costliest: [...built.turns].sort((x, y) => (y.costUsdMicros ?? -1) - (x.costUsdMicros ?? -1)).slice(0, 25),
+      }
+    : built;
+};
 
 /**
  * A pack of 340 ferrets (40 live, 300 ended): the answer the daemon gives is bounded, so only 6 curves, the newest 6 of 90
@@ -294,5 +303,9 @@ export const bigPackAnalysis = (): ContextAnalysis => {
     compactionsTotal: 90,
     turns: Array.from({ length: 400 }, (_, n) => turn(ids[n % 40] as FerretId, 1 + Math.floor(n / 40), n)),
     turnsTotal: 12_000,
+    // The dearest turns are old ones the newest 400 rows do not reach.
+    costliest: Array.from({ length: 25 }, (_, n) =>
+      turn(ids[41 + n] as FerretId, 7, 3 + n, { costUsdMicros: 9_000_000 - n * 100_000 }),
+    ),
   });
 };
