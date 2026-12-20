@@ -53,8 +53,20 @@ const WAITING_MAX = 16;
 const closedLines = (text: string, final: boolean): readonly string[] =>
   splitVoice(text, { final }).flatMap(piece => (piece.kind === 'voice' && !piece.open ? [piece.text] : []));
 
+/** A machine-voice chat stream speaks what its ferret's tail says (V-3): the stop of that following, or `undefined` when this stream follows none. */
+export function followTail(
+  parts: { readonly tail?: TailFeed | undefined } & Pick<TailSpeakHost, 'clock' | 'streamId' | 'log'>,
+  start: { readonly reply?: string | undefined } | undefined,
+  ferretId: string,
+  out: TailSpeakHost['out'],
+): (() => void) | undefined {
+  if (parts.tail === undefined || start?.reply !== 'machine') return undefined;
+  const { tail, clock, streamId, log } = parts;
+  return startTailSpeak({ tail, ferretId, out, clock, streamId, log });
+}
+
 /** Starts following the ferret. Returns the stop: after it nothing more is said and the feed is let go. */
-export function startTailSpeak(host: TailSpeakHost): () => void {
+function startTailSpeak(host: TailSpeakHost): () => void {
   const abort = new AbortController();
   let waiting: Waiting[] = [];
   let following: TailReader | undefined;

@@ -18,6 +18,8 @@ import { stopWatch } from '../../../contract/index.ts';
 import { approvedWatch } from './approval.ts';
 import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
+import { endFacts } from './window-end.ts';
+import type { WindowEnds } from './window-ends.ts';
 import { countsForTick, plan, settle } from './step.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
@@ -31,6 +33,8 @@ export interface TimerDeps {
   readonly runner: ProbeRunner;
   readonly clock: Clock;
   readonly wake: WakeSender;
+  /** Tells the board and the lead how an ended window ended (E14): called each fire for what is still waiting. */
+  readonly ends: Pick<WindowEnds, 'deliver'>;
   /** The decision API and the cheap model (E13): asked only when the fixed rules leave a doubt. */
   readonly filters: Pick<WatchFilters, 'ask'>;
   /** Whether the lead ferret still exists. */
@@ -49,13 +53,22 @@ export class WatchTimer {
   /** Starts every probe that is due and returns; `settled()` waits for them. */
   async tick(): Promise<void> {
     await this.retryWakes();
+    await this.deps.ends.deliver();
     const now = this.deps.clock.now();
     const rows = await this.deps.store.active(WATCH_LIST_LIMIT);
     for (const row of rows) {
       if (this.#flying.has(row.task)) continue;
       const step = plan(row.spec, row.stats, now);
       if (step.kind === 'end') {
-        await this.deps.store.finish(row.task, row, 'ended', row.stats);
+        // The grid has no tick left, but a window ends when it PASSES: until then the watch idles, and a stop still counts as one.
+        const facts = endFacts(row.spec, now, row.stats);
+        if (facts === undefined) continue;
+        await this.deps.store.finish(row.task, row, 'ended', row.stats, {
+          facts,
+          lead: row.lead,
+          notify: true,
+          at: now,
+        });
         continue;
       }
       if (step.kind !== 'run') continue;
@@ -113,7 +126,12 @@ export class WatchTimer {
     if (approved === undefined) return;
     if (!(await this.deps.leadExists(approved.lead))) {
       // Nobody to wake: the watch cannot do its one job. It stops, with the stop recorded (Part D's `stopWatch`).
-      await this.deps.store.finish(row.task, row, 'stopped', stopWatch(row.stats, this.deps.clock.now()));
+      // Nobody to wake: the board is still told (it finishes the watch task), and nobody is messaged.
+      const now = this.deps.clock.now();
+      const stopped = stopWatch(row.stats, now);
+      const facts = endFacts(row.spec, now, stopped);
+      const end = facts === undefined ? undefined : { facts, lead: approved.lead, notify: false, at: now };
+      await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
       return;
     }
     const run = await this.deps.runner.run(approved, control.signal);

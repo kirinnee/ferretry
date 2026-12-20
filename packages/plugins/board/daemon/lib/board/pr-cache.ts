@@ -55,6 +55,10 @@ export interface PrObservation {
   readonly checksSha?: string | undefined;
   /** When the PR was opened; `null` or absent when GitHub did not say. */
   readonly createdAt?: string | null;
+  /** The branch the PR was opened from; absent when GitHub did not say (the cached one stays). */
+  readonly headRef?: string | undefined;
+  /** The branch the PR merges into as of this poll; absent when GitHub did not say (the cached one stays). */
+  readonly baseRef?: string | undefined;
   /** What the PR changed; absent when GitHub's file list could not say (the cached one, if any, stays). */
   readonly changes?: PrChangeKind | undefined;
   /** The PR's head commit as of this poll; absent when GitHub did not say. A kind is kept only for the same commit. */
@@ -144,6 +148,8 @@ const factsDiffer = (before: PrLink, after: PrLink): boolean =>
   (before.createdAt ?? null) !== (after.createdAt ?? null) ||
   before.changes !== after.changes ||
   before.changesRevision !== after.changesRevision ||
+  before.headRefName !== after.headRefName ||
+  before.baseRefName !== after.baseRefName ||
   before.releasedIn !== after.releasedIn;
 
 const withoutChanges = ({ changes: _kind, changesRevision: _at, checksRevision: _checks, ...rest }: PrLink): PrLink =>
@@ -194,6 +200,8 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
             ? {}
             : { createdAt: observed.createdAt ?? pr.createdAt ?? null }),
           ...changesAfter(pr, observed),
+          ...(observed.headRef === undefined ? {} : { headRefName: observed.headRef }),
+          ...(observed.baseRef === undefined ? {} : { baseRefName: observed.baseRef }),
           mergedAt: merged ? observed.mergedAt : null,
           mergeSha: merged ? observed.mergeSha : null,
           releasedIn: merged ? releasedIn : null,
