@@ -45,3 +45,24 @@ export type LinkRelayDirectory = (signal?: AbortSignal) => Promise<LinkRelayAdve
 export type LinkRelayDirectoryFactory = (
   fetcher: (url: string, init?: RequestInit) => Promise<Response>,
 ) => LinkRelayDirectory;
+
+/** A folder the owner of a linked machine allowed, as that machine tells it: never its path. */
+export interface LinkOfferedFolder {
+  readonly name: string;
+  readonly harness: readonly string[];
+  /** Whether an unattended (`auto`) ferret may start there. */
+  readonly auto: boolean;
+}
+
+/** A harness sign-in that lives on the linked machine: its name, never a credential. */
+export interface LinkHostLogin {
+  readonly harness: string;
+  readonly name: string;
+  readonly signedIn: boolean;
+}
+
+/** What a linked host says it offers: what its owner typed there (`fyd tails allow`) and the logins it has. */
+export interface LinkHostOffer {
+  readonly folders: readonly LinkOfferedFolder[];
+  readonly logins: readonly LinkHostLogin[];
+}

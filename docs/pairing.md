@@ -695,6 +695,25 @@ what `full` needs: the machine, or a device that holds every capability (with it
 4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**
    (`4403`); it cannot renew a lease it no longer holds.
 
+### What the linked machine allows
+
+Nothing is allowed on a linked machine until its owner types it **there**:
+
+- `fyd tails allow <folder> --harness claude-code [--auto] [--name <name>]`: a ferret may be started in that folder. `--auto`
+  also allows unattended ferrets. The folder's real path is kept; it is refused inside the Ferretry home or a harness home,
+  **and as a parent of one** (so not `~` and not `/`). Allowing the same folder again replaces what was allowed for it.
+- `fyd tails deny <folder or name>` takes it back; `fyd tails allowed` shows the list and the logins.
+
+The list is `allow.json`, `0600` beside the host key, and it is given to **one daemon**: `allow` needs a pairing first, and
+after pairing with another daemon the old list allows nothing, and a link still running to the earlier daemon ends itself
+the next time it is asked what is offered. Two commands at once take turns. No bus method writes it, and a file anybody else could have written
+allows nothing. The daemon can ask what is offered (`tails.offer`): folder **names** and login **names** (with whether they
+look signed in), never a path or a credential.
+
+**What this does not protect.** An allowed folder is where an agent starts, not a sandbox: a ferret there can do what the
+host's user can, including editing `allow.json`. A separate OS user for the host is the boundary. Starting ferrets on a
+linked machine is not built yet, and nothing on the daemon asks `tails.offer` yet.
+
 The Tail host on **this** machine is paired by the admin token over the local listener (`POST /v1/hosts/local`, decided only by
 `arrivedOnHost`: how the call arrived, never a peer address or a header). The same key answers the host already paired.
 
