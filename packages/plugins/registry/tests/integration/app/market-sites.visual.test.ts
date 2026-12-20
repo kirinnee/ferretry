@@ -72,8 +72,13 @@ async function capture(tab: Page, name: string): Promise<void> {
   for (const action of await tab
     .locator('[data-site-review], [data-site-save], [data-site-copy], [data-site-remove-confirm]')
     .all()) {
+    await action.scrollIntoViewIfNeeded();
     const box = await action.boundingBox();
     expect(box !== null && box.width > 0, `${name}: action fits`).toBe(true);
+    expect(
+      box !== null && box.y >= 0 && box.y + box.height <= (tab.viewportSize()?.height ?? 0),
+      `${name}: whole action visible`,
+    ).toBe(true);
     if (tab.viewportSize()?.width === 390) expect(box?.height ?? 0, `${name}: touch target`).toBeGreaterThanOrEqual(44);
   }
   if (shots !== '') await tab.screenshot({ path: join(shots, `${name}.png`), fullPage: true });

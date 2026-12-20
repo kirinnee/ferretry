@@ -161,7 +161,8 @@ describe('Make a site sheet', () => {
     expect(folder.writes).toEqual(preview.files);
     expect(fake.calls).toHaveLength(1);
     expect(text()).toContain('Saved 4 files in market-site');
-    expect(text()).toContain('five hosting steps are in README.md');
+    expect(text()).toContain('five hosting steps');
+    expect(text()).toContain('Registry guide (docs/registry.md)');
     await view.unmount();
   });
   it('shows the refusal and every conflicting name while leaving the directory alone', async () => {

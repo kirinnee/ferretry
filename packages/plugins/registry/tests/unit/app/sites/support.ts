@@ -24,7 +24,7 @@ export async function sitePreview(): Promise<MakeSitePreview> {
     { path: 'ferretry-registry.json', text: '{"fake":"signed export fixture"}\n' },
     {
       path: 'README.md',
-      text: '# Host your site\n1. Save the folder.\n2. Commit it.\n3. Enable Pages.\n4. Keep v0.1/servers.\n5. Add its public address.\n',
+      text: '# MCP servers, in the standard registry format\n\nThis fake folder lists 2 MCP servers under io.github.kirin/.\n\nv0.1/servers is the list.\nferretry-registry.json carries skills too.\nPer-server pages are not here.\n\nPut this folder on a static host, then add its address in Ferretry.\n',
     },
   ];
   files.push({ path: '.ferretry-site.json', text: await siteLedgerText(files) });

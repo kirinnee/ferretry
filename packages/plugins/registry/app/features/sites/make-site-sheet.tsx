@@ -136,7 +136,8 @@ export function MakeSiteSheet({
       )}
       {notice?.startsWith('Saved ') ? (
         <p className="m-0 text-meta text-muted">
-          The five hosting steps are in README.md in this folder. They cover GitHub Pages and other static hosts.
+          For the five hosting steps, see “Putting the folder on a static host” in the Registry guide
+          (docs/registry.md).
         </p>
       ) : null}
     </>
