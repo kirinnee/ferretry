@@ -1,11 +1,10 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import type { Outage } from '../../contract/outages.ts';
 import {
   beginOutage,
   downMsBetween,
-  endedDisorderly,
   endOutage,
-  hasNetworkSign,
   markPickedUp,
   NETWORK_SIGN_WINDOW_MS,
   NetworkWitness,
@@ -14,134 +13,126 @@ import {
   type PickupCandidate,
   pickupOrder,
   pickupRefusal,
-  PROGRESS_SLACK_MS,
-  providerHostsOf,
+  pickupSendId,
+  silenceFloorOf,
+  verdictOf,
 } from '../../daemon/lib/outage.ts';
 
-const T = 1_000_000;
-const outage = { since: T, until: T + 600_000, pickedUp: [] as string[] };
-const owed: PickupCandidate = {
-  id: 'f1',
-  lead: false,
-  autonomous: true,
-  alive: true,
-  lastProgressMs: T - 1,
-  disorderly: true,
-};
-
-describe('a network sign in a transcript log', () => {
-  it('should see an error record that names the network, from either harness', () => {
-    should(hasNetworkSign('[10:00:01] system/error: ECONNRESET: socket hang up')).be.true();
-    should(hasNetworkSign('system/error: stream disconnected before completion: error sending request')).be.true();
+describe('the verdict of two probes', () => {
+  it('should be online when ANY host replied, whatever the other did', () => {
+    should(verdictOf(['failed', 'answered'])).equal('online');
+    should(verdictOf(['unclear', 'answered'])).equal('online');
+    should(verdictOf(['answered', 'answered'])).equal('online');
   });
 
-  it('should not count a network word in a message, or an error that is not about the network', () => {
-    should(hasNetworkSign('assistant/message: the fetch failed because ECONNRESET')).be.false();
-    should(hasNetworkSign('system/error: rate_limit: slow down')).be.false();
-    should(hasNetworkSign('')).be.false();
+  it('should be offline only when every host failed at the connection', () => {
+    should(verdictOf(['failed', 'failed'])).equal('offline');
   });
 
-  it('should read a continuation line as part of its own event', () => {
-    should(hasNetworkSign('assistant/message: hi\n    system/error: ENOTFOUND')).be.false();
-    should(hasNetworkSign('system/error: other\n    ENOTFOUND')).be.false();
+  it('should be unknown when a host proved nothing, or none was asked', () => {
+    should(verdictOf(['failed', 'unclear'])).equal('unknown');
+    should(verdictOf(['unclear', 'unclear'])).equal('unknown');
+    should(verdictOf([])).equal('unknown');
   });
 });
 
-describe('a turn that ended the way only an outage explains', () => {
-  it('should hold for a network error as the newest event', () => {
-    should(endedDisorderly('assistant/message: x\nsystem/error: ETIMEDOUT: timed out')).be.true();
-  });
-
-  it('should not hold when something came after the error, or the error is not the network', () => {
-    should(endedDisorderly('system/error: ETIMEDOUT\nassistant/message: ok')).be.false();
-    should(endedDisorderly('system/error: rate_limit: slow')).be.false();
-  });
-
-  it('should hold for a turn that started and never ended (Codex), not for one that ended', () => {
-    should(endedDisorderly('system/turn: started\nassistant/tool-call: x')).be.true();
-    should(endedDisorderly('system/turn: started\nsystem/turn: completed')).be.false();
-    should(endedDisorderly('assistant/message: only words')).be.false();
-  });
-
-  it('should not hold for an empty log', () => {
-    should(endedDisorderly('')).be.false();
-  });
-});
-
-describe('two ferrets with a network sign', () => {
-  it('should be two only inside a minute, and never one ferret twice', () => {
+describe('two network signs', () => {
+  it('should need two DIFFERENT ferrets inside a minute, and keep only the last minute', () => {
     const witness = new NetworkWitness();
     should(witness.see('a', 0)).be.false();
     should(witness.see('a', 10_000)).be.false();
     should(witness.see('b', 20_000)).be.true();
-    should(witness.see('c', NETWORK_SIGN_WINDOW_MS * 3)).be.false();
+    // Both are older than a minute now: only the newest sign is left to count.
+    should(witness.see('c', 20_000 + NETWORK_SIGN_WINDOW_MS + 1)).be.false();
+    should(witness.see('d', 20_000 + NETWORK_SIGN_WINDOW_MS + 2)).be.true();
   });
 });
 
-describe('the host a ferret talks to', () => {
-  it('should be the one its harness names, and none when it names none', () => {
-    should(providerHostsOf('api.example.com')).eql(['api.example.com']);
-    should(providerHostsOf(undefined)).eql([]);
-  });
-});
+describe('the outages', () => {
+  const open: Outage = { since: 100, pickedUp: [] };
 
-describe('the outage record', () => {
-  it('should begin once, end once and keep the newest few', () => {
-    const one = beginOutage([], 5);
-    should(beginOutage(one, 9)).equal(one);
-    should(openOutage(one)?.since).equal(5);
-    const ended = endOutage(one, 50);
-    should(openOutage(ended)).be.undefined();
-    should(ended[0]?.until).equal(50);
-    should(endOutage(ended, 99)[0]?.until).equal(50);
-    let many: readonly ReturnType<typeof beginOutage>[number][] = [];
-    for (let i = 0; i < OUTAGES_KEPT + 5; i++) many = endOutage(beginOutage(many, i * 10), i * 10 + 1);
-    should(many.length).equal(OUTAGES_KEPT);
+  it('should open one outage, never a second while one is open', () => {
+    const first = beginOutage([], 100);
+    should(first).eql([open]);
+    should(beginOutage(first, 200)).equal(first);
+    should(openOutage(first)).eql(open);
   });
 
-  it('should never end before it began', () => {
-    should(endOutage([{ since: 100, pickedUp: [] }], 40)[0]?.until).equal(100);
+  it('should keep only the newest outages', () => {
+    const many = Array.from({ length: OUTAGES_KEPT }, (_, i) => ({ since: i, until: i + 1, pickedUp: [] }));
+    const next = beginOutage(many, 999);
+    should(next).have.length(OUTAGES_KEPT);
+    should(next.at(-1)?.since).equal(999);
   });
 
-  it('should mark a ferret picked up once, on its own outage only', () => {
-    const list = [outage, { since: 5, until: 6, pickedUp: [] }];
-    const marked = markPickedUp(markPickedUp(list, T, ['f1']), T, ['f1', 'f2']);
-    should(marked[0]?.pickedUp).eql(['f1', 'f2']);
-    should(marked[1]?.pickedUp).eql([]);
+  it('should end the open one, and answer the same array when none is open', () => {
+    should(endOutage([open], 150)).eql([{ since: 100, until: 150, pickedUp: [] }]);
+    should(endOutage([open], 50)).eql([{ since: 100, until: 100, pickedUp: [] }]);
+    const closed = [{ since: 1, until: 2, pickedUp: [] }];
+    should(endOutage(closed, 9)).equal(closed);
   });
 
-  it('should add up the down time inside a window, an open outage counted to now', () => {
-    const list = [
-      { since: 100, until: 200, pickedUp: [] },
-      { since: 900, pickedUp: [] },
+  it('should mark a ferret once, and answer the same array when it already is', () => {
+    const marked = markPickedUp([open], 100, 'f1');
+    should(marked).eql([{ since: 100, pickedUp: ['f1'] }]);
+    should(markPickedUp(marked, 100, 'f1')).equal(marked);
+    should(markPickedUp(marked, 7, 'f2')).equal(marked);
+  });
+
+  it('should say when the last outage ended: the floor of every silence', () => {
+    should(silenceFloorOf([])).be.undefined();
+    should(silenceFloorOf([open])).be.undefined();
+    should(silenceFloorOf([{ since: 1, until: 50, pickedUp: [] }, { since: 60, until: 70, pickedUp: [] }, open])).equal(
+      70,
+    );
+  });
+
+  it('should count the milliseconds an outage covers inside a window', () => {
+    const outages = [
+      { since: 10, until: 20, pickedUp: [] },
+      { since: 50, pickedUp: [] },
     ];
-    should(downMsBetween(list, 150, 1000, 950)).equal(50 + 50);
-    should(downMsBetween(list, 300, 800, 950)).equal(0);
+    should(downMsBetween(outages, 0, 100, 60)).equal(20);
+    should(downMsBetween(outages, 15, 55, 60)).equal(10);
+    should(downMsBetween(outages, 70, 80, 60)).equal(0);
+  });
+
+  it('should name the send of one ferret for one outage the same way every time', () => {
+    should(pickupSendId(open, 'f1')).equal('outage-100-f1');
   });
 });
 
-describe('who is owed the pick-up', () => {
-  it('should owe one to an autonomous, live ferret cut before the outage with a turn the outage explains', () => {
-    should(pickupRefusal(outage, owed)).be.undefined();
-    should(pickupRefusal(outage, { ...owed, lastProgressMs: T + PROGRESS_SLACK_MS })).be.undefined();
+describe('who is owed a pick-up', () => {
+  const outage: Outage = { since: 1_000, until: 2_000, pickedUp: ['done'] };
+  const cut: PickupCandidate = {
+    id: 'f1',
+    autonomous: true,
+    ended: false,
+    relaunched: false,
+    lastProgressMs: 999,
+  };
+
+  it('should owe a live autonomous ferret whose last progress was before the outage', () => {
+    should(pickupRefusal(outage, cut)).be.undefined();
   });
 
-  it('should refuse each thing that is not proved', () => {
-    should(pickupRefusal({ ...outage, pickedUp: ['f1'] }, owed)).match(/already/u);
-    should(pickupRefusal(outage, { ...owed, autonomous: false })).match(/person drives/u);
-    should(pickupRefusal(outage, { ...owed, alive: false })).match(/not alive/u);
-    should(pickupRefusal(outage, { ...owed, lastProgressMs: undefined })).match(/could not be read/u);
-    should(pickupRefusal(outage, { ...owed, lastProgressMs: T + PROGRESS_SLACK_MS + 1 })).match(/after the outage/u);
-    should(pickupRefusal(outage, { ...owed, disorderly: false })).match(/did not end/u);
+  it('should refuse every ferret the outage did not cut, and say why', () => {
+    should(pickupRefusal(outage, { ...cut, id: 'done' })).match(/already/u);
+    should(pickupRefusal(outage, { ...cut, autonomous: false })).match(/person/u);
+    should(pickupRefusal(outage, { ...cut, ended: true })).match(/stopped or finished/u);
+    should(pickupRefusal(outage, { ...cut, relaunched: true })).match(/launch/u);
+    should(pickupRefusal(outage, { ...cut, lastProgressMs: undefined })).match(/could not be read/u);
+    should(pickupRefusal(outage, { ...cut, lastProgressMs: 1_000 })).match(/progress after/u);
+    should(pickupRefusal(outage, { ...cut, lastProgressMs: 1_500 })).match(/progress after/u);
   });
 
-  it('should order leads first, then by id', () => {
-    const order = pickupOrder(outage, [
-      { ...owed, id: 'b' },
-      { ...owed, id: 'c', lead: true },
-      { ...owed, id: 'a' },
-      { ...owed, id: 'z', disorderly: false },
-    ]);
-    should(order).eql(['c', 'a', 'b']);
+  it('should list the owed in id order', () => {
+    should(
+      pickupOrder(outage, [
+        { ...cut, id: 'b' },
+        { ...cut, id: 'done' },
+        { ...cut, id: 'a' },
+      ]),
+    ).eql(['a', 'b']);
   });
 });

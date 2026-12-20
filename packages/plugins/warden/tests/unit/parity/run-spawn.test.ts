@@ -33,7 +33,6 @@ function recordingSubsystem(): { readonly subsystem: WardenSubsystem; readonly r
     leave: unreached,
     nudgeSweep: unreached,
     launched: unreached,
-    hookReported: unreached,
     stopping: unreached,
     arm: unreached,
   };

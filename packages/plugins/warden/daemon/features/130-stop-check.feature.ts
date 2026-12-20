@@ -15,7 +15,7 @@ function register({
   currentConfig,
   late,
 }: Pick<WardenContext, 'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'ladderHeld' | 'boundedHold' | 'currentConfig'> & {
-  readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop'>;
+  readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop' | 'outage'>;
 }) {
   const stopCheck = new WardenStopCheck({
     allowed: async () => {
@@ -49,6 +49,8 @@ function register({
         if (checkingStops || stopped() || stopCheck.watching === 0) return;
         checkingStops = true;
         try {
+          // THE OUTAGE GATE: while the internet is down a stop is neither looked at again nor spent; its watch waits for the first tick after.
+          if ((await late.outage.offline()) || stopped()) return;
           await late.loop.exclusive(async () => await stopCheck.check());
         } catch (error) {
           kernel.log.warn('warden: a stop check failed', { error: String(error) });

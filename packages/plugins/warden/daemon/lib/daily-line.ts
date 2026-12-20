@@ -8,7 +8,7 @@
  */
 import type { Outage } from '../../contract/outages.ts';
 import type { WardenAction, WardenActionKind } from './protocol.ts';
-import { downMsBetween } from './outage.ts';
+import { downMsBetween, OUTAGES_KEPT } from './outage.ts';
 import type { MachineRaise } from './machine-notices.ts';
 
 const OWNER_ZONE = 'America/Los_Angeles';
@@ -88,11 +88,14 @@ export function dailyLine(facts: DayFacts): MachineRaise | undefined {
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
   const down = downMsBetween(facts.outages, facts.start, facts.end, facts.nowMs);
+  // The ledger keeps the newest outages only: once it is full and its oldest begins after the day did, an older outage of that day may be gone.
+  const capped =
+    facts.outages.length >= OUTAGES_KEPT && (facts.outages[0]?.since ?? Number.POSITIVE_INFINITY) > facts.start;
   if (counts.size === 0 && down === 0) return undefined;
   const did = [...counts].map(([word, count]) => `${word} ${count}`);
   const said = [
     did.length === 0 ? undefined : `Warden ${did.join(', ')}.`,
-    down === 0 ? undefined : `The internet was down for ${shortSpan(down)}.`,
+    down === 0 ? undefined : `The internet was down for ${capped ? 'at least ' : ''}${shortSpan(down)}.`,
   ].filter(part => part !== undefined);
   const when = WORDS.format(new Date(facts.start));
   return {

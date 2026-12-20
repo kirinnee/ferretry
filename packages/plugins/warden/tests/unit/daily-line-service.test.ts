@@ -2,89 +2,96 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { Outage } from '../../contract/outages.ts';
 import { DailyLineService } from '../../daemon/lib/daily-line-service.ts';
-import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from '../../daemon/lib/machine-notices.ts';
+import type { MachineRaise } from '../../daemon/lib/machine-notices.ts';
 import type { WardenAction } from '../../daemon/lib/protocol.ts';
 
 const NOW = Date.parse('2026-12-20T09:00:00.000Z');
-const NUDGE = {
-  at: '2026-12-19T10:00:00.000Z',
-  sessionId: 's',
-  action: 'nudge',
-  outcome: 'done',
-  by: 'warden',
-  detail: 'x',
-} as WardenAction;
+const nudgeAt = (at: string): WardenAction =>
+  ({ at, sessionId: 's', action: 'nudge', outcome: 'done', by: 'warden', detail: 'x' }) as WardenAction;
+const NUDGE = nudgeAt('2026-12-19T10:00:00.000Z');
 
 function world(actions: readonly WardenAction[], outages: readonly Outage[] = []) {
-  const members = new Map<string, readonly string[]>();
-  const raised: { ref: string; request: MachineRaise; members: readonly string[] | undefined }[] = [];
-  const forgotten: string[] = [];
-  const listed: ListedNoticesStore = {
-    read: async ref => new Set(members.get(ref) ?? []),
-    write: async (ref, next) => {
-      members.set(ref, next);
-    },
-    forget: async ref => {
-      forgotten.push(ref);
-      members.delete(ref);
-    },
-  };
-  const notices: MachineAgendaPort = {
-    raiseOrUpdate: async (ref, request, given) => {
-      raised.push({ ref, request, members: given });
-      await listed.write(ref, given ?? []);
-    },
-    resolve: async () => undefined,
-  };
-  let now = NOW;
+  const raised: { ref: string; request: MachineRaise }[] = [];
+  const fail = { actions: false, raise: false };
+  const state = { now: NOW, armed: true, reads: 0 };
   const make = () =>
     new DailyLineService({
-      nowMs: () => now,
-      actions: async () => actions,
+      nowMs: () => state.now,
+      actions: async () => {
+        state.reads += 1;
+        if (fail.actions) throw new Error('unreadable');
+        return actions;
+      },
       outages: async () => outages,
-      listed,
-      notices,
+      notices: {
+        raiseOnce: async (ref, request) => {
+          if (fail.raise) throw new Error('the agenda refused');
+          raised.push({ ref, request });
+        },
+      },
+      armed: () => state.armed,
     });
-  return {
-    make,
-    raised,
-    forgotten,
-    setNow: (n: number) => {
-      now = n;
-    },
-  };
+  return { make, raised, fail, state };
 }
 
 describe('the daily line service', () => {
-  it('should say yesterday once, however often it looks, and once more never after a restart', async () => {
+  it('should raise yesterday by its day’s own permanent key', async () => {
     const w = world([NUDGE]);
-    const first = w.make();
-    should(await first.say()).equal('said');
-    should(await first.say()).equal('already');
-    should(await w.make().say()).equal('already');
-    should(w.raised.length).equal(1);
-    should(w.raised[0]?.ref).equal('warden:daily-line:2026-12-19');
-    should(w.raised[0]?.members).eql(['2026-12-19']);
-    should(w.forgotten).eql(['warden:daily-line:2026-12-18']);
+    should(await w.make().say()).equal('said');
+    should(w.raised.map(entry => entry.ref)).eql(['warden:daily-line:2026-12-19']);
   });
 
-  it('should say nothing for a day with nothing, and say it the next day when there is something', async () => {
+  it('should say nothing for a day with nothing, and say the next day’s line when that day has activity', async () => {
+    const w = world([NUDGE, nudgeAt('2026-12-20T10:00:00.000Z')]);
+    w.state.now = Date.parse('2026-12-21T09:00:00.000Z');
+    should(await w.make().say()).equal('said');
+    should(w.raised.map(entry => entry.ref)).eql(['warden:daily-line:2026-12-20']);
+    w.state.now = Date.parse('2026-12-22T09:00:00.000Z');
+    should(await w.make().say()).equal('nothing');
+    should(w.raised).have.length(1);
+  });
+
+  it('should try again at the next look after a read that failed, however many times it fails first', async () => {
     const w = world([NUDGE]);
-    w.setNow(Date.parse('2026-12-21T09:00:00.000Z'));
+    const service = w.make();
+    w.fail.actions = true;
+    await should(service.say()).rejectedWith(/unreadable/u);
+    await should(service.say()).rejectedWith(/unreadable/u);
+    should(w.raised).eql([]);
+    w.fail.actions = false;
+    should(await service.say()).equal('said');
+  });
+
+  it('should try again after the agenda refused the raise', async () => {
+    const w = world([NUDGE]);
+    const service = w.make();
+    w.fail.raise = true;
+    await should(service.say()).rejectedWith(/refused/u);
+    w.fail.raise = false;
+    should(await service.say()).equal('said');
+  });
+
+  it('should say only yesterday as of the moment it raises: a look that began before midnight says nothing, the next says the day just ended', async () => {
+    const w = world([nudgeAt('2026-12-18T10:00:00.000Z'), NUDGE]);
+    // The look begins at 23:59:59 Pacific on the 19th (yesterday = the 18th, which has a line) and raises after midnight.
+    const clock = [Date.parse('2026-12-20T07:59:59.000Z'), Date.parse('2026-12-20T08:00:01.000Z')];
+    const service = new DailyLineService({
+      nowMs: () => clock.shift() ?? NOW,
+      actions: async () => [nudgeAt('2026-12-18T10:00:00.000Z'), NUDGE],
+      outages: async () => [],
+      notices: { raiseOnce: async (ref, request) => void w.raised.push({ ref, request }) },
+      armed: () => true,
+    });
+    should(await service.say()).equal('nothing');
+    should(w.raised).eql([]);
+    should(await service.say()).equal('said');
+    should(w.raised.map(entry => entry.ref)).eql(['warden:daily-line:2026-12-19']);
+  });
+
+  it('should write nothing once the feature is disarmed', async () => {
+    const w = world([NUDGE]);
+    w.state.armed = false;
     should(await w.make().say()).equal('nothing');
     should(w.raised).eql([]);
-  });
-
-  it('should let a failed read say nothing, and try again next look', async () => {
-    const service = new DailyLineService({
-      nowMs: () => NOW,
-      actions: async () => {
-        throw new Error('unreadable');
-      },
-      outages: async () => [],
-      listed: { read: async () => new Set(), write: async () => undefined, forget: async () => undefined },
-      notices: { raiseOrUpdate: async () => undefined, resolve: async () => undefined },
-    });
-    await should(service.say()).rejectedWith(/unreadable/u);
   });
 });

@@ -39,7 +39,7 @@ function register({
   | 'configStore'
   | 'remedies'
   | 'ladderHeld'
-> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'door'> }) {
+> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller'> }) {
   // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
   // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
   // Ferrets' own move (same session, same conversation), under its own safety check and NEVER forced; the Warden only
@@ -125,8 +125,6 @@ function register({
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
-      const down = await late.door(sessionId).catch(() => undefined);
-      if (down !== undefined) throw new MovePreflightRefusal({ code: 'unavailable', reason: down });
       const moved = await ferrets.move(sessionId as FerretId, request.agent, {
         origin: WARDEN_SWEEP_ORIGIN,
         actor: 'warden',
