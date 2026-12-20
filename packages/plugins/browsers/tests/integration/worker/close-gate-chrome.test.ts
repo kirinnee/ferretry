@@ -394,6 +394,13 @@ test('after a worker restart withholds capture, Chrome’s own blank startup tab
       expect(startup.map(page => page.url)).toEqual(['about:blank']);
       // A secret typed through the agent's own path: the replacement worker cannot mask it, so it withholds this context.
       await service.actOnPage('agent', 'app', { action: 'type', selector: '#secret', text: 'hunter2-fixture' });
+      // Somebody is watching, so the browser outlives the worker (a screen protects it for now, not for good).
+      const screen = await service.attachViewer(
+        'agent',
+        () => undefined,
+        () => undefined,
+        'admin',
+      );
 
       crashWorker(0);
       await waitFor(() => workersStarted() === 2, 'another worker to be started');
@@ -401,7 +408,9 @@ test('after a worker restart withholds capture, Chrome’s own blank startup tab
       const { pages } = await driver().location();
       expect(pages.map(page => page.id).sort()).toEqual([app.id, ...startup.map(page => page.id)].sort());
       expect(pages.map(page => page.title)).toEqual(pages.map(() => CAPTURE_WITHHELD_TITLE));
+      expect(chromeAlive()).toBe(true);
 
+      screen.detach();
       await service.endSession('agent');
       await expireIdle();
 
