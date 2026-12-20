@@ -27,6 +27,7 @@ setDefaultTimeout(240_000);
 const appScene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 const onboardingScene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
 const ferretScene = new URL('./fixtures/ferret-asks-scene.tsx', import.meta.url).pathname;
+const styledFerretScene = new URL('./fixtures/ferret-scene-styled.tsx', import.meta.url).pathname;
 const logIt = process.env.FY_LAYOUT_SHIFT_LOG === '1';
 const shotsDir = process.env.FY_LAYOUT_SHIFT_SHOTS_DIR ?? '';
 
@@ -44,7 +45,7 @@ type Viewport = (typeof VIEWPORTS)[number];
 
 let browser: Browser;
 const servers: { kill: () => void }[] = [];
-const origins = { app: '', onboarding: '', ferret: '' };
+const origins = { app: '', onboarding: '', ferret: '', styledFerret: '' };
 
 const serve = async (entry: string): Promise<string> => {
   const child = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
@@ -63,6 +64,7 @@ beforeAll(async () => {
   origins.app = await serve(appScene);
   origins.onboarding = await serve(onboardingScene);
   origins.ferret = await serve(ferretScene);
+  origins.styledFerret = await serve(styledFerretScene);
 }, 200_000);
 
 afterAll(() => {
@@ -328,7 +330,7 @@ describe('the ferret page side panel', () => {
       journey(
         `tapping each open instance tab shows its panel without moving the tab bar at ${viewport.name}, ${dark ? 'dark' : 'light'}`,
         async () => {
-          const { tab, context, problems } = await open(viewport, dark, origins.ferret, `${CHAT}&instances=1`);
+          const { tab, context, problems } = await open(viewport, dark, origins.styledFerret, `${CHAT}&instances=1`);
           try {
             await tab.waitForSelector('[data-phone-chip]', { timeout: 30_000 });
             // The instances arrive from the (fake) daemon after Chat is drawn: wait for them, and let the count below say if they never do.
@@ -365,8 +367,9 @@ describe('the ferret page side panel', () => {
                   await chips.nth(pick).tap();
                   await pane(tab, label, '[data-panel][data-phone-shown]');
                 },
-                // The panel's own box is not asserted here: a panel may still be filling in while the bar must hold still.
-                { shifts: false, boxes: false },
+                // The page is styled, so the shown panel's own box is asserted too: a switch (terminal to terminal, or to a page) must
+                // not resize it, and the tab bar must hold still. Layout shifts are not summed: the panel's content may still fill in.
+                { shifts: false },
               );
               const bar = await tab.evaluate(() => (window as unknown as { __bar: number[][] }).__bar);
               const spread = [0, 1, 2, 3].map(
