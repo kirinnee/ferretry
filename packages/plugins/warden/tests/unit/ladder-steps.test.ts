@@ -3,7 +3,9 @@ import should from 'should';
 import { type LadderLook, ladderRows, type WardenRuntimeState } from '../../daemon/lib/index.ts';
 
 const at = '2026-12-19T10:00:00.000Z';
-const state = (interrupted: WardenRuntimeState['interrupted']): WardenRuntimeState => ({ interrupted });
+const state = (episodes: WardenRuntimeState['recoveryEpisodes']): WardenRuntimeState => ({
+  recoveryEpisodes: episodes,
+});
 const allow = () => true;
 
 describe('the ladder rows the status route reads', () => {
@@ -23,7 +25,9 @@ describe('the ladder rows the status route reads', () => {
   it.each(['intended', 'stop-requested', 'stopped'] as const)(
     'should say no step for an episode in the %s phase: Escape was not confirmed, or the ferret is being stopped',
     phase => {
-      should(ladderRows(state({ a: { at, launch: 'L1', phase } }), ['a'], () => undefined, allow)).deepEqual([]);
+      should(
+        ladderRows(state({ a: { episode: at, at, launch: 'L1', phase } }), ['a'], () => undefined, allow),
+      ).deepEqual([]);
     },
   );
 

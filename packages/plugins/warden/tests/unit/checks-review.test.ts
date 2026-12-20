@@ -24,7 +24,7 @@ function graceWorld() {
   };
   return { w, monitor, advance };
 }
-test('all bounded owner-hold reads start together and a stuck ferret behind six slow reads is still judged', async () => {
+test('all bounded owner-hold reads start together and six open episodes behind slow reads are still judged', async () => {
   let now = NOW,
     mono = 1000;
   const targets = Array.from({ length: 6 }, (_, i) => ({ ...target, id: `f${i}`, nudgeAfterSeconds: 60 }));
@@ -52,7 +52,8 @@ test('all bounded owner-hold reads start together and a stuck ferret behind six 
     30,
   );
   monitor.arm();
-  const looking = monitor.tick({ nudgeAllowed: true });
+  const interrupted = new Map<string, InterruptWatch>(targets.map(t => [t.id, { phase: 'intended' }]));
+  const looking = monitor.tick({ nudgeAllowed: true, interrupted });
   for (let i = 0; i < 30; i++) await Promise.resolve();
   const simultaneous = started;
   release();
@@ -63,7 +64,7 @@ test('all bounded owner-hold reads start together and a stuck ferret behind six 
   for (let i = 0; i < 6; i++) {
     now += 25000;
     mono += 25000;
-    events.push(...(await monitor.tick({ nudgeAllowed: true })));
+    events.push(...(await monitor.tick({ nudgeAllowed: true, interrupted })));
   }
   expect(events.some(e => e.sessionId === 'f5' && e.kind === 'nudge')).toBe(true);
   expect(monitor.stalled()).toBe(false);
@@ -262,7 +263,7 @@ test('compaction beginning after confirmed Escape queues the parent resume words
     state = next;
   });
   expect(words).toBe(1);
-  expect(pass.state.interrupted?.f?.messaged).toBe('delivered');
+  expect(pass.state.recoveryEpisodes?.f?.messaged).toBe('delivered');
   expect(pass.acts.map(a => a.action)).toEqual(['interrupt']);
 });
 test('a starting look retains the launch mark; a one-minute setting cannot nudge before three minutes', async () => {
@@ -399,7 +400,7 @@ test.each(['answer', 'interrupt', 'stop', 'inactive'] as const)(
             },
             ownerHold: async () => {
               reads++;
-              if (protect && tick === last && (kind === 'inactive' ? reads > 1 : sampled)) {
+              if (protect && tick === last && (kind === 'inactive' ? reads > 0 : sampled)) {
                 if (refusal === 'unreadable') throw Error('read');
                 return 'owner';
               }
@@ -489,7 +490,7 @@ test('settled stop records pay no final hold-read cost; an open episode still ge
     });
     return count;
   };
-  expect(await reads('pressed')).toBe(2);
-  expect(await reads('stopped')).toBe(1);
-  expect(await reads('stop-requested')).toBe(1);
+  expect(await reads('pressed')).toBe(1);
+  expect(await reads('stopped')).toBe(0);
+  expect(await reads('stop-requested')).toBe(0);
 });

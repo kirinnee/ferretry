@@ -386,10 +386,10 @@ export interface WardenRuntimeState {
   readonly lastAnomalies?: readonly WardenAnomaly[];
   readonly blessings?: BlessingStore;
   /** The stuck ladder's durable episodes (`stuck-ladder.ts`), one per ferret. Forgotten when it answers or is launched again. */
-  readonly interrupted?: Readonly<Record<string, InterruptEpisode>>;
-  readonly ladderNudges?: Readonly<Record<string, LadderNudge>>;
-  readonly ladderRetries?: Readonly<Record<string, Tries>>;
-  readonly ladderRestarts?: Readonly<Record<string, readonly string[]>>;
+  readonly recoveryEpisodes?: Readonly<Record<string, InterruptEpisode>>;
+  readonly recoveryNotes?: Readonly<Record<string, LadderNudge>>;
+  readonly recoveryDelays?: Readonly<Record<string, Tries>>;
+  readonly recoveryRestarts?: Readonly<Record<string, readonly string[]>>;
   /** How many times each ferret was launched, as this Warden heard it: an episode belongs to ONE launch (`launch` in the record). */
   readonly launches?: Readonly<Record<string, number>>;
   /** The stuck flags (`session|kind`) the last sweep saw: one must stand on two sweeps before the owner is told (`second-look.ts`). */
@@ -525,10 +525,10 @@ const RuntimeStateSchema = z.object({
   backoff: z.record(z.string(), BackoffSchema).optional(),
   assignedQueue: z.array(AnomalySchema).optional(),
   failover: FailoverStateSchema.optional(),
-  interrupted: InterruptedRowsSchema.optional(),
-  ladderNudges: z.record(z.string(), LadderNudgeSchema).optional(),
-  ladderRetries: z.record(z.string(), LadderRetrySchema).optional(),
-  ladderRestarts: LadderRestartCountsSchema.optional(),
+  recoveryEpisodes: InterruptedRowsSchema.optional(),
+  recoveryNotes: z.record(z.string(), LadderNudgeSchema).optional(),
+  recoveryDelays: z.record(z.string(), LadderRetrySchema).optional(),
+  recoveryRestarts: LadderRestartCountsSchema.optional(),
   launches: z.record(z.string(), z.number().int().nonnegative()).optional(),
   susSeen: z.array(z.string()).optional(),
   triageDay: TriageDaySchema.optional(),
@@ -618,7 +618,7 @@ export function parseWardenRuntimeState(value: unknown): WardenRuntimeState {
   if (typeof value !== 'object' || value === null) return EMPTY_WARDEN_STATE;
   // Dropping any damaged recovery section would grant another send/key/restart budget.
   const critical = value as Record<string, unknown>;
-  for (const key of ['interrupted', 'ladderNudges', 'ladderRetries', 'ladderRestarts'] as const)
+  for (const key of ['recoveryEpisodes', 'recoveryNotes', 'recoveryDelays', 'recoveryRestarts'] as const)
     if (critical[key] !== undefined && !RuntimeStateSchema.shape[key].safeParse(critical[key]).success)
       throw new Error(`The Warden recovery section ${key} could not be read`);
   const whole = RuntimeStateSchema.safeParse(value);

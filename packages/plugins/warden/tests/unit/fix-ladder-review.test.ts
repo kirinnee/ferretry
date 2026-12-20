@@ -14,7 +14,7 @@ const row: InterruptEpisode = {
 };
 function world() {
   const w = {
-    state: { interrupted: { f: { ...row } } } as WardenRuntimeState,
+    state: { recoveryEpisodes: { f: { ...row } } } as WardenRuntimeState,
     now: NOW,
     launch: '%old' as string | undefined,
     calls: [] as string[],
@@ -88,19 +88,19 @@ test.each(['answered', 'new-launch', 'gone'] as const)(
     w.throwDoor = true;
     await run();
     expect(w.calls).toEqual(['restart']);
-    expect(w.state.interrupted!.f!.leadOwed).toBe('restart-stopped');
+    expect(w.state.recoveryEpisodes!.f!.leadOwed).toBe('restart-stopped');
     if (transition === 'new-launch') w.launch = '%external';
     if (transition === 'gone') w.present = false;
     await run(transition === 'answered' ? 'answered' : 'none');
-    expect(w.state.interrupted!.f!.told).toBeUndefined();
-    expect(w.state.ladderRestarts!.f).toHaveLength(1);
+    expect(w.state.recoveryEpisodes!.f!.told).toBeUndefined();
+    expect(w.state.recoveryRestarts!.f).toHaveLength(1);
     w.lead = 'pending';
     await run('none');
     await run('none');
     expect(w.calls).toEqual(['restart']);
     expect(w.told.every(key => key === w.told[0])).toBe(true);
-    expect(w.state.interrupted?.f?.told ?? true).toBe(true);
-    if (transition === 'gone') expect(w.state.ladderRestarts?.f).toBeUndefined();
+    expect(w.state.recoveryEpisodes?.f?.told ?? true).toBe(true);
+    if (transition === 'gone') expect(w.state.recoveryRestarts?.f).toBeUndefined();
   },
 );
 test.each(['intended', 'resume-requested', 'stop-requested', 'stopped'] as const)(
@@ -108,16 +108,16 @@ test.each(['intended', 'resume-requested', 'stop-requested', 'stopped'] as const
   async phase => {
     const { w, run } = world();
     w.state = {
-      interrupted: { f: { ...row, phase, restartAt: AT, stopCause: 'own-stop' } },
-      ladderRestarts: { f: [AT] },
+      recoveryEpisodes: { f: { ...row, phase, restartAt: AT, stopCause: 'own-stop' } },
+      recoveryRestarts: { f: [AT] },
     };
     await run('answered', false);
-    expect(w.state.interrupted!.f!.closed).toBe(true);
-    expect(w.state.interrupted!.f!.leadOwed).toBeDefined();
+    expect(w.state.recoveryEpisodes!.f!.closed).toBe(true);
+    expect(w.state.recoveryEpisodes!.f!.leadOwed).toBeDefined();
     expect(w.told).toEqual([]);
     w.lead = 'pending';
     await run('none');
-    expect(w.state.interrupted!.f!.told).toBe(true);
+    expect(w.state.recoveryEpisodes!.f!.told).toBe(true);
     expect(w.calls).toEqual([]);
   },
 );
@@ -125,14 +125,14 @@ test('a future retry and restart stamp is clamped and persisted once, so rollbac
   const { w, run } = world();
   const future = new Date(NOW + 3600000).toISOString();
   w.state = {
-    interrupted: { f: { ...row } },
-    ladderRetries: { f: { count: 20, lastAtMs: NOW + 3600000 } },
-    ladderRestarts: { f: [future, future, future] },
+    recoveryEpisodes: { f: { ...row } },
+    recoveryDelays: { f: { count: 20, lastAtMs: NOW + 3600000 } },
+    recoveryRestarts: { f: [future, future, future] },
   };
   await run();
   expect(w.calls).toEqual([]);
-  expect(w.state.ladderRetries!.f!.lastAtMs).toBe(NOW);
-  expect(w.state.ladderRestarts!.f).toEqual(Array(3).fill(new Date(NOW).toISOString()));
+  expect(w.state.recoveryDelays!.f!.lastAtMs).toBe(NOW);
+  expect(w.state.recoveryRestarts!.f).toEqual(Array(3).fill(new Date(NOW).toISOString()));
   w.now += 300000;
   await run();
   expect(w.calls).toEqual(['stop']);
@@ -142,37 +142,37 @@ test.each([1, 2, 3])('restart gate %i refuses before effects and restores the un
   w.holdAt = holdAt;
   await run();
   expect(w.calls).toEqual([]);
-  expect(w.state.interrupted!.f!.phase).toBe('pressed');
-  expect(w.state.ladderRestarts?.f ?? []).toEqual([]);
-  expect(w.state.ladderRetries!.f!.count).toBe(1);
+  expect(w.state.recoveryEpisodes!.f!.phase).toBe('pressed');
+  expect(w.state.recoveryRestarts?.f ?? []).toEqual([]);
+  expect(w.state.recoveryDelays!.f!.count).toBe(1);
 });
 test('gone ferrets drop counts and retries only after an owed lead word is accepted; stopped ferrets retain budgets', async () => {
   const { w, run } = world();
   w.present = false;
   w.state = {
-    interrupted: { f: { ...row, phase: 'intended' } },
-    ladderRestarts: { f: [AT] },
-    ladderRetries: { f: { count: 3, lastAtMs: NOW } },
+    recoveryEpisodes: { f: { ...row, phase: 'intended' } },
+    recoveryRestarts: { f: [AT] },
+    recoveryDelays: { f: { count: 3, lastAtMs: NOW } },
   };
   await run('none');
-  expect(w.state.ladderRestarts!.f).toHaveLength(1);
+  expect(w.state.recoveryRestarts!.f).toHaveLength(1);
   w.lead = 'pending';
   await run('none');
-  expect(w.state.ladderRestarts?.f).toBeUndefined();
-  expect(w.state.ladderRetries?.f).toBeUndefined();
+  expect(w.state.recoveryRestarts?.f).toBeUndefined();
+  expect(w.state.recoveryDelays?.f).toBeUndefined();
   w.present = true;
-  w.state = { ladderRestarts: { f: [AT] } };
+  w.state = { recoveryRestarts: { f: [AT] } };
   await run('none');
-  expect(w.state.ladderRestarts!.f).toHaveLength(1);
+  expect(w.state.recoveryRestarts!.f).toHaveLength(1);
 });
 test('an unreadable presence lookup preserves a gone budget rather than granting new tries', async () => {
   const { w, ports, run } = world();
-  w.state = { ladderRestarts: { f: [AT] } };
+  w.state = { recoveryRestarts: { f: [AT] } };
   ports.present = async () => {
     throw Error('read');
   };
   await run('none');
-  expect(w.state.ladderRestarts!.f).toEqual([AT]);
+  expect(w.state.recoveryRestarts!.f).toEqual([AT]);
 });
 test.each(['missing', 'moved', 'budget', 'paused', 'busy', 'early', 'late', 'core'] as const)(
   'an investigation restart refuses %s and shares its budget with the quiet ladder',
@@ -182,8 +182,8 @@ test.each(['missing', 'moved', 'budget', 'paused', 'busy', 'early', 'late', 'cor
     const ladder = new WardenStuckLadder(ports);
     const allowed = await ladder.restartReviewed('f', '%old', 'report', w.state, write);
     expect(allowed.act?.outcome).toBe('done');
-    expect(allowed.state.ladderRestarts!.f).toHaveLength(1);
-    expect(allowed.state.interrupted?.f).toBeUndefined();
+    expect(allowed.state.recoveryRestarts!.f).toHaveLength(1);
+    expect(allowed.state.recoveryEpisodes?.f).toBeUndefined();
     w.calls = [];
     w.launch = '%old';
     w.gates = 0;
@@ -191,25 +191,25 @@ test.each(['missing', 'moved', 'budget', 'paused', 'busy', 'early', 'late', 'cor
     let expected: string | undefined = '%old';
     if (refusal === 'missing') expected = undefined;
     if (refusal === 'moved') expected = '%stale';
-    if (refusal === 'budget') w.state = { ladderRestarts: { f: [AT, AT, AT] } };
-    if (refusal === 'paused') w.state = { ladderRetries: { f: { count: 1, lastAtMs: NOW } } };
-    if (refusal === 'busy') w.state = { interrupted: { f: { ...row } } };
+    if (refusal === 'budget') w.state = { recoveryRestarts: { f: [AT, AT, AT] } };
+    if (refusal === 'paused') w.state = { recoveryDelays: { f: { count: 1, lastAtMs: NOW } } };
+    if (refusal === 'busy') w.state = { recoveryEpisodes: { f: { ...row } } };
     if (refusal === 'early') w.holdAt = 1;
     if (refusal === 'late') w.holdAt = 2;
     if (refusal === 'core') w.holdAt = 3;
     const refused = await ladder.restartReviewed('f', expected, 'report', w.state, write);
     expect(refused.act?.outcome ?? 'held').not.toBe('done');
     expect(w.calls).toEqual([]);
-    if (refusal === 'late' || refusal === 'core') expect(w.state.interrupted?.f).toBeUndefined();
+    if (refusal === 'late' || refusal === 'core') expect(w.state.recoveryEpisodes?.f).toBeUndefined();
   },
 );
 test('the investigation and the ladder spend one per-ferret rolling restart count', async () => {
   const { w, ports, write, run } = world();
-  w.state = { ladderRestarts: { f: [AT, AT] } };
+  w.state = { recoveryRestarts: { f: [AT, AT] } };
   await new WardenStuckLadder(ports).restartReviewed('f', '%old', undefined, w.state, write);
-  expect(w.state.ladderRestarts!.f).toHaveLength(3);
+  expect(w.state.recoveryRestarts!.f).toHaveLength(3);
   w.launch = '%old';
-  w.state = { ...w.state, interrupted: { f: { ...row } } };
+  w.state = { ...w.state, recoveryEpisodes: { f: { ...row } } };
   await run();
   expect(w.calls).toEqual(['restart', 'stop']);
 });
@@ -227,17 +227,17 @@ test('lead reports distinguish an unknown restart, stopped without replacement, 
 
 test('a crash before an undelivered word was reported retains that debt even through disabled recovery', async () => {
   const { w, run } = world();
-  w.state = { interrupted: { f: { ...row, messaged: 'undelivered' } } };
+  w.state = { recoveryEpisodes: { f: { ...row, messaged: 'undelivered' } } };
   await run('answered', false);
-  expect(w.state.interrupted?.f).toMatchObject({ closed: true, leadOwed: 'words' });
+  expect(w.state.recoveryEpisodes?.f).toMatchObject({ closed: true, leadOwed: 'words' });
   w.lead = 'pending';
   await run('none');
-  expect(w.state.interrupted?.f?.told).toBe(true);
+  expect(w.state.recoveryEpisodes?.f?.told).toBe(true);
 });
 test('a nudge-only episode survives unreadable launch reconciliation and is cleared only by a new launch', async () => {
   const { w, ports, run } = world();
   w.state = {
-    ladderNudges: {
+    recoveryNotes: {
       f: { lastAt: AT, at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'n', delivery: 'unknown' },
     },
   };
@@ -245,16 +245,16 @@ test('a nudge-only episode survives unreadable launch reconciliation and is clea
     throw Error('read');
   };
   await run('none');
-  expect(w.state.ladderNudges?.f?.sendId).toBe('n');
+  expect(w.state.recoveryNotes?.f?.sendId).toBe('n');
   ports.launch = async () => '%external';
   await run('none');
-  expect(w.state.ladderNudges?.f).toBeUndefined();
+  expect(w.state.recoveryNotes?.f).toBeUndefined();
   expect(w.calls).toEqual([]);
 });
 test('monitor watches restore the durable nudge and latest action, excluding closed episodes', async () => {
   const { ladderWatches } = await import('../../daemon/lib/stuck-ladder-sweep.ts');
   const watches = ladderWatches({
-    ladderNudges: {
+    recoveryNotes: {
       f: { lastAt: AT, at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'n', delivery: 'unknown' },
       closed: {
         lastAt: AT,
@@ -267,7 +267,7 @@ test('monitor watches restore the durable nudge and latest action, excluding clo
         closed: true,
       },
     },
-    interrupted: { pressed: { ...row, lastActAt: AT }, closed: { ...row, closed: true } },
+    recoveryEpisodes: { pressed: { ...row, lastActAt: AT }, closed: { ...row, closed: true } },
   });
   expect(watches.get('f')).toMatchObject({ at: AT, lastActAt: AT, nudge: { at: AT, delivery: 'unknown', tries: 1 } });
   expect(watches.get('pressed')).toMatchObject({ at: AT, lastActAt: AT, phase: 'pressed' });

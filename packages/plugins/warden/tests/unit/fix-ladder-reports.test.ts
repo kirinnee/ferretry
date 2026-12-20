@@ -32,14 +32,14 @@ test.each(['missing', 'moved', 'budget'] as const)(
     const good = reviewed();
     await good.service.run({ force: false });
     expect(good.remedies.map(r => r.action)).toEqual(['restart']);
-    expect(good.state().ladderRestarts?.s1).toHaveLength(1);
+    expect(good.state().recoveryRestarts?.s1).toHaveLength(1);
     const s = reviewed(refusal === 'moved' ? 'L0' : undefined);
     if (refusal === 'missing') {
       const { targetLaunch: _old, ...old } = finished().assignments!.s1!;
       s.setState({ assignments: { s1: old } });
     }
     if (refusal !== 'missing' && refusal !== 'moved') s.setState(finished());
-    if (refusal === 'budget') s.setState({ ...finished(), ladderRestarts: { s1: [at(-1), at(-1), at(-1)] } });
+    if (refusal === 'budget') s.setState({ ...finished(), recoveryRestarts: { s1: [at(-1), at(-1), at(-1)] } });
     await s.service.run({ force: false });
     expect(s.remedies).toEqual([]);
     expect(s.state().actions?.some(a => a.action === 'restart' && a.outcome === 'done')).toBe(false);
@@ -48,8 +48,8 @@ test.each(['missing', 'moved', 'budget'] as const)(
 test('an unclear investigation restart is recorded as failed and spends the same rolling budget without another act', async () => {
   const s = reviewed('L1', true);
   await s.service.run({ force: false });
-  expect(s.state().ladderRestarts?.s1).toHaveLength(1);
-  expect(s.state().interrupted?.s1?.leadOwed).toBe('restart-stopped');
+  expect(s.state().recoveryRestarts?.s1).toHaveLength(1);
+  expect(s.state().recoveryEpisodes?.s1?.leadOwed).toBe('restart-stopped');
   expect(s.state().actions?.[0]).toMatchObject({ action: 'restart', outcome: 'failed' });
 });
 test('a host with no shared ladder cannot fall back to the bare restart remedy', async () => {

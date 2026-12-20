@@ -41,8 +41,8 @@ export async function runReflex(
   // A ladder episode with a step still owed (a stop's result, a lead not yet told) is settled whether or not a tick has news.
   if (
     events.length === 0 &&
-    Object.keys(state.interrupted ?? {}).length === 0 &&
-    Object.keys(state.ladderNudges ?? {}).length === 0
+    Object.keys(state.recoveryEpisodes ?? {}).length === 0 &&
+    Object.keys(state.recoveryNotes ?? {}).length === 0
   )
     return { frozen: false, nudges };
   const at = new Date(ports.nowMs()).toISOString();
@@ -104,7 +104,7 @@ export async function runReflex(
 /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
 export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, InterruptWatch> =>
   new Map<string, InterruptWatch>([
-    ...Object.entries(state.ladderNudges ?? {})
+    ...Object.entries(state.recoveryNotes ?? {})
       .filter(([, row]) => !row.closed)
       .map(
         ([id, row]) =>
@@ -122,7 +122,7 @@ export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, In
             },
           ] as const,
       ),
-    ...Object.entries(state.interrupted ?? {})
+    ...Object.entries(state.recoveryEpisodes ?? {})
       .filter(([, row]) => !row.closed)
       .map(
         ([id, entry]) =>

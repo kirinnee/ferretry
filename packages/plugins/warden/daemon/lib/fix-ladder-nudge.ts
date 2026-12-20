@@ -35,7 +35,7 @@ export function nudgeStatusOf(record: SendRecord | undefined, now: number): Nudg
   return { state: 'unknown' };
 }
 async function put(state: WardenRuntimeState, id: string, row: LadderNudge, write: Write): Promise<WardenRuntimeState> {
-  const next = { ...state, ladderNudges: { ...state.ladderNudges, [id]: row } };
+  const next = { ...state, recoveryNotes: { ...state.recoveryNotes, [id]: row } };
   await write(next);
   return next;
 }
@@ -72,7 +72,7 @@ export async function settleNudges(
   closing: ReadonlySet<string> = new Set(),
 ): Promise<WardenRuntimeState> {
   let state = start;
-  for (const [id, initial] of Object.entries(start.ladderNudges ?? {})) {
+  for (const [id, initial] of Object.entries(start.recoveryNotes ?? {})) {
     let row = initial;
     if (row.told) continue;
     if (row.leadOwed) {
@@ -101,7 +101,7 @@ export async function settleNudges(
       state = await put(state, id, row, write);
     }
     const delivery = row.delivery;
-    if (waitLeftMs(state.ladderRetries?.[id], ports.nowMs()) > 0) continue;
+    if (waitLeftMs(state.recoveryDelays?.[id], ports.nowMs()) > 0) continue;
     if (delivery === 'not-delivered' && row.tries < NUDGE_BUDGET)
       state = (await runLadderNudge(ports, id, state, write, row.message, row.cause)).state;
     else if (row.cause === 'loop' && row.provenAt === undefined && row.tries > 0)
@@ -120,8 +120,8 @@ export async function runLadderNudge(
   const now = ports.nowMs(),
     at = new Date(now).toISOString();
   const launch = await ports.launch(id).catch(() => undefined);
-  if (launch === undefined || start.interrupted?.[id] !== undefined) return { state: start };
-  const before = start.ladderNudges?.[id];
+  if (launch === undefined || start.recoveryEpisodes?.[id] !== undefined) return { state: start };
+  const before = start.recoveryNotes?.[id];
   if (before !== undefined && (before.closed || before.leadOwed || before.told)) return { state: start };
   const same = before?.launch === launch ? before : undefined;
   if (same !== undefined && same.delivery !== 'not-delivered')
@@ -129,7 +129,7 @@ export async function runLadderNudge(
       state: start,
       receipt: { delivered: same.delivered === true, sendId: same.sendId, state: same.delivery },
     };
-  if (waitLeftMs(start.ladderRetries?.[id], now) > 0) return { state: start };
+  if (waitLeftMs(start.recoveryDelays?.[id], now) > 0) return { state: start };
   if ((same?.tries ?? 0) >= NUDGE_BUDGET) return { state: start };
   const proof = { at: same?.at ?? at, launch, phase: 'intended' as const, ...(cause === undefined ? {} : { cause }) };
   const planned: LadderNudge = same ?? {
@@ -146,7 +146,7 @@ export async function runLadderNudge(
   const early = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
   const retry = {
     ...start,
-    ladderRetries: { ...start.ladderRetries, [id]: recordTry(start.ladderRetries?.[id], now) },
+    recoveryDelays: { ...start.recoveryDelays, [id]: recordTry(start.recoveryDelays?.[id], now) },
   };
   if (early !== undefined) return { state: await put(retry, id, planned, write) };
   const tries = (same?.tries ?? 0) + 1;
@@ -165,8 +165,8 @@ export async function runLadderNudge(
   const late = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
   if (late !== undefined) {
     // No call was made: restore the preceding proof, leaving only the durable retry delay.
-    const { [id]: _intent, ...rest } = state.ladderNudges ?? {};
-    state = { ...state, ladderNudges: { ...rest, [id]: planned } };
+    const { [id]: _intent, ...rest } = state.recoveryNotes ?? {};
+    state = { ...state, recoveryNotes: { ...rest, [id]: planned } };
     await write(state);
     return { state };
   }

@@ -714,7 +714,7 @@ describe('the liveness reflex', () => {
       fleet: [session({ id: 's1' })],
       ladder,
       state: {
-        interrupted: {
+        recoveryEpisodes: {
           s1: {
             episode: '2026-12-18T17:00:00.000Z',
             at: '2026-12-18T17:00:00.000Z',

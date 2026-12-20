@@ -14,7 +14,7 @@ const row: InterruptEpisode = {
 };
 function world() {
   const w = {
-    state: { interrupted: { f: { ...row } } } as WardenRuntimeState,
+    state: { recoveryEpisodes: { f: { ...row } } } as WardenRuntimeState,
     now: NOW,
     live: true,
     launch: '%old',
@@ -42,8 +42,8 @@ function world() {
     ended: async () => (w.live ? 'live' : 'ended'),
     present: async () => true,
     stop: async (_id, _reason, _episode, act) => {
-      w.during.push(w.state.interrupted!.f!.phase);
-      if (act === 'restart') expect(w.state.ladderRestarts!.f).toHaveLength(1);
+      w.during.push(w.state.recoveryEpisodes!.f!.phase);
+      if (act === 'restart') expect(w.state.recoveryRestarts!.f).toHaveLength(1);
       w.calls.push('stop');
       if (w.stopThrows) throw Error('stop unconfirmed');
       w.live = false;
@@ -56,7 +56,7 @@ function world() {
     stopped: async () =>
       w.live ? { state: 'live' } : { state: 'stopped', ...(w.cause === undefined ? {} : { cause: w.cause }) },
     start: async () => {
-      w.during.push(w.state.interrupted!.f!.phase);
+      w.during.push(w.state.recoveryEpisodes!.f!.phase);
       w.calls.push('resume');
       if (w.startThrows) throw Error('start uncertain');
       if (w.startFails) return { kind: 'failed', reason: 'login refused after stop' };
@@ -73,7 +73,7 @@ function world() {
   };
   const run = async (kill = false) => {
     const pass = await new WardenStuckLadder(ports).run(
-      w.state.interrupted?.f?.phase === 'pressed' ? [{ sessionId: 'f', kind: 'unanswered' }] : [],
+      w.state.recoveryEpisodes?.f?.phase === 'pressed' ? [{ sessionId: 'f', kind: 'unanswered' }] : [],
       { ...DEFAULT_WARDEN_CONFIG, mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, restart: true, kill } },
       parseWardenRuntimeState(JSON.parse(JSON.stringify(w.state))),
       async s => {
@@ -92,18 +92,18 @@ test.each([true, false])(
     const pass = await run(kill);
     expect(w.calls).toEqual(['stop', 'resume']);
     expect(w.during).toEqual(['restarting', 'resume-requested']);
-    expect(w.state.interrupted?.f).toBeUndefined();
+    expect(w.state.recoveryEpisodes?.f).toBeUndefined();
     expect(pass.acts[0]).toMatchObject({ action: 'restart', outcome: 'done' });
   },
 );
 test.each([true, false])('exhausted restarts end in a plain stop only when kill=%s', async kill => {
   const { w, run } = world();
-  w.state = { ...w.state, ladderRestarts: { f: [AT, AT, AT] } };
+  w.state = { ...w.state, recoveryRestarts: { f: [AT, AT, AT] } };
   await run(kill);
   await run(kill);
   expect(w.calls).toEqual(kill ? ['stop'] : []);
   expect(w.told).toHaveLength(1);
-  expect(w.state.ladderRestarts!.f).toHaveLength(3);
+  expect(w.state.recoveryRestarts!.f).toHaveLength(3);
 });
 test.each(['machine hold', 'login unusable', 'folder absent', 'unreadable'] as const)(
   '%s before stop leaves the live ferret alone and tells the lead why once',
@@ -126,7 +126,7 @@ test.each(['machine hold', 'login unusable', 'folder absent', 'unreadable'] as c
         restartWhy: why === 'unreadable' ? 'start prerequisites could not be read' : why,
       },
     ]);
-    expect(w.state.ladderRestarts?.f).toBeUndefined();
+    expect(w.state.recoveryRestarts?.f).toBeUndefined();
   },
 );
 test.each([2, 3])(
@@ -160,7 +160,7 @@ test.each(['refused', 'throw'] as const)(
         restartWhy: kind === 'refused' ? 'login refused after stop' : 'start uncertain',
       },
     ]);
-    expect(w.state.ladderRestarts!.f).toHaveLength(1);
+    expect(w.state.recoveryRestarts!.f).toHaveLength(1);
   },
 );
 test('a conditional stop throw stays uncertain, spends one budget and never starts', async () => {
@@ -169,7 +169,7 @@ test('a conditional stop throw stays uncertain, spends one budget and never star
   await run();
   await run();
   expect(w.calls).toEqual(['stop']);
-  expect(w.state.ladderRestarts!.f).toHaveLength(1);
+  expect(w.state.recoveryRestarts!.f).toHaveLength(1);
   expect(w.told).toHaveLength(1);
   expect(w.told[0]).toMatchObject({ restart: 'unknown', restartWhy: 'stop unconfirmed' });
 });
@@ -190,7 +190,7 @@ test.each(['unreadable', 'missing-cause', 'owner-stop', 'owner-start'] as const)
     await run();
     await run();
     expect(w.calls).toEqual(['stop']);
-    expect(w.state.ladderRestarts!.f).toHaveLength(1);
+    expect(w.state.recoveryRestarts!.f).toHaveLength(1);
     expect(w.told).toHaveLength(kind === 'owner-start' ? 0 : 1);
   },
 );
@@ -200,24 +200,24 @@ test.each([0, 599999, 600000])(
     const { w, run } = world();
     w.live = false;
     w.state = {
-      interrupted: {
+      recoveryEpisodes: {
         f: { ...row, phase: 'restarting', stopCause: 'own-stop', restartAt: new Date(NOW - age).toISOString() },
       },
-      ladderRestarts: { f: [AT] },
+      recoveryRestarts: { f: [AT] },
     };
     await run();
     await run();
     expect(w.calls).toEqual(age < 600000 ? ['resume'] : []);
     expect(w.told).toHaveLength(age < 600000 ? 0 : 1);
-    expect(w.state.ladderRestarts!.f).toHaveLength(1);
+    expect(w.state.recoveryRestarts!.f).toHaveLength(1);
   },
 );
 test.each(['resume-requested'] as const)('a crash in %s cannot repeat its uncertain effect', async phase => {
   const { w, run } = world();
   w.live = false;
   w.state = {
-    interrupted: { f: { ...row, phase, stopCause: 'own-stop', restartAt: AT } },
-    ladderRestarts: { f: [AT] },
+    recoveryEpisodes: { f: { ...row, phase, stopCause: 'own-stop', restartAt: AT } },
+    recoveryRestarts: { f: [AT] },
   };
   await run();
   await run();
@@ -228,16 +228,18 @@ test.each(['resume-requested'] as const)('a crash in %s cannot repeat its uncert
 test('live again ends a saved restarting step without any resume or lead debt', async () => {
   const { w, run } = world();
   w.state = {
-    interrupted: { f: { ...row, phase: 'restarting', restartAt: AT, stopCause: 'own-stop' } },
-    ladderRestarts: { f: [AT] },
+    recoveryEpisodes: { f: { ...row, phase: 'restarting', restartAt: AT, stopCause: 'own-stop' } },
+    recoveryRestarts: { f: [AT] },
   };
   await run();
   expect(w.calls).toEqual([]);
-  expect(w.state.interrupted?.f).toBeUndefined();
+  expect(w.state.recoveryEpisodes?.f).toBeUndefined();
   expect(w.told).toEqual([]);
 });
 test.each(['phase', 'launch'] as const)('a current recovery row missing %s fails closed', field => {
   const damaged: Record<string, unknown> = { ...row };
   delete damaged[field];
-  expect(() => parseWardenRuntimeState({ interrupted: { f: damaged } })).toThrow('recovery section interrupted');
+  expect(() => parseWardenRuntimeState({ recoveryEpisodes: { f: damaged } })).toThrow(
+    'recovery section recoveryEpisodes',
+  );
 });

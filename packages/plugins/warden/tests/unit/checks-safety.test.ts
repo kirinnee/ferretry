@@ -42,27 +42,40 @@ test('compaction refuses Escape and stop, while parent resume words may be queue
   }
 });
 
-test.each(['held', 'unreadable'] as const)('%s stays protected throughout a quiet hour', async kind => {
-  let now = NOW;
-  const monitor = new WardenLivenessMonitor(
-    {
-      targets: async () => [{ ...target, waiting: false }],
-      sample: async () => ({ paneHash: 'same', transcriptHash: 'same', subprocessAlive: false }),
-      ownerHold: async () => {
-        if (kind === 'unreadable') throw new Error('no read');
-        return kind === 'held' ? 'held' : undefined;
-      },
-      nowMs: () => now,
-    },
-    30,
-  );
-  const events = [];
-  for (let i = 0; i < 120; i++) {
-    events.push(...(await monitor.tick({ nudgeAllowed: true })));
-    now += 30000;
-  }
-  expect(events).toEqual([]);
-});
+test.each(['browser', 'unreadable'] as const)(
+  '%s holds preserve parent nudge and frozen timing without hold reads',
+  async kind => {
+    const run = async (held: boolean) => {
+      let now = NOW,
+        reads = 0;
+      const monitor = new WardenLivenessMonitor(
+        {
+          targets: async () => [{ ...target, nudgeAfterSeconds: 60, killAfterSeconds: 120 }],
+          sample: async () => ({ paneHash: 'same', transcriptHash: 'same', subprocessAlive: false }),
+          ownerHold: async () => {
+            reads++;
+            if (kind === 'unreadable' && held) throw Error('Terminals unavailable');
+            return held ? 'browser page open' : undefined;
+          },
+          nowMs: () => now,
+        },
+        30,
+      );
+      monitor.launched('f');
+      const events: string[] = [];
+      for (let i = 0; i < 30; i++) {
+        for (const event of await monitor.tick({ nudgeAllowed: true })) events.push(`${event.kind}:${now - NOW}`);
+        now += 30000;
+      }
+      expect(reads).toBe(0);
+      return events;
+    };
+    const parent = await run(false);
+    expect(parent).toContain('nudge:180000');
+    expect(parent.some(e => e.startsWith('frozen:'))).toBe(true);
+    expect(await run(true)).toEqual(parent);
+  },
+);
 
 test('renewed sign-in/compaction grace is wired onto the internal subsystem port', async () => {
   const { createWardenSubsystem } = await import('../../daemon/subsystem.ts');

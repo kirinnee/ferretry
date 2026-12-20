@@ -79,8 +79,10 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
       late,
     } as never);
     let state: WardenRuntimeState = {
-      interrupted: { f: { episode: AT, at: AT, launch: '%1', phase: 'pressed', pressedAt: AT, messaged: 'delivered' } },
-      ladderRestarts: { f: [AT, AT, AT] },
+      recoveryEpisodes: {
+        f: { episode: AT, at: AT, launch: '%1', phase: 'pressed', pressedAt: AT, messaged: 'delivered' },
+      },
+      recoveryRestarts: { f: [AT, AT, AT] },
     };
     const pass = await late.stuckLadder!.run(
       [{ sessionId: 'f', kind: 'unanswered' }],

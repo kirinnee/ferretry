@@ -65,7 +65,7 @@ export interface WardenRemedies {
   /** The restart ladder's one ordinary resume; already-running does not send words. */
   readonly startStopped: (
     ferret: string,
-    message: string,
+    message: string | undefined,
     origin: LaunchOrigin,
   ) => Promise<{ kind: 'started' | 'running' | 'failed'; reason?: string }>;
   readonly stopIf: (

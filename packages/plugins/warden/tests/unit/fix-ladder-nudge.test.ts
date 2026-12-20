@@ -92,13 +92,13 @@ test.each(['delivered', 'queued', 'throw', 'string', 'missing'] as const)(
     const { w, run, settle } = world();
     w.send = kind;
     await run();
-    const first = w.state.ladderNudges!.f!;
+    const first = w.state.recoveryNotes!.f!;
     w.state = parseWardenRuntimeState(JSON.parse(JSON.stringify(w.state)));
     w.now += 300000;
     await settle();
     await run();
-    expect(w.state.ladderNudges!.f!.tries).toBe(1);
-    expect(w.state.ladderNudges!.f!.sendId).toBe(first.sendId);
+    expect(w.state.recoveryNotes!.f!.tries).toBe(1);
+    expect(w.state.recoveryNotes!.f!.sendId).toBe(first.sendId);
     expect(w.calls).toHaveLength(kind === 'missing' ? 0 : 1);
     expect(w.told).toEqual([]);
   },
@@ -127,16 +127,16 @@ test('later delivery is read from the same send, and its transcript proof is ret
   w.status = 'delivered';
   w.proof = new Date(NOW).toISOString();
   await settle();
-  expect(w.state.ladderNudges!.f).toMatchObject({ delivery: 'delivered', provenAt: w.proof });
+  expect(w.state.recoveryNotes!.f).toMatchObject({ delivery: 'delivered', provenAt: w.proof });
   w.readThrows = true;
   w.now += 10000;
   await settle();
-  expect(w.state.ladderNudges!.f!.delivery).toBe('delivered');
+  expect(w.state.recoveryNotes!.f!.delivery).toBe('delivered');
   expect(w.calls).toHaveLength(1);
   w.readThrows = false;
   w.status = 'not-delivered';
   await settle();
-  expect(w.state.ladderNudges!.f!.delivery).toBe('delivered');
+  expect(w.state.recoveryNotes!.f!.delivery).toBe('delivered');
   expect(w.calls).toHaveLength(1);
 });
 test.each(['unsent', 'throw'] as const)(
@@ -148,13 +148,13 @@ test.each(['unsent', 'throw'] as const)(
     w.now += 10000;
     w.lead = kind;
     await settle();
-    expect(w.state.ladderNudges!.f).toMatchObject({ leadOwed: true });
-    expect(w.state.ladderNudges!.f!.told).toBeUndefined();
-    w.state = { ...w.state, ladderNudges: { f: { ...w.state.ladderNudges!.f!, closed: true } } };
+    expect(w.state.recoveryNotes!.f).toMatchObject({ leadOwed: true });
+    expect(w.state.recoveryNotes!.f!.told).toBeUndefined();
+    w.state = { ...w.state, recoveryNotes: { f: { ...w.state.recoveryNotes!.f!, closed: true } } };
     w.lead = 'lead';
     await settle();
     await settle();
-    expect(w.state.ladderNudges!.f!.told).toBe(true);
+    expect(w.state.recoveryNotes!.f!.told).toBe(true);
     expect(w.told).toHaveLength(2);
     expect(w.told[0]).toBe(w.told[1]);
     expect(w.calls).toHaveLength(1);
@@ -168,7 +168,7 @@ test('a proven loop note never creates the missing-proof report', async () => {
   w.now += 10000;
   await settle();
   expect(w.told).toEqual([]);
-  expect(w.state.ladderNudges!.f!.provenAt).toBe(w.proof);
+  expect(w.state.recoveryNotes!.f!.provenAt).toBe(w.proof);
 });
 test.each(['unknown', 'episode', 'early', 'early-throw', 'late', 'late-throw'] as const)(
   '%s refuses before typing; a proven no-call can be retried under the same planned id',
@@ -181,7 +181,7 @@ test.each(['unknown', 'episode', 'early', 'early-throw', 'late', 'late-throw'] a
     if (kind === 'unknown') w.launch = undefined;
     if (kind === 'episode')
       w.state = {
-        interrupted: {
+        recoveryEpisodes: {
           f: { episode: new Date(NOW).toISOString(), at: new Date(NOW).toISOString(), launch: 'L1', phase: 'pressed' },
         },
       };
@@ -196,12 +196,12 @@ test.each(['unknown', 'episode', 'early', 'early-throw', 'late', 'late-throw'] a
     await run();
     expect(w.calls).toEqual([]);
     if (kind.startsWith('early') || kind.startsWith('late')) {
-      const id = w.state.ladderNudges!.f!.sendId;
+      const id = w.state.recoveryNotes!.f!.sendId;
       w.now += 10000;
       ports.gate = async () => undefined;
       await settle();
       expect(w.calls).toEqual([id]);
-      expect(w.state.ladderNudges!.f!.tries).toBe(1);
+      expect(w.state.recoveryNotes!.f!.tries).toBe(1);
     }
   },
 );
@@ -225,8 +225,8 @@ test('ferrets and external launches have separate nudge episodes', async () => {
   w.now += 10000;
   await run();
   expect(w.calls).toHaveLength(3);
-  expect(w.state.ladderNudges!.f!.launch).toBe('L2');
-  expect(w.state.ladderNudges!.other!.launch).toBe('L1');
+  expect(w.state.recoveryNotes!.f!.launch).toBe('L2');
+  expect(w.state.recoveryNotes!.other!.launch).toBe('L1');
 });
 test('a throwing launch lookup cannot send or spend a nudge', async () => {
   const { w, ports, run } = world();
@@ -237,13 +237,13 @@ test('a throwing launch lookup cannot send or spend a nudge', async () => {
   };
   await run();
   expect(w.calls).toHaveLength(1);
-  expect(w.state.ladderNudges!.f).toBeUndefined();
+  expect(w.state.recoveryNotes!.f).toBeUndefined();
 });
 test('closed, told, or owed nudge episodes cannot type another line', async () => {
   for (const flag of ['closed', 'told', 'leadOwed'] as const) {
     const { w, run } = world();
     await run();
-    w.state = { ladderNudges: { f: { ...w.state.ladderNudges!.f!, [flag]: true } } };
+    w.state = { recoveryNotes: { f: { ...w.state.recoveryNotes!.f!, [flag]: true } } };
     w.now += 10000;
     await run();
     expect(w.calls).toHaveLength(1);
@@ -251,10 +251,10 @@ test('closed, told, or owed nudge episodes cannot type another line', async () =
 });
 test('malformed critical recovery state fails closed in both readers', () => {
   for (const section of [
-    { interrupted: { f: { at: 'bad', phase: 'pressed' } } },
-    { ladderRestarts: { f: 17 } },
-    { ladderNudges: { f: { tries: -1 } } },
-    { ladderRetries: { f: { count: 0, lastAtMs: 0 } } },
+    { recoveryEpisodes: { f: { at: 'bad', phase: 'pressed' } } },
+    { recoveryRestarts: { f: 17 } },
+    { recoveryNotes: { f: { tries: -1 } } },
+    { recoveryDelays: { f: { count: 0, lastAtMs: 0 } } },
   ]) {
     expect(WardenStateFileSchema.safeParse({ format: 1, ...section }).success).toBe(false);
     expect(() => parseWardenRuntimeState(section)).toThrow('recovery section');
@@ -293,7 +293,7 @@ test('a closed loop note without a debt is not read, retried, or newly reported'
   const { w, run, settle } = world();
   await run('f', 'loop');
   expect(w.calls).toHaveLength(1);
-  w.state = { ...w.state, ladderNudges: { f: { ...w.state.ladderNudges!.f!, closed: true } } };
+  w.state = { ...w.state, recoveryNotes: { f: { ...w.state.recoveryNotes!.f!, closed: true } } };
   w.now += 10000;
   await settle();
   expect(w.calls).toHaveLength(1);
