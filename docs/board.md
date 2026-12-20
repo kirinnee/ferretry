@@ -2003,6 +2003,25 @@ the live roster read at the start is
 the one the plan counted, so a start the owner makes by hand between the plan and the dispatch can exceed a cap by that one ferret until the
 next plan sees it. Realworld note: this needs a real harness, so there is no SIT; the dispatch is proved against a real store with a fake roster.
 
+### One agent per unit: the wave starter (Work wiring W1)
+
+With dispatch on, every **ready unit** ([work units](#work-units-work-wiring-w2)) gets its agent each tick, up to the project and machine caps (E5': every ferret counts, round roles
+included), and **a unit has ONE agent**: the pure rule is `daemon/lib/work/unit-steps.ts`.
+
+- A **step** is a leaf Work task at `work` (or stalled on its way back to it) that no live ferret holds. A make or watch task nobody holds is no step (see the declared gap below).
+- Of the ready steps of ONE unit only the **first in the unit's build order** runs; the others wait with the stalled code `unit` ("its unit's step &F2 is built first, by the unit's
+  one agent") and take no place. While a live ferret holds a step of the unit at `work`, every ready step of it waits for that one.
+- When the unit's agent has **finished its step and is still alive** (its steps are built or proving, it holds nothing at `work`), the SAME agent takes the next step: the tick hands
+  the task over (the same write, `assigned` event and `starts` + 1 as a start), tells the agent ("the next step of your unit") and focuses it, and **starts no ferret**. The plan
+  holds the step as that agent's, so it adds no place: a unit's next step never waits behind a cap its own agent is already counted in. The agent must be a live helper (Ferrets'
+  lineage) and not the topic's lead; anything else is refused in words and the step stays unstarted.
+- When the agent is gone, the next step starts a new helper like any ready task. `fy board plan` shows the hand-over as "would continue &F3 with <agent>" and the report's `continues`
+  and the dispatch report's `continued` carry it. With dispatch off none of this exists: the plan is the plain reading, so two ready steps of a unit are both assigned.
+
+**Declared gap: the scheduler does not start a make task's rounds or a watch; a default round plan per project would be an owner setting, not designed yet.** Starting rounds needs the
+runtimes of a builder and two reviewers of different makers, the task's folder and a lead; a watch needs the owner's approved spec. None is on the task, so make and watch rounds stay the
+lead's own (`fy round start`) until E11, and such a task waits with the stalled code `lead` and takes no place.
+
 ## Work units (Work wiring W2)
 
 Tasks that share a claimed file or a wait are ONE unit, built by one agent on one branch: [work-units.md](work-units.md) owns the rule, `GET /v1/board/work/units` and `fy board units`.
