@@ -319,6 +319,10 @@ try {
   // Restart immediately before the measurement; do not time a purge whose live roster was warmed by review.
   host = await host.restart();
   port = host.provided(FerretsPort, 'warden');
+  const restarted = (await diagnostics!()) as { complete: boolean; archived: number };
+  assert(restarted.complete);
+  assert.equal(restarted.archived, archived + 1, 'the real restarted roster must contain every seeded archive');
+  console.log(JSON.stringify({ restartedRoster: restarted, recentArchived: archived }));
   measuring = true;
   startedAt = performance.now();
   await port.purgeTrashed!();

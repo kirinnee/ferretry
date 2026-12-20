@@ -70,16 +70,16 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     state: kernel.state,
     processInUse: folder => worktreeProcessInUse(kernel.hostFacts, folder),
     trashKept: (path, reason) => kernel.log.info('worktree.trash_kept', { path, reason }),
-    trashSessions: async owners => {
+    trashSessions: async (owners, ownersOnly) => {
       await ready();
       if (!(await f.service.rosterComplete())) return undefined;
       const all = registry.list().filter(row => !registry.lineage.isPurged(row.id));
       for (const row of registry.lineage.archivedRows()) {
-        const old =
-          row.state === 'stopped' &&
-          Number.isFinite(row.endedAtMs) &&
-          kernel.clock.nowMs() - row.endedAtMs! > WORKTREE_TRASH_KEEP_MS;
-        if (old && !owners.includes(row.id)) continue;
+        const ended = row.state === 'stopped' && Number.isFinite(row.endedAtMs);
+        const old = ended && kernel.clock.nowMs() - row.endedAtMs! > WORKTREE_TRASH_KEEP_MS;
+        // Purge holds launch admission and reads current live rows plus its recorded owner. A known archived
+        // non-owner cannot launch; a non-terminal or incomplete archive still has to be read and proved.
+        if ((old || (ownersOnly && ended)) && !owners.includes(row.id)) continue;
         const summary = await f.archivedSummary(row.id);
         if (summary === undefined) {
           if (!old) return undefined;

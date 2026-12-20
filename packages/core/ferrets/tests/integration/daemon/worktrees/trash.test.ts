@@ -36,7 +36,7 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
   ).toBeUndefined();
 });
 
-async function fixture(monotonic?: { elapsedMs(): number }) {
+async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
   const w = await worktreeRouteWorld('retained-trash');
   await Bun.write(
     path.join(w.repository.root, '.gitignore'),
@@ -83,7 +83,9 @@ async function fixture(monotonic?: { elapsedMs(): number }) {
       stateHomeHolding: async () => undefined,
       processInUse: async () => processUse,
       newId: () => 'unused-token',
-      withFerretMove: folders.move.bind(folders),
+      ...(withLease
+        ? { withFerretMove: async <T>(folder: string, move: () => Promise<T>) => await folders.move(folder, move) }
+        : {}),
     });
   const built = build();
   const request = async () => {
@@ -336,6 +338,7 @@ test('trash cannot adopt a missing journal identity or a changed ownership marke
   const adapter = new RetainedQuarantine(
     f.io.fileSystem,
     async () => false,
+    async () => {},
     async () => {},
   );
   await expect(adapter.location({ ...f.row(), trash: undefined }, async () => {})).rejects.toThrow();
@@ -686,6 +689,20 @@ test('worktree-local refs keep automatic trash restorable instead of deleting it
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
+test('a private packed-ref file also preserves the checkout and metadata', async () => {
+  const f = await fixture();
+  await f.trash();
+  const row = f.row();
+  const packed = path.join(row.gitDir, 'packed-refs');
+  await Bun.write(packed, `${row.trash!.head} refs/worktree/retained\n`);
+  f.clock.advance(7 * 86400000);
+  await f.built.trash!.purge();
+  expect(f.row().trash!.phase).toBe('held');
+  expect(await readFile(packed, 'utf8')).toContain('refs/worktree/retained');
+  await f.built.trash!.restore(f.target);
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
 test('each purge chunk excludes a new ferret launch in the held checkout', async () => {
   const f = await fixture();
   await f.trash();
@@ -711,6 +728,17 @@ test('each purge chunk excludes a new ferret launch in the held checkout', async
   expect(attempts).toBeGreaterThan(0);
   expect(f.kept).toEqual([]);
   expect(f.row().removedAt).toBeString();
+});
+
+test('missing launch exclusion keeps a held checkout restorable', async () => {
+  const f = await fixture(undefined, false);
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  await f.built.trash!.purge();
+  expect(f.row().trash!.phase).toBe('held');
+  expect(f.kept.at(-1)).toContain('launch exclusion unavailable');
+  await f.built.trash!.restore(f.target);
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
 test('a crash preserves .gitignore until its ignored siblings are gone', async () => {
@@ -874,6 +902,9 @@ test.each(['ferret', 'terminal'] as const)(
     const f = await fixture({ elapsedMs: () => elapsed });
     await f.trash();
     f.clock.advance(7 * 86400000);
+    // Isolate the one-second sampler; the chunk tests separately prove closing and reacquisition.
+    const exclusive = f.built.service.runExclusive.bind(f.built.service);
+    f.built.service.runExclusive = act => exclusive(async () => await act());
     const held = quarantinePath(f.row()),
       remove = f.io.fileSystem.removeTree;
     f.io.fileSystem.removeTree = async (...args) => {
@@ -899,6 +930,8 @@ test('purge samples occupancy once per monotonic second while every delete veto 
   await f.trash();
   f.clock.advance(7 * 86400000);
   f.terminalSamples.length = 0;
+  const exclusive = f.built.service.runExclusive.bind(f.built.service);
+  f.built.service.runExclusive = act => exclusive(async () => await act());
   const held = quarantinePath(f.row()),
     remove = f.io.fileSystem.removeTree;
   let vetoes = 0;
