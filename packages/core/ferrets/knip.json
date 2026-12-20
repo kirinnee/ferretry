@@ -15,13 +15,7 @@
   "ignore": [
     "daemon/lib/session/observer/facts.ts",
     "daemon/lib/session/observer/observer.ts",
-    "daemon/lib/session/observer/plan.ts",
-    "daemon/lib/session/observer/protocol.ts",
-    "daemon/lib/session/observer/restart.ts",
     "daemon/adapters/session/observer/index.ts",
-    "daemon/adapters/session/observer/session-worker-runtime.ts",
-    "daemon/adapters/session/observer/worker-observer-host.ts",
-    "daemon/adapters/session/observer/worker-supervisor.ts",
     "daemon/lib/session/peers/turn.ts",
     "daemon/lib/session/peers/transcript.ts",
     "daemon/lib/session/peers/question.ts",

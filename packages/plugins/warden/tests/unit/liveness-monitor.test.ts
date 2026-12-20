@@ -100,6 +100,7 @@ describe('the liveness monitor', () => {
 
     // Assert
     should(monitor.ledger('s1')).deepEqual({
+      lastFooterOnlyAt: new Date(NOW + TICK_MS).toISOString(),
       lastPaneChangeAt: new Date(NOW + TICK_MS).toISOString(),
       lastSubprocessAt: new Date(NOW + TICK_MS).toISOString(),
       subprocessSince: new Date(NOW).toISOString(),

@@ -34,12 +34,17 @@ export interface TailWindow {
   reset(records: readonly TailRecord[]): void;
   /** Hears each record that is pushed, and a `reset` when the window starts over. */
   subscribe(listener: (event: TailEvent) => void): () => void;
+  /** Whether anybody is subscribed now. */
+  followed(): boolean;
+  /** Calls `listener` once, when the last subscriber leaves; `cancel` takes it back. Not called for a window nobody ever followed. */
+  whenUnfollowed(listener: () => void): () => void;
 }
 
 export function createTailWindow(limits: WindowLimits = WINDOW_LIMITS): TailWindow {
   let held: TailRecord[] = [];
   let bytes = 0;
   const listeners = new Set<(event: TailEvent) => void>();
+  const idle = new Set<() => void>();
   const tell = (event: TailEvent): void => {
     for (const listener of [...listeners])
       try {
@@ -91,7 +96,17 @@ export function createTailWindow(limits: WindowLimits = WINDOW_LIMITS): TailWind
     },
     subscribe: listener => {
       listeners.add(listener);
-      return () => void listeners.delete(listener);
+      return () => {
+        if (!listeners.delete(listener) || listeners.size > 0) return;
+        const waiting = [...idle];
+        idle.clear();
+        for (const done of waiting) done();
+      };
+    },
+    followed: () => listeners.size > 0,
+    whenUnfollowed: listener => {
+      idle.add(listener);
+      return () => void idle.delete(listener);
     },
   };
 }

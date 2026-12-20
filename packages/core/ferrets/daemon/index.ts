@@ -800,9 +800,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // The folder the ferret will really work in, judged by the kernel's identity fence (a work folder or a link swapped
     // in after the route's check lands here).
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
-    delivered: ferret => late.wakeTurnWatch?.(ferret),
+    delivered: ferret => {
+      late.wakeTurnWatch?.(ferret);
+      tails.refresh(ferret);
+    },
     changed: payload => {
-      tails.refresh();
+      // Also a turn that began (idle -> working, seen by the turn watch): a /clear or a resume typed in the terminal makes a new transcript.
+      tails.refresh(payload.ferret);
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
@@ -816,7 +820,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     lastSnapshot: async (ferret, runner, handle, deadPane) =>
       await lastSnapshots.capture(ferret, runner, handle, deadPane),
     started: payload => {
-      tails.refresh();
+      tails.refresh(payload.ferret);
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
