@@ -962,3 +962,24 @@ describe('the send proof on the stored row (`sent`)', () => {
     expect(bodies(log)[0].sent).toBeUndefined();
   });
 });
+
+describe('the row contract: every list of an app is masked', () => {
+  test('both csp lists and the digest go through the masks', async () => {
+    const app = {
+      server: 's',
+      tool: 't',
+      resourceUri: 'ui://s/t',
+      sha256: 'a'.repeat(64),
+      serverDigest: 'digest-demo-1',
+      bytes: 1,
+      csp: { connectDomains: ['api.demo.test'], resourceDomains: ['cdn.demo.test'] },
+    };
+    const masker: Masker = { mask: text => text.replaceAll('demo', '****'), longest: 4 };
+    const { runtime, log } = rig(scripted(out({ records: [rec('r1', { kind: 'tool-result', app })] })), { masker });
+    await runtime.ingest({ input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' } });
+    expect(JSON.parse(log.entries[0]!.body).app).toMatchObject({
+      serverDigest: 'digest-****-1',
+      csp: { connectDomains: ['api.****.test'], resourceDomains: ['cdn.****.test'] },
+    });
+  });
+});
