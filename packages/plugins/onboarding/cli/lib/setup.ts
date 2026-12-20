@@ -108,10 +108,7 @@ function renderChangeView(view: AccountChangeView): string {
 }
 
 /** How an applied change ended, and whether a script should trust it as done. */
-export function renderOutcome(outcome: ReturnType<typeof AccountChangeOutcomeSchema.parse>): {
-  text: string;
-  ok: boolean;
-} {
+function renderOutcome(outcome: ReturnType<typeof AccountChangeOutcomeSchema.parse>): { text: string; ok: boolean } {
   if (outcome.outcome === 'executed') return { ok: true, text: outcome.summary };
   if (outcome.outcome !== 'applied') return { ok: false, text: 'The change did not apply as a setup import.' };
   const { apply } = outcome;

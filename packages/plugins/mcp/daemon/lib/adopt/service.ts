@@ -82,7 +82,7 @@ type Row =
   | { readonly candidate: McpAdoptCandidate; readonly item: McpItem };
 
 /** The digest of a row under this daemon's key: what a yes is bound to. */
-export const rowDigest = (key: Uint8Array, parts: unknown): string =>
+const rowDigest = (key: Uint8Array, parts: unknown): string =>
   createHmac('sha256', key).update(canonical(parts)).digest('hex');
 
 /** An added server's digest: its whole item, so any edit since it was shown is another digest. */
