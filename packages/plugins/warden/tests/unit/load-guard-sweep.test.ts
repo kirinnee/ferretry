@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { WardenCallsignTakenError } from '../../daemon/lib/index.ts';
-import { at, enabled, harness, unattended } from './sweep-harness.ts';
+import { at, enabled, harness, triageable, unattended } from './sweep-harness.ts';
 
 test('pressure leaves investigations queued even on a forced sweep; recovery starts the same request', async () => {
   let held = true;
@@ -58,11 +58,28 @@ test('pressure rising during triage defers the remaining cases until recovery', 
   expect(subject.guarded).toHaveLength(2);
 });
 
+test('fleet triage interrupted by pressure does not report the unasked flags as settled', async () => {
+  let held = false;
+  const subject = harness({
+    config: enabled({ layers: { jev: true, llm: true } }),
+    fleet: [triageable('s1'), triageable('s2')],
+    investigationsHeld: () => held,
+    evidence: async () => {
+      held = true;
+      return { recentTurns: [] };
+    },
+  });
+  const view = await subject.service.run({ force: false });
+  expect(subject.guarded).toHaveLength(1);
+  expect(subject.spawns).toHaveLength(0);
+  expect(view.message).toBe('machine pressure holds investigations');
+});
+
 test('pressure arising during a name collision holds the retry and the remaining batch without penalties', async () => {
   let held = false;
   const subject = harness({
-    config: enabled({ maxAssignedWardens: 3 }),
-    fleet: [unattended('s1'), unattended('s2')],
+    config: enabled({ maxAssignedWardens: 2 }),
+    fleet: [unattended('s1'), unattended('s2'), unattended('s3'), unattended('s4')],
     investigationsHeld: () => held,
     spawn: async (request, call) => {
       if (call === 0) {
@@ -81,12 +98,16 @@ test('pressure arising during a name collision holds the retry and the remaining
   });
   await subject.service.requestInvestigation('s1');
   await subject.service.requestInvestigation('s2');
+  await subject.service.requestInvestigation('s3');
+  await subject.service.requestInvestigation('s4');
   await subject.service.run({ force: true });
   expect(subject.spawns).toHaveLength(1);
-  expect(subject.state().assignedQueue?.map(entry => entry.sessionId)).toEqual(['s1', 's2']);
+  expect(subject.state().assignedQueue?.map(entry => entry.sessionId)).toEqual(['s1', 's2', 's3', 's4']);
   expect(subject.state().assignedCooldowns ?? {}).toEqual({});
   expect(subject.state().failover?.demotedUntil ?? {}).toEqual({});
   held = false;
   await subject.service.run({ force: true });
   expect(subject.spawns).toHaveLength(3);
+  expect(Object.keys(subject.state().assignments ?? {})).toEqual(['s1', 's2']);
+  expect(subject.state().assignedQueue?.map(entry => entry.sessionId)).toEqual(['s3', 's4']);
 });

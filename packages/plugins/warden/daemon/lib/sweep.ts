@@ -1802,7 +1802,7 @@ export class WardenSweepService {
     for (const targetId of decision.dropped) delete meta[targetId];
 
     const carried = [
-      ...[...heldBack, ...decision.queue, ...deferred]
+      ...[...deferred, ...heldBack, ...decision.queue]
         .map(targetId => anomalyById.get(targetId))
         .filter((anomaly): anomaly is WardenAnomaly => anomaly !== undefined),
       ...waiting,
@@ -3338,6 +3338,8 @@ export class WardenSweepService {
       const askable = unblessed.filter(anomaly => !investigated.has(anomaly.sessionId));
       const jev = await this.passThroughJev(askable, config, state, byId, investigating);
       state = jev.state;
+      if (this.ports.investigationsHeld?.() === true)
+        return { state, outcome: { message: 'machine pressure holds investigations' } };
       anomalies = [...unblessed.filter(anomaly => investigated.has(anomaly.sessionId)), ...jev.passed];
       if (anomalies.length === 0)
         return { state, outcome: { message: 'Jev settled every flag; nothing to investigate' } };

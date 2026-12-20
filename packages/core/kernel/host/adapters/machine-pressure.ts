@@ -7,7 +7,7 @@ export function machinePressure(): {
   readonly daemonRssBytes: number;
 } {
   return {
-    loadPerCpu: (loadavg()[0] ?? 0) / availableParallelism(),
+    loadPerCpu: (loadavg()[0] ?? Number.NaN) / availableParallelism(),
     freeMemoryRatio: freemem() / totalmem(),
     daemonRssBytes: process.memoryUsage.rss(),
   };

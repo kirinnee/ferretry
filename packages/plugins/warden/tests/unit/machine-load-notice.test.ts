@@ -1,9 +1,44 @@
 import { expect, test } from 'bun:test';
 import type { MachineHold } from '@ferretry/kernel/contract';
+import { NOTICE_BUZZ_URGENCY } from '@ferretry/core-asks/contract/v2';
+import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
+import { findAll } from '../../daemon/ask-reads.ts';
 import { MACHINE_READING_REF, MachineReadingNotice } from '../../daemon/lib/machine-load-notice.ts';
+import type { ListedNoticesStore } from '../../daemon/lib/machine-notices.ts';
+import { wardenAsks } from '../support/asks.ts';
 
 const unknown: MachineHold = { shedOptional: true, holdStarts: false, reason: 'unknown' };
 const healthy: MachineHold = { shedOptional: false, holdStarts: false, reason: 'healthy' };
+
+test('the actual agenda raises one quiet notice and a restarted healthy sampler clears it', async () => {
+  const { asks, store } = wardenAsks();
+  const members = new Map<string, readonly string[]>();
+  const listed: ListedNoticesStore = {
+    read: async ref => new Set(members.get(ref) ?? []),
+    write: async (ref, next) => void members.set(ref, next),
+    forget: async ref => void members.delete(ref),
+  };
+  const boot = () => new MachineReadingNotice(new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(listed));
+  const open = () => findAll(asks, { in: 'machine', state: ['open'] });
+  await boot().sync(unknown);
+  const [first] = await open();
+  expect(first).toBeDefined();
+  expect(first?.urgency).toBeLessThan(NOTICE_BUZZ_URGENCY);
+  await boot().sync(unknown);
+  expect(await open()).toHaveLength(1);
+  await boot().sync(healthy);
+  expect(await open()).toHaveLength(0);
+  await boot().sync(unknown);
+  const [second] = await open();
+  expect(second).toBeDefined();
+  expect(second?.id).not.toBe(first?.id);
+  await store.view('agenda').close(second?.id as never, { reason: 'dismissed' }, { requestId: 'owner', by: 'host' });
+  await boot().sync(unknown);
+  expect(await open()).toHaveLength(0);
+  await boot().sync(healthy);
+  await boot().sync(unknown);
+  expect(await open()).toHaveLength(1);
+});
 
 test('one quiet missing-reading notice is raised per episode and clears on recovery', async () => {
   const raised: unknown[] = [];
@@ -17,7 +52,9 @@ test('one quiet missing-reading notice is raised per episode and clears on recov
     },
   });
   await notices.sync(undefined);
+  expect(resolved).toHaveLength(0);
   await notices.sync(healthy);
+  expect(resolved).toEqual([MACHINE_READING_REF]);
   expect(raised).toHaveLength(0);
   await notices.sync(unknown);
   await notices.sync(unknown);
@@ -26,7 +63,7 @@ test('one quiet missing-reading notice is raised per episode and clears on recov
   expect(raised[0]).not.toMatchObject({ request: { ping: true } });
   await notices.sync(healthy);
   await notices.sync(healthy);
-  expect(resolved).toEqual([MACHINE_READING_REF]);
+  expect(resolved).toEqual([MACHINE_READING_REF, MACHINE_READING_REF]);
   await notices.sync(unknown);
   expect(raised).toHaveLength(2);
 });

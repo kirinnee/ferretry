@@ -644,7 +644,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
   const service = new WardenSweepService(
     {
-      investigationsHeld: () => kernel.loop.machineHold?.().shedOptional === true,
+      investigationsHeld: () => kernel.loop?.machineHold?.().shedOptional === true,
       orphans: {
         // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
         // them (a standing raise): the same item while the list changes, nothing written when it is the same,
@@ -841,7 +841,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const loop = new WardenSweepLoop(
     {
       run: async options => {
-        await machineReadingNotice.sync(kernel.loop.machineHold?.()).catch(() => undefined);
+        await machineReadingNotice.sync(kernel.loop?.machineHold?.()).catch(() => undefined);
         const view = await service.run(options);
         void drainLeadReports();
         announce(view);

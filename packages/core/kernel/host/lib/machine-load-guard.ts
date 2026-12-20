@@ -13,6 +13,7 @@ const LOAD_GUARD_LIMITS = {
 export class MachineLoadGuard {
   private slowSince: number | undefined;
   private lastAt: number | undefined;
+  private reading: MachinePressure | undefined;
   private current: MachineHold = Object.freeze({
     shedOptional: false,
     holdStarts: false,
@@ -31,10 +32,16 @@ export class MachineLoadGuard {
       (this.lastAt !== undefined && atMs < this.lastAt)
     ) {
       this.slowSince = undefined;
+      this.reading = undefined;
       this.current = Object.freeze({ shedOptional: true, holdStarts: false, reason: 'unknown' });
       return this.current;
     }
     this.lastAt = atMs;
+    this.reading = Object.freeze({
+      loadPerCpu: pressure.loadPerCpu,
+      freeMemoryRatio: pressure.freeMemoryRatio,
+      daemonRssBytes: pressure.daemonRssBytes,
+    });
     this.slowSince = lagMs > this.limits.shedLagMs ? (this.slowSince ?? atMs) : undefined;
     const memory =
       pressure.freeMemoryRatio < this.limits.minFreeMemoryRatio ||
@@ -53,5 +60,9 @@ export class MachineLoadGuard {
 
   view(): MachineHold {
     return this.current;
+  }
+
+  pressure(): MachinePressure | undefined {
+    return this.reading;
   }
 }

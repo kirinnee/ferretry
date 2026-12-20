@@ -10,6 +10,37 @@ const log: Log = {
   error: () => undefined,
 };
 
+test('a failed or invalid sample is missing through pressure and unknown through the shared hold', () => {
+  let now = 0;
+  let mode: 'healthy' | 'throw' | 'invalid' = 'healthy';
+  const loop = createMachineLoopMeter({ nowMs: () => now });
+  const port = loop.port(
+    {
+      pressure: () => {
+        if (mode === 'throw') throw new Error('metrics unavailable');
+        return { loadPerCpu: mode === 'invalid' ? Number.NaN : 0, freeMemoryRatio: 0.5, daemonRssBytes: 1 };
+      },
+    },
+    { observe: () => () => undefined },
+    log,
+  );
+  expect(port.pressure?.()).toEqual({ loadPerCpu: 0, freeMemoryRatio: 0.5, daemonRssBytes: 1 });
+  for (const failure of ['throw', 'invalid'] as const) {
+    mode = failure;
+    now += 1_000;
+    loop.tick();
+    expect(() => port.pressure?.()).not.toThrow();
+    expect(port.pressure?.()).toBeUndefined();
+    expect(port.machineHold?.()).toEqual({ shedOptional: true, holdStarts: false, reason: 'unknown' });
+  }
+  mode = 'healthy';
+  now += 1_000;
+  loop.tick();
+  expect(port.pressure?.()).toEqual({ loadPerCpu: 0, freeMemoryRatio: 0.5, daemonRssBytes: 1 });
+  expect(port.machineHold?.()).toEqual({ shedOptional: false, holdStarts: false, reason: 'healthy' });
+  loop.stopMachine();
+});
+
 test('all plugin ports share one sampler and the same hold decision', () => {
   let now = 0;
   let reads = 0;
@@ -24,14 +55,14 @@ test('all plugin ports share one sampler and the same hold decision', () => {
   expect(reads).toBe(1);
   expect(first.machineHold?.()).toBe(second.machineHold?.());
   expect(first.machineHold?.().holdStarts).toBe(true);
-  expect(first.pressure?.().loadPerCpu).toBe(3);
+  expect(first.pressure?.()?.loadPerCpu).toBe(3);
   now = 1_000;
   loop.tick();
-  expect(reads).toBe(3);
+  expect(reads).toBe(2);
   loop.stopMachine();
   now = 2_000;
   loop.tick();
-  expect(reads).toBe(3);
+  expect(reads).toBe(2);
 });
 
 test('a test host without loop health has no host-dependent readings or observations', () => {

@@ -9,13 +9,15 @@ export function armMachineLoadGuard(
   log: Pick<Log, 'info'>,
 ): {
   readonly view: () => MachineHold;
+  readonly pressure: () => MachinePressure | undefined;
   readonly stop: () => void;
 } {
   const guard = new MachineLoadGuard();
   let lastAt = monotonicMs();
   let worstLag = 0;
   // A test host without the optional metrics seam has no machine guard. The production host always supplies it.
-  if (pressure === undefined) return { view: () => guard.view(), stop: () => undefined };
+  if (pressure === undefined)
+    return { view: () => guard.view(), pressure: () => guard.pressure(), stop: () => undefined };
   const sample = (lagMs: number): void => {
     const before = guard.view();
     const now = monotonicMs();
@@ -37,5 +39,5 @@ export function armMachineLoadGuard(
     sample(worstLag);
     worstLag = 0;
   });
-  return { view: () => guard.view(), stop };
+  return { view: () => guard.view(), pressure: () => guard.pressure(), stop };
 }
