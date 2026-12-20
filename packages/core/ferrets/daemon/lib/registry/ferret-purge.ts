@@ -33,6 +33,8 @@ export interface FerretPurgeDeps {
   readonly inUse: (id: FerretId) => Promise<string | undefined>;
   /** Removes the ferret's files and its archive entry. Idempotent: a missing file is fine. Throws on a real fault. */
   readonly removeFiles: (id: FerretId) => Promise<void>;
+  /** Only after `done` was flushed; replay is intentional so missed cleanup can finish. */
+  readonly purged?: (id: FerretId) => void;
   readonly warn: (message: string, fields: Record<string, string | number | boolean | null | undefined>) => void;
 }
 
@@ -46,6 +48,7 @@ export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<Re
       deps.warn('a purge finished but the lineage index has not committed it; the next pass commits it again', {
         ferret: raw,
       });
+    else deps.purged?.(raw as FerretId);
     return { done: false, why: 'gone', sentence: `ferret ${raw} is already deleted` };
   };
   return async raw => {
@@ -110,6 +113,7 @@ export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<Re
         });
         return { done: false, why: 'gone', sentence: `ferret ${raw} is deleted; its row is not committed yet` };
       }
+      deps.purged?.(id);
       return { done: true };
     });
   };

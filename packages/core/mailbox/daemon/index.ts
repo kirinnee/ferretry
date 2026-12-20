@@ -24,6 +24,7 @@ import { maskedBody } from './lib/masked-body.ts';
 import { type MailboxParts, sendApi, sendRoutes } from './mailbox-api.ts';
 import { buildSendHalf } from './send-half.ts';
 import { createTailDelivery } from './tail-delivery.ts';
+import { AttemptStores } from './adapters/attempt-stores.ts';
 
 /**
  * The Mailbox's daemon half. It serves the queue (the one writer of a ferret's queue log, and the one place a change
@@ -85,6 +86,18 @@ export default implementDaemon(manifest, {
     let made:
       | (MailboxParts & { readonly api: MailboxApi; readonly routes: Readonly<Record<string, RouteHandler>> })
       | undefined;
+    const attempts = new AttemptStores({
+      state: kernel.state,
+      purgeDone: async ferret => await needs.ferrets.purgeDone?.(ferret as never),
+      yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
+      closed: ferret => made?.send.turnForgotten(ferret),
+      warn: message => kernel.log.warn(message),
+    });
+    kernel.jobs.add({
+      id: 'attempt-purge-reconcile',
+      schedule: { onceAfterStart: true },
+      run: async signal => await attempts.reconcile(signal),
+    });
     const parts = () => {
       if (made !== undefined) return made;
       const { host, queue, store, api: queueApi } = queueParts();
@@ -171,6 +184,17 @@ export default implementDaemon(manifest, {
       ) as never,
       provides: { mailbox: api },
       hooks: {
+        'session.archive-keeps': () => [
+          {
+            id: 'mailbox-attempts',
+            item: { kind: 'unfinished' as const, inUse: async ferret => await attempts.inUse(ferret) },
+          },
+        ],
+        'ferret.purged': ({ ferret }) => {
+          void attempts
+            .removePurged(ferret)
+            .catch(() => kernel.log.warn('the Mailbox could not remove a purged attempt file'));
+        },
         'ferret.changed': follow,
         // A ferret whose declared wait ended is woken by a queued Ferretry · Monitor message (Ferrets cannot import this package).
         'ferrets.wake:mailbox': wakeDelivery(parts),

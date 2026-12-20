@@ -74,7 +74,8 @@ async function world(ids: readonly string[]) {
   const folder = new MemoryStateFolder();
   const state: StatePort = folder.port(ALL_FILES);
   const lineage = new LineageIndex();
-  const flushes = { ok: true, count: 0 };
+  const flushes = { ok: true, count: 0, failAt: undefined as number | undefined };
+  const notices: { id: string; committed: number; purge: string | undefined }[] = [];
   const storage = new DaemonStorage(
     state,
     { now: () => iso(T0) },
@@ -113,7 +114,7 @@ async function world(ids: readonly string[]) {
       lineage,
       flush: async () => {
         flushes.count += 1;
-        return flushes.ok;
+        return flushes.ok && flushes.count !== flushes.failAt;
       },
       inLane: async (id, work) => await storage.inLane(parseSessionId(id), work),
       held,
@@ -123,12 +124,34 @@ async function world(ids: readonly string[]) {
         roots: fakeRoots(folders, removedFolders),
       }),
       warn: () => undefined,
+      purged: id => notices.push({ id, committed: flushes.count, purge: lineage.get(id)?.purge }),
     });
   const filesOf = (id: string) => [...folder.files.keys()].filter(path => path.includes(id));
-  return { storage, folder, lineage, folders, removedFolders, flushes, remover, filesOf };
+  return { storage, folder, lineage, folders, removedFolders, flushes, remover, filesOf, notices };
 }
 
 describe('the ferret purge: checks first, tombstone before any file, then the files', () => {
+  test('purged is announced only after done was committed, and replayed after an already-done commit', async () => {
+    const w = await world(['aa-1']);
+    expect(await w.remover()('aa-1')).toEqual({ done: true });
+    expect(w.notices).toEqual([{ id: 'aa-1', committed: 2, purge: 'done' }]);
+    await w.remover()('aa-1');
+    expect(w.notices.at(-1)).toEqual({ id: 'aa-1', committed: 3, purge: 'done' });
+  });
+
+  test('an uncommitted done is not announced; a later successful commit announces it', async () => {
+    const w = await world(['aa-1']);
+    w.flushes.failAt = 2;
+    expect(await w.remover()('aa-1')).toMatchObject({ done: false, why: 'gone' });
+    expect(w.notices).toEqual([]);
+    w.flushes.failAt = undefined;
+    await w.remover()('aa-1');
+    expect(w.notices).toEqual([{ id: 'aa-1', committed: 3, purge: 'done' }]);
+    w.flushes.ok = false;
+    await w.remover()('aa-1');
+    expect(w.notices).toHaveLength(1);
+  });
+
   test('an archived, idle ferret is removed: its documents and its session folder are gone, the lineage row stays', async () => {
     const w = await world(['aa-1']);
     expect(w.filesOf('aa-1').length).toBeGreaterThan(0);

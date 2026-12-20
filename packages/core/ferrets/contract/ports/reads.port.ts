@@ -96,6 +96,8 @@ export type FerretAddress =
 /** Who each ferret is and what it holds, read only: identity, lineage, the folder and worktree it works in, its sitrep and summary. */
 export interface ReadsApi {
   get(ferret: FerretId): Promise<FerretSummary | undefined>;
+  /** True only after the lineage index confirms a committed completed purge; undefined when it cannot answer. */
+  purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
   /**
    * The ferret an id or a callsign (`:name`, case-insensitive) addresses: the ONE rule every surface that takes a ferret in a
    * path applies. An exact id wins; a live holder of a name wins over a dormant one; two on one footing are `ambiguous`.

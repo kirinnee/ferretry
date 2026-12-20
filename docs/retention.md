@@ -62,7 +62,7 @@ own transcript lives outside every folder named here and is never touched.
 
 ### Declared gaps
 
-- Mailbox's `state/mailbox/<ferret>/attempts.jsonl` outlives a purged ferret until Mailbox hears of the purge. It retains ids, times, fingerprints of unresolved words, and text only for unfinished sends; tail-send wiring must register unfinished attempts as `in_use` and clean up after `ferret.purged`.
+- Mailbox removes its per-ferret `state/mailbox/<ferret>/attempts.jsonl` after the committed `ferret.purged` notice, closing its writer first. A one-shot pass after listen repairs missed notices only when Ferrets positively reports purge done, eight files per loop turn. An unavailable purge answer keeps the file until a later start. Prepared and handed-unanswered attempts block purge; acked, unknown and unconfirmed attempts do not. The attempt file keeps ids, times, unresolved-word fingerprints and text only while a send still needs it.
 - "Unfinished" (`in_use`) reads the ferret's effect ledger, its moves, and a pending or unknown receipt of the kernel's
   exactly-once store (CORE-6d) whose caller is that ferret (`ferret:<id>`). The Mailbox's own outbox rows and the
   auto-resume record are still not read: they do not answer by ferret yet.
