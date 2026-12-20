@@ -20,7 +20,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   sent leaves the same `agent.prompted` audit record a typed send does.
 - **Speaker lock (chat streams, owner order 2026-12-15).** The call locks onto whoever starts it: the machine learns that
   voice from the first 3 s of voiced speech after Talk (a voiceprint in memory only, never written, logged or sent, gone
-  when the stream ends). It judges **windows, not turns**: the open turn is embedded in 1.5 s windows every 0.75 s while the
+  when the stream ends — except that a stream's print is kept in memory for the SAME device and the SAME voice-mode session for 10 minutes, so the next stream the session opens (a lost link, a class change) starts locked instead of learning again; a new session, another device or a lapsed lease learns afresh, and the daemon's restart drops it). It judges **windows, not turns**: the open turn is embedded in 1.5 s windows every 0.75 s while the
   person talks, each labelled `me` (cosine >= 0.40), `other` (< 0.30) or `unsure` (between; it takes its neighbours' label), so
   a TV that never stops cannot merge with the person into one turn that passes. Once locked, an `other` window counts as
   silence for the pause that ends a turn (except in a turn that began over the reply: the reply heard back is another voice too, and ending that turn early would delay the live words the page cuts the reply on — the lock filters only what is SENT, never the open turn's live words), and only the words (by the engine's word times) that fall in the caller's windows are

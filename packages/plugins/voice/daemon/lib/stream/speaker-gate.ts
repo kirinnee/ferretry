@@ -17,10 +17,11 @@ import {
 } from '../../../contract/speaker.ts';
 import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
 import { HeldShort, SHORT_HOLD } from '../speaker/held-short.ts';
+import type { PrintKeep } from '../speaker/keep.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
 import { type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
-import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
+import { stretchOf, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { ClaimLog } from '../speaker/claim-log.ts';
 import { EmbedLane } from '../speaker/embed-lane.ts';
@@ -51,6 +52,8 @@ const CONTINUES_MS = 1_500;
 export interface SpeakerGateParts {
   /** `undefined` when this machine has no speaker embedder: the lock is `unavailable`. */
   readonly speaker?: SpeakerEmbedder;
+  /** The print kept across reopens of one voice-mode session; absent in a suite that does not test it. */
+  readonly prints?: PrintKeep;
   readonly clock: Pick<Clock, 'nowMs' | 'after'>;
   readonly streamId: string;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
@@ -59,6 +62,8 @@ export interface SpeakerGateParts {
 export class SpeakerGate {
   private mode: Mode = 'inactive';
   private lock: SpeakerLock | undefined;
+  /** The voice-mode session this stream belongs to: its print is kept for the session's next stream (`speaker/keep.ts`). */
+  private session: string | undefined;
   /** The page sent `speaker` in its start record, so it reads the snapshot key; an older page gets none. */
   private reports = false;
   private speaks = false;
@@ -134,7 +139,8 @@ export class SpeakerGate {
     else if (this.parts.speaker === undefined) this.giveUp('no_embedder');
     else {
       this.mode = 'active';
-      this.lock = new SpeakerLock();
+      this.session = start.session;
+      this.lock = this.parts.prints?.take(start.session) ?? new SpeakerLock();
     }
   }
 
@@ -276,6 +282,7 @@ export class SpeakerGate {
   /** The stream is over: nothing more is embedded, and the voiceprint is released with the lock. */
   end(): void {
     this.cancelTurn();
+    if (this.lock !== undefined) this.parts.prints?.put(this.session, this.lock);
     this.lock = undefined;
     this.short.clear();
     this.dropped.clear();
@@ -296,7 +303,7 @@ export class SpeakerGate {
     // decode: both start at the end of speech, so the verdict waits for one embed, not two.
     const stretch =
       this.lock?.wantsStretch === true
-        ? this.stretchOf((current.seconds + rest.length / STREAM_SAMPLE_RATE) * 1000)
+        ? stretchOf(this.windows, this.audio, (current.seconds + rest.length / STREAM_SAMPLE_RATE) * 1000)
         : undefined;
     // A stretch that fails to embed is not the turn failing: the windows' verdict stands and stage 2 is skipped (logged below).
     let stretchFailed = false;
@@ -582,17 +589,6 @@ export class SpeakerGate {
     const start = this.near(window.startMs - this.leadMs);
     if (start === undefined) return this.overReply || this.nearReply;
     return start || this.near(window.endMs - this.leadMs) === true;
-  }
-
-  /**
-   * Stage 2's audio from the windows in so far: the caller's windows as one stretch, the last `stageTwoMaxSeconds` of it. No
-   * samples when it is too short to compare (the short-turn rules judge it), and nothing when there is no caller window at all.
-   */
-  private stretchOf(totalMs: number): { readonly seconds: number; readonly samples?: Float32Array } | undefined {
-    const ranges = lastRanges(meRanges(this.windows, totalMs), SPEAKER_THRESHOLDS.stageTwoMaxSeconds);
-    if (ranges.length === 0) return undefined;
-    const seconds = rangesSeconds(ranges);
-    return seconds < SPEAKER_THRESHOLDS.stageTwoMidSeconds ? { seconds } : { seconds, samples: this.audio.cut(ranges) };
   }
 
   /** The lock cannot run here: every turn is heard as before, and the reason is logged once. */
