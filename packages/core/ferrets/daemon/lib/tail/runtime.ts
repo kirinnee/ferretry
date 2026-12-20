@@ -51,6 +51,8 @@ const checkpointSchema = z.object({
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
       file: z.string().max(4096).optional(),
+      /** Who read this file ({@link TailRuntimeDeps.reads}): a restart drains its rest with that translator, no other. */
+      reads: z.string().max(128).optional(),
       discarding: z.boolean().optional(),
     }),
   ),
@@ -126,6 +128,8 @@ export interface TailRuntimeDeps<E> {
   readonly ferret: FerretId;
   readonly boot: string;
   readonly translator: Translator<E>;
+  /** Names the translator (`harness:x` or `format:y`): saved with every file read with it. */
+  readonly reads?: string;
   readonly masker: Masker;
   readonly log: Pick<TailLogWriter, 'append' | 'checkpoint'>;
   readonly channel: Pick<HarnessChannel, 'deliver'>;
@@ -170,6 +174,8 @@ export interface TailRuntime<E> extends SendPort {
   position(file: string, identity?: string): number;
   /** The selected transcript in the saved checkpoint, recovered before following a different desired path. */
   currentFile(): string | undefined;
+  /** Who read that file ({@link TailRuntimeDeps.reads}), when the checkpoint says. */
+  currentReads(): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
   select(file: string): Promise<Result<void, IngestFailure>>;
   /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
@@ -265,6 +271,10 @@ function textsToMask(out: TranslatorOutput, next: string, unreadable = false): s
 }
 
 export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
+  /** This reader's own entry: another translator's cursor means nothing to this one. */
+  const mine = <S extends { readonly reads?: string | undefined }>(entry: S | undefined): S | undefined =>
+    entry === undefined || entry.reads === undefined || entry.reads === deps.reads ? entry : undefined;
+  const reading = deps.reads === undefined ? {} : { reads: deps.reads };
   const limits = deps.limits ?? LANE_LIMITS;
   const lanes = createLanes({
     clock: deps.clock,
@@ -352,14 +362,22 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     flushTimer ??= deps.clock.after(milliseconds(deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS), () => void flush());
   };
 
-  const select = async (file: string, signal: AbortSignal): Promise<Result<void, IngestFailure>> => {
-    const current = Object.entries(checkpoint.sources)
+  /** The newest transcript entry: the file selected now. */
+  const selectedSource = () =>
+    Object.entries(checkpoint.sources)
       .filter(([name]) => isTranscriptKey(name))
-      .at(-1)?.[1].file;
-    if (current === file) return ok(undefined);
+      .at(-1)?.[1];
+  const select = async (file: string, signal: AbortSignal): Promise<Result<void, IngestFailure>> => {
+    const current = selectedSource();
+    if (current?.file === file && mine(current) !== undefined) return ok(undefined);
     const key = transcriptKey(file);
     const held = checkpoint.sources[key];
-    const selected = { ...(held ?? { offset: 0, cursor: '' }), file };
+    const selected = {
+      ...(held ?? { offset: 0, cursor: '' }),
+      ...(mine(held) === undefined ? { cursor: '' } : {}),
+      file,
+      ...reading,
+    };
     const next = withinBudget(
       {
         version: 1,
@@ -473,10 +491,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         : undefined;
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
-    const previous = Object.entries(checkpoint.sources)
-      .filter(([name]) => isTranscriptKey(name))
-      .at(-1)?.[1].cursor;
-    const cursor = input.cursor ?? held?.cursor ?? (source.source === 'transcript' ? previous : undefined);
+    const previous = mine(selectedSource())?.cursor;
+    const cursor = input.cursor ?? mine(held)?.cursor ?? (source.source === 'transcript' ? previous : undefined);
     if (cursor !== undefined && !(await prepared(deps.masker, cursorStrings(cursor) ?? [])))
       return err({ kind: 'masks-unavailable' });
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
@@ -524,7 +540,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
           offset: end,
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
-          ...(source.source === 'transcript' ? { file: source.file } : {}),
+          ...(source.source === 'transcript' ? { file: source.file, ...reading } : {}),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
             ? { discarding: true }
             : {}),
@@ -664,10 +680,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       const ran = await runTranslate(signal => select(file, signal));
       return ran.ok ? ran.value : err(ran.error);
     },
-    currentFile: () =>
-      Object.entries(checkpoint.sources)
-        .filter(([key]) => isTranscriptKey(key))
-        .at(-1)?.[1].file,
+    currentFile: () => selectedSource()?.file,
+    currentReads: () => selectedSource()?.reads,
     skipping: (file, identity) => {
       const held = checkpoint.sources[transcriptKey(file)];
       return held?.discarding === true && (identity === undefined || held.identity === identity);

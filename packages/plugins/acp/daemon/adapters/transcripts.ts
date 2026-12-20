@@ -19,6 +19,11 @@ export class TranscriptFiles {
     private readonly redaction: Redaction,
   ) {}
 
+  /** Where a file is on disk: only to name it to the Tail, which reads it. */
+  fileOf(name: string): string {
+    return this.state.pathOf(ACP_TRANSCRIPTS, name);
+  }
+
   nameOf(ferret: FerretId, sessionId: string): string {
     return `${ferret}.${createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}`;
   }

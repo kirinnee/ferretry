@@ -414,3 +414,20 @@ test('a synchronous control failure does not hold the next state change', async 
   expect(log).toEqual(['unlink']);
   supervisor.stop();
 });
+
+test('what a file is goes with the attach, and a file that is now something else is attached again', async () => {
+  const { log, mirror, supervisor, change, setRoster } = rig();
+  mirror.attach = async (ferret, harness, file, more) => {
+    log.push(`attach ${ferret} ${harness} ${file} ${more?.format ?? '-'}`);
+    return null;
+  };
+  setRoster([item('oak')]);
+  supervisor.onState('up');
+  await supervisor.settled();
+  log.length = 0;
+  change([{ ...item('oak'), format: 'acp-v1' }]);
+  await supervisor.settled();
+  change([{ ...item('oak'), format: 'acp-v1' }]);
+  await supervisor.settled();
+  expect(log).toEqual(['attach oak claude-code /f/oak acp-v1']);
+});
