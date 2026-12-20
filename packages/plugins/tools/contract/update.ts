@@ -3,7 +3,7 @@
  * new version is the one the pinned Nix list names, and undo goes back to the exact pin before. Pure: no IO.
  */
 import { z } from 'zod';
-import type { ProjectToolsFile, ToolInstalls, ToolPin } from './install.ts';
+import { defaultSecretName, type ProjectToolsFile, type ToolInstalls, type ToolPin } from './install.ts';
 import { type ToolPackage, ToolNameSchema } from './package.ts';
 
 /** `nixpkgs#jq` or `github:NixOS/nixpkgs/<anything>#jq`: the attribute, else `undefined` (any other flake). */
@@ -139,10 +139,17 @@ export const KeptBuildsSchema = z.strictObject({
 });
 export type KeptBuildsFile = z.infer<typeof KeptBuildsSchema>;
 
+/** A first install pins the complete package and skill bytes that were disclosed, by their digest. */
+export const ToolInstallApprovalSchema = z.strictObject({ packageHash: z.string().regex(/^[0-9a-f]{64}$/u) });
+export type ToolInstallApproval = z.infer<typeof ToolInstallApprovalSchema>;
+export type ToolRequestApproval = ToolApproval | ToolInstallApproval;
+
 /** `state/tools/approvals.json`: what each request for a newer version asked to approve, by its raise key. */
 export const AskedUpdatesSchema = z.strictObject({
   format: z.literal(1),
-  asks: z.array(z.strictObject({ key: z.string(), approval: ToolApprovalSchema })),
+  asks: z.array(
+    z.strictObject({ key: z.string(), approval: z.union([ToolApprovalSchema, ToolInstallApprovalSchema]) }),
+  ),
 });
 export type AskedUpdatesFile = z.infer<typeof AskedUpdatesSchema>;
 
@@ -200,3 +207,21 @@ export const ToolMovedAnswerSchema = z.strictObject({
   from: z.string().optional(),
 });
 export type ToolMovedAnswer = z.infer<typeof ToolMovedAnswerSchema>;
+
+/** The complete program, skill and secret names, ahead of anything the ferret says. */
+export const installLines = (pkg: ToolPackage): readonly string[] => {
+  const code = (text: string): string => {
+    const fence = '`'.repeat(Math.max(0, ...[...text.matchAll(/`+/gu)].map(match => match[0].length)) + 1);
+    return `${fence} ${text} ${fence}`;
+  };
+  return [
+    `**Install ${pkg.name}**`,
+    `- address ${code(pkg.flake.ref)}`,
+    `- hash ${code(pkg.flake.lock)}`,
+    `- command ${code(pkg.bin ?? pkg.name)}`,
+    `- skill ${code(pkg.skill)}`,
+    pkg.secrets.length === 0
+      ? '- needs no secrets'
+      : `- secrets it can use: ${pkg.secrets.map(secret => `${code(secret.name)} from ${code(defaultSecretName(pkg.name, pkg.name, secret.name) ?? 'name too long')}`).join(', ')} (names only)`,
+  ];
+};

@@ -1,5 +1,6 @@
 import {
   expiryWords,
+  installLines,
   revisionOf,
   type ToolApproval,
   type ToolNeedAnswer,
@@ -8,11 +9,12 @@ import {
   updateLines,
 } from '../../contract/index.ts';
 import type { InstallFiles, NeedAsks, NeedRequest, PackageFiles, ProjectDirectory } from './ports.ts';
+import { installApproval } from './need-install.ts';
 import { projectOfFolder } from './projects.ts';
 
 export interface ToolNeedServiceDeps {
   readonly projects: ProjectDirectory;
-  readonly packages: Pick<PackageFiles, 'read'>;
+  readonly packages: Pick<PackageFiles, 'read' | 'skill'>;
   readonly installs: Pick<InstallFiles, 'all'>;
   /** A ferret's own work folder; `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
@@ -23,10 +25,6 @@ export interface ToolNeedServiceDeps {
 
 const aboutLines = (pkg: ToolPackage): readonly string[] => [
   `${pkg.title ?? pkg.name} (${pkg.name})${pkg.describe === undefined ? '' : `: ${pkg.describe}`}`,
-  `flake ${pkg.flake.ref}, locked ${pkg.flake.lock}`,
-  pkg.secrets.length === 0
-    ? 'needs no secrets'
-    : `secrets it can use: ${pkg.secrets.map(secret => secret.name).join(', ')} (named by an install, never read by the ferret)`,
   `expiry: ${expiryWords(pkg.expiry)}`,
   pkg.setup.kind === 'none'
     ? 'needs no sign-in, so it works as soon as it is installed'
@@ -68,7 +66,11 @@ export class ToolNeedService {
       need = { ...asked, about: updateLines(request.tool, offer), update: { rev, approval: offer } };
     } else {
       if (installed) return { installed: true, tool: request.tool, project: { id: project.id, name: project.name } };
-      need = { ...asked, about: aboutLines(found.package) };
+      need = {
+        ...asked,
+        about: [...installLines(found.package), ...aboutLines(found.package)],
+        install: installApproval(found.package, await this.deps.packages.skill(request.tool)),
+      };
     }
     const raised = await this.deps.asks.raise(need);
     return 'refused' in raised ? raised : { ask: raised.ask, repeat: raised.repeat };

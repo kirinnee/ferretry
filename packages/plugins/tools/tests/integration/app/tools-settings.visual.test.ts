@@ -183,6 +183,24 @@ describe('Settings › Project tools', () => {
           await page.waitForSelector('[data-tools-ask] >> text=sha256-TmV3');
           expect(await sideways(page), 'the whole revision and hashes wrap').toBeLessThanOrEqual(0);
           await view('ask');
+
+          await page.goto(`${address}&view=install-ask`);
+          await page.waitForSelector('[data-tools-install-ask] >> text=AWS_AWS_AWS_PROFILE');
+          expect(
+            await sideways(page),
+            'the initial install address, hash, skill and secret names wrap',
+          ).toBeLessThanOrEqual(0);
+          const facts = page.locator('[data-tools-install-ask] code');
+          expect(await facts.allTextContents()).toContain(
+            'github:example/aws-login/3f0b6a1c9d2e4875b0a1c6f9e2d4837a5b1c9e0f#awscli2',
+          );
+          await shot('install-ask');
+          await page.getByRole('button', { name: 'Allow', exact: true }).scrollIntoViewIfNeeded();
+          if (variant.phone)
+            expect(
+              (await page.getByRole('button', { name: 'Allow', exact: true }).boundingBox())?.height ?? 0,
+            ).toBeGreaterThanOrEqual(43.5);
+          await view('install-ask-allow');
         } finally {
           await context.close();
         }

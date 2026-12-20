@@ -20,6 +20,10 @@ export class AsksNeeds implements NeedAsks {
   ) {}
 
   async raise(request: NeedRequest): Promise<NeedRaised> {
+    if (request.about.join('\n').length + request.ferret.length + 12 > MAX_WHY)
+      return {
+        refused: 'This tool has more details than an ask can show in full; install it yourself with fy tool add.',
+      };
     // A closed ask keeps its key for good, so the next free round is found by walking past the closed ones: only OPEN asks are
     // limited (by Asks, per ferret), never how many a tool and project have had in all.
     for (let round = 1; ; round += 1) {
@@ -30,7 +34,8 @@ export class AsksNeeds implements NeedAsks {
       if (found !== undefined) continue;
       try {
         // Recorded before the ask exists, so there is no ask an Allow cannot check.
-        if (request.update !== undefined) await this.approvals.put(key, request.update.approval);
+        const approval = request.update?.approval ?? request.install;
+        if (approval !== undefined) await this.approvals.put(key, approval);
         return { ask: await this.#raise(request, key), repeat: false };
       } catch (error) {
         if (error instanceof AskRefusedError) return { refused: error.message };
@@ -49,10 +54,9 @@ export class AsksNeeds implements NeedAsks {
             ? `${ferret} wants the tool ${tool} in ${project.name}`
             : `${ferret} wants to update ${tool} to ${update.approval.to.version ?? 'a newer version'} in ${project.name}`,
         // The ask's page shows this and not the context, so what an Allow changes is said here, ahead of the ferret's words.
-        why: (update === undefined
-          ? `${ferret} says: ${why}`
-          : [...request.about, '', `${ferret} says: ${why}`].join('\n')
-        ).slice(0, MAX_WHY),
+        why: [...request.about, '', `${ferret} says:`, ...why.split('\n').map(line => `> ${line}`)]
+          .join('\n')
+          .slice(0, MAX_WHY),
         context: ['Tool', ...request.about.map(line => `- ${line}`), '', `Project: ${project.name}`].join('\n'),
         howToResolve:
           update === undefined

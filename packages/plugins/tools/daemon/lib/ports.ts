@@ -1,6 +1,14 @@
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { ChildEnvironment, SharedTree } from '@ferretry/kernel/contract';
-import type { KeptBuildsFile, ProjectToolsFile, SkillFile, ToolApproval, ToolPackage } from '../../contract/index.ts';
+import type {
+  KeptBuildsFile,
+  ProjectToolsFile,
+  SkillFile,
+  ToolApproval,
+  ToolInstallApproval,
+  ToolRequestApproval,
+  ToolPackage,
+} from '../../contract/index.ts';
 
 /** Why the service said no: a status the route turns into the response, and a sentence a person reads (never a value). */
 export class ToolsRefused extends Error {
@@ -107,8 +115,8 @@ export interface BuildFolders {
 
 /** What each request for a newer version asked to approve, by its raise key. */
 export interface ApprovalStore {
-  get(key: string): Promise<ToolApproval | undefined>;
-  put(key: string, approval: ToolApproval): Promise<void>;
+  get(key: string): Promise<ToolRequestApproval | undefined>;
+  put(key: string, approval: ToolRequestApproval): Promise<void>;
 }
 
 export type FlakeState =
@@ -142,6 +150,7 @@ export interface NeedRequest {
   /** What the owner is shown about the tool: its title, what it is for and the flake it would run. One line each. */
   readonly about: readonly string[];
   /** Set when a newer version is asked for: the revision to move to, and exactly what an Allow would change. */
+  readonly install?: ToolInstallApproval;
   readonly update?: { readonly rev: string; readonly approval: ToolApproval };
 }
 

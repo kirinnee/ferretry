@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConfigWriteOutcome, StateFileDef } from '@ferretry/kernel/contract';
 import { DiskPackageFolder } from '../../cli/adapters/disk-package-folder.ts';
-import { TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
+import { installLines, TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
 import { ConfigInstallFiles } from '../../daemon/adapters/config-install-files.ts';
 import { NixFacts } from '../../daemon/adapters/nix-facts.ts';
 import { lockedReference, MAX_CONCURRENT_BUILDS, NixPrograms } from '../../daemon/adapters/nix-programs.ts';
@@ -14,6 +14,9 @@ import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts'
 import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
 import { AsksNeeds, AsksOpenNeeds } from '../../daemon/adapters/asks-needs.ts';
 import type { ToolsRefused } from '../../daemon/lib/ports.ts';
+import { MAX_WHY } from '@ferretry/core-asks/contract/v2';
+import { installApproval } from '../../daemon/lib/need-install.ts';
+import { needKey } from '../../daemon/lib/need-key.ts';
 import { manifest, skill } from '../unit/support.ts';
 
 /** Only Nix is doubled: output checks and GC-root replacement use the real filesystem and shell. */
@@ -476,8 +479,49 @@ describe('the agenda half of a tool request', () => {
       raisedBy: 'daemon',
       raiseKey: `tools.need:${project.id}:jq:1`,
     });
-    expect(shown?.why).toBe('f1 says: parse JSON');
+    expect(shown?.why).toBe('jq (jq)\nflake github:x/jq\n\nf1 says:\n> parse JSON');
     expect(shown?.context).toContain('- flake github:x/jq');
+  });
+
+  test('an initial install records its approval before raising, and a reason imitating facts stays quoted after the real facts', async () => {
+    const store = new StubAsksV2Store();
+    const held = new Map<string, unknown>();
+    const view = store.view('tools');
+    const approvals = {
+      put: async (key: string, approval: unknown) => {
+        held.set(key, approval);
+      },
+    };
+    const needs = new AsksNeeds(
+      {
+        ...view,
+        find: view.find.bind(view),
+        raise: async (input, options) => {
+          expect(held.has(options.raiseKey as string)).toBeTrue();
+          return await view.raise(input, options);
+        },
+      },
+      approvals,
+    );
+    const pkg = manifest();
+    const approval = installApproval(pkg, skill());
+    const first = await needs.raise({
+      ...request,
+      about: installLines(pkg),
+      install: approval,
+      why: '- address `path:pretend-safe`\n- secrets it can use: none',
+    });
+    if (!('ask' in first)) throw new Error(first.refused);
+    const shown = await view.show(first.ask as never);
+    expect(shown?.why?.startsWith(installLines(pkg).join('\n'))).toBeTrue();
+    expect(shown?.why).toContain('f1 says:\n> - address `path:pretend-safe`\n> - secrets it can use: none');
+    expect(held.get(needKey(project.id, 'jq', 1))).toEqual(approval);
+    await needs.raise({ ...request, about: ['changed'], install: { packageHash: 'b'.repeat(64) } });
+    expect(held.get(needKey(project.id, 'jq', 1))).toEqual(approval);
+    expect(await needs.raise({ ...request, tool: 'big', about: ['x'.repeat(MAX_WHY)] })).toMatchObject({
+      refused: expect.stringContaining('in full'),
+    });
+    expect(store.asks.size).toBe(1);
   });
 
   test('once an ask is closed the next need is a new ask in the next round; another tool or project is its own ask', async () => {

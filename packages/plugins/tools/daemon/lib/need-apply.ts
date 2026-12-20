@@ -6,18 +6,21 @@ import {
   type ToolAddRequest,
   type ToolApproval,
   type ToolHeldAnswer,
+  type ToolInstallApproval,
+  type ToolRequestApproval,
   type ToolMovedAnswer,
 } from '../../contract/index.ts';
+import { installApproval } from './need-install.ts';
 import { parseNeedKey } from './need-key.ts';
 import { type InstallFiles, type PackageFiles, ToolsRefused } from './ports.ts';
 
 export interface NeedApplyDeps {
-  readonly packages: Pick<PackageFiles, 'read'>;
+  readonly packages: Pick<PackageFiles, 'read' | 'skill'>;
   readonly installs: Pick<InstallFiles, 'all'>;
   /** The same add `fy tool add <tool>` makes. */
-  readonly add: (request: ToolAddRequest) => Promise<ToolAddAnswer | ToolHeldAnswer>;
+  readonly add: (request: ToolAddRequest, approval: ToolInstallApproval) => Promise<ToolAddAnswer | ToolHeldAnswer>;
   /** What the ask recorded it was asking to change. */
-  readonly asked: (raiseKey: string) => Promise<ToolApproval | undefined>;
+  readonly asked: (raiseKey: string) => Promise<ToolRequestApproval | undefined>;
   /** The same move `fy tool update` makes, of exactly what the ask recorded. */
   readonly update: (project: string, tool: string, approval: ToolApproval) => Promise<ToolMovedAnswer | ToolHeldAnswer>;
 }
@@ -43,18 +46,30 @@ export class NeedApply {
     if (effect !== 'approve') return { refused: 'answer Allow or Not now' };
     const installed =
       Object.keys(this.deps.installs.all().get(about.project)?.tools[about.tool]?.installs ?? {}).length > 0;
-    if (about.rev === undefined && installed) return 'applied';
     if (about.rev !== undefined && !installed)
       return { refused: `${about.tool} is no longer installed in that project, so nothing can be updated` };
-    if ((await this.deps.packages.read(about.tool)) === undefined)
+    const found = await this.deps.packages.read(about.tool);
+    if (found === undefined)
       return { refused: `${about.tool} is no longer a tool on this machine, so nothing can be installed` };
-    const approval = about.rev === undefined ? undefined : await this.deps.asked(answer.raiseKey ?? '');
+    const approval = await this.deps.asked(answer.raiseKey ?? '');
     const stale = `${CHANGED_SINCE}. Choose Not now; the ferret can ask again.`;
-    if (about.rev !== undefined && approval === undefined) return { refused: stale };
+    if (approval === undefined || (about.rev === undefined ? !('packageHash' in approval) : !('to' in approval)))
+      return { refused: stale };
+    if ('packageHash' in approval) {
+      const entry = this.deps.installs.all().get(about.project)?.tools[about.tool];
+      if (
+        approval.packageHash !==
+          installApproval(found.package, await this.deps.packages.skill(about.tool)).packageHash ||
+        entry?.pin !== undefined ||
+        entry?.previous !== undefined
+      )
+        return { refused: stale };
+      if (installed) return 'applied';
+    }
     try {
       const done =
-        approval === undefined
-          ? await this.deps.add({ project: about.project, as: about.tool, tool: about.tool })
+        'packageHash' in approval
+          ? await this.deps.add({ project: about.project, as: about.tool, tool: about.tool }, approval)
           : await this.deps.update(about.project, about.tool, approval);
       return isToolHeld(done) ? { refused: done.sentence } : 'applied';
     } catch (error) {

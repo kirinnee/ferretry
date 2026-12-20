@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Instant } from '@ferretry/std';
 import {
+  CHANGED_SINCE,
   defaultSecretName,
   installLabel,
   type ProjectToolsFile,
@@ -29,6 +30,7 @@ import {
   type ProjectDirectory,
   ToolsRefused,
 } from './ports.ts';
+import { installApproval } from './need-install.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AddOptions, Moved, ToolMoves, ToolsChange } from './project-change.ts';
 import { knownProjects, projectOfFolder, resolveProject } from './projects.ts';
@@ -222,9 +224,9 @@ export class ToolsService {
     });
   }
 
-  async add(request: ToolAddRequest): Promise<ToolAddAnswer | ToolHeldAnswer> {
+  async add(request: ToolAddRequest, options: AddOptions = {}): Promise<ToolAddAnswer | ToolHeldAnswer> {
     await this.#sweep();
-    return await this.change(request.project, async tx => await tx.add(request));
+    return await this.change(request.project, async tx => await tx.add(request, options));
   }
 
   async #add(
@@ -249,6 +251,16 @@ export class ToolsService {
           409,
           `tool ${name} waits for the owner to confirm its first add; add it again by name once that is confirmed, or give its package folder`,
         );
+      if (
+        options.approve !== undefined &&
+        (existing === undefined ||
+          given !== undefined ||
+          draft.tools[name]?.pin !== undefined ||
+          draft.tools[name]?.previous !== undefined ||
+          options.approve.packageHash !==
+            installApproval(existing.package, await this.deps.packages.skill(name)).packageHash)
+      )
+        throw new ToolsRefused(409, CHANGED_SINCE);
       const pkg = given?.manifest ?? (existing as { package: ToolPackage }).package;
       if (given !== undefined) {
         const refusal = skillRefusal(given.skill);

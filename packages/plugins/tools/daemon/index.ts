@@ -161,7 +161,7 @@ export default implementDaemon(manifest, {
     const applying = new NeedApply({
       packages,
       installs,
-      add: async request => await service.add(request),
+      add: async (request, approval) => await service.add(request, { approve: approval }),
       asked: async key => await approvals.get(key),
       update: async (id, tool, approval) => {
         const project = (await projects())?.find(candidate => candidate.id === id);

@@ -4,7 +4,7 @@ import {
   type KeptBuildsFile,
   TOOLS_APPROVALS_STATE,
   TOOLS_BUILDS_STATE,
-  type ToolApproval,
+  type ToolRequestApproval,
 } from '../../contract/index.ts';
 import type { ApprovalStore, BuildFolders, KeptStore } from '../lib/ports.ts';
 
@@ -27,13 +27,13 @@ export class StateKeptBuilds implements KeptStore {
 export class StateApprovals implements ApprovalStore {
   constructor(private readonly state: Pick<StatePort, 'read' | 'update'>) {}
 
-  async get(key: string): Promise<ToolApproval | undefined> {
+  async get(key: string): Promise<ToolRequestApproval | undefined> {
     const read = await this.state.read(TOOLS_APPROVALS_STATE);
     const file = read.ok ? (read.value as AskedUpdatesFile | undefined) : undefined;
     return file?.asks.find(ask => ask.key === key)?.approval;
   }
 
-  async put(key: string, approval: ToolApproval): Promise<void> {
+  async put(key: string, approval: ToolRequestApproval): Promise<void> {
     await this.state.update<AskedUpdatesFile>(TOOLS_APPROVALS_STATE, current => {
       const held = current?.asks ?? [];
       return { format: 1, asks: [...held.filter(ask => ask.key !== key), { key, approval }].slice(-MAX_APPROVALS) };

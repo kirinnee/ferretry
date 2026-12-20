@@ -10,6 +10,7 @@ import type {
   ToolApproval,
   ToolHeldAnswer,
   ToolInstall,
+  ToolInstallApproval,
   ToolInstalls,
   ToolMovedAnswer,
   ToolPin,
@@ -26,6 +27,8 @@ export interface PreparedUpdate {
 }
 
 export interface AddOptions {
+  /** The first-install ask pins the package and skill; checked under the tool lock before writing. */
+  readonly approve?: ToolInstallApproval;
   /**
    * The names given are the only ones: a slot with none is left out of the install (never a made-up default name), and a
    * required one with none refuses the add. For a caller whose approval listed each name.

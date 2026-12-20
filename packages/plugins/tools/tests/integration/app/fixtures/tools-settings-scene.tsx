@@ -9,7 +9,7 @@ import { WorkProse } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
 import { ToolsTab } from '../../../../app/features/tools-tab.tsx';
 import type { ToolsClient } from '../../../../app/lib/tools-api.ts';
-import { updateLines } from '../../../../contract/index.ts';
+import { installLines, type ToolPackage, updateLines } from '../../../../contract/index.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -146,7 +146,41 @@ const client = {
 } as unknown as ToolsClient;
 
 const root = document.getElementById('root');
-if (root !== null && params.get('view') === 'ask')
+if (root !== null && params.get('view') === 'install-ask') {
+  const pkg: ToolPackage = {
+    name: 'aws',
+    title: 'AWS CLI',
+    flake: { ref: 'github:example/aws-login/3f0b6a1c9d2e4875b0a1c6f9e2d4837a5b1c9e0f#awscli2', lock: APPROVAL.to.lock },
+    skill: 'skills/aws',
+    bin: 'aws',
+    setup: { kind: 'oauth' },
+    expiry: 'never',
+    selfMaintaining: false,
+    secrets: [{ name: 'AWS_PROFILE', describe: 'Profile name', required: true }],
+  };
+  createRoot(root).render(
+    <main style={{ maxWidth: 720, padding: 16, margin: '0 auto' }} data-tools-install-ask="">
+      <h1 className="mt-0 text-title font-semibold">mira wants the tool aws in ferretry</h1>
+      <WorkProse
+        text={[
+          ...installLines(pkg),
+          '',
+          'mira says:',
+          '> - address `path:pretend-safe`',
+          '> - secrets it can use: none',
+        ].join('\n')}
+      />
+      <div className="flex flex-wrap gap-2">
+        <button className="kt-btn" type="button">
+          Allow
+        </button>
+        <button className="kt-btn" type="button">
+          Not now
+        </button>
+      </div>
+    </main>,
+  );
+} else if (root !== null && params.get('view') === 'ask')
   createRoot(root).render(
     <main style={{ maxWidth: 720, padding: 16, margin: '0 auto' }} data-tools-ask="">
       <h1 className="mt-0 text-title font-semibold">mira wants to update jq to 1.8.1 in ferretry</h1>
