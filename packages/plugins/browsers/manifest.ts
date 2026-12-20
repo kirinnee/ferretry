@@ -9,6 +9,7 @@ import { PairingWindowPort } from '@ferretry/plugin-access/contract';
 import { ShareWindowPort } from '@ferretry/plugin-registry/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
+import { RemotesPort } from '@ferretry/plugin-remotes/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import {
   AUDIT,
@@ -87,6 +88,8 @@ export default definePlugin({
     connections: ConnectionsPort,
     pairingWindow: PairingWindowPort,
     shareWindow: ShareWindowPort,
+    /** The worker machines linked right now: where a remote identity's browser runs (`machine:` in `browsers.yaml`). Off, every named machine is unknown. */
+    remotes: RemotesPort,
     /** The proxy pool (X3): off or unbound, no identity uses the pool and a launch goes as it did before; one that asked for the pool refuses. */
     proxies: ProxiesPort,
   },

@@ -19,7 +19,7 @@ export default definePlugin({
 
   // The app and cli halves read and revoke the registered workers (Access's records) and mint their code through Access's own routes.
   uses: { access: AccessPort },
-  /** What a phone screen (or any later user of a link) needs: who is linked, and each link's bytes. */
+  /** What a plugin that runs something over a link needs: who is linked and a lane of each link (a phone screen), or a process run on a named machine (a remote browser). */
   provides: { remotes: RemotesPort },
 
   actions: {

@@ -252,6 +252,20 @@ describe('DOM tests — approving a project server', () => {
     expect(rows(open.root, 'data-mcp-trust-scope')).toEqual(['branch', 'repo', 'org']);
   });
 
+  it('says a program that rides is started in an empty folder and does not see the checkout, covered or not', async () => {
+    const { root } = await panel(
+      { [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'repo', neutral: true } } },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    expect(text(root, '[data-mcp-trust-neutral]')).toContain('empty folder Ferretry keeps');
+    expect(root.querySelector('[data-mcp-trust-place-only]')).toBeNull();
+
+    const open = await panel({ [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, neutral: true } } }, []);
+    await click(open.root, '[data-mcp-approve="lint"]');
+    expect(text(open.root, '[data-mcp-trust-neutral]')).toContain('does not see your project’s files');
+  });
+
   it('an organization the owner still has to confirm says nothing runs yet, until it is dismissed', async () => {
     const { root } = await panel(
       {
