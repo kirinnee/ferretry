@@ -10,7 +10,7 @@
  */
 import type { Credential } from '../shared/credential.ts';
 import { cloudCredentialSentence, cloudCredentialVariable, parseCloudCredential } from '../shared/environment.ts';
-import { credentialCodexProvider, credentialVariables } from '../shared/halves.ts';
+import { credentialCodexProvider, credentialEnvironments, TOOL_HALVES, toolHalfEnv } from '../shared/halves.ts';
 import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
 import { looksLikeRawSecret, looksSecret } from '../../../contract/secret-shape.ts';
@@ -25,8 +25,9 @@ function variableView(
   value: string,
   held: ReadonlySet<string> | undefined,
   harness?: HarnessKind,
+  tool?: (typeof TOOL_HALVES)[number],
 ): LoginEnvironmentVariable {
-  const half = harness === undefined ? {} : { harness: harnessKey(harness) };
+  const half = tool === undefined ? (harness === undefined ? {} : { harness: harnessKey(harness) }) : { tool };
   const secrets = secretReferencesIn(value);
   if (secrets.length > 0) {
     return {
@@ -51,10 +52,14 @@ export function credentialEnvironmentView(
   presets: readonly ProviderPreset[],
   held: ReadonlySet<string> | undefined,
 ): LoginEnvironment {
-  const env = credentialVariables(credential);
   const preset = credential.preset === undefined ? undefined : presets.find(entry => entry.id === credential.preset);
   const variables = variablesView(credential, held);
-  const named = [...new Set(Object.values(env).flatMap(value => secretReferencesIn(value)))];
+  // Per half, never merged by name: two halves may name one variable with two different secrets.
+  const named = [
+    ...new Set(
+      credentialEnvironments(credential).flatMap(env => Object.values(env).flatMap(value => secretReferencesIn(value))),
+    ),
+  ];
   const codexProvider = credentialCodexProvider(credential);
   const reference =
     credential.cloudCredential === undefined ? undefined : parseCloudCredential(credential.cloudCredential);
@@ -121,5 +126,11 @@ function variablesView(credential: Credential, held: ReadonlySet<string> | undef
       .toSorted(byName)
       .map(([name, value]) => variableView(name, value, held, harness)),
   );
-  return [...shared, ...own];
+  // The tool halves last, each tagged with its tool: a person edits them as the halves they are.
+  const tools = TOOL_HALVES.flatMap(tool =>
+    Object.entries(toolHalfEnv(credential, tool) ?? {})
+      .toSorted(byName)
+      .map(([name, value]) => variableView(name, value, held, undefined, tool)),
+  );
+  return [...shared, ...own, ...tools];
 }

@@ -9,14 +9,27 @@ import { definePort, type KernelPorts } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
-import { Harnesses, type Harness, type LaunchSpec, type RunSpec, type Runner } from '@ferretry/core-ferrets/contract';
+import {
+  Harnesses,
+  StartDecide,
+  type Harness,
+  type LaunchSpec,
+  type RunSpec,
+  type Runner,
+  type StartDecideInput,
+} from '@ferretry/core-ferrets/contract';
 import { FakeRunner, emptyChildEnvironment, sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import daemon from '../../daemon/index.ts';
 import { opencodeHarness } from '../../daemon/harness.ts';
+import { BUILT_IN_PROVIDER_ENVIRONMENT, BUILT_IN_PROVIDER_METADATA_ENVIRONMENT } from '../../daemon/lib/environment.ts';
 
-const Probe = definePort<{ harness(): Harness; kernel(): KernelPorts }>('harness-probe');
+const Probe = definePort<{
+  harness(): Harness;
+  kernel(): KernelPorts;
+  decide(input: StartDecideInput): Promise<{ allow: boolean; reason?: string }>;
+}>('harness-probe');
 const owner = implementDaemon(
   definePlugin({
     id: 'ferrets',
@@ -26,7 +39,7 @@ const owner = implementDaemon(
     core: true,
     kinds: [],
     provides: { probe: Probe },
-    hooks: { offers: [{ hook: Harnesses }] },
+    hooks: { offers: [{ hook: Harnesses }, { hook: StartDecide }] },
   }),
   {
     build(ctx) {
@@ -38,6 +51,7 @@ const owner = implementDaemon(
               if (found === undefined) throw new Error('OpenCode is not registered');
               return found;
             },
+            decide: input => ctx.hooks.decide(StartDecide, input),
             kernel: () => ctx.kernel,
           },
         },
@@ -103,6 +117,10 @@ async function fixture(
   options: {
     channels?: Record<string, Asked>;
     catalogFails?: boolean;
+    /** The login's model sources cannot be read (what a provider-variable read depends on). */
+    sourcesFail?: boolean;
+    /** The catalog's own provider variable names (models.dev `env`), for a provider that exists only in this fixture. */
+    catalogEnv?: readonly string[];
     noAcp?: boolean;
     acpRuns?: boolean;
     session?: string | undefined;
@@ -121,14 +139,24 @@ async function fixture(
     runs: options.acpRuns ?? false,
     ...('session' in options ? { session: options.session } : {}),
   });
+  let catalogEnv = options.catalogEnv;
   const host = await testHost({
     plugins: [owner, daemon],
     clock: fixedClock('2026-12-18T08:00:00Z'),
     uses: {
       logins: {
         environmentTemplates: async () => [],
-        modelSources: async () =>
-          ModelCatalogSourcesSchema.parse({ catalogs: {}, presets: [], discovery: { providers: {} } }),
+        modelSources: async () => {
+          if (options.sourcesFail === true) throw new Error('the catalog is unreadable');
+          return ModelCatalogSourcesSchema.parse({
+            catalogs: {},
+            presets: [],
+            discovery: {
+              providers:
+                catalogEnv === undefined ? {} : { fakeco: { name: 'FakeCo', env: [...catalogEnv], models: {} } },
+            },
+          });
+        },
         launchRefusal: async () => undefined,
       },
       acp: options.noAcp === true ? undefined : (options.uses?.acp ?? acp.api),
@@ -166,7 +194,17 @@ async function fixture(
     login: 'key',
     model: 'deepseek/deepseek-flash',
   } as LaunchSpec;
-  return { host, probe, harness, spec, acp };
+  return {
+    host,
+    probe,
+    harness,
+    spec,
+    acp,
+    /** Changes what the catalog lists from now on (a models.dev refresh). */
+    setCatalog: (names: readonly string[]) => {
+      catalogEnv = names;
+    },
+  };
 }
 
 const acpRunner = () => Object.assign(new FakeRunner(), { key: 'acp' }) as unknown as Runner & FakeRunner;
@@ -203,10 +241,16 @@ const UNSET = [
   'CODEX_HOME',
   'CODEX_SQLITE_HOME',
 ].flatMap(name => ['-u', name]);
+/** With no login key, every provider variable on the built-in list is unset too (the fixture's catalog names none of its own). */
+const PROVIDERS = [...BUILT_IN_PROVIDER_ENVIRONMENT, ...BUILT_IN_PROVIDER_METADATA_ENVIRONMENT].flatMap(name => [
+  '-u',
+  name,
+]);
 /** What both routes put before the program: written out by hand from the pre-change launch, so a drift in either fails here. */
 const prefix = (home: string) => [
   'env',
   ...UNSET,
+  ...PROVIDERS,
   `HOME=${home}/home`,
   `XDG_CONFIG_HOME=${home}/config`,
   `XDG_DATA_HOME=${home}/data`,
@@ -412,7 +456,7 @@ describe('the ACP route', () => {
     const viaAcp = await launched(f, acpRunner());
     expect(viaAcp.run?.env).toBe(viaAcp.env);
     expect(pane.run?.env).toBe(pane.env);
-    expect(JSON.stringify(viaAcp.run?.command)).not.toContain('KEY');
+    expect(viaAcp.run?.command.some(word => /KEY=|TOKEN=/u.test(word))).toBe(false);
     await f.host.stop();
   });
   test('a permission mode of auto asks a person; skip takes the one-time allow', async () => {
@@ -551,6 +595,172 @@ describe('sending is Conversation’s, on both routes', () => {
     const answer = await f.harness.deliver(f.spec.ferret, '%1' as never, { id: 'm1', text: 'hi' } as never);
     expect(answer).toMatchObject({ status: 'refused', id: 'm1' });
     expect(f.harness.inject).toBeUndefined();
+    await f.host.stop();
+  });
+});
+
+describe('the owner’s own provider key on the ACP route', () => {
+  const unsetOf = (command: readonly string[]): string[] =>
+    command.flatMap((word, index) => (command[index - 1] === '-u' ? [word] : []));
+  // Only NAMES reach the harness (ChildEnvironment.names): the key's value is never here.
+  const provided = Object.freeze({ names: ['ZHIPU_API_KEY'] }) as unknown as ReturnType<typeof emptyChildEnvironment>;
+
+  test('start and resume keep ITS provider variable and strip every other, exactly as the pane does', async () => {
+    const f = await fixture();
+    for (const how of ['start', 'resume'] as const) {
+      const runner = acpRunner();
+      const seen: RunSpec[] = [];
+      const original = runner.start.bind(runner);
+      runner.start = async spec => (seen.push(spec), original(spec));
+      const resume = runner.resume.bind(runner);
+      runner.resume = (async (spec: RunSpec, session: string) => (
+        seen.push(spec), resume(spec, session)
+      )) as typeof runner.resume;
+      const answer =
+        how === 'start'
+          ? await f.harness.start(f.spec, runner, provided)
+          : await f.harness.resume(f.spec, runner, provided, SESSION);
+      expect(answer.ok).toBe(true);
+      const run = seen[0] as RunSpec;
+      const unset = unsetOf(run.command);
+      expect(unset).not.toContain('ZHIPU_API_KEY');
+      expect(unset).toContain('ANTHROPIC_API_KEY');
+      expect(unset).toContain('OPENAI_API_KEY');
+      expect(run.command.at(-1)).toBe('acp');
+      expect(run.command.join(' ')).not.toContain('ZHIPU_API_KEY=');
+      expect(run.env).toBe(provided);
+    }
+    await f.host.stop();
+  });
+
+  test('a provider-variable read that fails never fails the launch: the built-in strip still holds on both routes', async () => {
+    const f = await fixture({ sourcesFail: true });
+    for (const route of ['acp', 'tmux'] as const) {
+      const runner = route === 'acp' ? acpRunner() : new FakeRunner();
+      const seen: RunSpec[] = [];
+      const original = runner.start.bind(runner);
+      runner.start = async spec => (seen.push(spec), original(spec));
+      expect((await f.harness.start(f.spec, runner, provided)).ok).toBe(true);
+      const unset = unsetOf((seen[0] as RunSpec).command);
+      expect(unset).not.toContain('ZHIPU_API_KEY');
+      expect(unset).toContain('OPENAI_API_KEY');
+    }
+    await f.host.stop();
+  });
+});
+
+describe('one ownership policy: the pane, the ACP route and the reservation agree', () => {
+  const unsetOf = (command: readonly string[]): string[] =>
+    command.flatMap((word, index) => (command[index - 1] === '-u' ? [word] : []));
+  const none = emptyChildEnvironment();
+  /** A start decision for `ferret` (its OWN launch snapshot is taken here, and it also grows the shared catalog). */
+  const decideFor = (f: Awaited<ReturnType<typeof fixture>>, ferret: string = f.spec.ferret) =>
+    f.probe.decide({ ferret, harness: 'opencode', login: 'key' } as never);
+  /** Starts on both routes (each its own launch, so each after its own decision unless `decided` is false) and returns each route's unset names. */
+  async function unsetOnBoth(
+    f: Awaited<ReturnType<typeof fixture>>,
+    env: ReturnType<typeof emptyChildEnvironment>,
+    decided = true,
+  ) {
+    const out: Record<string, string[]> = {};
+    for (const route of ['acp', 'tmux'] as const) {
+      if (decided) await decideFor(f);
+      const runner = route === 'acp' ? acpRunner() : new FakeRunner();
+      const seen: RunSpec[] = [];
+      const original = runner.start.bind(runner);
+      runner.start = async spec => (seen.push(spec), original(spec));
+      expect((await f.harness.start(f.spec, runner, env)).ok).toBe(true);
+      out[route] = unsetOf((seen[0] as RunSpec).command);
+    }
+    return out;
+  }
+
+  test('with discovery: every catalog variable of a provider (key AND metadata) is stripped on both routes and reserved once read', async () => {
+    const f = await fixture({ catalogEnv: ['FAKECO_API_KEY', 'FAKECO_TENANT_CODE', 'FAKECO_BASE_URL'] });
+    const mine = Object.freeze({ names: ['FAKECO_API_KEY'] }) as unknown as typeof none;
+    // Before any read the catalog's non-shaped name is not known, but every shaped one is already reserved.
+    expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(false);
+    for (const name of ['FAKECO_API_KEY', 'FAKECO_BASE_URL', 'OPENCODE_DB'])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(true);
+    const out = await unsetOnBoth(f, mine);
+    expect(out['acp']).toEqual(out['tmux']);
+    expect(out['acp']).not.toContain('FAKECO_API_KEY'); // the login's own
+    for (const name of ['FAKECO_TENANT_CODE', 'FAKECO_BASE_URL']) expect(out['acp']).toContain(name);
+    expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(true);
+    // Ferretry's own names and unrelated variables are never provider variables.
+    for (const name of ['FY_RELAY_ENDPOINT', 'FERRET_MODEL', 'GIT_SSH_COMMAND', 'PATH', 'AWS_REGION'])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(false);
+    await f.host.stop();
+  });
+
+  test('without discovery: the built-in key and metadata lists are stripped on both routes and every provider-shaped name stays reserved', async () => {
+    const f = await fixture({ sourcesFail: true });
+    const out = await unsetOnBoth(f, none);
+    expect(out['acp']).toEqual(out['tmux']);
+    for (const name of [...BUILT_IN_PROVIDER_ENVIRONMENT, ...BUILT_IN_PROVIDER_METADATA_ENVIRONMENT])
+      expect(out['acp']).toContain(name);
+    // An unknown provider's variables are reserved by shape although no list names them (they cannot be unset by name).
+    for (const name of ['NEWCO_API_KEY', 'NEWCO_AUTH_TOKEN', 'NEWCO_BASE_URL', 'NEWCO_MODEL', 'NEWCO_RESOURCE_NAME'])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(true);
+    expect(f.harness.loginOwnedEnv?.('NEWCO_TENANT_CODE')).toBe(false); // the declared residual: neither named nor shaped
+    await f.host.stop();
+  });
+
+  test('a catalog that lists tool variables (GITHUB_TOKEN, GH_TOKEN) never reserves or strips them, on both routes', async () => {
+    const f = await fixture({ catalogEnv: ['GITHUB_TOKEN', 'GH_TOKEN', 'FAKECO_API_KEY'] });
+    await decideFor(f);
+    for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) expect(f.harness.loginOwnedEnv?.(name)).toBe(false);
+    expect(f.harness.loginOwnedEnv?.('FAKECO_API_KEY')).toBe(true);
+    const out = await unsetOnBoth(f, none);
+    expect(out['acp']).toEqual(out['tmux']);
+    for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) expect(out['acp']).not.toContain(name);
+    expect(out['acp']).toContain('FAKECO_API_KEY');
+    await f.host.stop();
+  });
+
+  test('the catalog grows between the reservation and the launch (another ferret’s decision): the launch keeps its own snapshot, on both routes', async () => {
+    const f = await fixture({ catalogEnv: ['FAKECO_API_KEY', 'FAKECO_TENANT_CODE'] });
+    for (const route of ['acp', 'tmux'] as const) {
+      const late = `LATECO_${route.toUpperCase()}_TENANT_CODE`; // the shared catalog only grows, so each launch brings its own newcomer
+      f.setCatalog(['FAKECO_API_KEY', 'FAKECO_TENANT_CODE']);
+      await decideFor(f); // this ferret's start decision: ITS snapshot
+      expect(f.harness.loginOwnedEnv?.(late)).toBe(false); // the reservation, before the growth
+      f.setCatalog(['FAKECO_API_KEY', 'FAKECO_TENANT_CODE', late]);
+      await decideFor(f, 'f-other'); // ANOTHER ferret's decision grows the shared catalog before this launch
+      // A launch contribution put the newly recognized name into the environment (the reservation had passed it through).
+      const env = Object.freeze({ names: ['FAKECO_API_KEY', late] }) as unknown as typeof none;
+      const runner = route === 'acp' ? acpRunner() : new FakeRunner();
+      const seen: RunSpec[] = [];
+      const original = runner.start.bind(runner);
+      runner.start = async spec => (seen.push(spec), original(spec));
+      expect((await f.harness.start(f.spec, runner, env)).ok).toBe(true);
+      const unset = unsetOf((seen[0] as RunSpec).command);
+      expect(unset).toContain('FAKECO_TENANT_CODE'); // its own snapshot
+      expect(unset).not.toContain('FAKECO_API_KEY'); // the login's own, still exempt
+      expect(unset).not.toContain(late); // never read from the shared catalog, so never judged here
+      // The grown shared catalog only makes the reservation more conservative (a superset of every snapshot).
+      expect(f.harness.loginOwnedEnv?.(late)).toBe(true);
+    }
+    await f.host.stop();
+  });
+
+  test('a launch no decision preceded, or one whose snapshot is already spent, reads no catalog: the built-in strip and the shape hold', async () => {
+    const f = await fixture({ catalogEnv: ['FAKECO_TENANT_CODE'] });
+    await decideFor(f);
+    const first = await unsetOnBoth(f, none, false); // acp spends the snapshot, the pane then has none
+    expect(first['acp']).toContain('FAKECO_TENANT_CODE');
+    expect(first['tmux']).not.toContain('FAKECO_TENANT_CODE');
+    for (const route of ['acp', 'tmux'] as const) expect(first[route]).toContain('OPENAI_API_KEY');
+    await f.host.stop();
+  });
+
+  test('the start decision warms the catalog, so the reservation is complete before the launch environment is built', async () => {
+    const f = await fixture({ catalogEnv: ['FAKECO_TENANT_CODE'] });
+    expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(false);
+    await decideFor(f);
+    expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(true);
+    // A start for another harness reads nothing of OpenCode's.
+    expect((await f.probe.decide({ harness: 'claude-code', login: 'key' } as never)).allow).toBe(true);
     await f.host.stop();
   });
 });

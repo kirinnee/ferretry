@@ -1,0 +1,519 @@
+/**
+ * DISPATCH (Work wiring E6): the board ACTS on a plan. `plan.assign` starts work, and a task the deadline sweep failed has its work
+ * stopped. This is the one place the scheduler starts ferrets, so every start is bounded here:
+ *
+ * - A START is only ever one the PLAN made (`plan.assign`, never a task's own claim), only from a TICK (a preview never starts
+ *   anything), and only from a plan the board could be read for. Nothing starts on a plan whose spend figure could not be read
+ *   (`spendUnread`: the cost of a start is unknown, never zero), nothing starts on a task kept stalled for that reason (`kept`),
+ *   nothing starts in a project the pass left alone (`closed`).
+ * - The task is READ AGAIN at the start (the plan is a reading, the board may have moved): it must still be at `work`, not
+ *   dropped, not past its deadline and not held by a live ferret.
+ * - A start is NAMED (`work:<task>:<starts>`): the same name twice is one ferret, so a crash between the start and the write that
+ *   records it replays as the same start. The write that hands the task over re-checks the row; a task that was closed in the
+ *   meantime stops the new ferret and is refused.
+ * - A HELPER always has a parent, its topic's lead (Part M's lineage reads `parent` alone). A task with no lead is refused.
+ * - What becomes of the FERRET THAT HOLDS a task is ONE decision, `holderAction` (holder-action.ts), and this class only executes it:
+ *   keep, replace or hand-to-lead. No other method here holds a rule about a holder, and none reads a run's state.
+ * - An end somebody CHOSE (`signal done`, the owner's stop) is handed to the lead once, never replaced; a crash is replaced at most
+ *   {@link MAX_REPLACEMENTS} times. The old ferret, if revived, is no longer the assignee.
+ * - A make or watch task nobody holds is not started here: its rounds or timer are the lead's own, and the plan only counts them.
+ * - At most {@link MAX_STARTS_PER_PASS} starts a pass: the rest wait for the next plan, which a start itself kicks.
+ *
+ * DECLARED GAP, EMERGENCY PREEMPTION (follow-up E6p): the owner's model line is "may pause (never kill) one lower running task". The plan the
+ * board applies does NOT pause (`preemption: false`): nothing is paused, stopped or resumed for an emergency, and an emergency waits for a
+ * free slot like any task of its rank. Pausing a
+ * make task is two halves (the board's helper, Loops' rounds) that are never one write, so it ships as its own change with ONE durable
+ * pause record per task.
+ *
+ * What one pass did is a {@link DispatchReport}: `freed` says a ferret was stopped (a failed task's), so the job plans again IN THE
+ * SAME TICK.
+ */
+import { InstantSchema, type Result } from '@ferretry/std';
+import {
+  CardSchema,
+  type Task,
+  type TaskId,
+  type WorkDispatchTaker,
+  type WorkOrder,
+  WorkOrderAnswerSchema,
+  formatTaskRef,
+} from '../../../contract/index.ts';
+import type { BoardDiagnostics, BoardWrite } from '../board/index.ts';
+import { withEvent } from '../board/task-actions.ts';
+import { pastDeadline } from './deadline.ts';
+import { SCHEDULER_ACTOR, handBackWrite } from './plan-writes.ts';
+import type { Assignment, Plan } from './scheduler.ts';
+import {
+  type HandBack,
+  type HolderDecision,
+  type HolderEnd,
+  type HolderState,
+  holderAction,
+  isOrderedKind,
+} from './holder-action.ts';
+import {
+  handBackWords,
+  leadFailedNote,
+  leadHandBackNote,
+  leadHandOver,
+  scheduledBrief,
+  scheduledTitle,
+  startKeyOf,
+} from './start-scheduled.ts';
+import { isWorkTask, type WorkTask } from './to-scheduler.ts';
+
+/** The most ferrets one dispatch pass starts or resumes: a plan that fits is never this large, so a bug cannot spawn a crowd. */
+export const MAX_STARTS_PER_PASS = 8;
+
+/** What a dispatch pass reads of a planning pass: only a tick's report, never a preview's. */
+export interface Dispatchable {
+  readonly plan: Plan | null;
+  readonly problem?: string | undefined;
+  readonly spendUnread?: true | undefined;
+  readonly kept: readonly TaskId[];
+  readonly closed: readonly { readonly project: string; readonly why: string }[];
+}
+
+export interface DispatchPorts {
+  readonly now: () => string;
+  /** Whether dispatch is switched on (`work.dispatch` in board.yaml), read afresh each tick. Off: nothing is started, stopped or ordered. */
+  readonly enabled: () => boolean;
+  /** One task, read afresh (a point read: its spec text included). */
+  readonly task: (id: TaskId) => Promise<Task | undefined>;
+  /** The ferrets that are not stopped. */
+  readonly live: () => Promise<ReadonlySet<string>>;
+  /** The lead of the topic a task belongs to (its top task's topic ferret), or `undefined` when it has none. */
+  readonly leadOf: (task: Task) => Promise<string | undefined>;
+  /** The folder the task's project is registered at, or `undefined` for a project with none. */
+  readonly folderOf: (task: Task) => Promise<string | undefined>;
+  /** Who takes the orders for work no single ferret holds (Loops, through `board.work-dispatch`), asked afresh each time. */
+  readonly takers: () => readonly WorkDispatchTaker[];
+  readonly ferrets: {
+    readonly startHelper: (job: {
+      readonly folder: string;
+      readonly title: string;
+      readonly prompt: string;
+      readonly lead: string;
+      readonly key: string;
+    }) => Promise<Result<string, string>>;
+    readonly resume: (ferret: string, message: string) => Promise<Result<string, string>>;
+    /**
+     * Why a ferret that is no longer live ended: its own `signal done` or a stop (CHOSEN), or a crash (nobody's choice).
+     */
+    readonly endOf: (ferret: string) => Promise<HolderEnd>;
+    /** Whether Ferrets' lineage proves a ferret is a HELPER (it has a parent). Anything else is never stopped for one task. */
+    readonly isHelper: (ferret: string) => Promise<boolean>;
+    readonly stop: (ferret: string, how: 'polite' | 'now', reason: string) => Promise<void>;
+  };
+  /** Says something to a ferret (best effort: never the truth, never a start). */
+  readonly told: (ferret: string, message: string, key: string) => Promise<void>;
+  /** Makes the ferret's focus the task. */
+  readonly focus: (ferret: string, task: Task) => Promise<void>;
+  /** One task's read-decide-write, inside that task's serial section. */
+  readonly write: <T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>) => Promise<T>;
+  /** Tells the board's readers these tasks changed. */
+  readonly changed: (tasks: readonly Task[]) => void;
+  readonly diagnostics: BoardDiagnostics;
+  /** The shipped command name, so every command a brief prints exists after a rename. */
+  readonly bin: string;
+}
+
+/** What one dispatch pass did. */
+export interface DispatchReport {
+  /** Why no start was made this pass (the plan was not one to start on); stops and notes still happen. */
+  readonly held?: string;
+  readonly started: readonly { readonly task: TaskId; readonly ferret: string }[];
+  /** A stopped lead that was resumed. */
+  readonly resumed: readonly { readonly task: TaskId; readonly ferret: string }[];
+  /** Orders a taker took (the work of a make or watch task, or a pause or stop of it). */
+  readonly ordered: readonly { readonly task: TaskId; readonly action: WorkOrder['action'] }[];
+  readonly stopped: readonly { readonly task: TaskId; readonly ferret: string }[];
+  /** A task whose helper ended on its own choice or failed too often: it went back to its lead ONCE, and nothing starts on it. */
+  readonly handedBack: readonly { readonly task: TaskId; readonly why: HandBack }[];
+  readonly refused: readonly { readonly task: TaskId; readonly why: string }[];
+  /** A ferret was stopped (a failed task's): the slot it held frees, so the plan is made again in the same tick. */
+  readonly freed: boolean;
+}
+
+const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
+
+/** What a tick says when the switch is off (the one line it logs, and the report's `held`). */
+const DISPATCH_OFF = 'dispatch off';
+
+/** One line for the daemon's log: `dispatch off` while the switch is off, else what a pass started, resumed or stopped (`undefined` when it did none of them). */
+export const dispatchLine = (report: DispatchReport | undefined): string | undefined =>
+  report?.held === DISPATCH_OFF
+    ? DISPATCH_OFF
+    : report === undefined || report.started.length + report.resumed.length + report.stopped.length === 0
+      ? undefined
+      : `the work dispatch: started ${String(report.started.length)}, resumed ${String(report.resumed.length)}, stopped ${String(report.stopped.length)}`;
+
+/** The one place a pass collects what it did. */
+class Tally {
+  held: string | undefined;
+  readonly started: { task: TaskId; ferret: string }[] = [];
+  readonly resumed: { task: TaskId; ferret: string }[] = [];
+  readonly ordered: { task: TaskId; action: WorkOrder['action'] }[] = [];
+  readonly stopped: { task: TaskId; ferret: string }[] = [];
+  readonly handedBack: { task: TaskId; why: HandBack }[] = [];
+  readonly refused: { task: TaskId; why: string }[] = [];
+  freed = false;
+
+  get acted(): number {
+    return this.started.length + this.resumed.length;
+  }
+
+  report(): DispatchReport {
+    return {
+      ...(this.held === undefined ? {} : { held: this.held }),
+      started: this.started,
+      resumed: this.resumed,
+      ordered: this.ordered,
+      stopped: this.stopped,
+      handedBack: this.handedBack,
+      refused: this.refused,
+      freed: this.freed,
+    };
+  }
+}
+
+/** The plan to start on, or why it is not one, in words: only a plan the board was read for, with every spend figure that matters. */
+export const startablePlan = (report: Dispatchable): { readonly plan: Plan } | { readonly held: string } => {
+  if (report.plan === null || report.problem !== undefined)
+    return { held: report.problem ?? 'the board could not be read as a schedule, so nothing starts' };
+  if (report.spendUnread === true)
+    return {
+      held: 'today’s spend could not be read where a spend limit applies, so nothing starts (a start costs money)',
+    };
+  return { plan: report.plan };
+};
+
+export class WorkDispatcher {
+  constructor(private readonly ports: DispatchPorts) {}
+
+  /**
+   * Acts on one tick's report. `failed` are the tasks the deadline sweep failed THIS tick: their work is stopped. Total: whatever
+   * one task or one port does, it is said in the report and never stops the other tasks, and nothing here throws.
+   */
+  async run(report: Dispatchable, failed: readonly TaskId[]): Promise<DispatchReport> {
+    const tally = new Tally();
+    if (!this.ports.enabled()) {
+      // The switch is off: the plan and the deadline sweep ran as they always did, and nothing here acts on either.
+      tally.held = DISPATCH_OFF;
+      return tally.report();
+    }
+    try {
+      const live = await this.ports.live();
+      for (const id of new Set(failed)) await this.stopFailed(id, live, tally);
+      const startable = startablePlan(report);
+      if ('held' in startable) {
+        tally.held = startable.held;
+        return tally.report();
+      }
+      const made = startable.plan;
+      for (const each of made.assign) {
+        if (tally.acted >= MAX_STARTS_PER_PASS) {
+          tally.refused.push({
+            task: each.card,
+            why: `a pass starts at most ${MAX_STARTS_PER_PASS}: it waits for the next plan`,
+          });
+          continue;
+        }
+        await this.assign(each, report, live, tally);
+      }
+    } catch (error) {
+      this.ports.diagnostics.warn(`the dispatch could not finish: ${wordsOf(error)}`);
+      tally.held ??= `the dispatch could not finish: ${wordsOf(error)}`;
+    }
+    return tally.report();
+  }
+
+  // ── stop: a task that failed ─────────────────────────────────────────────────────────────────────────────────────
+  private async stopFailed(id: TaskId, live: ReadonlySet<string>, tally: Tally): Promise<void> {
+    try {
+      const task = await this.ports.task(id);
+      if (task === undefined || !isWorkTask(task)) return;
+      const ref = formatTaskRef({ id });
+      if (isOrderedKind(task.work.kind)) {
+        if (await this.stopOrder(task, `${ref} failed: its deadline passed`, tally)) tally.freed = true;
+      }
+      const holder = task.assignee;
+      if (holder === null || !live.has(holder)) return;
+      // A session is stopped ONLY when Ferrets' lineage proves it is a helper (it has a parent) and it is not the topic's own lead. A lead,
+      // or a holder nothing can classify, is never stopped for one task: it is told, and the work is its own to set down.
+      const lead = await this.ports.leadOf(task);
+      if (holder === lead || !(await this.ports.ferrets.isHelper(holder))) {
+        await this.say(holder, leadFailedNote(task), `work-failed:${id}`);
+        return;
+      }
+      await this.ports.ferrets.stop(holder, 'polite', `${ref} failed: its deadline passed`);
+      tally.stopped.push({ task: id, ferret: holder });
+      tally.freed = true;
+    } catch (error) {
+      this.ports.diagnostics.warn(`the dispatch could not stop the work of &${id}: ${wordsOf(error)}`);
+      tally.refused.push({ task: id, why: `its work could not be stopped: ${wordsOf(error)}` });
+    }
+  }
+
+  /** The state of the ferret that holds a task: the one fact `holderAction` reads (every rule about it lives there). */
+  private async holderOf(task: WorkTask, live: ReadonlySet<string>): Promise<HolderState> {
+    const ferret = task.assignee;
+    if (ferret === null) return { state: 'none' };
+    if (live.has(ferret)) return { state: 'live', lead: ferret === (await this.ports.leadOf(task)) };
+    return { state: 'ended', end: await this.ports.ferrets.endOf(ferret) };
+  }
+
+  // ── start: the plan's assignments ────────────────────────────────────────────────────────────────────────────────
+  private async assign(each: Assignment, report: Dispatchable, live: ReadonlySet<string>, tally: Tally): Promise<void> {
+    const id = each.card;
+    try {
+      const task = await this.ports.task(id);
+      const refusal = this.ineligible(task, report);
+      if (refusal !== undefined || task === undefined || !isWorkTask(task)) {
+        tally.refused.push({ task: id, why: refusal ?? 'it is gone, or no longer a Work task' });
+        return;
+      }
+      if (each.to === 'lead') return await this.startLead(task, live, tally);
+      // What becomes of the task's holder is ONE decision (a make or watch task nobody holds is asked of the one who runs its rounds).
+      return await this.runHelper(task, live, tally);
+    } catch (error) {
+      this.ports.diagnostics.warn(`the dispatch could not start &${id}: ${wordsOf(error)}`);
+      tally.refused.push({ task: id, why: `it could not be started: ${wordsOf(error)}` });
+    }
+  }
+
+  /** The words for why a plan's assignment is not acted on from the row as it is NOW, else `undefined`. */
+  private ineligible(task: Task | undefined, report: Dispatchable): string | undefined {
+    if (task === undefined || !isWorkTask(task)) return 'it is gone, or no longer a Work task';
+    if (task.dropped !== null) return 'it was dropped';
+    if (task.work.stage !== 'work') return `it is at ${task.work.stage} now, not at work`;
+    if (report.kept.includes(task.id)) return 'its spend limit cannot be read, so it stays stalled';
+    const closed = report.closed.find(each => each.project === task.projectId);
+    if (closed !== undefined) return `its project is left alone this pass (${closed.why})`;
+    if (pastDeadline(task, InstantSchema.parse(this.ports.now())))
+      return 'its deadline passed: the deadline sweep fails it';
+    return undefined;
+  }
+
+  /** What the plan's assignment of a task whose holder is a helper comes to: ONE decision (`holderAction`), executed here. */
+  private async runHelper(task: WorkTask, live: ReadonlySet<string>, tally: Tally): Promise<void> {
+    const holder = await this.holderOf(task, live);
+    const decision = holderAction({ holder, starts: task.work.starts ?? 0 });
+    await this.execute(task, decision, tally);
+  }
+
+  private async execute(task: WorkTask, decision: HolderDecision, tally: Tally): Promise<void> {
+    switch (decision.action) {
+      case 'keep':
+        return;
+      case 'hand-to-lead':
+        return await this.handToLead(task, decision.why, tally);
+      case 'replace':
+        // A make or watch task nobody holds is not started here: its rounds or timer are the lead's own.
+        if (isOrderedKind(task.work.kind) && task.assignee === null) return;
+        return await this.startHelper(task, tally);
+    }
+  }
+
+  private async startHelper(task: WorkTask, tally: Tally): Promise<void> {
+    const previous = task.assignee;
+    const lead = await this.ports.leadOf(task);
+    if (lead === undefined) {
+      tally.refused.push({
+        task: task.id,
+        why: 'it has no topic lead, and a helper always has a parent: nothing starts on it',
+      });
+      return;
+    }
+    const folder = await this.ports.folderOf(task);
+    if (folder === undefined) {
+      tally.refused.push({
+        task: task.id,
+        why: 'it is not filed under a project folder on this machine, so there is nowhere to start a ferret',
+      });
+      return;
+    }
+    const started = await this.ports.ferrets.startHelper({
+      folder,
+      title: scheduledTitle(task),
+      prompt: scheduledBrief(task, this.ports.bin),
+      lead,
+      key: startKeyOf(task),
+    });
+    if (!started.ok) {
+      tally.refused.push({ task: task.id, why: `no ferret was started: ${started.error}` });
+      return;
+    }
+    const ferret = started.value;
+    if (ferret === previous) {
+      // The key was already used by the very ferret that stopped: the next start takes a fresh key.
+      await this.retireKey(task);
+      tally.refused.push({
+        task: task.id,
+        why: `its start key named ${ferret}, which is stopped: a fresh key is used next`,
+      });
+      return;
+    }
+    const replaced =
+      previous === null ? undefined : `${previous} ended without anyone choosing it; ${ferret} took the task`;
+    if (!(await this.handOver(task, ferret, replaced))) {
+      // A close that raced the start wins: the new ferret is stopped, and the task stays as the close left it. The key is spent
+      // (a replay would hand back the stopped ferret), so the next start takes a fresh one.
+      await this.ports.ferrets.stop(
+        ferret,
+        'now',
+        `${formatTaskRef({ id: task.id })} changed while the ferret started on it`,
+      );
+      await this.retireKey(task);
+      tally.refused.push({ task: task.id, why: 'it changed while the ferret started, so the ferret was stopped' });
+      return;
+    }
+    await this.ports.focus(ferret, task).catch(error => {
+      this.ports.diagnostics.warn(`could not focus ${ferret} on &${task.id}: ${wordsOf(error)}`);
+    });
+    tally.started.push({ task: task.id, ferret });
+  }
+
+  private async handToLead(task: WorkTask, why: HandBack, tally: Tally): Promise<void> {
+    const words = handBackWords(why, task.assignee, task.work.starts ?? 0);
+    const now = this.ports.now();
+    let refused: string | undefined;
+    const handed = await this.write(task.id, current => {
+      if (
+        current.dropped !== null ||
+        current.work.stage !== 'work' ||
+        current.assignee !== task.assignee ||
+        (current.work.starts ?? 0) !== (task.work.starts ?? 0)
+      )
+        return undefined;
+      const write = handBackWrite(
+        current,
+        `${words}: it is handed back to its lead, nobody holds it and nothing starts on it`,
+        now,
+      );
+      if (write.kind === 'write') return write.task;
+      refused = write.kind === 'refused' ? write.why : undefined;
+      return undefined;
+    });
+    if (!handed) {
+      tally.refused.push({
+        task: task.id,
+        why:
+          refused === undefined
+            ? 'it changed before it could be handed back to its lead'
+            : `it could not be handed back to its lead: ${refused}`,
+      });
+      return;
+    }
+    tally.handedBack.push({ task: task.id, why });
+    const lead = await this.ports.leadOf(task);
+    if (lead !== undefined)
+      await this.say(lead, leadHandBackNote(task, words), `work-handed:${task.id}:${task.work.starts ?? 0}`);
+  }
+
+  /** A parent task goes to its topic's lead; a stopped lead is resumed first. The session is the lead's own, never started anew. */
+  private async startLead(task: WorkTask, live: ReadonlySet<string>, tally: Tally): Promise<void> {
+    const lead = await this.ports.leadOf(task);
+    if (lead === undefined) {
+      tally.refused.push({ task: task.id, why: 'it has no topic lead to hold it: nothing starts on it' });
+      return;
+    }
+    const message = leadHandOver(task);
+    if (!live.has(lead)) {
+      const resumed = await this.ports.ferrets.resume(lead, message);
+      if (!resumed.ok) {
+        tally.refused.push({ task: task.id, why: `its lead ${lead} could not be resumed: ${resumed.error}` });
+        return;
+      }
+      tally.resumed.push({ task: task.id, ferret: lead });
+    } else if (task.assignee !== lead) await this.say(lead, message, `work-lead:${startKeyOf(task)}`);
+    if (task.assignee === lead) return;
+    if (!(await this.handOver(task, lead)))
+      tally.refused.push({ task: task.id, why: 'it changed before the lead was given it' });
+  }
+
+  // ── writes and orders ────────────────────────────────────────────────────────────────────────────────────────────
+  /**
+   * Gives the task to a ferret in one write, from the row as it is read THERE: still at work, not dropped, not past its deadline,
+   * held as the plan read it and at the same start count. `false`: the row moved, and nothing was written.
+   */
+  private async handOver(task: WorkTask, ferret: string, replaced?: string): Promise<boolean> {
+    const now = this.ports.now();
+    const at = InstantSchema.parse(now);
+    return await this.write(task.id, current => {
+      if (
+        current.dropped !== null ||
+        current.work.stage !== 'work' ||
+        current.assignee !== task.assignee ||
+        (current.work.starts ?? 0) !== (task.work.starts ?? 0) ||
+        pastDeadline(current, at)
+      )
+        return undefined;
+      const handed = withEvent(
+        { ...current, assignee: ferret, work: { ...current.work, starts: (current.work.starts ?? 0) + 1 } },
+        { type: 'assigned', from: current.assignee, to: ferret },
+        { now, actor: SCHEDULER_ACTOR },
+      );
+      // One note for the lead when a helper that ended is replaced.
+      return current.assignee === null || replaced === undefined
+        ? handed
+        : withEvent(handed, { type: 'note', text: replaced }, { now, actor: SCHEDULER_ACTOR });
+    });
+  }
+
+  /** Spends the task's current start key: the next start is named by a fresh one (never replays into a stopped ferret). */
+  private async retireKey(task: WorkTask): Promise<void> {
+    await this.write(task.id, current =>
+      current.work.stage !== 'work' || (current.work.starts ?? 0) !== (task.work.starts ?? 0)
+        ? undefined
+        : { ...current, work: { ...current.work, starts: (current.work.starts ?? 0) + 1 } },
+    );
+  }
+
+  /** One Work task's write: `make` returns the new row, or `undefined` when the row moved (nothing is written). */
+  private async write(id: TaskId, make: (current: WorkTask) => Task | undefined): Promise<boolean> {
+    const changed: Task[] = [];
+    const wrote = await this.ports.write<boolean>(id, async current => {
+      if (current === undefined || !isWorkTask(current)) return { task: null, result: false };
+      const next = make(current);
+      if (next === undefined) return { task: null, result: false };
+      const task = CardSchema.parse(next) as Task;
+      changed.push(task);
+      return { task, result: true };
+    });
+    if (changed.length > 0) this.ports.changed(changed);
+    return wrote;
+  }
+
+  /** Asks whoever runs the task's rounds or timer to stop its work (a failed task's). `true`: a taker took it; nobody to ask is not an error. */
+  private async stopOrder(task: WorkTask, why: string, tally: Tally): Promise<boolean> {
+    const order: WorkOrder = {
+      action: 'stop',
+      task: task.id,
+      project: task.projectId,
+      as: 'helper',
+      kind: task.work.kind,
+      key: startKeyOf(task),
+      why,
+    };
+    for (const taker of this.ports.takers()) {
+      try {
+        if (WorkOrderAnswerSchema.parse(await taker.dispatch(order)).taken) {
+          tally.ordered.push({ task: task.id, action: 'stop' });
+          return true;
+        }
+      } catch (error) {
+        this.ports.diagnostics.warn(`a taker could not stop the work of &${task.id}: ${wordsOf(error)}`);
+      }
+    }
+    return false;
+  }
+
+  private async say(ferret: string, message: string, key: string): Promise<void> {
+    try {
+      await this.ports.told(ferret, message, key);
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not tell ${ferret}: ${wordsOf(error)}`);
+    }
+  }
+}

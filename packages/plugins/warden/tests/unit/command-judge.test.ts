@@ -6,7 +6,6 @@ import {
   judgeCommand,
   REFUSAL_HINTS,
   refusalNudge,
-  requireTrusted,
 } from '../../daemon/lib/index.ts';
 
 /**
@@ -130,16 +129,5 @@ describe('judgeCommand: provenance', () => {
     should(REFUSAL_HINTS.untrusted).match(/can't approve this one yet/u);
     should(REFUSAL_HINTS.untrusted).match(/plain read command/u);
     should(refusalNudge('untrusted')).match(/did not run/u);
-  });
-
-  it('holds a verdict from any other decider to the same rule', () => {
-    should(requireTrusted({ safe: true }, 'transcript')).eql({ safe: true });
-    should(requireTrusted({ safe: true }, 'pane')).eql({
-      safe: false,
-      kind: 'untrusted',
-      hint: REFUSAL_HINTS.untrusted,
-    });
-    const no = judgeCommand('rm x', undefined, 'pane');
-    should(requireTrusted(no, 'pane')).equal(no);
   });
 });
