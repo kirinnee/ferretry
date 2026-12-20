@@ -16,6 +16,7 @@ import { type RegistryRowsStore, createRegistryRowsStore, readRegistryRows } fro
 import { RegistryMoreMenu } from './registry-more-menu.tsx';
 import type { RegistryClientFactory } from './registries-api.ts';
 import { InstallFromFileSheet } from './install-from-file-sheet.tsx';
+import { MarketplaceSites } from '../sites/marketplace-sites.tsx';
 
 /** Which machine the rows belong to. `createClient` is a test and harness seam. */
 export interface RegistryRowsHost {
@@ -67,6 +68,10 @@ export function AddRegistryEntry({ host }: { readonly host: RegistryRowsHost }) 
       </div>
       {/* The public lists this machine can read for Find: each is its own plugin's row, in the order the manifests give. */}
       <PanelSlot daemon={host.connection.daemonId} slot={REGISTRY_ADD_LIST_SLOT} />
+      <MarketplaceSites
+        connection={host.connection}
+        {...(host.createClient === undefined ? {} : { createClient: host.createClient })}
+      />
       {open ? (
         <InstallFromFileSheet
           connection={host.connection}

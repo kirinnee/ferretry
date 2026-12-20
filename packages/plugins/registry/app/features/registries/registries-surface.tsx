@@ -47,6 +47,7 @@ import { PublishSkillsSheet } from './publish-skills-sheet.tsx';
 import { ShareChoiceSheet } from './share-choice-sheet.tsx';
 import { DownloadLinksList } from './download-links-list.tsx';
 import { VersionsSheet } from './versions-sheet.tsx';
+import { MakeSiteButton } from '../sites/make-site-sheet.tsx';
 
 export interface RegistrySurfaceProps {
   readonly connection: DaemonConnection;
@@ -377,6 +378,7 @@ function RegistryDetail({
             <Share2 size={16} aria-hidden="true" />
             Share…
           </Button>
+          <MakeSiteButton connection={connection} registry={registry} createClient={createClient} disabled={busy} />
           {menu.length === 0 ? null : (
             <Button
               ref={moreRef}

@@ -8,3 +8,6 @@ export * from './find.ts';
 export * from './config.ts';
 export * from './slots.ts';
 export { holdsCredential } from './wire/shared-registry.ts';
+export * from './mcp-server-json.ts';
+export * from './site-folder.ts';
+export * from './wire/registry-site.ts';

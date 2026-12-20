@@ -451,3 +451,5 @@ export function sharedRegistryRoutes(subsystem: SharedRegistrySubsystem): readon
     },
   ];
 }
+
+export { STATUS as REGISTRY_REFUSAL_STATUS };
