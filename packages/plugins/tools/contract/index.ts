@@ -8,11 +8,13 @@ import { defineConfig, definePort, defineState, neverLoosens } from '@ferretry/k
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { PROJECT_FILE_NAME, ProjectToolsFileSchema } from './install.ts';
 import type { ToolCommand, ToolCommandResult } from './run.ts';
+import type { ToolSearchAnswer, ToolSearchQuery } from './search.ts';
 import type { ToolListAnswer, ToolSignInRow } from './wire.ts';
 
 export * from './install.ts';
 export * from './package.ts';
 export * from './run.ts';
+export * from './search.ts';
 export * from './wire.ts';
 
 export const TOOLS_WORDS: readonly Word[] = [
@@ -32,6 +34,8 @@ export interface ToolsApi {
    * is opened by the kernel for that child alone and never reaches the caller; output comes back masked.
    */
   runCommand(command: ToolCommand): Promise<ToolCommandResult>;
+  /** Searches the Nix channel's package list (read once per pin): what a tool could be built from. */
+  search(query: ToolSearchQuery): Promise<ToolSearchAnswer>;
 }
 export const ToolsPort = definePort<ToolsApi>('tools');
 
@@ -40,6 +44,9 @@ export const TOOLS_PACKAGES_STATE = defineState({ name: 'packages', path: 'packa
 
 /** `state/tools/skills/<tool>/…`: the skill folder itself, the one source a launch shares from. */
 export const TOOLS_SKILLS_STATE = defineState({ name: 'skills', path: 'skills/*', store: 'opaque', format: 1 });
+
+/** `state/tools/search/<pin>.json`: the Nix channel's package list as compact entries, one copy, for the pin it was read at (TL-1). */
+export const TOOLS_SEARCH_STATE = defineState({ name: 'search', path: 'search/*', store: 'opaque', format: 1 });
 
 /**
  * `config/tool-installs/<project-id>.yaml`. An install maps secret slots to pointers, so the file is a credential record
