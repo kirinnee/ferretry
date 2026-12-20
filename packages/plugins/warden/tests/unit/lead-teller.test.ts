@@ -220,6 +220,25 @@ describe('who is told', () => {
     should(record).not.have.property('from');
   });
 
+  it('should tell a survivor of a stop as a plain notice that is not tracked to resolution, and carry no sender', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', status: 'running' })]);
+    const survivor: LeadCause = {
+      kind: 'stop_unfinished',
+      why: { code: 'failed', reason: 'the harness is unavailable' },
+    };
+
+    // Act
+    const outcome = await h.tell(request({ cause: survivor, causeKey: 'child@survivor' }));
+
+    // Assert
+    should(outcome).equal('owner');
+    const record = Object.values(h.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_stop_unfinished');
+    should(record?.unresolved).equal(false);
+    should(record).not.have.property('from');
+  });
+
   it('should tell the next lead up the line when the nearest one has finished', async () => {
     // Arrange
     const h = harness([

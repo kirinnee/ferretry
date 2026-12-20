@@ -90,6 +90,19 @@ describe('the phone viewer', () => {
     }
   });
 
+  test('a viewer that is not the holder has its input refused with the sentence and the stream ended; the holder’s goes through', async () => {
+    const { service, w, closes } = await watching();
+    service.control('w1', 'p0', 'take-over', 'device:holder');
+    const other = downstream();
+    const intruder = new PhoneViewer(service, 'w1', 'p0', other.stream, 'device:other');
+    intruder.fromClient(JSON.stringify({ t: 'key', key: 'home' }));
+    expect(other.closes).toEqual([{ code: 1008, reason: PHONE_REFUSALS.heldByOther.sentence }]);
+    const holder = new PhoneViewer(service, 'w1', 'p0', downstream().stream, 'device:holder');
+    holder.fromClient(JSON.stringify({ t: 'key', key: 'home' }));
+    expect(w.heard.map(m => m.t)).toEqual(['key']);
+    expect(closes).toEqual([]);
+  });
+
   test('a worker that is behind drops that one input and the stream carries on', async () => {
     const down = downstream();
     const viewer = new PhoneViewer(
