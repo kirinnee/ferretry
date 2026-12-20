@@ -210,205 +210,211 @@ test.each(['compaction', 'hold'] as const)(
     expect(reason).toBe(kind === 'compaction' ? 'it is compacting its conversation' : 'owner took it');
   },
 );
-function wordsWorld() {
-  const w = {
-    now: NOW,
-    state: {} as WardenRuntimeState,
-    held: true,
-    acts: [] as string[],
-    told: 0,
-    queued: false,
-    throws: false,
-    writeFail: false,
-    during: undefined as string | undefined,
-    failure: 'none' as 'none' | 'launch' | 'gate' | 'ended' | 'lead',
-  };
-  const write = async (s: WardenRuntimeState) => {
-    if (w.writeFail && s.interrupted?.f?.messaged === 'undelivered') throw Error('disk');
-    w.state = structuredClone(s);
-  };
-  const make = () =>
-    new WardenStuckLadder({
-      remedies: {
-        interrupt: async () => {
-          w.acts.push('Escape');
-          return { pressed: true };
-        },
-        nudgeReceipt: async () => {
-          w.during = w.state.interrupted?.f?.messaged;
-          w.acts.push('words');
-          if (w.throws) throw Error('unclear');
-          return { delivered: !w.queued };
-        },
-        stop: async () => {
-          w.acts.push('stop');
-        },
-      },
-      gate: async (_id, act) => {
-        if (w.failure === 'gate') throw Error('gate unreadable');
-        return act === 'message' && w.held ? 'compacting' : undefined;
-      },
-      launch: async () => {
-        if (w.failure === 'launch') throw Error('launch unreadable');
-        return 'L1';
-      },
-      ended: async () => {
-        if (w.failure === 'ended') throw Error('outcome unreadable');
-        return 'live';
-      },
-      lead: async () => {
-        w.told++;
-        if (w.failure === 'lead') throw Error('outbox unavailable');
-        return 'lead';
-      },
-      journal: { record: () => {} },
-      nowMs: () => w.now,
-    });
-  let ladder = make();
-  const run = async (
-    events: readonly { sessionId: string; kind: 'interrupt' | 'unanswered' | 'answered' }[] = [],
-    allow = true,
-  ) => {
-    const p = await ladder.run(
-      events,
-      { ...DEFAULT_WARDEN_CONFIG, mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, nudge: allow } },
-      w.state,
-      write,
-    );
-    w.state = p.state;
-  };
-  return {
-    w,
-    run,
-    restart: () => {
-      ladder = make();
-    },
-  };
-}
-test('a pre-send refusal durably owes the resume words, retries after the existing wait, and never presses Escape twice', async () => {
-  const t = wordsWorld();
-  await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
-  expect(t.w.state.interrupted?.f?.messaged).toBe('owed');
-  expect(t.w.told).toBe(0);
-  t.w.held = false;
-  await t.run();
-  expect(t.w.acts).toEqual(['Escape']);
-  t.w.now += 300000;
-  await t.run();
-  expect(t.w.acts).toEqual(['Escape', 'words']);
-  expect(t.w.during).toBe('undelivered');
-  expect(t.w.state.interrupted?.f?.messaged).toBe('delivered');
-  expect(t.w.told).toBe(0);
-});
-test('owed words survive daemon replacement, stay gated and never become a stop while owed', async () => {
-  const t = wordsWorld();
-  await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
-  t.restart();
-  await t.run([{ sessionId: 'f', kind: 'unanswered' }]);
-  expect(t.w.state.interrupted?.f?.messaged).toBe('owed');
-  expect(t.w.told).toBe(0);
-  t.w.held = false;
-  t.w.now += 300000;
-  await t.run();
-  expect(t.w.acts).toEqual(['Escape', 'words']);
-});
-test.each(['queued', 'throw'] as const)(
-  'an actually attempted %s delivery remains uncertain and is never replayed',
-  async kind => {
-    const t = wordsWorld();
-    await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
-    t.w.held = false;
-    t.w.queued = kind === 'queued';
-    t.w.throws = kind === 'throw';
-    t.w.now += 300000;
-    await t.run();
-    t.restart();
-    t.w.now += 300000;
-    await t.run();
-    expect(t.w.during).toBe('undelivered');
-    expect(t.w.acts).toEqual(['Escape', 'words']);
-    expect(t.w.state.interrupted?.f?.messaged).toBe('undelivered');
-    expect(t.w.told).toBe(1);
-  },
-);
-test('a resumed-word intent write must succeed before a send is attempted', async () => {
-  const t = wordsWorld();
-  await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
-  t.w.held = false;
-  t.w.writeFail = true;
-  t.w.now += 300000;
-  await expect(t.run()).rejects.toThrow('disk');
-  expect(t.w.acts).toEqual(['Escape']);
-  expect(t.w.state.interrupted?.f?.messaged).toBe('owed');
-  t.w.writeFail = false;
-  await t.run();
-  expect(t.w.acts).toEqual(['Escape', 'words']);
-});
-test.each(['answered', 'off'] as const)('%s does not type deferred resume words', async kind => {
-  const t = wordsWorld();
-  await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
-  t.w.held = false;
-  t.w.now += 300000;
-  await t.run(kind === 'answered' ? [{ sessionId: 'f', kind: 'answered' }] : [], kind !== 'off');
-  expect(t.w.acts).toEqual(['Escape']);
-  expect(t.w.told).toBe(0);
-});
 
-test.each(['wait', 'question'] as const)('owed words keep an idle ferret watched during a declared %s', async kind => {
-  let released = false;
-  const watch: InterruptWatch = { phase: 'pressed', pressedAt: iso(NOW), messaged: 'owed' };
+test('compaction beginning after confirmed Escape queues the parent resume words without another ladder state', async () => {
+  let compacting = false,
+    state: WardenRuntimeState = {},
+    words = 0;
+  const ladder = new WardenStuckLadder({
+    remedies: {
+      interrupt: async () => {
+        compacting = true;
+        return { pressed: true };
+      },
+      nudgeReceipt: async () => {
+        words++;
+        return { delivered: true };
+      },
+      stop: async () => {},
+    },
+    gate: async (id, act, episode) =>
+      await liveGate(
+        {
+          ferret: async () => ({ state: 'working', mode: 'auto', waiting: false, finished: false }),
+          prompt: async () => ({ turnState: 'working' }),
+          launch: async () => 'L1',
+          launchedSince: () => false,
+          ownerHold: async () => undefined,
+          fresh: async () => undefined,
+          compacting: () => compacting,
+          nowMs: () => NOW,
+        },
+        id,
+        act,
+        episode,
+      ),
+    launch: async () => 'L1',
+    ended: async () => 'live',
+    lead: async () => 'lead',
+    journal: { record: () => {} },
+    nowMs: () => NOW,
+  });
+  const pass = await ladder.run([{ sessionId: 'f', kind: 'interrupt' }], DEFAULT_WARDEN_CONFIG, state, async next => {
+    state = next;
+  });
+  expect(words).toBe(1);
+  expect(pass.state.interrupted?.f?.messaged).toBe('delivered');
+  expect(pass.acts.map(a => a.action)).toEqual(['interrupt']);
+});
+test('a starting look retains the launch mark; a one-minute setting cannot nudge before three minutes', async () => {
+  let now = NOW,
+    status: LivenessTarget['status'] = 'starting';
   const monitor = new WardenLivenessMonitor(
     {
-      targets: async () => [
-        {
-          ...target,
-          status: released ? 'running' : 'awaiting_user',
-          waiting: !released && kind === 'wait',
-          turnState: !released && kind === 'question' ? 'needs-input' : 'working',
-        },
-      ],
-      sample: async () => ({ paneHash: 'same', model: { at: iso(released ? NOW + 1000 : NOW - 1000) } }),
-      nowMs: () => NOW + 2000,
+      nowMs: () => now,
+      targets: async () => [{ ...target, status, nudgeAfterSeconds: 60 }],
+      sample: async () => ({ paneHash: 'same', transcriptHash: 'same', model: {} }),
     },
     30,
   );
-  const run = () => monitor.tick({ nudgeAllowed: true, interrupted: new Map([['f', watch]]) });
-  expect(await run()).toEqual([]);
-  expect(monitor.ledger('f')).toBeDefined();
-  released = true;
-  expect((await run()).some(e => e.kind === 'answered')).toBe(true);
+  monitor.launched('f');
+  expect(await monitor.tick({ nudgeAllowed: true })).toEqual([]);
+  status = 'running';
+  for (let i = 1; i < 6; i++) {
+    now = NOW + i * 30000;
+    expect(await monitor.tick({ nudgeAllowed: true })).toEqual([]);
+  }
+  now = NOW + 180000;
+  expect((await monitor.tick({ nudgeAllowed: true })).map(e => e.kind)).toContain('nudge');
 });
-
-test.each(['reconcile-launch', 'interrupt-launch', 'ended', 'gate', 'lead'] as const)(
-  'deferred resume recovery fails safely on an unreadable %s',
+test('a delayed model event dated inside compaction cannot renew exhausted grace; genuinely later work can', async () => {
+  const t = graceWorld();
+  t.monitor.compacted('f', 'start');
+  for (let i = 0; i <= 20; i++) {
+    await t.monitor.tick({ nudgeAllowed: true });
+    t.advance(30000);
+  }
+  t.w.model = NOW + 599999;
+  t.w.hash = 'late model';
+  await t.monitor.tick({ nudgeAllowed: true });
+  t.monitor.compacted('f', 'start');
+  expect(t.monitor.isCompacting('f')).toBe(false);
+  t.advance(30000);
+  t.w.model = t.w.now;
+  t.w.hash = 'new model';
+  await t.monitor.tick({ nudgeAllowed: true });
+  t.monitor.compacted('f', 'start');
+  expect(t.monitor.isCompacting('f')).toBe(true);
+});
+test('a new-turn counter reset cannot renew exhausted grace, but a later counter advance can', async () => {
+  let now = NOW,
+    mono = 1000,
+    turn = 1,
+    tokens = 100;
+  const monitor = new WardenLivenessMonitor(
+    {
+      nowMs: () => now,
+      monotonicMs: () => mono,
+      targets: async () => [{ ...target, turn }],
+      sample: async () => ({
+        paneHash: 'same',
+        transcriptHash: 'same',
+        pane: `✢ Thinking… (1m 0s · ↓ ${tokens} tokens)`,
+        model: { at: iso(NOW - 1000) },
+      }),
+    },
+    30,
+  );
+  const step = async () => {
+    await monitor.tick({ nudgeAllowed: true });
+    now += 30000;
+    mono += 30000;
+  };
+  monitor.compacted('f', 'start');
+  for (let i = 0; i <= 20; i++) {
+    if (i === 10) tokens = 150;
+    await step();
+  }
+  turn = 2;
+  tokens = 1000;
+  await step();
+  monitor.compacted('f', 'start');
+  expect(monitor.isCompacting('f')).toBe(false);
+  await step();
+  monitor.compacted('f', 'start');
+  expect(monitor.isCompacting('f')).toBe(false);
+  tokens = 1001;
+  await step();
+  monitor.compacted('f', 'start');
+  expect(monitor.isCompacting('f')).toBe(true);
+});
+test('proven stopped ferrets drop grace marks and learned pace immediately', async () => {
+  let status: LivenessTarget['status'] = 'running';
+  const monitor = new WardenLivenessMonitor(
+    {
+      nowMs: () => NOW,
+      targets: async () => [{ ...target, status }],
+      sample: async () => ({ paneHash: 'same', transcriptHash: 'same' }),
+    },
+    30,
+  );
+  await monitor.tick({ nudgeAllowed: true });
+  monitor.compacted('f', 'start');
+  expect(monitor.isCompacting('f')).toBe(true);
+  const maps = monitor as unknown as { marks: Map<string, unknown>; paces: Map<string, unknown> };
+  expect(maps.paces.has('f')).toBe(true);
+  status = 'stopped';
+  await monitor.tick({ nudgeAllowed: true });
+  expect(maps.marks.has('f')).toBe(false);
+  expect(maps.paces.has('f')).toBe(false);
+});
+test.each(['answer', 'interrupt', 'stop', 'inactive'] as const)(
+  'an owner taking over during the %s look prevents its episode from clearing or advancing',
   async kind => {
-    const t = wordsWorld();
-    await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
-    expect(t.w.state.interrupted?.f?.messaged).toBe('owed');
-    t.w.now += 300000;
-    if (kind === 'interrupt-launch') {
-      await t.run([{ sessionId: 'f', kind: 'answered' }]);
-      t.w.failure = 'launch';
-      await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
-      expect(t.w.state.interrupted?.f).toBeUndefined();
-    } else if (kind === 'ended') {
-      const record = t.w.state.interrupted!.f!;
-      t.w.state = { ...t.w.state, interrupted: { f: { ...record, phase: 'stop-requested' } } };
-      t.w.failure = 'ended';
-      await t.run();
-      expect(t.w.state.interrupted?.f?.phase).toBe('stop-requested');
-    } else if (kind === 'lead') {
-      t.w.held = false;
-      t.w.queued = true;
-      t.w.failure = 'lead';
-      await t.run();
-      expect(t.w.state.interrupted?.f?.messaged).toBe('undelivered');
-      expect(t.w.state.interrupted?.f?.told).not.toBe(true);
-    } else {
-      t.w.failure = kind === 'gate' ? 'gate' : 'launch';
-      await t.run();
-      expect(t.w.state.interrupted?.f?.messaged).toBe('owed');
+    for (const refusal of ['held', 'unreadable'] as const) {
+      const run = async (protect: boolean) => {
+        let now = NOW,
+          mono = 1000,
+          tick = 0,
+          reads = 0,
+          sampled = false;
+        const last = kind === 'stop' ? 10 : kind === 'interrupt' ? 5 : 0;
+        const watch: InterruptWatch = {
+          phase: kind === 'interrupt' ? 'intended' : 'pressed',
+          pressedAt: iso(NOW),
+          messaged: 'delivered',
+        };
+        const monitor = new WardenLivenessMonitor(
+          {
+            nowMs: () => now,
+            monotonicMs: () => mono,
+            targets: async () =>
+              kind === 'inactive' ? [] : [{ ...target, nudgeAfterSeconds: 60, killAfterSeconds: 120 }],
+            sample: async () => {
+              sampled = true;
+              return {
+                paneHash: 'same',
+                transcriptHash: 'same',
+                model: { at: iso(kind === 'answer' ? NOW + 1000 : NOW - 1000) },
+              };
+            },
+            ownerHold: async () => {
+              reads++;
+              if (protect && tick === last && (kind === 'inactive' ? reads > 1 : sampled)) {
+                if (refusal === 'unreadable') throw Error('read');
+                return 'owner';
+              }
+              return undefined;
+            },
+          },
+          30,
+        );
+        const events = [];
+        for (tick = 0; tick <= last; tick++) {
+          reads = 0;
+          sampled = false;
+          const batch = await monitor.tick({ nudgeAllowed: true, interrupted: new Map([['f', watch]]) });
+          if (batch.some(e => e.kind === 'nudge')) monitor.nudgeSent('f', 'n', true);
+          if (tick === last) events.push(...batch);
+          now += 30000;
+          mono += 30000;
+        }
+        return events;
+      };
+      const wanted =
+        kind === 'answer' || kind === 'inactive' ? 'answered' : kind === 'interrupt' ? 'interrupt' : 'unanswered';
+      expect((await run(false)).some(e => e.kind === wanted)).toBe(true);
+      expect((await run(true)).some(e => e.kind === wanted)).toBe(false);
     }
-    expect(t.w.acts).toEqual(kind === 'lead' ? ['Escape', 'words'] : ['Escape']);
   },
 );

@@ -236,7 +236,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     should(acts).eql(['interrupt:done']);
   });
 
-  it('should keep the words owed without stopping or telling while their pre-send gate refuses', async () => {
+  it('should tell the lead once, and NEVER stop, when the words were refused by the gate after the key', async () => {
     // Arrange: the owner opened its terminal between the key and the words
     const w = world();
     w.refuse = act => (act === 'message' ? 'someone has a terminal of it open' : undefined);
@@ -248,10 +248,11 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     const later = [await pass(w, ladder, [event('unanswered')]), await pass(w, ladder, [event('unanswered')])];
 
     // Assert
-    should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', messaged: 'owed' });
+    should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', messaged: 'undelivered', told: true });
     should(w.done).eql(['interrupt']);
     should(later).eql([[], []]);
-    should(w.told).eql([]);
+    should(w.told).have.length(1);
+    should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: false, wordsUndelivered: true });
   });
 
   it('should tell the lead once, and NEVER stop, when the words failed, were only queued, or have no receipt', async () => {

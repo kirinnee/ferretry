@@ -16,7 +16,7 @@ test('grace hooks reach the monitor through the new feature port', () => {
   expect(seen).toEqual(['f:start', 'f:done']);
 });
 
-test('compaction refuses every ladder act, even a stop planned before it began', async () => {
+test('compaction refuses Escape and stop, while parent resume words may be queued', async () => {
   for (const act of ['interrupt', 'message', 'stop'] as const) {
     const reason = await liveGate(
       {
@@ -33,7 +33,7 @@ test('compaction refuses every ladder act, even a stop planned before it began',
       act,
       { at: new Date(NOW - 1000).toISOString(), launch: 'L1', phase: 'pressed' },
     );
-    expect(reason).toBe('it is compacting its conversation');
+    expect(reason).toBe(act === 'message' ? undefined : 'it is compacting its conversation');
   }
 });
 

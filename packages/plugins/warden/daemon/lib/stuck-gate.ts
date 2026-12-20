@@ -87,7 +87,7 @@ export async function liveGate(
   } else if (act !== 'interrupt') return 'there is no episode for it';
   const asked = await ports.prompt(sessionId);
   if (asked === undefined) return 'what its screen asks could not be read';
-  const notReady = notReadyReason({ ...asked, compacting: ports.compacting?.(sessionId) });
+  const notReady = notReadyReason({ ...asked, compacting: act !== 'message' && ports.compacting?.(sessionId) });
   if (notReady !== undefined) return notReady;
   // Escape needs the turn to be worked right now: a prompt that came back is a ferret that finished, not one that is stuck.
   if (act === 'interrupt' && (ferret.state !== 'working' || asked.turnState !== 'working'))
@@ -98,5 +98,5 @@ export async function liveGate(
   if (fresh !== undefined) return fresh;
   const lastHold = await ports.ownerHold(sessionId);
   if (lastHold !== undefined) return lastHold;
-  return notReadyReason({ compacting: ports.compacting?.(sessionId) });
+  return notReadyReason({ compacting: act !== 'message' && ports.compacting?.(sessionId) });
 }

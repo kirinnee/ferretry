@@ -8,7 +8,7 @@
  * The relay's §5 control messages are Connections' (`relay/src/lib/control.ts` placement); their constants are here.
  */
 export * from './host/session/wire/binary.ts';
-export * from './host/session/wire/catalog-signature.ts';
+export * from './host/session/wire/registry-signature.ts';
 export * from './host/session/wire/claim.ts';
 export * from './host/session/wire/constants.ts';
 export * from './host/session/wire/crypto.ts';

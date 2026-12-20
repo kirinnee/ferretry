@@ -11,8 +11,8 @@
  *                 step."
  *   `unanswered`  five minutes of VALID observation, counted from the moment the resume words were DELIVERED after a CONFIRMED
  *                 Escape, with nothing from the ferret → stop it as the Warden and tell its lead, once. `mayActAlone.kill` off:
- *                 only the telling, never the stop. An attempted send without delivery proof (failed, only queued) → the lead is told
- *                 once and the ferret is NEVER stopped for that episode. A gate refusal before any send keeps the words owed.
+ *                 only the telling, never the stop. Words that were not delivered (gated, failed, only queued) → the lead is told
+ *                 once and the ferret is NEVER stopped for that episode: it was never given the chance to answer.
  *   `answered`    the ferret did something after the press, was stopped or finished, declared a wait or was handed to the owner →
  *                 the episode is forgotten, so a later one starts at step 1 again.
  *
@@ -33,7 +33,7 @@
  * `stopped` (with the result) after it, so a crash in between is settled by reading the ferret, and the lead is told exactly once
  * — `told` lives in the episode, not in the teller's day-long receipts, and the teller's outbox is durable and retried.
  *
- * A storage failure propagates before another side effect; uncertain delivery is never replayed.
+ * Total: nothing here throws at the caller.
  */
 
 import type { WardenConfig } from '../../contract/wire.ts';
@@ -95,14 +95,7 @@ export class WardenStuckLadder {
   ): Promise<LadderPass> {
     const acts: WardenAction[] = [];
     let state = await this.reconcile(start, write);
-    if (config.enabled)
-      state = await this.settle(
-        state,
-        acts,
-        write,
-        config.mayActAlone.nudge,
-        new Set(events.flatMap(event => (event.kind === 'answered' ? [event.sessionId] : []))),
-      );
+    if (config.enabled) state = await this.settle(state, acts, write);
     for (const event of events) {
       const id = event.sessionId;
       const record = state.interrupted?.[id];
@@ -171,21 +164,10 @@ export class WardenStuckLadder {
   }
 
   /** What a stop left owing, after a crash or a lead that could not be reached: read the ferret, then tell. */
-  private async settle(
-    state: WardenRuntimeState,
-    acts: WardenAction[],
-    write: Write,
-    nudgeAllowed: boolean,
-    answered: ReadonlySet<string>,
-  ): Promise<WardenRuntimeState> {
+  private async settle(state: WardenRuntimeState, acts: WardenAction[], write: Write): Promise<WardenRuntimeState> {
     let next = state;
     for (const [id, record] of Object.entries(state.interrupted ?? {})) {
       let current = record;
-      if (current.phase === 'pressed' && current.messaged === 'owed' && current.told !== true) {
-        if (nudgeAllowed && !answered.has(id) && !this.paused(id))
-          next = (await this.resumeWords(next, id, current, write)).state;
-        continue;
-      }
       if (current.phase === 'stop-requested') {
         const ended = await this.ports.ended(id).catch((): 'unknown' => 'unknown');
         if (ended === 'unknown') continue;
@@ -247,47 +229,22 @@ export class WardenStuckLadder {
     }
     if (!pressed)
       return this.failed(recorded, id, 'interrupt', 'Escape was not pressed: the harness withheld it at its screen.');
-    const confirmed: InterruptEpisode = {
-      ...intent,
-      phase: 'pressed',
-      pressedAt: isoFromMs(this.ports.nowMs()),
-      messaged: 'owed',
-    };
+    const confirmed: InterruptEpisode = { ...intent, phase: 'pressed', pressedAt: isoFromMs(this.ports.nowMs()) };
     const state2 = await this.put(recorded, id, confirmed, write);
-    const resumed = await this.resumeWords(state2, id, confirmed, write);
-    const typed = resumed.why;
+    const gated = await this.guard(id, 'message', confirmed);
+    const typed = gated !== undefined ? gated : await this.words(id);
+    // The receipt (or its absence) is durable: only delivered words start the quiet minutes, and the others are told, never stopped for.
+    const messaged: InterruptEpisode = { ...confirmed, messaged: typed === undefined ? 'delivered' : 'undelivered' };
+    const state3 = await this.put(state2, id, messaged, write);
     this.ports.journal.record('fleet.warden_interrupted', { sessionId: id });
     return {
-      state: resumed.state,
+      state: typed === undefined ? state3 : await this.tell(state3, id, messaged, 'words', write),
       act: this.act(
         id,
         'interrupt',
         'done',
         `Interrupted: no answer to the nudge${typed === undefined ? '' : `; its message was not typed (${typed})`}.`,
       ),
-    };
-  }
-
-  /** Owed means NO send was attempted. Persist an uncertain send before IO so a crash cannot type it twice. */
-  private async resumeWords(
-    state: WardenRuntimeState,
-    id: string,
-    record: InterruptEpisode,
-    write: Write,
-  ): Promise<{ state: WardenRuntimeState; why?: string }> {
-    const gated = await this.guard(id, 'message', record);
-    if (gated !== undefined) {
-      this.pausedAt.set(id, this.ports.nowMs());
-      return { state, why: gated };
-    }
-    const intent: InterruptEpisode = { ...record, messaged: 'undelivered' };
-    const sending = await this.put(state, id, intent, write);
-    const typed = await this.words(id);
-    const messaged: InterruptEpisode = { ...record, messaged: typed === undefined ? 'delivered' : 'undelivered' };
-    const stored = await this.put(sending, id, messaged, write);
-    return {
-      state: typed === undefined ? stored : await this.tell(stored, id, messaged, 'words', write),
-      ...(typed === undefined ? {} : { why: typed }),
     };
   }
 
@@ -312,7 +269,6 @@ export class WardenStuckLadder {
     write: Write,
   ): Promise<{ state: WardenRuntimeState; act?: WardenAction }> {
     // Never stop a ferret that was not given the words: it had no chance to answer.
-    if (record.messaged === 'owed') return { state };
     if (record.messaged !== 'delivered') return { state: await this.tell(state, id, record, 'words', write) };
     if (!config.mayActAlone.kill) return { state: await this.tell(state, id, record, 'kept', write) };
     if ((record.stopAttempts ?? 0) >= MAX_ATTEMPTS) return { state: await this.tell(state, id, record, 'kept', write) };

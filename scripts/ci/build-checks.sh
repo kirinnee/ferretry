@@ -11,7 +11,7 @@ echo "🔨 Building the documented Nix install bundle"
 nix build .#default --no-link
 
 # The Worker rehearsals, credential-free (`--dry-run` publishes nothing). Each Worker is a plugin's
-# (Connections: the relay; Catalogs: the link store) and is rehearsed once its port has put it there; until
+# (Connections: the relay; Registry: the link store) and is rehearsed once its port has put it there; until
 # then the step says so instead of rehearsing nothing (scripts/validate/relay-config.sh lists the same).
 relay_dir="packages/plugins/connections/worker"
 if [[ -f ${relay_dir}/wrangler.hosted.json ]]; then
@@ -23,7 +23,7 @@ if [[ -f ${relay_dir}/wrangler.hosted.json ]]; then
 else
   echo "⏳ ${relay_dir} is not ported yet: no relay Worker to rehearse" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 fi
-link_store_dir="packages/plugins/catalogs/worker"
+link_store_dir="packages/plugins/registry/worker"
 if [[ -f ${link_store_dir}/wrangler.link-store.hosted.json ]]; then
   (
     cd "${link_store_dir}"

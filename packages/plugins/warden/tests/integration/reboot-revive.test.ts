@@ -383,3 +383,31 @@ for (const roster of ['incomplete', 'missing', 'throwing', 'complete'] as const)
     await subsystem.run(false);
     expect(w.ferrets.resumes).toHaveLength(roster === 'complete' ? 0 : 1);
   });
+
+describe('the boot recovery rows on the state file', () => {
+  const ask = (ferret: string) => ({
+    ask: 'runtime' as const,
+    ferret: ferretId(ferret),
+    harness: 'claude-code' as const,
+    runtime: 'work-wrapper',
+  });
+
+  test('a change to one ferret’s row leaves every other row as it was', async () => {
+    const { kernel } = fakeKernel({ config: wardenConfig(), start: new Date(NOW).toISOString() });
+    const rows = new StateBootRecovery(kernel.state, kernel.clock);
+    expect((await rows.take(ask('one'), true, at, 'boot-2')).allow).toBe(false);
+    expect((await rows.take(ask('two'), true, at, 'boot-2')).allow).toBe(false);
+    const [one, two] = await rows.owed();
+    expect(await rows.change(two!, 'starting')).toBe(true);
+    expect(await rows.owed()).toEqual([one!, { ...two!, phase: 'starting' }]);
+  });
+
+  test('a machine that cannot name its boot leaves the ferret to core and writes no row', async () => {
+    const { kernel } = fakeKernel({ config: wardenConfig(), start: new Date(NOW).toISOString() });
+    for (const bootId of [undefined, 'unknown']) {
+      const rows = new StateBootRecovery(kernel.state, kernel.clock);
+      expect(await rows.take(ask('one'), true, at, bootId)).toEqual({ allow: true });
+      expect(await rows.owed()).toEqual([]);
+    }
+  });
+});
