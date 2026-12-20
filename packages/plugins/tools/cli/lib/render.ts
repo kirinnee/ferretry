@@ -4,6 +4,7 @@ import {
   type ToolHeldAnswer,
   type ToolInstallRow,
   type ToolListAnswer,
+  type ToolNeedAnswer,
   type ToolPackageSummary,
   type ToolRemoveAnswer,
   type ToolShowAnswer,
@@ -82,3 +83,10 @@ export function renderRemove(answer: ToolRemoveAnswer): string {
 
 export const renderUse = (answer: ToolUseAnswer): string =>
   `Ferrets of ${answer.project.name} now use ${answer.tool} · ${answer.install} by default.\n`;
+
+/** What a ferret reads once its need was taken: the tool is there already, or the owner was asked (and what happens when they allow it). */
+export function renderNeed(answer: Exclude<ToolNeedAnswer, { readonly refused: string }>): string {
+  if ('installed' in answer)
+    return `${answer.tool} is already installed in ${answer.project.name}: use it with \`fy tool run ${answer.tool} -- …\`.\n`;
+  return `${answer.repeat ? `The owner is already asked (^${answer.ask})` : `Asked the owner (^${answer.ask})`}. Nothing is installed until they allow it. When they do, use it at once with \`fy tool run <tool> -- …\`; it is on your path from your next start.\n`;
+}

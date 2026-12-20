@@ -11,7 +11,8 @@
  *   (missing, or not an absolute URL) is ignored.
  * - A project with NO address is never grouped: it stays its own row. Matching such projects by name is the owner's
  *   choice to make later, and is not done here.
- * - A repo from elsewhere (`extraRepos`) carries a folder on its machine, not an address, so it takes no part.
+ * - A repo from elsewhere (`extraRepos`) is named by a folder on its machine, but it stores the remote it was added with, so that
+ *   address counts like any repo's: the same project on another machine joins this one by it. One with no readable remote has none.
  * - A project joins a row only against the row's FIRST member: its address set and that member's are equal, or one is
  *   inside the other. Never through a chain: a folder of many repos cannot bridge two projects that share nothing with
  *   each other into one row by way of a third.
@@ -78,7 +79,7 @@ export const repoAddress = (remote: string | undefined): string | undefined => {
 /** The addresses of every repo a project holds, once each. */
 export const projectAddresses = (project: ProjectInfo): ReadonlySet<string> => {
   const found = new Set<string>();
-  for (const repo of project.repos ?? []) {
+  for (const repo of [...(project.repos ?? []), ...(project.extraRepos ?? [])]) {
     const address = repoAddress(repo.remote);
     if (address !== undefined) found.add(address);
   }
