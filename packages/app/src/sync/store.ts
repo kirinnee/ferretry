@@ -15,6 +15,8 @@ import { LinkKeeper, type SyncTransport, type TimerPort, type WakePort } from '.
  */
 export interface ObjectKind {
   requestIds(row: JsonValue): readonly string[];
+  /** Whether this app can read a document of this kind. A throw refuses it too. */
+  validate?(value: JsonValue): boolean;
 }
 
 /** How current one object's copy is. */
@@ -26,7 +28,11 @@ type ObjectStatus =
   /** A copy the device holds that the link has not confirmed since it was last up: draw it with its "as of". */
   | 'stale'
   /** The daemon says it is not this device's, or is not there. */
-  | 'gone';
+  | 'gone'
+  /** A document could not be read: the last readable value stays a copy while a fresh reset is requested. */
+  | 'unreadable'
+  /** The fresh reset could not be read either: this object waits for another connection or an explicit retry. */
+  | 'unsupported';
 
 /** One object as a screen reads it. A new object is made on every change, so `===` says whether it moved. */
 export interface ObjectView {
@@ -68,6 +74,7 @@ export interface SyncStoreDeps {
 
 interface Entry {
   view: ObjectView;
+  unreadable?: boolean;
   /** Open `follow` calls. At zero the object is unsubscribed but its copy is kept. */
   followers: number;
   /** The version this device last asked the daemon to resume from: what a reset in answer is read against. */
@@ -174,6 +181,7 @@ export class SyncStore {
 
   #hydrate(held: readonly HeldObject[]): void {
     for (const row of held) {
+      if (!this.#valid(row.id, row.value)) continue;
       const entry = this.#entries.get(row.id);
       if (
         entry !== undefined &&
@@ -245,6 +253,7 @@ export class SyncStore {
       else {
         entry.view = blank(id, this.#generation);
         entry.asked = undefined;
+        entry.unreadable = false;
       }
     }
     this.echo.clear();
@@ -306,6 +315,7 @@ export class SyncStore {
 
   /** A person asked to try the link again after a refusal. */
   retry(): void {
+    if (this.#readAgain() && this.#keeper.state === 'open') this.#resubscribe();
     this.#keeper.connect();
   }
 
@@ -358,6 +368,7 @@ export class SyncStore {
 
   #opened(): void {
     this.#connection = 'live';
+    this.#readAgain();
     this.#resubscribe();
     this.#changed();
   }
@@ -379,7 +390,7 @@ export class SyncStore {
   #subscribe(ids: readonly string[]): boolean {
     const objects = ids.flatMap(id => {
       const entry = this.#entries.get(id);
-      if (entry === undefined) return [];
+      if (entry === undefined || entry.view.status === 'unsupported') return [];
       const from = entry.view.version ?? ('none' as const);
       entry.asked = from;
       return [{ id, from }];
@@ -395,7 +406,7 @@ export class SyncStore {
       return;
     }
     const entry = this.#entries.get(frame.object);
-    if (entry === undefined || entry.followers === 0) return;
+    if (entry === undefined || entry.followers === 0 || entry.view.status === 'unsupported') return;
     const shown = this.#apply(entry, frame);
     entry.usedAt = this.deps.now();
     // The daemon's row and the end of the echo that stood for it are ONE update: the echo is settled before anyone is told.
@@ -420,6 +431,11 @@ export class SyncStore {
           sameVersion(held, asked) &&
           olderThan(frame.version, asked);
         if (held !== undefined && olderThan(frame.version, held) && !rollback) return [];
+        if (!this.#valid(entry.view.id, frame.snapshot)) {
+          this.#unreadable(entry, entry.asked === 'none');
+          return [];
+        }
+        entry.unreadable = false;
         entry.asked = undefined;
         this.#put(entry, {
           status: 'live',
@@ -460,6 +476,11 @@ export class SyncStore {
             this.#askAgain(entry);
             return [];
           }
+          if (!this.#valid(entry.view.id, value)) {
+            this.#unreadable(entry, false);
+            return [];
+          }
+          entry.unreadable = false;
           const gaps =
             frame.change.op === 'gap' ? [...entry.view.gaps, frame.change.reason].slice(-MAX_GAPS) : entry.view.gaps;
           entry.asked = undefined;
@@ -490,9 +511,40 @@ export class SyncStore {
     }
   }
 
+  #valid(id: string, value: JsonValue | undefined): boolean {
+    const kind = this.deps.kinds?.[id.slice(0, Math.max(0, id.indexOf(':')))];
+    if (kind?.validate === undefined) return true;
+    try {
+      return value !== undefined && kind.validate(value);
+    } catch {
+      return false;
+    }
+  }
+
+  #unreadable(entry: Entry, fresh: boolean): void {
+    const unsupported = entry.unreadable === true && fresh;
+    entry.unreadable = true;
+    this.#put(entry, { status: unsupported ? 'unsupported' : 'unreadable', version: undefined });
+    if (unsupported) this.#keeper.send(unsubscribeText([entry.view.id]));
+    else this.#subscribe([entry.view.id]);
+  }
+
+  /** A new connection, retry or recovered standing gives unreadable objects one fresh attempt. */
+  #readAgain(): boolean {
+    let changed = false;
+    for (const entry of this.#entries.values()) {
+      if (entry.view.status !== 'unreadable' && entry.view.status !== 'unsupported') continue;
+      entry.unreadable = false;
+      this.#put(entry, { status: entry.view.value === undefined ? 'loading' : 'stale' });
+      changed = true;
+    }
+    if (changed) this.#changed();
+    return changed;
+  }
+
   /** The copy and the daemon disagree: ask for the object as new (`none`), and the daemon answers with a reset. */
   #askAgain(entry: Entry): void {
-    this.#put(entry, { status: 'stale', version: undefined });
+    this.#put(entry, { status: entry.view.status === 'unreadable' ? 'unreadable' : 'stale', version: undefined });
     this.#subscribe([entry.view.id]);
   }
 
