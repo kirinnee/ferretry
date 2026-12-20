@@ -62,6 +62,18 @@ function world(
     cause: { kind: 'terminal_gone' },
     ...(options.parent === undefined ? {} : { parent: ferretId('boss') }),
   });
+  ferrets.setBootId('current-boot');
+  ferrets.setCauses(ferretId('dead'), {
+    kind: 'read',
+    causes: [
+      {
+        at: instantFromEpochMs(DIED_AT - 60_000),
+        act: 'start',
+        actor: { kind: 'owner' },
+        bootId: 'current-boot',
+      },
+    ],
+  });
   const runtimes = fakeRuntimes();
   runtimes.setAutoResume(options.autoResume ?? true);
   const subsystem = createWardenSubsystem({
