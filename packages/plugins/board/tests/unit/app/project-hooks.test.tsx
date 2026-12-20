@@ -59,3 +59,19 @@ describe('what Board gives a project’s page: the asks waiting on the owner', (
     expect(seen.at(-1)).toEqual({ count: 2, to: `/d/box/board/${PROJECT}?lane=tested` });
   });
 });
+
+describe('what Board gives a project’s page: the Board tab', () => {
+  test('draws the board narrowed to the project and leaves the address bar to the project page', async () => {
+    window.history.replaceState(null, '', `/d/box/projects/${PROJECT}?tab=board`);
+    const { panel: Panel } = projectHooks(runtimeWith([boardTask('F1')])).board;
+    view = await mount(<Panel daemon="box" project={PROJECT} />);
+    await interact(() => flush());
+    await interact(() => flush());
+    expect(view.container.querySelector('[class*="fy-board"]')).not.toBeNull();
+    expect(window.location.search).toBe('?tab=board');
+    // The tab names its project again when the page moves to another project on the same daemon.
+    await view.render(<Panel daemon="box" project="00000000-0000-4000-8000-000000000002" />);
+    await interact(() => flush());
+    expect(view.container.querySelector('[class*="fy-board"]')).not.toBeNull();
+  });
+});

@@ -17,3 +17,12 @@ export const asksWords = (count: number): string => `${count} ${count === 1 ? 'a
 
 /** `1 red check`, `3 red checks`. */
 export const checksWords = (count: number): string => `${count} red ${count === 1 ? 'check' : 'checks'}`;
+
+/** The whole strip as a sentence ("2 asks, 1 red check"), or `null` when nothing needs the owner. */
+export const needsSentence = (reading: NeedsReading): string | null => {
+  const parts = [
+    ...(reading.asks === null ? [] : [asksWords(reading.asks.count)]),
+    ...(reading.checks === null ? [] : [checksWords(reading.checks.count)]),
+  ];
+  return parts.length === 0 ? null : parts.join(', ');
+};

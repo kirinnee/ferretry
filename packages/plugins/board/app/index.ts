@@ -31,14 +31,19 @@ const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'
 const loadProjectHooks = (): Promise<Record<string, unknown>> => import(`./views/${'project-hooks'}.tsx`);
 
 interface ProjectHookValues {
+  readonly board: { readonly panel: AppComponent<never> };
   readonly needsAsks: { readonly source: AppComponent<never> };
 }
 
 const projectValues = async (client: PluginClient): Promise<ProjectHookValues> =>
   ((await loadProjectHooks()).projectHooks as (runtime: unknown) => ProjectHookValues)(boardRuntimeOf(client));
 
-/** What Board gives a project's page (Projects' hook, by name): the asks that wait on the owner. */
+/** What Board gives a project's page (Projects' hooks, by name): its Board tab and the asks that wait on the owner. */
 const projectsHooks: AppHookProviders = {
+  'projects.board': ({ client }) => ({
+    title: 'Board',
+    panel: lazyComponent<never>(async () => (await projectValues(client)).board.panel),
+  }),
   'projects.needs-asks': ({ client }) => ({
     source: lazyComponent<never>(async () => (await projectValues(client)).needsAsks.source),
   }),

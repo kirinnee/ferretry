@@ -71,6 +71,14 @@ export const isProjectsInsights = (value: unknown): value is ProjectsInsights =>
   typeof (value as { title?: unknown }).title === 'string' &&
   typeof (value as { panel?: unknown }).panel === 'function';
 
+/**
+ * `projects.board` and `projects.runs`: the Board and Runs tabs of a project's page. Each has the shape of the insights
+ * hook (a title and a panel given the project's id and daemon): Board draws the project's cards, PRs & CI its runs.
+ * With no provider the page has no such tab.
+ */
+export const PROJECTS_BOARD_HOOK = 'projects.board' as const;
+export const PROJECTS_RUNS_HOOK = 'projects.runs' as const;
+
 /** One kind of thing that needs the owner in a project, as its source counts it: how many, and where a tap goes. */
 export interface ProjectNeed {
   readonly count: number;
@@ -105,6 +113,8 @@ export const isProjectsNeedsSource = (value: unknown): value is ProjectsNeedsSou
 export const PROJECTS_APP_HOOKS = {
   [PROJECTS_CONNECT_ACCOUNT_HOOK]: isProjectsConnectAccount,
   [PROJECTS_INSIGHTS_HOOK]: isProjectsInsights,
+  [PROJECTS_BOARD_HOOK]: isProjectsInsights,
+  [PROJECTS_RUNS_HOOK]: isProjectsInsights,
   [PROJECTS_NEEDS_ASKS_HOOK]: isProjectsNeedsSource,
   [PROJECTS_NEEDS_CHECKS_HOOK]: isProjectsNeedsSource,
 } as const;

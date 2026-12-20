@@ -15,6 +15,7 @@ import { projectsStoreFor } from '../../../app/views/context.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
 import { ProjectsPage } from '../../../app/views/projects-page.tsx';
 import manifest from '../../../manifest.ts';
+import { AtTab } from '../app/support/at-tab.tsx';
 import { clickEvent, ferret, PROJECT, SWITCH_OFF, scripted } from '../app/support/client.ts';
 
 const ROUTES = {
@@ -117,28 +118,34 @@ describe('app parity', () => {
     await page.unmount();
   });
 
-  test('S-0222 S-0318 the project page draws provenance, board, ferrets and files; the registry page its create flow and discoveries', async () => {
-    const detail = await mount(
-      routed(<ProjectDetailPage client={scripted(ROUTES)} daemon="workstation" projectId={PROJECT.id} />),
+  test('S-0222 S-0318 the project page draws provenance, board, ferrets and files, each in its tab; the registry page its create flow and discoveries', async () => {
+    const opened = async (tab: string, ready: (container: HTMLElement) => boolean, what: string): Promise<Mounted> => {
+      const mounted = await mount(
+        <AtTab project={PROJECT.id} tab={tab}>
+          {routed(<ProjectDetailPage client={scripted(ROUTES)} daemon="workstation" projectId={PROJECT.id} />)}
+        </AtTab>,
+      );
+      await settled(mounted, ready, what);
+      return mounted;
+    };
+    const sections = (mounted: Mounted) =>
+      [...mounted.container.querySelectorAll('section[aria-label]')].map(node => node.getAttribute('aria-label'));
+    const more = await opened('more', c => c.querySelector('[data-project-tabpanel="more"]') !== null, 'the More tab');
+    expect(sections(more)).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Board']);
+    await more.unmount();
+    const detail = await opened(
+      'ferrets',
+      c => c.querySelector('[data-project-agents="ready"]') !== null,
+      'the ferret list',
     );
-    await settled(detail, c => c.querySelector('[data-project-agents="ready"]') !== null, 'the ferret list');
-    expect(
-      [...detail.container.querySelectorAll('section[aria-label]')].map(node => node.getAttribute('aria-label')),
-    ).toEqual([
-      'Provenance',
-      'Repositories',
-      'GitHub accounts',
-      'Merging',
-      'Board',
-      'Active ferrets',
-      'Branches & worktrees',
-      'Files',
-    ]);
+    expect(sections(detail)).toEqual(['Active ferrets', 'Branches & worktrees']);
+    await detail.unmount();
+    const files = await opened('files', c => c.querySelector('[data-finder-state]') !== null, 'the file finder');
+    expect(sections(files)).toEqual(['Files']);
     // The Files section is the finder over the project's folder, and it draws (here: failing to read, since this daemon
     // scripts no file routes) rather than being an older ferret-only list.
-    await settled(detail, c => c.querySelector('[data-finder-state]') !== null, 'the file finder');
-    expect(detail.container.querySelector('section[aria-label="Files"] [data-project-files]')).not.toBeNull();
-    await detail.unmount();
+    expect(files.container.querySelector('section[aria-label="Files"] [data-project-files]')).not.toBeNull();
+    await files.unmount();
 
     const hub = await mount(routed(<ProjectsPage client={scripted(ROUTES)} daemon="workstation" />));
     await settled(hub, c => c.querySelector('[data-project-suggestions]') !== null, 'the discoveries');

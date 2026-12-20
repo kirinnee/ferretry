@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { type ReactNode, useState } from 'react';
 import {
   interact,
   type Mounted,
@@ -21,10 +22,19 @@ const FERRETS = 'GET /v1/ferrets';
 const SWITCH = 'GET /v1/board/projects/:projectId/switch';
 const PUT_SWITCH = 'PUT /v1/board/projects/:projectId/switch';
 
-const detail = (client: ProjectsClient, projectId: string = PROJECT.id, daemon = 'workstation') => (
-  <RouterProvider>
-    <ProjectDetailPage client={client} daemon={daemon} projectId={projectId} />
-  </RouterProvider>
+/** Puts the address where the app has it before the router first reads it (the DOM exists only once something mounts). */
+function At({ url, children }: { readonly url: string; readonly children: ReactNode }) {
+  useState(() => window.history.replaceState(null, '', url));
+  return children;
+}
+
+/** The page at one tab: the address names it (`?tab=`), as it does in the app. Most suites here are about More's sections. */
+const detail = (client: ProjectsClient, projectId: string = PROJECT.id, daemon = 'workstation', tab = 'more') => (
+  <At url={`/d/${daemon}/projects/${projectId}?tab=${tab}`}>
+    <RouterProvider>
+      <ProjectDetailPage client={client} daemon={daemon} projectId={projectId} />
+    </RouterProvider>
+  </At>
 );
 
 const client = (ferrets: readonly FerretRow[] | Error = [], extra: Record<string, unknown> = {}, calls?: Call[]) =>
@@ -68,19 +78,21 @@ describe('ProjectDetailPage', () => {
     };
     let mounted = await mount(
       <WithAppHooks provided={{ [PROJECTS_INSIGHTS_HOOK]: { title: 'PRs & CI', panel } }}>
-        {detail(client())}
+        {detail(client(), PROJECT.id, 'workstation', 'prs')}
       </WithAppHooks>,
     );
     await shown(mounted);
-    expect(mounted.container.querySelector('[aria-label="PRs & CI"] [data-insights]')?.textContent).toBe(
+    expect(mounted.container.querySelector('[data-project-tabpanel="prs"] [data-insights]')?.textContent).toBe(
       'insight body',
     );
     expect(seen[0]).toEqual({ project: PROJECT.id, daemon: 'workstation' });
     await mounted.unmount();
     // No provider: no section, and nothing else changes.
-    mounted = await mount(detail(client()));
+    mounted = await mount(detail(client(), PROJECT.id, 'workstation', 'prs'));
     await shown(mounted);
-    expect(mounted.container.querySelector('[aria-label="PRs & CI"]')).toBeNull();
+    expect(mounted.container.querySelector('[data-project-tab="prs"]')).toBeNull();
+    // An address naming a tab this daemon does not draw falls to the first one it does.
+    expect(mounted.container.querySelector('[data-project-tabpanel="ferrets"]')).not.toBeNull();
     await mounted.unmount();
   });
 
@@ -118,29 +130,35 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
-  it('renders the project with its provenance, its board switch, its ferrets and its files', async () => {
-    const mounted = await mount(detail(client([ferret('f-1', '/work/ferretry', { name: 'hayden' })])));
+  it('draws the header facts, then the tabs; the sections of the old column live in the tab that owns each', async () => {
+    const mounted = await mount(
+      detail(client([ferret('f-1', '/work/ferretry', { name: 'hayden' })]), PROJECT.id, 'workstation', 'more'),
+    );
     await shown(mounted);
     await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the board switch');
 
-    const sections = [...mounted.container.querySelectorAll('section[aria-label]')].map(node =>
-      node.getAttribute('aria-label'),
-    );
-    expect(sections).toEqual([
-      'Provenance',
-      'Repositories',
-      'GitHub accounts',
-      'Merging',
-      'Board',
-      'Active ferrets',
-      'Branches & worktrees',
-      'Files',
-    ]);
+    const sections = (): (string | null)[] =>
+      [...mounted.container.querySelectorAll('section[aria-label]')].map(node => node.getAttribute('aria-label'));
     expect(must(mounted.container.querySelector('h1'), 'the title').textContent).toBe('ferretry');
+    // Without the other plugins' hooks the tabs this daemon can serve are Projects' own.
+    expect([...mounted.container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual([
+      'Ferrets',
+      'Files',
+      'More',
+    ]);
+    expect(sections()).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Board']);
     expect(mounted.container.querySelector('[data-project-provenance="/work/ferretry"]')).not.toBeNull();
+
+    await press(must(mounted.container.querySelector('[data-project-tab="ferrets"]'), 'the Ferrets tab'));
+    expect(window.location.search).toBe('?tab=ferrets');
+    expect(sections()).toEqual(['Active ferrets', 'Branches & worktrees']);
     expect(must(mounted.container.querySelector('[data-project-agents="ready"]'), 'the ferrets').textContent).toContain(
       'hayden',
     );
+
+    await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
+    expect(window.location.search).toBe('?tab=files');
+    expect(sections()).toEqual(['Files']);
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
     expect(
       must(mounted.container.querySelector('[data-project-files-ferret="f-1"] a'), 'the ferret link').getAttribute(
@@ -150,12 +168,31 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
+  it('states the account, the repositories and the age under the name', async () => {
+    const withFacts = {
+      ...PROJECT,
+      accounts: ['github-adelphi'],
+      lastActivity: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+    };
+    const mounted = await mount(detail(client([], { [LIST]: [withFacts] }), PROJECT.id, 'workstation', 'ferrets'));
+    await shown(mounted);
+    expect(mounted.container.querySelector('[data-project-header-account="@adelphi"]')?.textContent).toBe('@adelphi');
+    expect(mounted.container.querySelector('[data-project-header-repos]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-age]')?.textContent).toBe('active 3h ago');
+    await mounted.unmount();
+
+    const bare = await mount(detail(client(), PROJECT.id, 'workstation', 'ferrets'));
+    await shown(bare);
+    expect(bare.container.querySelector('[data-project-header-account="none"]')?.textContent).toBe('No account linked');
+    expect(bare.container.querySelector('[data-project-age]')?.textContent).toMatch(/^created /u);
+    await bare.unmount();
+  });
+
   it('draws the project’s file finder over the project folder, with or without a ferret there', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(detail(client([], {}, calls)));
+    const mounted = await mount(detail(client([], {}, calls), PROJECT.id, 'workstation', 'files'));
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
 
-    expect(mounted.container.querySelector('[data-project-agents="empty"]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-project-files-ferret]')).toBeNull();
     const read = must(
       calls.find(call => call.route === FILES),
@@ -166,41 +203,48 @@ describe('ProjectDetailPage', () => {
   });
 
   it('does not count a stopped ferret as one still working here, and still links its files', async () => {
-    const mounted = await mount(detail(client([ferret('done', '/work/ferretry', { state: 'stopped' })])));
+    const mounted = await mount(
+      detail(client([ferret('done', '/work/ferretry', { state: 'stopped' })]), PROJECT.id, 'workstation', 'ferrets'),
+    );
     await settled(mounted, c => c.querySelector('[data-project-agents="empty"]') !== null, 'the empty ferret list');
 
     // The newest ferret's browser is still where a file is opened, stopped or not.
+    await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
     await settled(mounted, c => c.querySelector('[data-project-files-ferret="done"]') !== null, 'the ferret link');
     await mounted.unmount();
   });
 
   it('keeps an unread ferret list loading rather than claiming the project is idle; the finder does not wait for it', async () => {
     const pending = new Promise<readonly FerretRow[]>(() => undefined);
-    const mounted = await mount(detail(client([], { [FERRETS]: () => pending })));
+    const mounted = await mount(detail(client([], { [FERRETS]: () => pending }), PROJECT.id, 'workstation', 'ferrets'));
     await shown(mounted);
 
     expect(mounted.container.querySelector('[data-loading="background"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-agents="empty"]')).toBeNull();
+    await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
     // An unread list is not an absent ferret, and not a present one either: no link is offered.
     expect(mounted.container.querySelector('[data-project-files-ferret]')).toBeNull();
-    expect(mounted.container.querySelector('[data-project-agents="empty"]')).toBeNull();
     await mounted.unmount();
   });
 
   it('names a failed ferret read instead of spinning on it forever, and the finder still works', async () => {
-    const mounted = await mount(detail(client(new Error('daemon is offline'))));
+    const mounted = await mount(detail(client(new Error('daemon is offline')), PROJECT.id, 'workstation', 'ferrets'));
     await settled(mounted, c => c.querySelector('[data-project-agents="failed"]') !== null, 'the failed read');
 
     expect(mounted.container.querySelector('[data-project-agents="failed"]')?.textContent).toContain(
       'daemon is offline',
     );
+    await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
     expect(mounted.container.querySelector('[data-project-files-ferret]')).toBeNull();
     await mounted.unmount();
   });
 
   it('opens a listed ferret on this daemon and no other', async () => {
-    const mounted = await mount(detail(client([ferret('f-1', '/work/ferretry')])));
+    const mounted = await mount(
+      detail(client([ferret('f-1', '/work/ferretry')]), PROJECT.id, 'workstation', 'ferrets'),
+    );
     await settled(mounted, c => c.querySelector('[data-project-agents="ready"] a') !== null, 'the open link');
 
     await press(must(mounted.container.querySelector('[data-project-agents="ready"] a'), 'the open link'));
