@@ -88,7 +88,11 @@ fy secret rm STRIPE_KEY --project <project-id>
   `fetchMinted`), the create-only `putNew` and a core caller's `putNew` (`isPlainName`, the resolver's own check).
 - **The listing shows a ferret only what it reaches.** `GET /v1/secrets` answers a FERRET caller the machine's rows, its
   own project's (Ferrets' answer, as the resolver asks it) and its own ferret's, with their limits; another project's or
-  another ferret's names and limits are not sent. The owner and devices are shown every scope.
+  another ferret's names and limits are not sent. The owner and devices are shown every scope. The reach is the
+  resolver's own (`reachesScope` over the list `resolveSecret` walks), applied before the "hides" notes and limits are
+  worked out: a ferret with no project, an unfiled one, a malformed project id or a project Ferrets cannot name reaches its
+  own ferret scope and the machine's, in the listing exactly as in a lookup. A stored key is also refused before a limit is
+  read on every by-name door (the kernel resolver's `mayGoTo`, the minted exchange).
 - **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
   (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
   delete's subject is the scoped key. Never a value.
@@ -1674,7 +1678,11 @@ programs: [curl]
   reference RESOLVED to for that ferret (its own, its project's or the machine's) as a use does: a secret limited to other
   programs, or to programs that cannot be proven for this harness's binary, refuses the launch with a plain sentence naming
   the secret and its limit (never a value). The launch's environment is the machine's own composition, so the use's
-  environment allowlist does not apply to it.
+  environment allowlist does not apply to it. **The admission is bound to what runs:** the Vault remembers the stored keys
+  it admitted for the handle, and Ferrets reads the harness's program AGAIN right before the runner is handed the sealed
+  environment (`VaultApi.stillAdmitted`); the same decision is taken for that program, so a program that changed since
+  (a new path, another install, a binary that no longer proves) is refused by name before the handle is opened, and a
+  program that is still permitted launches. The remaining window is the one between that check and the harness's own exec.
 - **GAP:** a plugin's own `childEnvironment` (an MCP server's variables, a check) names no program and resolves machine
   scope only, so it is not program-checked; a program-limited secret there is handed over if that plugin's manifest names it.
 - **GAP:** a secret's limits file stays when the secret is deleted, and a ferret secret's stays after the ferret ends (a

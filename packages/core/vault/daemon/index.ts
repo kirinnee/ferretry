@@ -274,6 +274,7 @@ export default implementDaemon(manifest, {
       if (!resolved.ok) return err({ unknown: resolved.unknown });
       // EACH RESOLVED SECRET'S OWN PROGRAM LIMIT, against the program this launch runs: the stored key the name resolved
       // to for THIS caller (a ferret's, a project's or the machine's) is what is asked, as a use asks it.
+      let admittedKeys: readonly string[] | undefined;
       if (program !== undefined) {
         const keys: string[] = [];
         for (const name of secretsNamedBy({ secrets: [], env: asked })) {
@@ -282,6 +283,7 @@ export default implementDaemon(manifest, {
         }
         const admission = await admitUse(limits, programProof, limitRefusals, keys, program);
         if (admission.kind === 'refused') return err({ unknown: [], code: 'secret_limited', sentence: admission.why });
+        admittedKeys = keys;
       }
       // Classify only inside the sealed Vault -> child path, regardless of variable or provider.
       if (refuseSubscriptionLogin === true) {
@@ -298,8 +300,18 @@ export default implementDaemon(manifest, {
         environments.mint(resolved.value, {
           ...(requester === undefined ? {} : { requester }),
           pathFromSecret: namesSecret(asked.PATH),
+          ...(admittedKeys === undefined ? {} : { admittedKeys }),
         }),
       );
+    };
+    // The launch's admission, ASKED AGAIN with the program that is about to run: the harness's program is read again at
+    // the final start, so one that changed since (a new path, another install) is judged against the same secrets' limits
+    // BEFORE the sealed handle is opened. The same decision as the first admission; a refusal is a sentence, never a value.
+    const stillAdmitted: VaultApi['stillAdmitted'] = async (env, program) => {
+      const keys = environments.admittedKeysOf(env);
+      if (keys === undefined) return undefined;
+      const admission = await admitUse(limits, programProof, limitRefusals, keys, program);
+      return admission.kind === 'refused' ? admission.why : undefined;
     };
     const childEnvironment = async (
       ferret: FerretId,
@@ -316,9 +328,11 @@ export default implementDaemon(manifest, {
       resolve: async name => lookupFor(await vault.values(), {}).get(name),
       // The secret's own host limit on the kernel's own send path (and `resolve`, which names no host).
       mayGoTo: (name, host) =>
-        host === undefined
-          ? refuseUnnamedHost(limits, limitRefusals, name as SecretName)
-          : refuseHost(limits, limitRefusals, name as SecretName, host.toLowerCase()),
+        !isPlainName(name)
+          ? 'a stored key is not a secret name'
+          : host === undefined
+            ? refuseUnnamedHost(limits, limitRefusals, name as SecretName)
+            : refuseHost(limits, limitRefusals, name as SecretName, host.toLowerCase()),
     };
 
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
@@ -350,6 +364,7 @@ export default implementDaemon(manifest, {
         placement?: CredentialPlacement,
       ): Promise<AuthorizedOutcome> => await authorizer.send(name, hostAllowlist, request, placement),
       childEnvironment,
+      stillAdmitted,
       raiseInput: async (ferret, raise) => {
         try {
           return ok(await inputs.service.raiseForFerret(ferret, raise));
@@ -454,6 +469,8 @@ export default implementDaemon(manifest, {
       );
       if (!request.success || !placed.success) return { kind: 'refused' };
       const secret = String(name);
+      // A stored key is never a name: refused before any limit is read for it.
+      if (!isPlainName(secret)) return { kind: 'refused' };
       let parsed: URL;
       try {
         parsed = new URL(request.data.url);

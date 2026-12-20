@@ -164,6 +164,14 @@ export interface VaultApi {
     >
   >;
   /**
+   * A launch's program admission, asked AGAIN just before the harness is started, with the program that will run NOW (the
+   * harness's binary read afresh). A handle admitted for a program (`childEnvironment`'s `program`) is judged for this one by
+   * the same decision and the same limits, BEFORE the handle is opened: a sentence (never a value) says which secret's limit
+   * refuses it; `undefined` = still fine, or nothing was admitted for this handle. `''` is "could not be told".
+   * Present on the Vault's own port; a stand-in that launches nothing need not carry it.
+   */
+  stillAdmitted?(env: ChildEnvironment, program: string): Promise<string | undefined>;
+  /**
    * {@link childEnvironment} for ONE command started for `runtime`: besides what the caller may use, the secrets that
    * runtime's profile references (`ProfileSecrets`, Runtimes' answer) are allowed, for this call only; nothing is kept,
    * so the next call is asked afresh. Present only for a plugin whose manifest declares `permissions.profileSecrets`.

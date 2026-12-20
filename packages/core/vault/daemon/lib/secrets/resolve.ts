@@ -57,6 +57,18 @@ function reach(caller: SecretCaller): readonly SecretTarget[] {
 }
 
 /**
+ * Whether `caller` reaches the scope a row or key sits in: the machine's always, a project's or a ferret's only when it is one
+ * of the caller's own ({@link reach}, the very list {@link resolveSecret} walks). The listing, its notes and limits use THIS, so
+ * a ferret with no project, an unfiled one or a project Ferrets could not name reaches there exactly what a lookup does.
+ */
+export function reachesScope(caller: SecretCaller, scope: SecretScope | undefined, id: string | undefined): boolean {
+  return (
+    scope === undefined ||
+    reach(caller).some(target => target.scope === scope && (!('id' in target) || target.id === id))
+  );
+}
+
+/**
  * Whether `name` is a plain (machine-spelled) name. A scoped key (`project:<id>:NAME`) is never a name: it has a colon, which
  * no secret name has. The ONE check every by-name door shares, so a stored key cannot be passed as a name.
  */

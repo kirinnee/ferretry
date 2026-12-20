@@ -17,7 +17,7 @@ import {
   launchOptions,
   movedLaunchOptions,
 } from './launch-options.ts';
-import { collectLaunchParts, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
+import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
 import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
 import { compactAt, setCompactAt } from './compact-at.ts';
@@ -378,7 +378,7 @@ export interface FerretsPorts {
   machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
-  vault: Pick<VaultApi, 'childEnvironment'>;
+  vault: Pick<VaultApi, 'childEnvironment' | 'stillAdmitted'>;
   asks: Pick<AsksApiV2, 'find'>;
 }
 
@@ -2412,7 +2412,13 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       return typeof env.error === 'string'
         ? failed('login_unavailable', env.error)
         : failed('refused', env.error.sentence);
-    return ok({ harness, spec, env: env.value, issued });
+    return ok({
+      harness,
+      spec,
+      env: env.value.handle,
+      issued,
+      ...(env.value.admitted ? { admitted: true as const } : {}),
+    });
   }
 
   private async launchAttempt(
@@ -2465,6 +2471,15 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       return ok(record.id);
     }
     if (resumed.value.missing !== undefined) said.conversationNotFound = resumed.value.missing;
+    // THE ADMISSION IS BOUND TO WHAT RUNS: the harness's program is read AGAIN here, and the Vault judges the secrets it admitted
+    // for the earlier one against this one (same limits, same proof), BEFORE the sealed environment is handed to the runner.
+    if (ready.value.admitted === true) {
+      const changed = await this.ports.vault.stillAdmitted?.(
+        env,
+        await this.withinDeadline(harnessProgram(harness), ''),
+      );
+      if (changed !== undefined) return failed('refused', changed);
+    }
     // One guard snapshot serves both phases; the innermost conversation lease refuses another live writer's conversation.
     const guards = this.guards();
     const claimed = await beforePane(guards, { record, conversation: resumable });
@@ -2937,7 +2952,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     harness: Pick<Harness, 'discover'>,
   ): Promise<
     Result<
-      ChildEnvironment,
+      { readonly handle: ChildEnvironment; readonly admitted: boolean },
       string | { readonly kind: 'subscription_login' | 'secret_limited'; readonly sentence: string }
     >
   > {
@@ -2977,13 +2992,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     // Only when the launch references a secret at all (nothing is discovered otherwise); a harness that cannot say where
     // its program is answers `''`, which a program-limited secret fails closed on.
     const program = JSON.stringify([parts, env]).includes('${secret')
-      ? await this.withinDeadline(
-          harness.discover().then(
-            found => (found.found ? found.binary : ''),
-            () => '',
-          ),
-          '',
-        )
+      ? await this.withinDeadline(harnessProgram(harness), '')
       : undefined;
     const resolved = await this.ports.vault.childEnvironment(ferret, env, subscriptionRefusal !== undefined, program);
     if (!resolved.ok)
@@ -2995,7 +3004,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
             : `unknown secrets: ${resolved.error.unknown.join(', ')}`,
       );
     await this.ports.launchEnvironment?.write(ferret, recordedSwitches(env)).catch(() => undefined);
-    return ok(resolved.value);
+    return ok({ handle: resolved.value, admitted: program !== undefined });
   }
 
   private async abandon(
