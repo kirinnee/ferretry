@@ -26,7 +26,7 @@ export interface NeedAddresses {
   readonly lane: (lane: string | undefined) => string;
 }
 
-export interface BoardNeedValue {
+interface BoardNeedValue {
   readonly count: number;
   readonly to: string;
 }
