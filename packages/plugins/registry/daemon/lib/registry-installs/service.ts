@@ -791,7 +791,7 @@ export class RegistryInstallService {
     }
     if (
       item.kind === 'mcp' &&
-      target.scope === 'runtime' &&
+      (target.scope === 'runtime' || target.scope === 'machine') &&
       item.mcp.transport === 'url' &&
       item.mcp.oauth !== undefined
     )
@@ -817,7 +817,10 @@ export class RegistryInstallService {
       return {
         destination: {
           key: `machine:${item.kind}/${item.name}`,
-          words: `${item.name} and all its parts on this machine`,
+          words:
+            item.kind === 'mcp'
+              ? `the MCP setup ${item.name} on this machine`
+              : `${item.name} and all its parts on this machine`,
         },
       };
     if (target.scope === 'project') {
@@ -1300,22 +1303,20 @@ export class RegistryInstallService {
             })),
           )
         : [];
-    const { component: stored } = await this.deps.fleet.installRegistryItem(
-      {
-        kind: 'registry.install',
-        name: item.name,
-        component,
-        files,
-        ...(target.scope === 'machine' && component.kind === 'mcp'
-          ? { storeOnly: true as const }
-          : target.scope === 'runtime'
-            ? { profile: target.profile }
-            : refuse('registry_not_installable', 'Only an MCP setup may be stored without a profile.')),
-        installedFrom: held.provenance,
-        replace: replaces !== undefined,
-      },
-      governance,
-    );
+    const base = {
+      kind: 'registry.install' as const,
+      name: item.name,
+      files,
+      installedFrom: held.provenance,
+      replace: replaces !== undefined,
+    };
+    const change =
+      target.scope === 'runtime'
+        ? { ...base, component, profile: target.profile }
+        : component.kind === 'mcp'
+          ? { ...base, component, storeOnly: true as const }
+          : refuse('registry_not_installable', 'Only an MCP setup may be stored without a profile.');
+    const { component: stored } = await this.deps.fleet.installRegistryItem(change, governance);
     if (item.kind === 'skill') {
       const next = new Set(item.skill.files.map(file => file.path));
       const reading = verified as SkillFolderReading;

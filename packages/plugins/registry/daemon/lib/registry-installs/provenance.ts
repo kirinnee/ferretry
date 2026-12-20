@@ -3,7 +3,7 @@ import type { RegistryInstallTarget, RegistryProvenance, RegistryInstallWarning 
 import type { RegistryInstallRecord, RegistryInstallState } from './store.ts';
 import { RegistryInstallRefusalError } from './ports.ts';
 
-export const sameTarget = (left: RegistryInstallTarget, right: RegistryInstallTarget): boolean =>
+const sameTarget = (left: RegistryInstallTarget, right: RegistryInstallTarget): boolean =>
   left.scope === 'machine'
     ? right.scope === 'machine'
     : left.scope === 'project'

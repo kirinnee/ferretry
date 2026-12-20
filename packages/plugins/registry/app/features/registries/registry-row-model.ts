@@ -91,7 +91,7 @@ export function rowChips(installs: readonly RegistryInstall[], matches: readonly
       version: null,
       from: {
         text: `from ${publisher} · ${versionChip(install.provenance.version)}`,
-        title: `From ${revealHidden(install.provenance.source === 'registry' ? install.provenance.registryName : new URL(install.provenance.url).hostname)} (${publisher}), pinned to version ${install.provenance.version}`,
+        title: `From ${revealHidden(install.provenance.registryName)} (${publisher}), pinned to version ${install.provenance.version}`,
       },
     };
   }
@@ -107,4 +107,6 @@ export const canAdd = (installs: readonly RegistryInstall[]): boolean => install
 
 /** The ⋯ menu's label for Uninstall: bare for the usual one install, naming the registry when there are several. */
 export const removeLabel = (install: RegistryInstall, several: boolean): string =>
-  several ? `Uninstall (from ${revealHidden(install.provenance.registryName)})` : 'Uninstall';
+  several
+    ? `Uninstall (from ${revealHidden(install.provenance.source === 'registry' ? install.provenance.registryName : new URL(install.provenance.url).hostname)})`
+    : 'Uninstall';

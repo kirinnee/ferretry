@@ -12,6 +12,7 @@ const approved: RegistryApprovedPart = {
   },
   target: { scope: 'machine' },
   provenance: {
+    source: 'registry',
     publisher: `fy_daemon_${'D'.repeat(43)}`,
     publisherName: 'Example',
     registryId: `cat_${'B'.repeat(22)}`,

@@ -183,9 +183,9 @@ test('a complete signed export retains its signature origin and only the review 
   });
   expect(result.kind).toBe('registry');
   if (result.kind !== 'registry') throw new Error('expected registry');
-  expect(result.signed).toEqual(
-    signed.items.length === 1 ? { signedManifest: signed.signedManifest, item: signed.items[0] } : undefined,
-  );
+  const first = signed.items[0];
+  if (first === undefined) throw new Error('expected one item');
+  expect(result.signed).toEqual({ signedManifest: signed.signedManifest, item: first });
   expect(result.fetchedFrom).toBe(url);
   const broken = { ...file, items: signed.items.map(item => ({ ...item, summary: 'Tampered' })) };
   await expect(

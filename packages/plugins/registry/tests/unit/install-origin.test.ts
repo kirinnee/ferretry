@@ -93,12 +93,12 @@ for (const [name, schema] of [
   ],
 ] as const) {
   test(`${name} reads the same two source-tagged provenance samples without changing their facts`, () => {
-    expect(schema.parse(registry)).toEqual(registry);
-    expect(schema.parse(publicItem)).toEqual(publicItem);
+    expect<unknown>(schema.parse(registry)).toEqual(registry);
+    expect<unknown>(schema.parse(publicItem)).toEqual(publicItem);
   });
   test(`${name} reads a stored setup without a source tag as registry`, () => {
     const { source: _source, ...legacy } = registry;
-    expect(schema.parse(legacy)).toEqual(registry);
+    expect<unknown>(schema.parse(legacy)).toEqual(registry);
   });
   test(`${name} refuses unknown sources, hybrid claims and public code plugins`, () => {
     for (const value of [

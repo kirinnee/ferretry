@@ -1,5 +1,5 @@
 import { jsonResponse, type ApiRoute } from '@ferretry/kernel/contract';
-import { USE } from '../../../contract/policy.ts';
+import { USE, SKIP_UNRECORDED, GUARD_NONE } from '../../../contract/policy.ts';
 import { RegistryPublicInstallPreviewRequestSchema, type RegistryInstallScope } from '../boundary.ts';
 import { parseBody } from '../body.ts';
 import { callerOf, refuse } from './registry-installs.ts';
@@ -20,6 +20,8 @@ export function publicInstallRoutes(service: Pick<RegistryInstallService, 'previ
       caller: 'any',
       capability: USE.fleet,
       noStore: true,
+      audit: SKIP_UNRECORDED,
+      guard: GUARD_NONE,
       handle: handler('machine'),
     },
     {
@@ -29,6 +31,8 @@ export function publicInstallRoutes(service: Pick<RegistryInstallService, 'previ
       caller: 'any',
       capability: USE.filesystem,
       noStore: true,
+      audit: SKIP_UNRECORDED,
+      guard: GUARD_NONE,
       handle: handler('project'),
     },
     {
@@ -38,6 +42,8 @@ export function publicInstallRoutes(service: Pick<RegistryInstallService, 'previ
       caller: 'any',
       capability: USE.fleet,
       noStore: true,
+      audit: SKIP_UNRECORDED,
+      guard: GUARD_NONE,
       handle: handler('runtime'),
     },
   ];

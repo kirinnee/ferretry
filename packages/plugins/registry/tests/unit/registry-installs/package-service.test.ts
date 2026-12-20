@@ -1,3 +1,4 @@
+import { signedVersion } from './service-support.ts';
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { SharedRegistryItemSchema, type SharedRegistryItem } from '../../../contract/wire/shared-registry.ts';
 import type { RegistryPartProvider } from '../../../contract/items/parts.ts';
@@ -231,7 +232,7 @@ describe('signed package installs', () => {
     );
     // Assert
     expect(subject.store.state.installs).toHaveLength(1);
-    expect((await subject.inner.approvedParts('test.program'))[0]?.provenance.version).toBe(2);
+    expect(signedVersion((await subject.inner.approvedParts('test.program'))[0]?.provenance)).toBe(2);
   });
 
   test('refuses a skill at a machine target before writing', async () => {
@@ -459,7 +460,7 @@ describe('signed package installs', () => {
     expect(preview.changes).toBeDefined();
     expect(subject.state.has('test.skill')).toBe(false);
     expect(subject.store.state.installs).toHaveLength(1);
-    expect(subject.store.state.installs[0]?.provenance.version).toBe(2);
+    expect(signedVersion(subject.store.state.installs[0]?.provenance)).toBe(2);
   });
 
   test('refuses packages without an available part installer', async () => {

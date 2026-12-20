@@ -20,7 +20,7 @@ const CHANGE = {
   profile: 'default',
   installedFrom: {} as never,
   replace: false,
-} as unknown as RegistryInstallChange;
+} satisfies RegistryInstallChange;
 
 interface Options {
   readonly writeItem?: ConfigWriteOutcome;

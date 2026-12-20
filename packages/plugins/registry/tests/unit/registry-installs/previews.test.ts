@@ -26,6 +26,7 @@ function held(n: number, createdAt = 1_000, caller = CALLER): HeldPreview {
     expiresAt: createdAt + TTL,
     item,
     provenance: {
+      source: 'registry',
       publisher: DAEMON,
       publisherName: 'kirin-box',
       registryId: item.registryId,

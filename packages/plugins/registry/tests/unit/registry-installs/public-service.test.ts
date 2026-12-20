@@ -30,6 +30,32 @@ const item: RegistryReviewItem = {
 const publicLocator = { type: 'list' as const, list: 'example', key: 'weather', version: '1.2.3' };
 const machine = { scope: 'machine' as const };
 
+test('a stored signed MCP setup can be reviewed and updated from a new signed file without choosing a profile', async () => {
+  const identity = await newIdentity();
+  const r = rig();
+  const first = await r.service.preview('machine', await request(identity, mcpItem(identity.daemonId), machine));
+  await r.service.apply('machine', { previewId: first.previewId, secretBindings: { ACME_TOKEN: null } }, GOVERNANCE);
+  const next = await r.service.preview(
+    'machine',
+    await request(identity, mcpItem(identity.daemonId, { itemVersion: 2 }), machine, { revision: 2 }),
+  );
+  expect(next.replaces?.version).toBe(1);
+  expect(next.destination).toBe('the MCP setup acme-mcp on this machine');
+  expect(next.target).toEqual(machine);
+});
+
+test('a public machine setup cannot silently drop a manually registered OAuth client', async () => {
+  const remote: RegistryReviewItem = {
+    ...item,
+    mcp: { transport: 'url', url: 'https://example.org/mcp', auth: 'oauth', oauth: { clientId: 'example-client' } },
+  };
+  const r = rig({ publicReader: { read: async () => ({ kind: 'public', item: remote, provenance: origin() }) } });
+  await expect(r.service.previewPublic('machine', { public: publicLocator, target: machine })).rejects.toThrow(
+    'OAuth client registered by hand',
+  );
+  expect(r.fleet.proposed).toEqual([]);
+});
+
 test('public MCP uses the ordinary held preview and install transaction, with no publisher or runtime target', async () => {
   let reads = 0;
   let offline = false;
@@ -172,6 +198,8 @@ test.each(['untagged', 'old-names'])(
     // A real edit is still found even when the record has legacy origin metadata.
     const component = r.fleet.components.get('mcp')?.[0];
     if (component === undefined) throw new Error('component missing');
+    if (typeof component.detail !== 'object' || component.detail === null)
+      throw new Error('expected stored definition');
     r.fleet.components.set('mcp', [{ ...component, detail: { ...component.detail, command: 'edited' } }]);
     await expect(
       r.service.preview(

@@ -4,7 +4,7 @@ import { RegistryInstallTargetSchema } from './registry-install.ts';
 import { RegistryFindListIdSchema } from '../find.ts';
 import { SharedRegistryItemIdSchema, RegistryItemNameSchema } from './shared-registry.ts';
 
-export const RegistryPublicLocatorSchema = z.discriminatedUnion('type', [
+const RegistryPublicLocatorSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('list'),
     list: RegistryFindListIdSchema,
@@ -33,5 +33,3 @@ export const RegistryPublicInstallPreviewRequestSchema = z.strictObject({
   replaceEdited: z.literal(true).optional(),
 });
 export type RegistryPublicInstallPreviewRequest = z.infer<typeof RegistryPublicInstallPreviewRequestSchema>;
-export const registryPublicPreviewPath = (scope: 'project' | 'runtime' | 'machine'): string =>
-  `/v1/registry-installs/${scope}/public-preview`;
