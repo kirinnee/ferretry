@@ -48,7 +48,6 @@ async function partsFor(
     renewal: { refreshForLaunch: async () => {} },
     mcpFormat: harness => (harness === 'codex' ? 'toml' : 'json'),
     layered: async name => (name === 'old' ? new Set(['lint']) : new Set()),
-    project: async () => ({ root: '', servers: {}, env: {} }),
   }).parts(specFor(harness, runtime));
 }
 
@@ -73,7 +72,6 @@ describe('an everywhere item at launch', () => {
       renewal: { refreshForLaunch: async () => {} },
       mcpFormat: () => 'json',
       layered: async () => new Set(),
-      project: async () => ({ root: '', servers: {}, env: {} }),
     });
     const { runtime: _runtime, ...bare } = specFor('claude-code', 'x') as LaunchSpec;
 

@@ -51,8 +51,14 @@ export interface PrObservation {
   readonly state: 'open' | 'closed' | 'merged';
   readonly draft: boolean;
   readonly checks: PrChecks;
+  /** The head commit `checks` is the rollup of; absent when GitHub did not say, or said a different commit than the head. */
+  readonly checksSha?: string | undefined;
   /** When the PR was opened; `null` or absent when GitHub did not say. */
   readonly createdAt?: string | null;
+  /** The branch the PR was opened from; absent when GitHub did not say (the cached one stays). */
+  readonly headRef?: string | undefined;
+  /** The branch the PR merges into as of this poll; absent when GitHub did not say (the cached one stays). */
+  readonly baseRef?: string | undefined;
   /** What the PR changed; absent when GitHub's file list could not say (the cached one, if any, stays). */
   readonly changes?: PrChangeKind | undefined;
   /** The PR's head commit as of this poll; absent when GitHub did not say. A kind is kept only for the same commit. */
@@ -83,6 +89,8 @@ export interface PrUpdateOutcome {
   /** The task as written, or `null` when the poll changed nothing on it. */
   readonly task: Task | null;
   readonly nudges: readonly PrNudge[];
+  /** Set by the Work wiring: the task is a make task at `work` merged and green, and its spec does not ask for the automatic build. */
+  readonly declinedBuild?: true;
 }
 
 /** A newly linked PR: nothing GitHub has said yet. */
@@ -134,14 +142,18 @@ const factsDiffer = (before: PrLink, after: PrLink): boolean =>
   before.state !== after.state ||
   before.draft !== after.draft ||
   before.checks !== after.checks ||
+  before.checksRevision !== after.checksRevision ||
   before.mergedAt !== after.mergedAt ||
   before.mergeSha !== after.mergeSha ||
   (before.createdAt ?? null) !== (after.createdAt ?? null) ||
   before.changes !== after.changes ||
   before.changesRevision !== after.changesRevision ||
+  before.headRefName !== after.headRefName ||
+  before.baseRefName !== after.baseRefName ||
   before.releasedIn !== after.releasedIn;
 
-const withoutChanges = ({ changes: _kind, changesRevision: _at, ...rest }: PrLink): PrLink => rest;
+const withoutChanges = ({ changes: _kind, changesRevision: _at, checksRevision: _checks, ...rest }: PrLink): PrLink =>
+  rest;
 
 /** The commit a poll's observation stands on: the merge commit of a merged PR, else its head. */
 const revisionOf = (observed: PrObservation): string | undefined =>
@@ -183,10 +195,13 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
           state: observed.state,
           draft: observed.draft,
           checks: observed.checks,
+          ...(observed.checksSha === undefined ? {} : { checksRevision: observed.checksSha }),
           ...(observed.createdAt === undefined && pr.createdAt === undefined
             ? {}
             : { createdAt: observed.createdAt ?? pr.createdAt ?? null }),
           ...changesAfter(pr, observed),
+          ...(observed.headRef === undefined ? {} : { headRefName: observed.headRef }),
+          ...(observed.baseRef === undefined ? {} : { baseRefName: observed.baseRef }),
           mergedAt: merged ? observed.mergedAt : null,
           mergeSha: merged ? observed.mergeSha : null,
           releasedIn: merged ? releasedIn : null,

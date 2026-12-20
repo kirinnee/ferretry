@@ -89,6 +89,7 @@ async function harness(options: { hang?: boolean } = {}) {
   let reads = 0;
   const waiting: Array<() => void> = [];
   const waitingFlood: Array<() => void> = [];
+  const waitingReply: Array<() => void> = [];
   const flooded: string[] = [];
   const lifecycle = new PluginLifecycle();
   let stopHandlers = 0;
@@ -127,7 +128,10 @@ async function harness(options: { hang?: boolean } = {}) {
     const port = data[WORKER_GRANTS_KEY]?.port as MessagePort;
     port.onmessage = event => {
       if ((event.data as { closed?: boolean }).closed === true) notices.push(true);
-      else replies.push(event.data as Reply);
+      else {
+        replies.push(event.data as Reply);
+        for (const waiter of waitingReply.splice(0)) waiter();
+      }
     };
     return { handle, port };
   };
@@ -153,6 +157,25 @@ async function harness(options: { hang?: boolean } = {}) {
   const handled = async (total: number): Promise<void> => {
     while (reads < total) await new Promise<void>(resolve => waiting.push(resolve));
   };
+  /**
+   * Resolves once `total` replies have come back on the port. A read of a real file is answered by real disk I/O,
+   * which a cold or loaded runner can hold past a fixed 40 ms, so a test that needs that answer waits for it. The
+   * 5 s cap (the test timeout) names the reply that never came, instead of leaving a bare timeout.
+   */
+  const replied = async (total: number): Promise<void> => {
+    const arrived = (async () => {
+      while (replies.length < total) await new Promise<void>(resolve => waitingReply.push(resolve));
+    })();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`only ${replies.length} of ${total} replies came back`)), 4_000);
+    });
+    try {
+      await Promise.race([arrived, gaveUp]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   /** Resolves once the channel has reported a flood (after it closed). Event-driven, like `handled`. */
   const untilFlooded = async (): Promise<void> => {
     while (flooded.length === 0) await new Promise<void>(resolve => waitingFlood.push(resolve));
@@ -171,6 +194,7 @@ async function harness(options: { hang?: boolean } = {}) {
     settle,
     settleUntil,
     handled,
+    replied,
     untilFlooded,
     advance: (ms: number) => {
       now += ms;
@@ -193,6 +217,7 @@ describe('worker grants hardening: the channel carries paths relative to the roo
     port.postMessage(read(2, 'a.json'));
     port.postMessage(read(3, '\\a.json'));
     port.postMessage(read(4, 'a\0.json'));
+    await h.replied(4);
     await h.settle();
     const byId = (id: number) => h.replies.find(reply => reply.id === id);
     expect(byId(1)).toMatchObject({ ok: false, refusal: 'outside' });

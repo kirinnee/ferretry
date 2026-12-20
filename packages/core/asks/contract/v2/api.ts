@@ -11,6 +11,8 @@ import type {
   Page,
 } from './find.ts';
 import type { AnswersScope, AskAnswerV2 } from './answers.ts';
+import type { Deadline } from '@ferretry/std';
+import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
 import type { AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
@@ -99,10 +101,27 @@ export interface AsksApiV2 {
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */
   close(ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void>;
+  /**
+   * Closes ONLY IF the ask is open at exactly `revision` (the `version` the caller read with `show`), and says whether THIS
+   * call consumed that revision. The check and the close are one step: an edit in between (an agenda patch, a standing re-word)
+   * moves the version, so the stale close is `{ consumed: false }` and the ask stays open. Same authority as {@link close}.
+   */
+  closeIfRevision(
+    ref: AskRef,
+    revision: number,
+    input: CloseInput,
+    meta: RequestMeta,
+  ): Promise<{ readonly consumed: boolean }>;
   /** Snooze until a future instant; `until: null` brings it back. The owner's, or a lead's over its sub-ferret's ask. */
   snooze(ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void>;
   /** One page of summary rows. `key` finds the ask a raise key made. */
   find(query: AskFindQuery): Promise<Page<AskRow>>;
+  /**
+   * The candidates of a word search over titles, bodies and tabs, from the store's full-text index, in a bounded read: best
+   * first, visible to the caller and projected for it, masked, and judged again on the masked text. `options.deadline` is the
+   * one budget every read of the search shares. Optional: a view without an index (a stub) has none, and its caller lists.
+   */
+  search?(query: AskSearchQuery, options?: { readonly deadline?: Deadline }): Promise<AskSearchAnswer>;
   /** The full ask, or `undefined`. */
   show(ref: AskRef): Promise<AskFull | undefined>;
   /** A child page of one ask; `limit` and `cursor` page it like any other. */

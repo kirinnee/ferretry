@@ -118,6 +118,11 @@ export const StartOptionsSchema = z.strictObject({
   resumeMenuChoice: z.enum(['full', 'summary']).optional(),
   maxSnapshots: PositiveIntegerSchema.optional(),
   harnessFlags: z.array(HarnessFlagSchema).max(MAX_HARNESS_FLAGS).optional(),
+  /**
+   * `fy start --secure-browser`: every browser page this ferret opens is in a fresh, throwaway context with no saved logins,
+   * discarded when the page closes (docs/browser-mode.md, "Secure mode"). Narrows what the ferret can reach, never widens it.
+   */
+  secureBrowser: z.boolean().optional(),
   remoteControl: z.boolean().optional(),
   /** With a name: take a free callsign instead of failing when the name is held. */
   teammateFallback: z.boolean().optional(),
@@ -228,6 +233,12 @@ export interface ResumeOptions {
    * through the ordinary launch, all in this one resume. Any other consumer is refused with a sentence, nothing resumed.
    */
   readonly replaceLiveTerminal?: boolean;
+  /**
+   * The resume delivers a message that was QUEUED (the Mailbox's own, after the ferret was busy), not a person's act of
+   * the moment: it is never the owner's revive, however the message's origin reads, so it cannot lift a stop the owner
+   * made in between. Attribution of nothing else: it changes no admission.
+   */
+  readonly queued?: true;
 }
 
 /** Why a move did not happen (today's `SessionMoveFailure` words and sentence). */
@@ -247,6 +258,8 @@ export interface MoveOptions {
   readonly model?: string;
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;
+  /** Refuse under the move lock if the ferret has left the source the caller validated. */
+  readonly expectedAgent?: string;
   readonly conversation?: 'resume' | 'fresh' | 'previous' | 'convert';
   /** Words that open the turn the relaunched ferret is handed: why it was moved. */
   readonly note?: string;

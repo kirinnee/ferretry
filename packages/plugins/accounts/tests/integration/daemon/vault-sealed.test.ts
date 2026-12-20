@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AccountIndexDocument } from '../../../contract/routes/index.ts';
 import { MemoryCipher, vaultSealedStore } from '../../../daemon/adapters/vault-sealed.ts';
+import { SecretStoreError } from '../../../daemon/lib/seal.ts';
 import { AccountDirectory, AccountVault } from '../../../daemon/lib/accounts.ts';
 import { CLOCK, MemoryLoginIndex, NamedSealedDocuments } from './support.ts';
 import manifest from '../../../manifest.ts';
@@ -182,4 +183,45 @@ describe('a value sealed in memory only', () => {
     should(() => memory.open('stage:st_y:seed', sealed)).throw();
     should(() => new MemoryCipher().open('stage:st_x:seed', sealed)).throw();
   });
+});
+
+describe('the identity of the sealed login values', () => {
+  it('should name them through the Vault, moving when a value is added and never holding one', async () => {
+    const w = world();
+    const empty = await vaultSealedStore(w.vault.open(undefined, undefined)).identity();
+    await w.directory.putAccount('GITHUB', { label: 'GitHub', password: PASSWORD });
+    const named = await vaultSealedStore(w.vault.open(undefined, undefined)).identity();
+    should(named).not.equal(empty);
+    should(named).not.containEql(PASSWORD);
+  });
+
+  it('should refuse, naming no value, when the Vault cannot name them or has no way to', async () => {
+    const w = world();
+    w.vault.failIdentity = true;
+    const refused = await vaultSealedStore(w.vault.open(undefined, undefined))
+      .identity()
+      .catch((error: unknown) => error as { failure?: string; message: string });
+    should(refused).match({ failure: 'unreadable' });
+    const bare = vaultSealedStore({ names: async () => [] } as never);
+    const none = await bare.identity().catch((error: unknown) => error as { failure?: string; message: string });
+    should(none).match({ failure: 'unreadable' });
+    const kept = await vaultSealedStore({
+      identity: async () => {
+        throw new SecretStoreError('key_missing', 'the key is gone');
+      },
+    } as never)
+      .identity()
+      .catch((error: unknown) => error as { failure?: string });
+    should(kept).match({ failure: 'key_missing' });
+  });
+});
+
+it('opens a newly sealed value before it is durable without asking the Vault for its plaintext', async () => {
+  const wrapped = vaultSealedStore({
+    get: async () => {
+      throw new Error('not yet stored');
+    },
+  } as never);
+  const entry = await wrapped.cipher.seal('stage:fixture:seed', PASSWORD);
+  should((await wrapped.cipher.openAll({ 'stage:fixture:seed': entry })).get('stage:fixture:seed')).equal(PASSWORD);
 });

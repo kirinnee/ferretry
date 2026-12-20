@@ -50,6 +50,14 @@ codex: # what Codex is given, the same shape without tiers
   `mistral` (`opencode:`).
 - Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
   says**; an id nobody could confirm is left out, never guessed. Each catalog's `docs:` is its source.
+- **Context windows.** `context:` is the model's FULL window in tokens and the one place a listed number is written. Every
+  reader (the launch's compact-at check, a move's downgrade check, the move screen) asks the ONE function `windowOf`
+  (`packages/core/ferrets/contract/context-window.ts`), which answers in this order: (1) the OWNER's own number, set as
+  `ownContext:` on the model in a machine's `config/models/<id>.yaml`; (2) the number the harness reports each turn;
+  (3) `context:` here, or a `[1m]` selector's million; (4) otherwise the window is **unknown** — there is no default, and
+  a model that states none is never read against a guessed 200,000. Readers use the USABLE part: the whole window, except
+  on Codex, which lets a conversation use 95 % (`gpt-6.1-sol` and `gpt-6.2-sol` are listed at 500,000 and report
+  475,000). A list must never claim more than the harness gives. An `ownContext` above the list's usable window is a loosening: written by anyone but the owner it is held for the owner's confirmation ([config-files.md](config-files.md)); lowering it applies at once.
 - `suffix: "[1m]"` on a Claude Code model is the context suffix the provider tells Claude Code to use;
   it is part of the value the picker sends and the wrapper passes (`--model deepseek-flash[1m]`).
 - A tier slot holds a model id, optionally with a context suffix, and must name one of the half's models.
@@ -275,6 +283,15 @@ where the caller may configure the machine it reads each login's own keyed list 
 provider lists nothing), so the picker's existing "New from <provider>, not reviewed" rows work for every login, keyless. A
 feed list is never complete, so it never marks a curated model "not offered to this key"; a keyed list the login holds wins.
 A build without the Feed plugin behaves as it always did.
+
+**A login with no list of its own, in the built-in agent and OpenCode.** A login whose Test is not a model list (z.ai's is a quota
+read) records none, so its catalog answers instead, and only where the catalog describes what the login really reaches. The
+built-in agent lends a tied preset's catalog (today `zai-glm`) to a login only while the login's resolved address is that
+preset's own host (`api.z.ai`, over https); a login pointed at another endpoint offers its live list and the plan's default and nothing
+else. The catalog's own default stays the default when the plan names none. OpenCode, with no models.dev discovery, offers the
+hosted catalog's models as `<provider>/<id>` only to a login that gives OpenCode its own provider key (its `opencode:` half, or the
+one whole reference its preset maps); a login without one lists nothing, with or without discovery. Ids that normalise to the same
+`<provider>/<id>` are one choice.
 
 **A build with no key.** Until the script below has run and the key pull request is merged, the daemon says
 "model feed not set up on this build: no key compiled in", asks nobody, and keeps the curated lists. It never accepts an unsigned feed.

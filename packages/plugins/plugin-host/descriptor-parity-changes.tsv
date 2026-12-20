@@ -1,0 +1,18 @@
+# Descriptor-parity changes for packages/plugins/plugin-host. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/plugins/list	added	new in 5.0 (plugin wave P1a): the signed list of every plugin this daemon runs, built in and added, with each client half's hash
+route	GET /v1/plugins/:id/client/:file	added	new in 5.0 (plugin wave P1a): one client half as a single browser file, by its hash; 404 for anything unapproved or security-path
+route	GET /v1/plugins/added	added	new in 5.0 (plugin wave P1a): the plugins an owner added: state, version, what waits
+route	POST /v1/plugins/added	added	new in 5.0 (plugin wave P1a): writes a starter plugin folder; runs nothing
+route	GET /v1/plugins/added/:id	added	new in 5.0 (plugin wave P1a): one added plugin
+route	GET /v1/plugins/added/:id/review	added	new in 5.0 (plugin wave P1a): what the owner reads at the yes: the full diff, hook points, what changed
+route	GET /v1/plugins/added/:id/logs	added	new in 5.0 (plugin wave P1a): an added plugin's own output lines
+route	POST /v1/plugins/added/:id/approve	added	new in 5.0 (plugin wave P1a): the owner's yes for the hash they read; a person's act behind fleet.configure
+route	POST /v1/plugins/added/:id/reject	added	new in 5.0 (plugin wave P1a): the owner's no for the hash they read
+route	DELETE /v1/plugins/added/:id	added	new in 5.0 (plugin wave P1a): stops an added plugin and deletes its folder, copies and approval
+route	GET /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an approved added plugin's own route; served only when its manifest declared it
+route	POST /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an approved added plugin's own route; served only when its manifest declared it
+route	PUT /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an approved added plugin's own route; served only when its manifest declared it
+route	PATCH /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an approved added plugin's own route; served only when its manifest declared it
+route	DELETE /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an approved added plugin's own route; served only when its manifest declared it

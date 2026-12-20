@@ -56,6 +56,41 @@ describe('updateHostFor with the real detached spawn', () => {
     expect((await stat(log)).mode & 0o777).toBe(0o600);
   });
 
+  test("a restart starts the client's own daemon restart as a real detached child, logged privately; no client beside it is a failed launch", async () => {
+    const home = await scratch();
+    const bin = await scratch();
+    await writeFile(`${bin}/fy`, '#!/bin/sh\necho "args:$*"\necho "home:$FY_HOME"\n');
+    await chmod(`${bin}/fy`, 0o755);
+    const process = (dir: string) => ({
+      argv0: `${dir}/fyd`,
+      execPath: `${dir}/fyd`,
+      main: '/$bunfs/root/fyd',
+      workingDirectory: '/',
+      platform: 'linux',
+    });
+    const port = updateHostFor({
+      home,
+      binary: 'fy',
+      release: '5.0.0',
+      process: process(bin),
+      environment: { PATH: '/usr/bin:/bin' },
+    })('updates', FILES);
+    expect(await port.launchRestart()).toEqual({ kind: 'started' });
+    const log = `${home}/state/updates/update.log`;
+    await until(async () => (await readFile(log, 'utf8').catch(() => '')).includes('home:'));
+    const text = await readFile(log, 'utf8');
+    expect(text).toContain('args:daemon restart');
+    expect(text).toContain(`home:${home}`);
+    const none = updateHostFor({
+      home,
+      binary: 'fy',
+      release: '5.0.0',
+      process: process(await scratch()),
+      environment: { PATH: '/usr/bin' },
+    })('updates', FILES);
+    expect((await none.launchRestart()).kind).toBe('failed');
+  });
+
   test('a launch the shell cannot start is reported as failed with its reason, and the switch turns the checks off', async () => {
     const home = await scratch();
     const missing = await scratch();
@@ -149,6 +184,10 @@ describe('undeclaredUpdateHost', () => {
     expect(port.checks).toBe(false);
     await expect(port.executable()).rejects.toThrow('acme did not declare permissions.updateHost.');
     expect(await port.launchUpdate('5.1.0')).toEqual({
+      kind: 'failed',
+      reason: 'acme did not declare permissions.updateHost.',
+    });
+    expect(await port.launchRestart()).toEqual({
       kind: 'failed',
       reason: 'acme did not declare permissions.updateHost.',
     });

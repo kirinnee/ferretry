@@ -1,5 +1,5 @@
 import type { HarnessRuntimeModels } from '@ferretry/core-ferrets/contract';
-import type { LoginsApi } from '@ferretry/plugin-logins/contract';
+import type { EnvironmentLoginTemplate, LoginsApi } from '@ferretry/plugin-logins/contract';
 import type { ProviderPlan, Wire } from '../../contract/index.ts';
 
 /** The efforts the agent forwards to a provider as `reasoning_effort`: a launch names one of these or none. */
@@ -30,60 +30,86 @@ const HALF_OF_WIRE: Readonly<Record<Wire, string>> = {
 };
 
 /**
- * The presets whose catalog is tied to the endpoint they resolve to (z.ai's catalog lists what z.ai's own endpoint serves).
- * A generic gateway preset (custom gateway, LiteLLM, OpenRouter, Vercel) has a catalog of stock ids that its endpoint may not
- * serve at all, so it never lends them to a login: only the login's live list and the plan default are offered.
+ * The presets whose catalog is tied to the endpoint they resolve to, with the one host that endpoint has (z.ai's catalog lists what
+ * z.ai's own endpoint serves). A generic gateway preset (custom gateway, LiteLLM, OpenRouter, Vercel) has a catalog of stock ids that
+ * its endpoint may not serve at all, so it never lends them to a login; and a tied preset lends them only while the login's address
+ * is the preset's own host (a login may point the same preset at another endpoint), so otherwise only the login's live list and the
+ * plan default are offered.
  */
-const CATALOG_TIED_PRESETS: ReadonlySet<string> = new Set(['zai-glm']);
+const CATALOG_TIED_PRESETS: Readonly<Record<string, string>> = { 'zai-glm': 'api.z.ai' };
 
-/** The ids a catalog half lists (id, label and the like are not lists of models). */
-const modelsOfHalf = (value: unknown): readonly string[] => {
+/** The ids a catalog half lists, and the one it marks default (id, label and the like are not lists of models). */
+const modelsOfHalf = (value: unknown): { readonly ids: readonly string[]; readonly default?: string } => {
   const models = (value as { readonly models?: unknown } | null)?.models;
-  return Array.isArray(models) ? models.map((model: { readonly id: string }) => model.id) : [];
+  if (!Array.isArray(models)) return { ids: [] };
+  const rows = models as readonly { readonly id: string; readonly default?: boolean }[];
+  const preferred = rows.find(model => model.default === true)?.id;
+  return { ids: rows.map(model => model.id), ...(preferred === undefined ? {} : { default: preferred }) };
 };
 
 /**
- * The model ids of a login that has no live list recorded: what the catalog behind its preset lists in the half matching the
- * wire the login resolves to (the ids that endpoint takes, never another harness's spelling). A list is read only when somebody's
- * act causes it, and a preset whose Test is not a model list (z.ai's is a quota read) never records one, so the catalog is what a
- * login of it can offer. Never throws.
+ * The address a login really reaches: the plan's fixed one, else the value of the variable the plan names, read from the login's own
+ * (shared, Claude and Codex) environments. A value that is a secret reference, not a URL, or not https is no address at all.
  */
-async function catalogModelIds(
+function resolvedHost(
+  template: Extract<EnvironmentLoginTemplate, { kind: 'templates' }>,
+  plan: Pick<ProviderPlan, 'baseUrl' | 'baseUrlVar'>,
+): string | undefined {
+  const env = { ...template.env, ...template.claude?.env, ...template.codex?.env };
+  const raw = plan.baseUrl ?? (plan.baseUrlVar === undefined ? undefined : env[plan.baseUrlVar]);
+  if (raw === undefined) return undefined;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' ? url.hostname : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The model ids of a login that has no live list recorded: what the catalog behind its preset lists in the half matching the
+ * wire the login resolves to (the ids that endpoint takes, never another harness's spelling), and only when the login's resolved
+ * address is the host the preset's catalog describes. A list is read only when somebody's act causes it, and a preset whose Test is
+ * not a model list (z.ai's is a quota read) never records one, so the catalog is what a login of it can offer. Never throws.
+ */
+async function catalogModels(
   logins: Pick<LoginsApi, 'environmentTemplates' | 'modelSources'>,
   login: string,
-  wire: Wire,
-): Promise<readonly string[]> {
+  plan: Pick<ProviderPlan, 'wire' | 'baseUrl' | 'baseUrlVar'>,
+): Promise<{ readonly ids: readonly string[]; readonly default?: string }> {
   try {
     const [templates, sources] = await Promise.all([logins.environmentTemplates(), logins.modelSources()]);
     const template = templates.find(item => item.id === login);
-    if (template?.kind !== 'templates') return [];
-    if (template.preset === undefined || !CATALOG_TIED_PRESETS.has(template.preset)) return [];
+    if (template?.kind !== 'templates' || template.preset === undefined) return { ids: [] };
+    const host = CATALOG_TIED_PRESETS[template.preset];
+    if (host === undefined || resolvedHost(template, plan) !== host) return { ids: [] };
     const catalogId = sources.presets.find(preset => preset.id === template.preset)?.catalog;
     const catalog = catalogId === undefined ? undefined : sources.catalogs[catalogId];
-    return modelsOfHalf((catalog as Readonly<Record<string, unknown>> | undefined)?.[HALF_OF_WIRE[wire]]);
+    return modelsOfHalf((catalog as Readonly<Record<string, unknown>> | undefined)?.[HALF_OF_WIRE[plan.wire]]);
   } catch {
-    return [];
+    return { ids: [] };
   }
 }
 
 /**
  * The ids to offer for a login: the live list its provider gave when one is held, else the catalog models of its preset for the
- * wire its plan resolved to (no plan, no wire, no catalog models), and the plan's own default model among them either way (a
- * preset names it, so offering it implies nothing).
+ * wire its plan resolved to and the address it really reaches (no plan, no wire, no matching host, no catalog models), and the
+ * plan's own default model among them either way (a preset names it, so offering it implies nothing). When the plan names none the
+ * catalog's own default stays, but only for ids the catalog gave.
  */
 export async function loginModelIds(
   logins: Pick<LoginsApi, 'modelLists' | 'environmentTemplates' | 'modelSources'> | undefined,
   login: string,
-  plan: Pick<ProviderPlan, 'wire' | 'defaultModel'> | undefined,
+  plan: Pick<ProviderPlan, 'wire' | 'baseUrl' | 'baseUrlVar' | 'defaultModel'> | undefined,
 ): Promise<{ readonly ids: readonly string[]; readonly defaultModel?: string }> {
-  const defaultModel = plan?.defaultModel;
   const live = logins === undefined ? undefined : (await logins.modelLists().catch(() => undefined))?.[login]?.ids;
-  const listed =
-    live !== undefined && live.length > 0
-      ? live
-      : logins === undefined || plan === undefined
-        ? []
-        : await catalogModelIds(logins, login, plan.wire);
+  const fromLive = live !== undefined && live.length > 0;
+  const catalog =
+    fromLive || logins === undefined || plan === undefined
+      ? { ids: [] as readonly string[] }
+      : await catalogModels(logins, login, plan);
+  const listed = fromLive ? live : catalog.ids;
+  const defaultModel = plan?.defaultModel ?? (fromLive ? undefined : catalog.default);
   const ids = defaultModel === undefined || listed.includes(defaultModel) ? listed : [defaultModel, ...listed];
   return { ids: [...new Set(ids)], ...(defaultModel === undefined ? {} : { defaultModel }) };
 }

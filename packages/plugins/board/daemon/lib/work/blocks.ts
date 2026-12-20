@@ -14,8 +14,11 @@ export const BUILT_IN_BLOCK_KINDS: Readonly<Record<string, string>> = {
   'spec-after': 'approved',
   'build-after': 'built',
   'proven-after': 'proven',
+  'done-after': 'done',
   'release-after': 'released',
   conflict: 'merged',
+  // A task stacked on another's branch (its spec's Repos names that branch): it merges only after the one below (stack.ts).
+  'stack-after': 'merged',
   decision: 'owner-decision',
   'owner-action': 'owner-done',
   'someone-else': 'outside-reply',
@@ -32,8 +35,12 @@ export function defaultFreedBy(kind: string): string | null {
 /** The kinds that wait for the owner himself, and so appear in his ranked decision list. */
 const OWNER_DECISION_KINDS: readonly string[] = ['decision', 'approval'];
 
+export function isOwnerDecisionKind(kind: string): boolean {
+  return OWNER_DECISION_KINDS.includes(kind);
+}
+
 export function isOwnerDecision(block: SchedulerBlock): boolean {
-  return OWNER_DECISION_KINDS.includes(block.kind);
+  return isOwnerDecisionKind(block.kind);
 }
 
 /** A block that waits for another card (an edge in the dependency graph) rather than for the world. */

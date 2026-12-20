@@ -48,7 +48,7 @@ const home = () =>
       presets: catalog,
       stage: view,
       apply: () => ({ outcome: 'applied' }),
-      secretNames: () => new Set(['KIRO_API_KEY', 'COPILOT_GITHUB_TOKEN', 'DEEPSEEK_API_KEY']),
+      secretNames: () => new Set(['KIRO_API_KEY', 'COPILOT_GITHUB_TOKEN', 'DEEPSEEK_API_KEY', 'ZAI_API_KEY']),
     },
   });
 
@@ -68,13 +68,27 @@ describe('login add <tool> for a tool the daemon registers', () => {
     ]);
   });
 
-  it('should resolve `copilot` to its one provider preset', async () => {
+  it('should list the providers Copilot works with — the GitHub token and a z.ai key — and stage nothing', async () => {
     const world = home();
 
-    await loginAdd(world.deps, inv(['copilot']));
+    await loginAdd(world.deps, inv(['copilot'])).then(
+      () => should.fail(undefined, undefined, 'it should have refused'),
+      (error: Error) => {
+        should(error.message).startWith('GitHub Copilot works with several providers. Pick one:');
+        should(error.message).containEql('fz login add github-copilot-api-key');
+        should(error.message).containEql('fz login add zai-glm');
+      },
+    );
+    should(world.gateway.called('stage')).be.empty();
+  });
+
+  it('should make a z.ai login that carries Copilot beside Claude Code when it is added by its provider id', async () => {
+    const world = home();
+
+    await loginAdd(world.deps, inv(['zai-glm']));
 
     should(world.gateway.called('stage').map(call => call.args[0])).match([
-      { kind: 'login.add', preset: 'github-copilot-api-key' },
+      { kind: 'login.add', harness: 'claude-code', preset: 'zai-glm' },
     ]);
   });
 

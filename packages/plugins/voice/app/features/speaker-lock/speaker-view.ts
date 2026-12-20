@@ -33,6 +33,9 @@ export const NOT_SENT_LABELS: Readonly<Record<SpeakerDropCode, string>> = {
   [SPEAKER_DROP_CODES.unsure]: 'Not sent — too short to tell',
 };
 
+/** The small label on words the machine holds for more speech (an unfinished sentence, or a turn too short to tell): one message, not sent yet. */
+export const HELD_LABEL = 'Not sent yet';
+
 /** The three answers, in the order they are drawn, with their button words. */
 export const ASK_ANSWERS: readonly { readonly answer: SpeakerAnswer; readonly label: string }[] = [
   { answer: 'me', label: "It's me" },

@@ -138,5 +138,11 @@ export interface PullsApi {
    * per repository (one real look per 5 s), so a caller may poke on every action without counting.
    */
   poke(request: PokeRequest): Promise<PokeAnswer>;
+  /**
+   * The project's repo order at merge time (owner, #3576): a sentence naming the earlier repo's PR of the same card that
+   * is still open, when this pull request must wait for it, else `undefined`. A merge path that is not the owner's asks
+   * it before any merge goes out. It REJECTS when the board cannot be read, and the caller treats that as "not now".
+   */
+  mergeOrder(repo: { readonly owner: string; readonly name: string }, number: number): Promise<string | undefined>;
 }
 export const PullsPort = definePort<PullsApi>('pulls');

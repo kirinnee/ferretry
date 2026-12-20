@@ -74,3 +74,34 @@ describe('settle: one finished check', () => {
     expect(settled.wake).toContain('9:02 AM');
   });
 });
+
+describe('settle: the filters’ verdicts (E13)', () => {
+  const { clock } = virtualClock();
+  const base = {
+    spec: spec({ rules: [], decisionApi: true, modelFilter: true }),
+    stats: emptyStats(at(0)),
+    brokenReported: false,
+    observation: quiet(clock),
+    tick: at(0),
+    brokenAfter: 3,
+    format: pacificTime,
+  };
+
+  test('a confident API verdict decides; a model verdict decides when the API gave none; none is doubt, so a wake', () => {
+    expect(settle({ ...base, verdicts: { api: { verdict: 'quiet', confidence: 0.9 } } }).decision.reason.code).toBe(
+      'api-quiet',
+    );
+    expect(settle({ ...base, verdicts: { model: { verdict: 'wake', confidence: 0.9 } } }).decision.reason.code).toBe(
+      'model-wake',
+    );
+    expect(settle({ ...base }).decision.reason.code).toBe('doubt');
+    expect(settle({ ...base, verdicts: { api: { verdict: 'quiet', confidence: 0.5 } } }).outcome).toBe('wake');
+  });
+
+  test('a verdict for a filter the watch did not switch on is ignored', () => {
+    const off = { ...base, spec: spec({ rules: [{ kind: 'changed' }], decisionApi: false, modelFilter: false }) };
+    expect(settle({ ...off, verdicts: { api: { verdict: 'quiet', confidence: 0.99 } } }).decision.reason.code).not.toBe(
+      'api-quiet',
+    );
+  });
+});

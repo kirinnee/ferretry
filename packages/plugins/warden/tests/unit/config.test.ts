@@ -26,6 +26,7 @@ describe('the shipped warden defaults', () => {
     should(defaultWardenConfig.enabled).be.true();
     should(defaultWardenConfig.layers).deepEqual({ jev: false, llm: false });
     should(defaultWardenConfig.mayActAlone.stop).be.false();
+    should(defaultWardenConfig.mayActAlone.kill).be.true();
   });
 
   it('should name no login at all, so the machine default decides at read time', () => {

@@ -8,6 +8,7 @@ import { loginModelIds } from '../../daemon/lib/models.ts';
 const plan = (defaultModel?: string, wire: Wire = 'anthropic-messages') => ({
   wire,
   keyVar: 'ZAI_API_KEY',
+  baseUrlVar: 'ANTHROPIC_BASE_URL',
   ...(defaultModel === undefined ? {} : { defaultModel }),
 });
 const model = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -27,6 +28,8 @@ function fixture(
     opencode?: unknown;
     preset?: string | null;
     live?: readonly string[];
+    /** The address the login's Claude half carries (the stock preset's own by default). */
+    baseUrl?: string;
   } = {},
 ) {
   const logins = fakeLogins();
@@ -36,7 +39,12 @@ function fixture(
       kind: 'templates',
       harness: HarnessKeySchema.parse('ferretry-free'),
       ...(options.preset === null ? {} : { preset: options.preset ?? 'zai-glm' }),
-      env: { ZAI_API_KEY: '${secret:ZAI_API_KEY}' },
+      claude: {
+        env: {
+          ANTHROPIC_BASE_URL: options.baseUrl ?? 'https://api.z.ai/api/anthropic',
+          ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}',
+        },
+      },
     },
   ]);
   logins.setModelSources(
@@ -190,5 +198,49 @@ test('a generic gateway login borrows no stock catalog: only its live list and t
   expect(await loginModelIds(gateway(['team-chat']), 'glm', plan('team-chat'))).toEqual({
     ids: ['team-chat'],
     defaultModel: 'team-chat',
+  });
+});
+
+test('an address other than the preset’s own host lends no catalog: only the live list and the plan default are offered', async () => {
+  const other = fixture({ baseUrl: 'https://llm.example.test/api/anthropic' });
+  expect(await loginModelIds(other, 'glm', plan('glm-5.4'))).toEqual({ ids: ['glm-5.4'], defaultModel: 'glm-5.4' });
+  expect(await loginModelIds(other, 'glm', plan())).toEqual({ ids: [] });
+  // The same host over plain http, a look-alike host and a secret reference in the address's place are no match either.
+  for (const baseUrl of [
+    'http://api.z.ai/api/anthropic',
+    'https://api.z.ai.evil.test/x',
+    '${secret:ZAI_URL}',
+    'not a url',
+  ])
+    expect((await loginModelIds(fixture({ baseUrl }), 'glm', plan())).ids).toEqual([]);
+  // A live list still wins whatever the address says.
+  expect(
+    (await loginModelIds(fixture({ baseUrl: 'https://llm.example.test/x', live: ['glm-live'] }), 'glm', plan())).ids,
+  ).toEqual(['glm-live']);
+});
+
+test('the address comes from the plan itself when it fixes one, and a plan naming no address resolves to none', async () => {
+  const f = fixture({ baseUrl: 'https://llm.example.test/x' });
+  expect(
+    (await loginModelIds(f, 'glm', { wire: 'anthropic-messages', baseUrl: 'https://api.z.ai/api/anthropic' } as never))
+      .ids,
+  ).toEqual(['glm-5.4', 'glm-5.3-flash']);
+  expect((await loginModelIds(f, 'glm', { wire: 'anthropic-messages' } as never)).ids).toEqual([]);
+  // An unset variable the plan names is no address.
+  expect(
+    (await loginModelIds(fixture(), 'glm', { wire: 'anthropic-messages', baseUrlVar: 'NOT_SET' } as never)).ids,
+  ).toEqual([]);
+});
+
+test('with no default in the plan, the catalog’s own default stays, but only for ids the catalog gave', async () => {
+  expect(await loginModelIds(fixture(), 'glm', plan())).toEqual({
+    ids: ['glm-5.4', 'glm-5.3-flash'],
+    defaultModel: 'glm-5.4',
+  });
+  // A live list is the provider's own: the catalog default is not borrowed for it.
+  expect(await loginModelIds(fixture({ live: ['glm-live'] }), 'glm', plan())).toEqual({ ids: ['glm-live'] });
+  // A catalog with no default row names none.
+  expect(await loginModelIds(fixture({ claude: { models: [model('glm-5.4')] } }), 'glm', plan())).toEqual({
+    ids: ['glm-5.4'],
   });
 });

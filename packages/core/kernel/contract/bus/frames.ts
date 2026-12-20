@@ -45,6 +45,11 @@ export interface ResponseFrame {
   readonly caller: PluginId;
   readonly result: BusResult<BusPayload>;
   readonly replayed: boolean;
+  /**
+   * A process echoes the `principal` of the host request it answers (and only then), so the host can tell two
+   * principals' requests with one id apart. A host's answer to a process's request has none.
+   */
+  readonly principal?: HostPrincipal;
 }
 
 /** Stop working on a request; it still gets its one answer (the result, or `cancelled`). */
@@ -52,6 +57,8 @@ export interface CancelFrame {
   readonly t: 'cancel';
   readonly id: BusRequestId;
   readonly caller: PluginId;
+  /** The host stamps the principal of the request it cancels; a process's cancel of its own request has none. */
+  readonly principal?: HostPrincipal;
 }
 
 /** A one-way event: no id, no answer, at most once (a missed event is caught up by a read or a stream, never resent). */

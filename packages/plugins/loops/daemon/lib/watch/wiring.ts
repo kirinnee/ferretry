@@ -8,14 +8,19 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { seconds } from '@ferretry/std';
 import { ok } from '@ferretry/std';
+import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
-import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG } from '../../../contract/index.ts';
+import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
+import { WatchFilters } from './filters.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
 import { WatchTimer } from './timer.ts';
 import type { WakeSender } from './wake.ts';
+import { WindowEndStore } from './window-end-store.ts';
+import { WindowEnds } from './window-ends.ts';
+import { windowBoard } from './window-board.ts';
 
 /** How often the timer looks at the active watches; a tick finer than 30 s is never due, so 15 s never misses one. */
 const WATCH_TIMER_SECONDS = 15;
@@ -31,6 +36,9 @@ export function buildWatches(input: {
   readonly ferrets: Pick<FerretsApi, 'get' | 'resolve'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
+  readonly decisions: () => WatchDecisionApi | undefined;
+  /** The Board (E14): told how a window ended, it finishes the watch task and may prove its parent. */
+  readonly board: () => BoardApi | undefined;
 }): WatchWiring {
   const { kernel, ferrets } = input;
   const store = new WatchStore(input.db);
@@ -52,13 +60,22 @@ export function buildWatches(input: {
     work: ferret => kernel.roots.root('work', { ferret }),
     github: undefined,
   });
+  const ends = new WindowEnds({
+    store: new WindowEndStore(input.db),
+    board: windowBoard(input.board),
+    wake,
+    clock: kernel.clock,
+    warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
+  });
   const timer = new WatchTimer({
     store,
     runner,
     clock: kernel.clock,
     wake,
+    ends,
     leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
     settings,
+    filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
   });
   const service = new WatchService({

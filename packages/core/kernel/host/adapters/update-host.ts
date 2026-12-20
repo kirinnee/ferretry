@@ -6,7 +6,7 @@
 import { closeSync, openSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
-import type { ExecutableFacts, UpdateHostPort } from '../../contract/ports.ts';
+import type { ExecutableFacts, UpdateHostPort, UpdateLaunchOutcome } from '../../contract/ports.ts';
 import { pluginStateRoot } from '../state/state-port.ts';
 
 /**
@@ -14,6 +14,9 @@ import { pluginStateRoot } from '../state/state-port.ts';
  * `update` is the fy shell's own verb, so it works with Updates off; `--run` is the transaction itself, not the plan.
  */
 const UPDATE_LAUNCH_VERB: readonly string[] = Object.freeze(['update', '--run']);
+
+/** The client verb a restart launch runs: `<fy> daemon restart` (ferrets keep running through it). */
+const RESTART_LAUNCH_VERB: readonly string[] = Object.freeze(['daemon', 'restart']);
 
 /** The operator / CI switch that keeps a compiled daemon off GitHub (`docs/updating.md`, `scripts/ci/test.sh`). */
 const UPDATE_CHECK_SWITCH = 'FY_UPDATE_CHECK';
@@ -91,6 +94,22 @@ export function updateHostFor(options: UpdateHostOptions): (plugin: string, file
       );
     const directory = pluginStateRoot(options.home, plugin);
     const compiled = facts.main.startsWith('/$bunfs/');
+    /** Starts `<fy> <verb…>` detached, its output appended to the plugin's declared log. */
+    const launch = async (verb: readonly string[]): Promise<UpdateLaunchOutcome> => {
+      // THE LAUNCHED PATH IS argv0 when absolute: the install's link, not the store path behind it.
+      const launched = isAbsolute(facts.argv0) ? facts.argv0 : facts.execPath;
+      const client = join(dirname(launched), options.binary);
+      try {
+        // today's ensureDirectory(dirname(report), 0o700)
+        const logFile = join(directory, files.log);
+        await mkdir(dirname(join(directory, files.report)), { recursive: true, mode: 0o700 });
+        await mkdir(dirname(logFile), { recursive: true, mode: 0o700 });
+        spawn([client, ...verb], { environment: { ...environment, FY_HOME: options.home }, logFile });
+        return { kind: 'started' };
+      } catch (error) {
+        return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) };
+      }
+    };
     const port: UpdateHostPort = {
       release: options.release,
       compiled,
@@ -102,24 +121,9 @@ export function updateHostFor(options: UpdateHostOptions): (plugin: string, file
       }),
       launchUpdate: async target => {
         if (!RELEASE.test(target)) return { kind: 'failed', reason: `${target} is not a release number` };
-        // THE LAUNCHED PATH IS argv0 when absolute: the install's link, not the store path behind it.
-        const launched = isAbsolute(facts.argv0) ? facts.argv0 : facts.execPath;
-        const client = join(dirname(launched), options.binary);
-        const report = join(directory, files.report);
-        try {
-          // today's ensureDirectory(dirname(report), 0o700)
-          const logFile = join(directory, files.log);
-          await mkdir(dirname(report), { recursive: true, mode: 0o700 });
-          await mkdir(dirname(logFile), { recursive: true, mode: 0o700 });
-          spawn([client, ...UPDATE_LAUNCH_VERB, '--to', target, '--report', report], {
-            environment: { ...environment, FY_HOME: options.home },
-            logFile,
-          });
-          return { kind: 'started' };
-        } catch (error) {
-          return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) };
-        }
+        return await launch([...UPDATE_LAUNCH_VERB, '--to', target, '--report', join(directory, files.report)]);
       },
+      launchRestart: async () => await launch(RESTART_LAUNCH_VERB),
     };
     return Object.freeze(port);
   };
@@ -139,5 +143,6 @@ export function undeclaredUpdateHost(
       throw new Error(why);
     },
     launchUpdate: async () => ({ kind: 'failed' as const, reason: why }),
+    launchRestart: async () => ({ kind: 'failed' as const, reason: why }),
   });
 }

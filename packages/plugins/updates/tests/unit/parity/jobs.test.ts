@@ -25,6 +25,7 @@ const refusingHost: UpdateHostPort = {
     throw new Error('updates did not declare permissions.updateHost.');
   },
   launchUpdate: async () => ({ kind: 'failed', reason: 'updates did not declare permissions.updateHost.' }),
+  launchRestart: async () => ({ kind: 'failed', reason: 'updates did not declare permissions.updateHost.' }),
 };
 
 /** The half built over fakes: what it asked the kernel to schedule, and how often GitHub was asked. */

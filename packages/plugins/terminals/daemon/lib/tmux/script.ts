@@ -83,6 +83,13 @@ function commandsOf(arguments_: readonly string[]): readonly (readonly string[])
   return commands;
 }
 
+/** Whether this command line can start a tmux server: `start-server`, or a `new-session` (also as `new`). */
+export function startsServer(arguments_: readonly string[]): boolean {
+  return commandsOf(arguments_).some(
+    ([command]) => command === 'start-server' || command === 'new-session' || command === 'new',
+  );
+}
+
 /**
  * The argv that runs a script from stdin. `new-session` may be the command that starts the server, so a
  * script holding one asks for a server first; everything else needs a server already, and fails as it always did without one.

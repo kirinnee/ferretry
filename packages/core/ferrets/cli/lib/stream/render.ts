@@ -35,6 +35,11 @@ export function renderStreamCaughtUp(ferretId: string, cursor: number): string {
   return `caught up on ${ferretId} at #${cursor} (following live)`;
 }
 
+/** The note a stream prints when the daemon says it is too far behind to be replayed and moves it to the present. */
+export function renderStreamReset(ferretId: string, cursor: number): string {
+  return `too far behind to replay ${ferretId}: skipped to #${cursor} (following live; re-read its current state for what was missed)`;
+}
+
 /** Fleet form of {@link renderStreamCaughtUp}. */
 export function renderFleetStreamCaughtUp(followed: number): string {
   return `caught up on the fleet (following ${followed} ferrets live)`;

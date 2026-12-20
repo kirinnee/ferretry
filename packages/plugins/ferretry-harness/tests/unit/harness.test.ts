@@ -231,6 +231,12 @@ for (const [key, mode, name, permissions] of [
         mcp: { format: 'json', file: 'mcp.json', acp: true },
         transcriptFormat: 'acp-v1',
         catalogHalf: 'ferretry',
+        protocol: {
+          kind: 'acp',
+          streams: true,
+          typedRoute: false,
+          evidence: 'fy acp v5, 2026-12-17: 139 chunks over 14.7 s, the first at 0.14 s (free mode; strict 141)',
+        },
       });
       expect(harness.accepts).toEqual(['api-key', 'proxy', 'endpoint']);
       expect(harness.subscriptionRefusal).toBe(SUBSCRIPTION_REFUSAL);
@@ -266,7 +272,13 @@ for (const [key, mode, name, permissions] of [
           kind: 'templates',
           harness: HarnessKeySchema.parse(key),
           preset: 'zai-glm',
-          env: { ZAI_API_KEY: '${secret:ZAI_API_KEY}' },
+          // A stock preset login: its Claude half carries the preset's own address and the key reference.
+          claude: {
+            env: {
+              ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic',
+              ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}',
+            },
+          },
         },
       ]);
       fake.setModelSources(

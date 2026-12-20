@@ -6,6 +6,7 @@
 import { useDocumentVisible } from '@ferretry/app';
 import { type ReadPress, readPress } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { WAIT_FOR_ATTEMPT_MS } from '../rerun/rerun-model.ts';
 import type { CiRun } from '../../../contract/wire.ts';
 import { type CiFailure, failureOf } from './ci-api.ts';
 import { anyLive } from './ci-format.ts';
@@ -23,9 +24,11 @@ export function useLiveRead<Value>(
   key: string,
   read: (signal: AbortSignal, press: ReadPress) => Promise<Value>,
   live: (value: Value) => boolean,
-): { readonly state: CiLoad<Value>; readonly reload: () => void } {
+): { readonly state: CiLoad<Value>; readonly reload: () => void; readonly refresh: () => void } {
   // The load is kept WITH the subject it answers, so a different subject reads as loading at once (never the last subject's rows).
   const [round, setRound] = useState(0);
+  // A read asked for without a new subject: what is shown stays until the answer arrives (no loading flash).
+  const [nudge, setNudge] = useState(0);
   // Set by Try again, spent by the very next read: only that one is the person's press.
   const pressed = useRef(false);
   // "Try again" is a new subject: it reads as loading, then answers.
@@ -41,6 +44,7 @@ export function useLiveRead<Value>(
   const isLive = useRef(live);
   isLive.current = live;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `nudge` is read nowhere inside, on purpose: it asks for another read.
   useEffect(() => {
     if (!visible) return undefined;
     const abort = new AbortController();
@@ -79,13 +83,27 @@ export function useLiveRead<Value>(
       abort.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [subject, visible]);
+  }, [subject, visible, nudge]);
 
   const reload = useCallback(() => {
     pressed.current = true;
     setRound(value => value + 1);
   }, []);
-  return { state, reload };
+  const refresh = useCallback(() => setNudge(value => value + 1), []);
+  return { state, reload, refresh };
+}
+
+/**
+ * After a re-run went out (or may have), the page looks again every few seconds for a while, even though the run it shows is
+ * over, so the new attempt appears without a reload. `watching()` is read when each answer arrives.
+ */
+export function useAttemptWatch(): { readonly watch: () => void; readonly watching: () => boolean } {
+  const until = useRef(0);
+  const watch = useCallback(() => {
+    until.current = Date.now() + WAIT_FOR_ATTEMPT_MS;
+  }, []);
+  const watching = useCallback(() => Date.now() < until.current, []);
+  return { watch, watching };
 }
 
 /** The clock for a running bar: `fixed` (a test, a screenshot) is returned as given and starts no timer. */

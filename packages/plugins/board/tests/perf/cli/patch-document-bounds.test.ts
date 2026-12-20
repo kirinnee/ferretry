@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { callProblems, P90_CALLS, P99_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { CONFIG_FILE_MAX_BYTES, CONFIG_TOO_LARGE } from '@ferretry/std/yaml';
 import { parseProgressFile } from '../../../cli/lib/board-progress.ts';
 import { parseTaskPatch } from '../../../cli/lib/task-patch.ts';
@@ -11,6 +12,10 @@ import { readPatchText } from '../../../cli/lib/patch-document.ts';
 // entry points (`readPatchText`, `parseTaskPatch`, `parseProgressFile`).
 
 const FAST_MS = 2000;
+
+// Each entry point is timed many times and judged as a percentile: a p99 of 101 calls, a p90 of 11 where one refusal
+// costs about 100 ms (the 128 KiB string aliased 18 000 times).
+const callsFor = (shape: string): number => (shape.includes('aliased 18 000') ? P90_CALLS : P99_CALLS);
 
 /** A nest of anchors, each aliasing the previous ten times: a million nodes from six short lines. */
 const laughs = (): string => {
@@ -53,9 +58,8 @@ describe('board cli: a hostile patch document is refused in a fixed sentence, pr
   for (const [shape, { text, sentence }] of Object.entries(HOSTILE)) {
     test(`board readPatchText, ${shape}`, () => {
       const hostile = text();
-      const started = performance.now();
-      const read = readPatchText(hostile, 'p.yaml');
-      expect(performance.now() - started).toBeLessThan(FAST_MS);
+      const { durations, last: read } = timeCallsSync(() => readPatchText(hostile, 'p.yaml'), callsFor(shape));
+      expect(callProblems(durations, FAST_MS)).toEqual([]);
       expect(read.ok).toBe(false);
       expect(!read.ok && read.problem).toContain(`p.yaml cannot be read:\n  `);
       expect(!read.ok && read.problem).toContain(sentence);
@@ -63,18 +67,19 @@ describe('board cli: a hostile patch document is refused in a fixed sentence, pr
 
     test(`board parseCardPatch (fy task patch), ${shape}`, () => {
       const hostile = text();
-      const started = performance.now();
-      const result = parseTaskPatch(hostile, 'p.yaml');
-      expect(performance.now() - started).toBeLessThan(FAST_MS);
+      const { durations, last: result } = timeCallsSync(() => parseTaskPatch(hostile, 'p.yaml'), callsFor(shape));
+      expect(callProblems(durations, FAST_MS)).toEqual([]);
       expect(result.ok).toBe(false);
       expect(!result.ok && result.problems.join('\n')).toContain(sentence);
     });
 
     test(`board parseProgressFile (fy task progress --file), ${shape}`, () => {
       const hostile = text();
-      const started = performance.now();
-      const said = refusal(() => parseProgressFile(hostile, 'p.yaml'));
-      expect(performance.now() - started).toBeLessThan(FAST_MS);
+      const { durations, last: said } = timeCallsSync(
+        () => refusal(() => parseProgressFile(hostile, 'p.yaml')),
+        callsFor(shape),
+      );
+      expect(callProblems(durations, FAST_MS)).toEqual([]);
       expect(said).toContain(sentence);
     });
   }

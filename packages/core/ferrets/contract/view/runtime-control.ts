@@ -21,8 +21,13 @@ export const RuntimeModelChoiceSchema = RuntimeModelOptionSchema.extend({
   description: z.string().optional(),
   /** Where the login's model catalog puts it (docs/model-catalog.md): a picker groups by it. */
   tier: z.enum(['best', 'balanced', 'fast']).optional(),
-  /** The context window, in tokens, when the catalog says. */
+  /**
+   * The window a reader may plan to use, in tokens (`windowOf`: the owner's number, else the list's usable part), when
+   * one is known. Absent is UNKNOWN: no reader supplies a default.
+   */
   context: z.number().int().positive().optional(),
+  /** Whose number `context` is: the OWNER's (it beats the harness's own report), or the model list's. */
+  contextSource: z.enum(['owner', 'list']).optional(),
   isDefault: z.literal(true).optional(),
   reasoningEfforts: z.array(RuntimeReasoningChoiceSchema),
   defaultReasoningEffort: z.string().min(1).optional(),

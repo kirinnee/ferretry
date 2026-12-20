@@ -6,7 +6,10 @@ Later, background jobs and terminals will too.
 
 - **Fixed now (CORE-30a):** the frames, ids, versions, limits, grants and error sentences.
   They are types in `packages/core/kernel/contract/bus/`, imported as `@ferretry/kernel/contract/bus`.
-- **Not built yet:** the engine. CORE-30 builds it: launch, slices, transports and restarts.
+- **Built (FT-2):** the engine and the byte transports (`MessagePort`, stdio pipes, a socket), in `packages/core/kernel/bus/` (imported as `@ferretry/kernel/bus`): [what the engine does](#what-the-engine-does), [what the transports do](#what-the-transports-do).
+- **Built (FT-3):** launch in a slice, hello checks, grants from the manifest and the crash supervisor, in `packages/core/kernel/host/hosted/`: [what hosting does](#what-hosting-does).
+- **Built (FT-4, `host/link/lib/forward.ts`, [§18](relay-protocol.md#request-ids-across-the-link)):** the host link, the process bus over a sealed session to a process the daemon did not launch: [relay-protocol §18](relay-protocol.md#18-host-link).
+- **Not built yet:** the reconnecting link (FT-4), and anything that starts the supervisor at boot (the Tail host's own PR).
 - **Build on it now:** CP-3 (`@ferretry/plugin-sdk`) can write against these types today.
 
 ## The rules
@@ -28,12 +31,12 @@ Later, background jobs and terminals will too.
 
 ## Who a process is
 
-| Field      | Meaning                                                          |
-| ---------- | ---------------------------------------------------------------- |
-| `kind`     | What it is (`tails`, `work`, `plugin-host`, …): registered, open |
-| `owner`    | The plugin it works for. Its grants come from that manifest      |
-| `instance` | Which one of that kind and owner (`main`, one per plugin, …)     |
-| `epoch`    | This start. Every restart gets a larger number, never reused     |
+| Field      | Meaning                                                                           |
+| ---------- | --------------------------------------------------------------------------------- |
+| `kind`     | What it is (`tails`, `work`, `plugin-host`, …): registered, open                  |
+| `owner`    | The plugin it works for. Its grants come from that manifest                       |
+| `instance` | Which one of that kind and owner (`main`, one per plugin, …)                      |
+| `epoch`    | This start. Grows within a supervisor; [restart caveat below](#what-hosting-does) |
 
 The build hash is this `fyd`'s for a kernel process.
 For a code plugin, it is the hash of the approved bundle.
@@ -41,26 +44,26 @@ So an approval covers exactly one hash.
 
 ## Frames
 
-| `t`             | Direction         | Carries                                                                        |
-| --------------- | ----------------- | ------------------------------------------------------------------------------ |
-| `hello`         | process → host    | protocol, build hash, identity                                                 |
-| `welcome`       | host → process    | grants, host methods it may call, limits (beat per kind), crash budget         |
-| `refused`       | host → process    | code + sentence, then close                                                    |
-| `req`           | both              | **id + caller (required)**, method, body, deadline, `fence` on a fenced method |
-| `req` (host)    | host → process    | the same, plus the host-stamped `principal`; a process's `req` has none        |
-| `res`           | both              | **id + caller**, result or error, `replayed`                                   |
-| `cancel`        | both              | **id + caller**                                                                |
-| `evt`           | both              | topic, body. No id and no answer                                               |
-| `stream-open`   | follower → server | stream id, caller, topic, `from`, credit window                                |
-| `stream-item`   | server → follower | version, body                                                                  |
-| `stream-reset`  | server → follower | version, one bounded page, `more`                                              |
-| `stream-credit` | follower → server | `n` more items                                                                 |
-| `stream-end`    | server → follower | done, or an error                                                              |
-| `stream-close`  | follower → server | stop                                                                           |
-| `beat`          | process → host    | a rising number, every second                                                  |
-| `unwell`        | process → host    | "restart me" (counts as a crash)                                               |
-| `drain`         | host → process    | finish in-flight work, take nothing new                                        |
-| `drained`       | process → host    | done, exiting                                                                  |
+| `t`             | Direction         | Carries                                                                                  |
+| --------------- | ----------------- | ---------------------------------------------------------------------------------------- |
+| `hello`         | process → host    | protocol, build hash, identity (a linked host's instance must be the id its key proved)  |
+| `welcome`       | host → process    | grants, host methods it may call, limits (beat per kind), crash budget                   |
+| `refused`       | host → process    | code + sentence, then close                                                              |
+| `req`           | both              | **id + caller (required)**, method, body, deadline, `fence` on a fenced method           |
+| `req` (host)    | host → process    | the same, plus the host-stamped `principal`; a process's `req` has none                  |
+| `res`           | both              | **id + caller**, result or error, `replayed`; a process echoes the request's `principal` |
+| `cancel`        | both              | **id + caller**; the host adds the request's `principal`                                 |
+| `evt`           | both              | topic, body. No id and no answer                                                         |
+| `stream-open`   | follower → server | stream id, caller, topic, `from`, credit window                                          |
+| `stream-item`   | server → follower | version, body                                                                            |
+| `stream-reset`  | server → follower | version, one bounded page, `more`                                                        |
+| `stream-credit` | follower → server | `n` more items                                                                           |
+| `stream-end`    | server → follower | done, or an error                                                                        |
+| `stream-close`  | follower → server | stop                                                                                     |
+| `beat`          | process → host    | a rising number, every second                                                            |
+| `unwell`        | process → host    | "restart me" (counts as a crash)                                                         |
+| `drain`         | host → process    | finish in-flight work, take nothing new                                                  |
+| `drained`       | process → host    | done, exiting                                                                            |
 
 Nothing else may cross before `welcome`.
 A frame that does not parse closes the bus (`malformed`).
@@ -114,6 +117,7 @@ An act that changes a running thing (input, control, stop, kill) is a **fenced**
 - A type that holds one is branded `Unsendable`.
   An API that could carry one anywhere (request, answer, event, stream item, at any depth) does not type.
   `BusPeer`, `BusHandlers` and `BusEmitter` all refuse it.
+  This is **compile-time only**: a brand cannot be seen at run time, so the engine has no runtime guard.
 - Masks are a port: the process gets Vault's keyed matcher, never a value.
 - A secret is used only by the host, through Vault's `use`. A process gets what a secret does, not what it is.
 - `welcome` has no field for a secret.
@@ -212,6 +216,9 @@ Every host → process request carries a host-stamped `principal`:
 
 - Ids only. No key, no token, no secret, so it is safe on the wire.
 - The process cannot set it. Its own requests have none (`principal?: never`), and the types refuse a forged one.
+- It is part of the id space: ids, answers and cancels are matched by **caller, principal and id**. A process echoes the
+  principal on the `res` it sends, and the host adds it to a `cancel`, so two principals of one plugin may both send `"1"`
+  (an MCP client's ids) and each gets its own answer: no replay across them and no `conflict`. The caps stay per caller.
 - A handler reads it from its request context (`BusRequestContext.principal`).
 - Typed as `HostPrincipal` and `HostRequestFrame`.
 
@@ -233,6 +240,95 @@ The beat is per **kind**, not one number for every process.
   The host copies the answer into `heartbeatMs` and `missedBeats` of that process's `welcome` limits.
 - A plugin host may get a looser beat. It stays inside `BUS_HEARTBEAT_RANGE` (250 ms to 10 s, 2 to 10 misses).
 - A kind changes nothing else in the limits.
+
+## What the engine does
+
+The engine is library code. Nothing boots it yet. It implements the frames above as written: **no new frame**.
+
+- **Answers.** The memory is per caller: 1,024 answers or 60 s, at most 64 KiB per answer and 1 MiB per caller.
+  A bigger answer is not kept, so a repeat of it runs again (allowed for `none`; a ledgered method's store row answers).
+  A `timeout`, `busy` or `closed` is never kept: the same id may be sent again and must run.
+  A repeat of a request that is still running adds nothing; its one answer is on its way.
+  A repeat is looked up **before** the fence is checked, so it gets the first answer even if the target has moved since.
+- **Caps.** 16 in flight and 128 streams per caller, 64 and 512 in all. The key is the caller and the id together,
+  and the host refuses a process that names another owner, so no caller can fill another caller's slots. That holds
+  for a `stream-open` too: one that names another caller than the process's owner is answered `stream-end` `not-granted`
+  and no source is asked, so a host source can trust the `caller` it is handed.
+- **Caps count answers, not work.** On a `timeout` the slot and lane are freed at once. A handler that ignores its
+  `signal` keeps running, and a repeat of the id runs again. **Handlers MUST honour `context.signal`**; otherwise hung
+  handlers can exceed 16 per caller.
+- **Lanes.** A method may name a `lane` (`send`, `stop`, …) in the engine's method table. Each lane has its own cap.
+  A full `send` lane answers `busy` and never delays `stop`. The 16 per caller is shared across lanes, so **the wiring
+  (FT-3) must size `send` below `maxInFlightPerCaller`**; otherwise 16 hung sends make the caller's own `stop` answer `busy`.
+  A `stop` still queues in order behind frames already held for the one transport.
+- **Credit.** A stream holds no buffer. The source is read by version, and an item the transport could not take is read again.
+  A follower that grants no credit stalls its own stream only.
+- **Beats and crashes.** The host counts a beat only when its number rises; `missedBeats` looks in a row without one
+  closes the bus `missed-beats`. `CrashBudget` is the 3-in-10-minutes rule; `parkedPeer` answers `parked`.
+- **Nothing blocks.** A transport that is `full` gets an outbox of 256 frames **or 8 MiB** (eight maximum frames),
+  whichever comes first, then the bus is closed with the `overflow` code. That is a local close, not the other side
+  ending it. **The host's supervisor counts it as a crash anyway** (FT-3, decided on purpose): on the host's side it means the
+  process stopped reading, so a restart meets the same wall, and an uncounted `overflow` would restart for ever without reaching the park. Events, beats and stream items are never held.
+- **Ids are matched by caller, principal and id.** The host link forwarder stamps every outward request, reply and stream id with its trusted crossing name and routes inward exchanges only to that name (relay protocol §18). The parser keeps the full raw request-id budget (128 characters) and stream-id budget (64), with one bounded 64-character namespace in addition. The engine reads an id as opaque text.
+
+## What the transports do
+
+A transport carries length-prefixed frames as bytes and nothing else; it holds no policy.
+
+- **MessagePort.** A worker's port never waits on a write. **It never reports a close**: a dead worker is noticed only by
+  its missed beats (about 5 s at the default beat), not at once. A port peer is a worker the host launched itself.
+- **Stdio and socket.** The adapters open **no listener** and no TCP. The socket's path, its `0600` file and `0700`
+  directory permissions and any check of who connected are **not here**: the code that creates the socket (FT-3, and
+  FT-4 for a remote host) owns them. The adapter cannot enforce them.
+- **Stdio failures.** Read, write and flush failures close a link once. Both pipe directions keep their stream-error
+  handlers through teardown, including a late `EPIPE`. The spawn adapter ignores the child's stderr (never piped, so never read) and attaches its process `error` listener before it touches any pipe, so a start that runs out of descriptors rejects instead of killing the daemon.
+
+## What hosting does
+
+`fyd tails` and `fyd work` are the daemon's own program run as a hosted process. Nothing runs inside them yet: a hosted process
+says hello, beats, and drains when asked. The code is `host/hosted/`; the supervisor is not started at boot yet.
+
+- **Launch.** On Linux the process starts as `systemd-run --user --scope` in `<product>_<kind>.slice` with `MemoryHigh`, `MemoryMax`,
+  `TasksMax` and `CPUWeight`. The exact scope is run around `true` first; if the user's manager refuses it, the process runs
+  **unconfined and the plan says why** (`limits not enforced: …`), never a start that fails with no process. **macOS is a stub**: no launchd path is
+  built, so it runs unconfined with a sentence that says so.
+- **Identity.** The process learns who it is from one environment variable (`FYD_HOSTED`: kind, owner, instance, epoch, build). It
+  repeats that in its hello. An epoch is at least the clock's millisecond count and always above this supervisor's last one.
+  No persisted counter guarantees uniqueness across daemon restarts; wall-clock rollback can reuse an earlier epoch.
+  Admission compares the hello to the identity of the child launched on its private pipe.
+- **Executable build.** Before spawning, the supervisor independently checks the SHA-256 of the exact hosted executable
+  in the plan (inside any scope wrapper) against the running daemon's executable hash, cached once at startup. Linux reads
+  `/proc/self/exe`, so replacing the installed pathname does not change the running daemon's reference; other platforms
+  use `process.execPath`. A mismatch refuses the launch with `fyd tails is a different build than this daemon; reinstall`
+  (or `fyd work`). An unreadable hash refuses too. `status().buildCheck` carries `verified`, `refused` or the source-run gap.
+  The hash is of the file at that pathname, taken just before the exec, so a window remains between hashing and exec; only
+  someone with write access to the hosted binary can use it. The daemon fingerprints itself on the first spawn built, not at import.
+- **Hello.** Checked in this order: parked, protocol, identity (kind, owner, instance), epoch (older → `stale-epoch`, newer → `unknown-process`),
+  build, retained as a second check. A well-formed numeric protocol mismatch reaches admission and receives its specific
+  refusal. The welcome carries the kind's beat pair, the grants and the host methods.
+- **Grants.** A process gets only the host methods its owner's manifest `tail` half names, and `fetch`, `spawn` and `secret.use` also need the
+  owner's `network`, `spawn` or `secrets` permission. No default of "all".
+  The host holds the engine to that list: a host method that is not granted answers `not-granted` and its handler never runs, and a
+  name that is not a host method answers `unknown-method`. Inside a granted method each handler narrows its own arguments (declared hosts,
+  programs, secret names); the grant list does not.
+- **Stop while starting.** An owner stop that arrives during the probe or the start waits for it, ends the new child if there is one, and
+  settles as a stop: never counted, never restarted. Before hello it ends the live child immediately; during crash teardown it joins
+  the child's exit and cancels the pending restart. An owner start during teardown joins that exit before replacing the child.
+  Concurrent stops join one drain and its exit, without another drain deadline.
+- **Confinement.** The latest plan's confinement is on the supervisor's status, so the sentence of an unconfined start (`limits not enforced: …`)
+  is there for the doctor to show.
+- **Crashes.** Every end the host did not ask for counts: an exit, missed beats (the hello timeout too), `unwell`, `overflow`, a refused
+  hello and a broken wire. A stop on request never counts. A restart waits 1 s, doubling to 30 s, and **waits for the old process to exit first**
+  (a new Tail host started while the old one was being torn down died on a locked database). The third crash in ten minutes parks it.
+  A pipe close gets a 1 s grace for the real exit code; a child still alive after that is ended and reaped as a counted `pipe-closed` crash.
+- **Numbers (S4).** The Tail host's slice: `MemoryHigh` 1.5 GiB and `MemoryMax` 2 GiB (G: one worst-case probe-load peak was 1.31 GB, never run
+  in a slice), the default beat (the longest loop stall seen was ~110 ms, M). Lanes `translate 5, send 5, approval 2, mcp 3, stop 4` (G): the lanes
+  other than `stop` add up to less than the 16 per caller, so a caller's own `stop` always has a slot. The Work host's numbers are guesses until it runs something.
+
+**GAP (source runs):** a development launch through Bun and a TypeScript entry has no compiled daemon executable to
+compare. `status().buildCheck` explicitly declares that gap; hashing the Bun interpreter would not prove the script's build.
+The hello build field still has to match `FYD_HOSTED`. A compiled daemon never takes this development exception for a
+candidate interpreter/script launch: it refuses it.
 
 ## What CORE-30 builds
 

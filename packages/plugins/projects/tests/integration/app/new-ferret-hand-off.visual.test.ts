@@ -113,7 +113,9 @@ const withTab = async (
         await tab.waitForTimeout(600); // the segmented highlight, the button's fade and a sheet's slide settle
         const path = (suffix: string): string =>
           join(shotsDir, `${viewport.name}-${scheme}-${style}-${name}${suffix}.png`);
-        await tab.screenshot({ fullPage: true, path: path('') });
+        // The window, never `fullPage`: a full-page capture on a phone context drops its touch emulation, so everything after it
+        // (and the picture itself) drew the controls at desktop size, under 44 px, which they are not on a real phone.
+        await tab.screenshot({ path: path('') });
         // The page scrolls inside its own frame: a second frame brings Create ferret and its hint into view.
         await tab.getByRole('button', { name: 'Create ferret' }).scrollIntoViewIfNeeded();
         await tab.waitForTimeout(200);
@@ -215,7 +217,7 @@ describe('New ferret on a desktop: the project dropdown is a keyboard-usable dia
           });
         await tab.locator(TRIGGER).focus();
         await tab.keyboard.press('Enter');
-        const dialog = tab.getByRole('dialog', { name: 'Choose a project' });
+        const dialog = tab.getByRole('dialog', { name: 'Switch project' });
         await dialog.waitFor();
         expect(await tab.locator(TRIGGER).getAttribute('aria-expanded')).toBe('true');
         expect((await active()).search, 'focus moved to Search projects').toBe(true);
@@ -255,6 +257,46 @@ describe('New ferret on a desktop: the project dropdown is a keyboard-usable dia
         true,
       );
     }));
+});
+
+/** Every button, text box and disclosure on the page that is smaller than a 44 px touch target, as `name WxH`. */
+const smallControls = (tab: Page): Promise<string[]> =>
+  tab.evaluate(() =>
+    [
+      ...document.querySelectorAll(
+        'button, summary, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])',
+      ),
+    ]
+      .map(element => ({ element, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 0 && (box.width < 43.5 || box.height < 43.5))
+      .map(
+        ({ element, box }) =>
+          `${(element.textContent ?? '').trim().slice(0, 20) || element.id || element.tagName} ${Math.round(box.width)}x${Math.round(box.height)}`,
+      ),
+  );
+
+describe('New ferret on a phone: every control is a 44 px touch target, and the project sheet can be closed', () => {
+  for (const scheme of ['light', 'dark'] as const)
+    it(`the form's controls and the project sheet's are all at least 44 px, and its Close button closes it (390, ${scheme})`, () =>
+      withTab(VIEWPORTS[1], scheme, 'studio', async (tab, shot) => {
+        // The proof only counts on a touch screen: the scene must say so, or the 44 px floor never applies.
+        expect(await tab.evaluate(() => matchMedia('(pointer: coarse)').matches), 'a coarse pointer').toBe(true);
+        await fillRest(tab);
+        await tab.locator(TRIGGER).click();
+        await tab.locator('[data-where-project-row]').first().waitFor();
+        await tab.waitForTimeout(300); // the sheet slides in
+        const close = tab.getByRole('button', { name: 'Close Switch project' });
+        const closeBox = await close.boundingBox();
+        expect(closeBox?.width ?? 0, 'a visible Close, as wide as a finger').toBeGreaterThanOrEqual(43.5);
+        expect(closeBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+        expect(await smallControls(tab), 'every control, sheet open').toEqual([]);
+        await shot('sheet-open');
+        await close.click();
+        await tab.locator('[data-where-project-row]').first().waitFor({ state: 'hidden' });
+        expect(await smallControls(tab), 'every control of the form').toEqual([]);
+        await shot('form-controls');
+        await noSideways(tab);
+      }));
 });
 
 describe('New ferret: Browse… opens the folder finder, whose toolbar fits the screen in every style', () => {
@@ -306,7 +348,7 @@ const openScene = async (
 const snap = async (tab: Page, viewport: Viewport, scheme: string, name: string): Promise<void> => {
   if (shotsDir === '') return;
   await tab.waitForTimeout(600);
-  await tab.screenshot({ fullPage: true, path: join(shotsDir, `${viewport.name}-${scheme}-${name}.png`) });
+  await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${name}.png`) });
 };
 
 describe('New ferret: a folder-only project is told apart by a short path, never the whole temp directory', () => {
@@ -370,5 +412,12 @@ describe('New ferret: Folder | Project stays pending through a slow registry rea
             'the controls below do not jump when the read lands',
           ).toBeLessThanOrEqual(2);
           await snap(tab, viewport, scheme, 'slow-read');
+          await tab.locator(TRIGGER).click();
+          await tab.locator('[data-where-project-row] button[title]').first().click();
+          expect(await tab.locator(TRIGGER).textContent()).toContain('site');
+          expect(
+            Math.abs((await belowOf()) - before),
+            'the controls below stay in place after picking a project',
+          ).toBeLessThanOrEqual(2);
         }));
 });

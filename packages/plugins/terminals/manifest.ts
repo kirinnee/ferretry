@@ -10,6 +10,7 @@ import {
   Runners,
   TerminalRoots,
 } from '@ferretry/core-ferrets/contract';
+import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import {
   AUDIT,
@@ -72,6 +73,8 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
+  simpleModeUi: 'hidden',
   kinds: ['tool', 'runner', 'command', 'view'],
   words: TERMINALS_WORDS,
 
@@ -83,7 +86,7 @@ export default definePlugin({
    * Agent control (core Ferrets, bound by the kernel): the owner's "What agents may control › Terminals" switch, read on
    * every terminal tool call; unbound, every agent terminal tool is refused (fail closed).
    */
-  uses: { conversation: ConversationPort, agentControl: AgentControlPort },
+  uses: { conversation: ConversationPort, agentControl: AgentControlPort, proxies: ProxiesPort },
 
   actions: {
     routes: [
@@ -676,21 +679,27 @@ export default definePlugin({
    */
   instructions: [{ id: 'jobs', text: 'instructions/jobs.md', when: { role: 'any' } }],
 
-  /** `tmux-release`: today's `tmux release` row, asked fresh per report (it never starts a tmux server). */
-  doctor: ['tmux', 'user-slice', 'tmux-release'],
+  /**
+   * `tmux-release`: today's `tmux release` row, asked fresh per report (it never starts a tmux server). `tmux-scope`: whether the
+   * terminal server is in a scope of its own, from the latest look the daemon took (a report starts no move); a warning says a
+   * daemon stop would stop every pane.
+   */
+  doctor: ['tmux', 'user-slice', 'tmux-release', 'tmux-scope'],
 
   /** `fyd --check` asks the installed tmux and this daemon's own socket for their releases; nothing runs it at boot. */
   selftest: ['tmux-release'],
 
   permissions: {
     /**
-     * tmux (the server and its control client); systemd-run, systemctl, ionice, taskpolicy, nice (ferret limits); ps (process trees and
+     * tmux (the server and its control client); systemd-run, systemctl, busctl, ionice, taskpolicy, nice (ferret limits; busctl moves the
+     * terminal server into its own scope so a daemon stop stops no pane); ps (process trees and
      * incarnations on macOS); stty (a terminal's echo and line mode, for an input card); getent (the login shell).
      */
     spawn: [
       'tmux',
       'systemd-run',
       'systemctl',
+      'busctl',
       'ionice',
       'taskpolicy',
       'nice',

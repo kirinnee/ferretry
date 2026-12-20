@@ -5,6 +5,7 @@ import {
   type LoginRecipeProposal,
   type LoginRecipeProposed,
   type Place,
+  type RecipeStep,
   placeKeys,
   placeWords,
   type SignInId,
@@ -136,6 +137,8 @@ function proposalPin(signIn: SignInSummary, proposal: LoginRecipeProposal): stri
         proposal.id,
         proposal.base ?? null,
         proposal.recipe,
+        proposal.hosts ?? null,
+        proposal.steps ?? null,
       ]),
     )
     .digest('hex');
@@ -178,14 +181,20 @@ export class LoginRecipeService {
     target: RecipeProposalTarget,
     recipe: string,
     why: string,
+    hosts?: readonly string[],
+    steps?: readonly RecipeStep[],
   ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }> {
     const { signIn, account } = await this.resolve(target);
     await this.assertNoValue(recipe);
     await this.assertNoValue(why);
+    // A consent screen's lines are page text and often echo the account ("Signed in as ..."): each is checked like the recipe.
+    for (const step of steps ?? []) for (const line of step.asks ?? []) await this.assertNoValue(line);
     const proposal: LoginRecipeProposal = {
       id: this.ports.newId?.() ?? `rp_${randomBytes(8).toString('hex')}`,
       recipe,
       ...(signIn.recipe === undefined ? {} : { base: signIn.recipe }),
+      ...(hosts === undefined ? {} : { hosts: [...hosts] }),
+      ...(steps === undefined ? {} : { steps: steps.map(step => ({ ...step })) }),
       why,
       sessionId,
       proposedAt: this.ports.clock.now(),

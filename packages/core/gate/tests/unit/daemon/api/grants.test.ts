@@ -14,7 +14,7 @@ import { FakeFerretBearers } from '../../../../contract/testing/index.ts';
 const governed = { grants: DEFAULT_CAPABILITY_GRANTS, governed: true, hostLocal: false, stepUp: false } as const;
 
 describe('the grant decision', () => {
-  test('G98 a governed caller steps up for every configure and the use of terminal, browser, pairing, secrets, sharing', () => {
+  test('G98 a governed caller steps up for every configure and the use of terminal, browser, pairing, secrets, sharing, device', () => {
     for (const name of [
       'fleet',
       'terminal',
@@ -24,13 +24,13 @@ describe('the grant decision', () => {
       'pairing',
       'secrets',
       'sharing',
+      'device',
     ] as const)
       expect(demandNeedsStepUp(cap(name, 'configure'))).toBe(true);
     const use = Object.fromEntries(
-      (['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing'] as const).map(name => [
-        name,
-        demandNeedsStepUp(cap(name, 'use')),
-      ]),
+      (
+        ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'device'] as const
+      ).map(name => [name, demandNeedsStepUp(cap(name, 'use'))]),
     );
     expect(use).toEqual({
       fleet: false,
@@ -41,6 +41,7 @@ describe('the grant decision', () => {
       pairing: true,
       secrets: true,
       sharing: true,
+      device: true,
     });
   });
 

@@ -1,11 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { callProblems, describeCalls, P90_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { echoMask } from '@ferretry/core-vault/contract';
 import { maskLog } from '../../daemon/adapters/log-mask.ts';
 
 const TOKEN = 'ghu_FAKE_TOKEN_FOR_THE_TEST_0123456789';
 const R = '[redacted]';
 
-/** The speed half of tests/unit/log-mask.test.ts: the fail-closed path (budget spent) is linear in the log. */
+/**
+ * The speed half of tests/unit/log-mask.test.ts: the fail-closed path (budget spent) is linear in the log. Masking 2 MiB
+ * is slow (hundreds of ms), so it is timed 11 times and judged by its p90.
+ */
 describe('maskLog stays linear once its budget is spent', () => {
   test('100 token lines then 2 MiB of short lines finish well under 2 s and redact correctly', () => {
     const around = echoMask([TOKEN, `Bearer ${TOKEN}`], R);
@@ -17,9 +21,9 @@ describe('maskLog stays linear once its budget is spent', () => {
       size += line.length + 1;
     }
     const text = lines.join('\n');
-    const started = performance.now();
-    const out = maskLog(text, around).split('\n');
-    expect(performance.now() - started).toBeLessThan(2000);
+    const { durations, last: out } = timeCallsSync(() => maskLog(text, around).split('\n'), P90_CALLS);
+    console.info(describeCalls(durations, 2000));
+    expect(callProblems(durations, 2000)).toEqual([]);
     expect(out).toHaveLength(lines.length);
     expect(out.join('\n')).not.toContain(TOKEN);
     expect(out.slice(0, 100).every(line => line === R)).toBe(true);

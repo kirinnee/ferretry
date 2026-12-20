@@ -1,5 +1,5 @@
 import type { HarnessRuntimeModels } from '@ferretry/core-ferrets/contract';
-import type { LoginsApi, ModelCatalogSourcesView } from '@ferretry/plugin-logins/contract';
+import { type LoginsApi, type ModelCatalogSourcesView, opencodeNativeEnv } from '@ferretry/plugin-logins/contract';
 
 /** Catalog ids and models.dev's native provider ids are separate public identifiers. */
 const PROVIDER_OF_CATALOG: Readonly<Record<string, string>> = {
@@ -62,14 +62,35 @@ function hostedChoices(
   const borrowed = key !== 'opencode';
   const models = borrowed ? half.models.filter(model => ZAI_CODING_PLAN_IDS.has(model.id)) : half.models;
   const named = (id: string): string => (id.startsWith(`${providerId}/`) ? id : `${providerId}/${id}`);
-  const choices = models.map(model => ({
-    id: named(model.id),
-    label: model.label,
-    ...(model.context === undefined ? {} : { context: model.context }),
-    ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
-  }));
+  // A bare id and the same id already qualified are ONE choice once named (a duplicate id is refused downstream): the first row wins.
+  const seen = new Set<string>();
+  const choices = models.flatMap(model => {
+    const id = named(model.id);
+    if (seen.has(id)) return [];
+    seen.add(id);
+    return [
+      {
+        id,
+        label: model.label,
+        ...(model.context === undefined ? {} : { context: model.context }),
+        ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+      },
+    ];
+  });
   const preferred = models.find(model => model.default === true);
   return { choices, ...(preferred === undefined ? {} : { default: named(preferred.id) }) };
+}
+
+/**
+ * Every provider key variable models.dev lists (the `env` of each provider): the names a launch strips unless its login gives them.
+ * Metadata only: no status, credential store, provider call or Vault read; empty when the catalog is not read yet.
+ */
+export async function opencodeProviderEnvironment(
+  logins: Pick<LoginsApi, 'modelSources'> | undefined,
+): Promise<readonly string[]> {
+  if (logins === undefined) return [];
+  const providers = (await logins.modelSources()).discovery?.providers ?? {};
+  return [...new Set(Object.values(providers).flatMap(provider => provider.env ?? []))];
 }
 
 /** Metadata only: templates retain secret references; no status, credential store, provider call or Vault read. */
@@ -84,6 +105,11 @@ export async function opencodeModels(
   if (template?.kind !== 'templates') return { choices: [] };
   const catalogId = sources.presets.find(preset => preset.id === template.preset)?.catalog;
   const presetProvider = template.preset === undefined ? undefined : PROVIDER_OF_PRESET[template.preset];
+  // The key OpenCode is given: its own half, or the one its preset maps from a key the login already holds. A login that gives
+  // it none lists no model it could not run, with or without discovery (so no catalog fallback offers a model it cannot launch).
+  const native = opencodeNativeEnv(template);
+  if (presetProvider !== undefined && native === undefined) return { choices: [] };
+  const given = native ?? template.env ?? {};
   if (sources.discovery === undefined) {
     const named =
       presetProvider ?? (catalogId === undefined ? undefined : (PROVIDER_OF_CATALOG[catalogId] ?? catalogId));
@@ -93,7 +119,7 @@ export async function opencodeModels(
   }
   const providers = sources.discovery.providers;
   const matches = Object.entries(providers).filter(([, provider]) =>
-    provider.env?.some(name => Object.hasOwn(template.env ?? {}, name)),
+    provider.env?.some(name => Object.hasOwn(given, name)),
   );
   const providerId =
     presetProvider ??
@@ -104,6 +130,13 @@ export async function opencodeModels(
       : (PROVIDER_OF_CATALOG[catalogId] ?? catalogId));
   const provider = providerId === undefined ? undefined : providers[providerId];
   if (provider === undefined || providerId === undefined) return { choices: [] };
+  // A preset's provider is named by the preset, not by a variable: it still needs the key its provider reads.
+  if (
+    template.preset !== undefined &&
+    PROVIDER_OF_PRESET[template.preset] !== undefined &&
+    !provider.env?.some(name => Object.hasOwn(given, name))
+  )
+    return { choices: [] };
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const choices = Object.entries(provider.models).flatMap(([id, model]) => {
     if (

@@ -255,6 +255,13 @@ export interface RedactionScope {
   /** {@link text} for a text of any size, sliced by work with the event loop handed back between slices. Absent on a provider without the optimization: its `text` is then unbounded and the caller uses it. */
   textAsync?(s: string): Promise<string>;
   /**
+   * How many trailing characters of `s` could be the START of a known value that a longer text would complete, so a
+   * caller streaming a GROWING text (a reply draft) masks the text first and sends it only up to `s.length - heldBack(s)`.
+   * A prefix of 12 or more characters is found by the matcher; a shorter one cannot be, so the answer is never below
+   * min(11, `s.length`). Synchronous (at most 64 KiB, throws above). Absent on a provider without it: such a caller sends nothing.
+   */
+  heldBack?(s: string): number;
+  /**
    * Same-width `*` over exactly the matched cells. Synchronous, so the vault's accepts at most 64 KiB of joined cells and
    * throws above that; a terminal capture (up to 5,000 lines of scrollback) is masked through {@link cellsAsync}.
    */
@@ -287,6 +294,27 @@ export interface RedactionScope {
  */
 export interface Redaction {
   read<T>(fn: (scope: RedactionScope) => T | Promise<T>): Promise<T>;
+  /**
+   * The same redaction over EVERY DURABLE saved value (the vault's secrets AND the logins' passwords and 2FA seeds a provider contributes; never a
+   * value typed into a ferret, which lives for a window), with one durable identity of those stores. What a store keeping a MASKED full-text index
+   * needs: a search matches by prefix, so a saved value written into an index raw could be read back a character at a time. It masks what it writes
+   * with {@link SavedRedaction.read} and keeps {@link SavedRedaction.version} beside it, so it is made again exactly when a sealed value is added,
+   * changed or deleted in either store, and never for a value that was typed or for a daemon that restarted. A declared store that cannot be opened
+   * rejects both (the caller indexes nothing and refuses: fail closed). Absent on a redactor that cannot say: nothing then names a set of values
+   * and an index is built once.
+   */
+  readonly saved?: SavedRedaction;
+}
+
+/** What a masked index keeps of the vault: the mask of every durable saved value, and the durable identity of the stores that mask was made from. */
+export interface SavedRedaction extends Pick<Redaction, 'read'> {
+  /**
+   * The durable identity of the saved values: a SHA-256 over the sorted sealed entries (names and ciphertext) of BOTH the vault and the Accounts
+   * logins, each computed once when its document is loaded or written. It moves whenever ANY writer (an older binary after a rollback included)
+   * adds, changes or deletes one in either store, and it is the same after a restart of the daemon. It is never a counter a file carries and never
+   * a digest of a value, so it may be written to a file. A read that fails rejects (the caller then refuses, fail closed).
+   */
+  version(): Promise<string>;
 }
 
 export const RedactionPort = defineBoundPort<Redaction>('redaction', 'vault');
@@ -385,6 +413,13 @@ export const ChildEnvironmentPort = defineBoundPort<ChildEnvironmentOpener>('chi
  */
 export interface SecretResolver {
   resolve(name: string): Promise<string | undefined>;
+  /**
+   * The secret's OWN host limit (docs/secrets.md › Per-secret limits), asked before the value is read for a use the
+   * kernel itself makes: `undefined` = this secret may go to `host`; a sentence (never a value) = refused. FAIL CLOSED:
+   * a limit that cannot be read refuses, and so does a secret with a host list when `host` is `undefined` (the use
+   * names no destination, as `kernel.secrets.resolve` does not).
+   */
+  mayGoTo(name: string, host: string | undefined): string | undefined;
 }
 
 export const SecretResolverPort = defineBoundPort<SecretResolver>('secret-resolver', 'vault');

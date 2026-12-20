@@ -1,8 +1,7 @@
-import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
-import path from 'node:path';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
-  mergeConsentOf,
   PROJECT_SETTINGS_CONFIG,
   ProjectAccountsChanged,
   ProjectChanged,
@@ -15,19 +14,27 @@ import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
 import { type FileIndexDeps, filesRoutes } from './features/files/index.ts';
 import type { FerretChange } from './features/files/refresh.ts';
+import { afterMove, MoveConfirmations } from './features/folders/moved.ts';
 import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
-import { reposRoutes } from './features/repos/index.ts';
+import { machineScan, reposRoutes } from './features/repos/index.ts';
+import { rescanJob } from './features/repos/boot-rescan.ts';
+import { sshHostOf } from './features/repos/ssh-alias.ts';
+import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
 import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
 import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
-import { listRoute, registerRoute, renameRoute } from './lib/routes.ts';
+import { startDecision } from './features/archive/start.ts';
+import { launchRoots } from './features/launch-roots.ts';
+import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
+import { settingsCopyFeature } from './features/settings-copy/index.ts';
+import { projectsPort } from './projects-port.ts';
 
 /**
  * Projects' daemon half: the registry of folders Ferretry knows by name (`state/projects/projects.json`), the three
@@ -45,10 +52,12 @@ export const implementProjects = (
   implementDaemon(manifest, {
     build: ({ kernel, uses }) => {
       const machine = folders ?? kernelFolders(kernel);
+      const confirmations = new MoveConfirmations();
       const registry = new ProjectRegistry({
         store: kernelStore(kernel.state),
         folders: machine,
         clock: kernel.clock,
+        hostOf: sshHostOf(kernel.spawn),
         newId: () => crypto.randomUUID(),
         registered: id => kernel.events.publish(ProjectRegistered, { id }),
         accountsChanged: id => kernel.events.publish(ProjectAccountsChanged, { id }),
@@ -61,6 +70,14 @@ export const implementProjects = (
         },
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
+        // A moved project: the held index and the suggestion scan are refreshed, and Ferrets' worktree records follow the folder.
+        moved: afterMove({
+          confirmations,
+          refresh: () => files.refresh,
+          kernel,
+          ferrets: () => uses.ferrets.current(),
+          isFolder: folder => machine.isDirectory(folder),
+        }),
       });
       // A project's settings file moved (an edit, a removal): a copy of it follows. A file that goes with its project says so once, by `projects.removed`.
       kernel.config.watch(PROJECT_SETTINGS_CONFIG, () => {
@@ -76,6 +93,8 @@ export const implementProjects = (
       );
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
+      // Projects set up before a repository row held every clone and git directory get them once at boot, not when a list is opened.
+      rescanJob(kernel, registry, repoScan ?? machineScan(kernel, machine), id => files.refresh.registered(id));
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
         // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
@@ -83,32 +102,35 @@ export const implementProjects = (
         const summary = await ferretsPort()?.get(ferret as FerretId);
         return summary?.folder;
       });
+      const audited = {
+        record: () => {
+          const gate = uses.gate.current();
+          return gate === undefined ? undefined : async (draft: AuditDraft) => await gate.audit(draft);
+        },
+        log: kernel.log,
+      };
+      const settingsCopy = settingsCopyFeature(kernel, registry, audited);
       return {
-        routes: {
+        // One answer for every route about a project: a deleted one is "gone" (410), not "not found" (404).
+        routes: goneRoutes(registry, {
           'GET /v1/projects': listRoute(registry),
-          'POST /v1/projects': registerRoute(registry, jobs, {
-            home: () => machine.home(),
-            record: () => {
-              const gate = uses.gate.current();
-              return gate === undefined ? undefined : async draft => await gate.audit(draft);
-            },
-            log: kernel.log,
-          }),
+          'POST /v1/projects': registerRoute(registry, jobs, { home: () => machine.home(), ...audited }),
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'PATCH /v1/projects/:id': renameRoute(registry),
+          'POST /v1/projects/:id/archive': archiveRoute(registry, audited, true),
+          'POST /v1/projects/:id/unarchive': archiveRoute(registry, audited, false),
+          'GET /v1/projects/:id/folder': folderRoute(registry, machine),
           'GET /v1/projects/:id/removal': removalPreviewRoute(removal),
-          'DELETE /v1/projects/:id': removeRoute(removal, {
-            record: () => {
-              const gate = uses.gate.current();
-              return gate === undefined ? undefined : async draft => await gate.audit(draft);
-            },
-            log: kernel.log,
-          }),
+          'DELETE /v1/projects/:id': removeRoute(removal, audited),
           ...foldersRoutes(kernel, machine),
-          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
+          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs, confirmations),
+          'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
+            kernel.config.write(PROJECT_SETTINGS_CONFIG, id, { patch: { repos } }),
+          ),
+          ...settingsCopy.routes,
           ...suggested.routes,
           ...files.routes,
-        },
+        }),
         // No watcher (D5): a ferret that stops working in a project, a project registered again or removed refreshes its index.
         subscribers: {
           'ferrets.changed': async change => await files.refresh.ferretChanged(change as FerretChange),
@@ -116,55 +138,29 @@ export const implementProjects = (
             kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
             files.refresh.registered((payload as { id: string }).id);
           },
-          'projects.removed': payload => {
+          'projects.removed': async payload => {
             kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
             files.refresh.removed((payload as { id: string }).id);
+            await settingsCopy.onRemoved((payload as { id: string }).id as ProjectId);
           },
         },
         // The folders a governed device may start a ferret in as an ordinary act (Ferrets reads this, never the registry).
         hooks: {
-          'launch.roots:projects': {
-            roots: async () =>
-              (await registry.list()).flatMap(project => [
-                project.path,
-                ...(project.extraRepos ?? []).map(extra => extra.path),
-              ]),
-            // The repository list is asked by project id; the directory is the one registration recorded, never a caller's.
-            repository: async (project, commonDirectory) => {
-              const found = await registry.find(project as ProjectId);
-              if (found === undefined) return undefined;
-              if (commonDirectory !== undefined && commonDirectory !== found.git?.commonDirectory) {
-                const extra = found.extraRepos?.find(extra => path.join(extra.path, '.git') === commonDirectory);
-                if (extra !== undefined)
-                  return { folder: extra.path, commonDirectory, worktreeGroup: projectGroup(found) };
-                const repo = found.repos?.find(repo => path.join(found.path, repo.path, '.git') === commonDirectory);
-                return repo === undefined
-                  ? undefined
-                  : { folder: path.join(found.path, repo.path), commonDirectory, worktreeGroup: projectGroup(found) };
-              }
-              return found.git === undefined
-                ? undefined
-                : {
-                    folder: found.path,
-                    commonDirectory: found.git.commonDirectory,
-                    worktreeGroup: projectGroup(found),
-                  };
-            },
-          },
+          // A new ferret in an archived project is refused with the way to unarchive it; a resume is not a new ferret.
+          // A damaged projects file refuses the start with a sentence that names the file and the fix.
+          'start.decide': async input =>
+            await startDecision(
+              () => registry.list(),
+              input,
+              folder => machine.gitCommonDirectory(folder),
+            ),
+          'launch.roots:projects': launchRoots(registry, id =>
+            kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+          ),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
           'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },
-        provides: {
-          projects: {
-            list: () => registry.list(),
-            find: id => registry.find(id),
-            register: request => registry.register(request),
-            remove: id => registry.remove(id),
-            mergeConsent: async id => mergeConsentOf(kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
-            settings: async id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
-            setAccounts: (id, accounts) => registry.setAccounts(id, accounts),
-          },
-        },
+        provides: { projects: projectsPort(registry, kernel.config) },
       };
     },
   });

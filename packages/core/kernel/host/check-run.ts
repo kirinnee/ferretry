@@ -9,6 +9,8 @@ import { checkHost, EXIT_CHECK_FAILED, processAlive, tcpProbe } from './check.ts
 import { inEffectConfigReader } from './check-config.ts';
 import { checkDeadlineMs, loadRegistry, runPluginChecks } from './check-plugins.ts';
 import { OLD_RECEIPT_FILE_NAME, oldReceiptsSentence } from './receipts/receipts-db.ts';
+import { type CoreDumpState } from './adapters/core-dumps.ts';
+import { coreDumpCheckLine } from './core-dump-line.ts';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -18,6 +20,8 @@ export interface CheckRun {
   readonly port: number;
   readonly daemonName: string;
   readonly version: string;
+  /** What the kernel says about core dumps right now; absent: no line (a suite that does not ask). `fyd` passes the real read. */
+  readonly coreDumps?: () => CoreDumpState;
   /** Reads the plugin registry. Called only AFTER the home and address lines are out, so a registry that fails to load costs a line, not the verdict. */
   readonly loadImplementations: () => Promise<readonly DaemonImplementation[]>;
 }
@@ -67,6 +71,7 @@ export async function runCheck(run: CheckRun): Promise<number> {
     alive: processAlive,
     say: line => void process.stdout.write(`${line}\n`),
     plugins: async (say, verdict) => {
+      if (run.coreDumps !== undefined) say(coreDumpCheckLine(run.coreDumps()));
       // The file the previous receipt model left is never opened or converted: said once, with what it means. The home and
       // address verdict stands.
       const left = await stat(join(home, OLD_RECEIPT_FILE_NAME)).then(

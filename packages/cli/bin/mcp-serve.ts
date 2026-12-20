@@ -70,7 +70,7 @@ export async function execute(argv: readonly string[]): Promise<number> {
       environment.FY_HOME,
       root.name,
     );
-    const addressing = daemonAddressing(environment, home);
+    const addressing = daemonAddressing(environment, home, binary);
     const restart = restartWaiting(io, binary);
     const surfaces = toolSurfaces(toolDoor);
     const paned = true;

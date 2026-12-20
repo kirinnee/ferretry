@@ -81,13 +81,8 @@ async function boot(at: string, kind: DeclaredKind) {
   return service;
 }
 
-/**
- * Writes `text` as `kind`'s file, boots, and checks the answer; returns what the boot cost as `timed` measured it.
- * Refused with its problems capped — or, for a kind whose schema takes any value there (a settings file), read.
- */
-export async function bootsCapped(kind: DeclaredKind, text: string, timed: Timed): Promise<number> {
-  const at = await homeWith(kind, text);
-  const { ms, value: service } = await timed(() => boot(at, kind));
+/** The answer a boot of a real kind with its hostile text must give: refused with its problems capped, or read. */
+function checkAnswer(service: HostConfig, kind: DeclaredKind): void {
   const status = service.status?.();
   const file = status?.files.find(entry => entry.path === kind.path);
   const issues = (status?.issues ?? []).filter(issue => issue.path === kind.path);
@@ -97,5 +92,38 @@ export async function bootsCapped(kind: DeclaredKind, text: string, timed: Timed
     expect(issues.length).toBeGreaterThan(0);
     expect(issues.length).toBeLessThanOrEqual(MAX_CONFIG_ISSUES + 1);
   }
+}
+
+/**
+ * Writes `text` as `kind`'s file, boots, and checks the answer; returns what the boot cost as `timed` measured it.
+ * Refused with its problems capped — or, for a kind whose schema takes any value there (a settings file), read.
+ */
+export async function bootsCapped(kind: DeclaredKind, text: string, timed: Timed): Promise<number> {
+  const at = await homeWith(kind, text);
+  const { ms, value: service } = await timed(() => boot(at, kind));
+  checkAnswer(service, kind);
   return ms;
+}
+
+/**
+ * `bootsCapped`, `calls` times over ONE claimed home that holds `text`: each call is a whole boot of a fresh host (stopped
+ * between them), so each is the cold read of the same file (the calls of a shape measure within about 20 % of each
+ * other). Returns what each boot cost as `timed` measured it, in order. One claimed home, because claiming one (a
+ * first boot) costs more than the read being measured and is not what is timed.
+ */
+export async function bootsCappedCalls(
+  kind: DeclaredKind,
+  text: string,
+  calls: number,
+  timed: Timed,
+): Promise<readonly number[]> {
+  const at = await homeWith(kind, text);
+  const durations: number[] = [];
+  for (let call = 0; call < calls; call += 1) {
+    const { ms, value: service } = await timed(() => boot(at, kind));
+    checkAnswer(service, kind);
+    durations.push(ms);
+    for (const host of hosts.splice(0)) await host.stop();
+  }
+  return durations;
 }

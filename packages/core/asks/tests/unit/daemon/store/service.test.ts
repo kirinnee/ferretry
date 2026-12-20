@@ -12,6 +12,7 @@ import { failure } from '../../../../contract/testing/v2.ts';
 import { AsksService } from '../../../../daemon/lib/service.ts';
 import { AskUnavailableError, type AsksStorePort } from '../../../../daemon/lib/store/ports.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { write } from '../../../support/daemon/find-rig.ts';
 
 const rigs: AsksRig[] = [];
 afterAll(async () => {
@@ -32,6 +33,47 @@ const ask = (n: number, extra: Partial<RaiseInput> = {}): RaiseInput => ({
 });
 const OWNER = { by: 'host' } as const;
 const PAST = '2026-12-08T12:00:00.500Z' as never;
+
+test('settling the seeding service waits for its own indexer and searches are ready', async () => {
+  const rig = await fresh();
+  rig.secrets.push('fixtureSavedPassword');
+  const api = rig.service().view('plugin-a');
+  const ref = await api.raise(ask(1, { title: 'Quartz fixture', why: 'fixtureSavedPassword' }), { requestId: 'seed' });
+  await rig.service().settled();
+  if (api.search === undefined) throw new Error('the seeding service has no search');
+  const found = await api.search({ q: 'quartz' });
+  expect(found.hits.map(hit => hit.ask.id)).toEqual([ref]);
+  expect(found.partial).toBe(false);
+  expect(found).not.toHaveProperty('building');
+  expect((await api.search({ q: 'fixtureSaved' })).hits).toEqual([]);
+});
+
+test('the start-up kick indexes an ask a crash left marked: no write and no search starts the job', async () => {
+  const rig = await fresh();
+  const api = rig.service().view('plugin-a');
+  // The index was built once (the raise started its job); then an ask is written straight into the table, as the last moments before a stop leave it.
+  await api.raise(ask(1), { requestId: 'built' });
+  await rig.service().settled();
+  await write(rig, [
+    {
+      sql: `INSERT INTO asks (id, kind, title, why, about_kind, raised_by, raiser, raised_at, summary, wording)
+            VALUES (900, 'yesno', 'Quokka crossing', 'why', 'machine', 'daemon', 'plugin-a', '2030-01-01T00:00:00.000Z', 's', 'w')`,
+    },
+  ]);
+  const left = async () => await rig.db().read<{ n: number }>('SELECT count(*) AS n FROM asks_fts_dirty');
+  const before = await left();
+  expect(before.ok && before.value[0]?.n).toBe(1);
+
+  rig.service().kickSearchIndex();
+  await rig.service().settled();
+
+  const after = await left();
+  expect(after.ok && after.value[0]?.n).toBe(0);
+  if (api.search === undefined) throw new Error('the service has no search');
+  const found = await api.search({ q: 'quokka' });
+  expect(found.hits.map(hit => hit.ask.title)).toEqual(['Quokka crossing']);
+  expect(found.partial).toBe(false);
+});
 
 describe('wake', () => {
   test('a snooze that ran out is cleared, the version moves and a change is published; a second wake finds nothing', async () => {
@@ -306,5 +348,80 @@ describe('what a caller is told when the database does not answer', () => {
     expect(new AskUnavailableError({ kind: 'failed', message: 'disk full' }).message).toBe(
       'the asks database failed: disk full',
     );
+  });
+});
+
+describe('closeIfRevision', () => {
+  const FUTURE = '2099-01-01T00:00:00.000Z' as never;
+
+  test('closes the ask open at that revision and says this call consumed it', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    expect(
+      await api.closeIfRevision(ref, seen, { reason: 'withdrawn', note: 'Answered' }, { requestId: 'c1' }),
+    ).toEqual({
+      consumed: true,
+    });
+    const after = await api.show(ref);
+    expect(after?.state).toBe('dismissed');
+    expect(after?.closeReason).toBe('withdrawn');
+  });
+
+  test('refuses a stale revision (the ask was edited since): nothing closes and the ask stays open', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    // Any change to the ask moves its version, as an agenda edit does.
+    await owner.snooze(ref, { until: FUTURE }, { requestId: 's1', ...OWNER });
+    expect(await api.closeIfRevision(ref, seen, { reason: 'withdrawn' }, { requestId: 'c1' })).toEqual({
+      consumed: false,
+    });
+    expect((await api.show(ref))?.state).toBe('open');
+    const now = (await api.show(ref))?.version as number;
+    expect(now).toBeGreaterThan(seen);
+    expect(await api.closeIfRevision(ref, now, { reason: 'withdrawn' }, { requestId: 'c2' })).toEqual({
+      consumed: true,
+    });
+  });
+
+  test('is not consumed by a call that finds the ask already closed, whoever closed it', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    await owner.close(ref, { reason: 'dismissed' }, { requestId: 'o1', ...OWNER });
+    expect(await api.closeIfRevision(ref, seen, { reason: 'withdrawn' }, { requestId: 'c1' })).toEqual({
+      consumed: false,
+    });
+    expect((await api.show(ref))?.closeReason).toBe('dismissed');
+  });
+
+  test('lets exactly one of two racing closes at the same revision consume it', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    const results = await Promise.all([
+      api.closeIfRevision(ref, seen, { reason: 'withdrawn', note: 'yes' }, { requestId: 'c1' }),
+      api.closeIfRevision(ref, seen, { reason: 'dismissed', note: 'no' }, { requestId: 'c2' }),
+    ]);
+    expect(results.filter(result => result.consumed)).toHaveLength(1);
+  });
+
+  test('keeps close’s authority: a caller that did not raise it is refused', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const other = rig.service().view('plugin-b');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    expect(
+      await failure(other.closeIfRevision(ref, seen, { reason: 'withdrawn' }, { requestId: 'x1' })),
+    ).toBeInstanceOf(AskForbiddenError);
+    expect((await api.show(ref))?.state).toBe('open');
   });
 });
