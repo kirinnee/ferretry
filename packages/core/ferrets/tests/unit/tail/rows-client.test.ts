@@ -136,12 +136,12 @@ describe('the rows client', () => {
     expect(r.started[0]?.posted[0]).toMatchObject({ op: 'version', file: '/db', identity: 'obj:/db', key: '1' });
     r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 4));
     expect(await asked).toEqual({ ok: true, value: 4 });
-    const polled = source.poll(request);
+    const polled = source.poll(request, undefined);
     await posted();
     const second = r.started[0]?.posted[1];
     expect(second).toMatchObject({ op: 'poll', descriptor, request, identity: 'obj:/db' });
     r.started[0]?.reply(answer(second?.id ?? 0, { ok: true, rows: [], truncated: false }));
-    expect(await polled).toEqual({ ok: true, value: { ok: true, rows: [], truncated: false } });
+    expect(await polled).toEqual({ ok: true, value: { ok: true, rows: [], truncated: false, identity: 'obj:/db' } });
     expect(r.started).toHaveLength(1);
   });
 
@@ -151,7 +151,7 @@ describe('the rows client', () => {
     r.fence.set('/db', 'missing');
     expect(await source.version()).toEqual({ ok: false, error: 'missing' });
     r.fence.set('/db', 'unreadable');
-    expect(await source.poll(request)).toEqual({ ok: false, error: 'unreadable' });
+    expect(await source.poll(request, undefined)).toEqual({ ok: false, error: 'unreadable' });
     r.fence.set('/db', 'throws');
     expect(await source.version()).toEqual({ ok: false, error: 'unreadable' });
     expect(r.started).toHaveLength(0);
@@ -168,7 +168,7 @@ describe('the rows client', () => {
     await posted();
     r.started[0]?.reply(answer(r.started[0].posted[1]?.id ?? 0, null));
     expect(await b).toEqual({ ok: false, error: 'unreadable' });
-    const c = source.poll(request);
+    const c = source.poll(request, undefined);
     await posted();
     r.started[0]?.reply(answer(r.started[0].posted[2]?.id ?? 0, 3));
     expect(await c).toEqual({ ok: false, error: 'unreadable' });
@@ -445,5 +445,37 @@ describe('the proof is inside the deadline, and is made again for a request post
     await first;
     expect(await second).toEqual({ ok: false, error: 'missing' });
     expect(r.started[1]?.posted ?? []).toHaveLength(0);
+  });
+});
+
+describe('the object a poll expects', () => {
+  test('a poll answers the object the fence proved it on', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const answered = source.poll(request, 'obj:/db');
+    await posted();
+    const post = r.started[0]?.posted[0];
+    r.started[0]?.reply(answer(post?.id ?? 0, { ok: true, rows: [], truncated: false, scan: {} }));
+    expect(await answered).toEqual({
+      ok: true,
+      value: { ok: true, rows: [], truncated: false, scan: {}, identity: 'obj:/db' },
+    });
+  });
+
+  test('a name that now means another object than the one the position was taken on is `replaced`, and nothing is posted', async () => {
+    const r = rig({ auto: true });
+    const source = r.client.source('/db', descriptor);
+    expect(await source.poll(request, 'obj:other')).toEqual({ ok: false, error: 'replaced' });
+    expect(r.started.flatMap(thread => thread.posted)).toEqual([]);
+  });
+
+  test('no expectation (a first read, a fresh start) accepts whatever the fence proves', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const answered = source.poll(request, undefined);
+    await posted();
+    expect(r.started[0]?.posted[0]).toMatchObject({ op: 'poll', identity: 'obj:/db' });
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, { ok: true, rows: [], truncated: false, scan: {} }));
+    expect((await answered).ok).toBe(true);
   });
 });

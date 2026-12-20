@@ -28,7 +28,14 @@ import type { Tap } from './taps.ts';
 export interface RowsSource {
   /** `PRAGMA data_version`: moves whenever another connection commits. */
   version(): Promise<Result<number, RowsFailure>>;
-  poll(request: PollRequest): Promise<Result<Extract<PollRead, { ok: true }>, RowsFailure>>;
+  /**
+   * One poll. `expect` is the object the position being used was taken on (the proved device and inode): a name that now means
+   * another one answers `replaced` and nothing is read. The answer names the object it was read from.
+   */
+  poll(
+    request: PollRequest,
+    expect: string | undefined,
+  ): Promise<Result<Extract<PollRead, { ok: true }> & { readonly identity: string }, RowsFailure>>;
   /** Lets go of the file (at detach, at a ferret's end and before its home is deleted). Resolves when it is released. */
   close(): Promise<void>;
 }
@@ -101,43 +108,78 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
     if (said.ok) deps.onIngest();
   };
 
-  /** Every failure is a state; a replaced database starts the translator afresh; an unreadable one is also said in the log. */
-  const fail = async (error: RowsFailure): Promise<void> => {
-    if (error === 'replaced') {
-      fresh = true;
-      readAt = undefined;
-    }
-    state = stateOf(error);
-    if (error === 'unreadable') await reportLost();
+  /**
+   * A database that is not the one the position was taken on (another object, or another session): ONE gap row, `source-rotated`,
+   * clears the translator's cursor and the position in the same step and gives the incident its number; the next read is the NEW
+   * source from its first row. Without the row being taken nothing is cleared, and the next look says it again.
+   */
+  const rotate = async (): Promise<boolean> => {
+    const held = decodeReader(deps.runtime.reader('protocol'));
+    const incident = held.incident + 1;
+    const said = await deps.runtime.ingest({
+      input: {
+        source: 'protocol',
+        events: [],
+        lost: { why: 'source-unreadable' },
+        incident,
+        reader: encodeReader({ scan: {}, incident, open: false, session: deps.session(target) }),
+      },
+      cursor: '',
+    });
+    if (!said.ok) return false;
+    readAt = undefined;
+    deps.onIngest();
+    return true;
   };
 
-  const read = async (version: number): Promise<'done' | 'more' | 'failed'> => {
+  /** Every failure is a state; a replaced database is rotated; an unreadable one is also said in the log. True when a rotation was taken. */
+  const fail = async (error: RowsFailure): Promise<boolean> => {
+    state = stateOf(error);
+    if (error === 'unreadable') await reportLost();
+    return error === 'replaced' && (await rotate());
+  };
+
+  const read = async (version: number): Promise<'done' | 'more' | 'failed' | 'rotated'> => {
     const cursor = deps.runtime.cursor('protocol');
     const plan = deps.half.plan(fresh ? undefined : cursor);
     // Where the forward read goes on from is the tap's own state, saved with the ingest and never inside the translator's cursor.
     const held = decodeReader(deps.runtime.reader('protocol'));
     // A fresh read starts from the first row, but the number of incidents only goes up.
     const reader = fresh ? { ...EMPTY_READER, incident: held.incident } : held;
-    const polled = await source.poll({
-      session: deps.session(target),
-      scan: reader.scan,
-      overlapMs: OVERLAP_MS,
-      overlapRows: OVERLAP_ROWS,
-      openMessages: plan.openMessages,
-      pageRows: PAGE_ROWS,
-      capRows: CAP_ROWS,
-    });
-    if (!polled.ok) {
-      await fail(polled.error);
+    const session = deps.session(target);
+    // A position that belongs to another session is no position of this one.
+    if (!fresh && held.session !== undefined && held.session !== session) {
+      if (await rotate()) return 'rotated';
+      state = 'waiting';
       return 'failed';
     }
+    const polled = await source.poll(
+      {
+        session,
+        scan: reader.scan,
+        overlapMs: OVERLAP_MS,
+        overlapRows: OVERLAP_ROWS,
+        openMessages: plan.openMessages,
+        pageRows: PAGE_ROWS,
+        capRows: CAP_ROWS,
+      },
+      // The position belongs to the object it was taken on: a name that means another one now is not read from it.
+      reader.db,
+    );
+    if (!polled.ok) return (await fail(polled.error)) ? 'rotated' : 'failed';
     const events = deps.half.events(polled.value.rows);
     const ingested = await deps.runtime.ingest({
       // The position moves only with an ingest the tail took: a failed one leaves it where it was, and the same rows come again.
       input: {
         source: 'protocol',
         events: events as readonly never[],
-        reader: encodeReader({ ...reader, scan: polled.value.scan, open: false }),
+        reader: encodeReader({
+          ...reader,
+          scan: polled.value.scan,
+          open: false,
+          db: polled.value.identity,
+          session,
+        }),
       },
       ...(fresh ? { cursor: '' } : {}),
     });
@@ -156,11 +198,19 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   const look = async (): Promise<void> => {
     // A read that stopped at the cap left rows behind: the next read is due whatever the version says.
     let more = false;
+    // A source that turned out to be another one is rotated once a look, and its first read follows at once.
+    let rotated = false;
     for (let reads = 0; reads < MAX_READS_PER_PASS && !stopped; ) {
       const version = await source.version();
       if (!version.ok) {
-        await fail(version.error);
-        return;
+        // Once rotated this look, a source that still answers `replaced` waits for the next one.
+        if (rotated) {
+          state = stateOf(version.error);
+          return;
+        }
+        if (!(await fail(version.error))) return;
+        rotated = true;
+        continue;
       }
       const plan = deps.half.plan(fresh ? undefined : deps.runtime.cursor('protocol'));
       const due =
@@ -175,6 +225,10 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       }
       reads += 1;
       const result = await read(version.value);
+      if (result === 'rotated' && !rotated) {
+        rotated = true;
+        continue;
+      }
       if (result !== 'more') return;
       more = true;
     }
@@ -251,7 +305,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       const version = await source.version().catch(() => undefined);
       if (version === undefined) return false;
       if (!version.ok) {
-        await fail(version.error);
+        if (await fail(version.error)) continue;
         return version.error === 'missing';
       }
       const result = await read(version.value);

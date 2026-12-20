@@ -38,27 +38,33 @@ function source(name: string, log: string[]) {
     scan: {} as Scan,
     failure: undefined as RowsFailure | undefined,
     closed: 0,
+    /** The object the database is (what the host's fence proves); a poll that expects another is a replacement. */
+    identity: 'obj:1',
   };
   const polls: PollRequest[] = [];
+  const expects: (string | undefined)[] = [];
   const made: RowsSource = {
     version: async (): Promise<Result<number, RowsFailure>> =>
       state.failure === undefined ? ok(state.version) : err(state.failure),
-    poll: async request => {
+    poll: async (request, expect) => {
       polls.push(request);
+      expects.push(expect);
       log.push(`poll ${name}`);
       if (state.failure !== undefined) return err(state.failure);
+      if (expect !== undefined && expect !== state.identity) return err('replaced');
       return ok({
         ok: true,
         rows: state.rows,
         truncated: state.truncated.shift() ?? false,
         scan: state.scan,
-      } satisfies Polled);
+        identity: state.identity,
+      } satisfies Polled & { identity: string });
     },
     close: async () => {
       state.closed += 1;
     },
   };
-  return { state, polls, made };
+  return { state, polls, expects, made };
 }
 
 function rig(
@@ -113,7 +119,7 @@ function rig(
         });
         const result = options.ingest?.() ?? ok({});
         if (result.ok) {
-          held = 'after-ingest';
+          held = input.cursor ?? 'after-ingest';
           if (reader !== undefined) saved = reader;
         }
         return result as never;
@@ -162,7 +168,12 @@ describe('the rows tap', () => {
         capRows: CAP_ROWS,
       },
     ]);
-    expect(r.ingests).toEqual([{ events: ['m1', 'm2'], reader: encodeReader({ scan: {}, incident: 0, open: false }) }]);
+    expect(r.ingests).toEqual([
+      {
+        events: ['m1', 'm2'],
+        reader: encodeReader({ scan: {}, incident: 0, open: false, db: 'obj:1', session: 'ses_a' }),
+      },
+    ]);
     expect(r.ingested()).toBe(1);
     expect(r.tap.state()).toBe('idle');
     expect(r.planned[0]).toBe('held-cursor');
@@ -284,6 +295,89 @@ describe('where the read of the tables goes on from is the tap’s own position'
   });
 });
 
+describe('the position belongs to ONE database and ONE session', () => {
+  const saved = (extra: object = {}) =>
+    encodeReader({
+      scan: { messages: [9000, 'm9'] },
+      incident: 0,
+      open: false,
+      db: 'obj:1',
+      session: 'ses_a',
+      ...extra,
+    });
+
+  test('a read that works saves the object it read and the session it asked for', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    expect(decodeReader(r.ingests[0]?.reader)).toMatchObject({ db: 'obj:1', session: 'ses_a' });
+  });
+
+  test('the next poll expects the object the last read was of', async () => {
+    const r = rig({ saved: saved() });
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.first().expects).toEqual(['obj:1']);
+    expect(r.first().polls[0]?.scan).toEqual({ messages: [9000, 'm9'] });
+  });
+
+  test('a database that is another object now: a gap row (source-rotated, cursor and position cleared), then the NEW one from its first row', async () => {
+    const r = rig({ saved: saved() });
+    r.first().state.identity = 'obj:2';
+    r.tap.poke();
+    await r.tap.settled();
+    const lost = r.ingests.find(ingest => ingest.lost !== undefined);
+    expect(lost).toMatchObject({ events: [], lost: { why: 'source-unreadable' }, cursor: '', incident: 1 });
+    expect(decodeReader(lost?.reader)).toEqual({ scan: {}, incident: 1, open: false, session: 'ses_a' });
+    // The old position is never used on the new database.
+    expect(r.first().polls.map(poll => poll.scan)).toEqual([{ messages: [9000, 'm9'] }, {}]);
+    expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ db: 'obj:2', session: 'ses_a' });
+    expect(r.first().expects.at(-1)).toBeUndefined();
+  });
+
+  test('the same database but another session (a restart that bound a new one): the same gap row and a read from the start of the new session', async () => {
+    const r = rig({ saved: saved({ session: 'ses_old' }) });
+    r.tap.poke();
+    await r.tap.settled();
+    const lost = r.ingests.find(ingest => ingest.lost !== undefined);
+    expect(lost).toMatchObject({ cursor: '', incident: 1 });
+    expect(r.first().polls.map(poll => poll.scan)).toEqual([{}]);
+    expect(r.first().polls[0]?.session).toBe('ses_a');
+    expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ db: 'obj:1', session: 'ses_a' });
+  });
+
+  test('a second rotation is a second gap row (its incident is the next number)', async () => {
+    const r = rig({ saved: saved() });
+    r.first().state.identity = 'obj:2';
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.identity = 'obj:3';
+    r.first().state.version = 2;
+    await r.advance(LOOK_MS);
+    expect(r.ingests.filter(ingest => ingest.lost !== undefined).map(ingest => ingest.incident)).toEqual([1, 2]);
+  });
+
+  test('a log that does not take the rotation marker keeps the old position unused: the next look says it again, and never reads on', async () => {
+    let down = true;
+    const r = rig({ saved: saved(), ingest: () => (down ? err({ kind: 'masks-unavailable' }) : ok({})) });
+    r.first().state.identity = 'obj:2';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.ingests.filter(ingest => ingest.lost === undefined)).toEqual([]);
+    down = false;
+    await r.advance(LOOK_MS);
+    expect(r.ingests.at(-1)?.lost).toBeUndefined();
+    expect(r.ingests.filter(ingest => ingest.lost !== undefined)).toHaveLength(2);
+  });
+
+  test('a first read (no saved position) is no rotation: no gap row', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.ingests.filter(ingest => ingest.lost !== undefined)).toEqual([]);
+  });
+});
+
 describe('every incident has a number of its own', () => {
   const incidents = (r: ReturnType<typeof rig>) =>
     r.ingests.filter(ingest => ingest.lost !== undefined).map(ingest => ingest.incident);
@@ -302,7 +396,9 @@ describe('every incident has a number of its own', () => {
     r.first().state.version = 2;
     await r.advance(LOOK_MS);
     expect(incidents(r)).toEqual([1, 2]);
-    expect(r.ingests.at(-1)?.reader).toBe(encodeReader({ scan: {}, incident: 2, open: true }));
+    expect(r.ingests.at(-1)?.reader).toBe(
+      encodeReader({ scan: {}, incident: 2, open: true, db: 'obj:1', session: 'ses_a' }),
+    );
   });
 
   test('the same incident is said once, and the number is kept in the saved state, not in memory', async () => {
@@ -322,7 +418,7 @@ describe('every incident has a number of its own', () => {
     expect(incidents(r)).toEqual([8]);
   });
 
-  test('a replaced position (a fresh read) never resets the number', async () => {
+  test('a rotation is an incident too, and the number never goes back', async () => {
     const r = rig({ saved: encodeReader({ scan: { messages: [1, 'a'] }, incident: 4, open: false }) });
     r.tap.poke();
     await r.tap.settled();
@@ -330,7 +426,7 @@ describe('every incident has a number of its own', () => {
     await r.advance(LOOK_MS);
     r.first().state.failure = 'unreadable';
     await r.advance(LOOK_MS);
-    expect(incidents(r)).toEqual([5]);
+    expect(incidents(r)).toEqual([5, 6]);
   });
 });
 
@@ -369,19 +465,21 @@ describe('what goes wrong is a state, then it recovers', () => {
     expect(r.tap.state()).toBe('waiting');
   });
 
-  test('a replaced database starts the translator afresh: no plan from the old cursor, and an empty cursor on the ingest', async () => {
+  test('a replaced database starts the translator afresh: one gap row clears the cursor, and the next read plans from nothing', async () => {
     const r = rig();
     r.tap.poke();
     await r.tap.settled();
     r.first().state.failure = 'replaced';
     await r.advance(LOOK_MS);
     expect(r.tap.state()).toBe('waiting');
+    const lost = r.ingests.filter(ingest => ingest.lost !== undefined);
+    expect(lost).toHaveLength(1);
+    expect(lost[0]?.cursor).toBe('');
     r.first().state.failure = undefined;
     await r.advance(LOOK_MS);
-    expect(r.planned.at(-1)).toBeUndefined();
-    expect(r.ingests.at(-1)?.cursor).toBe('');
-    await r.advance(SAFETY_MS);
+    expect(r.planned.at(-1)).toBe('');
     expect(r.ingests.at(-1)?.cursor).toBeUndefined();
+    expect(r.tap.state()).toBe('idle');
   });
 
   test('a replacement noticed by the poll itself is handled the same way', async () => {
@@ -397,8 +495,9 @@ describe('what goes wrong is a state, then it recovers', () => {
     };
     r.tap.poke();
     await r.tap.settled();
-    await r.advance(LOOK_MS);
-    expect(r.ingests.at(-1)?.cursor).toBe('');
+    expect(r.ingests.find(ingest => ingest.lost !== undefined)?.cursor).toBe('');
+    // The new source is read in the same look, from its first row.
+    expect(r.ingests.at(-1)?.lost).toBeUndefined();
   });
 
   test('a translator that refuses is stuck; a log that is down is waiting', async () => {
@@ -507,12 +606,15 @@ describe('following another session, draining, stopping', () => {
     expect(r.ingests.at(-1)).toEqual({
       events: [],
       cursor: '',
-      reader: encodeReader({ scan: {}, incident: 0, open: false }),
+      reader: encodeReader({ scan: {}, incident: 0, open: false, db: 'obj:1', session: 'ses_b' }),
     });
     next.state.rows = [row('new')];
     next.state.version = 9;
     await r.advance(LOOK_MS);
-    expect(r.ingests.at(-1)).toEqual({ events: ['new'], reader: encodeReader({ scan: {}, incident: 0, open: false }) });
+    expect(r.ingests.at(-1)).toEqual({
+      events: ['new'],
+      reader: encodeReader({ scan: {}, incident: 0, open: false, db: 'obj:1', session: 'ses_b' }),
+    });
   });
 
   test('drain reads to the end: true when whole, false when the read failed, true when there is no file to read', async () => {

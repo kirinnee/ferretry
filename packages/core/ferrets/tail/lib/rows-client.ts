@@ -251,10 +251,23 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
           const reply = await call(key, proved, identity => ({ op: 'version', file, identity }));
           return reply?.ok === true && typeof reply.value === 'number' ? ok(reply.value) : err(failure(reply));
         },
-        poll: async (request: PollRequest): Promise<Result<Extract<PollRead, { ok: true }>, RowsFailure>> => {
-          const reply = await call(key, proved, identity => ({ op: 'poll', file, identity, descriptor, request }));
+        poll: async (
+          request: PollRequest,
+          expect: string | undefined,
+        ): Promise<Result<Extract<PollRead, { ok: true }> & { readonly identity: string }, RowsFailure>> => {
+          // The object the last post was proved on: what the answer was read from (a post again proves again).
+          let read = '';
+          // Every proof, the first and each made again, is held to the object the caller's position was taken on.
+          const same = async (): Promise<Result<string, RowsFailure>> => {
+            const proof = await proved();
+            return proof.ok && expect !== undefined && proof.value !== expect ? err('replaced') : proof;
+          };
+          const reply = await call(key, same, identity => {
+            read = identity;
+            return { op: 'poll', file, identity, descriptor, request };
+          });
           return reply?.ok === true && typeof reply.value === 'object' && reply.value !== null
-            ? ok(reply.value)
+            ? ok({ ...reply.value, identity: read })
             : err(failure(reply));
         },
         close: async () => {
