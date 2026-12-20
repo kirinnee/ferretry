@@ -46,7 +46,7 @@ export interface TailSupervisor {
 }
 
 export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
-  /** What the host was last told, per ferret. Forgotten when the link goes: the host may have lost it. */
+  /** The mirror's desired set, kept even while the host is down. The mirror replays it on each link. */
   const told = new Map<string, string>();
   let chain: Promise<void> = Promise.resolve();
   const then = (work: () => Promise<void>): void => {
@@ -54,7 +54,6 @@ export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
   };
 
   const reconcile = async (): Promise<void> => {
-    if (!deps.mirror.linked()) return;
     const wanted = new Map(deps.roster.list().map(item => [item.ferretId, item]));
     for (const ferret of [...told.keys()].filter(held => !wanted.has(held))) {
       told.delete(ferret);
@@ -75,13 +74,12 @@ export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
       then(async () => {
         if (state !== 'up') {
           deps.mirror.unlink();
-          told.clear();
           return;
         }
         // Whole or not, the link is up: a ferret the roster names is attached either way, and one that could not be caught up, or
         // that the host did not take, is tried again by the mirror itself (it remembers the attachment).
-        await deps.mirror.link(deps.peer());
         await reconcile();
+        await deps.mirror.link(deps.peer());
       }),
     settled: () => chain,
     stop: () => {

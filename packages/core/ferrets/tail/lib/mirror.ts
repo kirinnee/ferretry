@@ -80,6 +80,8 @@ export interface TailMirror {
   detach(ferret: string): Promise<void>;
   registers(ferret: string): RegisterSnapshot | undefined;
   linked(): boolean;
+  /** Retained state counts for lifecycle diagnostics; no transcript content. */
+  retained(): { following: number; detached: number; parked: number; lanes: number };
 }
 
 /** One link, by identity: a link that is replaced is another object even when the same peer is given again. */
@@ -479,7 +481,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       // The host still tails what the daemon let go (a detach that never reached it): it is told again below, never kept.
       if (gone.has(item.ferretId)) continue;
       const entry = entryOf(item.ferretId);
-      entry.confirmed = link;
+      // Resume names no file: only an attach can confirm the desired transcript on this link.
+      if (entry.attach === undefined) entry.confirmed = link;
       learn(item.ferretId, entry, item.registers, true);
       heads.set(item.ferretId, { epoch: item.epoch, seq: item.seq });
     }
@@ -653,5 +656,6 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     linked: () => current !== undefined,
+    retained: () => ({ following: ferrets.size, detached: gone.size, parked: parked.size, lanes: lanes.size }),
   };
 }
