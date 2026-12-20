@@ -111,7 +111,8 @@ export const abandonedRoots = (base: string, status: typeof ownerStatus = ownerS
 /**
  * `$1` bun, `$2` this folder, `$3` the root, `$4` the owner's pid, `$5` its start time, `$6` keep or delete, `$7` the
  * record, `$8` the process table the owner was recorded in. A root that went away with its owner was swept by it. The
- * record is removed last, so a sweep cut short is done again by the next run.
+ * record is removed last, so a sweep cut short is done again by the next run. A sweep that fails, is refused or leaves
+ * something alone for want of proof keeps BOTH the root and the record.
  *
  * `status` answers running, gone or unknown, and only `gone` sweeps: it mirrors `ownerStatus` in `process-identity.ts`
  * (the same table, "no such process" or another start time is gone, anything it cannot read is unknown). A watcher that
@@ -161,8 +162,10 @@ while :; do
   sleep ${String(WATCH_SECONDS)} || exit 1
 done
 if [ -d "$3" ] && [ ! -L "$3" ]; then
-  "$1" "$2/tmux-sweep.ts" "$3"
-  "$1" "$2/leak-sweep.ts" --owner-gone "$3"
+  swept=yes
+  "$1" "$2/tmux-sweep.ts" "$3" || swept=no
+  "$1" "$2/leak-sweep.ts" --owner-gone "$3" || swept=no
+  [ "$swept" = yes ] || exit 0
   [ "$6" = delete ] && rm -rf -- "$3"
 fi
 rm -f -- "$7"`;

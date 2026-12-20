@@ -10,7 +10,10 @@
  * HOW A PROCESS IS KNOWN TO BE THIS RUN'S. `scripts/test/swept.sh` points `TMPDIR` at a root this run
  * alone owns, and every child a test spawns inherits it. So a process whose environment carries
  * `TMPDIR=<root>` belongs to this run, whatever its parent became after a double fork. That is read
- * from `/proc/<pid>/environ`, which only Linux has; elsewhere the sweep says it is skipping and passes.
+ * from `/proc/<pid>/environ`, which only Linux has. Elsewhere there is no native source for a process's arguments AND its
+ * identity (a `ps` line loses the argument boundaries), so this sweep leaves every process alone and says so, as the
+ * boot inspector of Browsers' profile store does; asked to sweep a killed run there (`--owner-gone`) it exits
+ * {@link LEFT_ALONE}, and the run's root and record are kept.
  *
  * A GRACE, NOT A RACE. Some programs end a moment after their parent (Chrome's crash handler). A
  * process is reported only if it is still running after {@link GRACE_MS}; then it is sent SIGTERM, and
@@ -26,16 +29,16 @@
  * the path inside THIS root, compared as a whole path against the root exactly as written and as the file system
  * resolves it (a daemon gives its Chrome an environment of its own, so `TMPDIR` is not on it). Never a name that merely
  * contains the root's basename, never a program that was only handed a path, and only for a root that THIS user made as a
- * real folder and still holds the owner record of (`ownedRoot`): the marker. What that cannot reach is a gap: where there is no `/proc`, a daemon or
- * Bun child that does not run a browser is not found, and a tmux server is the tmux sweep's alone.
+ * real folder and still holds the owner record of (`ownedRoot`): the marker. A tmux server is the tmux sweep's alone.
  *
  * Usage: `leak-sweep.ts [--fail-on-leak] [--owner-gone] [--exit-status <status>] <root>` — prints one line per process
- * it kills, exits 1 with `--fail-on-leak` when it killed any and the command itself had passed.
+ * it kills, exits 1 with `--fail-on-leak` when it killed any and the command itself had passed, and {@link LEFT_ALONE} when
+ * an `--owner-gone` sweep could not prove what it would have to signal.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, resolve, sep } from 'node:path';
 import { ownedRoot } from './leak-watch.ts';
-import { type Identified, signalIfSame, startOf, stillRuns } from './process-identity.ts';
+import { type Identified, processTable, signalIfSame, startOf, stillRuns, type TableRow } from './process-identity.ts';
 import { deathSignal } from './tmux-sweep.ts';
 
 /** How long a straggler may take to end on its own before it counts as leaked. */
@@ -43,6 +46,8 @@ const GRACE_MS = 5_000;
 /** How long SIGTERM is given before SIGKILL. */
 const TERM_MS = 2_000;
 const POLL_MS = 100;
+/** The exit of a killed run's sweep that left something alone for want of proof: the run's root and record are kept. */
+export const LEFT_ALONE = 3;
 
 export interface LeakedProcess extends Identified {
   readonly args: string;
@@ -133,35 +138,23 @@ const uidOf = (pid: number): number | undefined => {
   return given === undefined ? undefined : Number(given);
 };
 
-function commandLines(procfs: boolean): readonly (CommandLine & { readonly start: string })[] {
-  if (procfs)
-    return readdirSync('/proc')
-      .filter(entry => /^\d+$/u.test(entry))
-      .flatMap(entry => {
-        const pid = Number(entry);
-        const before = startOf(pid);
-        if (before === undefined) return [];
-        const words = (read(`/proc/${entry}/cmdline`) ?? '').split('\0');
-        const uid = uidOf(pid);
-        // The same process throughout: a pid reused between the reads is not a line of either.
-        return startOf(pid) === before
-          ? [{ pid, start: before, ...(uid === undefined ? {} : { uid }), program: basename(words[0] ?? ''), words }]
-          : [];
-      });
-  const ps = (...args: string[]) =>
-    Bun.spawnSync(['/bin/ps', ...args], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
-  // Only a command that CARRIES the flag is looked at, one at a time: an argument may hold a line break.
-  return ps('-A', '-o', 'pid=,uid=,comm=')
-    .split('\n')
-    .flatMap(row => {
-      const [, pid, uid, program] = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(row) ?? [];
-      if (pid === undefined || uid === undefined || program === undefined) return [];
-      const words = ps('-ww', '-o', 'args=', '-p', pid).split(/\s+/u);
-      const start = words.some(word => word.startsWith(PROFILE_FLAG)) ? startOf(Number(pid)) : undefined;
-      return start === undefined
-        ? []
-        : [{ pid: Number(pid), uid: Number(uid), start, program: basename(program), words }];
-    });
+/**
+ * The command lines the weaker mark may judge: only those the host gives as an argument LIST with the identity read
+ * beside it. A row with only a flattened line proves no argument, so it is nobody's to signal.
+ */
+export function commandLines(
+  table: readonly TableRow[],
+  owner: (pid: number) => number | undefined = uidOf,
+  started: (pid: number) => string | undefined = startOf,
+): readonly (CommandLine & { readonly start: string })[] {
+  return table.flatMap(({ pid, start, words }) => {
+    if (words === undefined) return [];
+    const uid = owner(pid);
+    // The same process throughout: a pid reused since the row was read lends it nobody's user id.
+    return started(pid) === start
+      ? [{ pid, start, ...(uid === undefined ? {} : { uid }), program: basename(words[0] ?? ''), words }]
+      : [];
+  });
 }
 
 /** This process and every ancestor: the sweep, `swept.sh` and whatever started it. */
@@ -184,10 +177,12 @@ const settle = async (targets: readonly Identified[], withinMs: number) => {
     await Bun.sleep(POLL_MS);
 };
 
-/** Signals each target that is still the process it was found as, read again right before its own signal. */
-const signal = (targets: readonly Identified[], name: 'SIGTERM' | 'SIGKILL') => {
-  for (const target of targets) signalIfSame(target, name);
-};
+/**
+ * Signals each target that is still the process it was found as, read again right before its own signal. Answers whether
+ * every target could be told: `false` when one could not be read, and so was left alone.
+ */
+const signal = (targets: readonly Identified[], name: 'SIGTERM' | 'SIGKILL'): boolean =>
+  targets.map(target => signalIfSame(target, name)).every(outcome => outcome !== 'unknown');
 
 async function main(args: readonly string[]): Promise<number> {
   const failOnLeak = args.includes('--fail-on-leak');
@@ -211,10 +206,11 @@ async function main(args: readonly string[]): Promise<number> {
     console.error(`❌ ${root} is not a run root made by swept.sh — nothing was killed`);
     return 2;
   }
-  const procfs = existsSync('/proc/self/environ');
-  if (!procfs && !ownerGone) {
-    console.error(`⏭️  process leak sweep skipped: no /proc on ${process.platform} (tmux-sweep.ts still ran)`);
-    return 0;
+  if (!existsSync('/proc/self/environ')) {
+    console.error(
+      `⏭️  process leak sweep skipped: no /proc on ${process.platform}, so no process's arguments and identity can be proven; all are left alone (tmux-sweep.ts still ran)`,
+    );
+    return ownerGone ? LEFT_ALONE : 0;
   }
   // The fallback signals by command line, so it needs the root to be provably this user's run root, not just a matching name.
   if (ownerGone && !ownedRoot(root)) {
@@ -222,11 +218,11 @@ async function main(args: readonly string[]): Promise<number> {
     return 2;
   }
   const ancestors = ancestorsOfSelf();
-  const marked = procfs ? processesUnder(root, ancestors) : [];
+  const marked = processesUnder(root, ancestors);
   const names = rootNames(root);
   const me = process.getuid?.();
   const named: LeakedProcess[] = ownerGone
-    ? commandLines(procfs)
+    ? commandLines(processTable())
         .filter(line => !ancestors.has(line.pid) && namesRoot(line, names, me))
         .map(line => ({ pid: line.pid, start: line.start, args: line.words.join(' ') }))
     : [];
@@ -235,9 +231,10 @@ async function main(args: readonly string[]): Promise<number> {
   await settle(leaked, GRACE_MS);
   leaked = leaked.filter(row => stillRuns(row));
   if (leaked.length === 0) return 0;
-  signal(leaked, 'SIGTERM');
+  const termed = signal(leaked, 'SIGTERM');
   await settle(leaked, TERM_MS);
-  signal(leaked, 'SIGKILL');
+  const told = signal(leaked, 'SIGKILL') && termed;
+  if (ownerGone && !told) return LEFT_ALONE;
   for (const row of leaked) console.error(`🧹 killed leaked process ${String(row.pid)}: ${row.args.slice(0, 300)}`);
   const died = exitStatus === undefined ? undefined : deathSignal(exitStatus);
   if (died !== undefined) {

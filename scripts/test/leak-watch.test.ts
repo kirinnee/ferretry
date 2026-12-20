@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { namesRoot, rootNames } from './leak-sweep.ts';
+import { commandLines, namesRoot, rootNames } from './leak-sweep.ts';
 import { abandonedRoots, ownedRoot, recordsFolder, startOf, STATUS, startWatcher, watchRun } from './leak-watch.ts';
 import { namespaceToken } from './process-identity.ts';
 
@@ -190,6 +190,26 @@ describe('what may be swept', () => {
     expect(named(me, 'bun', 'run.ts', `${root}/home`)).toBe(false);
     expect(named(me, 'zsh', '-c', 'chrome', `${root}/x`)).toBe(false);
     expect(named(me, 'claude', `${root}/profile`)).toBe(false);
+  });
+
+  test('a command line with no argument list names nothing: a flattened line proves no argument', () => {
+    const args = 'chrome --user-data-dir=/tmp/fyt.aaaaaa/profile';
+    const native = { pid: 5, ppid: 1, start: 's', args, words: args.split(' ') };
+    const flat = { pid: 6, ppid: 1, start: 's', args };
+    const lines = commandLines(
+      [native, flat],
+      () => 1000,
+      () => 's',
+    );
+    expect(lines.map(line => line.pid)).toEqual([5]);
+    // A pid that is another process by now is no line either.
+    expect(
+      commandLines(
+        [native],
+        () => 1000,
+        () => 'other',
+      ),
+    ).toEqual([]);
   });
 
   test('the names a root has are exactly as written and as the file system resolves it', () => {
