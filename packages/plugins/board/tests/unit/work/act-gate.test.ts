@@ -112,3 +112,16 @@ test('a plan without its revision holds new starts; a task no longer failed is n
   await r.dispatcher.run({ plan: null, kept: [], closed: [] }, ['F2']);
   expect(r.stops).toEqual([]);
 });
+
+test('a deadline passing during asynchronous preparation holds the effect at the same gate', async () => {
+  const target = named('F2', { deadline: '2026-10-30T10:00:00.000Z' });
+  const read = { ...snapshot(), tasks: [target], eligible: [target] };
+  const refused: string[] = [];
+  const gate = new ActGate(
+    { enabled: () => true, now: () => '2026-10-30T10:01:00.000Z', snapshot: async () => read },
+    1,
+    (_id, why) => refused.push(why),
+  );
+  expect(await gate.act(target, async () => true)).toBeUndefined();
+  expect(refused[0]).toContain('deadline passed');
+});

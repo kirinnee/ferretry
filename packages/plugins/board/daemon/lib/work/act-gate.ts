@@ -1,4 +1,7 @@
 /** Every dispatch effect crosses this gate AFTER its preparation: one whole snapshot, then the effective switch, then the effect. */
+import { InstantSchema } from '@ferretry/std';
+import { isWorkTask } from './to-scheduler.ts';
+import { pastDeadline } from './deadline.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { RoundRole, Task, TaskId } from '../../../contract/index.ts';
 import type { BoardIndex, WriteGuard } from '../board/index.ts';
@@ -46,6 +49,7 @@ export class ActGate {
   constructor(
     private readonly ports: {
       readonly enabled: () => boolean;
+      readonly now?: () => string;
       readonly snapshot: (task: TaskId) => Promise<WorkSnapshot>;
     },
     private revision: number | undefined,
@@ -79,6 +83,13 @@ export class ActGate {
       why = 'the board changed since the plan';
     else if (!sameDispatchTask(current, task)) why = 'the task changed before the effect';
     else if (task.work?.stage === 'work' && openNonCardBlocks(task).length > 0) why = 'the task has an open block';
+    else if (
+      isWorkTask(task) &&
+      this.ports.now !== undefined &&
+      pastDeadline(task, InstantSchema.parse(this.ports.now())) &&
+      task.work.stage !== 'failed'
+    )
+      why = 'its deadline passed during preparation';
     else if (starting && task.assignee !== null && snapshot.live?.has(task.assignee)) why = 'its holder is live now';
     else if (carrier !== undefined || starting) {
       const steps = unitStepsOf(snapshot.eligible, snapshot.live ?? new Set(), {

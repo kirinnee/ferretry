@@ -623,13 +623,6 @@ export class WorkDispatcher {
     const handed = await this.write(
       task,
       current => {
-        if (
-          current.dropped !== null ||
-          current.work.stage !== 'work' ||
-          current.assignee !== task.assignee ||
-          (current.work.starts ?? 0) !== (task.work.starts ?? 0)
-        )
-          return undefined;
         const write = handBackWrite(
           current,
           `${words}: it is handed back to its lead, nobody holds it and nothing starts on it`,
@@ -697,19 +690,10 @@ export class WorkDispatcher {
     launched = false,
   ): Promise<WorkTask | undefined> {
     const now = this.ports.now();
-    const at = InstantSchema.parse(now);
     let result: WorkTask | undefined;
     const wrote = await this.write(
       task,
       current => {
-        if (
-          current.dropped !== null ||
-          current.work.stage !== 'work' ||
-          current.assignee !== task.assignee ||
-          (current.work.starts ?? 0) !== (task.work.starts ?? 0) ||
-          pastDeadline(current, at)
-        )
-          return undefined;
         const handed = withEvent(
           {
             ...current,

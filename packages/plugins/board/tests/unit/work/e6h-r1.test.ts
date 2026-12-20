@@ -5,6 +5,7 @@ import { HandOverSender } from '../../../daemon/adapters/hand-over-send.ts';
 import { unitStepsOf } from '../../../daemon/lib/work/unit-steps.ts';
 import { dispatchRig, named, planOf, readable } from '../../support/dispatch-rig.ts';
 import { rig, LATER } from '../../support/work-plan-rig.ts';
+import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { OTHER_PROJECT } from '../../support/board.ts';
 
 const cap = { capacity: { machine: { maxRunning: 8 }, defaultProject: { maxRunning: 8 } } };
@@ -250,4 +251,45 @@ test('four durable failed retries back off by a minute doubling and then exclude
   expect(target.work?.delivery?.abandoned).toBe(true);
   const facts = unitStepsOf([source(), target], r.live, { all: [source(), target] });
   expect(facts.candidates.get('F2')).toBeUndefined();
+});
+
+test('start preflight also holds an ended ordered holder waiting without reserving a slot', async () => {
+  const r = rig([step('F2', { kind: 'make', starts: 1 }, { assignee: 'crashed' })], cap, {
+    dispatching: true,
+    startability: async tasks => new Map(tasks.map(task => [task.id, 'no project folder'])),
+  });
+  for (let tick = 0; tick < 4; tick++) expect((await r.planner.tick()).plan?.assign).toEqual([]);
+  expect(r.changed).toEqual(['F2']);
+});
+
+test('a plan whose snapshot was read with dispatch off is held if the switch turns on during the read', async () => {
+  const target = step('F2');
+  const r = rig([target], cap, {
+    dispatching: true,
+    board: async () => ({
+      tasks: [target],
+      eligible: [target],
+      index: new BoardIndex([target], target.machineId),
+      revision: 1,
+      dispatchMode: 'off',
+    }),
+  });
+  expect((await r.planner.tick()).problem).toContain('dispatch changed during the board read');
+});
+
+test('missing W2 data is not replaced by an open-board unit calculation', async () => {
+  const r = rig([step('F2')], cap, { dispatching: true, eligible: async () => undefined as never });
+  expect((await r.planner.tick()).problem).toContain('complete W2 snapshot');
+});
+
+test('a failed helper is not stopped when dispatch switches off during its lineage read', async () => {
+  const r = dispatchRig([step('F2', { stage: 'failed' }, { assignee: 'helper-1' })]);
+  r.live.add('helper-1');
+  r.set.helper = () => {
+    r.set.enabled = false;
+    return true;
+  };
+  const result = await r.dispatcher.run(readable(), ['F2']);
+  expect(result.held).toBe('dispatch off');
+  expect(r.stops).toEqual([]);
 });
