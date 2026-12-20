@@ -1484,3 +1484,26 @@ describe('a project folder that moved (Projects tells Ferrets)', () => {
     should((await subject.records())[0]?.commonDirectory).equal('/moved/ferretry/.git');
   });
 });
+
+it.each(['live', 'trash'] as const)('retained checkout reserves its original path during creation (%s)', async kind => {
+  const entry = record(
+    kind === 'live'
+      ? {}
+      : {
+          trash: {
+            phase: 'held',
+            trashedAt: '2026-08-04T00:00:00.000Z',
+            head: 'a'.repeat(40),
+            identity: { checkout: '1:2', gitDirectory: '1:3', commonDirectory: '1:4' },
+          },
+        },
+  );
+  const { subject, registry } = build({ entries: [entry] });
+  const error = await thrown(
+    subject.create({ sourcePath: '/work/ferretry', branch: 'feat/one', base: { kind: 'auto' } }),
+  );
+  should(error).be.instanceOf(WorktreeError);
+  should((error as WorktreeError).code).equal('destination_exists');
+  should(registry.state.worktrees).eql([entry]);
+  should(registry.state.intents).eql([]);
+});

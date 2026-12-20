@@ -68,6 +68,11 @@ async function fixture() {
 
 test('trash locks registration, retains ignored bytes, survives prune, and one command restores everything', async () => {
   const f = await fixture();
+  const move = f.io.fileSystem.quarantineRename;
+  f.io.fileSystem.quarantineRename = async (...args) => {
+    expect(args[4]).toBe(true);
+    await move(...args);
+  };
   await mkdir(path.join(f.target, 'node_modules'));
   await Bun.write(path.join(f.target, 'node_modules', 'retained'), 'all bytes');
   const before = f.row();
@@ -209,7 +214,7 @@ test('readable process inside retained quarantine defers purge and keeps its jou
   f.clock.advance(7 * 24 * 60 * 60_000);
   f.setProcess(true);
   await expect(f.built.trash!.purge()).rejects.toThrow();
-  expect(f.row().trash!.phase).toBe('purging');
+  expect(f.row().trash!.phase).toBe('held');
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
   f.setProcess(false);
   await f.build().trash!.purge();
@@ -315,6 +320,30 @@ test('a crash before Git creates its prune lock is abandoned without moving anyt
   f.io.git.runBytes = run;
   expect(await f.build().trash!.list()).toEqual([]);
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
+test('purge resumes its authorized deletion after a crash removes the checkout Git backlink', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  const held = quarantinePath(f.row());
+  const remove = f.io.fileSystem.removeTree;
+  f.io.fileSystem.removeTree = async (...args) => {
+    if (args[0] === held) {
+      await args[2]?.();
+      await unlink(path.join(held, '.git'));
+      throw new Error('partial checkout deletion');
+    }
+    return await remove(...args);
+  };
+  await expect(f.built.trash!.purge()).rejects.toThrow('partial checkout deletion');
+  expect(f.row().trash!.phase).toBe('purging');
+  expect(await f.io.fileSystem.type(path.join(held, '.git'))).toBe('missing');
+  expect(await f.io.fileSystem.type(held)).toBe('directory');
+  f.io.fileSystem.removeTree = remove;
+  await f.build().trash!.purge();
+  expect(f.row().removedAt).toBeString();
+  expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
 
 test('purge resumes after checkout deletion and after metadata deletion without touching a branch', async () => {
@@ -459,4 +488,42 @@ test('a failed checkout identity read releases both the child and held directory
     expect(heldClosed).toBe(1);
     expect(childClosed).toBe(broken === 'open' ? 0 : 1);
   }
+  let identityRead = 0;
+  let vetoes = 0;
+  const changed = {
+    resolve: (name: string) => ({ ok: true, value: name === '.' ? '/managed' : name }),
+    lstat: async () => ({ kind: 'file' }),
+    fileIdentity: async () => ({ device: 1n, inode: BigInt(++identityRead) }),
+    remove: async (_name: string, options: { beforeDelete: () => Promise<void> }) => {
+      await options.beforeDelete();
+    },
+  };
+  const io = createKernelWorktreeHostIo({
+    worktrees: changed,
+    work: () => changed,
+    ferrets: () => [],
+    spawn: {},
+  } as unknown as Parameters<typeof createKernelWorktreeHostIo>[0])!;
+  await expect(
+    io.fileSystem.removeFile!('/managed/locked', async () => {
+      vetoes++;
+    }),
+  ).rejects.toThrow('metadata file changed');
+  expect(vetoes).toBe(0);
+});
+
+test('automatic trash refuses malformed Git metadata before recording any move', async () => {
+  const f = await fixture();
+  const request = await f.request();
+  const run = f.io.git.runBytes;
+  let statusRead = false;
+  f.io.git.runBytes = async (program, args, options) => {
+    const result = await run(program, args, options);
+    if (args.includes('status')) statusRead = true;
+    if (statusRead && args.includes('--absolute-git-dir') && args.includes('--git-common-dir'))
+      return { ...result, stdout: new TextEncoder().encode('malformed\n') };
+    return result;
+  };
+  await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  expect(f.row().trash).toBeUndefined();
 });

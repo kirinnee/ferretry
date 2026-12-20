@@ -87,3 +87,19 @@ test('fleet and agent-homes expose the contract member but refuse quarantine res
     ).rejects.toMatchObject({ refusal: 'read_only' });
   }
 });
+
+test('automatic retention never moves a folder when its atomic inverse is unavailable', async () => {
+  const f = await fixture(
+    nodeFs(() => crypto.randomUUID(), {
+      noReplaceRename: () => {
+        throw new Error('unavailable');
+      },
+    }),
+  );
+  const next = at(f.root, '.fy-remove-second');
+  await expect(f.root.quarantineRename!(f.trash, next, f.identity, undefined, true)).rejects.toMatchObject({
+    refusal: 'no_descriptor_reach',
+  });
+  expect(await readFile(`${f.trash}/keep`, 'utf8')).toBe('complete');
+  expect(await f.root.lstat(next)).toBeUndefined();
+});

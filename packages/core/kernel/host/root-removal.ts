@@ -13,12 +13,19 @@ export function quarantineMethods<S>(
   gate: (path: FencedPath, operation: 'remove') => void,
   parent: (path: FencedPath) => Promise<{ readonly full: string; readonly scope: S }>,
   refuse: (reason: RootRefusal) => never,
-  forward: (scope: S, from: string, to: string, identity: RootIdentity, veto?: () => Promise<void>) => Promise<void>,
+  forward: (
+    scope: S,
+    from: string,
+    to: string,
+    identity: RootIdentity,
+    veto?: () => Promise<void>,
+    requireExclusive?: true,
+  ) => Promise<void>,
   reverse: typeof forward,
 ): Pick<RootHandle, 'quarantineRename' | 'quarantineRestore'> {
   const move =
     (act: typeof forward): NonNullable<RootHandle['quarantineRename']> =>
-    async (from, to, identity, veto) => {
+    async (from, to, identity, veto, requireExclusive) => {
       writable();
       if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
       gate(from, 'remove');
@@ -26,7 +33,7 @@ export function quarantineMethods<S>(
       const source = await parent(from);
       const target = await parent(to);
       if (source.full !== from || target.full !== to) return refuse('link_escape');
-      await act(source.scope, source.full, target.full, identity, veto);
+      await act(source.scope, source.full, target.full, identity, veto, requireExclusive);
     };
   return { quarantineRename: move(forward), quarantineRestore: move(reverse) };
 }
@@ -279,9 +286,16 @@ export function rootQuarantine<S extends RemovalScope>(checks: {
   readonly heldMember: (scope: S, identity: FileIdentity) => Promise<boolean>;
   readonly refuse: (reason: RootRefusal) => never;
   readonly restore?: boolean;
-}): (scope: S, from: string, to: string, expected: RootIdentity, beforeRename?: () => Promise<void>) => Promise<void> {
+}): (
+  scope: S,
+  from: string,
+  to: string,
+  expected: RootIdentity,
+  beforeRename?: () => Promise<void>,
+  requireExclusive?: true,
+) => Promise<void> {
   const { openCheckedFolder, heldMember, refuse } = checks;
-  return async (scope, from, to, expected, beforeRename) => {
+  return async (scope, from, to, expected, beforeRename, requireExclusive) => {
     if (
       dirname(from) !== dirname(to) ||
       !/^\.fy-remove-[a-zA-Z0-9_-]+$/.test(basename(checks.restore ? from : to)) ||
@@ -313,7 +327,7 @@ export function rootQuarantine<S extends RemovalScope>(checks: {
         }
       }
       if (exclusive === undefined) {
-        if (checks.restore) return refuse('no_descriptor_reach');
+        if (checks.restore || requireExclusive) return refuse('no_descriptor_reach');
         process.emitWarning(
           'Worktree quarantine: exclusive rename unavailable; using descriptor-relative rename with destination precheck. A concurrent empty destination can be replaced.',
         );

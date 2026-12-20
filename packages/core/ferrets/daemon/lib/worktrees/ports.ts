@@ -105,6 +105,7 @@ export interface WorktreeFileSystem {
     quarantine: string,
     expectedIdentity: string,
     beforeRename?: () => Promise<void>,
+    requireExclusive?: true,
   ): Promise<void>;
   removeTree(
     target: string,

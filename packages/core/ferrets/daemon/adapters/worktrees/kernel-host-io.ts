@@ -131,12 +131,12 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
       const identity = await root.fileIdentity(fenced);
       return identity === undefined ? undefined : `${identity.device}:${identity.inode}`;
     },
-    quarantineRename: async (target, quarantine, expected, beforeRename) => {
+    quarantineRename: async (target, quarantine, expected, beforeRename, requireExclusive) => {
       const { root, fenced } = route(target);
       const to = root.resolve(quarantine);
       if (!to.ok || root.quarantineRename === undefined) throw new Error('identity-bound quarantine is unavailable');
       const [device, inode] = expected.split(':').map(BigInt);
-      await root.quarantineRename(fenced, to.value, { device: device!, inode: inode! }, beforeRename);
+      await root.quarantineRename(fenced, to.value, { device: device!, inode: inode! }, beforeRename, requireExclusive);
     },
     removeTree: async (target, expected, beforeDelete) => {
       const { root, fenced } = route(target);

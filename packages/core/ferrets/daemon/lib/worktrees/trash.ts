@@ -146,13 +146,11 @@ export class WorktreeTrash {
         const elapsed = now - Date.parse(entry.trash!.trashedAt);
         if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS) continue;
         if (entry.trash!.phase !== 'held' && entry.trash!.phase !== 'purging') continue;
-        await this.save(entry, { ...entry.trash!, phase: 'purging' });
-        entry = await this.row(entry.path);
         await this.needs.disk.purge(
           entry,
           async () => await this.check(entry),
           async identity => {
-            await this.save(entry, { ...entry.trash!, identity });
+            await this.save(entry, { ...entry.trash!, phase: 'purging', identity });
             entry = await this.row(entry.path);
           },
         );

@@ -492,6 +492,7 @@ export interface RootHandle {
    * with an exclusive move when possible, otherwise preserved at `to`, and refused `changed`; it is never deleted.
    * The caller durably records the identity and destination before calling, then removes with `expectedIdentity`.
    * `beforeRename` vetoes after asynchronous preflight, immediately before either rename syscall.
+   * Retained trash sets `requireExclusive`: without an atomic non-overwriting inverse, it must stay in place.
    * Optional for test doubles; every production handle supplies it (other roots refuse `read_only`).
    */
   quarantineRename?(
@@ -499,6 +500,7 @@ export interface RootHandle {
     to: FencedPath,
     expectedIdentity: RootIdentity,
     beforeRename?: () => Promise<void>,
+    requireExclusive?: true,
   ): Promise<void>;
   /** Undo a quarantine into its original sibling, identity bound, exclusively (never overwrites). No copy fallback. */
   quarantineRestore?(
