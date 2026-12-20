@@ -67,7 +67,6 @@ describe('a linked host over the real link session', () => {
     expect(ended()?.code).toBe(session.RELAY_SESSION_CONCLUDED_CLOSE_CODE);
     expect(audit.map(row => [row.event, (row.actor as { kind: string }).kind, row.outcome])).toEqual([
       ['host.paired', 'linked-host', 'succeeded'],
-      ['host.linked', 'linked-host', 'succeeded'],
       ['host.revoked', 'host', 'succeeded'],
     ]);
   });

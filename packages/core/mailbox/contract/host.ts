@@ -35,8 +35,11 @@ export interface ClaudeChannel {
   push(ferret: string, message: { readonly sendId: string; readonly text: string; readonly from?: string }): void;
   /** When the server was granted the right to write this send (epoch ms); none when it was not (or the daemon forgot). */
   claimedAt(ferret: string, sendId: string): number | undefined;
-  /** Takes a message back unless it was claimed; a claimed one may already be on its way to Claude. */
-  withdraw(ferret: string, sendId: string): 'withdrawn' | 'claimed';
+  /**
+   * Takes a message back unless it was claimed; a claimed one may already be on its way to Claude. `not-held`: the channel holds
+   * no such message (a receipt ended its claim, the ferret was forgotten, the daemon restarted), so nothing is known about it.
+   */
+  withdraw(ferret: string, sendId: string): 'withdrawn' | 'claimed' | 'not-held';
   /** A claimed message was never received: nothing more is routed through the channel until a new subscriber. */
   markBroken(ferret: string): void;
   /** The transcript showed Claude received this send. */

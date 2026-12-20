@@ -49,3 +49,17 @@ describe('Loops contributes its round roles to the board’s hook', () => {
     await w.host.stop();
   });
 });
+
+describe('Loops takes the board’s scheduler orders', () => {
+  test('the daemon half answers board.work-dispatch with one taker, “loops”, reading its own run store', async () => {
+    const w = await world();
+    const [contribution] = w.contribution('board.work-dispatch') as {
+      id: string;
+      item: { dispatch: (order: unknown) => Promise<unknown> };
+    }[];
+    expect(contribution?.id).toBe('loops');
+    const order = { action: 'stop', task: 'F1', project: 'P', as: 'helper', kind: 'make', key: 'work:F1:0', why: 'x' };
+    expect(await contribution?.item.dispatch(order)).toEqual({ taken: false, why: 'F1 has no active rounds' });
+    await w.host.stop();
+  });
+});

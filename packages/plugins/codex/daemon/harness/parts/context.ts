@@ -27,8 +27,16 @@ import {
 } from '../../../contract/index.ts';
 import { CodexRollouts } from '../../adapters/rollouts.ts';
 import type { HarnessLocation, HarnessProbe, HarnessUpdateSubsystem } from '../../lib/update/index.ts';
+import type { CodexProtocolThreads } from '../../../contract/protocol-route.ts';
+import type { CodexEvent } from '../../lib/app-server/events.ts';
+import type { CodexView } from '../../lib/app-server/view.ts';
 
 export interface CodexHarnessOptions {
+  /** Shared app-server connections; the global switch suppresses drafts without changing an explicit protocol launch. */
+  readonly protocol?: {
+    readonly threads: CodexProtocolThreads<CodexEvent, CodexView>;
+    readonly liveReplies: () => boolean;
+  };
   readonly kernel: Pick<KernelPorts, 'roots' | 'log' | 'clock' | 'redaction' | 'state'> &
     Partial<{
       readonly config: Pick<KernelPorts['config'], 'collection'>;

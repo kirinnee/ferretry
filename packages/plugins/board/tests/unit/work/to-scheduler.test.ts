@@ -341,6 +341,47 @@ describe('live round ferrets', () => {
   });
 });
 
+describe('what an active run holds (one rule, keyed by the run)', () => {
+  test('a run is reserved by its task, whoever holds it: its weight less the ferrets of it that are live; no figure, no run', () => {
+    const tasks = [make('F1'), make('F2'), make('F3'), make('F4')];
+    const startFerrets = new Map([
+      ['F1', 4],
+      ['F2', 1],
+      ['F3', 3],
+    ]);
+    const result = input(tasks, { startFerrets, live: new Set(['h-1', 'h-3']), roles: new Map([['F3', 1]]) });
+    // F1 and F2 have no live holder here (the assignee is not in the roster), F3 has one round role live
+    expect(result.rounds).toEqual([
+      { card: 'F1', pending: 4 },
+      { card: 'F2', pending: 1 },
+      { card: 'F3', pending: 2 },
+    ]);
+    expect(result.cards.every(card => !('ferrets' in card))).toBe(true);
+    expect(input(tasks).rounds).toEqual([]);
+  });
+
+  test('a make or watch task nobody holds waits when a dispatcher acts on the plan; a plain reading keeps it assignable', () => {
+    const tasks = [make('F1', { kind: 'make' }), make('F2', { kind: 'watch' }), make('F3', { kind: 'find-out' })];
+    const acting = input(tasks, { dispatching: true });
+    const waits = (name: string) => acting.cards.find(card => card.id === name)?.waits;
+    expect(waits('F1')).toContain('lead’s own');
+    expect(waits('F2')).toContain('lead’s own');
+    expect(waits('F3')).toBeUndefined();
+    expect(acting.preemption).toBe(false);
+    const reading = input(tasks);
+    expect(reading.cards.some(card => card.waits !== undefined)).toBe(false);
+    expect(reading.preemption).toBeUndefined();
+  });
+
+  test('a held make task does not wait, whoever holds it', () => {
+    const held = input([make('F1', { kind: 'make' }, { assignee: 'h-1' })], {
+      dispatching: true,
+      live: new Set(['h-1']),
+    });
+    expect(held.cards[0]?.waits).toBeUndefined();
+  });
+});
+
 describe('blocks', () => {
   test('a dependency on an unfinished task is open; one the target freed is not', () => {
     const target = make('F1');
@@ -447,6 +488,67 @@ describe('capacity and spend, from the settings', () => {
     expect(result.cards[0]!.costMicros).toBe(500_000);
     const unread = input([make('F1')], { work: work({ capacity: { machine: { usdPerDay: 40 } } }) });
     expect(unread.machine.spentMicrosToday).toBe(0);
+  });
+
+  // Usage prices a session only once it has stopped, so what a RUNNING ferret spent today is in nobody's figure (E6 must add it).
+  describe('the ferrets running now are held at the minimum cost against a limit', () => {
+    const running = [make('F1', {}, { assignee: 'a' }), make('F2', {}, { assignee: 'b' }), make('F3')];
+    const alive = { live: new Set(['a', 'b']) };
+
+    test('each distinct live ferret of the scope adds the minimum cost to what was spent, in the project and on the machine', () => {
+      const result = input(running, {
+        ...alive,
+        dispatching: true,
+        work: work({
+          capacity: { machine: { usdPerDay: 40 }, projects: { [PROJECT]: { usdPerDay: 5 } } },
+          minCostUsd: 0.75,
+        }),
+        spent: { machineMicros: 12_000_000, byProjectMicros: new Map([[PROJECT, 2_000_000]]) },
+      });
+      expect(result.projects[PROJECT]?.spentMicrosToday).toBe(2_000_000 + 2 * 750_000);
+      expect(result.machine.spentMicrosToday).toBe(12_000_000 + 2 * 750_000);
+    });
+
+    test('with dispatch off the figures are the recorded spend alone, as before dispatch existed', () => {
+      const result = input(running, {
+        ...alive,
+        work: work({
+          capacity: { machine: { usdPerDay: 40 }, projects: { [PROJECT]: { usdPerDay: 5 } } },
+          minCostUsd: 0.75,
+        }),
+        spent: { machineMicros: 12_000_000, byProjectMicros: new Map([[PROJECT, 2_000_000]]) },
+      });
+      expect(result.projects[PROJECT]?.spentMicrosToday).toBe(2_000_000);
+      expect(result.machine.spentMicrosToday).toBe(12_000_000);
+    });
+
+    test('a ferret on two tasks is one ferret, and a ferret of another project is not held against this one', () => {
+      const other = { ...make('F9', {}, { assignee: 'c' }), projectId: OTHER_PROJECT };
+      const result = input([make('F1', {}, { assignee: 'a' }), make('F2', {}, { assignee: 'a' }), other], {
+        live: new Set(['a', 'c']),
+        dispatching: true,
+        laneSets: new Map([
+          [PROJECT, lanes(PROJECT)],
+          [OTHER_PROJECT, lanes(OTHER_PROJECT)],
+        ]),
+        work: work({
+          capacity: { machine: { usdPerDay: 40 }, projects: { [PROJECT]: { usdPerDay: 5 } } },
+          minCostUsd: 1,
+        }),
+      });
+      expect(result.projects[PROJECT]?.spentMicrosToday).toBe(1_000_000);
+      expect(result.machine.spentMicrosToday).toBe(2_000_000);
+    });
+
+    test('with no limit nothing is held, and the held sum never passes the bound a money figure keeps', () => {
+      expect(input(running, { ...alive, dispatching: true }).machine).toEqual({ maxRunning: 12 });
+      const huge = input(running, {
+        ...alive,
+        dispatching: true,
+        work: work({ capacity: { machine: { usdPerDay: 40 } }, minCostUsd: MAX_USD_FIGURE }),
+      });
+      expect(huge.machine.spentMicrosToday).toBe(MAX_USD_FIGURE * 1_000_000);
+    });
   });
 });
 

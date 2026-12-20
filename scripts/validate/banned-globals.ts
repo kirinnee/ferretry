@@ -174,6 +174,24 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the model-feed signer the workflow's `sign` job runs with plain node and no installed package (it reads the key from stdin and writes the signed site); it never runs inside a daemon",
     },
     {
+      pkg: 'ferrets',
+      folder: 'tail/adapters/transcript-files.ts',
+      reason:
+        "the Tail host's transcript reader: the Tail host is its own process (fyd tails, possibly on another machine), outside any kernel; it reads a harness transcript by position through the kernel's descriptor walk over its own harness homes, and watches the file with fs.watch",
+    },
+    {
+      pkg: 'ferrets',
+      folder: 'tail/hosted.ts',
+      reason:
+        "the Tail host's program: it makes its own private state folder (0700) in the process that is the Tail host, outside any kernel state port",
+    },
+    {
+      pkg: 'kernel',
+      folder: 'worker-db/local.ts',
+      reason:
+        'the worker database of a hosted process with no worker thread or state port: it opens its one file and makes it private (0600) itself',
+    },
+    {
       pkg: 'connections',
       folder: 'daemon/adapters/webrtc/node-datachannel-engine.ts',
       reason: 'the WebRTC native engine (node-datachannel), loaded below the carrier rather than through a port',
