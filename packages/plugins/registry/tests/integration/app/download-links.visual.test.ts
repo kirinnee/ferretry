@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
-const shots = process.env.FY_DOWNLOAD_LINK_SHOTS_DIR ?? '';
+const shots = process.env.FY_TEST_DOWNLOAD_LINK_SHOTS_DIR ?? '';
 let browser: Browser;
 let directory = '';
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -70,7 +70,7 @@ describe('download-link owner flow', () => {
           await tab.locator('[data-registry-share]').click();
           expect(await tab.locator('[data-share-send-copy]').count()).toBe(0);
           await capture(tab, `${width}-${scheme}-registry-share`);
-          await tab.getByRole('button', { name: 'Close sharing choices' }).click();
+          await tab.locator('[data-sheet-swipe][aria-label="Close sharing choices"]').click();
           await tab.locator('[data-registry-item-share]').click();
           await capture(tab, `${width}-${scheme}-item-share`);
           await tab.locator('[data-share-send-copy]').click();
@@ -96,7 +96,7 @@ describe('download-link owner flow', () => {
           await tab.locator('[data-download-native-share]').click();
           expect(await tab.evaluate(() => (window as unknown as { __shares: string[] }).__shares.length)).toBe(1);
           expect(await tab.title()).not.toContain('#v1');
-          await tab.getByRole('button', { name: 'Close the link sheet' }).click();
+          await tab.locator('[data-sheet-swipe][aria-label="Close the link sheet"]').click();
           await tab.locator('[data-download-end]').click();
           await capture(tab, `${width}-${scheme}-end`);
           await tab.locator('[data-download-end-confirm]').click();
