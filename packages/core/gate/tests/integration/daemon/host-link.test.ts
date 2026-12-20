@@ -51,7 +51,13 @@ describe('a linked host over the real link session', () => {
     if (!enrolled.ok) throw new Error('not paired');
     const rig = await makeRig(linkMode(registry), open => admission.admit(open));
     const { client, ended } = await rig.client();
-    const opened = await link.openHostLink(client, { linkId: enrolled.host.id, sign: key.sign }, appSession());
+    let toldRevoked = 0;
+    const opened = await link.openHostLink(
+      client,
+      { linkId: enrolled.host.id, sign: key.sign },
+      appSession(),
+      () => (toldRevoked += 1),
+    );
     if (!opened.ok) throw new Error(`the link did not open: ${opened.reason}`);
     let hostSawClose = false;
     opened.link.onClose(() => (hostSawClose = true));
@@ -63,7 +69,8 @@ describe('a linked host over the real link session', () => {
 
     // Assert
     expect(outcome).toBe('revoked');
-    // The refusal (4403) is sealed inside the channel; the carrier closes as any ended session does.
+    // The revoke (4406) is sealed inside the channel; the carrier closes as any ended session does.
+    expect(toldRevoked).toBe(1);
     expect(ended()?.code).toBe(session.RELAY_SESSION_CONCLUDED_CLOSE_CODE);
     expect(audit.map(row => [row.event, (row.actor as { kind: string }).kind, row.outcome])).toEqual([
       ['host.paired', 'linked-host', 'succeeded'],
@@ -71,7 +78,7 @@ describe('a linked host over the real link session', () => {
     ]);
   });
 
-  test('a revoked host key, and a key nobody paired, are refused the same way', async () => {
+  test('a revoked host key, and a key nobody paired, are both told there is no record', async () => {
     // Arrange
     const { registry, admission } = world();
     const revoked = await newHostKey();
@@ -82,21 +89,25 @@ describe('a linked host over the real link session', () => {
     const rig = await makeRig(linkMode(registry), open => admission.admit(open));
 
     // Act
+    let told = 0;
     const asRevoked = await link.openHostLink(
       (await rig.client()).client,
       { linkId: enrolled.host.id, sign: revoked.sign },
       appSession(),
+      () => (told += 1),
     );
     const asStranger = await link.openHostLink(
       (await rig.client()).client,
       { linkId: 'host-99', sign: stranger.sign },
       appSession(),
+      () => (told += 1),
     );
 
     // Assert
     expect(asRevoked.ok).toBe(false);
     expect(asStranger.ok).toBe(false);
     expect(rig.accepted).toHaveLength(0);
+    expect(told).toBe(2);
   });
 
   test('a paired id signed with ANOTHER key does not open a link', async () => {

@@ -113,6 +113,65 @@ describe('the Tail host program', () => {
     await built.stop();
   });
 
+  test('on a linked machine serves start and stop: a start consent allows is `not-available`, one it refuses says why', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    const { made } = context({ STATE: join(parent, 'tails') });
+    let ticks = 0;
+    const built = await program.build({
+      ...made,
+      offer: async () => ({ folders: [], logins: [{ harness: 'fake', login: 'host', signedIn: true }] }),
+      consent: {
+        folder: async name =>
+          name === 'work'
+            ? { path: parent, identity: '1:2:3', harness: ['fake'], auto: false }
+            : { refused: 'that folder is not allowed on that machine' },
+        stops: async () => {
+          ticks += 1;
+          return { revoked: false, folders: [] };
+        },
+      },
+    });
+    if ('refused' in built) throw new Error(built.refused);
+    const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never, {} as never);
+    const start = {
+      ferretId: 'oak',
+      launch: 1,
+      harness: 'fake',
+      login: 'host',
+      folder: 'work',
+      mode: 'interactive',
+      instructions: 'Be brief.',
+      conversation: { kind: 'new', id: '0f0e3b4a-1111-4222-8333-944445555666' },
+    };
+    built.start?.();
+    expect(Object.keys(built.methods)).toEqual(expect.arrayContaining(['tails.start', 'tails.stop', 'tails.offer']));
+    expect(await call('tails.start', start)).toEqual({ ok: true, value: { answer: 'not-available' } });
+    expect(await call('tails.start', { ...start, folder: 'other' })).toEqual({
+      ok: true,
+      value: { answer: 'refused', reason: 'that folder is not allowed on that machine' },
+    });
+    expect(await call('tails.stop', { ferretId: 'oak', how: 'polite' })).toMatchObject({ ok: true });
+    expect(await call('tails.resume', {})).toMatchObject({ ok: true, value: { launches: [] } });
+    for (let turn = 0; turn < 40 && ticks === 0; turn += 1) await new Promise(resolve => setImmediate(resolve));
+    expect(ticks).toBeGreaterThan(0);
+    await built.stop();
+  });
+
+  test('on a linked machine, says why when its launch ledger cannot be opened, and lets its log go', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    await Bun.write(join(parent, 'launches.sqlite'), 'not a database');
+    const { made } = context({ STATE: parent });
+    const consent = { folder: async () => ({ refused: 'no' }), stops: async () => ({ revoked: false, folders: [] }) };
+    expect(await program.build({ ...made, consent })).toEqual({
+      refused: 'the Tail host could not open its launch ledger',
+    });
+    const after = await program.build(made);
+    if ('refused' in after) throw new Error(after.refused);
+    await after.stop();
+  });
+
   test('says why when its log cannot be opened', async () => {
     const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
     parents.push(parent);

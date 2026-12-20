@@ -464,6 +464,51 @@ describe('`fyd tails link`', () => {
     },
   );
 
+  test('believes a revoke only after the daemon said it twice, ten minutes apart, and starts nothing meanwhile', async () => {
+    // Arrange: a linked machine whose owner allowed one folder and typed --stop for another.
+    const program = recordingProgram();
+    const { ports, rig, stop, said } = await world({ program });
+    const asked: string[] = [];
+    const consent = {
+      folder: async (daemonId: string, name: string) => {
+        asked.push(`${daemonId}/${name}`);
+        return { refused: 'asked the folder list' };
+      },
+      stops: async () => ['old'],
+    };
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], { consent, clock: rig.clock }),
+    );
+    await until(() => program.events.includes('start'), 'the host linked');
+    const held = program.context()?.consent;
+    expect(await held?.folder('work')).toEqual({ refused: 'asked the folder list' });
+    expect(await held?.stops()).toEqual({ revoked: false, folders: ['old'] });
+    expect(asked).toEqual([`${rig.daemonId}/work`]);
+
+    // Act: the daemon revokes it, and says so to every walk back.
+    rig.mode.keys.clear();
+    rig.mode.gone = async () => true;
+    rig.mode.watches.at(-1)?.revoked();
+    const advance = async (until_: () => Promise<boolean>, step: number) => {
+      for (let turn = 0; turn < 600 && !(await until_()); turn += 1) {
+        await rig.clock.advance(milliseconds(step));
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    };
+    await advance(async () => said.some(line => line.includes('this machine was revoked')), 100);
+    const sighted = await held?.stops();
+    const refused = await held?.folder('work');
+    await advance(async () => (await held?.stops())?.revoked === true, 30_000);
+    const believed = await held?.stops();
+    stop();
+    await running;
+
+    // Assert
+    expect(sighted).toEqual({ revoked: false, folders: ['old'] });
+    expect(refused).toEqual({ refused: 'the daemon revoked this machine' });
+    expect(believed).toEqual({ revoked: true, folders: ['old'] });
+  });
+
   test("a relay that refuses this machine is left alone for five minutes by the host's own clock", async () => {
     // Arrange: paired already, then the daemon's address answers nothing and the relay says no.
     const { ports, rig, stop } = await world();

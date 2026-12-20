@@ -217,7 +217,9 @@ function connectFake(layer: SessionLayerHost): FakeConnection {
       const next = link.outbound.next();
       if (next === undefined) return;
       if (isSessionEnd(next)) {
-        finish({ code: next.code, reason: next.reason });
+        // After the frames before it, as a socket delivers: the daemon's last sealed word is heard, then the close.
+        const end = { code: next.code, reason: next.reason };
+        queueMicrotask(() => finish(end));
         return;
       }
       received.push(next.bytes);
