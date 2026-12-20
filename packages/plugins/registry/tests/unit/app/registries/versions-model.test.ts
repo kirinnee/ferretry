@@ -97,7 +97,7 @@ describe('who uses and who can see it', () => {
 });
 
 describe('versionActions', () => {
-  const [current, retired, plain] = versionLines(threeVersions(), TWO_DAYS);
+  const [current, retired] = versionLines(threeVersions(), TWO_DAYS);
   const lines = versionLines(sharedItem({ current: 2 }), TWO_DAYS);
   it('offers only what the daemon would accept, and nothing without versions.2', () => {
     expect(versionActions(lines[0]!)).toEqual({ makeCurrent: false, retire: false, unretire: false });

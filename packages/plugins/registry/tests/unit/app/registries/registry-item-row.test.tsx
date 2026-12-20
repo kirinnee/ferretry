@@ -6,15 +6,7 @@ import { type RegistryRowsHost, useRegistryRows } from '../../../../app/features
 import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { fakeClient } from '../support/registry-client.ts';
 import { memberView } from '../support/registry-sharing.ts';
-import {
-  REGISTRY,
-  DIGEST,
-  INSTALL_ID,
-  ITEM,
-  installRecord,
-  itemPreview,
-  ownedRegistry,
-} from '../support/registry-views.ts';
+import { INSTALL_ID, installRecord, ownedRegistry } from '../support/registry-views.ts';
 import { healthOf } from '../support/health.ts';
 import { byText, click, settle } from '../support/dom-form.ts';
 import { mount } from '@ferretry/app/testing';

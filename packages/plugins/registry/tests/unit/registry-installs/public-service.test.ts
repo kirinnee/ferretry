@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { RegistryPublicProvenance, RegistryReviewItem } from '../../../contract/wire/index.ts';
 import { GOVERNANCE, STEP_UP, projectTarget, runtimeTarget, request, rig } from './service-support.ts';
-import { crypto, newIdentity, mcpItem, publish, skillItem } from '../../support/registry-fixtures.ts';
-import { canonicalJson } from '@ferretry/std';
+import { newIdentity, mcpItem, publish, skillItem } from '../../support/registry-fixtures.ts';
 import { RegistryInstallSchema } from '../../../contract/wire/registry-install.ts';
 
 const origin = (revision = '1.2.3'): RegistryPublicProvenance => ({

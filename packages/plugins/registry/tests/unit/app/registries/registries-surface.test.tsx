@@ -14,7 +14,6 @@ import {
 } from '../support/registry-views.ts';
 import { mount } from '@ferretry/app/testing';
 import { click, settle, typeInto } from '../support/dom-form.ts';
-import { healthOf } from '../support/health.ts';
 import { deferred } from '../support/shared-screens.ts';
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
