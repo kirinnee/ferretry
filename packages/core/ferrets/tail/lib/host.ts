@@ -163,7 +163,13 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
     });
     const restoredFile = runtime.currentFile();
-    if (restoredFile === undefined && !(await runtime.select(file)).ok) return refused('log-unreadable');
+    if (restoredFile === undefined) {
+      const selected = await runtime.select(file);
+      if (!selected.ok) {
+        await runtime.flush();
+        return refused(selected.error.kind === 'masks-unavailable' ? 'masks-unavailable' : 'log-unreadable');
+      }
+    }
     sync.attach(ferret, recordHead(head.value?.version) ?? undefined);
     const previousFile = restoredFile ?? file;
     const tail: Tail = {
