@@ -7,7 +7,7 @@
  *   layout as its format 1, so every paired device keeps working.
  *
  * The other sealed documents that share today's key move with their owners' steps (Accounts: login secrets; MCP:
- * OAuth secrets; Catalogs: link keys), each into its own `store: 'secret'` file under the same `vault.key`.
+ * OAuth secrets; Registry: link keys), each into its own `store: 'secret'` file under the same `vault.key`.
  */
 import { VaultDocumentSchema, VaultFile, VaultKeyFile } from '@ferretry/core-vault/contract';
 import { lstat } from 'node:fs/promises';

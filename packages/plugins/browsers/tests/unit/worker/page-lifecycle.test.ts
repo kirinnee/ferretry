@@ -544,9 +544,9 @@ describe('network log', () => {
       return new TextEncoder().encode('{"code":"FAKE-SHARE-0000"}');
     };
     const addresses = [
-      'https://daemon.example.test/v1/catalog-shares',
-      'https://daemon.example.test/v1/catalog-shares/shr_abc?x=1',
-      'https://daemon.example.test/v1/catalog-shares#frag',
+      'https://daemon.example.test/v1/registry-shares',
+      'https://daemon.example.test/v1/registry-shares/shr_abc?x=1',
+      'https://daemon.example.test/v1/registry-shares#frag',
     ];
     for (const [index, address] of addresses.entries()) {
       const request = new FakeRequest(address, 'fetch', 'POST');
@@ -566,7 +566,7 @@ describe('network log', () => {
   it('should show an ordinary body from a path that merely resembles the share route', async () => {
     // Arrange
     const log = new NetworkLog();
-    const request = new FakeRequest('https://app.test/v1/catalog-sharesx', 'fetch');
+    const request = new FakeRequest('https://app.test/v1/registry-sharesx', 'fetch');
     log.started(request);
     await finish(log, request, new FakeResponse(200, { 'content-type': 'application/json' }));
 
