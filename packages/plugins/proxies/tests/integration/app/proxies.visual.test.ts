@@ -1,7 +1,7 @@
 /**
- * SETTINGS › MACHINES in a real browser, at a phone (390) and a desktop (1280), light and dark, over fake data
- * (`fixtures/proxies-scene.tsx`): the list, the revoke ask, Add machine with its code, and the empty state. Each shows its
- * words, and none scrolls sideways. Set `FY_PROXIES_SHOTS_DIR` to keep `<viewport>-<scheme>-<state>.png`.
+ * SETTINGS › PROXIES in a real browser, at a phone (390) and a desktop (1280), light and dark, over fake data
+ * (`fixtures/proxies-scene.tsx`): approved and unapproved workers with a 64-character name, without sideways scrolling.
+ * Set `FY_PROXIES_SHOTS_DIR` to keep `<viewport>-<scheme>.png`.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';

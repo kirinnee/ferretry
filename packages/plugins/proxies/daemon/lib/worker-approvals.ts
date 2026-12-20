@@ -109,19 +109,23 @@ export class WorkerProxyApprovals {
     if (claim?.(STEP_UP_ACTS.approveWorkerProxy, pair.subject) !== true) return pair.subject;
     if (!pair.valid())
       throw new ApiError(409, 'The proxy changed; approve it again in Settings › Proxies.', 'proxy_changed');
-    const next = [
-      ...this.approvals.filter(one => one.worker !== worker || one.proxy !== proxy),
-      { worker, proxy, entry: pair.entry },
-    ];
-    await this.ports.state.write(WORKER_PROXY_APPROVALS, next);
-    // A revoke or config edit while persistence was awaited wins; never publish a revived consent.
-    if (!pair.valid()) {
-      await this.writes;
-      throw new ApiError(409, 'The proxy changed during approval; approve it again.', 'proxy_changed');
-    }
-    this.approvals = next;
-    this.revision = randomUUID();
-    for (const listener of this.listeners) listener();
+    // Share the persistence queue with revocations: a slower approval write must never overwrite a later deletion.
+    const write = this.writes.then(async () => {
+      if (!pair.valid())
+        throw new ApiError(409, 'The proxy changed during approval; approve it again.', 'proxy_changed');
+      const next = [
+        ...this.approvals.filter(one => one.worker !== worker || one.proxy !== proxy),
+        { worker, proxy, entry: pair.entry },
+      ];
+      await this.ports.state.write(WORKER_PROXY_APPROVALS, next);
+      if (!pair.valid())
+        throw new ApiError(409, 'The proxy changed during approval; approve it again.', 'proxy_changed');
+      this.approvals = next;
+      this.revision = randomUUID();
+      for (const listener of this.listeners) listener();
+    });
+    this.writes = write.catch(() => undefined);
+    await write;
     return undefined;
   }
 

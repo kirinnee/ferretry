@@ -172,3 +172,56 @@ test('a config change in the claim or while the record is being saved wins over 
   );
   expect((await during.view())[0]?.approved).toEqual([]);
 });
+
+test('a delayed approval cannot overwrite a revoke on disk and revive after restart', async () => {
+  // Arrange: hold the actual approval write while a revoke is requested.
+  let release!: () => void;
+  let started!: () => void;
+  const writing = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  const pending = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let saved: unknown;
+  let first = true;
+  const ports = {
+    file: () => ProxiesFileSchema.parse({ pool: { home: entry } }),
+    workers: async () => [{ id: worker, name: 'worker', platform: 'worker' }],
+    state: {
+      read: async () => ({ ok: true, value: saved }) as never,
+      write: async (_def: unknown, value: unknown) => {
+        if (first) {
+          first = false;
+          started();
+          await pending;
+        }
+        saved = value;
+      },
+    },
+  };
+  const subject = new WorkerProxyApprovals(ports);
+  const approving = subject.approve(worker, 'home', (() => true) as ClaimFreshStepUp);
+  void approving.catch(() => undefined);
+  await writing;
+  // Act
+  const revoking = subject.remove(worker);
+  release();
+  // Assert: rejection and memory are insufficient; the next process must also refuse.
+  await expect(approving).rejects.toThrow('changed during approval');
+  await revoking;
+  expect((await new WorkerProxyApprovals(ports).pair(worker, 'home')).approved).toBe(false);
+});
+
+test('a change queued after claiming the proof cancels an approval before it can write', async () => {
+  // Arrange
+  const { subject, set } = world();
+  // Act
+  const approving = subject.approve(worker, 'home', (() => {
+    queueMicrotask(() => set({ pool: { home: entry }, machine: { via: 'off' } }));
+    return true;
+  }) as ClaimFreshStepUp);
+  // Assert
+  await expect(approving).rejects.toThrow('changed during approval');
+  expect((await subject.pair(worker, 'home')).approved).toBe(false);
+});
