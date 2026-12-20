@@ -10,6 +10,7 @@ import {
   type CleanUpStartRequest,
   GENERATE_NAME,
   KEPT_RUNS,
+  NO_CLEAN_UP_FOLDER,
   REWRITE_UNCHECKED,
 } from '../../../../daemon/lib/cleanup/service.ts';
 import { ResultUncheckedError } from '../../../../daemon/lib/result.ts';
@@ -87,6 +88,7 @@ function build(
     readonly stopFails?: boolean;
     readonly routingSource?: 'file' | 'default';
     readonly held?: boolean;
+    readonly noHome?: boolean;
   } = {},
 ) {
   const runs = new MemoryRuns();
@@ -137,7 +139,7 @@ function build(
     runs,
     now: () => new Date(Date.parse(NOW) + 60_000 * clock++).toISOString(),
     newId: () => `run-${String(++ids)}`,
-    home: '/fy',
+    home: options.noHome ? undefined : '/fy',
     bin: 'fy',
   });
   return { service, runs, probes, starts, stops, statuses, results };
@@ -681,6 +683,15 @@ describe('CleanUpService.job in generate mode', () => {
 });
 
 describe('CleanUpService.status', () => {
+  it('should report a missing builder folder and refuse without probing or recording a run', async () => {
+    const { service, probes, starts, runs } = build({ noHome: true });
+    should(await service.status()).containDeep({ available: false, reason: NO_CLEAN_UP_FOLDER });
+    should(await service.start({})).deepEqual({ outcome: 'refused', message: NO_CLEAN_UP_FOLDER });
+    should(probes).be.empty();
+    should(starts).be.empty();
+    should(runs.runs.size).equal(0);
+  });
+
   it('should offer the ready runtimes by headroom and the newest run, or say why none', async () => {
     // Arrange
     const subject = build();
