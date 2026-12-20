@@ -18,7 +18,7 @@
  */
 
 import { FerretIdSchema, type FerretView } from '@ferretry/core-ferrets/contract';
-import type { ReadPress } from '@ferretry/app/ui';
+import { LoadingBarHost, type ReadPress } from '@ferretry/app/ui';
 import type { LogPageOptions, LogPage, LogSearch } from '../../../../contract/index.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChatSearch, type ChatSearchPort } from '../../../../app/search/chat-search.tsx';
@@ -188,6 +188,7 @@ function Scene() {
   );
   return (
     <div className="kt-chat-surface scene-chat">
+      <LoadingBarHost />
       {params.get('search') === '1' && search !== undefined ? (
         <ChatSearch agentName="Lizzette" onClose={() => undefined} port={search} transcript={transcript} />
       ) : null}

@@ -69,9 +69,29 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
+/** The shell's real bar has one shared delay and fade; visual proof waits for actual visible ink. */
+const pendingBarVisible = async (tab: Page): Promise<void> => {
+  await tab.waitForFunction(
+    () => {
+      const bar = document.querySelector<HTMLElement>('[data-loading="bar"]');
+      if (bar === null) return false;
+      const style = getComputedStyle(bar);
+      return (
+        style.visibility !== 'hidden' &&
+        Number(style.opacity) > 0.95 &&
+        style.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+        style.backgroundColor !== 'transparent'
+      );
+    },
+    {},
+    { timeout: 2_000 },
+  );
+};
+
 const shoot = async (tab: Page, name: string): Promise<void> => {
   if (shotsDir === '') return;
   await tab.waitForTimeout(150);
+  if (await tab.evaluate(() => window.__olderHeld)) await pendingBarVisible(tab);
   await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
 };
 
@@ -139,18 +159,7 @@ describe('a pending older page has a visible loading indicator', () => {
           }
           expect(await tab.evaluate(() => window.__olderHeld)).toBe(true);
           expect(await status(tab)).toBe('loading');
-          await tab.waitForFunction(
-            () => {
-              const bar = document.querySelector<HTMLElement>('[data-loading="bar"]');
-              return (
-                bar !== null &&
-                getComputedStyle(bar).visibility !== 'hidden' &&
-                Number(getComputedStyle(bar).opacity) > 0.95
-              );
-            },
-            {},
-            { timeout: 2_000 },
-          );
+          await pendingBarVisible(tab);
           const box = await tab.getByRole('progressbar', { name: 'Loading', exact: true }).boundingBox();
           expect(box?.height ?? 0).toBeGreaterThanOrEqual(3);
           expect(box?.width ?? 0).toBeGreaterThanOrEqual(viewport.width - 1);

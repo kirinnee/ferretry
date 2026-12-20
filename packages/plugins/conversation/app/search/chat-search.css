@@ -78,21 +78,15 @@
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: var(--focus-offset);
 }
-/* Who and what, in ONE row that scrolls sideways rather than wrapping, so the bar is two rows on a phone. */
+/* Keep every filter visible on a narrow screen; a second line is clearer than an unseen sideways scroll. */
 .fy-chat-search__filters {
   align-items: center;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 4px;
   margin-inline: auto;
   max-width: var(--chat-column, 760px);
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
   width: 100%;
-}
-.fy-chat-search__filters::-webkit-scrollbar {
-  display: none;
 }
 .fy-chat-search__who {
   border: 0;
