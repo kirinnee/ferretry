@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { type AskRef, type BoardProjectId, type Task, type TaskId } from '../../../contract/index.ts';
+import { type BoardProjectId, type Task, type TaskId } from '../../../contract/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
 import {
   BoardService,
@@ -37,7 +37,6 @@ interface OwnerRow {
 }
 
 const project = (id: string) => id as BoardProjectId;
-const ref = (ferret: string, id: string): AskRef => ({ ferret, id }) as AskRef;
 
 const open = async (options: {
   readonly tasks?: readonly Task[];

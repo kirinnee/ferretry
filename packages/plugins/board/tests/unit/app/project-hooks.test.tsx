@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ScreenHrefProvider } from '@ferretry/app';
+import { ScreenHrefProvider, type ScreenHrefOf } from '@ferretry/app';
 import { interact, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
 import { useCallback, useState } from 'react';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -81,7 +81,7 @@ const pause = async (ms: number): Promise<void> => {
 };
 
 describe('what Board gives a project’s page: what waits on the owner', () => {
-  const run = async (answers: readonly unknown[], address: typeof href | (() => undefined) = href) => {
+  const run = async (answers: readonly unknown[], address: ScreenHrefOf = href) => {
     const seen: unknown[] = [];
     const { runtime, daemon } = runtimeWith(answers);
     const { source: Source } = projectHooks(runtime).needsAsks;
