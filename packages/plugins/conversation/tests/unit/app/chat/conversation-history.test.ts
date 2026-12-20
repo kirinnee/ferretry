@@ -1,0 +1,113 @@
+import { describe, expect, test } from 'bun:test';
+import type { ObjectView } from '@ferretry/app';
+import { ConversationHistory } from '../../../../app/chat/conversation-history.ts';
+import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
+
+const row = (id: string): ChatLogRow => ({
+  id,
+  version: { epoch: 1, seq: id.charCodeAt(0) },
+  kind: 'assistant-text',
+  text: `Invented ${id}`,
+});
+const view = (ids: string[], seq = ids.length, generation = 0): ObjectView => ({
+  id: 'conversation:f',
+  generation,
+  status: 'live',
+  value: ids.map(row),
+  version: { epoch: 1, seq },
+  asOf: 100,
+  more: true,
+  gaps: [],
+});
+const page = (ids: string[], next: string | null = null) => ({
+  rows: ids.map(row),
+  next,
+  below: next === null ? ('start' as const) : ('more' as const),
+  head: { epoch: 1, seq: 9 },
+});
+
+describe('log history joined with the shared sync store', () => {
+  test('first page and live rows are drawn once in order', () => {
+    const history = new ConversationHistory({ page: async () => page([]) });
+    history.accept(view(['a', 'b']));
+    history.accept(view(['a', 'b', 'c']));
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  test('prepends older rows while live rows arrive without overwriting either', async () => {
+    let finish!: (value: ReturnType<typeof page>) => void;
+    const calls: unknown[] = [];
+    const history = new ConversationHistory({
+      page: async query => {
+        calls.push(query);
+        return await new Promise(resolve => {
+          finish = resolve;
+        });
+      },
+    });
+    history.accept(view(['c', 'd']));
+    const pending = history.loadOlder();
+    history.accept(view(['c', 'd', 'e']));
+    finish(page(['a', 'b', 'c']));
+    await pending;
+    expect(calls).toEqual([{ beforeId: 'c' }]);
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(history.get().history).toBe('start');
+  });
+
+  test('a wiped generation clears history and fences an older page still in flight', async () => {
+    let finish!: (value: ReturnType<typeof page>) => void;
+    const history = new ConversationHistory({
+      page: async () =>
+        await new Promise(resolve => {
+          finish = resolve;
+        }),
+    });
+    history.accept(view(['b']));
+    const pending = history.loadOlder();
+    history.accept({ ...view([], 0, 1), status: 'gone', value: undefined });
+    finish(page(['a']));
+    await pending;
+    expect(history.get().rows).toEqual([]);
+  });
+
+  test('same-epoch reset overlaps earlier history without duplicates', async () => {
+    const history = new ConversationHistory({ page: async () => page(['a', 'b']) });
+    history.accept(view(['c', 'd']));
+    await history.loadOlder();
+    history.accept(view(['d', 'e'], 5));
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  test('an epoch rebuild drops coordinates and pending pages of the old log', async () => {
+    const history = new ConversationHistory({ page: async () => page(['a']) });
+    history.accept(view(['b']));
+    await history.loadOlder();
+    history.accept({ ...view(['new'], 1), version: { epoch: 2, seq: 1 } });
+    expect(history.get().rows.map(row => row.id)).toEqual(['new']);
+  });
+
+  test('retention never says the start when earlier rows were removed', async () => {
+    const history = new ConversationHistory({ page: async () => ({ ...page(['a']), below: 'gone' }) });
+    history.accept(view(['b']));
+    await history.loadOlder();
+    expect(history.get().history).toBe('gone');
+  });
+
+  test('page failure keeps every row and offers retry; duplicate callers share one load', async () => {
+    let attempts = 0;
+    const history = new ConversationHistory({
+      page: async () => {
+        if (++attempts === 1) throw new Error('invented host unavailable');
+        return page(['a']);
+      },
+    });
+    history.accept(view(['b']));
+    const first = history.loadOlder();
+    expect(history.loadOlder()).toBe(first);
+    await first;
+    expect(history.get()).toMatchObject({ history: 'error', error: 'invented host unavailable' });
+    await history.loadOlder();
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+  });
+});

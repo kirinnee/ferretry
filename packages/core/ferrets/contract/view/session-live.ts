@@ -169,6 +169,8 @@ export const SessionReplyDraftSchema = z
     id: z.string().min(1).max(200),
     /** The turn this block belongs to, when the harness knows it: every block of one turn shares it, a new turn has a new one. */
     turn: z.string().min(1).max(200).optional(),
+    /** The conversation-log head captured before this draft was first sampled, stable for its whole life. */
+    after: z.strictObject({ epoch: NonNegativeIntegerSchema, seq: NonNegativeIntegerSchema }).optional(),
     /** When the daemon read this piece. */
     at: InstantSchema,
     /** Where `text` starts in the draft. Present exactly when `text` is. */

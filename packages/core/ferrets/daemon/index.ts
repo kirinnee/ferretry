@@ -1116,6 +1116,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // `./generated/features.ts`): each adds its own routes, sockets, jobs and port members. This file keeps the stores, the
   // service and the shared guards; a new feature adds a file there and edits nothing here.
   const context: FerretsContext = {
+    tailHead: ferret => tails.port.tailView?.(ferret)?.all().at(-1)?.version,
     relocations,
     daemon: ctx,
     kernel,

@@ -1,0 +1,86 @@
+import type { ChatLogRow } from './conversation-rows.ts';
+
+export type BodyReadState =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'shortened'; readonly length: number };
+interface WholeAnswer {
+  readonly row: ChatLogRow;
+  readonly shortened?: { readonly length: number };
+}
+interface BodiesView {
+  readonly records: ReadonlyMap<string, ChatLogRow>;
+  readonly states: ReadonlyMap<string, BodyReadState>;
+}
+const sameVersion = (a: ChatLogRow, b: ChatLogRow): boolean =>
+  a.version.epoch === b.version.epoch && a.version.seq === b.version.seq;
+
+/** Whole records belong to this open chat and this generation, never to the shared store's resume window. */
+export class ConversationBodies {
+  readonly #listeners = new Set<() => void>();
+  readonly #pending = new Map<string, Promise<void>>();
+  #view: BodiesView = { records: new Map(), states: new Map() };
+  #generation = 0;
+  #stopped = false;
+  constructor(private readonly read: (id: string) => Promise<WholeAnswer>) {}
+  readonly get = (): BodiesView => this.#view;
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+  #say(records: ReadonlyMap<string, ChatLogRow>, states: ReadonlyMap<string, BodyReadState>): void {
+    this.#view = { records, states };
+    for (const listener of this.#listeners) listener();
+  }
+  overlay(rows: readonly ChatLogRow[], view: BodiesView = this.#view): readonly ChatLogRow[] {
+    if (view.records.size === 0) return rows;
+    return rows.map(row => {
+      const full = view.records.get(row.id);
+      return full !== undefined && sameVersion(full, row) ? full : row;
+    });
+  }
+  load(row: ChatLogRow): Promise<void> {
+    if (this.#stopped) return Promise.resolve();
+    const full = this.#view.records.get(row.id);
+    if (full !== undefined && sameVersion(row, full)) return Promise.resolve();
+    const key = JSON.stringify([row.id, row.version]);
+    const held = this.#pending.get(key);
+    if (held !== undefined) return held;
+    const generation = this.#generation;
+    this.#say(this.#view.records, new Map(this.#view.states).set(row.id, { kind: 'loading' }));
+    const pending = this.read(row.id)
+      .then(answer => {
+        if (this.#stopped || generation !== this.#generation) return;
+        if (answer.row.id !== row.id || !sameVersion(answer.row, row))
+          throw new Error('The conversation record changed while its full text was loading.');
+        const records = new Map(this.#view.records).set(row.id, answer.row);
+        const states = new Map(this.#view.states);
+        states.delete(row.id);
+        if (answer.shortened !== undefined) states.set(row.id, { kind: 'shortened', length: answer.shortened.length });
+        this.#say(records, states);
+      })
+      .catch((reason: unknown) => {
+        if (!this.#stopped && generation === this.#generation)
+          this.#say(
+            this.#view.records,
+            new Map(this.#view.states).set(row.id, {
+              kind: 'failed',
+              reason: reason instanceof Error ? reason.message : String(reason),
+            }),
+          );
+      })
+      .finally(() => {
+        if (generation === this.#generation) this.#pending.delete(key);
+      });
+    this.#pending.set(key, pending);
+    return pending;
+  }
+  start(): void {
+    this.#stopped = false;
+  }
+  stop(): void {
+    this.#stopped = true;
+    this.#generation += 1;
+    this.#pending.clear();
+  }
+}

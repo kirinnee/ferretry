@@ -1,0 +1,232 @@
+/** The current conversation-log document, proved at the app edge and projected without a text-log round trip. */
+import { z } from 'zod';
+import { InstantSchema } from '@ferretry/std';
+import { AppRefSchema } from '@ferretry/plugin-acp/contract';
+import { RecordFieldsSchema } from '@ferretry/core-ferrets/contract';
+import { isTranscriptImageMediaType, type TranscriptImageMarker } from '../../contract/index.ts';
+import { parseSlashCommandText, withCommandOutput } from '../composer/slash-commands.ts';
+import { messageEntries } from './message-entries.ts';
+import { isHandoffRead, projectDeliveries } from './peer-delivery.ts';
+import { classifySystemText } from './system-blocks.ts';
+import type { ToolCall, TranscriptEntry } from './transcript-entries.ts';
+import { isTurnFileNarration } from './turn-file-narration.ts';
+import { IMAGE_READ_TOOL } from './tool-extract.ts';
+
+const count = z.number().int().nonnegative().safe();
+export const ChatLogRowSchema = z.strictObject({
+  id: z.string().min(1),
+  version: z.strictObject({ epoch: count, seq: count }),
+  kind: z.enum(['user', 'assistant-text', 'tool-call', 'tool-result', 'turn', 'error', 'note', 'gap']),
+  text: z.string().optional(),
+  at: InstantSchema.optional(),
+  tool: z.strictObject({ name: z.string(), id: z.string() }).optional(),
+  source: RecordFieldsSchema.shape.source,
+  images: RecordFieldsSchema.shape.images,
+  failed: RecordFieldsSchema.shape.failed,
+  app: AppRefSchema.optional(),
+  by: RecordFieldsSchema.shape.by,
+  clippedFrom: RecordFieldsSchema.shape.clipped,
+  clipped: z.literal(true).optional(),
+  omitted: count.optional(),
+  reason: z.enum(['reconnect', 'too-large', 'source-rotated']).optional(),
+  filledBy: z.string().optional(),
+});
+export type ChatLogRow = z.infer<typeof ChatLogRowSchema>;
+
+/** An unreadable row refuses the document: losing one visible record is never an empty conversation. */
+export function readConversationRows(value: unknown): readonly ChatLogRow[] | undefined {
+  const parsed = z.array(ChatLogRowSchema).safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function imagesOf(row: ChatLogRow): readonly TranscriptImageMarker[] {
+  const { offset, length } = row.source ?? {};
+  if (offset === undefined || length === undefined || length === 0) return [];
+  return (row.images ?? []).map((type, ordinal) => ({
+    handle: { recordOffset: offset, recordLength: length, ordinal },
+    ...(isTranscriptImageMediaType(type) ? { mediaType: type } : {}),
+  }));
+}
+
+function inputOf(text: string | undefined): unknown {
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+type MutableCall = { -readonly [K in keyof ToolCall]: ToolCall[K] };
+
+/** The same chat rows for every harness. Record ids keep cards/selection alive; call ids pair updates across runs. */
+export function conversationEntries(rows: readonly ChatLogRow[]): readonly TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [];
+  const calls = new Map<string, MutableCall>();
+  const anchors = new Map<MutableCall, Set<number>>();
+  let run: { readonly calls: MutableCall[]; readonly rows: ChatLogRow[] } | undefined;
+  let pointer: string | undefined;
+  const flush = (): void => {
+    if (run === undefined || run.calls.length === 0) {
+      run = undefined;
+      return;
+    }
+    const offsets = run.rows.flatMap(row => (row.source?.offset === undefined ? [] : [row.source.offset]));
+    const first = run.calls[0];
+    if (first === undefined) return;
+    entries.push({
+      id: `tools:${first.key}`,
+      kind: 'tool',
+      text: run.calls.length === 1 ? 'ran a tool' : `ran ${run.calls.length} tools`,
+      tools: run.calls,
+      ...(run.rows[0]?.source?.identity === undefined ? {} : { sourceIdentity: run.rows[0].source.identity }),
+      ...(offsets[0] === undefined ? {} : { offset: offsets[0], alsoAt: [...new Set(offsets.slice(1))] }),
+    });
+    run = undefined;
+  };
+  for (const [index, row] of rows.entries()) {
+    if (run !== undefined && run.rows[0]?.source?.identity !== row.source?.identity) flush();
+    const text = row.text ?? '';
+    const at = row.at === undefined ? {} : { at: Date.parse(row.at) };
+    const offset = row.source?.offset === undefined ? {} : { offset: row.source.offset };
+    const base = {
+      id: row.id,
+      text,
+      version: row.version,
+      ...(row.clipped === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
+      ...(row.source?.identity === undefined ? {} : { sourceIdentity: row.source.identity }),
+      ...at,
+      ...offset,
+    };
+    if (row.kind === 'turn') {
+      if (/^(?:end|completed|aborted)$/u.test(text)) pointer = undefined;
+      continue;
+    }
+    if (row.kind === 'tool-call' || row.kind === 'tool-result') {
+      const id = row.tool?.id;
+      const callKey = id === undefined ? undefined : JSON.stringify([row.source?.identity, id]);
+      if (row.kind === 'tool-call') {
+        run ??= { calls: [], rows: [] };
+        const use = { name: row.tool?.name ?? 'tool', input: inputOf(row.text) };
+        if (pointer !== undefined && !isHandoffRead({ use }, pointer)) pointer = undefined;
+        const call: MutableCall = {
+          key: row.id,
+          ...(row.clipped === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
+          use,
+          ...(id === undefined ? {} : { callId: id }),
+          ...(row.at === undefined ? {} : { ts: row.at }),
+        };
+        run.calls.push(call);
+        run.rows.push(row);
+        if (callKey !== undefined) calls.set(callKey, call);
+        anchors.set(call, new Set(row.source?.offset === undefined ? [] : [row.source.offset]));
+      } else {
+        const call = callKey === undefined ? undefined : calls.get(callKey);
+        const result = {
+          text,
+          ...(row.failed === true ? { isError: true } : {}),
+          ...(row.images === undefined ? {} : { images: imagesOf(row) }),
+          ...(row.omitted === undefined ? {} : { omitted: row.omitted, recordId: row.id }),
+        };
+        if (call !== undefined) {
+          call.result = result;
+          if (row.app !== undefined) call.app = row.app;
+          if (row.source?.offset !== undefined) anchors.get(call)?.add(row.source.offset);
+          if (run?.calls.includes(call)) run.rows.push(row);
+        } else {
+          run ??= { calls: [], rows: [] };
+          run.calls.push({
+            key: row.id,
+            use: { name: 'result' },
+            result,
+            orphanResult: true,
+            ...(row.app === undefined ? {} : { app: row.app }),
+          });
+          run.rows.push(row);
+        }
+      }
+      continue;
+    }
+    const images = imagesOf(row);
+    const imageOnly = images.length > 0 && text === '';
+    if (imageOnly && (run !== undefined || rows[index + 1]?.images !== undefined)) {
+      run ??= { calls: [], rows: [] };
+      const previous = run.calls.find(call => call.use.name === IMAGE_READ_TOOL);
+      const all = [...(previous?.result?.images ?? []), ...images];
+      const call = {
+        key: previous?.key ?? row.id,
+        use: { name: IMAGE_READ_TOOL, input: { count: all.length } },
+        result: { images: all },
+      };
+      if (previous === undefined) run.calls.push(call);
+      else run.calls[run.calls.indexOf(previous)] = call;
+      run.rows.push(row);
+      pointer = undefined;
+      continue;
+    }
+    const command = row.kind === 'user' || row.by === 'command' ? parseSlashCommandText(text) : null;
+    if (command?.kind === 'caveat') continue;
+    flush();
+    const announcing = pointer !== undefined;
+    pointer = undefined;
+    if (command?.kind === 'command' || command?.kind === 'output') {
+      const last = entries.at(-1);
+      if (
+        command.kind === 'output' &&
+        last?.command !== undefined &&
+        last.command.output === undefined &&
+        last.command.tone === 'ok'
+      ) {
+        const combined = withCommandOutput(last.command, command);
+        entries[entries.length - 1] = {
+          ...last,
+          text: [combined.name, combined.args, combined.output].filter(Boolean).join(' '),
+          command: combined,
+        };
+      } else {
+        const shown =
+          command.kind === 'command' ? command.command : withCommandOutput({ name: '', tone: 'ok' }, command);
+        entries.push({
+          ...base,
+          kind: 'command',
+          text: [shown.name, shown.args, shown.output].filter(Boolean).join(' '),
+          command: shown,
+        });
+      }
+    } else if (row.kind === 'user') {
+      const made = messageEntries({ ...base, kind: 'user', label: 'You', ...(images.length === 0 ? {} : { images }) });
+      entries.push(...made);
+      pointer = made.at(-1)?.handoff?.path;
+    } else if (row.kind === 'assistant-text') {
+      if (!announcing || !isTurnFileNarration(text))
+        entries.push({ ...base, kind: 'assistant', label: 'Assistant', ...(images.length === 0 ? {} : { images }) });
+    } else if (row.kind === 'note') {
+      const event = classifySystemText(text);
+      entries.push({
+        ...base,
+        kind: 'system',
+        ...(event === null ? {} : { text: event.summary ?? event.label, event }),
+      });
+    } else
+      entries.push({
+        ...base,
+        kind: 'notice',
+        label: 'System',
+        alert: true,
+        ...(row.kind === 'gap'
+          ? { text: `Some conversation records are missing (${row.reason ?? 'reconnect'}).` }
+          : {}),
+      });
+  }
+  flush();
+  return projectDeliveries(
+    entries.map(entry => {
+      const offsets = entry.tools?.flatMap(call => [...(anchors.get(call) ?? [])]) ?? [];
+      const alsoAt = [...new Set([...(entry.alsoAt ?? []), ...offsets])]
+        .filter(value => value !== entry.offset)
+        .sort((a, b) => a - b);
+      return alsoAt.length === 0 ? entry : { ...entry, alsoAt };
+    }),
+    'fy',
+  );
+}

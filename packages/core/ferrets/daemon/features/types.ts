@@ -119,6 +119,8 @@ export interface FerretsContext {
   readonly pinClock: { readonly now: () => string };
   /** The transcript through the harness that wrote it (the turn fold and both stream sources read it). */
   readonly transcripts: HarnessTranscript;
+  /** The current conversation-log head, captured before a live draft is sampled. */
+  readonly tailHead?: (ferret: FerretId) => import('../../contract/index.ts').TailVersion | undefined;
   /** The registry edge the state document's lifecycle status follows, and the ended ferret's environment file removal. */
   readonly followStatus: (ferret: FerretId, state: FerretSummary['state'], cause: 'lifecycle' | 'reconcile') => void;
   readonly removeEnvironment: (ferret: FerretId) => void;

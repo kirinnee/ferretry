@@ -40,6 +40,8 @@ export function TranscriptHistoryRow({ control }: { readonly control: Transcript
         <Loading kind="bar" label="Loading older messages…" />
       ) : status === 'start' ? (
         <span className="fy-transcript-history__note">Beginning of the conversation</span>
+      ) : status === 'gone' ? (
+        <span className="fy-transcript-history__note">Older rows were removed</span>
       ) : (
         <button className="fy-transcript-history__button" onClick={() => loadOlder(readPress(true))} type="button">
           {status === 'error' ? 'Couldn’t load older messages — try again' : 'Load older messages'}

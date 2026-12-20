@@ -27,7 +27,13 @@ function gapRow(record: TailRecord): ConversationRow | undefined {
   const found = GAP.exec(record.text ?? '');
   if (found === null) return undefined;
   const [, reason = '', filledBy] = found;
-  return { id: record.recordId, kind: 'gap', reason, ...(filledBy === undefined ? {} : { filledBy }) };
+  return {
+    id: record.recordId,
+    version: { ...record.version },
+    kind: 'gap',
+    reason,
+    ...(filledBy === undefined ? {} : { filledBy }),
+  };
 }
 
 /** A row over the bound keeps the start of its words and says it was `clipped`; the whole of it is read by a request. */
@@ -38,26 +44,36 @@ function bounded(row: ConversationRow, text: string | undefined, maxBytes: numbe
   while (kept.length > 0 && jsonBytes(clipped) > maxBytes) {
     // Shrink by the share that is over, and never leave half of a surrogate pair at the end.
     kept = kept.slice(0, Math.floor((kept.length * maxBytes) / jsonBytes(clipped))).replace(/[\uD800-\uDBFF]$/u, '');
-    clipped = { ...clipped, text: kept };
+    clipped = {
+      ...clipped,
+      text: kept,
+      ...(typeof row.omitted === 'number' ? { omitted: row.omitted + utf8Bytes(text) - utf8Bytes(kept) } : {}),
+    };
   }
   return clipped;
 }
 
-/**
- * A row is one record. A `tool-result` carries NO words (the tail's own rule: a result's body is omitted unless asked for):
- * the row says `omitted: <bytes>` when there was a body, and the body is read by a request. So a page of results still shows the
- * conversation, however large they are. A `tool-call` keeps its words, clipped to the bound.
- */
+/** The start of a result, bounded in UTF-8 bytes without splitting a code point. */
+function resultPreview(text: string): string {
+  const bytes = new TextEncoder().encode(text.slice(0, 2_048));
+  let end = Math.min(bytes.length, 2_048);
+  while (end > 0 && (bytes[end] ?? 0) >> 6 === 2) end -= 1;
+  return new TextDecoder().decode(bytes.subarray(0, end));
+}
+
+/** A result keeps a 2 KiB preview; `omitted` counts the remaining bytes, read in full on opening. */
 export function rowOf(record: TailRecord, maxBytes: number = ROW_MAX_BYTES): ConversationRow {
   const gap = gapRow(record);
   if (gap !== undefined) return gap;
-  const bodyless = record.kind === 'tool-result';
-  const text = bodyless ? undefined : record.text;
+  const result = record.kind === 'tool-result';
+  const text = result && record.text !== undefined ? resultPreview(record.text) : record.text;
+  const omitted = result && record.text !== undefined ? utf8Bytes(record.text) - utf8Bytes(text ?? '') : 0;
   const row: ConversationRow = {
     id: record.recordId,
+    version: { ...record.version },
     kind: record.kind,
     ...(text === undefined ? {} : { text }),
-    ...(bodyless && record.text !== undefined ? { omitted: utf8Bytes(record.text) } : {}),
+    ...(omitted > 0 ? { omitted } : {}),
     ...(record.tool === undefined ? {} : { tool: { name: record.tool.name, id: record.tool.id } }),
     ...(record.at === undefined ? {} : { at: record.at }),
     // The row contract: what the line is besides its words. `clippedFrom` is how long the whole text was before the tail shortened it; `clipped` below is only this row's own bound.

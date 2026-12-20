@@ -19,6 +19,7 @@ import type { ToolResultData, ToolUseData } from './tool-extract.ts';
  * as a tool that never ran.
  */
 export interface ToolCall {
+  readonly rest?: string;
   readonly key: string;
   readonly use: ToolUseData;
   readonly result?: ToolResultData;
@@ -40,6 +41,12 @@ export type SettledForm = 'fresh' | 'slim' | 'expanded';
 /** A browser-safe, display-only transcript row. Content remains daemon-owned. */
 export interface TranscriptEntry {
   readonly id: string;
+  /** The log version of a real row; ledger and live-draft rows have none. */
+  readonly version?: { readonly epoch: number; readonly seq: number };
+  /** Which source file the offsets name, including after a harness/login change. */
+  readonly sourceIdentity?: string;
+  /** A bounded log message whose remaining words are fetched when drawn. */
+  readonly rest?: string;
   /**
    * The byte of the session's transcript the row's first record begins at, when the daemon said
    * (`SessionLogPage.offsets`). A search hit names one; the chat finds its row by it.

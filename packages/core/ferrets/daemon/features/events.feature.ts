@@ -18,6 +18,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   // `?live=1` and `?transcript=1` (U5, G161): the live readout and the transcript signal, each read through its owner and
   // masked on the way out (`modules/live-events.ts`).
   const liveEvents = buildLiveEvents({
+    ...(f.tailHead === undefined ? {} : { tailHead: f.tailHead }),
     readState: async id => await sessionStore.readState(id),
     record: ferret => registry.get(ferret),
     runner: runnerOf,

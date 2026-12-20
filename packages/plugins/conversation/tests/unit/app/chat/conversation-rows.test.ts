@@ -1,0 +1,103 @@
+import { describe, expect, test } from 'bun:test';
+import { readConversationRows, conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+
+const invented = (rows: readonly object[]) =>
+  readConversationRows(rows.map((row, index) => ({ version: { epoch: 1, seq: index + 1 }, ...row })));
+const at = '2026-12-20T18:00:00.000Z';
+const source = { via: 'transcript', identity: '0123456789abcdef', offset: 100, length: 80 };
+
+describe('conversation rows as the existing chat', () => {
+  test('retains durable identity, exact instant, source and repeated words', () => {
+    const rows = invented([
+      { id: 'u1', kind: 'user', text: 'same words', at, source },
+      { id: 'u2', kind: 'user', text: 'same words', at, source: { ...source, offset: 180 } },
+      { id: 'a1', kind: 'assistant-text', text: 'An invented reply.', at },
+    ]);
+    expect(rows).toBeDefined();
+    const entries = conversationEntries(rows!);
+    expect(entries.map(row => row.id)).toEqual(['u1', 'u2', 'a1']);
+    expect(entries[0]).toMatchObject({ kind: 'user', text: 'same words', at: Date.parse(at), offset: 100 });
+    expect(entries[2]).toMatchObject({ kind: 'assistant', text: 'An invented reply.' });
+  });
+
+  test('pairs results by tool id across text and keeps failed and latest result', () => {
+    const rows = invented([
+      {
+        id: 'c1',
+        kind: 'tool-call',
+        text: '{"command":"invented-command"}',
+        tool: { name: 'Bash', id: 'call1' },
+        at,
+        source,
+      },
+      { id: 'a1', kind: 'assistant-text', text: 'Checking the invented output.' },
+      { id: 'r1', kind: 'tool-result', source, text: 'working', tool: { name: '', id: 'call1' } },
+      {
+        id: 'r2',
+        kind: 'tool-result',
+        source,
+        text: 'invented failure',
+        failed: true,
+        tool: { name: '', id: 'call1' },
+      },
+    ])!;
+    const entries = conversationEntries(rows);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]?.tools?.[0]).toMatchObject({
+      key: 'c1',
+      use: { name: 'Bash', input: { command: 'invented-command' } },
+      result: { text: 'invented failure', isError: true },
+    });
+    expect(entries[0]?.tools?.[0]?.ts).toBe(at);
+  });
+
+  test('keeps a result with no loaded call as an orphan', () => {
+    const entries = conversationEntries(
+      invented([{ id: 'r1', kind: 'tool-result', text: 'invented output', tool: { name: '', id: 'missing' } }])!,
+    );
+    expect(entries[0]?.tools?.[0]).toMatchObject({
+      key: 'r1',
+      orphanResult: true,
+      result: { text: 'invented output' },
+    });
+  });
+
+  test('draws image-only messages and failed tool images from their source handle', () => {
+    const entries = conversationEntries(
+      invented([
+        { id: 'u1', kind: 'user', source, images: ['image/png'] },
+        { id: 'a1', kind: 'assistant-text', text: 'Invented picture.' },
+      ])!,
+    );
+    expect(entries[0]).toMatchObject({
+      kind: 'user',
+      text: '',
+      images: [{ handle: { recordOffset: 100, recordLength: 80, ordinal: 0 }, mediaType: 'image/png' }],
+    });
+  });
+
+  test('keeps errors and in-place gaps, hides ordinary turn markers', () => {
+    const entries = conversationEntries(
+      invented([
+        { id: 'e1', kind: 'error', text: 'Invented limit reached.' },
+        { id: 'g1', kind: 'gap', reason: 'reconnect' },
+        { id: 't1', kind: 'turn', text: 'end' },
+        { id: 'a1', kind: 'assistant-text', text: 'Invented recovery.' },
+      ])!,
+    );
+    expect(entries.map(row => row.id)).toEqual(['e1', 'g1', 'a1']);
+    expect(entries[0]).toMatchObject({ kind: 'notice', alert: true, text: 'Invented limit reached.' });
+    expect(entries[1]).toMatchObject({ kind: 'notice', alert: true });
+  });
+
+  test('rejects an unreadable document without silently dropping a row', () => {
+    for (const value of [
+      null,
+      {},
+      [{ id: 'a', kind: 'unheard-of' }],
+      [{ id: 'a', kind: 'user', source: { ...source, file: '/invented/path' } }],
+    ])
+      expect(readConversationRows(value)).toBeUndefined();
+    expect(readConversationRows([])).toEqual([]);
+  });
+});

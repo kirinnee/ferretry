@@ -54,6 +54,7 @@ import { QuestionCard } from '../questions/question-card.tsx';
 import { McpAppMount } from '../render/mcp-app-mount.tsx';
 import { Spinner } from '@ferretry/app/ui';
 import { type NamedTranscriptImage, TranscriptImages, toolImageAlt } from './transcript-images.tsx';
+import { RecordRest, useWholeRecord } from './conversation-rest.tsx';
 
 const iconFor = (kind: ToolKind) => {
   switch (kind) {
@@ -263,6 +264,8 @@ function ToolLine({
   readonly open: boolean;
   readonly onToggle: (key: string) => void;
 }) {
+  const recordId = typeof call.result?.recordId === 'string' ? call.result.recordId : undefined;
+  useWholeRecord(recordId, open);
   const summary = call.orphanResult ? ORPHAN_RESULT : extractToolSummary(call.use.name, call.use.input);
   const Icon = iconFor(summary.kind);
   const failed = call.result?.isError === true;
@@ -323,6 +326,7 @@ function ToolLine({
             </div>
           ) : null}
           {images.length > 0 ? <TranscriptImages className="fy-tool-images" images={images} initialLimit={3} /> : null}
+          <RecordRest id={recordId ?? call.rest} />
         </div>
       ) : null}
     </div>

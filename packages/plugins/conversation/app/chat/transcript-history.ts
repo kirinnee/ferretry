@@ -69,6 +69,8 @@ export type TranscriptHistoryStatus =
   | 'loading'
   /** The first message is on screen. */
   | 'start'
+  /** The log retained no earlier rows; this is not a claim to have reached its beginning. */
+  | 'gone'
   /** The last older page failed; loading again retries it. */
   | 'error';
 

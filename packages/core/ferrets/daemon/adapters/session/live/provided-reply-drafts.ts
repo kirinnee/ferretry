@@ -1,4 +1,4 @@
-import type { FerretId, Harness, ReplyDraftSource } from '../../../../contract/index.ts';
+import type { FerretId, Harness, ReplyDraftSource, TailVersion } from '../../../../contract/index.ts';
 import type { ClockPort } from '../../../lib/ports.ts';
 import { SessionStateSchema } from '../../../lib/protocol/session.ts';
 import { type SessionId, tryParseSessionId } from '../../../lib/session-id.ts';
@@ -11,6 +11,8 @@ export interface ProvidedReplyDraftReads {
   readonly harness: (ferret: FerretId) => Pick<Harness, 'replyDraft'> | undefined;
   /** The Live replies plugin's source while it is on (`ferrets.reply-drafts`), asked each time, never captured. */
   readonly provider: () => ReplyDraftSource | undefined;
+  /** Captured BEFORE the harness or pane is sampled, so a final row landing during the read is later. */
+  readonly tailHead?: (ferret: FerretId) => TailVersion | undefined;
 }
 
 /**
@@ -24,6 +26,7 @@ export interface ProvidedReplyDraftReads {
  *   What the provider answers — masked, held back, capped — is what the stream diffs and sends.
  */
 export class ProvidedReplyDrafts implements DraftSource {
+  readonly #boundaries = new Map<string, TailVersion | undefined>();
   constructor(
     private readonly reads: ProvidedReplyDraftReads,
     private readonly clock: ClockPort,
@@ -40,15 +43,22 @@ export class ProvidedReplyDrafts implements DraftSource {
     const id = tryParseSessionId(sessionId);
     if (provider === undefined || id === undefined) return { at, draft: undefined };
     const ferret = id as unknown as FerretId;
-    return {
-      at,
-      draft: await provider.draft(ferret, signal, async askSignal => {
-        const harness = this.reads.harness(ferret);
-        if (harness?.replyDraft === undefined) return undefined;
-        const state = SessionStateSchema.safeParse(await this.reads.readState(id).catch(() => undefined));
-        if (!state.success || state.data.turnState !== 'working') return undefined;
-        return await harness.replyDraft(ferret, askSignal);
-      }),
-    };
+    const after = this.reads.tailHead?.(ferret);
+    const draft = await provider.draft(ferret, signal, async askSignal => {
+      const harness = this.reads.harness(ferret);
+      if (harness?.replyDraft === undefined) return undefined;
+      const state = SessionStateSchema.safeParse(await this.reads.readState(id).catch(() => undefined));
+      if (!state.success || state.data.turnState !== 'working') return undefined;
+      return await harness.replyDraft(ferret, askSignal);
+    });
+    if (draft === undefined) return { at, draft };
+    const key = JSON.stringify([ferret, draft.id]);
+    if (!this.#boundaries.has(key)) {
+      this.#boundaries.set(key, after);
+      const oldest = this.#boundaries.keys().next().value;
+      if (this.#boundaries.size > 512 && oldest !== undefined) this.#boundaries.delete(oldest);
+    }
+    const boundary = this.#boundaries.get(key);
+    return { at, draft: { ...draft, ...(boundary === undefined ? {} : { after: boundary }) } };
   }
 }

@@ -11,6 +11,7 @@ const build = (
   harnessFor: (ferret: string) => Pick<Harness, 'replyDraft'> | undefined,
   drafts: () => ReplyDraftSource | undefined,
   state: unknown = working,
+  tailHead?: () => { readonly epoch: number; readonly seq: number },
 ) => {
   const transcriptHarness = {
     transcriptStamp: async () => undefined,
@@ -30,10 +31,37 @@ const build = (
     harness: ferret => harnessFor(ferret),
     drafts,
     history: () => undefined,
+    ...(tailHead === undefined ? {} : { tailHead }),
   }).draft;
 };
 
 describe('the reply draft source of the live events', () => {
+  it('captures the log head before sampling and keeps the boundary on the same draft after reconnect', async () => {
+    let seq = 4;
+    let id = 'r1';
+    const draft = build(
+      () => ({
+        replyDraft: async () => {
+          seq += 1;
+          return { id, text: 'Invented growing reply' };
+        },
+      }),
+      () => ({ draft: async (_ferret, signal, read) => await read(signal) }),
+      working,
+      () => ({ epoch: 1, seq }),
+    );
+    expect((await draft.draft('f1', new AbortController().signal)).draft).toMatchObject({
+      after: { epoch: 1, seq: 4 },
+    });
+    seq = 20;
+    expect((await draft.draft('f1', new AbortController().signal)).draft).toMatchObject({
+      after: { epoch: 1, seq: 4 },
+    });
+    id = 'r2';
+    expect((await draft.draft('f1', new AbortController().signal)).draft).toMatchObject({
+      after: { epoch: 1, seq: 21 },
+    });
+  });
   it("hands the provider the harness read for that ferret and answers the provider's draft", async () => {
     const asked: string[] = [];
     const draft = build(
