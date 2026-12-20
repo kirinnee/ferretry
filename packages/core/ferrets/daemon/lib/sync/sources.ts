@@ -53,7 +53,10 @@ export class FerretSyncSources {
     this.#queued = false;
     const ferrets = [...this.#dirty];
     this.#dirty.clear();
+    const hadMore = this.#fleetMore;
     this.#objects.refresh(FLEET_OBJECT);
+    // The page is the only thing that says rows were left out, and only a reset carries it: tell every follower when it flips.
+    if (this.#fleetMore !== hadMore) this.#objects.resync(FLEET_OBJECT);
     for (const ferret of ferrets) this.#objects.refresh(ferretObject(ferret));
   }
 

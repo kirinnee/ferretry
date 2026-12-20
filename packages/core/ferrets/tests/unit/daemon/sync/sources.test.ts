@@ -160,3 +160,55 @@ describe('changes', () => {
     expect(timers).toHaveLength(0);
   });
 });
+
+describe('a window that fills up while a device follows it', () => {
+  const many = (from: number, count: number) =>
+    Array.from({ length: count }, (_, at) =>
+      record(`ferret-${String(from + at).padStart(3, '0')}`, { state: 'working' }),
+    );
+
+  test('the device is told with a reset the moment rows are left out, and again when they all fit', () => {
+    const { sources, registry, tick } = rig();
+    for (const one of many(0, 60)) registry.put(one);
+    const first = must(sources.fleet.snapshot('fleet:rows', 100_000));
+    expect(first.more).toBe(false);
+    const fleet = heard(sources.fleet, 'fleet:rows');
+    for (const one of many(60, 600)) registry.put(one);
+    tick();
+    // One record at a version the follower did not expect: the feed answers it with a snapshot, whose flag is the truth.
+    expect(fleet).toHaveLength(2);
+    const last = must(fleet[fleet.length - 1]);
+    expect(last.version.seq).toBe(first.version.seq + 3);
+    expect(must(sources.fleet.snapshot('fleet:rows', 100_000)).more).toBe(true);
+    // A device resuming from before it is handed records with a version missing between them: the feed answers that with a reset.
+    expect(sources.fleet.since('fleet:rows', first.version, 50)?.map(one => one.version.seq)).toEqual([
+      first.version.seq + 1,
+      first.version.seq + 3,
+    ]);
+    // Ferrets leave: the window holds all again, and that is told the same way.
+    for (const one of many(60, 600)) registry.put({ ...one, state: 'stopped' });
+    for (let at = 0; at < 600; at += 1) registry.remove(ferretId(`ferret-${String(60 + at).padStart(3, '0')}`));
+    tick();
+    expect(must(sources.fleet.snapshot('fleet:rows', 100_000)).more).toBe(false);
+  });
+
+  test('a row cut off with the document otherwise unchanged is still told', () => {
+    const { sources, registry, tick } = rig();
+    for (const one of many(0, 70)) registry.put(one);
+    sources.fleet.snapshot('fleet:rows', 100_000);
+    const fleet = heard(sources.fleet, 'fleet:rows');
+    let kept = 0;
+    // Stopped ferrets rank last, so each one either fits or is cut; the first cut leaves the document as it was.
+    for (let at = 0; at < 200 && !must(sources.fleet.snapshot('fleet:rows', 100_000)).more; at += 1) {
+      kept = Object.keys(must(sources.fleet.snapshot('fleet:rows', 100_000)).page as object).length;
+      registry.put(record(`stopped-${String(at).padStart(3, '0')}`, { state: 'stopped' }));
+      tick();
+    }
+    const after = must(sources.fleet.snapshot('fleet:rows', 100_000));
+    expect(after.more).toBe(true);
+    expect(Object.keys(after.page as object)).toHaveLength(kept);
+    const told = must(fleet[fleet.length - 1]);
+    expect(told.version.seq).toBe(after.version.seq);
+    expect(told.version.seq).toBeGreaterThan(fleet.length + 1);
+  });
+});
