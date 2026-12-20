@@ -12,7 +12,7 @@ export interface FakeSync {
   readonly acquired: { count: number; released: number };
   readonly followed: string[];
   readonly registered: string[];
-  readonly calls: { fallBack: number; retry: number; drops: string[] };
+  readonly calls: { fallBack: number; retry: number; unlock: number; drops: string[] };
   /** Puts an object in (a new view each time, as the store makes one on every change). */
   readonly put: (id: string, over?: Partial<ObjectView>) => void;
   readonly setFleet: (ferrets: readonly FerretSummary[], over?: Partial<ObjectView>) => void;
@@ -35,7 +35,7 @@ export function fakeSync(): FakeSync {
   const acquired = { count: 0, released: 0 };
   const followed: string[] = [];
   const registered: string[] = [];
-  const calls = { fallBack: 0, retry: 0, drops: [] as string[] };
+  const calls = { fallBack: 0, retry: 0, unlock: 0, drops: [] as string[] };
   const tell = (listeners: ReadonlySet<() => void>): void => {
     told += 1;
     for (const listener of listeners) listener();
@@ -72,6 +72,10 @@ export function fakeSync(): FakeSync {
       calls.fallBack += 1;
       mode = 'polled';
       tell(modeListeners);
+    },
+    unlock: async () => {
+      calls.unlock += 1;
+      return true;
     },
     retry: () => {
       calls.retry += 1;

@@ -126,3 +126,11 @@ test('a machine that refuses this device leaves no row of before, held or drawn,
   socket?.listeners.onFrame(reset('fleet:rows', { a: { name: 'ada' } }));
   expect(sync?.store.get('fleet:rows')?.value).toBeUndefined();
 });
+
+test("a locked list's Unlock press is the shell's own passkey step for that machine, and nothing waits on it without a handler", async () => {
+  const { runtime } = rig();
+  runtime.connection('d1');
+  await settle();
+  // No passkey handler and no unasked need: the step has nothing to confirm, and says so.
+  expect(await runtime.deviceSync('d1')?.unlock()).toBe(false);
+});

@@ -83,9 +83,13 @@ describe('the list over a copy', () => {
     await interact(() => fake.setLink('waiting'));
     expect(root.querySelector('[data-sbar-link="lost"]')?.textContent).toBe('Can’t reach this machine. Retrying.');
     await interact(() => fake.setLink('locked'));
-    expect(root.querySelector('[data-sbar-link="locked"]')?.textContent).toBe('Locked. Unlock to update.');
-    // The shell's own Unlock line is the one press; nothing here pretends to unlock.
-    expect(root.querySelector('[data-sbar-link="locked"] button')).toBeNull();
+    expect(root.querySelector('[data-sbar-link="locked"] p')?.textContent).toBe('Locked. Unlock to update.');
+    // One button, the shell's own passkey step for this machine (the bar's button, which a phone's drawer can cover).
+    expect(root.querySelectorAll('[data-sbar-link="locked"] button')).toHaveLength(1);
+    expect(fake.calls.unlock).toBe(0);
+    await click(root.querySelector('[data-sbar-unlock]'), 'the Unlock button');
+    expect(fake.calls.unlock).toBe(1);
+    expect(fake.calls.retry).toBe(0);
     expect(ids(root)).toEqual(['a-1']);
   });
 

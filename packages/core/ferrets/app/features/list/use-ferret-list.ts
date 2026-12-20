@@ -48,6 +48,8 @@ export interface UseFerretList {
   readonly read: FerretListRead;
   /** The Retry button: reads again, from the stream or the old way. */
   readonly retry: () => void;
+  /** The Unlock button beside a locked list: the shell's own passkey step for this machine; the stream dials again by itself. */
+  readonly unlock: () => void;
   /** The Retry button as the person's own press, so the passkey prompt can open. */
   readonly press: () => void;
   /** A row just changed by a person's act: the old way reads again now; a stream brings the change itself. */
@@ -93,6 +95,7 @@ export function useFerretList(
       if (stickyPolled) sync?.retry();
     }
   }, [readOld, stickyPolled, sync, polled.retry]);
+  const unlock = useCallback(() => void sync?.unlock(), [sync]);
   const press = useCallback(() => {
     if (!readOld) sync?.retry();
     else {
@@ -130,6 +133,7 @@ export function useFerretList(
           ? kept.read
           : read,
       retry,
+      unlock,
       press,
       reread,
     };

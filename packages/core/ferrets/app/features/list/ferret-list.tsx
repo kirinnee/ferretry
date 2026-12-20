@@ -95,7 +95,7 @@ export function FerretListBody({
     () => [...(openFerret === undefined ? [] : [openFerret]), ...needing.keys()],
     [openFerret, needing],
   );
-  const { read, retry, press, reread } = useFerretList(client, wanted);
+  const { read, unlock, press, reread } = useFerretList(client, wanted);
   const extras = useListExtras(client, read);
   const freeze = useListFreeze();
   const ferrets = useSettledRows(extras.ferrets, freeze.frozen);
@@ -304,9 +304,12 @@ export function FerretListBody({
         </p>
       ) : null}
       {read.link === 'locked' ? (
-        <p className="fy-sbar__empty" data-sbar-link="locked" role="status">
-          Locked. Unlock to update.
-        </p>
+        <div className="fy-sbar__empty" data-sbar-link="locked" role="status">
+          <p className="m-0">Locked. Unlock to update.</p>
+          <button className="kt-btn mt-2" data-sbar-unlock="" onClick={unlock} type="button">
+            Unlock
+          </button>
+        </div>
       ) : null}
       {showStopped && extras.olderOffered ? (
         <div className="fy-sbar__empty" data-sbar-older="">

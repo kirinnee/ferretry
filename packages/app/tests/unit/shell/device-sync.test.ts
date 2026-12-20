@@ -109,6 +109,27 @@ test('a machine that wants its unlock is waited on, and dials again only once th
   expect(transport.links).toHaveLength(2);
 });
 
+test('unlock is the machine own passkey step: true once confirmed, false when nothing answers', async () => {
+  const transport = new FakeTransport();
+  const make = (unlock?: () => Promise<boolean>) =>
+    createDeviceSync({
+      daemonId: 'd1',
+      ports: {
+        cache: new MemorySyncCache(),
+        timers: new ManualTimers(),
+        wake: new ManualWake(),
+        now: () => 1,
+        random: () => 1,
+      },
+      socket: listeners => transport.socket('/v1/sync', listeners),
+      needsUnlock: () => false,
+      ...(unlock === undefined ? {} : { unlock }),
+    });
+  expect(await make(async () => true).unlock()).toBe(true);
+  expect(await make(async () => false).unlock()).toBe(false);
+  expect(await make().unlock()).toBe(false);
+});
+
 test('twenty replacements leave one wipe listener: a disposed Device Sync stops its link, drops its memory and ends its listener', async () => {
   const live = new Set<object>();
   const syncs = [];

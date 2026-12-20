@@ -833,6 +833,7 @@ export class ShellRuntime {
             return opened('GET /v1/sync', {}, listeners);
           },
           needsUnlock: refusal => client.streamLocked(refusal),
+          unlock: () => this.confirmUnasked(paired.daemon),
           ...(held === undefined ? {} : { wiped: listener => held.onWipe(listener) }),
         }),
       );

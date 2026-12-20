@@ -174,6 +174,8 @@ describe('the list from Device Sync', () => {
     latest?.retry();
     latest?.press();
     expect(fake.calls.retry).toBe(2);
+    latest?.unlock();
+    expect(fake.calls.unlock).toBe(1);
   });
 
   it('shows nothing but a wait before the first document, and says so when it never comes (the old way is asked)', async () => {

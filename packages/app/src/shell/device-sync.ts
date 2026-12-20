@@ -42,6 +42,8 @@ export interface DeviceSyncDeps {
   /** Opens the machine's `GET /v1/sync` stream, through the machine's own client. */
   readonly socket: (listeners: SocketListeners) => TransportSocket;
   /** Whether a structured refusal on the stream means "unlock this machine first". */
+  /** The person pressed Unlock on a screen that draws this machine: the shell's one passkey step (the bar's button), for this machine. */
+  readonly unlock?: () => Promise<boolean>;
   readonly needsUnlock: (refusal: { readonly status: number; readonly body: unknown }) => boolean;
   /** Told when the machine's held store is wiped: what this device kept of the machine must go. */
   readonly wiped?: (listener: () => void) => () => void;
@@ -61,6 +63,8 @@ export interface DeviceSync {
   acquire(): () => void;
   /** The screen found the stream unusable for what it needs (a refused or gone object): ask the old way from now on. */
   fallBack(): void;
+  /** A person pressed Unlock beside a locked list: the same step as the shell bar's button, for this machine. */
+  unlock(): Promise<boolean>;
   /** A person asked to try the stream again. */
   retry(): void;
   /** This device's standing on the machine changed: a refusal may no longer hold. */
@@ -138,6 +142,7 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
       };
     },
     fallBack: () => setMode('polled'),
+    unlock: async () => (await deps.unlock?.()) === true,
     retry: () => {
       setMode('sync');
       if (holders > 0) start();

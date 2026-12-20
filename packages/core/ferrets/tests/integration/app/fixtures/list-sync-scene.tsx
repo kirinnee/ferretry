@@ -79,6 +79,7 @@ const sync = {
   acquire: () => () => undefined,
   fallBack: () => undefined,
   retry: () => undefined,
+  unlock: async () => true,
 } as unknown as DeviceSync;
 
 /** The "Show all" read, answered with one older stopped ferret more. */
