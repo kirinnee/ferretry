@@ -8,6 +8,7 @@
 
 import {
   type CatalogInstall,
+  type CatalogInstallTarget,
   type CatalogInstallPreview,
   type CatalogInstallPreviewRequest,
   type CatalogInstallRequest,
@@ -137,6 +138,8 @@ export function fileSummary(opened: OpenedCatalogFile): string {
 // ── Where it lands ───────────────────────────────────────────────────────────────────────────────
 
 export interface TargetOptions {
+  readonly machine?: boolean;
+  readonly machineOnly?: boolean;
   readonly projects: readonly { readonly root: string; readonly label: string }[];
   /** Each runtime with the profiles it launches with, and the harness PLUGIN KEY it runs when the machine said (`claude-code`). */
   readonly runtimes: readonly {
@@ -161,13 +164,11 @@ export function harnessChoices(
   return installHarnesses().filter(word => running.has(word) || word === keep);
 }
 
-export type TargetPick =
-  | { readonly scope: 'project'; readonly projectRoot: string; readonly harness: InstallHarness }
-  | { readonly scope: 'runtime'; readonly runtime: string; readonly profile: string };
+export type TargetPick = CatalogInstallTarget;
 
 /** What the person has chosen so far. Every field may still be missing. */
 export interface TargetDraft {
-  readonly scope?: 'project' | 'runtime';
+  readonly scope?: CatalogInstallTarget['scope'];
   readonly projectRoot?: string;
   readonly harness?: InstallHarness;
   readonly runtime?: string;
@@ -176,6 +177,8 @@ export interface TargetDraft {
 
 export function targetProblem(draft: TargetDraft | null, options: TargetOptions): string | null {
   if (draft === null || draft.scope === undefined) return 'Pick where to install it.';
+  if (options.machineOnly === true && draft.scope !== 'machine') return 'A code plugin needs this whole machine.';
+  if (draft.scope === 'machine') return options.machine === true ? null : 'This item needs a project or runtime.';
   if (draft.scope === 'project') {
     if (!options.projects.some(project => project.root === draft.projectRoot)) return 'Pick a project.';
     return draft.harness === undefined ? 'Pick Claude or Codex for this project.' : null;
@@ -187,6 +190,7 @@ export function targetProblem(draft: TargetDraft | null, options: TargetOptions)
 
 /** The wire target for a draft that passed {@link targetProblem}, else `null`. */
 export function toTarget(draft: TargetDraft): TargetPick | null {
+  if (draft.scope === 'machine') return { scope: 'machine' };
   if (draft.scope === 'project')
     return draft.projectRoot === undefined || draft.harness === undefined
       ? null
@@ -376,6 +380,7 @@ const flatPath = (path: string): string =>
  */
 export function installIsAt(install: CatalogInstall, location: SkillLocation): boolean {
   const { target } = install;
+  if (target.scope === 'machine') return false;
   if (target.scope === 'runtime') return location.scope === 'ferretry' && location.runtimes.includes(target.runtime);
   const folder = installHarnessFacts(target.harness).projectFolder;
   return (

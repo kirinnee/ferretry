@@ -28,7 +28,6 @@ const MOVED: readonly string[] = [
   'packages/plugins/accounts/app/features/accounts/always-use-line.tsx',
   'packages/plugins/accounts/app/features/accounts/site-detail.tsx',
   'packages/plugins/accounts/app/features/secure-copy/copy-rules-card.tsx',
-  'packages/plugins/accounts/app/features/secure-copy/sign-in-rule-suggestion-host.tsx',
   'packages/plugins/accounts/app/features/sign-in-approval/phone-approval-card.tsx',
   'packages/plugins/accounts/app/features/sign-in-approval/recipe-proposal-card.tsx',
   'packages/plugins/accounts/app/features/two-factor/automatic-codes.tsx',
