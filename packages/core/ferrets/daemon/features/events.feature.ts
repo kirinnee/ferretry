@@ -41,6 +41,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       return found === 'unavailable' ? undefined : found;
     },
   });
+  f.late.forgetReplyDraft = ferret => liveEvents.draft.forget(ferret);
   const eventsAccept = fleetEventsAccept(
     eventSource,
     { after: (delay, action) => ({ cancel: kernel.clock.after(milliseconds(delay), action) }) },

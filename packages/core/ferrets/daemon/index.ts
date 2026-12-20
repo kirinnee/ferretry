@@ -163,6 +163,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     [],
     change => {
       generation += 1;
+      if (change.state === 'stopped' || change.gone === true) late.forgetReplyDraft?.(change.ferret);
       fleetSync.changed(change.ferret);
       announcements.push({ ...change, generation });
     },

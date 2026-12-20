@@ -60,6 +60,8 @@ export interface FeatureContribution {
  * of use, never at registration (the service's ports call them lazily).
  */
 export interface LateBindings {
+  /** Releases a stopped or removed ferret's draft boundary and pending readers (the events feature). */
+  forgetReplyDraft?: (ferret: FerretId) => void;
   /** Brings a ferret's next turn-watch look forward (the turn-watch feature). */
   wakeTurnWatch?: (ferret: FerretId) => void;
   /** Hands each pane look of the turn watch to that ferret's tail: the same look the turn uses, never a second capture (the composition, which owns the tails). */

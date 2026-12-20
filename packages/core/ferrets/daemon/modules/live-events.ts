@@ -40,7 +40,7 @@ import type {
 import { FerretLiveActivitySchema, type SessionLiveActivity } from '../lib/protocol/session-live.ts';
 import type { ClockPort } from '../lib/ports.ts';
 import type { SessionId } from '../lib/session-id.ts';
-import type { DraftSource, LiveActivitySource, TranscriptChangeSource } from '../lib/session/events/service.ts';
+import type { LiveActivitySource, TranscriptChangeSource } from '../lib/session/events/service.ts';
 import type { CompactionHistory } from '../lib/session/live/compaction.ts';
 import type { PaneState } from '../lib/session/peers/tmux.ts';
 import { ProvidedReplyDrafts } from '../adapters/session/live/provided-reply-drafts.ts';
@@ -175,7 +175,7 @@ const paneOf = async (deps: LiveEventsDeps, id: SessionId): Promise<PaneState | 
 export function buildLiveEvents(deps: LiveEventsDeps): {
   readonly live: LiveActivitySource;
   readonly transcript: TranscriptChangeSource;
-  readonly draft: DraftSource;
+  readonly draft: ProvidedReplyDrafts;
 } {
   const live = new StorageLiveActivitySource(
     {
@@ -201,6 +201,10 @@ export function buildLiveEvents(deps: LiveEventsDeps): {
         readState: deps.readState,
         harness: deps.harness,
         provider: deps.drafts,
+        running: ferret => {
+          const record = deps.record(ferret);
+          return record !== undefined && record.state !== 'stopped';
+        },
         ...(deps.tailHead === undefined ? {} : { tailHead: deps.tailHead }),
       },
       deps.clock,
