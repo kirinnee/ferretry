@@ -1,0 +1,43 @@
+/**
+ * WHAT A WORK UNIT SAYS, as `GET /v1/board/work/units` answers and `fy board units` reads it (Work 5.0 wiring W2).
+ *
+ * A unit is the set of tasks ONE agent owns on ONE branch: tasks that claim an overlapping file, or that wait on one
+ * another, are one piece of work and are built in order, never in parallel branches. Units are DERIVED on every read from
+ * the live tasks and are never stored; a task whose stage is not yet live (not triaged, still being specced, parked) is in
+ * no unit. The grouping rule is `daemon/lib/work/units.ts`; this file is only the shape a reader and a coder agent share.
+ */
+import { z } from 'zod';
+import { CardIdSchema } from './refs.ts';
+
+/** `unit-F11693`: `unit-` and the id of the unit's FIRST task (lowest number), so the id is stable while that task stays in the unit. */
+export const WORK_UNIT_ID_PATTERN = /^unit-[BFIC][1-9][0-9]{0,8}$/u;
+export const WorkUnitIdSchema = z.string().regex(WORK_UNIT_ID_PATTERN);
+export type WorkUnitId = z.infer<typeof WorkUnitIdSchema>;
+
+/** Why two tasks are one unit: they claim overlapping files (`path` is the first clashing claim of `tasks`), or `task` waits on `on`. */
+export const WorkUnitLinkSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('file'), tasks: z.tuple([CardIdSchema, CardIdSchema]), path: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('wait'), task: CardIdSchema, on: CardIdSchema }),
+]);
+export type WorkUnitLink = z.infer<typeof WorkUnitLinkSchema>;
+
+export const WorkUnitSchema = z.strictObject({
+  id: WorkUnitIdSchema,
+  /** The tasks of the unit in the order they are built: a task after every task it waits for, then by id. */
+  tasks: z.array(CardIdSchema).min(1),
+  /** Every file the tasks claim, once each, in path order. */
+  files: z.array(z.string().min(1)),
+  /** What joined the tasks: one entry per pair the rule linked. Empty for a unit of one. */
+  links: z.array(WorkUnitLinkSchema),
+  /** Waits that form a loop can never be built in order: the tasks on the loop (empty when the order is clear). */
+  cycle: z.array(CardIdSchema),
+});
+export type WorkUnit = z.infer<typeof WorkUnitSchema>;
+
+export const WorkUnitsReportSchema = z.strictObject({
+  /** When the units were derived (the daemon's clock). */
+  at: z.string(),
+  /** In order of each unit's first task. */
+  units: z.array(WorkUnitSchema),
+});
+export type WorkUnitsReport = z.infer<typeof WorkUnitsReportSchema>;
