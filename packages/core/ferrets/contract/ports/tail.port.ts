@@ -1,5 +1,12 @@
 import type { TailEvent, TailFeed, TailRecord } from '../tail/feed.ts';
-import type { TailBefore, TailOlderResult, TailPageView, TailRecordView } from '../tail/older.ts';
+import type {
+  TailAfterView,
+  TailAroundView,
+  TailBefore,
+  TailOlderResult,
+  TailPageView,
+  TailRecordView,
+} from '../tail/older.ts';
 import type { FerretId } from '../ids.ts';
 import type { TailDelivery } from '../tail/delivery.ts';
 
@@ -35,6 +42,18 @@ export interface TailApi {
     before: TailBefore | undefined,
     max: number,
   ) => Promise<TailOlderResult<TailPageView>>;
+  /** Additive (FT-25): the next `max` (1 to 50) records AFTER a version or a record id, oldest first: the mirror image of `tailPage`. */
+  readonly tailAfter?: (ferret: FerretId, after: TailBefore, max: number) => Promise<TailOlderResult<TailAfterView>>;
+  /**
+   * Additive (FT-25): the rows around the line of transcript file `identity` that STARTS at `offset`, with `before` (1 to 25) rows
+   * below it and `after` (0 to 25) above. A place the log does not hold is the failure `unknown-place`, never the nearest row.
+   */
+  readonly tailAround?: (
+    ferret: FerretId,
+    place: { readonly identity: string; readonly offset: number },
+    before: number,
+    after: number,
+  ) => Promise<TailOlderResult<TailAroundView>>;
   /** Additive (FT-25): one record whole by id, from the log; the stored words, which may be a cut text (it says so). */
   readonly tailRecord?: (ferret: FerretId, recordId: string) => Promise<TailOlderResult<TailRecordView>>;
   /**

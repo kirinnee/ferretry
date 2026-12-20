@@ -73,7 +73,7 @@ export async function olderOf(deps: OlderDeps, ferret: string, query: OlderQuery
 }
 
 export interface WholeRow {
-  /** The row as the page gives it (every field the row has) plus its `version` (`epoch.seq`, the cursor form), with ALL the stored words. A cut text says so in `clippedFrom` (the harness's file is never read for the rest). */
+  /** The row as the page gives it (ONE projection, `rowOf`: every field a row has), with ALL the stored words. A cut text says so in `clippedFrom` (the harness's file is never read for the rest). */
   readonly row: { readonly [key: string]: JsonValue };
 }
 
@@ -85,6 +85,5 @@ export async function wholeOf(deps: OlderDeps, ferret: string, recordId: string)
   if (record === undefined || record === null) return UNKNOWN_ROW;
   // The row's own fields all pass (`rowOf`); only the words are not bounded, since the person asked for exactly this record.
   const row = rowOf({ ...record, text: undefined });
-  const version = `${record.version.epoch}.${record.version.seq}`;
-  return { ok: true, value: { row: { ...row, ...(record.text === undefined ? {} : { text: record.text }), version } } };
+  return { ok: true, value: { row: { ...row, ...(record.text === undefined ? {} : { text: record.text }) } } };
 }

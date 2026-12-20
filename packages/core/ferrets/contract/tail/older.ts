@@ -13,6 +13,7 @@ export type TailOlderWhy =
   | 'masks-unavailable'
   | 'record-too-large'
   | 'unknown-row'
+  | 'unknown-place'
   | 'not-on-this-machine'
   | 'host-refused';
 
@@ -39,6 +40,28 @@ export type TailBelow = 'more' | 'start' | 'gone';
 export interface TailPageView {
   readonly records: readonly TailRecord[];
   readonly below: TailBelow;
+  readonly head: TailVersion | null;
+}
+
+/**
+ * The rows AFTER a version, oldest first (the mirror image of a page): `above` is `more` while newer rows exist beyond the last one
+ * given and `head` when the last one is the newest. `head`: the log's newest version now.
+ */
+export interface TailAfterView {
+  readonly records: readonly TailRecord[];
+  readonly above: 'more' | 'head';
+  readonly head: TailVersion | null;
+}
+
+/**
+ * The rows around the line of a transcript file that STARTS at `offset` (the line's start, as a search and a fork give it).
+ * `hit` is the first record of that line, and `records` hold every row of it, with the neighbours on both sides.
+ */
+export interface TailAroundView {
+  readonly records: readonly TailRecord[];
+  readonly hit: string;
+  readonly below: TailBelow;
+  readonly above: 'more' | 'head';
   readonly head: TailVersion | null;
 }
 

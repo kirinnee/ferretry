@@ -18,6 +18,8 @@ import type { TailLogReader, TailLogRow } from '../../daemon/lib/tail-log/reader
 import { type Result, err, ok } from '@ferretry/std';
 import { z } from 'zod';
 import {
+  type AfterWire,
+  type AroundWire,
   type HeadWire,
   LIVE_TOPIC,
   type LiveWire,
@@ -35,7 +37,7 @@ export const RING_ITEMS = 4_096;
 export const RING_BYTES = 4 * 1024 * 1024;
 
 export interface TailSyncDeps {
-  readonly reader: Pick<TailLogReader, 'page' | 'head' | 'before' | 'byId' | 'placeOf'>;
+  readonly reader: Pick<TailLogReader, 'page' | 'head' | 'before' | 'after' | 'around' | 'byId' | 'placeOf'>;
   /** Names this start of the host: a number that differs on every start, so a version of another start is never mistaken. */
   readonly epoch: number;
   readonly ring?: { readonly items: number; readonly bytes: number };
@@ -74,6 +76,20 @@ export interface TailSync {
     before: TailVersion | { readonly recordId: string } | undefined,
     max: number,
   ): Promise<PageWire | 'unknown-row' | undefined>;
+  /** The rows after a version or a record id, oldest first. `'unknown-row'`: the id is not in the log. */
+  after(
+    ferret: string,
+    after: TailVersion | { readonly recordId: string },
+    max: number,
+  ): Promise<AfterWire | 'unknown-row' | undefined>;
+  /** The rows around the line that starts at `offset` of file `identity`. `undefined`: the log did not answer. */
+  around(
+    ferret: string,
+    identity: string,
+    offset: number,
+    before: number,
+    after: number,
+  ): Promise<AroundWire | undefined>;
   /** One record whole by id. `undefined`: the log did not answer; `'too-large'`: it holds the record but cannot carry it. */
   record(ferret: string, recordId: string): Promise<RecordWire | 'too-large' | undefined>;
   has(ferret: string): boolean;
@@ -274,6 +290,48 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
         if (!earlier.ok || !head.ok) return undefined;
         const records = earlier.value.rows.map(row => toWire(row.oversize === true ? standIn(row) : recordOfRow(row)));
         return { records, below: earlier.value.below, head: head.value?.version ?? null };
+      } catch {
+        return undefined;
+      }
+    },
+    after: async (ferret, after, max) => {
+      try {
+        let at: TailVersion;
+        if ('recordId' in after) {
+          const place = await deps.reader.placeOf(ferret as never, after.recordId);
+          if (!place.ok) return undefined;
+          if (place.value === undefined) return 'unknown-row';
+          at = place.value;
+        } else at = after;
+        const [later, head] = await Promise.all([
+          deps.reader.after(ferret as never, at, max),
+          deps.reader.head(ferret as never),
+        ]);
+        if (!later.ok || !head.ok) return undefined;
+        return {
+          records: later.value.rows.map(row => toWire(row.oversize === true ? standIn(row) : recordOfRow(row))),
+          above: later.value.above,
+          head: head.value?.version ?? null,
+        };
+      } catch {
+        return undefined;
+      }
+    },
+    around: async (ferret, identity, offset, before, after) => {
+      try {
+        const [found, head] = await Promise.all([
+          deps.reader.around(ferret as never, identity, offset, before, after),
+          deps.reader.head(ferret as never),
+        ]);
+        if (!found.ok || !head.ok) return undefined;
+        const { rows, hit, below, above } = found.value;
+        return {
+          records: rows.map(row => toWire(row.oversize === true ? standIn(row) : recordOfRow(row))),
+          hit: hit ?? null,
+          below,
+          above,
+          head: head.value?.version ?? null,
+        };
       } catch {
         return undefined;
       }

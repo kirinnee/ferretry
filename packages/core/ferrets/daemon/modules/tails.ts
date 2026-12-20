@@ -110,6 +110,8 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
       tailFeed: mirror.feed,
       tailView: ferret => mirror.view(ferret),
       tailPage: (ferret, before, max) => mirror.page(ferret, before, max),
+      tailAfter: (ferret, after, max) => mirror.after(ferret, after, max),
+      tailAround: (ferret, place, before, after) => mirror.around(ferret, place, before, after),
       tailRecord: (ferret, recordId) => mirror.record(ferret, recordId),
       registerTailDelivery: handler => delivery.register(handler),
     },

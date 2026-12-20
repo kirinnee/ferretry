@@ -20,6 +20,8 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
     feed: undefined as never,
     view: () => undefined,
     page: undefined as never,
+    after: undefined as never,
+    around: undefined as never,
     record: undefined as never,
     link: async () => {
       log.push('link');
@@ -132,6 +134,8 @@ describe('the tail supervisor wiring', () => {
         feed: undefined as never,
         view: () => undefined,
         page: undefined as never,
+        after: undefined as never,
+        around: undefined as never,
         record: undefined as never,
         link: async () => {
           throw new Error('bus');

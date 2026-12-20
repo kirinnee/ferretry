@@ -35,6 +35,8 @@ import type {
   FerretTailView,
   RegisterSnapshot,
   TailFeed,
+  TailAfterView,
+  TailAroundView,
   TailBefore,
   TailOlderResult,
   TailPageView,
@@ -110,6 +112,15 @@ export interface TailMirror {
    * would not answer comes back as a failure with a sentence, never as an empty page.
    */
   page(ferret: string, before: TailBefore | undefined, max: number): Promise<TailOlderResult<TailPageView>>;
+  /** The next `max` records after a version or a record id, oldest first, under the same rules as {@link TailMirror.page}. */
+  after(ferret: string, after: TailBefore, max: number): Promise<TailOlderResult<TailAfterView>>;
+  /** The rows around the line that starts at `offset` of file `identity`; a place the log does not hold is `unknown-place`. */
+  around(
+    ferret: string,
+    place: { readonly identity: string; readonly offset: number },
+    before: number,
+    after: number,
+  ): Promise<TailOlderResult<TailAroundView>>;
   /** One record whole by id, from the host's log, under the same rules as {@link TailMirror.page}. */
   record(ferret: string, recordId: string): Promise<TailOlderResult<TailRecordView>>;
   linked(): boolean;
@@ -162,6 +173,18 @@ const HeadShape = z.object({ epoch: z.number().int().nonnegative(), seq: z.numbe
 const PageShape = z.object({
   records: z.array(WireRecordSchema),
   below: z.enum(['more', 'start', 'gone']),
+  head: HeadShape.nullable(),
+});
+const AfterShape = z.object({
+  records: z.array(WireRecordSchema),
+  above: z.enum(['more', 'head']),
+  head: HeadShape.nullable(),
+});
+const AroundShape = z.object({
+  records: z.array(WireRecordSchema),
+  hit: z.string().nullable(),
+  below: z.enum(['more', 'start', 'gone']),
+  above: z.enum(['more', 'head']),
   head: HeadShape.nullable(),
 });
 const RecordShape = z.object({ record: WireRecordSchema.nullable() });
@@ -819,6 +842,46 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         value: {
           records: records.map(fromWire),
           below,
+          head: head === null ? null : { epoch: head.epoch, seq: head.seq },
+        },
+      };
+    },
+    after: async (ferret, after, max) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const answer = await rpc(link, 'tails.after', { ferretId: ferret, after, max }, OLDER_DEADLINE_MS, undefined, 1);
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = AfterShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { records, above, head } = parsed.data;
+      return {
+        ok: true,
+        value: {
+          records: records.map(fromWire),
+          above,
+          head: head === null ? null : { epoch: head.epoch, seq: head.seq },
+        },
+      };
+    },
+    around: async (ferret, place, before, after) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const body = { ferretId: ferret, identity: place.identity, offset: place.offset, before, after };
+      const answer = await rpc(link, 'tails.around', body, OLDER_DEADLINE_MS, undefined, 1);
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = AroundShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { records, hit, below, above, head } = parsed.data;
+      if (hit === null) return olderFailure('unknown-place');
+      return {
+        ok: true,
+        value: {
+          records: records.map(fromWire),
+          hit,
+          below,
+          above,
           head: head === null ? null : { epoch: head.epoch, seq: head.seq },
         },
       };
