@@ -3,7 +3,7 @@
  * nothing ticked, a ticked row showing the whole command and who gets it, then the check of what was added. No sideways
  * scroll and every row and footer button at least 44px tall, at 390 and 1280, light and dark.
  *
- * Set `FY_MCP_STEP_SHOTS_DIR` to keep `<viewport>-<scheme>-<case>.png`.
+ * Set `FY_MCP_STEP_SHOTS_DIR` to keep `<viewport>-<scheme>-<case>.jpg`.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -86,7 +86,9 @@ const open = async (variant: Variant) => {
 };
 
 const shot = async (tab: Page, variant: Variant, name: string): Promise<void> => {
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-${name}.png`), fullPage: true });
+  // JPEG at CSS pixels: small enough to fetch from a test server.
+  if (shotsDir !== '')
+    await tab.screenshot({ path: join(shotsDir, `${variant.name}-${name}.jpg`), quality: 72, scale: 'css' });
 };
 
 const sideways = (tab: Page) =>
@@ -112,6 +114,8 @@ for (const variant of VARIANTS)
         expect(await tab.locator('[data-step-next]').innerText()).toContain('Pick a profile');
         expect(await sideways(tab)).toBeLessThanOrEqual(0);
         await shot(tab, variant, '2-picked');
+        await tab.locator('.fy-mcp-profiles').scrollIntoViewIfNeeded();
+        await shot(tab, variant, '2b-who');
 
         await tab.locator('.fy-mcp-profile', { hasText: 'work' }).click();
         expect(await tab.locator('[data-step-next]').innerText()).toContain('Add 2 servers');
