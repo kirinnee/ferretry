@@ -24,6 +24,13 @@ import type { SiteAddress } from '../sites/address.ts';
 import { readSiteEntry } from '../sites/reader.ts';
 import { sourceAddress, sourceQueryNotice, type RegistryPublicRead, type RegistryPublicReader } from './public-read.ts';
 
+/** A repository read without a named branch: what the default branch holds today is not what it held when this was listed. */
+const DEFAULT_BRANCH_NOTICE: RegistryReviewEntry = {
+  label: 'Source branch',
+  text: 'Read from the default branch; it can change.',
+  document: false,
+};
+
 interface PublicIntakeDeps {
   readonly web: PublicWebPort;
   readonly github: Pick<GitHubIntake, 'resolve' | 'read'>;
@@ -167,7 +174,14 @@ export class RegistryPublicIntake implements RegistryPublicReader {
     const read = await readSiteEntry(this.deps.web, site, locator.key, locator.version).catch((error: Error) =>
       refuse(error.message),
     );
-    return await this.#opened(read, site.name, locator, site.listUrl, false);
+    return await this.#opened(
+      read,
+      site.name,
+      locator,
+      site.listUrl,
+      false,
+      site.listUrl.includes('/HEAD/') ? [DEFAULT_BRANCH_NOTICE] : [],
+    );
   }
 
   /** The one place an exact setup read from a public list or a marketplace site becomes a review: same checks, same pin. */
@@ -177,6 +191,7 @@ export class RegistryPublicIntake implements RegistryPublicReader {
     locator: Extract<RegistryPublicLocator, { type: 'list' }>,
     answerUrl: string,
     requestedQuery: boolean,
+    notices: readonly RegistryReviewEntry[] = [],
   ): Promise<RegistryPublicRead> {
     if (read.kind !== 'setup') return refuse(read.sentence);
     if (read.name !== locator.key || read.version !== locator.version || read.source.revision !== locator.version)
@@ -204,7 +219,7 @@ export class RegistryPublicIntake implements RegistryPublicReader {
       item,
       provenance,
       ...(queryOmitted ? { queryOmitted: true } : {}),
-      review: [...registryItemReview(item), ...read.review, ...(queryOmitted ? [sourceQueryNotice()] : [])],
+      review: [...registryItemReview(item), ...read.review, ...notices, ...(queryOmitted ? [sourceQueryNotice()] : [])],
     };
   }
 

@@ -52,6 +52,30 @@ describe('a download from a marketplace site', () => {
     expect(asked.map(call => call.url)).toEqual([LIST_URL]);
     expect(asked[0]?.limits.allowedHosts).toEqual(['market.example.org']);
   });
+  test('a repository read at its default branch says that branch can change; a named branch does not', async () => {
+    const reviewOf = async (address: string) => {
+      const repo = await siteAddress(address);
+      const { web } = fakeWeb({ [repo.listUrl]: page([serverLine(key, version)]) });
+      const intake = new RegistryPublicIntake({
+        crypto,
+        web,
+        site: id => (id === repo.id ? repo : undefined),
+        list: () => undefined,
+        github: {
+          resolve: async () => Promise.reject(new Error('not here')),
+          read: async () => Promise.reject(new Error('not here')),
+        },
+      });
+      const read = await intake.read({ ...locator, list: repo.id });
+      if (read.kind !== 'public') throw new Error('expected a public read');
+      expect(read.provenance.find?.name).toBe('github.com/kirin/market');
+      return read.review.map(entry => entry.text);
+    };
+    expect(await reviewOf('https://github.com/kirin/market')).toContain('Read from the default branch; it can change.');
+    expect(await reviewOf('https://github.com/kirin/market/tree/v1')).not.toContain(
+      'Read from the default branch; it can change.',
+    );
+  });
   test('opening it answers selection facts for the same version', async () => {
     const { intake } = world({ [LIST_URL]: page([serverLine(key, version)]) });
     const opened = await intake.open(locator);
