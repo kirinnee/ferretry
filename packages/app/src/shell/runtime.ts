@@ -64,6 +64,7 @@ import type { View } from '../surfaces/halves.ts';
 import { bundledHashes, isSecurityPath, PluginListChanged, takenNames } from '../loading/claims.ts';
 import { IndexedDbHalfStore } from '../loading/half-store.ts';
 import { LoadingHub } from '../loading/hub.ts';
+import { compiledAccess } from '../loading/compiled-access.ts';
 import { verifyPluginList } from '../loading/plugin-list.ts';
 import type { HalfBytesCache } from '../loading/resolver.ts';
 import { WebCryptoRelayCrypto } from '../session/webcrypto.ts';
@@ -261,6 +262,7 @@ export class ShellRuntime {
     this.loading = new LoadingHub({
       resolver: {
         bundled: bundledHashes(options.surfaces),
+        versions: new Map(options.surfaces.map(entry => [entry.id, entry.manifest.version])),
         shipped: takenNames(options.surfaces),
         isSecurityPath,
         cache: options.loading?.cache ?? new IndexedDbHalfStore(globalThis.indexedDB, this.#now),
@@ -835,6 +837,12 @@ export class ShellRuntime {
       readHalf: url => client.readClientHalf(url),
       running: ids => client.setFetched(ids),
       port: client.fetchedPort(),
+      compiled: entry =>
+        compiledAccess(
+          entry,
+          this.surfaces,
+          client.forPackage(entry.id, { origin: this.#personActing() ? 'ordinary' : 'background' }),
+        ),
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
     client.onChange(() => {

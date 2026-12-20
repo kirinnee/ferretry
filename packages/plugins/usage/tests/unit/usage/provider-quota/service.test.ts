@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { SteadyUsageReads } from '../../../../daemon/lib/jobs/steady-reads.ts';
 import { ProviderQuotaReadingSchema } from '../../../../contract/index.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import should from 'should';
@@ -86,6 +87,50 @@ const harness = (
 };
 
 describe('ProviderQuotaService — when it reads', () => {
+  it('should share an in-flight provider read with a watcher and report the outcome', async () => {
+    let release = () => {};
+    const pending = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const authorizer = new ScriptedAuthorizer(async () => {
+      await pending;
+      return { kind: 'completion', payload: ZAI_QUOTA };
+    });
+    const { service } = harness([GLM], authorizer);
+    const watcher = service.watch();
+    const steady = service.readLogin('glm');
+    await Promise.resolve();
+    await Promise.resolve();
+    for (let step = 0; step < 10; step++) await Promise.resolve();
+    should(authorizer.calls).have.length(1);
+    release();
+    await watcher;
+    should(await steady).equal(true);
+    should(await service.readLogin('missing')).equal(false);
+  });
+
+  it('should report failed reads even when retaining the last provider measurement', async () => {
+    const { service, authorizer, clock } = harness([GLM]);
+    should(await service.readLogin('glm')).equal(true);
+    const reading = service.peek('glm');
+    clock.now += 15_000;
+    authorizer.answer = () => ({ kind: 'unreachable' });
+    should(await service.readLogin('glm')).equal(false);
+    should(service.peek('glm')).equal(reading);
+  });
+
+  it('should refresh only the named steady-read login within its 15-second cadence tolerance', async () => {
+    const { service, authorizer, clock } = harness([GLM, DEEPSEEK]);
+    await service.readLogin('glm');
+    clock.now += 13_999;
+    await service.readLogin('glm');
+    should(authorizer.calls.map(call => call.loginId)).deepEqual(['glm']);
+    clock.now += 1_001;
+    await service.readLogin('glm');
+    await service.readLogin('missing');
+    should(authorizer.calls.map(call => call.loginId)).deepEqual(['glm', 'glm']);
+  });
+
   it('should read nothing until somebody watches, then read the provider once through the outbound holder', async () => {
     // Arrange
     const { service, authorizer } = harness([GLM]);
@@ -226,7 +271,7 @@ describe('ProviderQuotaService — in which order', () => {
 
     for (const blip of blips) {
       outcome = blip;
-      clock.now += PROVIDER_QUOTA_MIN_INTERVAL_MS;
+      clock.now += 3_600_000;
 
       // Act
       await service.watch();
@@ -341,5 +386,158 @@ describe('monthStartMs', () => {
   it('should be the first instant of the UTC month', () => {
     // Act & Assert
     should(new Date(monthStartMs(NOW_MS)).toISOString()).equal('2026-10-01T00:00:00.000Z');
+  });
+});
+
+describe('provider quota shared deadlines', () => {
+  it('lets a watched idle login refresh at 60 seconds but preserves failure backoff across callers', async () => {
+    const { service, authorizer, clock } = harness([GLM]);
+    await service.readLogin('glm', 3_600_000);
+    clock.now += 60_000;
+    await service.watch();
+    should(authorizer.calls).have.length(2);
+    authorizer.answer = () => ({ kind: 'unreachable' });
+    for (const interval of [15_000, 30_000, 60_000]) {
+      clock.now += interval;
+      await service.readLogin('glm');
+    }
+    should(authorizer.calls).have.length(5);
+    const measured = service.peek('glm');
+    clock.now += 60_000;
+    await service.watch();
+    await service.readLogin('glm');
+    should(authorizer.calls).have.length(5);
+    should(service.peek('glm')).equal(measured);
+    clock.now += 60_000;
+    authorizer.answer = () => ({ kind: 'completion', payload: ZAI_QUOTA });
+    await service.watch();
+    should(authorizer.calls).have.length(6);
+    clock.now += 15_000;
+    await service.readLogin('glm');
+    should(authorizer.calls).have.length(7);
+  });
+
+  it('treats future attempts as due after a backward wall-clock jump', async () => {
+    const { service, authorizer, clock } = harness([GLM]);
+    await service.watch();
+    clock.now -= 1;
+    await service.watch();
+    should(authorizer.calls).have.length(2);
+  });
+
+  it('starts a restarted reader from saved readAt, keeping measurement time separate', async () => {
+    const { service: first, clock, authorizer } = harness([GLM]);
+    await first.watch();
+    const reading = ProviderQuotaReadingSchema.parse(first.peek('glm'));
+    const saved = { readAt: instantFromEpochMs(clock.now + 30_000), reading };
+    const writes: unknown[] = [];
+    const service = new ProviderQuotaService({
+      logins: async () => [GLM],
+      authorizer,
+      clock: { nowMs: () => clock.now },
+      saved: {
+        read: async () => saved,
+        write: async (_login, value) => {
+          writes.push(value);
+        },
+      },
+    });
+    clock.now += 30_000;
+    await Promise.all([service.lastAttempt('glm'), service.readLogin('glm')]);
+    should(authorizer.calls).have.length(1);
+    should(service.peek('glm')).equal(reading);
+    clock.now += 13_999;
+    await service.readLogin('glm');
+    should(authorizer.calls).have.length(1);
+    clock.now += 1_001;
+    await service.readLogin('glm');
+    should(authorizer.calls).have.length(2);
+    should(writes).have.length(1);
+  });
+
+  it('still caches a reading when saved state is absent or storage fails', async () => {
+    for (const fails of [false, true]) {
+      const service = new ProviderQuotaService({
+        logins: async () => [GLM],
+        authorizer: new ScriptedAuthorizer(),
+        clock: { nowMs: () => NOW_MS },
+        saved: {
+          read: async () => {
+            if (fails) throw new Error('state unavailable');
+            return undefined;
+          },
+          write: async () => {
+            throw new Error('write unavailable');
+          },
+        },
+      });
+      should(await service.readLogin('glm')).equal(true);
+      should(service.peek('glm')?.via).equal('endpoint');
+    }
+  });
+});
+
+describe('steady cadence through the shared provider floor', () => {
+  it('keeps 15-second busy reads with 300-ms latency and 50-ms timer jitter for five minutes', async () => {
+    const pending: { at: number; finish(): void }[] = [];
+    const active = new Map<string, number>();
+    let mostActive = 0;
+    const authorizer = new ScriptedAuthorizer(
+      url =>
+        new Promise(resolve => {
+          const count = (active.get(url) ?? 0) + 1;
+          active.set(url, count);
+          mostActive = Math.max(mostActive, count);
+          pending.push({
+            at: clock.now + 300,
+            finish: () => {
+              active.set(url, count - 1);
+              resolve({ kind: 'completion', payload: url.includes('deepseek') ? DEEPSEEK_BALANCE : ZAI_QUOTA });
+            },
+          });
+        }),
+    );
+    const { service, clock } = harness([GLM, DEEPSEEK], authorizer);
+    const attempts = new Map<string, number>();
+    const job = new SteadyUsageReads({
+      clock: { nowMs: () => clock.now },
+      history: {
+        lastAttempt: login => attempts.get(login),
+        recordAttempt: (login, at) => {
+          attempts.set(login, at);
+        },
+        failures: () => 0,
+        recordResult: () => {},
+      },
+      read: async (login, everyMs) => await service.readLogin(login, everyMs),
+    });
+    const settle = async () => {
+      for (let step = 0; step < 40; step++) await Promise.resolve();
+    };
+    const advanceTo = async (at: number) => {
+      for (;;) {
+        const next = pending.findIndex(read => read.at <= at);
+        if (next === -1) break;
+        const [read] = pending.splice(next, 1);
+        clock.now = read!.at;
+        read!.finish();
+        await settle();
+      }
+      clock.now = at;
+    };
+    const start = clock.now;
+    for (let tick = 0; tick < 20; tick++) {
+      await advanceTo(start + tick * 15_000 + (tick === 0 ? 0 : tick % 2 === 0 ? 50 : -50));
+      await job.run([
+        { login: 'glm', everyMs: 15_000 },
+        { login: 'ds', everyMs: 3_600_000 },
+      ]);
+      await settle();
+    }
+    await advanceTo(start + 300_000);
+    should(authorizer.calls.filter(call => call.loginId === 'glm').length).be.within(19, 21);
+    should(authorizer.calls.filter(call => call.loginId === 'ds')).have.length(1);
+    should(mostActive).equal(1);
+    should(pending).have.length(0);
   });
 });
