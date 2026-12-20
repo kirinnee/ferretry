@@ -78,13 +78,13 @@ export function SiteDetail(props: SiteDetailProps): ReactNode {
         label="Sign-in sections"
         onSelect={onTab}
         selected={tab}
-        tabs={props.rules === undefined ? TABS : [...TABS, RULE_TAB]}
+        tabs={props.rules === undefined || signIn.place.kind !== 'terminal' ? TABS : [...TABS, RULE_TAB]}
       />
       {tab === 'method' ? <MethodTab {...props} /> : null}
       {tab === 'recipe' ? <RecipeTab {...props} /> : null}
       {tab === 'seen' ? <SeenTab {...props} /> : null}
       {tab === 'defaults' ? <DefaultsTab {...props} /> : null}
-      {tab === 'rule' && props.rules !== undefined ? (
+      {tab === 'rule' && props.rules !== undefined && signIn.place.kind === 'terminal' ? (
         <SignInRulePanel account={account} rules={props.rules} signIn={signIn} />
       ) : null}
     </section>
