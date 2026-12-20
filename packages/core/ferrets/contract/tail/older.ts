@@ -42,8 +42,7 @@ export interface TailPageView {
   readonly head: TailVersion | null;
 }
 
-/** One whole record, or `null` for an id never stored. `shortened`: the stored text is a cut one of an original this long. */
+/** One whole record, or `null` for an id never stored. A cut text says so in the record's own `clipped` (how long the whole was). */
 export interface TailRecordView {
   readonly record: TailRecord | null;
-  readonly shortened?: { readonly length: number };
 }

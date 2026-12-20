@@ -13,7 +13,7 @@
  * LAZY. Attaching a ferret loads nothing, and no window is kept here at all: the only thing a restart needs to serve again is the
  * log's own newest version (S4, M: restart of 300 tails 0.10 s).
  */
-import type { TailRecord, TailRecordKind, TailVersion } from '../../contract/index.ts';
+import { type TailRecord, type TailRecordKind, type TailVersion, recordFieldsOf } from '../../contract/index.ts';
 import type { TailLogReader, TailLogRow } from '../../daemon/lib/tail-log/reader.ts';
 import { type Result, err, ok } from '@ferretry/std';
 import { z } from 'zod';
@@ -90,8 +90,10 @@ const BodyShape = z.object({
 /** A stored row as a record. A body the log cannot read still yields the record's id, kind and version: never a hole. */
 export function recordOfRow(row: TailLogRow): TailRecord {
   let body: z.infer<typeof BodyShape> = {};
+  let held: unknown;
   try {
-    const parsed = BodyShape.safeParse(JSON.parse(row.body));
+    held = JSON.parse(row.body);
+    const parsed = BodyShape.safeParse(held);
     if (parsed.success) body = parsed.data;
   } catch {
     // Left empty: the row is shown without words.
@@ -103,10 +105,10 @@ export function recordOfRow(row: TailLogRow): TailRecord {
     ...(body.text === undefined ? {} : { text: body.text }),
     ...(body.tool === undefined ? {} : { tool: body.tool }),
     ...(body.at === undefined ? {} : { at: body.at as TailRecord['at'] }),
+    // The row's own fields, each read on its own: one that does not fit is left out and the row stays.
+    ...recordFieldsOf(held),
   };
 }
-
-const SourceShape = z.object({ source: z.object({ length: z.number().int().nonnegative() }).optional() });
 
 /** A row the store could not carry stands in as the gap the chat already knows (`gap:too-large:<id>`), at the row's own version. */
 const standIn = (row: TailLogRow): TailRecord => ({
@@ -283,13 +285,8 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
         const row = found.value;
         if (row === undefined) return { record: null };
         if (row.oversize === true) return 'too-large';
-        let length: number | undefined;
-        try {
-          length = SourceShape.safeParse(JSON.parse(row.body)).data?.source?.length;
-        } catch {
-          // A body that is not JSON has no source to name.
-        }
-        return { record: toWire(recordOfRow(row)), ...(length === undefined ? {} : { shortened: { length } }) };
+        // A cut text says so in the record's own `clipped` (how long the whole was); the harness's file is never read for the rest.
+        return { record: toWire(recordOfRow(row)) };
       } catch {
         return undefined;
       }

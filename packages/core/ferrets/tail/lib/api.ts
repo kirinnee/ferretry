@@ -7,6 +7,8 @@
  *   - `tails.resume`: what the host holds NOW: its boot and the newest committed version of every ferret it tails. The daemon's
  *     mirror asks for nothing older than what it already has (resume by version). A ferret whose log did not answer is
  *     listed in `unreadable`, never left out: an empty log and a failed read are different answers.
+ *   - `tails.look`: one masked look at a ferret's pane (the daemon's turn watch already took it), handed to that ferret's tail as a pane
+ *     input. Only a ferret the host tails takes one (`no-tail`), and a look older than `LOOK_MAX_AGE_MS` is `stale`: the next one is newer.
  *   - `tails.read`: one page (at most 50 rows, fewer when the answer would be too big) of a ferret's COMMITTED log after a
  *     version. It is how a mirror catches up: it pages from the version it holds until it reaches the head it was told of.
  *   - stream `tails.live`: ONE stream for every ferret (a bus allows a caller 128 streams and a host serves 300 tails), carrying
@@ -22,8 +24,15 @@
  */
 import type { Cancel } from '@ferretry/kernel/contract';
 import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@ferretry/kernel/contract/bus';
+import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import type { TailRecord, TailRecordKind, TailsSendApi } from '../../contract/index.ts';
+import {
+  RecordFieldsSchema,
+  type RecordFields,
+  type TailRecord,
+  type TailRecordKind,
+  type TailsSendApi,
+} from '../../contract/index.ts';
 
 const count = z.number().int().nonnegative();
 const KINDS = [
@@ -32,6 +41,8 @@ const KINDS = [
   'tool-result',
   'user',
   'turn',
+  'error',
+  'note',
 ] as const satisfies readonly TailRecordKind[];
 
 const FerretNameSchema = z.string().min(1).max(64);
@@ -43,6 +54,8 @@ export const WireRecordSchema = z.object({
   text: z.string().optional(),
   tool: z.object({ name: z.string(), id: z.string() }).optional(),
   at: z.string().optional(),
+  // The row's own fields (contract/tail/record-fields.ts): each as the contract spells it.
+  ...RecordFieldsSchema.shape,
 });
 export type WireRecord = z.infer<typeof WireRecordSchema>;
 
@@ -63,6 +76,15 @@ export const PageSchema = z.object({
   max: z.number().int().min(1).max(50),
 });
 export const RecordRequestSchema = z.object({ ferretId: FerretNameSchema, recordId: z.string().min(1).max(512) });
+/** The longest masked screen a look may carry: the live readout's status window is 4,096 characters; this leaves room and no more. */
+export const LOOK_TEXT_MAX = 16 * 1024;
+/** A look older than this when the host gets it is refused: the next one is newer, and an old one must not wait ahead of a file read. */
+export const LOOK_MAX_AGE_MS = 10_000;
+export const LookSchema = z.object({
+  ferretId: FerretNameSchema,
+  at: InstantSchema,
+  look: z.string().max(LOOK_TEXT_MAX),
+});
 
 export type HeadWire = { readonly epoch: number; readonly seq: number };
 export const DetachReplySchema = z.object({
@@ -100,8 +122,8 @@ export type PageWire = {
   readonly below: 'more' | 'start' | 'gone';
   readonly head: HeadWire | null;
 };
-/** One record whole, or `null` when that id was never stored. `shortened`: the stored text is a cut one of an original this long. */
-export type RecordWire = { readonly record: WireRecord | null; readonly shortened?: { readonly length: number } };
+/** One record whole, or `null` when that id was never stored. A cut text says so in the record's own `clipped`. */
+export type RecordWire = { readonly record: WireRecord | null };
 export type RegistersWire = { readonly ferretId: string; readonly registers: string };
 /** The page of a reset: nothing, because a reset says "you missed items", and the mirror fetches what it needs by version. */
 type ResetPage = { readonly records: WireRecord[] };
@@ -144,6 +166,12 @@ export interface TailsApi extends BusApi {
       readonly effect: 'none';
     };
     readonly 'tails.resume': { readonly request: null; readonly response: ResumeWire; readonly effect: 'none' };
+    /** One masked look at a ferret's pane, handed to its tail as a pane input; the answer says only that the host took it. */
+    readonly 'tails.look': {
+      readonly request: z.infer<typeof LookSchema>;
+      readonly response: null;
+      readonly effect: 'none';
+    };
     readonly 'tails.read': {
       readonly request: z.infer<typeof ReadSchema>;
       readonly response: ReadWire;
@@ -164,6 +192,26 @@ export interface TailsApi extends BusApi {
   readonly streams: { readonly 'tails.live': { readonly item: LiveWire; readonly page: ResetPage } };
 }
 
+/** The row's own fields of a record, as the wire spells them (arrays copied: a wire body is plain JSON). */
+const fieldsToWire = (record: RecordFields): Partial<WireRecord> => ({
+  ...(record.by === undefined ? {} : { by: record.by }),
+  ...(record.source === undefined ? {} : { source: record.source }),
+  ...(record.clipped === undefined ? {} : { clipped: record.clipped }),
+  ...(record.images === undefined ? {} : { images: [...record.images] }),
+  ...(record.failed === undefined ? {} : { failed: record.failed }),
+  ...(record.app === undefined ? {} : { app: record.app as WireRecord['app'] }),
+});
+
+/** The row's own fields of a wire record (already parsed). */
+const fieldsOfWire = (wire: WireRecord): RecordFields => ({
+  ...(wire.by === undefined ? {} : { by: wire.by }),
+  ...(wire.source === undefined ? {} : { source: wire.source }),
+  ...(wire.clipped === undefined ? {} : { clipped: wire.clipped }),
+  ...(wire.images === undefined ? {} : { images: wire.images }),
+  ...(wire.failed === undefined ? {} : { failed: wire.failed }),
+  ...(wire.app === undefined ? {} : { app: wire.app }),
+});
+
 export const toWire = (record: TailRecord): WireRecord => ({
   recordId: record.recordId,
   epoch: record.version.epoch,
@@ -172,6 +220,7 @@ export const toWire = (record: TailRecord): WireRecord => ({
   ...(record.text === undefined ? {} : { text: record.text }),
   ...(record.tool === undefined ? {} : { tool: record.tool }),
   ...(record.at === undefined ? {} : { at: record.at }),
+  ...fieldsToWire(record),
 });
 
 export const fromWire = (wire: WireRecord): TailRecord => ({
@@ -181,4 +230,5 @@ export const fromWire = (wire: WireRecord): TailRecord => ({
   ...(wire.text === undefined ? {} : { text: wire.text }),
   ...(wire.tool === undefined ? {} : { tool: wire.tool }),
   ...(wire.at === undefined ? {} : { at: wire.at as TailRecord['at'] }),
+  ...fieldsOfWire(wire),
 });

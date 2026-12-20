@@ -19,6 +19,39 @@ describe('rowOf', () => {
     });
   });
 
+  test('an error record is a row of its own kind with the words kept', () => {
+    expect(rowOf(record(1, { kind: 'error', text: 'rate limit reached' }))).toStrictEqual({
+      id: 'r1',
+      kind: 'error',
+      text: 'rate limit reached',
+    });
+  });
+
+  test('a note and every field of the row contract pass to the row as they are, and a failed or app result keeps both though its words are left out', () => {
+    const place = { via: 'transcript' as const, identity: '0123456789abcdef', offset: 12, length: 80 };
+    const app = { server: 's', tool: 't', resourceUri: 'ui://s/t', sha256: 'c'.repeat(64), bytes: 4 };
+    expect(rowOf(record(1, { kind: 'note', text: '/clear', by: 'command', source: place }))).toStrictEqual({
+      id: 'r1',
+      kind: 'note',
+      text: '/clear',
+      by: 'command',
+      source: place,
+    });
+    expect(rowOf(record(2, { kind: 'user', text: undefined, images: ['image/png'], clipped: 900 }))).toStrictEqual({
+      id: 'r2',
+      kind: 'user',
+      images: ['image/png'],
+      clippedFrom: 900,
+    });
+    expect(rowOf(record(3, { kind: 'tool-result', text: 'boom', failed: true, app }))).toStrictEqual({
+      id: 'r3',
+      kind: 'tool-result',
+      omitted: 4,
+      failed: true,
+      app,
+    });
+  });
+
   test('a record without words, tool or time has none of those keys', () => {
     expect(rowOf(record(1, { text: undefined }))).toStrictEqual({ id: 'r1', kind: 'assistant-text' });
   });

@@ -241,18 +241,18 @@ describe('tails.record: one whole record by id', () => {
     });
   });
 
-  test('a record whose stored text is a cut one says so: the original length, never read from the harness file', async () => {
+  test('a record whose stored text is a cut one says so in its own clipped: the original length, never read from the harness file', async () => {
     const { rig, peer } = await connected();
     await rig.writer.append(
       entry({
         n: 1,
         kind: 'tool-result',
-        body: JSON.stringify({ text: 'head…tail', source: { via: 'transcript', offset: 0, length: 90_000 } }),
+        body: JSON.stringify({ text: 'head…tail', clipped: 90_000 }),
       }),
     );
     await rig.writer.flush();
     const found = await peer.call(nextId(), 'tails.record', { ferretId: 'oak', recordId: 'r1' });
-    expect(found.ok && found.value).toMatchObject({ record: { text: 'head…tail' }, shortened: { length: 90_000 } });
+    expect(found.ok && found.value).toMatchObject({ record: { text: 'head…tail', clipped: 90_000 } });
     expect(rig.files.reads).toEqual([]);
   });
 
@@ -262,7 +262,7 @@ describe('tails.record: one whole record by id', () => {
     await odd.rig.writer.flush();
     const found = await odd.peer.call(nextId(), 'tails.record', { ferretId: 'oak', recordId: 'r1' });
     expect(found.ok && found.value).toMatchObject({ record: { recordId: 'r1' } });
-    expect(found.ok && found.value.shortened).toBeUndefined();
+    expect(found.ok && found.value.record?.clipped).toBeUndefined();
     const throws = await connected(
       tailRig({}, reader => ({ ...reader, byId: async () => Promise.reject(new Error('x')) })),
     );

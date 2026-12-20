@@ -60,6 +60,13 @@ export function rowOf(record: TailRecord, maxBytes: number = ROW_MAX_BYTES): Con
     ...(bodyless && record.text !== undefined ? { omitted: utf8Bytes(record.text) } : {}),
     ...(record.tool === undefined ? {} : { tool: { name: record.tool.name, id: record.tool.id } }),
     ...(record.at === undefined ? {} : { at: record.at }),
+    // The row contract: what the line is besides its words. `clippedFrom` is how long the whole text was before the tail shortened it; `clipped` below is only this row's own bound.
+    ...(record.by === undefined ? {} : { by: record.by }),
+    ...(record.source === undefined ? {} : { source: { ...record.source } }),
+    ...(record.clipped === undefined ? {} : { clippedFrom: record.clipped }),
+    ...(record.images === undefined ? {} : { images: [...record.images] }),
+    ...(record.failed === undefined ? {} : { failed: record.failed }),
+    ...(record.app === undefined ? {} : { app: structuredClone(record.app) as ConversationRow }),
   };
   return bounded(row, text, maxBytes);
 }

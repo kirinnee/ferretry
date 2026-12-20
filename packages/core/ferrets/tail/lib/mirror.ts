@@ -164,10 +164,7 @@ const PageShape = z.object({
   below: z.enum(['more', 'start', 'gone']),
   head: HeadShape.nullable(),
 });
-const RecordShape = z.object({
-  record: WireRecordSchema.nullable(),
-  shortened: z.object({ length: z.number().int().nonnegative() }).optional(),
-});
+const RecordShape = z.object({ record: WireRecordSchema.nullable() });
 
 const newer = (a: HeadWire, b: HeadWire | undefined): boolean =>
   b === undefined || a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq);
@@ -834,11 +831,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (!answer.ok) return olderOf(answer.error);
       const parsed = RecordShape.safeParse(answer.value);
       if (!parsed.success) return olderFailure('host-refused');
-      const { record, shortened } = parsed.data;
-      return {
-        ok: true,
-        value: { record: record === null ? null : fromWire(record), ...(shortened === undefined ? {} : { shortened }) },
-      };
+      const { record } = parsed.data;
+      return { ok: true, value: { record: record === null ? null : fromWire(record) } };
     },
     linked: () => current !== undefined,
     retained: () => ({ following: ferrets.size, detached: gone.size, parked: parked.size, lanes: lanes.size }),

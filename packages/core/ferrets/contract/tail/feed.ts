@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
 import type { FerretId } from '../ids.ts';
+import type { RecordFields } from './record-fields.ts';
 
 /**
  * The TailFeed port (CORE-0): the one way anything reads a ferret's conversation as it grows. Voice (V-3) and the
@@ -15,8 +16,11 @@ export interface TailVersion {
   readonly seq: number;
 }
 
-/** What a record is: one of the five things a conversation is made of. */
-export type TailRecordKind = 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn';
+/**
+ * What a record is: one of the seven things a conversation is made of. `error` is the harness's own failure words; `note` is a
+ * sentence of the system or the harness that is neither the person's, the agent's nor an error (who: the `by` field).
+ */
+export type TailRecordKind = 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn' | 'error' | 'note';
 
 /** The tool a `tool-call` or `tool-result` is about; the pair share an `id`. */
 export interface TailTool {
@@ -30,7 +34,7 @@ export interface TailTool {
  * as `start` / `end`). A `tool-result`'s body is OMITTED unless the subscriber asked for bodies; the record still
  * arrives, with its `tool`, so a listener knows a result happened.
  */
-export interface TailRecord {
+export interface TailRecord extends RecordFields {
   readonly recordId: string;
   readonly version: TailVersion;
   readonly kind: TailRecordKind;

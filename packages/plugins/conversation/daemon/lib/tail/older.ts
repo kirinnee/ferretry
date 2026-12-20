@@ -15,7 +15,7 @@ import type {
   TailVersion,
 } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
-import { type ConversationRow, pageOf } from './rows.ts';
+import { type ConversationRow, pageOf, rowOf } from './rows.ts';
 
 /** The most a page of rows weighs as JSON: a share of what one frame carries once masked and escaped again. */
 export const OLDER_PAGE_BYTES = 192 * 1024;
@@ -73,28 +73,18 @@ export async function olderOf(deps: OlderDeps, ferret: string, query: OlderQuery
 }
 
 export interface WholeRow {
+  /** The row as the page gives it (every field the row has) plus its `version` (`epoch.seq`, the cursor form), with ALL the stored words. A cut text says so in `clippedFrom` (the harness's file is never read for the rest). */
   readonly row: { readonly [key: string]: JsonValue };
-  /** The stored words are a cut one of an original this long (the harness's own file is never read for the rest). */
-  readonly shortened?: { readonly length: number };
 }
 
 /** One record with ALL its stored words: no bound of the row's, since the person asked for exactly this one. */
 export async function wholeOf(deps: OlderDeps, ferret: string, recordId: string): Promise<OlderResult<WholeRow>> {
   const answer = await deps.record(ferret, recordId);
   if (!answer.ok) return answer;
-  const { record, shortened } = answer.value;
+  const { record } = answer.value;
   if (record === undefined || record === null) return UNKNOWN_ROW;
-  return {
-    ok: true,
-    value: {
-      row: {
-        id: record.recordId,
-        kind: record.kind,
-        ...(record.text === undefined ? {} : { text: record.text }),
-        ...(record.tool === undefined ? {} : { tool: { name: record.tool.name, id: record.tool.id } }),
-        ...(record.at === undefined ? {} : { at: record.at }),
-      },
-      ...(shortened === undefined ? {} : { shortened }),
-    },
-  };
+  // The row's own fields all pass (`rowOf`); only the words are not bounded, since the person asked for exactly this record.
+  const row = rowOf({ ...record, text: undefined });
+  const version = `${record.version.epoch}.${record.version.seq}`;
+  return { ok: true, value: { row: { ...row, ...(record.text === undefined ? {} : { text: record.text }), version } } };
 }
