@@ -3,6 +3,7 @@ import type { BusError, BusPeer } from '@ferretry/kernel/contract/bus';
 import type { LiveWire, TailsApi } from '../../../tail/lib/api.ts';
 import { NO_CHANNEL, RETENTION_MS, SWEEP_MS } from '../../../tail/lib/host.ts';
 import { instantFromEpochMs } from '@ferretry/std';
+import { literalMasker } from '../daemon/tail/masking.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
 const FILE = '/h/oak.jsonl';
@@ -352,5 +353,27 @@ describe('the Tail host: sending', () => {
     rig.files.append(FILE, line('b', 'again', undefined, 'uuid-2'));
     await catchUp();
     expect(rig.proofs).toHaveLength(1);
+  });
+
+  test('a masker that cannot check the saved cursors refuses the attach as a value, never throws, and a working one lets it through', async () => {
+    let broken = false;
+    const rig = tailRig({
+      masker: {
+        ...literalMasker(),
+        prepare: async () => {
+          if (broken) throw new Error('the daemon went away');
+          return true;
+        },
+      },
+    });
+    const { peer } = await connected(rig);
+    rig.files.append(FILE, line('a') + line('b'));
+    await attach(peer);
+    await catchUp();
+    await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    broken = true;
+    expect(errorOf(await attach(peer))).toBe('refused:masks-unavailable');
+    broken = false;
+    expect(await attach(peer)).toEqual({ ok: true, value: { epoch: 1, seq: 2 } });
   });
 });
