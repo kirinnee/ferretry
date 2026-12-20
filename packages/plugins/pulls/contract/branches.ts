@@ -12,6 +12,7 @@
  */
 import { definePort } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import type { CiRunsRead, CiRunsTarget } from './ci-read.ts';
 import type { PokeAnswer, PokeRequest } from './poke.ts';
 import { PULLS_CODES, type PullsCode } from './policy.ts';
 import { CI_STATES, PULL_STATES, RepoRefSchema } from './wire.ts';
@@ -120,6 +121,18 @@ export interface PullsApi {
    * cannot resolve is `unknown`.
    */
   checksOn(project: string, repo: { readonly owner: string; readonly name: string }, sha: string): Promise<ChecksRead>;
+  /**
+   * The timing of every check on a head (a pull request's, a branch's or one commit's), newest run per check name, as a
+   * tagged {@link CiRunsRead}: status, start, end, queued and running time (a running check's time ends at the answer).
+   * Read live through the one GitHub client (ETag reads, one rate budget): no new poller, no stored history, so a
+   * "usual time" is NOT in it. A head that cannot be named, a project, repository or account it cannot resolve, a paused
+   * budget and a read that did not answer are `unknown`, never an empty `read`. Never throws.
+   */
+  ciRuns(
+    project: string,
+    repo: { readonly owner: string; readonly name: string },
+    target: CiRunsTarget,
+  ): Promise<CiRunsRead>;
   /**
    * What branch protection requires on `branch`, as a tagged {@link RequiredChecks} (never a bare list): `required`
    * (the names, sorted, each once; never truncated), `unprotected` (only GitHub's own "not protected" 404),
