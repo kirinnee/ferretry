@@ -9,6 +9,11 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { BrowserPanel } from '../../../../app/features/browser/browser-panel.tsx';
 import { PageChanged } from '../../../../contract/index.ts';
 import type { BrowserPageSummary, BrowserStatus } from '../../../../contract/wire/browser.ts';
+import {
+  browserEngineForSession,
+  resetBrowserSurfaceSessions,
+} from '../../../../app/features/browser/unified-browser-model.ts';
+import { browserSessionScope } from '../../../../app/lib/scope.ts';
 import { browserDaemon, recordingClient } from '../../../support/app/client.ts';
 
 ensureDom();
@@ -31,7 +36,11 @@ const MINE: BrowserPageSummary = {
   openedBy: { by: 'human', deviceId: 'phone' },
 };
 
+/** The panel's own identity key: the surface's remembered engine is read off it. */
+const scope = browserSessionScope(browserDaemon(recordingClient(() => undefined).client), 'session-a');
+
 afterEach(() => {
+  resetBrowserSurfaceSessions();
   globalThis.localStorage?.removeItem('fy:app:ask-before-closing');
   writeAskBeforeClosing('on');
   globalThis.localStorage?.removeItem('fy:app:ask-before-closing');
@@ -160,5 +169,62 @@ describe('BrowserPanel instance tabs', () => {
     expect(closed).toEqual([]);
     expect(store.list().map(tab => tab.key)).toEqual([key('p2')]);
     await page.unmount();
+  });
+
+  describe('selecting an ended tab', () => {
+    const ended = (): HTMLElement | null => document.body.querySelector('[data-browser-ended]');
+    const live = (): HTMLElement | null => document.body.querySelector('[data-browser-live]');
+
+    test('reads it locally: no activation for the closed page, and the live viewer is out of that view', async () => {
+      const { store, page, closeElsewhere } = await open();
+      await closeElsewhere('p1');
+      expect(live()?.getAttribute('data-browser-live')).toBe('');
+
+      await interact(() => store.select(key('p1')));
+      await settle();
+
+      expect(ended()?.textContent).toContain('This page was closed somewhere else');
+      expect(ended()?.getAttribute('data-browser-ended')).toBe('p1');
+      expect(
+        live()?.getAttribute('data-browser-live'),
+        'the live viewer is hidden, not left under the ended label',
+      ).toBe('hidden');
+      // A request to show a page is what switches the surface to the real browser and then activates that page on the daemon;
+      // for a closed page that request is never made, so the surface stays where it was.
+      expect(browserEngineForSession(scope), 'no show-page request reached the surface for a closed page').toBe(
+        'preview',
+      );
+
+      // Back to a live tab: the ended view goes, the live viewer returns, and the live page is the one activated.
+      await interact(() => store.select(key('p2')));
+      await settle();
+      expect(ended()).toBeNull();
+      expect(live()?.getAttribute('data-browser-live')).toBe('');
+      expect(browserEngineForSession(scope), 'a live tab still asks to be shown').toBe('remote');
+      await page.unmount();
+    });
+
+    test('Clear (and the tab ×) forgets it with no close and no ask, and the live viewer returns', async () => {
+      const { store, page, closed, closeElsewhere } = await open();
+      await closeElsewhere('p1');
+      await interact(() => store.select(key('p1')));
+      await settle();
+      await press('[data-browser-ended] button');
+      expect(dialog()).toBeNull();
+      expect(closed).toEqual([]);
+      expect(ended()).toBeNull();
+      expect(live()?.getAttribute('data-browser-live')).toBe('');
+      expect(store.list().map(tab => tab.key)).toEqual([key('p2')]);
+
+      await closeElsewhere('p2');
+      await interact(() => store.select(key('p2')));
+      await settle();
+      expect(ended()).not.toBeNull();
+      await interact(() => void store.close(key('p2')));
+      await settle();
+      expect(ended()).toBeNull();
+      expect(closed).toEqual([]);
+      await page.unmount();
+    });
   });
 });
