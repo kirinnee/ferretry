@@ -3,6 +3,7 @@ import { jsonResponse, type Redaction, type RedactionScope } from '@ferretry/ker
 import { maskedBody } from '../../../daemon/lib/masked-body.ts';
 import { pacedMask } from '../../../daemon/lib/paced-mask.ts';
 import { maskedRecords, recordMaskedAs } from '../../../daemon/lib/masked-ledger.ts';
+import { sendFailureNotice, type LedgerRecord } from '../../../contract/index.ts';
 
 /**
  * CORE-4c-2: the masked body and the send tracker's ledger masking go through the scope's sliced `textAsync`. The
@@ -83,6 +84,29 @@ describe('maskedBody through textAsync', () => {
 });
 
 describe('the send tracker`s masked ledger through textAsync', () => {
+  it('masks a complete long return before bounding it, even when a secret crosses the 2,000-character cut', async () => {
+    const raw: LedgerRecord = {
+      sendId: 'long',
+      acceptedAt: '2026-12-20T00:00:00Z',
+      acceptedTurn: 1,
+      path: 'direct',
+      fate: 'timed_out',
+      messageComplete: true,
+      message: 'x'.repeat(1988) + SECRET + 'z'.repeat(512 * 1024),
+    };
+    const [masked] = await maskedRecords(redactionOf(scopeOf({ sync: 0, async: 0 })), [raw]);
+    const notice = sendFailureNotice('hadi', masked!, 'fy');
+    expect(notice).not.toContain(SECRET.slice(0, 12));
+    expect(notice).toContain('[redacted:');
+    expect(notice).toContain('Shortened to 2,000 characters');
+    expect(notice.length).toBeLessThan(2_500);
+  });
+
+  it('finds an older row by its masked message when no matchText was stored', async () => {
+    const legacy = { message: `use ${SECRET}` };
+    const redaction = redactionOf(scopeOf({ sync: 0, async: 0 }));
+    expect(await recordMaskedAs(redaction, [legacy], 'use [redacted:KEY]')).toBe(legacy);
+  });
   const records = [
     { sendId: 's1', message: `please use ${SECRET}`, matchText: `use ${SECRET}` },
     { sendId: 's2', message: 'clean words', matchText: undefined },

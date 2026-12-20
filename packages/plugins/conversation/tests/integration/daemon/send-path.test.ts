@@ -1383,6 +1383,51 @@ describe('M4 a turn that started after a send holds it off the retype', () => {
 });
 
 describe('m1 the pane is asked about a send by its own words', () => {
+  test('m1 a legacy row without matchText still finds its secret-carrying held copy by the original message', async () => {
+    const message = 'FIXTURE-TOKEN legacy held';
+    const { host, ferrets, api, state, stored, advance } = await conversation(
+      f => {
+        f.transcript = [otherEntry];
+      },
+      undefined,
+      ['FIXTURE-TOKEN'],
+    );
+    try {
+      await new StateSendLedger(state, { now: () => START as Instant }).accept(F1, {
+        sendId: 'legacy-held',
+        acceptedAt: START,
+        acceptedTurn: 1,
+        path: 'direct',
+        message,
+        fate: 'accepted',
+        attempt: 1,
+        attemptAt: START,
+        senderKind: 'human',
+      });
+      const real = ferrets.harness.bind(ferrets);
+      ferrets.harness = async id => {
+        const harness = await real(id);
+        return harness === undefined
+          ? undefined
+          : {
+              ...harness,
+              heldAt: async text => {
+                ferrets.heldAtAsked.push(text);
+                return ok(text === message ? ('queue' as const) : undefined);
+              },
+            };
+      };
+      await api().sends(F1);
+      await advance(200_000, 5_000);
+      expect(ferrets.heldAtAsked.length).toBeGreaterThan(0);
+      expect(ferrets.heldAtAsked.every(text => text === message)).toBe(true);
+      expect(ferrets.typed).toEqual([]);
+      expect(await stored('legacy-held')).toMatchObject({ fate: 'queued', attempt: 1, message });
+      expect((await stored('legacy-held'))?.matchText).toBeUndefined();
+    } finally {
+      await host.stop();
+    }
+  });
   test('m1 a send that carried a secret is looked for in the pane by the words it was typed with, not the masked ones', async () => {
     const { host, ferrets, api, stored, advance } = await conversation(
       f => {

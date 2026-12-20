@@ -21,6 +21,7 @@ import {
   type SendNoticeOwed,
   type SendRepository,
   SendRetypeWithheld,
+  SendDraftRefused,
   type SendTarget,
   type SendTerminal,
   type SendTracking,
@@ -750,9 +751,33 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // PROVEN ABSENT: not in the transcript, not in the harness's queue, not on screen.
     const reason: SendUnaccountedReason = verdict?.released === true ? 'composer_discarded' : 'not_delivered';
     if ((record.attempt ?? 1) < attemptsAllowed(record, this.settings)) {
+      // The earlier transcript read may have become stale while the pane was read. Re-prove now;
+      // the remaining read-to-key interval is guarded by the service's fresh pane/ledger checks.
+      const latest = await this.ports.ledger.list(id);
+      const current = latest.find(row => row.sendId === record.sendId);
+      if (current === undefined) throw new Error('the send disappeared before its resend');
+      if (!isOpenSend(current) || current.attempt !== record.attempt || current.attemptAt !== record.attemptAt)
+        return current;
+      const watching = latest.filter(row => this.watches(row, now));
+      const since = new Date(
+        Math.min(...watching.map(row => Date.parse(row.acceptedAt))) - this.settings.matchSlackMs,
+      ).toISOString();
+      const fresh = await this.ports.evidence.read(id, since).catch(() => UNREADABLE);
+      const claimed = new Set(latest.flatMap(row => (row.evidence === undefined ? [] : [row.evidence.key])));
+      const again = judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs).get(record.sendId);
+      if (again?.delivered !== undefined) {
+        await this.deliver(id, current, again);
+        return { ...current, fate: 'delivered', evidence: again.delivered };
+      }
+      if (!fresh.readable || again?.holding === true) return await this.holdOff(id, current, now);
       const retried = await this.ports.attempts.reattempt(id, record.sendId).then(
         (next): SendRecord | SendRetypeWithheld | undefined => next,
-        (error: unknown) => (error instanceof SendRetypeWithheld ? error : undefined),
+        (error: unknown) =>
+          error instanceof SendDraftRefused
+            ? new SendRetypeWithheld('the composer holds a draft; no key was sent', 'held')
+            : error instanceof SendRetypeWithheld
+              ? error
+              : undefined,
       );
       // The absence proof preceded this typing: an unknown failure may have sent keys, so it
       // cannot prove the new attempt absent or offer the sender an unqualified Retry.
@@ -806,9 +831,16 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const target = await this.ports.repository.read(id);
     if (target === undefined || TERMINAL_SEND_STATUSES.has(target.status))
       return await this.settle(id, record, 'timed_out', 'ferret_ended');
-    const typed = await this.ports.attempts.reattempt(id, record.sendId).catch(() => undefined);
-    if (typed !== undefined && typed.untyped !== true) return await this.unstuck(id, typed, now);
-    return await this.holdOff(id, await this.raiseStuck(id, typed ?? record, now), now);
+    const typed = await this.ports.attempts.reattempt(id, record.sendId).catch(async () => {
+      const current = (await this.ports.ledger.list(id)).find(row => row.sendId === record.sendId);
+      if (current === undefined) throw new Error('the send disappeared during its first typing');
+      // The service clears untyped BEFORE its first key. Its stored row, not our stale snapshot,
+      // decides whether a lost answer may still mean the owner's words reached the pane.
+      return current.untyped !== true && isOpenSend(current) ? await this.holdOff(id, current, now) : current;
+    });
+    if (!isOpenSend(typed)) return typed;
+    if (typed.untyped !== true) return await this.unstuck(id, typed, now);
+    return await this.holdOff(id, await this.raiseStuck(id, typed, now), now);
   }
 
   /**

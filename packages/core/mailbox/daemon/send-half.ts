@@ -341,7 +341,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     heldAt: async (id, text) => {
       const records = await ledger.list(id);
       const own = await recordMaskedAs(kernel.redaction, records, text);
-      return await lookAtPane.heldAt(id, own?.matchText ?? text);
+      return await lookAtPane.heldAt(id, own?.matchText ?? own?.message ?? text);
     },
   };
   /**

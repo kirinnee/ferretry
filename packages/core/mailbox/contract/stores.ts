@@ -91,6 +91,8 @@ export interface SendRecord {
   readonly acceptedTurn: number;
   readonly path: SendPath;
   readonly message: string;
+  /** Positive proof that this row's message is complete. Absent on legacy rows and clipped previews. */
+  readonly messageComplete?: true | undefined;
   readonly matchText?: string | undefined;
   /**
    * The earliest instant a transcript input may count as proof this send was delivered, with NO clock-skew slack. Written

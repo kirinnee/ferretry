@@ -432,7 +432,8 @@ export class SessionSendService {
           `session ${id} is still starting; its agent is holding an earlier message until startup ends, so send ${sendId} is not typed yet`,
           'busy',
         );
-      const sender = options.by === 'person' ? 'human' : (current.senderKind ?? 'daemon');
+      const author = options.by === 'person' ? 'human' : (current.senderKind ?? 'daemon');
+      const sender = options.by === 'daemon' && current.untyped !== true && author === 'human' ? 'daemon' : author;
       if (heldForTyping(observed, sender)) throw new SendRetypeWithheld(`a person is typing in session ${id}`, 'busy');
       const text = current.matchText ?? current.message;
       // EVERY retry is checked against the pane, the daemon's as well as a person's: a message still

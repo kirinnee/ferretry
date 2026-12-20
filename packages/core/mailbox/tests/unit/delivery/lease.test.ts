@@ -20,6 +20,7 @@ function record(overrides: Partial<SendRecord> = {}): SendRecord {
     acceptedTurn: 1,
     path: 'direct',
     message: 'ship it now please',
+    messageComplete: true,
     matchText: 'ship it now please',
     fate: 'accepted',
     attempt: 1,
@@ -29,6 +30,21 @@ function record(overrides: Partial<SendRecord> = {}): SendRecord {
 }
 
 describe('the delivery lease: one send, one resend, then back to the sender', () => {
+  it('returns unknown or clipped text by id only and bounds complete text after masking', () => {
+    const message = 'private preview words';
+    const unknown = sendFailureNotice('hadi', record({ fate: 'timed_out', message, messageComplete: undefined }), 'fy');
+    should(unknown).not.containEql(message);
+    should(unknown).containEql('complete text is not verified');
+    const large = sendFailureNotice('hadi', record({ fate: 'timed_out', message: 'x'.repeat(512 * 1024) }), 'fy');
+    should(large).containEql('Shortened to 2,000 characters');
+    should(large.split('Returned message:\n')[1]?.split('\n[Shortened')[0]?.length).equal(2_000);
+    const unicode = sendFailureNotice(
+      'hadi',
+      record({ fate: 'timed_out', message: `${'x'.repeat(1999)}😀tail` }),
+      'fy',
+    );
+    should(unicode).not.match(/[\uD800-\uDBFF]\n/u);
+  });
   it('lets a person’s send and an agent’s try exactly once more, each attempt one lease long', () => {
     should(DELIVERY_RESENDS).equal(1);
     for (const senderKind of ['human', 'agent'] as const) {

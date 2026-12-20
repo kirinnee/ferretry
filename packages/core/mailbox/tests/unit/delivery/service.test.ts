@@ -1013,7 +1013,20 @@ describe('re-attempting a send under its original id', () => {
 
     should(daemon.terminal.by).eql(['agent']);
     should(person.terminal.by).eql(['human']);
-    should(queued.terminal.by).eql(['human']);
+    should(queued.terminal.by).eql(['daemon']);
+  });
+
+  it('holds an automatic resend of the owner’s already-typed words while the owner types', async () => {
+    const typing = pane({ promptReady: true, typing: true });
+    const automatic = await settled('accepted', { senderKind: 'human' }, [typing, typing]);
+    const refused = await automatic.service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+    should(refused).be.instanceof(SendRetypeWithheld);
+    should(automatic.terminal.typed).be.empty();
+    should(automatic.ledger.only().attempt).equal(1);
+    const explicit = await settled('timed_out', { senderKind: 'human', retryable: true, attempt: 2 }, [typing, typing]);
+    await explicit.service.reattempt(ID, 'send-1', { by: 'person' });
+    should(explicit.terminal.typed).eql(['ship it']);
+    should(explicit.ledger.only().attempt).equal(3);
   });
 
   it('keeps a retype retryable when a person starts typing during the write itself: nothing typed, the record restored', async () => {

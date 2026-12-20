@@ -503,6 +503,16 @@ const LEASE_RETURNED: ReadonlySet<SendUnaccountedReason> = new Set<SendUnaccount
   'composer_discarded',
 ]);
 
+/** Called only on the tracker's already-masked row: never cut a secret before the masker sees it whole. */
+function returnedWords(record: SendRecord): string {
+  if (record.messageComplete !== true) return ' The complete text is not verified; identify it by this send id.';
+  let text = record.message.slice(0, 2_000);
+  if (/[\uD800-\uDBFF]$/u.test(text)) text = text.slice(0, -1);
+  const shortened =
+    text.length < record.message.length ? '\n[Shortened to 2,000 characters; the original is kept.]' : '';
+  return `\n\nReturned message:\n${text}${shortened}`;
+}
+
 /**
  * The note handed back to an agent whose message did not arrive.
  *
@@ -560,7 +570,7 @@ export function sendFailureNotice(recipient: string, record: SendRecord, clientN
       // A combined turn's body contains other senders' words; each gets its own id, never their peers' text.
       (record.batch !== undefined && record.batch.length > 0
         ? ` This was one of several messages sent together to ${recipient}; the combined message is kept in the delivery ledger.`
-        : `\n\nReturned message:\n${record.message}`)
+        : returnedWords(record))
     );
   return (
     `Ferretry could not deliver your message to ${recipient} (send ${record.sendId}): it was not delivered ` +

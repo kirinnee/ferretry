@@ -31,6 +31,7 @@ function record(overrides: Partial<SendRecord> = {}): SendRecord {
     acceptedTurn: 2,
     path: 'native-file',
     message: 'hi',
+    messageComplete: true,
     fate: 'accepted',
     ...overrides,
   };
