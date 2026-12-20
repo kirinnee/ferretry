@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { fixedClock } from '@ferretry/kernel/testing';
 import type { BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
 import {
+  MASK_REPROBE_MS,
   MASK_REQUEST_BYTES,
   MASKS_MISSING,
   type MaskTransport,
@@ -22,7 +24,8 @@ function daemon() {
       return { ok: true, value: { masked, partial: masked.map(text => text.slice(0, Math.max(0, text.length - 11))) } };
     },
   };
-  return { asked, state, supply: createMaskSupply({ transport }) };
+  const time = fixedClock();
+  return { asked, state, time, supply: createMaskSupply({ transport, clock: time }) };
 }
 
 describe('the Tail host masker', () => {
@@ -58,7 +61,7 @@ describe('the Tail host masker', () => {
     expect(asked.map(request => request.texts.length)).toEqual([256, 44]);
     expect(oak.mask('text 299')).toBe('text 299');
     asked.length = 0;
-    const heavy = ['a'.repeat(MASK_REQUEST_BYTES / 2), 'b'.repeat(MASK_REQUEST_BYTES / 2), 'c']; // 2 fit, the 3rd starts a request
+    const heavy = ['a'.repeat(MASK_REQUEST_BYTES / 2 - 4), 'b'.repeat(MASK_REQUEST_BYTES / 2 - 4), 'c']; // 2 fit as sent, the 3rd starts a request
     expect(await oak.prepare(heavy)).toBe(true);
     expect(asked.map(request => request.texts.length)).toEqual([2, 1]);
   });
@@ -68,6 +71,33 @@ describe('the Tail host masker', () => {
     const oak = supply.forFerret('oak');
     expect(await oak.prepare(['x'.repeat(MASK_REQUEST_BYTES + 1)])).toBe(false);
     expect(asked).toEqual([]);
+  });
+
+  test('a batch is measured as it is SENT: many quotes are over the limit where their raw bytes are not', async () => {
+    const { supply, asked } = daemon();
+    const oak = supply.forFerret('oak');
+    const quotes = '"'.repeat(MASK_REQUEST_BYTES / 2 + 10); // each quote is two bytes on the wire
+    expect(await oak.prepare([quotes])).toBe(false);
+    expect(await oak.prepare(['"'.repeat(MASK_REQUEST_BYTES / 4), '"'.repeat(MASK_REQUEST_BYTES / 4 - 1)])).toBe(true);
+    expect(asked.map(request => request.texts.length)).toEqual([1, 1]);
+  });
+
+  test('a request the daemon calls too large is halved and asked again; one text that is too large alone fails closed', async () => {
+    const asked: number[] = [];
+    let limit = 2;
+    const transport: MaskTransport = {
+      ask: async (_ferret, texts) => {
+        asked.push(texts.length);
+        if (texts.length > limit) return { ok: false, error: { code: 'too-large', sentence: 'too large' } };
+        return { ok: true, value: { masked: texts, partial: texts } };
+      },
+    };
+    const oak = createMaskSupply({ transport, clock: fixedClock() }).forFerret('oak');
+    expect(await oak.prepare(['a', 'b', 'c', 'd', 'e'])).toBe(true);
+    expect(asked).toEqual([5, 3, 2, 1, 2]);
+    expect(oak.mask('e')).toBe('e');
+    limit = 0;
+    expect(await oak.prepare(['a'])).toBe(false);
   });
 
   test('a daemon that does not answer, answers no or answers wrongly makes the masks unavailable', async () => {
@@ -112,5 +142,55 @@ describe('the Tail host masker', () => {
     expect(heard).toBe(1);
     expect(supply.mask('anything')).toBe(MASKS_MISSING);
     expect(supply.longest).toBeGreaterThan(0);
+  });
+});
+
+describe('the masks are asked for again while they are unavailable', () => {
+  const turns = async (): Promise<void> => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  };
+
+  test('after a failed ask it probes every 5 s until the daemon answers, then stops asking', async () => {
+    const { supply, asked, state, time } = daemon();
+    state.down = true;
+    expect(await supply.probe()).toBe(false);
+    expect(asked).toHaveLength(1);
+    await time.advance(MASK_REPROBE_MS - 1);
+    await turns();
+    expect(asked).toHaveLength(1);
+    await time.advance(1);
+    await turns();
+    expect(asked).toHaveLength(2);
+    await time.advance(MASK_REPROBE_MS);
+    await turns();
+    expect(asked).toHaveLength(3);
+    const heard: string[] = [];
+    supply.onReady(() => heard.push('ready'));
+    state.down = false;
+    await time.advance(MASK_REPROBE_MS);
+    await turns();
+    expect(supply.ready()).toBe(true);
+    expect(heard).toEqual(['ready']);
+    const before = asked.length;
+    await time.advance(MASK_REPROBE_MS * 4);
+    await turns();
+    expect(asked).toHaveLength(before);
+  });
+
+  test('a failed ask during an ingest is mended the same way, and a stopped supply asks no more', async () => {
+    const { supply, asked, state, time } = daemon();
+    const oak = supply.forFerret('oak');
+    expect(await oak.prepare(['a'])).toBe(true);
+    state.down = true;
+    expect(await oak.prepare(['a'])).toBe(false);
+    supply.stop();
+    const before = asked.length;
+    await time.advance(MASK_REPROBE_MS * 3);
+    await turns();
+    expect(asked).toHaveLength(before);
+    expect(await oak.prepare(['a'])).toBe(false);
+    await time.advance(MASK_REPROBE_MS * 3);
+    await turns();
+    expect(asked).toHaveLength(before + 1);
   });
 });

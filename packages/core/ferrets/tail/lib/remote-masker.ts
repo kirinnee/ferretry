@@ -9,11 +9,16 @@
  * nothing and keeps its place, and `ready()` says the masks are unavailable so nothing stored is served either.
  * The daemon is the only place a secret is known; this keeps no copy of one and the answers live only until the next ingest.
  */
-import { type BusPayload, type BusResult, REDACTION_MASK_LIMITS } from '@ferretry/kernel/contract/bus';
+import { type BusPayload, type BusResult, maskWireBytes, REDACTION_MASK_LIMITS } from '@ferretry/kernel/contract/bus';
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { Masker } from '../../daemon/lib/tail/conversation.ts';
 
-/** One request's share of the bus frame (1 MiB): the texts are JSON-escaped on the wire, so they take under half of it. */
-export const MASK_REQUEST_BYTES = 256 * 1024;
+/** While the daemon cannot mask, it is asked again this often: nothing else would find out that it can. */
+export const MASK_REPROBE_MS = 5_000;
+
+/** What one request's `texts` may weigh AS SENT (the JSON of the array on the wire, the daemon's own measure): quotes and escapes count. */
+export const MASK_REQUEST_BYTES = REDACTION_MASK_LIMITS.bytes;
 /** What `mask` returns for a text nobody prepared: never equal to a real text, so a cursor check fails and a record is held. */
 export const MASKS_MISSING = '\u0000masks-missing\u0000';
 
@@ -38,6 +43,8 @@ export interface MaskSupply extends Masker {
   forFerret(ferret: string): RemoteMasker;
   /** Asks once with nothing to mask: whether the daemon can mask at all right now (the host does this when it comes up). */
   probe(): Promise<boolean>;
+  /** The host is going away: no later probe is made. */
+  stop(): void;
 }
 
 const isAnswer = (value: unknown, count: number): value is { masked: string[]; partial: string[] } => {
@@ -48,18 +55,21 @@ const isAnswer = (value: unknown, count: number): value is { masked: string[]; p
   return strings(masked) && strings(partial);
 };
 
-/** Splits texts into requests that each fit {@link REDACTION_MASK_LIMITS} and {@link MASK_REQUEST_BYTES}; `undefined` when one text cannot fit alone. */
+/**
+ * Splits texts into requests that each fit {@link REDACTION_MASK_LIMITS} as the array is sent (`2` brackets, each text as encoded,
+ * a comma between); `undefined` when one text cannot fit alone.
+ */
 function requestsFor(texts: readonly string[]): string[][] | undefined {
   const requests: string[][] = [];
   let current: string[] = [];
-  let bytes = 0;
+  let bytes = 2;
   for (const text of texts) {
-    const size = Buffer.byteLength(text, 'utf8');
-    if (size > MASK_REQUEST_BYTES || size > REDACTION_MASK_LIMITS.bytes) return undefined;
-    if (current.length >= REDACTION_MASK_LIMITS.texts || bytes + size > MASK_REQUEST_BYTES) {
+    const size = maskWireBytes([text]) - 2;
+    if (size + 2 > MASK_REQUEST_BYTES) return undefined;
+    if (current.length >= REDACTION_MASK_LIMITS.texts || bytes + size + current.length > MASK_REQUEST_BYTES) {
       requests.push(current);
       current = [];
-      bytes = 0;
+      bytes = 2;
     }
     current.push(text);
     bytes += size;
@@ -68,14 +78,29 @@ function requestsFor(texts: readonly string[]): string[][] | undefined {
   return requests;
 }
 
-export function createMaskSupply(deps: { readonly transport: MaskTransport }): MaskSupply {
+export function createMaskSupply(deps: {
+  readonly transport: MaskTransport;
+  readonly clock: Pick<Clock, 'after'>;
+}): MaskSupply {
   let available = false;
+  let stopped = false;
+  let again: Cancel | undefined;
   const listeners = new Set<() => void>();
   const ferrets = new Map<string, RemoteMasker>();
 
   const setAvailable = (value: boolean): void => {
     const became = value && !available;
     available = value;
+    if (value) {
+      again?.();
+      again = undefined;
+    } else if (!stopped && again === undefined) {
+      // One timer at a time, only while the masks are unavailable: a failed ask on a quiet machine is found out and mended here.
+      again = deps.clock.after(milliseconds(MASK_REPROBE_MS), () => {
+        again = undefined;
+        void probing.prepare([]);
+      });
+    }
     if (became) for (const listener of [...listeners]) listener();
   };
   const maskerFor = (ferret: string): RemoteMasker => {
@@ -94,6 +119,11 @@ export function createMaskSupply(deps: { readonly transport: MaskTransport }): M
     },
     forFerret: maskerFor,
     probe: () => probing.prepare([]),
+    stop: () => {
+      stopped = true;
+      again?.();
+      again = undefined;
+    },
   };
 }
 
@@ -113,15 +143,24 @@ function createRemoteMasker(deps: {
     if (requests === undefined) return false;
     if (requests.length === 0) requests.push([]);
     const gathered = new Map<string, Answer>();
-    for (const request of requests) {
+    /** One request; one the daemon calls too large (its answer would not fit one response) is halved and asked again. */
+    const ask = async (request: string[]): Promise<boolean> => {
       const reply = await deps.transport.ask(deps.ferret, request);
-      if (!reply.ok || !isAnswer(reply.value, request.length)) {
-        setAvailable(false);
-        return false;
+      if (!reply.ok && reply.error.code === 'too-large' && request.length > 1) {
+        const half = Math.ceil(request.length / 2);
+        return (await ask(request.slice(0, half))) && (await ask(request.slice(half)));
       }
+      if (!reply.ok || !isAnswer(reply.value, request.length)) return false;
       const { masked, partial } = reply.value;
       for (const [index, text] of request.entries())
         gathered.set(text, { masked: masked[index] as string, partial: partial[index] as string });
+      return true;
+    };
+    for (const request of requests) {
+      if (!(await ask(request))) {
+        setAvailable(false);
+        return false;
+      }
     }
     answers = gathered;
     setAvailable(true);

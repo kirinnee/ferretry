@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { BusError, BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
+import { fixedClock } from '@ferretry/kernel/testing';
 import { LIVE_TOPIC } from '../../../tail/lib/api.ts';
 import { SWEEP_MS } from '../../../tail/lib/host.ts';
 import { type MaskTransport, createMaskSupply } from '../../../tail/lib/remote-masker.ts';
@@ -24,7 +25,7 @@ function masking() {
       return { ok: true, value: { masked, partial: masked.map(text => text.slice(0, Math.max(0, text.length - 11))) } };
     },
   };
-  const supply = createMaskSupply({ transport });
+  const supply = createMaskSupply({ transport, clock: fixedClock() });
   const rig = tailRig({ masker: supply });
   return { state, supply, rig };
 }

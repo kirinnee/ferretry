@@ -198,3 +198,76 @@ describe('the mirror and the Tail host over a real bus', () => {
     expect(seen).toEqual(['oak:working', 'oak:idle']);
   });
 });
+
+describe('round 2: over a real bus', () => {
+  const unreadable = { ok: false, error: { kind: 'failed', message: 'x' } } as const;
+  /** Lets `ms` pass a second at a time with the loop turning in between: a retry chain needs both. */
+  const passing = async (rig: ReturnType<typeof tailRig>, ms: number): Promise<void> => {
+    for (let i = 0; i < ms / 1_000; i += 1) {
+      await rig.time.advance(1_000);
+      await catchUp();
+    }
+  };
+
+  test('a head that fails to read after a reconnect is not an empty log: link says false and the tail is caught up when it answers', async () => {
+    let down = false;
+    const rig = tailRig({}, reader => ({
+      ...reader,
+      head: async ferret => (down ? unreadable : await reader.head(ferret)),
+    }));
+    rig.host.start();
+    const mirror = createTailMirror({ newId: nextId, clock: rig.time });
+    const first = await rig.connect();
+    await mirror.link(first.peer);
+    rig.files.append(FILE, lines(1, 4));
+    await mirror.attach('oak', 'fake', FILE);
+    await catchUp();
+    const reading = listen(mirror.feed);
+    await catchUp();
+    first.daemonT.close();
+    mirror.unlink();
+    down = true;
+    rig.files.append(FILE, lines(5, 6));
+    const second = await rig.connect();
+    expect(await mirror.link(second.peer)).toBe(false);
+    down = false;
+    await passing(rig, 20_000);
+    await reading.stop();
+    expect(reading.heard).toEqual(Array.from({ length: 6 }, (_, i) => wire(i + 1)));
+  });
+
+  test('a head that is only a checkpoint (no rows yet) is caught up: nothing is read or retried, and link is whole', async () => {
+    const rig = tailRig();
+    rig.host.start();
+    expect(
+      (
+        await rig.writer.checkpoint({
+          ferret: 'oak' as FerretId,
+          sourceOffset: 0,
+          cursors: '{"version":1,"transcriptOffset":0,"sources":{}}',
+          registers: '{}',
+          records: [],
+        })
+      ).ok,
+    ).toBe(true);
+    const mirror = createTailMirror({ newId: nextId, clock: rig.time });
+    const first = await rig.connect();
+    await mirror.link(first.peer);
+    expect(await mirror.attach('oak', 'fake', FILE)).toEqual({ epoch: 1, seq: 0 });
+    const reads = (conn: typeof first): number =>
+      conn.daemonT.sent.filter(frame => frame.t === 'req' && frame.method === 'tails.read').length;
+    await passing(rig, 5_000);
+    expect(reads(first)).toBe(0);
+    first.daemonT.close();
+    mirror.unlink();
+    const second = await rig.connect();
+    expect(await mirror.link(second.peer)).toBe(true);
+    await passing(rig, 5_000);
+    expect(reads(second)).toBe(0);
+    rig.files.append(FILE, lines(1, 2));
+    const reading = listen(mirror.feed);
+    await catchUp();
+    await reading.stop();
+    expect(reading.heard).toEqual(['r1', 'r2']);
+  });
+});
