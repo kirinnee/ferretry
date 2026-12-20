@@ -34,6 +34,7 @@ test('an owner ended eight days ago leaves through the real archive pass; its ma
           hostFacts: { ...ctx.kernel.hostFacts, platform: 'darwin' },
           spawn: world.spawn,
           roots: {
+            ...ctx.kernel.roots,
             root: (name, scope) =>
               ['work', 'worktrees', 'imports'].includes(name)
                 ? world.roots.root(name, scope)
