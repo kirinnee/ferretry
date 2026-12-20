@@ -1900,3 +1900,8 @@ scope again. Pages read the latest committed lists; they do not freeze a result
 set. If a list replacement moves an item across the page boundary, that item may
 be skipped or appear twice. The Find screen drops repeated item ids. Expired,
 malformed or unissued cursors return `400 invalid_cursor`; start at the first page.
+
+A public list may provide `active()` to follow its configuration. An absent
+method means on; false or a throw means off. Each query hides inactive rows and
+list chips immediately, before disk cleanup. Source membership is checked every
+minute so a list that turns on is read without waiting for the hourly refresh.

@@ -150,6 +150,10 @@ describe('one row', () => {
 
   test('opens a registry’s item by its reference and a public one by list and key', async () => {
     const { service, world } = rig();
+    world.installed = [ITEM, `itm_${'E'.repeat(22)}`].map(key => ({
+      match: `registry:cat_${'T'.repeat(22)}/${key}`,
+      version: '4',
+    }));
     world.lists = [
       list('mcp-registry', 'public', () => [entry('pdf')]),
       list(
@@ -436,6 +440,14 @@ describe('review regressions', () => {
     ];
     await service.refresh();
     slow = true;
+    world.sources = [
+      {
+        id: MINE,
+        name: 'Private refresh',
+        type: 'yours',
+        page: async () => await new Promise(() => undefined),
+      },
+    ];
     const refreshing = service.refresh();
     await settled();
     const facts = async () => {
@@ -573,4 +585,74 @@ test('fleet readiness at boot does not wait for a private list that never answer
   expect(answer.items.map(item => item.name)).toEqual(['visible']);
   expect(answer.indexing).toBe(false);
   await service.close();
+});
+
+test('a failed boot discovery is owed again and succeeds on the next search', async () => {
+  const { service, world, names } = rig();
+  world.ownFails = true;
+  await service.refresh();
+  world.ownFails = false;
+  expect(await names()).toEqual(['notes']);
+});
+
+test('turning off a source aborts its in-flight read and lets a new active read replace it', async () => {
+  const { service, world } = rig();
+  let active = true;
+  const signals: AbortSignal[] = [];
+  world.lists = [
+    {
+      id: 'switchable',
+      name: 'Switchable',
+      type: 'public',
+      active: () => active,
+      page: async (_cursor, signal) => {
+        signals.push(signal);
+        return await new Promise(() => undefined);
+      },
+    },
+  ];
+  service.start();
+  await settled();
+  expect(signals).toHaveLength(1);
+  active = false;
+  expect((await service.search(ask(), false)).lists).toEqual([]);
+  expect(signals[0]?.aborted).toBe(true);
+  active = true;
+  service.start(undefined, true);
+  await settled();
+  expect(signals).toHaveLength(2);
+  expect(signals[1]?.aborted).toBe(false);
+  await service.close();
+  expect(signals[1]?.aborted).toBe(true);
+});
+
+test('removal hides a downloaded registry row for a fleet caller while private refresh is stalled', async () => {
+  const { service, world } = rig();
+  const joined = 'downloaded';
+  world.sources = [list(joined, 'joined', () => [entry('held', '2')], PUBLISHER)];
+  world.installed = [{ match: `registry:${joined}/held`, version: '1' }];
+  await service.refresh();
+  const before = await service.search(ask(), false);
+  const id = before.items[0]?.id as string;
+  expect(before.items[0]).toMatchObject({ installed: true, update: true });
+  world.sources = [
+    { id: MINE, name: 'Private', type: 'yours', page: async () => await new Promise(() => undefined) },
+    ...world.sources,
+  ];
+  const refreshing = service.refresh();
+  await settled();
+  world.installed = [];
+  service.changed();
+  expect((await service.search(ask(), false)).items).toEqual([]);
+  expect(await service.open(id, false)).toBeUndefined();
+  await service.close();
+  await refreshing;
+});
+
+test('a filtered-out or missing list answers an empty page for either visibility scope', async () => {
+  const { service, names } = rig();
+  await service.refresh();
+  expect(await names({ list: MINE }, false)).toEqual([]);
+  expect(await names({ list: 'missing' }, false)).toEqual([]);
+  expect(await names({ list: 'missing' }, true)).toEqual([]);
 });

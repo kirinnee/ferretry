@@ -87,6 +87,7 @@ describe('reading a list', () => {
 
   test('keeps who signed a registry’s list', async () => {
     const { ports } = rig();
+    await ports.index.setInstalled([{ match: `registry:${PUBLIC.id}/a`, version: '1' }]);
     await readFindList(
       { ...listOf(async () => ({ entries: [entry('a')] })), type: 'joined', publisher: 'them' },
       ports,
