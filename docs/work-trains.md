@@ -13,20 +13,25 @@ from one snapshot is `daemon/lib/work/trains-read.ts`.
 
 ## Where each verdict comes from
 
-| The train needs        | It asks the board's own function                                                                                                                                                                                                                                             |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| which tasks count      | the **Work eligibility rule** (`isEligible`, over the effective stage). An unshaped task neither rides nor holds a train; the gate still sees it, so a wait it holds on a PR stays a wait                                                                                    |
-| what a PR waits for    | **the merge gate for that PR** (`mergeGateOf`: its merge unit, the clash order, a person's waits, the stack rows, and the project's repo order read live), asked per PR by the gate's own identity: repository and number                                                    |
-| what a stack waits for | **the keeper's own reconcile** (`StackKeeper.reconcile`: hydration, add / remove / replace and its refusals), run on the snapshot with a write port that applies the board's own action rule to a COPY and writes nothing                                                    |
-| what a merge frees     | **the board's transitions** on the copy: `applyPrUpdate` for the merge and `githubMoved` for the build a green merge makes when the spec asks for it. A `built` wait is freed only when the rules build the task; a release, a proof or a decision is never freed by a merge |
-| whether a PR is ready  | **the head-bound checks evidence** (`mergedGreen`): a green with no head it belongs to is no evidence                                                                                                                                                                        |
-| unreadable board state | the gate's own refusal: while the board holds a task the daemon cannot read, **the read refuses** (`unreadable` names them) and offers no train                                                                                                                              |
+| The train needs        | It asks the board's own function                                                                                                                                                                                                                                                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| which tasks count      | the **Work eligibility rule** (`isEligible`, over the effective stage). An unshaped task neither rides nor holds a train; the gate still sees it, so a wait it holds on a PR stays a wait                                                                                                                                                      |
+| what a PR waits for    | **the merge gate for that PR** (`mergeGateOf`: its merge unit, the clash order, a person's waits, the stack rows, and the project's repo order read live), asked per PR by the gate's own identity: repository and number                                                                                                                      |
+| what a stack waits for | **the keeper's own reconcile** (`StackKeeper.reconcile`: hydration, add / remove / replace and its refusals), run on the snapshot until nothing changes (a row one task removes can let another task's refused row be written), in any task order, and with a write port that applies the board's own action rule to a COPY and writes nothing |
+| what a merge frees     | **the board's transitions** on the copy: `applyPrUpdate` for the merge and `githubMoved` for the build a green merge makes when the spec asks for it. A `built` wait is freed only when the rules build the task; a release, a proof or a decision is never freed by a merge                                                                   |
+| whether a PR is ready  | **the head-bound checks evidence** (`mergedGreen`), read from **ONE freshest state per PR**: the board's own link rule (`cachedElsewhere`) takes the freshest observation across every readable task and URL spelling, shaped or not. Observations of one moment that disagree hold the PR                                                     |
+| unreadable board state | the gate's own refusal: while the board holds a task the daemon cannot read, **the read refuses** (`unreadable` names them) and offers no train                                                                                                                                                                                                |
 
 A PR is named by the gate's identity, `owner/name#12` (the repository in lower case and the number), whatever spelling of its URL a
 task linked. The cap, the de-duplication and the output all use it.
 
+A train lists the tasks that ship in each PR: the gate's merge unit, its **shaped** members (a PR-free helper and an umbrella lead
+included; unshaped tasks are left out, though their claims still count against a train), each once. Readiness stays per actual PR.
+
 W2's work units ([work-units.md](work-units.md)) stay the PLANNING grouping (one agent, one branch). The train read uses them
-for one thing: a unit that carries more pull requests than the cap is held whole (`oversize`), to be split.
+for one thing: a unit that carries more pull requests than the cap is held whole (`oversize`), to be split. The grouping uses the
+same stage set W2's own read asks the store for (a closed `proven` bridge task included), while the gate's verdicts keep the gate's
+open snapshot.
 
 ## Who rides
 
