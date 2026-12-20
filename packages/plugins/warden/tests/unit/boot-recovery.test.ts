@@ -156,3 +156,17 @@ test('a token cannot be started twice or rewrite a fixed telling outcome', async
   expect(await ledger.change(row, 'starting')).toBe(false);
   expect((await ledger.owed())[0]?.word).toEqual({ key: 'first', reason: 'fixed word' });
 });
+
+test('a telling row without a fixed word is damaged state and cannot transfer boot ownership', async () => {
+  const state = wardenState();
+  state.folder.plant(
+    WARDEN_BOOT_RECOVERY,
+    JSON.stringify({
+      format: 1,
+      owed: [{ ferret: 'lost', askedAt: at, bootId: 'boot', token: 'bad', phase: 'telling' }],
+    }),
+  );
+  const ledger = new StateBootRecovery(state, fixedClock(at));
+  await expect(ledger.owed()).rejects.toThrow('could not be read');
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(true);
+});

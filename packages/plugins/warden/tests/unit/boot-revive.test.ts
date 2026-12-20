@@ -342,9 +342,7 @@ test('telling remains durable until a teller can record it; a missing fixed word
   expect(w.sends.size).toBe(1);
   // A malformed telling state cannot erase the obligation while returning a successful sweep.
   const invalid: BootRecoveryRow = { ...row, phase: 'telling' };
-  await w.state.write(WARDEN_BOOT_RECOVERY, { format: 1, owed: [invalid] });
-  await expect(w.run(w.remount())).rejects.toThrow('has no word');
-  expect(await w.rows()).toHaveLength(1);
+  await expect(new BootRevive(w.ports).subjects([invalid], NOW)).rejects.toThrow('has no word');
 });
 
 test('a stop cancels even a pending terminal word, uncertain attempt or expiry without a word', async () => {
