@@ -28,7 +28,7 @@ export const prefetchForkDialog = (): void => {
 };
 
 /**
- * The fork dialog, fetched on first use. A failed fetch draws a small "could not load" line with Retry and Dismiss where the
+ * The fork dialog, fetched on first use. A failed fetch draws a small "could not load" line with Reload and Dismiss where the
  * form would have been, so the chat it was opened over stays.
  */
 export const LazyForkDialog = lazyPiece<ForkDialogProps>(

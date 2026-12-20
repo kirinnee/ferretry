@@ -35,7 +35,7 @@ export const McpAppMountScope = createContext<McpAppMountContext | undefined>(un
 
 /**
  * The host (frame, bridge, consent sheet) is ~8 KB gz and only a chat that shows an app needs it, so it loads on the first
- * app that mounts, not with the first screen. A failed fetch of it draws one inline "could not load" line with a Retry in
+ * app that mounts, not with the first screen. A failed fetch of it draws one inline "could not load" line with a Reload in
  * place of the app (`lazyPiece`), and the chat stays.
  */
 export const McpAppHostPiece = lazyPiece<McpAppHostProps>(

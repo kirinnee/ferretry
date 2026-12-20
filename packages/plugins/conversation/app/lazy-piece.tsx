@@ -6,23 +6,20 @@
  * chat with its sentence. A piece that is only a side of one row must not cost the reader the conversation.
  *
  * `lazyPiece` is the one door for such a piece: the piece is loaded behind its own `Suspense` and its own boundary, so a
- * failed load draws one small inline "could not load" line where the piece would have been, with a Retry that asks for the
- * chunk again, and everything around it keeps drawing. Retry builds a NEW `lazy()`, because React keeps a rejected one
- * rejected for good.
+ * failed load draws one small inline "could not load" line where the piece would have been, and everything around it keeps
+ * drawing.
+ *
+ * THE WAY BACK IS A RELOAD, NOT A SECOND IMPORT. A browser keeps a FAILED dynamic import in its module map per URL, so a
+ * fresh `React.lazy` that imports the same chunk again is answered with the same rejection and never asks the network
+ * (measured in Chrome 154 against the production chunks: a 503, then Retry, still one request). A cache-busting query is no
+ * answer either: the signed release's service worker serves only the bytes its list names (docs/pwa-release-signing.md). So
+ * the button says what it does, "Reload", and reloads the page at the same route: the chat comes back, and the piece loads
+ * from a clean module map (or from the installed signed release).
  *
  * It catches every render error of the piece, not only a chunk error (the same choice as the shell's boundary): a piece
  * that throws while drawing is also better as one honest line than as a blank chat. The error is reported, never hidden.
  */
-import {
-  Component,
-  type ComponentType,
-  createElement,
-  type ErrorInfo,
-  lazy,
-  type ReactNode,
-  Suspense,
-  useState,
-} from 'react';
+import { Component, type ComponentType, createElement, type ErrorInfo, lazy, type ReactNode, Suspense } from 'react';
 
 type LoadPiece<Props> = () => Promise<{ readonly default: ComponentType<Props> }>;
 
@@ -31,7 +28,7 @@ export interface LazyPieceOptions<Props> {
   readonly what: string;
   /** Drawn while the chunk is fetched. */
   readonly fallback?: ReactNode;
-  /** Offers a Dismiss beside Retry when the piece is something the reader opened and can close (the fork form). */
+  /** Offers a Dismiss beside Reload when the piece is something the reader opened and can close (the fork form). */
   readonly dismiss?: (props: Props) => () => void;
 }
 
@@ -41,9 +38,11 @@ export interface LazyPiece<Props> {
   swapLoader: (next: LoadPiece<Props>) => () => void;
 }
 
+/** Reloads the page at the same route: the one way to ask the network for a chunk whose import already failed. */
+export const reloadPage = (): void => window.location.reload();
+
 interface BoundaryProps {
   readonly what: string;
-  readonly onRetry: () => void;
   readonly onDismiss: (() => void) | undefined;
   readonly children: ReactNode;
 }
@@ -63,9 +62,9 @@ class PieceBoundary extends Component<BoundaryProps, { readonly failed: boolean 
     if (!this.state.failed) return this.props.children;
     return (
       <div className="fy-lazy-piece kt-chrome" data-lazy-piece-failed="" role="alert">
-        <p>{`Could not load ${this.props.what}.`}</p>
-        <button className="kt-badge" data-tone="warn" onClick={this.props.onRetry} type="button">
-          Retry
+        <p>{`Could not load ${this.props.what}. Reloading brings this chat back.`}</p>
+        <button className="kt-badge" data-tone="warn" onClick={reloadPage} type="button">
+          Reload
         </button>
         {this.props.onDismiss === undefined ? null : (
           <button className="kt-badge" onClick={this.props.onDismiss} type="button">
@@ -83,22 +82,13 @@ export function lazyPiece<Props extends object>(
 ): LazyPiece<Props> {
   let loadNow = load;
   const fresh = () => lazy(() => loadNow());
-  // The piece every instance draws until one of them retries: shared, so a second row does not suspend again for a chunk
-  // the first already holds.
+  // The piece every instance draws: shared, so a second row does not suspend again for a chunk the first already holds.
   const shared = { current: fresh() };
 
   function Piece(props: Props): ReactNode {
-    const [Loaded, setLoaded] = useState(() => shared.current);
-    const [attempt, setAttempt] = useState(0);
-    const retry = (): void => {
-      // Only the first of several instances that retry builds the new `lazy()`; the rest take it.
-      if (shared.current === Loaded) shared.current = fresh();
-      setLoaded(() => shared.current);
-      setAttempt(count => count + 1);
-    };
     return (
-      <PieceBoundary key={attempt} onDismiss={options.dismiss?.(props)} onRetry={retry} what={options.what}>
-        <Suspense fallback={options.fallback ?? null}>{createElement(Loaded, props)}</Suspense>
+      <PieceBoundary onDismiss={options.dismiss?.(props)} what={options.what}>
+        <Suspense fallback={options.fallback ?? null}>{createElement(shared.current, props)}</Suspense>
       </PieceBoundary>
     );
   }

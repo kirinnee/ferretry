@@ -188,6 +188,18 @@ const pressEscape = async (): Promise<void> => {
 };
 
 describe('the fork dialog a message opens', () => {
+  test('opens with focus ON the dialog itself (a focusable container), so the first Tab stays inside it', async () => {
+    const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
+    mounted.push(view);
+    await interact(() => trigger(view).focus());
+    await choose(view, 'fork');
+    await settle();
+
+    const dialog = must(view.container.querySelector<HTMLElement>('[data-fork-dialog]'), 'the dialog');
+    expect(dialog.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(dialog);
+  });
+
   test('Escape closes it and focus goes back to the ⋯ button that opened it', async () => {
     const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
     mounted.push(view);
@@ -266,22 +278,21 @@ describe('when the fork dialog chunk cannot be fetched', () => {
     expect(trigger(view)).toBeDefined();
   });
 
-  test('Retry loads the dialog again and the form opens on that message', async () => {
-    lose();
+  test('Reload reloads the page (a failed import stays failed in the browser), and the chat keeps its line until then', async () => {
+    const reloads = spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    restores.push(() => reloads.mockRestore());
+    const loads = lose();
     const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
     mounted.push(view);
     await choose(view, 'fork');
     await settle();
-    restores.pop()?.();
+    const before = loads.n;
 
-    await press(view, 'Retry');
+    await press(view, 'Reload');
 
-    expect(alertOf(view)).toBeNull();
-    const picked = must(
-      view.container.querySelector('[data-fork-picker] input:checked'),
-      'the picked',
-    ) as HTMLInputElement;
-    expect(picked.value).toBe('10.0');
+    expect(reloads).toHaveBeenCalledTimes(1);
+    expect(loads.n).toBe(before);
+    expect(alertOf(view)).not.toBeNull();
   });
 
   test('Dismiss takes the line away', async () => {

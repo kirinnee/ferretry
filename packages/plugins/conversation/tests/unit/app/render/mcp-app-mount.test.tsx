@@ -179,10 +179,12 @@ describe('McpAppMount', () => {
       }
     });
 
-    test('should ask for the chunk again on Retry and run the app once it arrives', async () => {
+    test('should reload the page on Reload, not import the chunk again, and keep the line until then', async () => {
+      const reloads = spyOn(window.location, 'reload').mockImplementation(() => undefined);
       const quiet = [
         spyOn(console, 'warn').mockImplementation(() => undefined),
         spyOn(console, 'error').mockImplementation(() => undefined),
+        reloads,
       ];
       fetched.n = 0;
       const restoreLost = McpAppHostPiece.swapLoader(lost);
@@ -190,16 +192,16 @@ describe('McpAppMount', () => {
         const tree = await mount(inChat());
         should(tree.root.findAllByType('iframe')).have.length(0);
 
-        restoreLost();
-        const retry = tree.root.findByProps({ 'data-lazy-piece-failed': '' }).findByType('button');
+        const reload = tree.root.findByProps({ 'data-lazy-piece-failed': '' }).findAllByType('button')[0];
+        should(reload?.children.join('')).equal('Reload');
         await runAsync(async () => {
-          retry.props.onClick();
+          reload?.props.onClick();
           await new Promise(resolve => setTimeout(resolve, 50));
         });
 
-        should(tree.root.findAllByProps({ 'data-lazy-piece-failed': '' })).have.length(0);
-        should(tree.root.findAllByType('iframe')).have.length(1);
-        should(fetched.n).equal(1);
+        should(reloads.mock.calls).have.length(1);
+        should(tree.root.findAllByProps({ 'data-lazy-piece-failed': '' })).have.length(1);
+        should(fetched.n).equal(0);
       } finally {
         restoreLost();
         for (const spy of quiet) spy.mockRestore();

@@ -1,9 +1,9 @@
 /**
- * A lazy piece of a chat that fails to load: one inline line with Retry in its place, and everything around it still draws.
+ * A lazy piece of a chat that fails to load: one inline line with Reload in its place, and everything around it still draws.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import { type LazyPiece, lazyPiece } from '../../../app/lazy-piece.tsx';
+import { type LazyPiece, lazyPiece, reloadPage } from '../../../app/lazy-piece.tsx';
 
 ensureDom();
 
@@ -56,9 +56,9 @@ const failing = (piece: LazyPiece<Props>, loads: { n: number }) => {
     }),
   );
 };
-const retry = async (view: Mounted): Promise<void> => {
+const reload = async (view: Mounted): Promise<void> => {
   await interact(() =>
-    must(view.container.querySelector<HTMLButtonElement>('[data-lazy-piece-failed] button'), 'Retry').click(),
+    must(view.container.querySelector<HTMLButtonElement>('[data-lazy-piece-failed] button'), 'Reload').click(),
   );
   await settle();
 };
@@ -101,38 +101,49 @@ describe('lazyPiece', () => {
 
     const alert = must(view.container.querySelector('[role="alert"]'), 'the inline line');
     expect(alert.textContent).toContain('Could not load the word.');
-    expect(alert.textContent).toContain('Retry');
+    expect(alert.textContent).toContain('Reload');
     expect(alert.textContent).not.toContain('Dismiss');
     expect(view.container.querySelector('[data-chat]')?.textContent).toBe('the chat');
     expect(view.container.querySelector('[data-piece]')).toBeNull();
     expect(warnings.current).toHaveBeenCalled();
   });
 
-  test('Retry asks for the chunk again, and the piece draws once it arrives', async () => {
+  test('Reload reloads the page, because a browser keeps a failed import failed: it never asks the network again', async () => {
+    const reloads = spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    restores.push(() => reloads.mockRestore());
     const piece = make();
     const loads = { n: 0 };
     failing(piece, loads);
     const view = await draw(piece);
     expect(loads.n).toBe(1);
 
-    restores.push(piece.swapLoader(async () => ({ default: Word })));
-    await retry(view);
+    await reload(view);
 
-    expect(view.container.querySelector('[role="alert"]')).toBeNull();
-    expect(view.container.querySelector('[data-piece]')?.textContent).toBe('hello');
-  });
-
-  test('Retry on a chunk that is still gone draws the line again, and loads it again', async () => {
-    const piece = make();
-    const loads = { n: 0 };
-    failing(piece, loads);
-    const view = await draw(piece);
-
-    await retry(view);
-
-    expect(loads.n).toBe(2);
+    expect(reloads).toHaveBeenCalledTimes(1);
+    // Nothing tried to import in place: the line stays until the page is gone.
+    expect(loads.n).toBe(1);
     expect(view.container.querySelector('[role="alert"]')).not.toBeNull();
     expect(view.container.querySelector('[data-chat]')).not.toBeNull();
+  });
+
+  test('says what the button does: Reload, and that the chat comes back', async () => {
+    const piece = make();
+    failing(piece, { n: 0 });
+    const view = await draw(piece);
+    const line = must(view.container.querySelector('[data-lazy-piece-failed]'), 'the line');
+    expect(line.textContent).toContain('Reloading brings this chat back.');
+    expect(must(line.querySelector('button'), 'the button').textContent).toBe('Reload');
+    expect(line.textContent).not.toContain('Retry');
+  });
+
+  test('reloadPage asks the browser to reload the current page', () => {
+    const reloads = spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    try {
+      reloadPage();
+      expect(reloads).toHaveBeenCalledTimes(1);
+    } finally {
+      reloads.mockRestore();
+    }
   });
 
   test('offers Dismiss only for a piece the reader can close, and Dismiss does that', async () => {
@@ -159,10 +170,15 @@ describe('lazyPiece', () => {
     expect(closed.n).toBe(1);
   });
 
-  test('a second row keeps the chunk the first already holds, and a retry by one is taken by the other', async () => {
+  test('a second row keeps the chunk the first already holds', async () => {
     const piece = make();
     const loads = { n: 0 };
-    failing(piece, loads);
+    restores.push(
+      piece.swapLoader(async () => {
+        loads.n += 1;
+        return { default: Word };
+      }),
+    );
     const Piece = piece;
     const view = await mount(
       <>
@@ -172,18 +188,9 @@ describe('lazyPiece', () => {
     );
     mounted.push(view);
     await settle();
-    expect(view.container.querySelectorAll('[role="alert"]')).toHaveLength(2);
-
-    restores.push(piece.swapLoader(async () => ({ default: Word })));
-    const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('[data-lazy-piece-failed] button')];
-    await interact(() => must(buttons[0], 'first Retry').click());
-    await settle();
-    await interact(() =>
-      must(view.container.querySelector<HTMLButtonElement>('[data-lazy-piece-failed] button'), 'second Retry').click(),
-    );
-    await settle();
 
     expect([...view.container.querySelectorAll('[data-piece]')].map(node => node.textContent)).toEqual(['one', 'two']);
+    expect(loads.n).toBe(1);
   });
 
   test('swapLoader gives the real chunk back when its restore runs', async () => {
