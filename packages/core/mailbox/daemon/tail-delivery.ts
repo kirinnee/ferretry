@@ -8,6 +8,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import {
   type ClaudeChannel,
+  type SendSenderKind,
   MaybeTyped,
   PaneBusy,
   terminalSeam,
@@ -36,6 +37,11 @@ export interface TailDeliveryDeps {
   readonly claude?: Pick<ClaudeChannel, 'connected' | 'push' | 'claimedAt' | 'withdraw'>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly claimWaitMs?: number;
+  /** Immutable Mailbox metadata, looked up here rather than trusted from the Tail host. */
+  readonly context?: (
+    ferret: string,
+    sendId: string,
+  ) => Promise<{ readonly sender: SendSenderKind; readonly from?: string; readonly channel?: boolean }>;
 }
 
 /**
@@ -53,8 +59,7 @@ export interface TailDeliveryDeps {
  *   - `app-server`: the harness's existing protocol route, on that same send lane. Handed retains its proof key;
  *     unavailable refuses before sending; uncertain or a throw after dispatch is unknown. It never types or retries.
  *
- * GAPS: the sender's name (`from`) is not on the wire, so a channel push carries none and a typed send is held for a person
- * typing as an agent's words are; both wait for the send-half replacement. Nothing here calls `claude.received()` for a tail send,
+ * Sender identity comes from the immutable Mailbox row; the host cannot change it. Nothing here calls `claude.received()` for a tail send,
  * so a claimed entry stays until the ferret is forgotten and the channel is never `proven`, and an unconfirmed claim never marks
  * it broken: the ledger must do both when `tails.proof` arrives or the window runs out. A long message is typed as it is given
  * (today's path writes a turn document and types its pointer): the sender stays responsible for the pointer.
@@ -82,7 +87,9 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
   const pushed = async (ferret: string, sendId: string, text: string): Promise<AttemptResult> => {
     const { claude } = deps;
     if (claude === undefined || !claude.connected(ferret)) return refused("the ferret's channel is not listening");
-    claude.push(ferret, { sendId, text });
+    const context = await deps.context?.(ferret, sendId);
+    if (context?.channel === false) return refused('this sender uses the terminal');
+    claude.push(ferret, { sendId, text, ...(context?.from === undefined ? {} : { from: context.from }) });
     for (let waited = 0; waited < claimWaitMs; waited += CHANNEL_CLAIM_POLL_MS) {
       if (claude.claimedAt(ferret, sendId) !== undefined) return { result: 'acked' };
       await deps.sleep(CHANNEL_CLAIM_POLL_MS);
@@ -101,11 +108,12 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
     return refused('the channel did not take the message in time, so it was taken back');
   };
 
-  const typed = async (ferret: string, text: string): Promise<AttemptResult> => {
+  const typed = async (ferret: string, text: string, sendId: string): Promise<AttemptResult> => {
     /** Set when the first key may go: before it, any failure left nothing typed. */
     let reached = false;
     const type = async (): Promise<AttemptResult> => {
-      const bound = await pane.bind(ferret, 'agent');
+      const context = await deps.context?.(ferret, sendId);
+      const bound = await pane.bind(ferret, context?.sender ?? 'agent');
       reached = true;
       await bound.deliver(text);
       return { result: 'acked' };
@@ -147,7 +155,7 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
   return {
     deliver: async request => {
       if (request.channel === 'mcp-channel') return await pushed(request.ferretId, request.sendId, request.text);
-      if (request.channel === 'typed') return await typed(request.ferretId, request.text);
+      if (request.channel === 'typed') return await typed(request.ferretId, request.text, request.sendId);
       if (request.channel === 'app-server') return await protocol(request.ferretId, request.text);
       return refused(`this daemon has no ${request.channel} channel for the Tail host`);
     },

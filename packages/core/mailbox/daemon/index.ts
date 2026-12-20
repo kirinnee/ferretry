@@ -26,6 +26,7 @@ import { buildSendHalf } from './send-half.ts';
 import { createTailDelivery } from './tail-delivery.ts';
 import { AttemptStores } from './adapters/attempt-stores.ts';
 import { ledgerDelivery } from './lib/attempts/executor.ts';
+import { senderContext } from './lib/attempts/sender-context.ts';
 
 /**
  * The Mailbox's daemon half. It serves the queue (the one writer of a ferret's queue log, and the one place a change
@@ -232,6 +233,11 @@ export default implementDaemon(manifest, {
             },
             delivery: createTailDelivery({
               ferrets: needs.ferrets,
+              context: async (ferret, sendId) => {
+                const row = (await slot.ledger.list(ferret as never)).find(row => row.sendId === sendId);
+                if (row === undefined) throw new Error('the accepted send context is unavailable');
+                return senderContext(row, slot.claudeChannel);
+              },
               ...(slot.claudeChannel === undefined ? {} : { claude: slot.claudeChannel }),
               sleep: async ms => await booted.clock.sleep(milliseconds(ms)),
             }),
