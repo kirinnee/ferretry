@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { PERSON_ORIGIN, type FormKey, type Runner, type RunnerHandle } from '../../../../contract/index.ts';
+import { PERSON_ORIGIN, type FormKey, type Runner } from '../../../../contract/index.ts';
 import { FakeRunnerFailure } from '../../../../contract/testing/index.ts';
 import { additivesFixture } from './additives-fixture.ts';
 import { ConfirmationQueue } from '../../../../daemon/lib/ferrets/confirmation-queue.ts';
 import { KeyedSerialExecutor } from '../../../../daemon/lib/ferrets/serial.ts';
+import { openHarness } from '../../../../daemon/lib/ferrets/harness-facade.ts';
 
 async function fixture() {
   const f = additivesFixture();
@@ -37,7 +38,7 @@ test('one key uses the captured launch and final frame check, then releases its 
       checked = true;
       return true;
     }),
-  ).toEqual({ ok: true });
+  ).toEqual({ ok: true, value: undefined });
   expect(f.runner.formKeys).toEqual([{ handle: f.launch, key: 'Enter' }]);
   expect(f.deadlines.size).toBe(0);
 });
@@ -162,7 +163,7 @@ test('even a registry change during confirm is checked again before the key', as
     f.registry.put({ ...f.registry.get(f.id)!, handle: 'other' });
     return true;
   });
-  expect(!result.ok && result.error.refused).toBe('launch_changed');
+  expect(!result.ok && 'refused' in result.error && result.error.refused).toBe('launch_changed');
   expect(f.runner.formKeys).toEqual([]);
 });
 
@@ -213,7 +214,7 @@ for (const method of ['exclusive', 'stop'] as const) {
         });
       return true;
     });
-    expect(!result.ok && result.error.refused).toBe('confirmation_declined');
+    expect(!result.ok && 'refused' in result.error && result.error.refused).toBe('confirmation_declined');
     expect(f.runner.formKeys).toEqual([]);
     expect(await f.service.exclusive(f.id, async () => 'free')).toBe('free');
   });
@@ -272,4 +273,13 @@ test('nested checks for different ferrets retain all held queue guards and do no
     }),
   );
   expect(await queue.run('a', async () => 'free')).toBe('free');
+});
+
+test('a host without the conditional lifecycle queue exposes no keyOnly capability', async () => {
+  const f = await fixture();
+  expect(f.form.keyOnly).toBeFunction();
+  const old = await openHarness({ registry: f.registry, ports: f.ports, requireMayTouch: () => {} }, f.id);
+  expect(old?.form?.keyOnly).toBeUndefined();
+  expect(await old?.form?.key('Escape')).toEqual({ ok: true, value: undefined });
+  expect(f.runner.formKeys).toEqual([{ handle: f.launch, key: 'Escape' }]);
 });

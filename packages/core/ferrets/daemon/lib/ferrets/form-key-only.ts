@@ -2,12 +2,13 @@ import { err, type Result } from '@ferretry/std';
 import type { FerretId, FormKey, FormKeyOnly, HarnessKeyOnlyFailure, RunnerHandle } from '../../../contract/index.ts';
 import type { HarnessFacadeDeps } from './harness-facade.ts';
 import { FORM_KEYS } from '../../../contract/index.ts';
+import type { ConfirmationQueue } from './confirmation-queue.ts';
 
 /** The deadline is Ferrets' own, including for a callback that never settles. */
 const CONFIRM_MS = 2_000;
 
 export async function formKeyOnly(
-  { registry, ports, serial }: HarnessFacadeDeps,
+  { registry, ports, serial }: HarnessFacadeDeps & { readonly serial: ConfirmationQueue },
   ferret: FerretId,
   key: FormKey,
   only: FormKeyOnly,

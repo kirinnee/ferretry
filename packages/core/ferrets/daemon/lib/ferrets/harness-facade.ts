@@ -8,6 +8,7 @@ import {
   type FerretHarness,
   type FerretId,
   type FormKey,
+  type FormKeyOnly,
   type PickerKey,
   type HarnessDeliveryFailure,
   type HarnessFile,
@@ -57,7 +58,7 @@ export interface HarnessFacadeDeps {
   /** Throws a 403 when a ferret caller is neither the target nor its lead or helper (a person is never refused). */
   readonly requireMayTouch: (caller: FerretId | undefined, target: FerretId) => void;
   readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered' | 'after'>;
-  readonly serial: ConfirmationQueue;
+  readonly serial?: ConfirmationQueue;
 }
 
 /**
@@ -410,7 +411,12 @@ export async function openHarness(
       return ok(await runner.answerRequest(handle, requestId, answer, ferret));
     },
     form: {
-      keyOnly: (key, only) => formKeyOnly({ registry, ports, serial, requireMayTouch }, ferret, key, only, written),
+      ...(serial === undefined
+        ? {}
+        : {
+            keyOnly: (key: FormKey, only: FormKeyOnly) =>
+              formKeyOnly({ registry, ports, serial, requireMayTouch }, ferret, key, only, written),
+          }),
       capture: async (): Promise<Result<RunnerFormCapture, HarnessRefusal>> => {
         const found = pane();
         if (!found.ok) return found;
