@@ -31,7 +31,7 @@ import {
   AutoResumeSummarySchema,
   BrowserFirewallFailureSchema,
   BrowserPortsSettingSchema,
-  CatalogProvenanceSchema,
+  RegistryProvenanceSchema,
   CredentialStatusWordSchema,
   CredentialStoreSchema,
   CredentialViewSchema,
@@ -332,8 +332,8 @@ export const ComponentViewSchema = z.strictObject({
   clonedFrom: NonEmptyStringSchema.optional(),
   /** That machine's daemon id as the copying browser reported it, so a surface can name it by its own label. */
   clonedFromDaemon: NonEmptyStringSchema.optional(),
-  /** Set by a catalog install: what this machine verified about where it came from (docs/catalogs.md). */
-  installedFrom: CatalogProvenanceSchema.optional(),
+  /** Set by a catalog install: what this machine verified about where it came from (docs/registry.md). */
+  installedFrom: RegistryProvenanceSchema.optional(),
 });
 export type ComponentView = z.infer<typeof ComponentViewSchema>;
 

@@ -127,7 +127,7 @@ describe('an added manifest', () => {
   });
 
   test('REJECTS an id that is a core or security-path plugin, even one the build does not list', () => {
-    for (const id of ['gate', 'access', 'connections', 'catalogs', 'kernel'])
+    for (const id of ['gate', 'access', 'connections', 'registry', 'kernel'])
       expect(problems(check({ id }, { folderId: id, inTreeIds: new Set() })).join()).toContain(
         'belongs to a plugin built into Ferretry',
       );

@@ -59,7 +59,7 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
 /** Real product words, scoped to their owning package (lead decision DECISIONS-1 #15). */
 export const PRODUCT_WORDS: ReadonlyMap<string, { readonly word: RegExp; readonly reason: string }> = new Map([
   [
-    'packages/plugins/catalogs/',
+    'packages/plugins/registry/',
     {
       word: /retired/gi,
       reason: "Catalog version retirement is today's product state and signed wire wording; keep it unchanged.",

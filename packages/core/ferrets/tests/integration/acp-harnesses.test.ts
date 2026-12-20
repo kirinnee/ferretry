@@ -82,7 +82,7 @@ test('the kernel admits only ACP to the directory and core sees revokes without 
   }
 });
 
-test.each(['catalogs', 'other-plugin'])('%s cannot claim the ACP directory port', async id => {
+test.each(['registry', 'other-plugin'])('%s cannot claim the ACP directory port', async id => {
   const rogue = implementDaemon(
     definePlugin({
       id,
