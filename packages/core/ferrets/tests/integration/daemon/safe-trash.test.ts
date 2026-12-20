@@ -25,6 +25,7 @@ import { bunSpawn } from '../../../../kernel/host/adapters/process.ts';
 import manifest from '../../../manifest.ts';
 import { kernelTrash } from '../../../daemon/adapters/safe-trash.ts';
 import { trashPaths } from '../../../daemon/lib/trash-paths.ts';
+import { parseWorktreeStatus } from '../../../daemon/lib/worktrees/parser.ts';
 import type { ManagedWorktree } from '../../../daemon/lib/worktrees/types.ts';
 import { TRASH_MAX_AGE_MS } from '../../../daemon/lib/safe-trash.ts';
 import { setupGit } from './support/repository.ts';
@@ -781,4 +782,56 @@ test('an unsafe name in an old batch is skipped, not followed', async () => {
   });
   expect(skipped).toBe(1);
   expect(await readFile(`${f.folder}/.fy-trash/${batch}/a`, 'utf8')).toBe('keep');
+});
+
+test('an entry on another device is never emptied or listed by collection', async () => {
+  const f = await fresh();
+  await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
+  await writeFile(`${f.folder}/.fy-trash/${batch}/a`, 'on another mount');
+  let removed = 0;
+  await withPorts(f, async ports => await ports.collect(), {
+    nowMs: () => made + TRASH_MAX_AGE_MS + 1,
+    root: {
+      ...f.root,
+      fileIdentity: async path => {
+        const real = await f.root.fileIdentity(path);
+        return String(path).endsWith(`${batch}/a`) && real !== undefined
+          ? { ...real, device: `${String(real.device)}-other` as never }
+          : real;
+      },
+      remove: async (path, options) => {
+        if (String(path).endsWith(`${batch}/a`)) removed++;
+        return await f.root.remove(path, options);
+      },
+    },
+  });
+  expect(removed).toBe(0);
+  expect(await readFile(`${f.folder}/.fy-trash/${batch}/a`, 'utf8')).toBe('on another mount');
+});
+
+test("after fy rm, Git's own status shows the trash as Ferretry's, not as ignored content; other ignored and tracked files still count", async () => {
+  const f = await fresh();
+  await writeFile(`${f.folder}/new`, 'untracked');
+  await withPorts(f, async ports => await trashPaths(ports, ['new']));
+  const status = async () =>
+    parseWorktreeStatus(
+      await setupGit(
+        f.folder,
+        'status',
+        '--porcelain=v2',
+        '-z',
+        '--untracked-files=all',
+        '--ignored=matching',
+        '--ignore-submodules=all',
+      ),
+    );
+  expect(await readFile(`${f.folder}/.fy-trash/${batch}/new`, 'utf8')).toBe('untracked');
+  expect(await status()).toMatchObject({ ignored: false, untracked: false, staged: false });
+  await writeFile(`${f.folder}/.gitignore`, 'build/\n');
+  await mkdir(`${f.folder}/build`);
+  await writeFile(`${f.folder}/build/out`, 'x');
+  expect(await status()).toMatchObject({ ignored: true });
+  await rm(`${f.folder}/build`, { recursive: true });
+  await setupGit(f.folder, 'add', '-f', `.fy-trash/${batch}/new`);
+  expect(await status()).toMatchObject({ staged: true });
 });
