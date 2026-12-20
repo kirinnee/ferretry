@@ -8,6 +8,10 @@
  * column draws {@link LazyNoticeHost} there, the failed piece draws its line into it, and the log above shrinks by the
  * row's height; no control is under it, and the row goes away with the piece (Dismiss, or the Reload).
  *
+ * A row only takes a notice while its panel is ON SCREEN. On a phone the chat stays mounted behind another tab with
+ * `display: none`; a line drawn into it then would be invisible where the person is (Options → Actions → Fork from the Files
+ * tab), so a hidden row is no host and the line stands where the piece does, on the page's floating surface.
+ *
  * The host is found by the ferret it belongs to, not by being an ancestor: the header's menu is NOT inside the chat's
  * column in the React tree. A piece with no host (a suite, a screen that is not a chat) draws its line where it stands.
  */
@@ -24,9 +28,21 @@ const changed = (): void => {
   for (const listener of [...listeners]) listener();
 };
 
-/** The row of the chat of `ferret` a failed dialog says so in; absent, `null`. */
+/** Whether no ancestor of `element` (itself included) is `display: none`: the row can be seen by whoever opened the dialog. */
+const shown = (element: HTMLElement): boolean => {
+  for (let node: HTMLElement | null = element; node !== null; node = node.parentElement)
+    if (getComputedStyle(node).display === 'none') return false;
+  return true;
+};
+
+const rowOf = (ferret: string | undefined): HTMLElement | null => {
+  const row = ferret === undefined ? undefined : hosts.get(ferret);
+  return row !== undefined && shown(row) ? row : null;
+};
+
+/** The row of the chat of `ferret` a failed dialog says so in, while that chat is on screen; else `null`. */
 export const useNoticeHost = (ferret: string | undefined): HTMLElement | null =>
-  useSyncExternalStore(subscribe, () => (ferret === undefined ? null : (hosts.get(ferret) ?? null)));
+  useSyncExternalStore(subscribe, () => rowOf(ferret));
 
 /** A box with no layout of its own: whatever is drawn into it is a child of the column it stands in. */
 export function LazyNoticeHost({ ferret }: { readonly ferret: string }) {

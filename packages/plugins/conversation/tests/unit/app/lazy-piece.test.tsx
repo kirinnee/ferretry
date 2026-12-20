@@ -189,6 +189,51 @@ describe('lazyPiece', () => {
     );
   });
 
+  test('a notice row in a panel that is not on screen takes no notice: the line stands where the piece does', async () => {
+    const piece = make({ notice: () => 'zoe' });
+    failing(piece, { n: 0 });
+    const Piece = piece;
+    const view = await mount(
+      <main>
+        <section data-where="piece">
+          <Piece word="a" />
+        </section>
+        <div data-panel="chat" style={{ display: 'none' }}>
+          <div>
+            <LazyNoticeHost ferret="zoe" />
+          </div>
+        </div>
+      </main>,
+    );
+    mounted.push(view);
+    await settle();
+
+    const line = must(view.container.querySelector<HTMLElement>('[data-lazy-piece-failed]'), 'the failure line');
+    expect(line.dataset.lazyPiecePlace).toBe('inline');
+    expect(view.container.querySelector('[data-where="piece"] [data-lazy-piece-failed]')).not.toBeNull();
+    expect(view.container.querySelector('[data-lazy-notices] [data-lazy-piece-failed]')).toBeNull();
+  });
+
+  test('a notice row in a panel that is on screen still takes the line (the chat tab\u2019s path)', async () => {
+    const piece = make({ notice: () => 'zoe' });
+    failing(piece, { n: 0 });
+    const Piece = piece;
+    const view = await mount(
+      <main>
+        <section data-where="piece">
+          <Piece word="a" />
+        </section>
+        <div data-panel="chat">
+          <LazyNoticeHost ferret="zoe" />
+        </div>
+      </main>,
+    );
+    mounted.push(view);
+    await settle();
+    expect(view.container.querySelector('[data-lazy-notices] [data-lazy-piece-failed]')).not.toBeNull();
+    expect(view.container.querySelector('[data-where="piece"] [data-lazy-piece-failed]')).toBeNull();
+  });
+
   test('a piece that names no ferret never looks for a row', async () => {
     const piece = make({ notice: () => undefined as unknown as string });
     failing(piece, { n: 0 });

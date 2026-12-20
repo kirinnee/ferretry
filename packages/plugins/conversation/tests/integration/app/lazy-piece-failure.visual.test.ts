@@ -9,7 +9,10 @@
  *    very control, with the line up, and the line's own Reload and Dismiss are reachable too;
  *  - Dismiss takes the line away and the composer keeps its place; Reload keeps what was typed: words typed and Reload
  *    clicked inside the 400 ms before the local draft save come back whole after the real page reload;
- *  - so does an ordinary reload of the page (pagehide).
+ *  - so does an ordinary reload of the page (pagehide);
+ *  - on a phone's Files tab (the chat is mounted behind it with `display: none`), the same Options → Actions → Fork by pointer
+ *    shows the failure where the person is: Reload and Dismiss are on screen and reached by `elementFromPoint`, the line is
+ *    NOT in the hidden chat's row, and Dismiss takes it away.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -76,7 +79,7 @@ const CONTROLS = {
   send: '[data-composer-send]',
 } as const;
 
-const open = async (size: (typeof WINDOWS)[number], failed = true) => {
+const open = async (size: (typeof WINDOWS)[number], failed = true, tabName = '') => {
   const context = await browser.newContext({
     viewport: { width: size.width, height: size.height },
     deviceScaleFactor: size.phone ? 2 : 1,
@@ -88,7 +91,9 @@ const open = async (size: (typeof WINDOWS)[number], failed = true) => {
   );
   const tab = await context.newPage();
   tab.setDefaultTimeout(8_000);
-  await tab.goto(`${origin}/?theme=studio-light${size.phone ? '&compact=1' : ''}`);
+  await tab.goto(
+    `${origin}/?theme=studio-light${size.phone ? '&compact=1' : ''}${tabName === '' ? '' : `&tab=${tabName}`}`,
+  );
   await tab.waitForSelector('[data-composer-send]');
   if (failed) await openFork(tab);
   return { tab, close: async () => await context.close() };
@@ -198,6 +203,37 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
       }
     });
   }
+
+  it('on the phone\u2019s Files tab the failure is on screen with Reload and Dismiss, not in the hidden chat row', async () => {
+    const { tab, close } = await open(WINDOWS[1], true, 'files');
+    try {
+      expect(
+        await tab.evaluate(() => getComputedStyle(document.querySelector('[data-phone-chat]') as Element).display),
+      ).toBe('none');
+      expect(
+        await tab.evaluate(card => document.querySelector(card)?.getAttribute('data-lazy-piece-place'), CARD),
+        'the line stands where the piece does',
+      ).toBe('inline');
+      expect(await tab.evaluate(card => document.querySelector(`[data-phone-chat] ${card}`) === null, CARD)).toBe(true);
+      const box = await tab.evaluate(
+        query => document.querySelector(query)?.getBoundingClientRect().toJSON() as DOMRect,
+        CARD,
+      );
+      expect(box.width).toBeGreaterThan(0);
+      expect(box.top).toBeGreaterThanOrEqual(0);
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(WINDOWS[1].width);
+      expect(box.bottom).toBeLessThanOrEqual(WINDOWS[1].height);
+      expect(await reachable(tab, `${CARD} button:has-text("Reload")`), 'Reload is what a pointer reaches').toBe(true);
+      expect(await reachable(tab, `${CARD} button:has-text("Dismiss")`), 'Dismiss is what a pointer reaches').toBe(
+        true,
+      );
+      await tab.locator(`${CARD} button`, { hasText: 'Dismiss' }).click();
+      await tab.waitForSelector(CARD, { state: 'detached' });
+    } finally {
+      await close();
+    }
+  });
 
   it('an ordinary reload of the page inside the 400 ms also keeps every typed word', async () => {
     const { tab, close } = await open(WINDOWS[0], false);

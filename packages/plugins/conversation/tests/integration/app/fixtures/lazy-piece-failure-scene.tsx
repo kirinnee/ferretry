@@ -7,6 +7,8 @@
  * storage), so a real reload brings back whatever was saved. Fake data only; no network, no real daemon.
  *
  *   ?compact=1   the phone's composer
+ *   ?tab=files   the phone's Files tab is the one on screen: the chat stays mounted behind it with `display: none`, the way
+ *                the workspace keeps it (ferret-workspace.tsx), and the header and Options stay where they are
  */
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import { FloatingHost } from '@ferretry/app/ui';
@@ -23,6 +25,7 @@ import { ForkRowPanel } from '../../../../app/slots/fork-row-panel.tsx';
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const compact = params.get('compact') === '1';
+const onFiles = params.get('tab') === 'files';
 
 const client = { call: async () => ({}) } as unknown as PluginClient;
 const daemon = daemonConnection('daemon-lazy-failure');
@@ -117,21 +120,35 @@ createRoot(document.getElementById('root') as HTMLElement).render(
         </button>
         <Options />
       </header>
-      <div className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col" data-chat="" data-chat-width="balanced">
-        <div className="fy-chat-log">
-          <div className="fy-chat-log__messages" data-chat-messages="">
-            <p style={{ padding: 16 }}>Fake conversation: the log fills what the composer leaves.</p>
-            <p style={{ padding: 16 }}>
-              <button className="kt-btn" data-log-control="" type="button">
-                A control inside the log
-              </button>
-            </p>
+      {onFiles ? (
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col" data-files-panel="">
+          <p style={{ padding: 16 }}>Fake files panel.</p>
+          <button className="kt-btn" data-files-control="" type="button">
+            A control inside Files
+          </button>
+        </section>
+      ) : null}
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        data-phone-chat=""
+        style={onFiles ? { display: 'none' } : undefined}
+      >
+        <div className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col" data-chat="" data-chat-width="balanced">
+          <div className="fy-chat-log">
+            <div className="fy-chat-log__messages" data-chat-messages="">
+              <p style={{ padding: 16 }}>Fake conversation: the log fills what the composer leaves.</p>
+              <p style={{ padding: 16 }}>
+                <button className="kt-btn" data-log-control="" type="button">
+                  A control inside the log
+                </button>
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="fy-chat-input" data-safe-bottom="" data-session-input="">
-          <div className="fy-chat-input__column">
-            <LazyNoticeHost ferret="zoe" />
-            <Composer api={api} compact={compact} daemon={daemon} ferretId="zoe" />
+          <div className="fy-chat-input" data-safe-bottom="" data-session-input="">
+            <div className="fy-chat-input__column">
+              <LazyNoticeHost ferret="zoe" />
+              <Composer api={api} compact={compact} daemon={daemon} ferretId="zoe" />
+            </div>
           </div>
         </div>
       </div>
