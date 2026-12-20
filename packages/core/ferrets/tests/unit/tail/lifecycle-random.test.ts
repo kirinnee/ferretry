@@ -254,7 +254,9 @@ test('a resume that never answers releases its detach fence when the link ends',
   const time = fixedClock();
   const via = {
     call: async (_id: unknown, method: string) =>
-      method === 'tails.resume' ? await resume.promise : { ok: true, value: null },
+      method === 'tails.resume'
+        ? await resume.promise
+        : { ok: true, value: method === 'tails.detach' ? { head: null } : null },
     onEvent: () => () => {},
     open: () => () => {},
     cancel: () => {},

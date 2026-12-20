@@ -40,7 +40,10 @@ function fakePeer(answers: Record<string, Answer> = {}) {
       flight.most = Math.max(flight.most, flight.now);
       try {
         await Promise.resolve();
-        return await (answers[method] ?? (() => okay(null)))(body, options);
+        return await (answers[method] ?? (() => okay(method === 'tails.detach' ? { head: null } : null)))(
+          body,
+          options,
+        );
       } finally {
         flight.now -= 1;
       }
@@ -147,7 +150,7 @@ test('a reconnect catches up healthy windows while another detach is unanswered'
   );
   await turns();
   const healthy = mirror.view('elm')?.all().at(-1)?.version;
-  gate.resolve(okay({ epoch: 1, seq: 1 }));
+  gate.resolve(okay({ head: { epoch: 1, seq: 1 } }));
   await linking;
   mirror.unlink();
   expect(healthy).toEqual({ epoch: 1, seq: 2 });

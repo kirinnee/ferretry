@@ -19,6 +19,7 @@ export interface TranscriptFiles {
   watch(file: string, wake: () => void): Cancel;
 }
 type TapState = 'idle' | 'missing' | 'waiting' | 'stuck';
+type DrainResult = 'complete' | 'incomplete' | 'refused';
 type ReadResult = Awaited<ReturnType<TranscriptFiles['read']>>;
 interface Reading {
   readonly file: string;
@@ -28,6 +29,8 @@ export interface Tap {
   poke(): void;
   /** Drains a snapshot of the old EOF before switching. A failed durable write retains the old file for retry. */
   follow(file: string): Promise<boolean>;
+  /** Reads the current EOF through the same bounded drain; true only when no bytes remain unread. */
+  drain(): Promise<boolean>;
   state(): TapState;
   settled(): Promise<void>;
   stop(): void;
@@ -45,6 +48,7 @@ export function createTap(deps: TapDeps): Tap {
   let state: TapState = 'idle';
   let running: Promise<void> | undefined;
   let changing: Promise<boolean> | undefined;
+  let draining: Promise<DrainResult> | undefined;
   let nextFile: string | undefined;
   let again = false;
   let stopped = false;
@@ -209,16 +213,14 @@ export function createTap(deps: TapDeps): Tap {
   const idle = async (): Promise<void> => {
     while (running !== undefined) await running;
   };
-  const follow = async (next: string): Promise<boolean> => {
-    // No switch queue: the host serializes attaches. A concurrent retry joins only the same requested switch.
-    if (changing !== undefined) return next === nextFile ? changing : false;
-    if (next === file) return true;
-    nextFile = next;
+  const drain = (): Promise<DrainResult> => {
+    if (draining !== undefined) return draining;
     inspectedThrough = 0;
     expiresAt = deps.clock.nowMs() + 30_000;
-    changing = (async () => {
+    draining = (async (): Promise<DrainResult> => {
       const target = file;
       let drained = false;
+      let complete = false;
       let fixed: TranscriptRead | undefined;
       for (let attempt = 0; attempt < 3 && !stopped; attempt += 1) {
         const before = progress;
@@ -246,16 +248,17 @@ export function createTap(deps: TapDeps): Tap {
           await idle();
           if (state === 'idle' || state === 'missing') {
             drained = true;
+            complete = state === 'idle' && fixed !== undefined && deps.runtime.position(target, seen) >= fixed.size;
             break;
           }
-          if (state === 'waiting') return false;
+          if (state === 'waiting') return 'refused';
         }
         if (progress !== before) attempt = -1;
         // A broken old file gets three attempts, each giving the loop a turn, never an unbounded drain.
         await deps.clock.sleep(milliseconds(0));
       }
       await idle();
-      if (stopped) return false;
+      if (stopped) return 'refused';
       if (!drained) {
         const result = await deps.runtime.ingest({
           input: {
@@ -268,8 +271,23 @@ export function createTap(deps: TapDeps): Tap {
           },
         });
         deps.onIngest();
-        if (!result.ok) return false;
+        if (!result.ok) return 'refused';
       }
+      return complete ? 'complete' : 'incomplete';
+    })().finally(() => {
+      draining = undefined;
+      bound = undefined;
+      expiresAt = undefined;
+    });
+    return draining;
+  };
+  const follow = async (next: string): Promise<boolean> => {
+    // No switch queue: the host serializes attaches. A concurrent retry joins only the same requested switch.
+    if (changing !== undefined) return next === nextFile ? changing : false;
+    if (next === file) return true;
+    nextFile = next;
+    changing = (async () => {
+      if ((await drain()) === 'refused' || stopped) return false;
       if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();
       file = next;
@@ -277,25 +295,23 @@ export function createTap(deps: TapDeps): Tap {
       seen = undefined;
       skipping = false;
       state = 'idle';
-      bound = undefined;
-      expiresAt = undefined;
       unwatch = deps.files.watch(file, () => poke());
       poke();
       return true;
     })().finally(() => {
       changing = undefined;
       nextFile = undefined;
-      bound = undefined;
-      expiresAt = undefined;
     });
     return changing;
   };
   return {
     poke,
     follow,
+    drain: async () => (await drain()) === 'complete',
     state: () => state,
     settled: async () => {
       await changing;
+      await draining;
       await idle();
     },
     stop: () => {

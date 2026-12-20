@@ -33,7 +33,15 @@ import type { BusError, BusPeer, BusRequestId, BusResult } from '@ferretry/kerne
 import { milliseconds } from '@ferretry/std';
 import type { FerretTailView, RegisterSnapshot, TailFeed, TailRecord, Versioned } from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
-import { type HeadWire, LIVE_TOPIC, LiveSchema, type TailsApi, WireRecordSchema, fromWire } from './api.ts';
+import {
+  DetachReplySchema,
+  type HeadWire,
+  LIVE_TOPIC,
+  LiveSchema,
+  type TailsApi,
+  WireRecordSchema,
+  fromWire,
+} from './api.ts';
 import { createTailFeed } from './feed.ts';
 import { type TailWindow, type WindowLimits, WINDOW_LIMITS, createTailWindow } from './window.ts';
 import { z } from 'zod';
@@ -94,6 +102,7 @@ interface Gone {
   sealed?: number;
   told: boolean;
   head?: HeadWire | null;
+  unread?: true;
   readonly window: TailWindow;
   drained?: boolean;
   retry?: Cancel;
@@ -353,8 +362,12 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (!wanted()) return;
       const answer = await rpc(link, 'tails.detach', { ferretId: ferret }, undefined, wanted);
       if (!wanted()) return;
-      token.told = answer.ok;
-      if (answer.ok) token.head = answer.value;
+      const parsed = answer.ok ? DetachReplySchema.safeParse(answer.value) : undefined;
+      token.told = parsed?.success === true;
+      if (parsed?.success) {
+        token.head = parsed.data.head;
+        token.unread = parsed.data.unread;
+      }
       token.sealed = ++tick;
       if (token.told && token.window.followed()) token.drained = await lastWords(link, ferret, token);
       if (!wanted()) return;
