@@ -171,6 +171,7 @@ export default implementDaemon(manifest, {
     // ── the merge trains: which ready units merge together (W3: a reading) ───────────────────────────────────
     const trains = new WorkTrainsRead({
       store: world.store,
+      lanes: world.lanes,
       machineId: () => machineIdOf(kernel),
       now: () => kernel.clock.now() as string,
     });

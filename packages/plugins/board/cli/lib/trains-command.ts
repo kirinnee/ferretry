@@ -19,7 +19,7 @@ const becauseWords = (because: WorkTrainBecause): string => {
     case 'clash':
       return `it and ${because.with} both claim ${because.path}`;
     case 'full':
-      return `it holds ${because.used} of ${because.cap} tasks already`;
+      return `it holds ${because.used} of ${because.cap} pull requests already`;
   }
 };
 
@@ -28,29 +28,33 @@ const heldWords = (why: WorkTrainHeld): string => {
     case 'building':
       return `not ready to merge yet: ${why.tasks.map(ref).join(', ')}`;
     case 'open-wait':
-      return `${ref(why.task)} waits for ${ref(why.on)}, which is in no unit that rides and has not finished`;
+      return `${ref(why.task)} waits for ${ref(why.on)}, and merging cannot free that wait`;
     case 'behind':
       return `it waits for ${why.on}, which is held`;
     case 'cycle':
       return `waits go in a circle through ${why.tasks.map(ref).join(', ')}`;
+    case 'oversize':
+      return `unit over the size cap (${String(why.size)} pull requests, cap ${String(why.cap)}): split it`;
   }
 };
 
-/** The trains in words, one block each: the units in merge order and, for each, why it did not ride an earlier train. Then the held units. */
+/** The trains in words, one block each: the groups in merge order and, for each, why it did not ride an earlier train. Then the held groups. */
 export function trainLines(report: WorkTrainsReport): readonly string[] {
-  if (report.trains.length === 0 && report.held.length === 0) return ['no trains: no unit is ready or running'];
+  if (report.trains.length === 0 && report.held.length === 0) return ['no trains: no task is ready to merge'];
   return [
     ...report.trains.flatMap(train => [
-      `${train.id} (${train.tasks.length} of ${report.cap} tasks): ${train.units.map(unit => unit.unit).join(', ')}`,
-      ...train.units.flatMap(unit =>
-        unit.passed.map(passed => `  ${unit.unit} not on train-${passed.train}: ${becauseWords(passed.because)}`),
+      `${train.id} (${String(train.prs.length)} of ${String(report.cap)} pull requests): ${train.groups.map(group => group.group).join(', ')}`,
+      ...train.groups.flatMap(group =>
+        group.passed.map(
+          passed => `  ${group.group} not on train-${String(passed.train)}: ${becauseWords(passed.because)}`,
+        ),
       ),
     ]),
-    ...report.held.map(unit => `held ${unit.unit} (${unit.tasks.map(ref).join(' -> ')}): ${heldWords(unit.why)}`),
+    ...report.held.map(group => `held ${group.group} (${group.tasks.map(ref).join(' -> ')}): ${heldWords(group.why)}`),
   ];
 }
 
-/** `fy board trains`: which ready units merge together, in what order. A reading: nothing is started or changed. */
+/** `fy board trains`: which ready groups merge together, in what order. A reading: nothing is started or changed. */
 export async function boardTrains(
   client: Pick<PluginClient, 'call'>,
   output: BoardOutput,
