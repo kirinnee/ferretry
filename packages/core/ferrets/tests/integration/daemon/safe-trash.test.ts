@@ -389,7 +389,7 @@ test('a changed old batch is skipped at the deletion guard without failing the c
   expect(await readFile(`${f.folder}/.fy-trash/${batch}/a`, 'utf8')).toBe('keep');
 });
 
-test('a whole ignored folder with 20,000 files is moved without walking it; old large batches clear afterward', async () => {
+test('a whole ignored folder with 20,000 files is moved without walking it; expired repository bytes clear afterward', async () => {
   const f = await fresh();
   await writeFile(`${f.folder}/.gitignore`, 'bulk/\n');
   await setupGit(f.folder, 'add', '.gitignore');
@@ -419,13 +419,6 @@ test('a whole ignored folder with 20,000 files is moved without walking it; old 
   expect(await readFile(`${answer.moved[0]!.trash}/19999`, 'utf8')).toBe('bytes-19999');
   await expect(readdir(`${f.folder}/.fy-trash/${old}`)).rejects.toMatchObject({ code: 'ENOENT' });
   console.info(`fy rm ignored folder: 20000 entries, command ${elapsedMs.toFixed(1)}ms`);
-  const next = `${made + TRASH_MAX_AGE_MS + 1}-cccccccccccccccccccccccccccccccc`;
-  const after = await withPorts(f, async ports => await trashPaths(ports, ['.gitignore']), {
-    nowMs: () => made + TRASH_MAX_AGE_MS + 1,
-    batch: () => next,
-  });
-  expect(after.moved).toHaveLength(1);
-  await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test('one failed expired batch does not block a move or the next expired batch; failed logging is harmless', async () => {
@@ -595,4 +588,24 @@ test('a private trash folder whose batch cannot be created gives a plain refusal
     }),
   ).rejects.toThrow('the private trash batch could not be made; ask your lead');
   expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('committed');
+});
+
+test('collection removes an expired batch above the inspection bound without enumerating its children', async () => {
+  const f = await fresh();
+  await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
+  for (let at = 0; at < 2_001; at += 64)
+    await Promise.all(
+      Array.from({ length: Math.min(64, 2_001 - at) }, (_, n) =>
+        writeFile(`${f.folder}/.fy-trash/${batch}/${at + n}`, 'retained'),
+      ),
+    );
+  const root: RootHandle = {
+    ...f.root,
+    entries: async (path, options) => {
+      if (path === `${f.folder}/.fy-trash/${batch}`) throw new Error('collection must not inspect children');
+      return await f.root.entries(path, options);
+    },
+  };
+  await withPorts(f, async ports => await ports.collect(), { root, nowMs: () => made + TRASH_MAX_AGE_MS + 1 });
+  await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
 });
