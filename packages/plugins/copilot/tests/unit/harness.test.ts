@@ -502,13 +502,19 @@ describe('Copilot private launches', () => {
     expect(await f.harness.hasConversation?.(f.spec, 'not-a-session')).toBeUndefined();
   });
 
-  test('transcriptStamp names the bound session’s events file for the Tail’s roster, and nothing for a ferret that has none', async () => {
+  test('tailFile names the bound session’s events file for the Tail’s roster, and nothing for a ferret that has none', async () => {
     const f = await fixture();
-    expect(await f.harness.transcriptStamp?.(f.spec.ferret)).toBeUndefined();
+    expect(await f.harness.tailFile?.(f.spec.ferret)).toBeUndefined();
     f.seed();
-    const stamp = await f.harness.transcriptStamp?.(f.spec.ferret);
-    expect(stamp?.file).toEndWith(`/session-state/${SESSION}/events.jsonl`);
-    expect(stamp?.size).toBeGreaterThan(0);
+    const named = await f.harness.tailFile?.(f.spec.ferret);
+    expect(named?.file).toEndWith(`/session-state/${SESSION}/events.jsonl`);
+  });
+
+  test('it offers NO transcriptStamp or transcriptTail: today’s live readout keeps deciding a Copilot ferret from its pane alone', async () => {
+    const f = await fixture();
+    f.seed();
+    expect(f.harness.transcriptStamp).toBeUndefined();
+    expect(f.harness.transcriptTail).toBeUndefined();
   });
 
   test("transcript, usage and conversations come from the bound session's events.jsonl", async () => {
