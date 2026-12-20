@@ -75,6 +75,17 @@ export const buildWorkerChunk = async (entry: string): Promise<string> => {
   return only.code;
 };
 
+/**
+ * The app's testing kit (a scene that stands in for the shell imports it) reaches the voice worker's on-device engine, which a
+ * scene never starts: its glue module is an empty one here, as the other scenes' asset URLs are.
+ */
+const noVoiceEngine = {
+  name: 'scene-no-voice-engine',
+  enforce: 'pre' as const,
+  resolveId: (source: string) => (source === 'sherpa-glue' ? '\0sherpa-glue-stub' : null),
+  load: (id: string) => (id === '\0sherpa-glue-stub' ? 'export default {};' : null),
+};
+
 export interface ViteScene {
   /** Every output file by its name under `/` (`assets/x.js`), text or bytes. */
   readonly files: ReadonlyMap<string, string | Blob>;
@@ -100,14 +111,7 @@ export const buildViteScene = async (
     root: conversation,
     plugins: [
       durianBuild.plugin,
-      {
-        // The app's testing kit (a scene that stands in for the shell imports it) reaches the voice worker's on-device engine,
-        // which a scene never starts: its glue module is an empty one here, as the other scenes' asset URLs are.
-        name: 'scene-no-voice-engine',
-        enforce: 'pre' as const,
-        resolveId: (source: string) => (source === 'sherpa-glue' ? '\0sherpa-glue-stub' : null),
-        load: (id: string) => (id === '\0sherpa-glue-stub' ? 'export default {};' : null),
-      },
+      noVoiceEngine,
       {
         // The package is `sideEffects`-free (the stylesheet import is kept by the Durian plugin); this one scene file RUNS (it mounts the page), so the build is
         // told it has effects, or its bare import is dropped and the scene is an empty file.
@@ -125,7 +129,7 @@ export const buildViteScene = async (
       },
     ],
     // The Durian worker the page starts (`durian-worker.ts?worker&url`) is a bundle of its own, with the plugins the shell's `worker` build has.
-    worker: { format: 'es', plugins: () => [durianBuild.plugin, durianBuild.workerPlugin] },
+    worker: { format: 'es', plugins: () => [noVoiceEngine, durianBuild.plugin, durianBuild.workerPlugin] },
     build: {
       write: false,
       minify: true,
