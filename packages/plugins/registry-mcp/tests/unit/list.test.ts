@@ -127,6 +127,22 @@ describe('the MCP Registry list, read in full', () => {
     // Act and assert
     expect(names(await readAll(new McpRegistryList(h.deps)))).toEqual(['a/one']);
   });
+
+  test('a registry that lists nothing is kept as a list with no rows, handed to Find as one empty page without asking again', async () => {
+    // Arrange
+    const h = harness();
+    h.replies = [answer([])];
+    const list = new McpRegistryList(h.deps);
+
+    // Act
+    const first = await readAll(list);
+    const again = await readAll(list);
+
+    // Assert
+    expect([first, again]).toEqual([[], []]);
+    expect(h.saved[0]?.rows).toEqual([]);
+    expect(h.urls).toHaveLength(1);
+  });
 });
 
 describe('the MCP Registry list, read again', () => {
@@ -236,6 +252,30 @@ describe('the MCP Registry list, read again', () => {
     await expect(list.page('k:0:-1', signal)).rejects.toThrow('never gave');
     await expect(list.page('k:0:x', signal)).rejects.toThrow('never gave');
     await expect(list.page('weird', signal)).rejects.toThrow('never gave');
+  });
+
+  test('a place Find kept from a longer list is refused once the list has been read shorter: never guessed', async () => {
+    // Arrange
+    const h = harness();
+    const rows = Array.from({ length: PART + 5 }, (_, at): [string, string, string] => [`x/${String(at)}`, '', '']);
+    readBefore(h, { rows, checkedAt: NOW });
+    const list = new McpRegistryList(h.deps);
+    // The place of the second part, as the list gave it while it held two parts.
+    const second = (await list.page(undefined, signal)).next;
+    h.clock.now = NOW + FULL_READ_AGAIN_MS + HOUR;
+    h.replies = [answer([server('a/only')])];
+    await readAll(list);
+
+    // Act
+    const stale = list.page(second, signal);
+
+    // Assert
+    await expect(stale).rejects.toThrow('interrupted');
+    expect(await list.status()).toMatchObject({
+      state: 'failed',
+      rows: 1,
+      note: 'The read was interrupted; it starts again next time.',
+    });
   });
 
   test('a new change is kept past the limit only for a server already kept', async () => {
