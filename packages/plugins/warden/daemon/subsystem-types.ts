@@ -26,6 +26,8 @@ import type {
 
 /** What the warden needs of the rest of the daemon: ports it was handed, and the optional Usage and Board. */
 export interface WardenHost {
+  /** Routes the features add while they register (`contributeRoutes`); the daemon index serves them beside its own. */
+  readonly routes?: Record<string, RouteHandler>;
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
@@ -101,7 +103,6 @@ export interface WardenDialogs {
   learn(request: DialogLearnRequest): Promise<DialogLearnAnswer>;
 }
 export type WardenApi = WardenSubsystem & {
-  readonly routes: Readonly<Record<string, RouteHandler>>;
   readonly dialogs: WardenDialogs;
   takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
 };

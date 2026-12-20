@@ -1,56 +1,29 @@
 import { expect, test } from 'bun:test';
 import { jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
-import { composeWardenFeatures, mergeWardenRoutes } from '../../daemon/lib/feature-routes.ts';
+import { contributeRoutes, mergeWardenRoutes } from '../../daemon/lib/feature-routes.ts';
 
 const route: RouteHandler = async () => jsonResponse({});
 
-test('feature routes and ordinary port members survive composition and reach the route merge', () => {
-  const composed = composeWardenFeatures(
-    [{ id: 'new', register: () => ({ routes: { 'POST /new': route }, port: { ordinary: true } }) }],
-    {},
-  );
-  expect(composed.port).toEqual({ ordinary: true });
-  expect(mergeWardenRoutes({ 'GET /old': route }, composed.routes)).toEqual({ 'GET /old': route, 'POST /new': route });
+test('a feature adds its routes to the host registry, which then reaches the route merge', () => {
+  const registry: Record<string, RouteHandler> = {};
+  contributeRoutes(registry, { 'POST /new': route });
+  expect(mergeWardenRoutes({ 'GET /old': route }, registry)).toEqual({ 'GET /old': route, 'POST /new': route });
 });
 
-test('a feature serving nothing and one without a port remain valid', () => {
-  expect(
-    composeWardenFeatures(
-      [
-        { id: 'off', register: () => undefined },
-        { id: 'route', register: () => ({ routes: { 'GET /new': route } }) },
-      ],
-      {},
-    ).routes,
-  ).toEqual({ 'GET /new': route });
+test('a host without a registry (a test host) takes no routes and fails nothing', () => {
+  expect(() => contributeRoutes(undefined, { 'POST /new': route })).not.toThrow();
 });
 
-for (const member of ['arm', 'routes']) {
-  test(`a feature cannot overwrite the subsystem's ${member} member`, () => {
-    expect(() =>
-      composeWardenFeatures([{ id: 'conflict', register: () => ({ port: { [member]: undefined } }) }], {}),
-    ).toThrow(`reserved port member ${member}`);
-  });
-}
-
-test('a second feature route still fails composition', () => {
-  expect(() =>
-    composeWardenFeatures(
-      ['a', 'b'].map(id => ({ id, register: () => ({ routes: { 'GET /same': route } }) })),
-      {},
-    ),
-  ).toThrow('both serve route GET /same');
+test('a second feature serving the same route fails the build', () => {
+  const registry: Record<string, RouteHandler> = {};
+  contributeRoutes(registry, { 'GET /same': route });
+  expect(() => contributeRoutes(registry, { 'GET /same': route })).toThrow('two features serve route GET /same');
 });
 
 test('a feature cannot overwrite an existing subsystem route, even with the same handler', () => {
   expect(() => mergeWardenRoutes({ 'GET /same': route }, { 'GET /same': route })).toThrow(
     'both the subsystem and a feature',
   );
-});
-
-test('only own port members count, matching the feature composer', () => {
-  const port = Object.create({ arm: () => {} });
-  expect(composeWardenFeatures([{ id: 'inherited', register: () => ({ port }) }], {}).port).toEqual({});
 });
 
 test('a declared feature route is required at build and preserves its key in the merged type', () => {

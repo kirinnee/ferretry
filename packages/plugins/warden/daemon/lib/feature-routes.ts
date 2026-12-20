@@ -1,25 +1,15 @@
-import { composeFeatures, type ComposableFeature } from '@ferretry/kernel/manifest';
 import type { RouteHandler } from '@ferretry/kernel/contract';
 
-/** The subsystem owns these members; a feature must not silently replace them. */
-export function composeWardenFeatures<Context, Port>(
-  features: readonly ComposableFeature<Context, Port>[],
-  context: Context,
-) {
-  return composeFeatures<Context, Port>(
-    'warden',
-    features.map(feature => ({
-      id: feature.id,
-      register: context => {
-        const served = feature.register(context);
-        for (const member of ['arm', 'routes'])
-          if (served?.port !== undefined && Object.hasOwn(served.port, member))
-            throw new Error(`warden: feature ${feature.id} cannot serve reserved port member ${member}`);
-        return served;
-      },
-    })),
-    context,
-  );
+/** A feature adds its routes to the host's registry while it registers; a second feature serving the same route fails the build. */
+export function contributeRoutes(
+  into: Record<string, RouteHandler> | undefined,
+  routes: Readonly<Record<string, RouteHandler>>,
+): void {
+  if (into === undefined) return;
+  for (const [key, handler] of Object.entries(routes)) {
+    if (Object.hasOwn(into, key)) throw new Error(`warden: two features serve route ${key}`);
+    into[key] = handler;
+  }
 }
 
 /** Neither an existing route nor a feature route may win by declaration order. */

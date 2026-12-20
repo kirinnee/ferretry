@@ -1,4 +1,5 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import type { RouteHandler } from '@ferretry/kernel/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
 import { WARDEN_CONFIG } from '../contract/state.ts';
 import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
@@ -70,7 +71,9 @@ export default implementDaemon(manifest, {
       budget: new CallBudget(() => kernel.clock.nowMs()),
       warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
     });
+    const featureRoutes: Record<string, RouteHandler> = {};
     const subsystem = createWardenSubsystem({
+      routes: featureRoutes,
       kernel,
       decisions,
       ferrets,
@@ -103,7 +106,7 @@ export default implementDaemon(manifest, {
     });
 
     return {
-      routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), subsystem.routes, [
+      routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), featureRoutes, [
         'GET /v1/warden/command-refusals',
         'POST /v1/warden/command-overrule',
       ]),

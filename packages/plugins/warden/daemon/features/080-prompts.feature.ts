@@ -16,6 +16,7 @@ import { decideCommand } from '../lib/command-decide.ts';
 import { fyRmFolder, localLiveFerrets } from '../adapters/fy-rm-folder.ts';
 import { FyRmHints } from '../lib/fy-rm-hint.ts';
 import { commandOverrules } from '../adapters/command-overrules.ts';
+import { contributeRoutes } from '../lib/feature-routes.ts';
 import { commandOverruleRoutes } from '../adapters/command-overrule-routes.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
@@ -154,9 +155,9 @@ function register({
       },
     },
   };
+  contributeRoutes(host.routes, commandOverruleRoutes(overrules));
   return {
     bindings: { builtInRules },
-    routes: commandOverruleRoutes(overrules),
     port,
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {
