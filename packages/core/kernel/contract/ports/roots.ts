@@ -505,8 +505,10 @@ export interface RootHandle {
    * Every parent is reached from the held work root without following links; both sides must be on its device.
    * Checks the expected device/inode before and after an atomic exclusive rename. Never overwrites or copies.
    * An unavailable exclusive rename refuses `no_descriptor_reach`; a substituted source is preserved and refused.
-   * The caller creates the destination parents and checks the whole entry's policy, including nested repositories
-   * and submodules, before requesting the move.
+   * The caller creates the trash folder and destination parents owner-only and checks the whole entry's policy,
+   * including nested repositories and submodules, before requesting the move. Only the two immediate parents are
+   * synced, not a freshly made batch folder's ancestors: a power cut then can lose the path on a filesystem that
+   * does not preserve the order of those changes.
    */
   trashRename?(
     from: FencedPath,

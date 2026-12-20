@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, test as bunTest } from 'bun:test';
 import { mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { ok } from '@ferretry/std';
@@ -9,6 +9,10 @@ import { loadProcessBracket } from '../../../host/adapters/pinned/descriptor-bra
 import { rootsPortFor } from '../../../host/roots.ts';
 import { rootTrash } from '../../../host/root-trash.ts';
 import { RootError } from '../../../host/root-reads.ts';
+
+// These disk fixtures use Linux descriptor paths, including their injected descriptor-failure cases.
+// The native no-descriptor refusal is covered here too; macOS must not pretend this is its backend.
+const test = bunTest.skipIf(process.platform !== 'linux');
 
 const cleanup: string[] = [];
 afterEach(async () => {
