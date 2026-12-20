@@ -28,8 +28,10 @@ export interface DownloadLinkNetwork {
 type Network = (url: string, init: RequestInit) => Promise<Response>;
 
 async function bounded(response: Response, maximum: number): Promise<Uint8Array> {
-  if (Number(response.headers.get('content-length')) > maximum || response.body === null)
+  if (Number(response.headers.get('content-length')) > maximum || response.body === null) {
+    await response.body?.cancel().catch(() => {});
     throw Error('This copy is too large or incomplete. Nothing was installed.');
+  }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -82,8 +84,10 @@ export function downloadLinkNetwork(
     } catch {
       throw Error(LINK_OFFLINE);
     }
-    if (response.status === 410) throw Error(LINK_GONE_SENTENCE);
-    if (response.status !== 200) throw Error(LINK_OFFLINE);
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      throw Error(response.status === 410 ? LINK_GONE_SENTENCE : LINK_OFFLINE);
+    }
     return response;
   };
   return {

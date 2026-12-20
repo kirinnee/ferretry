@@ -4,7 +4,7 @@ import { OpenDownloadLink } from '../../../../app/features/registries/open-downl
 import { LinkInstallSheet } from '../../../../app/features/registries/link-install-sheet.tsx';
 import { DownloadLinkTab } from '../../../../app/lib/download-link-tab.ts';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
-import { RegistryLinkOpenedSchema, formatLinkFragment, LINK_GONE_SENTENCE } from '../../../../contract/wire/index.ts';
+import { RegistryLinkOpenedSchema, LINK_GONE_SENTENCE } from '../../../../contract/wire/index.ts';
 import { fakeClient } from '../../../unit/app/support/registry-client.ts';
 import { installPreview } from '../../../unit/app/support/registry-views.ts';
 
@@ -51,6 +51,8 @@ const fake = fakeClient({
 });
 const connection = daemonConnection({ daemonId: 'alpha' });
 const host = { createClient: fake.factory, projects: [], runtimes: [] };
+const tab = new DownloadLinkTab(undefined);
+tab.seed({ key: 'A'.repeat(43), bundleId: 'A'.repeat(22), publisher, storeOrigin: 'https://links.example.test' });
 const root = document.getElementById('root');
 if (root === null) throw Error('scene root missing');
 createRoot(root).render(
@@ -58,13 +60,7 @@ createRoot(root).render(
     <LinkInstallSheet connection={connection} host={host} opened={opened} onClose={() => {}} />
   ) : (
     <OpenDownloadLink
-      fragment={formatLinkFragment({
-        key: 'A'.repeat(43),
-        bundleId: 'A'.repeat(22),
-        publisher,
-        storeOrigin: 'https://links.example.test',
-      })}
-      tab={new DownloadLinkTab(undefined)}
+      tab={tab}
       defaultStore={undefined}
       pairedCount={scene === 'unpaired' ? 0 : 1}
       choose={async () => ({ machine: { connection, name: 'Mira’s laptop' }, host })}

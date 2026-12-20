@@ -34,6 +34,13 @@ export type DownloadTabEntry =
   | Extract<z.infer<typeof EntrySchema>, { state: 'opened' }>;
 type StoragePort = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
+/** Pairing may still be offering a first passkey after its record appears. Resume only after it lands at machine home. */
+export const pendingDownloadAfterPair = (
+  entry: DownloadTabEntry | undefined,
+  paired: number,
+  atMachineHome: boolean,
+): boolean => atMachineHome && entry?.state === 'seed' && entry.pairingFrom !== undefined && paired > entry.pairingFrom;
+
 export class DownloadLinkTab {
   #memory: DownloadTabEntry | undefined;
   #cancelExpiry: (() => void) | undefined;

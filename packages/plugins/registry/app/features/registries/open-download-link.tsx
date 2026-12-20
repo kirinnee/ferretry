@@ -4,7 +4,6 @@ import { Button } from '@ferretry/app/ui';
 import { DaemonCallError } from '@ferretry/app';
 import { PackageOpen } from 'lucide-react';
 import {
-  parseLinkFragment,
   revealHidden,
   LINK_GONE_SENTENCE,
   LINK_REVIEW_ENDED_SENTENCE,
@@ -22,7 +21,7 @@ import { LinkInstallSheet } from './link-install-sheet.tsx';
 import { installRefusal } from './registry-install-model.ts';
 
 export interface OpenDownloadLinkProps {
-  readonly fragment?: string;
+  readonly invalid?: boolean;
   readonly tab: DownloadLinkTab;
   readonly network: DownloadLinkNetwork;
   readonly defaultStore: string | undefined;
@@ -36,7 +35,7 @@ export const LOST_DOWNLOAD =
   'The download did not finish. A link that opens once may already be used; ask for a new one.';
 
 export function OpenDownloadLink({
-  fragment,
+  invalid = false,
   tab,
   network,
   defaultStore,
@@ -52,33 +51,14 @@ export function OpenDownloadLink({
   const [chosen, setChosen] = useState<ChosenInstall | null>(null);
   const [opened, setOpened] = useState<RegistryLinkOpened | null>(null);
   const [busy, setBusy] = useState(false);
-  const [received, setReceived] = useState(fragment === undefined);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(
+    invalid ? 'This link is damaged or incomplete. Ask for a new one.' : null,
+  );
   const pending = useRef<RegistryLinkOpenRequest | null>(null);
   const serial = useRef(0);
   const peekSerial = useRef(0);
   const operating = useRef(false);
   useEffect(() => tab.subscribe(() => setEntry(tab.read())), [tab]);
-  useEffect(() => {
-    if (fragment === undefined) return;
-    ++serial.current;
-    operating.current = false;
-    pending.current = null;
-    setBusy(false);
-    setOpened(null);
-    setChosen(null);
-    setFailure(null);
-    setPeek(null);
-    setLabel(undefined);
-    try {
-      setEntry(tab.seed(parseLinkFragment(fragment)));
-    } catch {
-      tab.clear();
-      setEntry(undefined);
-      setFailure('This link is damaged or incomplete. Ask for a new one.');
-    }
-    setReceived(true);
-  }, [fragment, tab]);
   useEffect(
     () => () => {
       ++serial.current;
@@ -254,14 +234,6 @@ export function OpenDownloadLink({
     tab.clear();
     onClose();
   };
-  if (!received)
-    return (
-      <SharedPage title="Opening link">
-        <p role="status" className="m-0 text-cell text-muted">
-          Reading the link in this tab…
-        </p>
-      </SharedPage>
-    );
   if (opened !== null && chosen !== null)
     return (
       <LinkInstallSheet connection={chosen.machine.connection} host={chosen.host} opened={opened} onClose={close} />

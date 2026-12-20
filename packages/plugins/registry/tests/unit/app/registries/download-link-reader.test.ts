@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { DownloadLinkTab } from '../../../../app/lib/download-link-tab.ts';
+import { DownloadLinkTab, pendingDownloadAfterPair } from '../../../../app/lib/download-link-tab.ts';
 import { defaultDownloadStore, downloadLinkNetwork } from '../../../../app/lib/download-link-network.ts';
 import { browserLinkToken, openBrowserLink } from '../../../../app/lib/link-envelope.ts';
 import { linkWorld, LINK_AT } from '../../../support/worker/links.ts';
@@ -22,7 +22,9 @@ async function fixture() {
 
 test('browser opens the existing Worker envelope with exactly its derived token and pinned signer', async () => {
   const { w, seed, bytes } = await fixture();
-  expect(await browserLinkToken(relayCrypto, seed)).toBe(await linkFetchToken(relayCrypto, seed.key, seed.bundleId));
+  const token = await linkFetchToken(relayCrypto, seed.key, seed.bundleId);
+  if (token === null) throw Error('fake seed failed');
+  expect(await browserLinkToken(relayCrypto, seed)).toBe(token);
   expect(await openBrowserLink(relayCrypto, seed, bytes, Date.parse(LINK_AT))).toEqual(w.bundle);
   await expect(
     openBrowserLink(relayCrypto, { ...seed, key: 'B'.repeat(43) }, bytes, Date.parse(LINK_AT)),
@@ -55,7 +57,9 @@ test('the browser names and pins the HTTPS store, omits credentials/referrers, r
   const network = downloadLinkNetwork(
     async (url, init) => {
       calls.push({ url, init });
-      return url.endsWith('/peek') ? Response.json({ version: 1, kind: 'one-time' }) : new Response(bytes);
+      return url.endsWith('/peek')
+        ? Response.json({ version: 1, kind: 'one-time' })
+        : new Response(new Uint8Array(bytes).buffer);
     },
     relayCrypto,
     () => Date.parse(LINK_AT),
@@ -266,4 +270,18 @@ test('storage failures remain memory-only, and expiry actually drops the tab see
   expect(tab.read()).toBeUndefined();
   expect(notices).toBe(2);
   unsubscribe();
+});
+
+test('pairing returns the held seed only after the first-passkey screen has finished and reached machine home', async () => {
+  const { seed } = await fixture();
+  const tab = new DownloadLinkTab(undefined);
+  tab.seed(seed);
+  tab.pairing(0);
+  const held = tab.read();
+  expect(pendingDownloadAfterPair(held, 1, false)).toBe(false);
+  expect(pendingDownloadAfterPair(held, 0, true)).toBe(false);
+  expect(pendingDownloadAfterPair(held, 1, true)).toBe(true);
+  tab.pairing();
+  expect(pendingDownloadAfterPair(tab.read(), 1, true)).toBe(false);
+  expect(pendingDownloadAfterPair(undefined, 1, true)).toBe(false);
 });

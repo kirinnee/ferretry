@@ -5,7 +5,7 @@ import { OpenDownloadLink, LOST_DOWNLOAD } from '../../../../app/features/regist
 import { LinkInstallSheet } from '../../../../app/features/registries/link-install-sheet.tsx';
 import { DownloadLinkTab } from '../../../../app/lib/download-link-tab.ts';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
-import { RegistryLinkOpenedSchema, formatLinkFragment, LINK_GONE_SENTENCE } from '../../../../contract/wire/index.ts';
+import { RegistryLinkOpenedSchema, LINK_GONE_SENTENCE } from '../../../../contract/wire/index.ts';
 import { linkWorld } from '../../../support/worker/links.ts';
 import { fakeClient } from '../support/registry-client.ts';
 import { installPreview } from '../support/registry-views.ts';
@@ -86,7 +86,6 @@ async function fixture(
     },
   };
   const props = {
-    fragment: formatLinkFragment(seed),
     tab,
     network,
     defaultStore: undefined,
@@ -96,6 +95,7 @@ async function fixture(
     onPair: () => {},
     onClose: () => {},
   };
+  tab.seed(seed);
   const view = await mount(<OpenDownloadLink {...props} />);
   await settle();
   return {
@@ -200,8 +200,7 @@ test('delivery can be retried from page memory and reload resumes by id only, wi
   expect(r.fetches).toBe(1);
   expect(r.fake.calls.filter(call => call.path.endsWith('/open'))).toHaveLength(2);
   await r.view.unmount();
-  const { fragment: _fragment, ...resumeProps } = r.props;
-  const resumed = await mount(<OpenDownloadLink {...resumeProps} />);
+  const resumed = await mount(<OpenDownloadLink {...r.props} />);
   await settle();
   expect(text()).toContain('Your copy is ready');
   await click(button('Continue review'));
