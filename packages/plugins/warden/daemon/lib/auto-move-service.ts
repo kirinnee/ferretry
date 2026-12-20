@@ -609,10 +609,13 @@ export class WardenAutoMoveService {
     named: string,
     config: WardenConfig,
   ): Promise<{ readonly agent: string; readonly note?: string; readonly reading?: string }> {
+    const facts = await this.ports.facts();
+    if (!facts.runtimes.some(runtime => runtimeNamed(runtime, source.agent)))
+      throw new Error(`the source login ${source.agent} is unknown, so no move or resume is allowed`);
     const choice = chooseFailoverTarget({
       source,
       named,
-      facts: await this.ports.facts(),
+      facts,
       targets: config.autoMove.targets,
       minHeadroomPercent: config.autoMove.minHeadroomPercent,
     });
@@ -1308,8 +1311,11 @@ export class WardenAutoMoveService {
    */
   private async proposalBecause(proposal: MoveProposal): Promise<string> {
     if (proposal.trigger !== 'verdict') return TRIGGER_WORDS[proposal.trigger](proposal.from);
-    const kept = sessionMemory(await this.load(), proposal.sessionId).proposed;
-    return kept?.from === proposal.from && kept.because !== undefined ? kept.because : verdictWords(proposal.from);
+    const memory = await this.load().catch(() => EMPTY_AUTO_MOVE_MEMORY);
+    const kept = sessionMemory(memory, proposal.sessionId).proposed;
+    return kept?.raiseKey === proposalKey(proposal) && kept?.because !== undefined
+      ? kept.because
+      : verdictWords(proposal.from);
   }
 
   /** Tell the ferret's lead (`lead-teller.ts`). A telling that fails never stops a move. `ownerFallback`: no lead, the owner's list. */

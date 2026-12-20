@@ -558,7 +558,8 @@ export class WardenReviveService {
       const why: ReviveRefusal = `refused:${changed}`;
       await this.refuse(planned.id, why);
       return {
-        state: { ...state, refused: { ...state.refused, [deathKey(planned)]: at } },
+        // The new end may share this timestamp. Let the next sweep judge and report it on its own merits.
+        state,
         action: {
           ...base,
           outcome: 'held',

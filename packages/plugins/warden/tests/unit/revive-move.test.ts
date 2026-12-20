@@ -47,6 +47,7 @@ function mover(
     readonly facts?: typeof fleet;
     /** The login the ferret is on now, as Ferrets records it. */
     readonly on?: string;
+    readonly ambiguousApproval?: boolean;
   } = {},
 ) {
   const ledger = options.ledger ?? { current: undefined };
@@ -79,7 +80,7 @@ function mover(
     approvals: async () => ({
       open: asks.open,
       rejected: false,
-      ...(asks.open === 0
+      ...(asks.open === 0 || options.ambiguousApproval
         ? {}
         : {
             approval: {
@@ -300,6 +301,27 @@ describe('the revive end to end: a login that cannot be moved to never means a r
     // Assert
     should(resumed).deepEqual(['s1']);
     should(result.revived.has('s1')).equal(true);
+  });
+
+  it('should resume nothing when Ferrets names A but the runtime catalog has no A', async () => {
+    // Arrange: the session identity still matches, but nothing establishes its source login.
+    const unknown = facts({ runtimes: [], credentials: [], tools: [tool('claude', true)] });
+
+    // Act
+    const { resumed, result } = await sweep(mover({ facts: unknown }));
+
+    // Assert
+    should(resumed).deepEqual([]);
+    should(result.actions.map(action => action.outcome)).deepEqual(['held']);
+  });
+
+  it('should resume nothing when no target exists and an approval has an ambiguous identity', async () => {
+    // Act
+    const { resumed, result } = await sweep(mover({ facts: alone, asks: { open: 1 }, ambiguousApproval: true }));
+
+    // Assert
+    should(resumed).deepEqual([]);
+    should(result.actions[0]?.detail).containEql('could not be checked');
   });
 });
 
