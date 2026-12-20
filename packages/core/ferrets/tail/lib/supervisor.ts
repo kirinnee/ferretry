@@ -8,8 +8,8 @@
  *   - `up`: link the mirror (resume by version), then attach every ferret the roster names.
  *   - anything else: unlink. What was mirrored stays readable; nothing is asked of a host that is not there.
  *
- * Link changes and roster changes run ONE AT A TIME, in the order they happened, so a return that arrives while the roster is
- * being applied can never interleave with it.
+ * Link and roster changes schedule their wishes in order. Actual attachments and detaches run one at a time PER FERRET,
+ * so an outgoing file that takes time to drain holds only its own ferret. Link catch-up is tracked independently too.
  */
 import type { BusPeer, ProcessState } from '@ferretry/kernel/contract/bus';
 import type { Cancel } from '@ferretry/kernel/contract';
@@ -48,44 +48,71 @@ export interface TailSupervisor {
 export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
   /** The mirror's desired set, kept even while the host is down. The mirror replays it on each link. */
   const told = new Map<string, string>();
+  const lanes = new Map<string, Promise<void>>();
+  const linking = new Set<Promise<void>>();
   let stopped = false;
   let chain: Promise<void> = Promise.resolve();
-  const then = (work: () => Promise<void>): void => {
+  const then = (work: () => void): void => {
     chain = chain.then(() => (stopped ? undefined : work())).catch(() => undefined);
   };
 
-  const reconcile = async (): Promise<void> => {
+  const serial = (ferret: string, work: () => Promise<unknown>): void => {
+    const run = async (): Promise<void> => {
+      if (!stopped) await work();
+    };
+    // A new lane starts now: the mirror learns the desired file before a reconnect replays its set.
+    const prior = lanes.get(ferret);
+    const done = (prior === undefined ? run() : prior.then(run)).catch(() => undefined);
+    lanes.set(ferret, done);
+    void done.then(() => {
+      if (lanes.get(ferret) === done) lanes.delete(ferret);
+    });
+  };
+
+  const reconcile = (): void => {
     const wanted = new Map(deps.roster.list().map(item => [item.ferretId, item]));
     for (const ferret of [...told.keys()].filter(held => !wanted.has(held))) {
       if (stopped) return;
       told.delete(ferret);
-      await deps.mirror.detach(ferret);
+      serial(ferret, () => deps.mirror.detach(ferret));
     }
     for (const item of wanted.values()) {
       if (stopped) return;
       const signature = `${item.harness}\0${item.file}`;
       if (told.get(item.ferretId) === signature) continue;
-      // Marked first: a change heard while this runs is applied after it, never in the middle of it.
+      // Marked first: a later wish queues behind this ferret's operation, independently of the other lanes.
       told.set(item.ferretId, signature);
-      await deps.mirror.attach(item.ferretId, item.harness, item.file);
+      serial(item.ferretId, () => deps.mirror.attach(item.ferretId, item.harness, item.file));
     }
   };
 
   const stopListening = deps.roster.onChange(() => then(reconcile));
   return {
     onState: state =>
-      then(async () => {
+      then(() => {
         if (state !== 'up') {
           deps.mirror.unlink();
           return;
         }
         // Whole or not, the link is up: a ferret the roster names is attached either way, and one that could not be caught up, or
         // that the host did not take, is tried again by the mirror itself (it remembers the attachment).
-        await reconcile();
+        reconcile();
         if (stopped) return;
-        await deps.mirror.link(deps.peer());
+        const done = deps.mirror.link(deps.peer()).then(
+          () => undefined,
+          () => undefined,
+        );
+        linking.add(done);
+        void done.then(() => linking.delete(done));
       }),
-    settled: () => chain,
+    settled: async () => {
+      for (;;) {
+        const heard = chain;
+        await heard;
+        await Promise.all([...lanes.values(), ...linking]);
+        if (heard === chain && lanes.size === 0 && linking.size === 0) return;
+      }
+    },
     stop: () => {
       stopped = true;
       stopListening();

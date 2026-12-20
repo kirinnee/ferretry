@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { BusPeer } from '@ferretry/kernel/contract/bus';
 import type { TailsApi } from '../../../tail/lib/api.ts';
 import { createTailMirror } from '../../../tail/lib/mirror.ts';
-import { nextId, settle, tailRig } from './support.ts';
+import { line, memoryFiles, nextId, settle, tailRig } from './support.ts';
 import type { TailMirror } from '../../../tail/lib/mirror.ts';
 import { type RosterItem, createTailSupervisor } from '../../../tail/lib/supervisor.ts';
 
@@ -232,19 +232,177 @@ test('stop fences already queued up and roster work', async () => {
   expect(log).toEqual(['unlink']);
 });
 
-test('stop during a reconcile prevents its next attachment and reconnect', async () => {
-  const { log, mirror, supervisor, setRoster } = rig();
+test('stop during an attachment fences its queued file change and reconnect', async () => {
+  const { log, mirror, supervisor, setRoster, change } = rig();
   const gate = Promise.withResolvers<void>();
   mirror.attach = async id => {
     log.push(`attach ${id}`);
     await gate.promise;
     return null;
   };
-  setRoster([item('oak'), item('elm')]);
+  setRoster([item('oak')]);
   supervisor.onState('up');
   await settle();
+  change([item('oak', '/f/next')]);
+  await settle();
+  supervisor.onState('up');
   supervisor.stop();
   gate.resolve();
   await supervisor.settled();
-  expect(log).toEqual(['attach oak', 'unlink']);
+  expect(log).toEqual(['attach oak', 'link', 'unlink']);
+});
+
+test('a healthy roster addition starts while another ferret drains its outgoing path', async () => {
+  const files = memoryFiles();
+  const pending = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const old = '/demo/outgoing.jsonl';
+  const next = '/demo/incoming.jsonl';
+  const fresh = '/demo/healthy.jsonl';
+  const host = tailRig({
+    files: {
+      ...files,
+      read: async (file, from, max) => {
+        if (file === old && max === 0) {
+          started.resolve();
+          await pending.promise;
+        }
+        return files.read(file, from, max);
+      },
+    },
+  });
+  files.append(old, line('old'));
+  files.append(next, line('new'));
+  files.append(fresh, line('healthy'));
+  const conn = await host.connect();
+  const mirror = createTailMirror({ clock: host.time, newId: nextId });
+  let wanted = [item('oak', old, 'fake')];
+  let changed = () => {};
+  const supervisor = createTailSupervisor({
+    mirror,
+    peer: () => conn.peer,
+    roster: {
+      list: () => wanted,
+      onChange: listener => {
+        changed = listener;
+        return () => {};
+      },
+    },
+  });
+  supervisor.onState('up');
+  await supervisor.settled();
+  wanted = [item('oak', next, 'fake'), item('elm', fresh, 'fake')];
+  changed();
+  await started.promise;
+  await host.time.advance(1_000);
+  await settle();
+  const healthyStarted = files.watched.get(fresh)?.size ?? 0;
+  pending.resolve();
+  await supervisor.settled();
+  supervisor.stop();
+  await host.host.stop();
+  expect(healthyStarted).toBe(1);
+});
+
+test('one pending detach does not hold a healthy attachment and settled joins them both', async () => {
+  const { mirror, supervisor, change, setRoster, log } = rig();
+  const gate = Promise.withResolvers<void>();
+  mirror.detach = async id => {
+    log.push(`detach ${id}`);
+    await gate.promise;
+  };
+  setRoster([item('oak')]);
+  supervisor.onState('up');
+  await supervisor.settled();
+  change([item('elm')]);
+  let settled = false;
+  const done = supervisor.settled().then(() => {
+    settled = true;
+  });
+  await settle();
+  const attached = log.includes('attach elm claude-code /f/elm');
+  const joined = !settled;
+  gate.resolve();
+  await done;
+  supervisor.stop();
+  expect(attached).toBe(true);
+  expect(joined).toBe(true);
+});
+
+test('an unanswered link does not hold live roster work and settled still joins the link', async () => {
+  const { mirror, supervisor, change, log } = rig();
+  const gate = Promise.withResolvers<boolean>();
+  mirror.link = async () => {
+    log.push('link');
+    return await gate.promise;
+  };
+  supervisor.onState('up');
+  await settle();
+  change([item('elm')]);
+  let settled = false;
+  const done = supervisor.settled().then(() => {
+    settled = true;
+  });
+  await settle();
+  const attached = log.includes('attach elm claude-code /f/elm');
+  const joined = !settled;
+  gate.resolve(true);
+  await done;
+  supervisor.stop();
+  expect(attached).toBe(true);
+  expect(joined).toBe(true);
+});
+
+test('one ferret keeps file changes in order while another lane proceeds', async () => {
+  const { mirror, supervisor, change, setRoster, log } = rig();
+  const gate = Promise.withResolvers<void>();
+  mirror.attach = async (id, _harness, file) => {
+    log.push(`attach ${id} ${file}`);
+    if (file === '/f/first') await gate.promise;
+    return null;
+  };
+  setRoster([item('oak', '/f/first')]);
+  supervisor.onState('up');
+  await settle();
+  change([item('oak', '/f/second'), item('elm')]);
+  await settle();
+  change([item('oak', '/f/third'), item('elm')]);
+  await settle();
+  expect(log).toEqual(['attach oak /f/first', 'link', 'attach elm /f/elm']);
+  gate.resolve();
+  await supervisor.settled();
+  expect(log.slice(-2)).toEqual(['attach oak /f/second', 'attach oak /f/third']);
+  supervisor.stop();
+});
+
+test('a rejected attachment ends only its lane and later wishes still run', async () => {
+  const { mirror, supervisor, change, setRoster, log } = rig();
+  mirror.attach = async (id, _harness, file) => {
+    log.push(`attach ${id} ${file}`);
+    if (file === '/f/refused') throw new Error('invented attach failure');
+    return null;
+  };
+  setRoster([item('oak', '/f/refused')]);
+  supervisor.onState('up');
+  await supervisor.settled();
+  change([item('oak', '/f/retry'), item('elm')]);
+  await supervisor.settled();
+  expect(log).toEqual(['attach oak /f/refused', 'link', 'attach oak /f/retry', 'attach elm /f/elm']);
+  supervisor.stop();
+});
+
+test('a synchronous control failure does not hold the next state change', async () => {
+  const { mirror, log } = rig();
+  const supervisor = createTailSupervisor({
+    mirror,
+    peer: () => {
+      throw new Error('invented missing peer');
+    },
+    roster: { list: () => [], onChange: () => () => {} },
+  });
+  supervisor.onState('up');
+  supervisor.onState('stopped');
+  await supervisor.settled();
+  expect(log).toEqual(['unlink']);
+  supervisor.stop();
 });
