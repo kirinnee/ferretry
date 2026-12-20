@@ -3,9 +3,6 @@ import { SecretStoreError } from './types.ts';
 /** Where the vault key can rest. `file` is `state/vault/vault.key`; the other two are an operating system's own keychain. */
 export type KeyLocation = 'file' | 'macos-keychain' | 'secret-service';
 
-/** What `config/vault.yaml` `key:` asks for. `auto` (the default) moves the key into a keychain where there is one. */
-export type KeySetting = 'auto' | 'file' | 'keychain';
-
 /**
  * One place the vault key can be kept (read / write / describe). The key travels as the text the key file has always
  * held (base64 of 32 bytes, no newline); an adapter changes the spelling for its own store (macOS keeps hex) but never

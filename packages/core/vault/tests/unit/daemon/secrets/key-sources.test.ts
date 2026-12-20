@@ -41,16 +41,9 @@ describe('the key source helpers', () => {
 describe('the vault key row of fy doctor', () => {
   const report = (found: Awaited<ReturnType<Parameters<typeof keyDoctor>[0]>>) => keyDoctor(async () => found)();
 
-  test('a keychain is ok; a file chosen by the owner is ok; a file with no keychain warns in the exact words', async () => {
+  test('a keychain is ok; a file warns in the exact words', async () => {
     expect(
-      await report({
-        location: 'secret-service',
-        rule: 'vault.key.moved',
-        protects: 'key: the Secret Service keyring',
-      }),
-    ).toMatchObject({ state: 'ok' });
-    expect(
-      await report({ location: 'file', rule: 'config/vault.yaml key: file', protects: 'key: file' }),
+      await report({ location: 'secret-service', rule: 'born in the keychain', protects: 'key: the Secret Service keyring' }),
     ).toMatchObject({ state: 'ok' });
     const warning = await report({
       location: 'file',
@@ -61,10 +54,7 @@ describe('the vault key row of fy doctor', () => {
     expect(warning?.detail).toContain('(no keychain program on this machine)');
   });
 
-  test('a move that did not complete says why; a key that cannot be located fails', async () => {
-    expect(await report({ location: 'file', rule: 'x', protects: 'p', problem: 'a sentence' })).toMatchObject({
-      state: 'warn',
-    });
+  test('a key that cannot be located fails', async () => {
     expect(
       await keyDoctor(async () => {
         throw new Error("can't open: damaged");

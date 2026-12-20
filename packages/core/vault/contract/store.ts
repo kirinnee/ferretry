@@ -61,19 +61,6 @@ export const VaultKeyFile = defineState({
   mode: 0o600,
 });
 
-/**
- * `state/vault/vault.key.moved`: written when the key was moved into a keychain (and the key file removed). It holds only
- * the place (`macos-keychain` or `secret-service`), never the key; with it present a keychain that does not answer is
- * a refusal, never "no key".
- */
-export const VaultKeyMovedFile = defineState({
-  name: 'vault-key-moved',
-  path: 'vault.key.moved',
-  store: 'secret',
-  format: 1,
-  mode: 0o600,
-});
-
 /** Today's key-file text check: base64 of exactly {@link VAULT_KEY_BYTES} bytes, trailing whitespace ignored. */
 export function isVaultKeyText(text: string): boolean {
   const raw = text.trim();

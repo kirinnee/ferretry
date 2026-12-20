@@ -26,7 +26,6 @@ import {
   MintsFile,
   VaultFile,
   VaultKeyFile,
-  VaultKeyMovedFile,
   VaultLimitsFile,
   VaultPort,
 } from './contract/index.ts';
@@ -274,20 +273,12 @@ export default definePlugin({
   },
   /** Never reached by a ferret, through any root: the sealed secrets and the key that opens them (`PrivacyDecl`). */
   privacy: {
-    private: ['vault.key', 'vault.key.moved', 'vault.json', 'mints.json'],
+    private: ['vault.key', 'vault.json', 'mints.json'],
   },
   data: {
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast Gate, Asks and Ferrets use for a typed config def
     config: [VaultConfigFile as ConfigDef<any>, VaultLimitsFile as ConfigDef<any>],
-    state: [
-      VaultFile,
-      VaultKeyFile,
-      VaultKeyMovedFile,
-      MintsFile,
-      InputRequestFiles,
-      InputAnswersCursorFile,
-      ScriptRecordFile,
-    ],
+    state: [VaultFile, VaultKeyFile, MintsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
     publishes: [SecretsChanged, HoldsChanged],
     subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },

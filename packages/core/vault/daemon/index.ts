@@ -36,8 +36,8 @@ import { KernelSecretChildRunner } from './adapters/secrets/kernel-secret-child-
 import { FileSecretDocumentStore } from './adapters/secrets/file-secret-document-store.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import { keychainFinder } from './adapters/secrets/keychain-finder.ts';
-import { placedKeyFiles, vaultOpensWith } from './adapters/secrets/placed-key-files.ts';
-import { type KeyMove, KeyPlacement } from './lib/secrets/key-placement.ts';
+import { placedKeyFiles } from './adapters/secrets/placed-key-files.ts';
+import { KeyPlacement } from './lib/secrets/key-placement.ts';
 import { keyDoctor } from './lib/secrets/key-doctor.ts';
 import { FileSecretKey, WebCryptoSecretCipher } from './adapters/secrets/webcrypto-secret-cipher.ts';
 import { buildInputs } from './inputs.ts';
@@ -107,23 +107,19 @@ const PHONE_APPROVAL_RAISERS: readonly string[] = ['browsers', 'terminals'];
 export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
-    const rawFiles = kernelSealedFiles(kernel.state);
+    const sealedFiles = kernelSealedFiles(kernel.state);
     // Where the key rests (a keychain where there is one, the file otherwise): the store, the cipher and every sealed
     // document read "the key file" through this and follow the key with no change of their own.
     const placement = new KeyPlacement({
-      files: rawFiles,
+      files: sealedFiles,
       keychain: keychainFinder({
         paths: kernel.paths,
         spawn: kernel.spawn,
         daemonId: kernel.identity.daemonId,
         now: () => kernel.clock.nowMs(),
       }),
-      setting: () => kernel.config.file(VaultConfigFile)?.key ?? 'auto',
-      verify: async keyText => await vaultOpensWith(rawFiles, keyText),
-      moved: move => void auditKeyMove(move),
-      now: () => kernel.clock.nowMs(),
     });
-    const files = placedKeyFiles(rawFiles, placement);
+    const files = placedKeyFiles(sealedFiles, placement);
     const store = new FileSecretDocumentStore(files);
     const key = new FileSecretKey(files);
     const cipher = new WebCryptoSecretCipher(key);
@@ -232,21 +228,6 @@ export default implementDaemon(manifest, {
           subject: name,
           outcome,
           detail: { action, plugin },
-        });
-      } catch {
-        // see above
-      }
-    };
-
-    // The key's move leaves a `secrets.changed` record: where it went (a place name), never the key. The log reports its own failures.
-    const auditKeyMove = async (move: KeyMove): Promise<void> => {
-      try {
-        await ctx.needs.gate.audit({
-          event: auditKind('secrets.changed'),
-          actor: { kind: 'host' },
-          subject: 'vault.key',
-          outcome: 'succeeded',
-          detail: { action: move.action === 'moved' ? 'key-moved' : 'key-moved-back', from: move.from, to: move.to },
         });
       } catch {
         // see above

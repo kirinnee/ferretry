@@ -1,4 +1,4 @@
-import { defineConfig } from '@ferretry/kernel/contract';
+import { defineConfig, neverLoosens } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /**
@@ -15,17 +15,10 @@ import { z } from 'zod';
  * names a credential), and the last good version stays in effect.
  *
  * A recipe is injected only when EVERY secret it names is one the caller explicitly asked for, so adding or widening
- * one can never hand a child a secret it did not ask for: no recipe loosens spend or authority. `key:` is the one
- * setting that can loosen (it picks where the vault key rests), and `file` is held for the owner.
+ * one can never hand a child a secret it did not ask for: nothing here loosens spend or authority.
  */
 export const VaultConfigSchema = z.strictObject({
   secretEnvironment: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u), z.string()).default({}),
-  /**
-   * Where the vault key rests. `auto` (the default) moves it into the system keychain where there is one and keeps it in
-   * `state/vault/vault.key` where there is none; `keychain` asks for the same and says so; `file` keeps (or brings back)
-   * the key beside the store. Choosing `file` is a LOOSENING: the state folder alone would then open the store again.
-   */
-  key: z.enum(['auto', 'file', 'keychain']).default('auto'),
 });
 export type VaultConfig = z.infer<typeof VaultConfigSchema>;
 
@@ -33,10 +26,5 @@ export const VaultConfigFile = defineConfig({
   file: 'vault.yaml',
   schema: VaultConfigSchema,
   axis: 'configure',
-  loosens: (before, after) =>
-    after.key === 'file' && (before?.key ?? 'auto') !== 'file'
-      ? [
-          'The vault key would rest in a file beside the store again, so a copy of the state folder alone would open every secret.',
-        ]
-      : [],
+  loosens: neverLoosens,
 });

@@ -340,31 +340,28 @@ store unattended, so a ferret's sign-in never stalls on a prompt.
 | Secret Service (GNOME Keyring, KWallet) | `/usr/bin/secret-tool` (or the Nix / Homebrew path)            | `secret-tool store … service ferretry-vault daemon <id>` reads the key from **stdin**; `lookup` prints it                                      |
 | the file                                | none                                                           | today's `state/vault/vault.key`, `0600`                                                                                                        |
 
-The key is **never in an argument, an environment variable or a log**, and no route returns it. `config/vault.yaml`
-`key: auto | file | keychain` picks the rule (default `auto`). Choosing `file` is a **loosening** (the state folder
-alone would open the store again), so it is held for the owner like any other ([config-files.md](config-files.md));
-once confirmed the key is written back to the file, read back, and the marker is removed. The keychain item is not
-deleted for you: remove the `ferretry-vault` item yourself if you want no second copy.
+The key is **never in an argument, an environment variable or a log**, and no route returns it.
 
-**The move is one-time, marked and retry-safe.** A key found in the file is written to the keychain, **read back and
-compared**, the store is **opened with the read-back key**, `vault.key.moved` (the place, never the key) is written, and
-only then is `vault.key` removed. Any failure leaves the file and the store opening from it; a failed move is tried
-again after five minutes. A keychain that already holds a **different** key is never overwritten. The key is the same
-key, so nothing is re-sealed. A new key on a machine with a keychain is made straight into it.
+**Where a key is born is where it stays.** A **new** store's key is born in the keychain when the machine has one, and in
+`state/vault/vault.key` when it has none. Nothing is moved afterwards, in either direction, and nothing is converted: a
+key already in its file stays there when a keychain appears later. There is no setting to choose (the machine decides
+once, at birth) and no marker file. A keychain that already holds a key this daemon did not write is never written
+over, and one that will not take the key (it does not read back) refuses the birth rather than falling back to the file.
 
-**Damaged is not empty.** Once `vault.key.moved` is there, a keychain that does not answer (locked, unreachable,
-gone, or a machine with no such keychain) is "can't open: the key is in … and it did not answer (…)" — never "empty",
-never a silent new key. A keychain is used only once it has **answered a look** (found or not); a Linux box with
-`secret-tool` and no session bus is "no keychain" and the file keeps the key.
+**Damaged is not empty.** A store whose key is in neither place (the keychain is gone, locked or unreachable, or the key
+file was deleted) is refused with a plain sentence — "can't open: the store is here but its key is not where it was
+put. Nothing was changed. Move the state folder aside and set this machine up again" (or, for a keychain that did not
+answer, "can't open: the key is in … and it did not answer (…)") — never "empty", never a silent new key, never a
+fallback. A keychain is used only once it has **answered a look** (found or not); a Linux box with `secret-tool` and no
+session bus is "no keychain" and a new key is born in the file.
 
 **What `fy doctor` shows** (row `vault key`): where the key is and the rule that put it there, and for a file, the exact
 words _"key: file beside the store — protects against a stray copy of the store file only"_. (`fyd --check` is a
-stateless preflight by design and cannot read the state home, so the row is in the doctor report.) The move leaves a
-`secrets.changed` record with `detail.action: key-moved` (or `key-moved-back`) and the place — never the key.
+stateless preflight by design and cannot read the state home, so the row is in the doctor report.)
 
 **Declared gaps.** The keychain is asked on every use of the key (no key is held in memory between uses), so a locked
 or slow keychain slows or refuses vault reads rather than serving a stale copy; a daemon that cannot spawn
-`secret-tool` or `security` keeps the file. A keychain protects against a stray copy of the state folder, not against
+`secret-tool` or `security` is born a key in the file. A keychain protects against a stray copy of the state folder, not against
 a process of the same user asking the keychain. Real-program behaviour (`security -i`, `secret-tool`) is proved by the
 macOS and Linux CI jobs, not by the unit tests, which use a fake keychain.
 
