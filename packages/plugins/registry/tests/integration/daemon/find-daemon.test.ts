@@ -77,6 +77,23 @@ describe('Find in the daemon', () => {
       ['MCP Registry', 'public', 'ready'],
     ]);
     expect(second.items.map(item => item.name)).toEqual(['com.example/pdf', 'pdf-forms', 'pdf-tools']);
+    const opened = await Promise.all(
+      second.items.map(async item => (await fx.host.request('GET', `/v1/registry-find/${item.id}`)).json()),
+    );
+    expect(opened).toMatchObject([
+      {
+        item: { name: 'com.example/pdf' },
+        open: { sheet: 'public-item', list: 'mcp-registry', key: 'com.example/pdf' },
+      },
+      {
+        item: { name: 'pdf-forms' },
+        open: { sheet: 'shared-item', publisher: fx.daemonId, registryId: registry, version: 1 },
+      },
+      {
+        item: { name: 'pdf-tools' },
+        open: { sheet: 'shared-item', publisher: fx.daemonId, registryId: registry, version: 1 },
+      },
+    ]);
   });
 
   it('should refuse a cursor it did not issue', async () => {

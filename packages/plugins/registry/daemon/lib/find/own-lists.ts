@@ -20,19 +20,21 @@ const held = (
   id: string,
   name: string,
   type: FindListSource['type'],
+  publisher: string,
   entries: readonly RegistryFindEntry[],
-): FindListSource => ({ id, name, type, page: async () => ({ entries }) });
+): FindListSource => ({ id, name, type, publisher, page: async () => ({ entries }) });
 
 const published = (kind: string): RegistryFindEntry['kind'] | undefined =>
   REGISTRY_PUBLISHED_KINDS.find(known => known === kind);
 
 export async function findOwnLists(deps: FindOwnDeps): Promise<FindOwnLists> {
-  const [{ registries }, { installs }] = await Promise.all([deps.registries(), deps.installs()]);
+  const [{ publisher, registries }, { installs }] = await Promise.all([deps.registries(), deps.installs()]);
   const mine = registries.map(registry =>
     held(
       registry.id,
       registry.name,
       'yours',
+      publisher,
       registry.items.flatMap(item => {
         const kind = published(item.kind);
         if (kind === undefined || item.withdrawnAt !== undefined) return [];
@@ -49,16 +51,20 @@ export async function findOwnLists(deps: FindOwnDeps): Promise<FindOwnLists> {
     const held = newest.get(match);
     if (held === undefined || held.version < provenance.version) newest.set(match, provenance);
   }
-  const others = new Map<string, { name: string; entries: RegistryFindEntry[] }>();
+  const others = new Map<string, { name: string; publisher: string; entries: RegistryFindEntry[] }>();
   for (const provenance of newest.values()) {
     const kind = published(provenance.kind);
     if (kind === undefined || own.has(provenance.registryId)) continue;
-    const list = others.get(provenance.registryId) ?? { name: provenance.registryName, entries: [] };
+    const list = others.get(provenance.registryId) ?? {
+      name: provenance.registryName,
+      publisher: provenance.publisher,
+      entries: [],
+    };
     list.entries.push({ key: provenance.itemId, kind, name: provenance.name, version: String(provenance.version) });
     others.set(provenance.registryId, list);
   }
   return {
-    sources: [...mine, ...[...others].map(([id, list]) => held(id, list.name, 'joined', list.entries))],
+    sources: [...mine, ...[...others].map(([id, list]) => held(id, list.name, 'joined', list.publisher, list.entries))],
     installed: [...newest].map(([match, provenance]) => ({ match, version: String(provenance.version) })),
   };
 }

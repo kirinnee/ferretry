@@ -72,6 +72,10 @@ One search over many lists, one page at a time: `GET /v1/registry-find` (`q`, `k
 then starts-with, then text matches, with what is downloaded first. The answer names every list with its state:
 `ready`, `late` (the read is old or still running) or `failed`.
 
+`GET /v1/registry-find/:id` answers one row and where it opens: the `shared-item` sheet (publisher, registry, item,
+version) or the `public-item` one (list and the list's own key, an opaque name and never an address). A row the index
+no longer has is 404, and so is one of yours for a caller who may not read them.
+
 - **A search reads the index and nothing else.** The index is one SQLite cache (`find-index.sqlite`) on its own
   worker. A list is read in the background, each on its own, under limits of time, pages and rows, and replaces its
   old rows only once the whole read arrived. A file that cannot be opened or fails SQLite's check is removed and built

@@ -117,6 +117,7 @@ export function findIndexClient(ports: FindIndexClientPorts): FindIndexClient {
 
   return {
     search: operation('search'),
+    row: operation('row'),
     begin: operation('begin'),
     add: operation('add'),
     commit: operation('commit'),

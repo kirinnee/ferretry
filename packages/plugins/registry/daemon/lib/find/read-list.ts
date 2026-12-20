@@ -19,6 +19,8 @@ import { cleanLine } from './text.ts';
 /** A list with its id: the key its plugin took on the sources hook, or a registry's own id. */
 export interface FindListSource extends RegistryFindSource {
   readonly id: string;
+  /** Who signed this list's items, for a registry. */
+  readonly publisher?: string;
 }
 
 export interface FindReadLimits {
@@ -54,7 +56,8 @@ export function findRow(entry: unknown, head: FindListHead): FindIndexRow | unde
   const { key } = raw;
   const kind = REGISTRY_PUBLISHED_KINDS.find(known => known === raw.kind);
   const name = cleanLine(raw.name, REGISTRY_FIND_NAME_MAX_LENGTH);
-  if (typeof key !== 'string' || key === '' || key.length > REGISTRY_FIND_KEY_MAX_LENGTH) return undefined;
+  // The key is kept as the list wrote it (it is how the list is asked again), so one with anything hidden is refused.
+  if (typeof key !== 'string' || cleanLine(key, REGISTRY_FIND_KEY_MAX_LENGTH) !== key) return undefined;
   if (kind === undefined || name === undefined) return undefined;
   const summary = cleanLine(raw.summary, REGISTRY_FIND_SUMMARY_MAX_LENGTH);
   const version = cleanLine(raw.version, REGISTRY_FIND_VERSION_MAX_LENGTH);
@@ -95,6 +98,7 @@ export async function readFindList(
     id: source.id,
     name: cleanLine(source.name, LIST_NAME_MAX) ?? source.id.slice(0, LIST_NAME_MAX),
     type: source.type,
+    ...(source.publisher === undefined ? {} : { publisher: source.publisher }),
   };
   const generation = await ports.index.begin(head);
   const stop = new AbortController();

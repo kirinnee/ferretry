@@ -18,6 +18,7 @@ import type {
   FindIndexRow,
   FindListHead,
   FindPosition,
+  FindRowFound,
   FindSearch,
   FindStore,
   FindStoredList,
@@ -35,16 +36,17 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
   `CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL,
      live INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0,
-     failed INTEGER NOT NULL DEFAULT 0, read_at TEXT, note TEXT)`,
+     failed INTEGER NOT NULL DEFAULT 0, read_at TEXT, note TEXT, publisher TEXT)`,
   `CREATE TABLE IF NOT EXISTS items (list_id TEXT NOT NULL, generation INTEGER NOT NULL, item_id TEXT NOT NULL,
      kind TEXT NOT NULL, name TEXT NOT NULL, name_fold TEXT NOT NULL, sort TEXT NOT NULL, summary TEXT,
-     haystack TEXT NOT NULL, version TEXT, screens INTEGER NOT NULL, match TEXT NOT NULL)`,
+     haystack TEXT NOT NULL, version TEXT, screens INTEGER NOT NULL, match TEXT NOT NULL, key TEXT NOT NULL)`,
   'CREATE UNIQUE INDEX IF NOT EXISTS items_list ON items (list_id, generation, item_id)',
   'CREATE INDEX IF NOT EXISTS items_list_sort ON items (list_id, generation, sort, item_id)',
   'CREATE INDEX IF NOT EXISTS items_sort ON items (sort, item_id)',
   'CREATE INDEX IF NOT EXISTS items_kind ON items (kind, sort, item_id)',
   'CREATE INDEX IF NOT EXISTS items_name ON items (name_fold)',
   'CREATE INDEX IF NOT EXISTS items_match ON items (match)',
+  'CREATE INDEX IF NOT EXISTS items_id ON items (item_id)',
   'CREATE TABLE IF NOT EXISTS installed (match TEXT PRIMARY KEY, version TEXT NOT NULL) WITHOUT ROWID',
 ];
 
@@ -76,6 +78,19 @@ interface ItemRecord {
   readonly list_type: FindListHead['type'];
   readonly installed_version: string | null;
 }
+
+/** One stored row as a search, or a look by id, answers it. */
+const hitOf = (row: ItemRecord, installed: boolean): FindRowFound['hit'] => ({
+  id: row.item_id,
+  kind: row.kind,
+  name: row.name,
+  ...(row.summary === null ? {} : { summary: row.summary }),
+  ...(row.version === null ? {} : { version: row.version }),
+  screens: row.screens === 1,
+  list: { id: row.list_id, name: row.list_name, type: row.list_type },
+  installed,
+  ...(row.installed_version === null ? {} : { installedVersion: row.installed_version }),
+});
 
 interface ListRecord {
   readonly id: string;
@@ -207,18 +222,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
           if (after !== undefined && (group < after.group || (group === after.group && tier < after.tier))) continue;
           const resume = after !== undefined && group === after.group && tier === after.tier ? after : undefined;
           for (const row of tierRows(search, group, tier, resume, wanted - hits.length))
-            hits.push({
-              id: row.item_id,
-              kind: row.kind,
-              name: row.name,
-              ...(row.summary === null ? {} : { summary: row.summary }),
-              ...(row.version === null ? {} : { version: row.version }),
-              screens: row.screens === 1,
-              list: { id: row.list_id, name: row.list_name, type: row.list_type },
-              installed: group === 0,
-              ...(row.installed_version === null ? {} : { installedVersion: row.installed_version }),
-              at: { group, tier, sort: row.sort, id: row.item_id },
-            });
+            hits.push({ ...hitOf(row, group === 0), at: { group, tier, sort: row.sort, id: row.item_id } });
         }
       }
       return {
@@ -231,13 +235,31 @@ export function openFindStore(db: SqliteHandle): FindStore {
       };
     },
 
+    row: id => {
+      const row = db.query<ItemRecord & { readonly key: string; readonly publisher: string | null }>(
+        `SELECT i.item_id, i.kind, i.name, i.summary, i.version, i.screens, i.sort, i.list_id, i.key,
+                l.name AS list_name, l.type AS list_type, l.publisher, n.version AS installed_version
+           FROM items i INDEXED BY items_id CROSS JOIN lists l ON l.id = i.list_id AND l.live = i.generation
+           LEFT JOIN installed n ON n.match = i.match
+          WHERE i.item_id = ? AND l.gone = 0 LIMIT 1`,
+        [id],
+      )[0];
+      if (row === undefined) return undefined;
+      return {
+        hit: hitOf(row, row.installed_version !== null),
+        key: row.key,
+        ...(row.publisher === null ? {} : { publisher: row.publisher }),
+      };
+    },
+
     begin: list =>
       db.transaction(() => {
         db.run(
-          `INSERT INTO lists (id, name, type, next, pending) VALUES (?, ?, ?, 1, 1)
-           ON CONFLICT (id) DO UPDATE SET name = excluded.name, type = excluded.type, gone = 0,
+          `INSERT INTO lists (id, name, type, publisher, next, pending) VALUES (?, ?, ?, ?, 1, 1)
+           ON CONFLICT (id) DO UPDATE SET name = excluded.name, type = excluded.type, publisher = excluded.publisher,
+             gone = 0,
              next = lists.next + 1, pending = lists.next + 1`,
-          [list.id, list.name, list.type],
+          [list.id, list.name, list.type, list.publisher ?? null],
         );
         return db.query<{ next: number }>('SELECT next FROM lists WHERE id = ? LIMIT 1', [list.id])[0]?.next as number;
       }),
@@ -296,8 +318,8 @@ export function openFindStore(db: SqliteHandle): FindStore {
     const name = fold(row.name);
     db.run(
       `INSERT OR REPLACE INTO items
-         (list_id, generation, item_id, kind, name, name_fold, sort, summary, haystack, version, screens, match)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (list_id, generation, item_id, kind, name, name_fold, sort, summary, haystack, version, screens, match, key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         list,
         generation,
@@ -311,6 +333,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
         row.version ?? null,
         row.screens ? 1 : 0,
         row.match,
+        row.key,
       ],
     );
   }

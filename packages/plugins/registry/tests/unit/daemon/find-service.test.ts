@@ -27,7 +27,16 @@ const list = (
   id: string,
   type: FindListSource['type'],
   entries: () => readonly ReturnType<typeof entry>[],
-): FindListSource => ({ id, name: id, type, page: async () => ({ entries: entries() }) });
+  publisher?: string,
+): FindListSource => ({
+  id,
+  name: id,
+  type,
+  ...(publisher === undefined ? {} : { publisher }),
+  page: async () => ({ entries: entries() }),
+});
+const PUBLISHER = `fy_daemon_${'D'.repeat(43)}`;
+const ITEM = `itm_${'C'.repeat(22)}`;
 
 function rig() {
   const { index, store } = memoryIndex();
@@ -108,8 +117,8 @@ describe('a search', () => {
     expect(first.items.map(item => item.name)).toEqual(['a', 'b']);
     const cursor = first.next as string;
     expect(await names({ limit: '2', cursor })).toEqual(['c']);
-    for (const bad of [{ cursor, q: 'a' }, { cursor: 'nonsense' }])
-      await expect(service.search(ask(bad), true)).rejects.toThrow(FindCursorRefused);
+    const bads: Record<string, string>[] = [{ cursor, q: 'a' }, { cursor: 'nonsense' }];
+    for (const bad of bads) await expect(service.search(ask(bad), true)).rejects.toThrow(FindCursorRefused);
   });
 
   test('refuses a cursor from before the index was built again', async () => {
@@ -130,6 +139,63 @@ describe('a search', () => {
     store.add('x', generation, [{ key: 'k', kind: 'mcp', name: 'two\nlines', screens: false, match: 'public:k' }]);
     store.commit('x', generation, '2026-12-19T20:00:00Z');
     expect(await names()).toEqual(['notes']);
+  });
+});
+
+describe('one row', () => {
+  const idOf = async (service: RegistryFindService, name: string): Promise<string> =>
+    (await service.search(ask({ q: name }), true)).items[0]?.id as string;
+
+  test('opens a registry’s item by its reference and a public one by list and key', async () => {
+    const { service, world } = rig();
+    world.lists = [
+      list('mcp-registry', 'public', () => [entry('pdf')]),
+      list(
+        `cat_${'T'.repeat(22)}`,
+        'joined',
+        () => [entry(ITEM, '4'), { ...entry(`itm_${'E'.repeat(22)}`), name: 'plain' }],
+        PUBLISHER,
+      ),
+    ];
+    await service.refresh();
+    expect((await service.open(await idOf(service, 'pdf'), true))?.open).toEqual({
+      sheet: 'public-item',
+      list: 'mcp-registry',
+      key: 'pdf',
+    });
+    const shared = { sheet: 'shared-item', publisher: PUBLISHER, registryId: `cat_${'T'.repeat(22)}` } as const;
+    expect((await service.open(await idOf(service, ITEM), true))?.open).toEqual({
+      ...shared,
+      itemId: ITEM,
+      version: 4,
+    });
+    expect((await service.open(await idOf(service, 'plain'), true))?.open).toEqual({
+      ...shared,
+      itemId: `itm_${'E'.repeat(22)}`,
+    });
+  });
+
+  test('has nothing to open when its reference is not whole', async () => {
+    const { service } = rig();
+    await service.refresh();
+    // The rig's own list carries no publisher.
+    const found = await service.open(await idOf(service, 'notes'), true);
+    expect(found?.item.name).toBe('notes');
+    expect(found && 'open' in found).toBe(false);
+  });
+
+  test('is not there when unknown, when yours and unreadable to the caller, or when its row is refused', async () => {
+    const { service, store } = rig();
+    await service.refresh();
+    const mine = await idOf(service, 'notes');
+    expect(await service.open(`fit_${'z'.repeat(22)}`, true)).toBeUndefined();
+    expect(await service.open(mine, false)).toBeUndefined();
+    const generation = store.begin({ id: 'x', name: 'x', type: 'public' });
+    store.add('x', generation, [{ key: 'k', kind: 'mcp', name: 'two\nlines', screens: false, match: 'public:k' }]);
+    store.commit('x', generation, '2026-12-19T20:00:00Z');
+    const bad = store.search({ q: 'two', installedOnly: false, includeYours: true, limit: 1 });
+    if (bad.stale) throw new Error('stale');
+    expect(await service.open(bad.hits[0]?.id as string, true)).toBeUndefined();
   });
 });
 

@@ -142,6 +142,33 @@ describe('a search', () => {
   });
 });
 
+describe('one row by its id', () => {
+  test('carries its key and its registry’s publisher, and says whether it is downloaded', () => {
+    const store = storeAt();
+    fill(store, PUBLIC, [row('pdf', { summary: 's', version: '2' })]);
+    fill(store, { ...MINE, publisher: 'me' }, [row('notes')]);
+    store.setInstalled([{ match: 'public:pdf', version: '1' }]);
+    const [pdf, notes] = ask(store).hits;
+    expect(store.row(pdf?.id as string)).toEqual({
+      key: 'pdf',
+      hit: {
+        id: pdf?.id as string,
+        kind: 'mcp',
+        name: 'pdf',
+        summary: 's',
+        version: '2',
+        screens: false,
+        list: { id: PUBLIC.id, name: PUBLIC.name, type: 'public' },
+        installed: true,
+        installedVersion: '1',
+      },
+    });
+    expect(store.row(notes?.id as string)).toMatchObject({ publisher: 'me', hit: { installed: false } });
+    store.retain([MINE.id]);
+    expect(store.row(pdf?.id as string)).toBeUndefined();
+  });
+});
+
 describe('a list being read again', () => {
   test('keeps answering from the old copy until the new one is whole', () => {
     const store = storeAt();
