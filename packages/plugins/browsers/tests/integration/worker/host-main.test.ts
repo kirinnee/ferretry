@@ -336,6 +336,28 @@ describe('browser host — each real port', () => {
     expect(await ports.debuggerUrl(await ports.freePort(), signal)).toBeUndefined();
   });
 
+  test('a debugger probe takes no answer that is not JSON, is too large, or arrives after a stop', async () => {
+    const ports = hostPorts();
+    const bodies = [
+      'not json',
+      'x'.repeat(70_000),
+      JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/x' }),
+    ];
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(bodies.shift() ?? '') });
+    try {
+      const signal = new AbortController().signal;
+      expect(await ports.debuggerUrl(server.port as number, signal)).toBeUndefined();
+      expect(await ports.debuggerUrl(server.port as number, signal)).toBeUndefined();
+      // Already stopped: nothing is asked of the port at all.
+      const stopped = new AbortController();
+      stopped.abort();
+      expect(await ports.debuggerUrl(server.port as number, stopped.signal)).toBeUndefined();
+      expect(bodies).toHaveLength(1);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   test('a debugger probe that is never answered ends when it is stopped, and ends on its own deadline', async () => {
     const ports = hostPorts();
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Promise<Response>(() => undefined) });
