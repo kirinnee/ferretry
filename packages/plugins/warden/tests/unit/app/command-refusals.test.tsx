@@ -18,7 +18,7 @@ test('Activity keeps the masked refusal and Allow once together, sends only its 
   const refused = row();
   let rows = [refused, row('used'), { ...row('expired'), until: 5 }];
   const calls: string[] = [];
-  const factory = (async daemon => {
+  const factory = (async (daemon: Parameters<WardenClientFactory>[0]) => {
     expect(daemon.daemonId).toBe(connection.daemonId);
     return {
       commandRefusals: async () => rows,
