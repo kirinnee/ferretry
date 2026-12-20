@@ -70,8 +70,8 @@ const Saved = z.strictObject({ url: z.string().min(1), daemonId: z.string().min(
 
 /** The folder under the home that holds the host's key and `link.json`. */
 export const tailsLinkFolder = (home: string): string => `${home}/state/tails-link`;
-/** The Tail host's own state folder on this machine: the same place `fyd tails` keeps it under a daemon. */
-export const tailsStateFolder = (home: string): string => `${home}/state/tails`;
+/** Where the linked host keeps its tail log: a folder of the LINK, never `state/tails`, which this machine's own daemon's Tail host holds. */
+export const tailsStateFolder = (home: string): string => `${tailsLinkFolder(home)}/tails`;
 
 const USAGE =
   'Usage: fyd tails link <code> --url <daemon address> --fingerprint <daemon id> [--name <this machine>]\n' +
@@ -175,8 +175,10 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     clock: ports.clock,
     say: line => ports.say(`tails link: ${line}`),
     stopped: ports.stopped(),
-    runner: onConnected =>
-      new HostLink({
+    runner: onConnected => {
+      // Said once per reason: a daemon that is away, or refuses, is asked again for as long as it takes.
+      let said: string | undefined;
+      const walking = new HostLink({
         crypto: ports.crypto,
         clock: ports.clock,
         daemonId: daemonId,
@@ -189,10 +191,21 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
         ],
         onConnected: transport => onConnected(transport),
         onState: state => {
-          if (state.state === 'linked') ports.say(`linked to the daemon (${state.carrier})`);
-          else if (state.state === 'waiting') ports.say(`not linked: ${state.sentence}`);
+          if (state.state !== 'waiting' || state.sentence === said) return;
+          said = state.sentence;
+          ports.say(`not linked: ${state.sentence}`);
         },
-      }),
+      });
+      return {
+        start: () => walking.start(),
+        stop: () => walking.stop(),
+        welcomed: () => {
+          said = undefined;
+          walking.welcomed();
+          ports.say('linked to the daemon (direct)');
+        },
+      };
+    },
   });
 }
 

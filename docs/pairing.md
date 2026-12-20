@@ -673,7 +673,10 @@ a code that, when redeemed, registers the redeemer's key as a **linked host** wi
 what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
 
 1. **Mint.** `fy pair --host` prints a command and a code. The command carries this daemon's address, the code and its fingerprint (the QR's facts), so
-   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server.
+   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server. **GAP: another machine cannot link yet.** The
+   host link has no relay dial, and the daemon takes direct connections from its own machine only, so with such an address the command says that in one
+   sentence, shows no code and exits with a failure. The command and code are printed when the daemon publishes an address another machine can dial.
+   A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
 2. **Redeem.** On the other machine that command (`fyd tails link <code> --url … --fingerprint …`) makes the host generate an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
    same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is

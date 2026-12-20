@@ -186,8 +186,12 @@ export class HostRegistry {
     return link === undefined ? undefined : `${link.host}.${link.incarnation}`;
   }
 
-  /** A link was admitted: the host's last link moves and the log says so. */
+  /** The refusal each host was last answered, so one that keeps walking back is recorded once per reason, not per try. */
+  readonly #refusals = new Map<string, string>();
+
+  /** A host's hello was accepted: its last link moves and the log says so. */
   async linked(id: string): Promise<void> {
+    this.#refusals.delete(id);
     await this.#serial(async () => {
       const table = await this.#table();
       const host = table.get(id);
@@ -206,7 +210,8 @@ export class HostRegistry {
   /** A hello the daemon refused (another build, another identity): recorded, so the owner sees why a host is not linking. */
   async refused(id: string, reason: string): Promise<void> {
     const host = (await this.#table().catch(() => undefined))?.get(id);
-    if (host === undefined) return;
+    if (host === undefined || this.#refusals.get(id) === reason) return;
+    this.#refusals.set(id, reason);
     await this.#record('host.linked', linkedHostActor(host), host.name, { reason }, 'refused');
   }
 

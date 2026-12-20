@@ -16,6 +16,7 @@
  * WHAT A PLUGIN KEEPS is not the engine but the registry's one peer per host for the daemon's life (`ForwardingPeer`): with no
  * welcomed link a call is refused `closed` at once, never queued; `up` is said only after the welcome went out.
  */
+import { milliseconds } from '@ferretry/std';
 import {
   BUS_LIMITS,
   BUS_PROTOCOL,
@@ -32,7 +33,7 @@ import type { HostLinkAdmitter } from '../../../contract/host-link.ts';
 import type { Clock } from '../../../contract/ports/clock.ts';
 import type { PluginId } from '../../../contract/ids.ts';
 import type { LinkDispatch } from '../../../contract/session.ts';
-import { BusEngine, type EngineMethod, type RawHandler } from '../../../bus/index.ts';
+import { BusEngine, type EngineMethod, type RawHandler, type SizedTransport } from '../../../bus/index.ts';
 import { closedPeer } from '../../hosted/lib/closed-peer.ts';
 import { confineHostMethods } from '../../hosted/lib/grants.ts';
 import { TAILS } from '../../hosted/lib/kinds.ts';
@@ -42,6 +43,9 @@ import { createLinkDispatch } from './daemon-end.ts';
 
 /** The host methods the grant `tails.link` allows: the daemon masks for a host that must never hold a secret in the clear. */
 export const LINK_HOST_METHODS: readonly HostMethodName[] = Object.freeze(['redaction.mask']);
+
+/** How long a refused host has to read the refusal and close, before the daemon closes its link itself. */
+export const REFUSAL_LINGER_MS = 5_000;
 
 /** The registry name of the process a linked host runs: `tails@<hostId>`. */
 export const linkedKind = (hostId: string): ProcessKind => `tails@${hostId}` as ProcessKind;
@@ -81,6 +85,32 @@ interface Linked {
   engine: BusEngine | undefined;
   /** The same bus once its welcome went out: what the peer speaks through, and what "up" means. */
   welcomed: BusEngine | undefined;
+}
+
+/**
+ * The link's transport, not closing on a refusal it has only just written: a session that ends drops what it had not sent
+ * yet, and the host would never hear why. The host closes as soon as it reads it; this close is the backstop for one that
+ * does not.
+ */
+function lettingRefusalArrive(
+  transport: SizedTransport<HostToProcessFrame>,
+  clock: Clock,
+): SizedTransport<HostToProcessFrame> {
+  let refused = false;
+  return {
+    send: frame => {
+      if (frame.t === 'refused') refused = true;
+      return transport.send(frame);
+    },
+    measure: frame => transport.measure(frame),
+    onFrame: listener => transport.onFrame(listener),
+    onDrain: listener => transport.onDrain(listener),
+    onClosed: listener => transport.onClosed(listener),
+    close: closed => {
+      if (refused) clock.after(milliseconds(REFUSAL_LINGER_MS), () => transport.close(closed));
+      else transport.close(closed);
+    },
+  };
 }
 
 export function createHostLinks(options: HostLinksOptions): HostLinks {
@@ -125,7 +155,7 @@ export function createHostLinks(options: HostLinksOptions): HostLinks {
       let ended = false;
       const engine: BusEngine = new BusEngine({
         side: 'host',
-        transport,
+        transport: lettingRefusalArrive(transport, options.clock),
         clock: options.clock,
         admit: async hello => {
           const verdict = await admission()?.hello(open, hello);

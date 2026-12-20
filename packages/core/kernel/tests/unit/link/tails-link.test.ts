@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { milliseconds } from '@ferretry/std';
+import { BUS_CLOSE_SENTENCES, HELLO_REFUSALS } from '../../../contract/bus/index.ts';
 import type { BuildHash, BusPayload, HostedProgram, HostedProgramFactory } from '../../../contract/bus/index.ts';
 import type { Redaction } from '../../../contract/bound.ts';
 import type { PluginId } from '../../../contract/ids.ts';
@@ -213,7 +215,7 @@ describe('reading the words after `tails link`', () => {
 
   test('puts the key and the Tail host log in two folders under the home', () => {
     expect(tailsLinkFolder(HOME)).toBe(`${HOME}/state/tails-link`);
-    expect(tailsStateFolder(HOME)).toBe(`${HOME}/state/tails`);
+    expect(tailsStateFolder(HOME)).toBe(`${HOME}/state/tails-link/tails`);
   });
 });
 
@@ -277,7 +279,7 @@ describe('`fyd tails link`', () => {
 
     // Act
     const running = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId, '--name', 'build box']));
-    await until(() => isUp(registry), 'the host linked');
+    await until(() => isUp(registry) && said.includes('linked to the daemon (direct)'), 'the host linked');
     stop();
     const code = await running;
 
@@ -297,14 +299,83 @@ describe('`fyd tails link`', () => {
     expect(program.events).toEqual(['start', 'stop']);
     expect(dials.length).toBeGreaterThanOrEqual(2);
     expect(said).toContain('Paired. This machine is now a linked host of that daemon.');
-    expect(said.some(line => line.startsWith('linked to the daemon (direct)'))).toBe(true);
+  });
+
+  test('a daemon that refuses the hello is walked back to again and again, and the reason is said once', async () => {
+    // Arrange: a host on another build than the daemon.
+    const { ports, said, rig, registry, stop, dials, program } = await world();
+
+    // Act
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        build: 'f'.repeat(64) as BuildHash,
+        clock: rig.clock,
+      }),
+    );
+    for (let step = 0; step < 600 && dials.length < 5; step += 1) {
+      await rig.clock.advance(milliseconds(500));
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    stop();
+    await running;
+
+    // Assert: one pairing dial and four tries at least, one sentence for them all. Never welcomed, so never started.
+    expect(program.events).toEqual(['stop']);
+    expect(dials.length).toBeGreaterThanOrEqual(5);
+    expect(said.filter(line => line === `tails link: ${HELLO_REFUSALS['host-build-mismatch']}`)).toHaveLength(1);
+    expect(said.filter(line => line === `not linked: ${BUS_CLOSE_SENTENCES.refused}`)).toHaveLength(1);
+    expect(said).not.toContain('linked to the daemon (direct)');
+    expect(isUp(registry)).toBe(false);
+  });
+
+  test('starts the program at the first welcome, not before, and only once across a dropped link', async () => {
+    // Arrange: the daemon is not there for the first tries.
+    const { ports, rig, program, stop, links } = await world();
+    let away = false;
+    const connections: ReturnType<typeof rig.connect>[] = [];
+    const dial = async () => {
+      if (away) return undefined;
+      const connection = rig.connect();
+      connections.push(connection);
+      return connection.carrier;
+    };
+    await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], { dial, stopped: async () => {} }));
+    const beforeAnyWelcome = [...program.events];
+    program.events.length = 0;
+    connections.length = 0;
+    away = true;
+
+    // Act
+    const running = runTailsLink(ports([], { dial, clock: rig.clock }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const whileAway = [...program.events];
+    away = false;
+    const step = async (done: () => boolean) => {
+      for (let at = 0; at < 600 && !done(); at += 1) {
+        await rig.clock.advance(milliseconds(500));
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    };
+    await step(() => program.events.includes('start'));
+    const dialled = connections.length;
+    connections.at(-1)?.drop();
+    await step(() => connections.length > dialled);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    stop();
+    await running;
+
+    // Assert
+    expect(beforeAnyWelcome).toEqual(['stop']);
+    expect(whileAway).toEqual([]);
+    expect(program.events).toEqual(['start', 'stop']);
+    links.stop();
   });
 
   test('a host that paired before links again from what it kept, with no code', async () => {
     // Arrange
     const { ports, rig, registry, stop, machine, program } = await world();
     const pair = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]));
-    await until(() => isUp(registry), 'the first link');
+    await until(() => isUp(registry) && program.events.length === 1, 'the first link');
     stop();
     await pair;
     await until(() => !isUp(registry), 'the first link ending');
@@ -313,7 +384,7 @@ describe('`fyd tails link`', () => {
 
     // Act
     const running = runTailsLink(ports([], { stopped: () => again }));
-    await until(() => isUp(registry), 'the second link');
+    await until(() => isUp(registry) && program.events.length === 3, 'the second link');
     stopAgain();
 
     // Assert
@@ -342,7 +413,7 @@ describe('`fyd tails link`', () => {
 
     // Act
     const running = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]));
-    await until(() => isUp(registry), 'the host linked');
+    await until(() => program.events.includes('start'), 'the program started');
     const context = program.context();
     const masked = await context?.host('mask-1' as never, 'redaction.mask', { ferret: 'f', texts: ['x'] } as never);
     context?.announce('tails.registers', {});
