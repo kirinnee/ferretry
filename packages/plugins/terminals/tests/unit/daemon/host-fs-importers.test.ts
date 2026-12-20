@@ -34,9 +34,10 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/cgroups/host-facts.ts',
         'daemon/adapters/cgroups/proc-placements.ts',
         'daemon/adapters/cgroups/service-weights.ts',
-        // Reads only a held child's own pid, start and exit numbers, and stats its output and pipe, in its private folder.
+        // Reads current/generations/identity/pid/start/exit metadata (at most 256 bytes) and pinned out.jsonl windows
+        // (64 KiB) after StatePort checks its generation folder; never opens err.log.
         'daemon/adapters/held-pipes/files.ts',
-        // Reads only `/proc/<pid>/stat` of a held child, to tell an ended process from a running one.
+        // Reads only numeric `/proc/<pid>/stat`: missing means gone; unreadable or malformed means unknown.
         'daemon/adapters/held-pipes/process-proof.ts',
         'daemon/adapters/jobs/executable-identity.ts',
         'daemon/adapters/jobs/harness-ancestry.ts',

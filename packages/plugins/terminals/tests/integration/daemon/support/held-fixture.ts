@@ -50,7 +50,7 @@ export const realClock = {
   },
 } as unknown as Clock;
 export const hostProof: ProcessProof = new HostProcessProof();
-export const ECHO_CHILD = join(import.meta.dir, '..', 'fixtures', 'echo-child.ts');
+const ECHO_CHILD = join(import.meta.dir, '..', 'fixtures', 'echo-child.ts');
 export interface Held {
   readonly root: string;
   readonly ferret: FerretId;

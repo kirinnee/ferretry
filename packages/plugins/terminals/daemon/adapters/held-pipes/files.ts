@@ -25,7 +25,10 @@ export class HeldFiles {
     return this.state.pathOf(this.tree, `${name}/${file}`);
   }
 
-  async create(ferret: string, generation: string): Promise<Result<string, 'no-folder' | 'no-pipe'>> {
+  async create(
+    ferret: string,
+    generation: string,
+  ): Promise<Result<string, 'no-folder' | 'no-pipe' | 'generation-limit'>> {
     try {
       const folder = await this.state.stat(this.tree, ferret);
       if (folder === undefined) await this.state.createPrivateDirectory(this.tree, ferret);
@@ -37,7 +40,7 @@ export class HeldFiles {
       if (previous.length > MAX_GENERATIONS || previous.some(token => !GENERATION.test(token))) return err('no-folder');
       const remaining: string[] = [];
       for (const token of previous) if (!(await this.#clean(`${ferret}/${token}`))) remaining.push(token);
-      if (remaining.length >= MAX_GENERATIONS) return err('no-folder');
+      if (remaining.length >= MAX_GENERATIONS) return err('generation-limit');
       const name = `${ferret}/${generation}`;
       // Reserve BEFORE mkdir: a daemon killed at any later step still accounts for the directory it might leave.
       await this.state.write(this.tree, [...remaining, generation].join('\n') as never, `${ferret}/generations`);
@@ -110,6 +113,8 @@ export class HeldFiles {
     return (await lstat(this.path(name, HELD_FILES.input)).catch(() => undefined))?.isFIFO() === true;
   }
   async output(name: string): Promise<HeldOutput> {
+    if ((await this.state.stat(this.tree, name))?.kind !== 'directory')
+      throw new Error('output folder is not a directory');
     const handle = await open(
       this.path(name, HELD_FILES.output),
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,

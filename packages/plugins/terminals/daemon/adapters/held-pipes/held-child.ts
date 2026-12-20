@@ -1,13 +1,14 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
+import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import type { HeldPipe, HeldPipeLimits, HeldPipeRecord } from '../../../contract/held-pipes.ts';
 import { HELD_FILES } from '../../lib/held-pipes/launch-line.ts';
 import type { HeldFiles } from './files.ts';
 import { Follower, type HeldOutput } from './follower.ts';
-import { HeldWriter, WriterRefused } from './writer.ts';
+import { type HeldWriter, WriterRefused } from './writer.ts';
 
 export interface ProcessProof {
   startOf(pid: number): Promise<number | undefined>;
+  gone(pid: number, start: number): Promise<boolean>;
 }
 export interface HeldChildDeps {
   readonly clock: Clock;
@@ -66,19 +67,26 @@ export class HeldChild implements HeldPipe {
     this.#follower.stop();
     this.writer?.close();
   }
-  async stop(): Promise<void> {
+  async stop(): Promise<Result<void, 'still-running'>> {
     await this.deps.endPane();
-    // The pane's process group receives the hangup. No numeric pid is ever signalled here.
-    await this.#look();
-    this.detach();
-    if (!this.#ended) this.#end(null);
+    this.writer?.close();
+    for (let waited = 0; waited <= this.deps.limits.stopGraceMs + 1_000; waited += 25) {
+      await this.#look();
+      if (this.#ended || (await this.deps.proof.gone(this.pid, this.start))) {
+        if (!this.#ended) this.#end((await this.deps.files.number(this.name, HELD_FILES.exit)) ?? null);
+        this.detach();
+        return ok(undefined);
+      }
+      await this.deps.clock.sleep(milliseconds(25));
+    }
+    return err('still-running');
   }
   async #look(): Promise<void> {
     if (this.#ended || this.#detached || this.#looking) return;
     this.#looking = true;
     try {
       // A stale exit file is irrelevant while this generation's process is proved live.
-      if ((await this.deps.proof.startOf(this.pid)) === this.start) return;
+      if (!(await this.deps.proof.gone(this.pid, this.start))) return;
       const status = await this.deps.files.number(this.name, HELD_FILES.exit);
       if (status !== undefined) {
         this.#end(status);

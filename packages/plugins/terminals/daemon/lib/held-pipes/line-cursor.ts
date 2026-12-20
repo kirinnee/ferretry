@@ -12,7 +12,7 @@ export interface CursorStep {
 export class LineCursor {
   #offset: number;
   #length = 0;
-  #parts: Uint8Array[] = [];
+  #buffer = new Uint8Array(0);
 
   constructor(
     offset: number,
@@ -37,24 +37,25 @@ export class LineCursor {
       const newline = piece.indexOf(10, from);
       const end = newline < 0 ? piece.length : newline;
       this.#length += end - from;
-      if (this.#length <= this.maxLine) this.#parts.push(piece.slice(from, end));
-      else this.#parts = [];
+      if (this.#length <= this.maxLine) {
+        if (this.#buffer.length < this.#length) {
+          const buffer = new Uint8Array(Math.min(this.maxLine, Math.max(this.#length, 1024, this.#buffer.length * 2)));
+          buffer.set(this.#buffer);
+          this.#buffer = buffer;
+        }
+        this.#buffer.set(piece.subarray(from, end), this.#length - (end - from));
+      } else this.#buffer = new Uint8Array(0);
       if (newline < 0) break;
       const offset = this.#offset + this.#length + 1;
       if (this.#length > this.maxLine) records.push({ kind: 'oversize', from: this.#offset, offset });
       else {
         const bytes = new Uint8Array(this.#length + 1);
-        let at = 0;
-        for (const part of this.#parts) {
-          bytes.set(part, at);
-          at += part.length;
-        }
-        bytes[at] = 10;
+        bytes.set(this.#buffer.subarray(0, this.#length));
+        bytes[this.#length] = 10;
         records.push({ kind: 'lines', bytes, offset });
       }
       this.#offset = offset;
       this.#length = 0;
-      this.#parts = [];
       from = end + 1;
     }
     const lines = records.filter(

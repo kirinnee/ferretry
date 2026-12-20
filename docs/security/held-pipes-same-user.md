@@ -17,14 +17,19 @@ malformed proc proof never proves a process live; a readable live incarnation ta
 pane of that generation prevents a second launch even when startup proof is not yet available.
 
 Lifecycle actions share one queue per ferret. Stops and kills verify the current generation, exact pane id and full session
-name immediately before asking tmux to end that pane. Terminals never signals the agent through a numeric pid. The pane's
-process group receives the hangup; there is no numeric proof-then-signal PID reuse window in this path. tmux session names
+name immediately before asking tmux to end that pane. The tmux-side condition and pane end run in one server request.
+The owning shell traps HUP/TERM: it re-reads this generation's start mark immediately before TERM, waits the configured grace,
+re-proves before KILL, then waits and records the status. Shells can reap children internally: parenthood alone does not pin
+a pid. A tiny start-mark-read-to-signal PID reuse race remains in the shell; there is no pidfd binding. The daemon itself
+never signals a numeric agent pid. stop returns still-running when it cannot prove the generation ended; an unreadable proc
+entry is unknown, not proof of death, and cannot authorize a replacement. tmux session names
 hash the complete, case-sensitive ferret id and include the generation; exact lookup never accepts a shorter prefix.
 
 The writer is a single Bun worker exec'd by util-linux `flock --no-fork --nonblock`. It opens only a real FIFO, with
 `O_NOFOLLOW | O_NONBLOCK`. A competing lock returns `writer-busy` before a writable handle is returned. Cancellation ends the
 lock holder itself. FIFO retries are nonblocking, so parent loss remains observable: a daemon SIGKILL also ends a stalled
-worker and releases its lock. A new worker writes a newline fence before any message.
+worker and releases its lock. A new worker writes a newline fence before any message. The daemon retains a bounded queue and sends at most one 4096-byte
+chunk until its actual FIFO drain is acknowledged, so cancellation cannot leave a large buffered stdin write behind.
 
 Input reservations count bytes actually still waiting to enter the FIFO. Only worker acknowledgements of successful write
 byte counts release them. A message is waiting until all its bytes are handed over; outstanding bytes become in doubt when
@@ -40,13 +45,19 @@ oversize line holds only a byte count until its newline arrives. Output is never
 
 Old generations are cleaned only by known names, after checking their plain private directory. Kernel removal checks every
 parent below the configured home and refuses links; it never follows a final link. A refused cleanup leaves its directory.
-At four retained generation directories a new launch refuses, bounding accumulation rather than deleting unfamiliar entries.
+A bounded generation-reservation file is written before directory creation, so a crash cannot leave an unaccounted directory.
+At four uncleanable reservations a new launch refuses generation-limit, identifying the ferret folder for owner cleanup.
 An already attached reader pins its output file, so cleanup cannot erase its unread output.
 
 **Declared gap: other processes of the same account.** Private modes keep other accounts out, not other processes with the
 same uid, including the agent's tools. They can read transcripts, forge pipe input, replace metadata or swap a path between
 its validation and use. No sandbox prevents those actions. Directory validation and unlink are separate operations; the
 same-account race remains. The daemon never reads the stderr file as text.
+
+**Descendant gap.** The shell stops and proves the direct agent process. An agent should stop its own descendants; a grandchild
+that ignores the pane hangup and survives its parent can remain. This layer does not walk or signal an unproven process tree.
+The test fixture demonstrates that case and explicitly releases its own grandchild. Tree-wide lifetime enforcement belongs
+to the ferret placement/cgroup layer.
 
 **Platform and home gaps.** This is Linux only; macOS remains off pending the measured pipe and service-lifetime brief.
 Kernel removal preserves a configured symlink at `FY_HOME` itself. Existing metadata and exclusive-directory operations still

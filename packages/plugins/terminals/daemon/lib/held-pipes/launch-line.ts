@@ -23,6 +23,7 @@ export function shellWord(word: string): string {
 const CHILD = [
   'DIR=$1',
   'shift',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
   'START=$(read -r STAT <"/proc/$$/stat" || exit 70; REST=${STAT##*) }; set -- $REST; shift 19; printf "%s" "$1")',
   '[ -n "$START" ] || exit 70',
   'printf "%s\\n" "$START" >"$DIR/start"',
@@ -30,19 +31,38 @@ const CHILD = [
   'exec "$@"',
 ].join('; ');
 
+/** The owning shell survives pane HUP long enough to stop and collect its direct child. */
+const STOP = [
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
+  'prove_child() { ACTUAL=$(read -r STAT <"/proc/$CHILD/stat" 2>/dev/null || exit 1; REST=${STAT##*) }; set -- $REST; case "$1" in Z|X|x) exit 1;; esac; shift 19; printf "%s" "$1"); [ -n "$EXPECTED" ] && [ "$ACTUAL" = "$EXPECTED" ]; }',
+  'write_exit() { printf "%s\\n" "$STATUS" >"$DIR/exit.tmp" && mv "$DIR/exit.tmp" "$DIR/exit"; }',
+  'stop_child() { trap "" HUP TERM; [ -n "$CHILD" ] || exit 0; read -r EXPECTED <"$DIR/start" || EXPECTED=; if prove_child; then kill -TERM "$CHILD" 2>/dev/null; fi; LEFT=$GRACE; while [ "$LEFT" -gt 0 ] && prove_child; do sleep 0.05; LEFT=$((LEFT - 1)); done; if prove_child; then kill -KILL "$CHILD" 2>/dev/null; fi; wait "$CHILD"; STATUS=$?; write_exit; exit 0; }',
+  'CHILD=',
+  'trap stop_child HUP TERM',
+].join('; ');
+
 /** sh retains the pane's pty; only the child redirects all stdio. No daemon persistence is needed after starting the pane. */
-export function launchLine(directory: string, argv: readonly string[], generation = 'initial'): string {
+export function launchLine(
+  directory: string,
+  argv: readonly string[],
+  generation = 'initial',
+  stopGraceMs = 2_000,
+): string {
   if (argv.length === 0) throw new Error('a held child needs a command');
   return [
     'umask 077',
     `DIR=${shellWord(directory)}`,
+    `GRACE=${Math.ceil(stopGraceMs / 50)}`,
+    STOP,
     `[ -p "$DIR/in" ] && [ ! -L "$DIR/in" ] || exit ${PIPE_REFUSED_STATUS}`,
     `printf '%s %s\\n' ${shellWord(generation)} "$TMUX_PANE" >"$DIR/identity.tmp" && mv "$DIR/identity.tmp" "$DIR/identity"`,
     'exec 3<>"$DIR/in"',
     `sh -c ${shellWord(CHILD)} held-child "$DIR" ${argv.map(shellWord).join(' ')} <&3 3<&- >>"$DIR/out.jsonl" 2>>"$DIR/err.log" & CHILD=$!`,
     'wait "$CHILD"',
     'STATUS=$?',
-    'echo "$STATUS" >"$DIR/exit.tmp" && mv "$DIR/exit.tmp" "$DIR/exit"',
+    'CHILD=',
+    'trap - HUP TERM',
+    'write_exit',
   ].join('; ');
 }
 

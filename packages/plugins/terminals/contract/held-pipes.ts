@@ -22,7 +22,11 @@ export type HeldPipeRecord =
   | { readonly kind: 'lines'; readonly bytes: Uint8Array; readonly offset: number }
   | { readonly kind: 'oversize'; readonly from: number; readonly offset: number };
 
-/** write never waits; only queued bytes are accepted. kill and stop end the generation-owned pane. stderr stays empty. */
+/**
+ * write never waits; only queued bytes are accepted. stderr stays empty. This port stops only the agent it started.
+ * The ACP runner MUST place that agent in the ferret's own slice and end that slice to collect its descendants.
+ * The owning shell re-proves its child before signals; a small proc-read-to-signal PID reuse race remains (no pidfd).
+ */
 export interface HeldPipe extends Omit<ChildHandle, 'stdout'> {
   /** Unique per launch, stable after reattachment. Include it in request ids and durable resume records. */
   readonly generation: string;
@@ -30,8 +34,8 @@ export interface HeldPipe extends Omit<ChildHandle, 'stdout'> {
   records(): AsyncIterable<HeldPipeRecord>;
   /** Stops following and writing; the child itself is left running. A later daemon reattaches. */
   detach(): void;
-  /** Ends the child and its pane. */
-  stop(): Promise<void>;
+  /** Ends the child and its pane. Refuses if the generation is still live or its death cannot be proved. */
+  stop(): Promise<Result<void, 'still-running'>>;
 }
 
 export type HeldPipeRefusal =
@@ -40,6 +44,7 @@ export type HeldPipeRefusal =
   | 'no-pipe'
   | 'not-started'
   | 'writer-busy'
+  | 'generation-limit'
   | 'no-tmux'
   | 'unsupported';
 
@@ -71,6 +76,8 @@ export interface HeldPipeLimits {
   readonly maxLineBytes: number;
   readonly startDeadlineMs: number;
   readonly watchEveryMs: number;
+  /** The parent's TERM grace before KILL, also when the daemon disappears during a stop. */
+  readonly stopGraceMs: number;
 }
 
 export const HELD_PIPE_LIMITS: HeldPipeLimits = {
@@ -85,4 +92,5 @@ export const HELD_PIPE_LIMITS: HeldPipeLimits = {
   startDeadlineMs: 5_000,
   /** How often an end of the child (its exit file) is looked for, in ms. */
   watchEveryMs: 250,
+  stopGraceMs: 2_000,
 };

@@ -43,7 +43,8 @@ describe('launchLine', () => {
     should(line).containEql('$DIR/start');
     should(line).containEql(`$DIR/${HELD_FILES.pid}`);
     should(line).containEql('wait "$CHILD"');
-    should(line).endWith('mv "$DIR/exit.tmp" "$DIR/exit"');
+    should(line).containEql('mv "$DIR/exit.tmp" "$DIR/exit"');
+    should(line).endWith('write_exit');
   });
 
   it('should quote a folder and an argument that hold spaces and quotes, never splitting them', () => {

@@ -3,15 +3,32 @@ import { procStatStartTicks } from '../../lib/protocol/process-incarnation.ts';
 import { parseProcStat } from '../session/processes/process-tree.ts';
 import type { ProcessProof } from './held-child.ts';
 
-/** A single readable proc stat proves both incarnation and liveness. No older mark substitutes for missing proof. */
+type Proof = { kind: 'live'; start: number } | { kind: 'gone' } | { kind: 'unknown' };
+/** A single readable proc stat proves incarnation and liveness. Missing permission or malformed data proves neither. */
 export class HostProcessProof implements ProcessProof {
   constructor(private readonly procRoot = '/proc') {}
-  async startOf(pid: number): Promise<number | undefined> {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
-    const stat = await readFile(`${this.procRoot}/${pid}/stat`, 'utf8').catch(() => undefined);
-    if (stat === undefined) return undefined;
+  async #read(pid: number): Promise<Proof> {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return { kind: 'unknown' };
+    let stat: string;
+    try {
+      stat = await readFile(`${this.procRoot}/${pid}/stat`, 'utf8');
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return { kind: code === 'ENOENT' || code === 'ESRCH' ? 'gone' : 'unknown' };
+    }
     const parsed = parseProcStat(stat);
-    if (parsed === undefined || parsed.state === 'Z' || parsed.state === 'X') return undefined;
-    return procStatStartTicks(stat);
+    const start = procStatStartTicks(stat);
+    if (parsed === undefined || start === undefined || !/^[RSDTtZXxKWPI]$/u.test(parsed.state))
+      return { kind: 'unknown' };
+    if (parsed.state === 'Z' || parsed.state === 'X' || parsed.state === 'x') return { kind: 'gone' };
+    return { kind: 'live', start };
+  }
+  async startOf(pid: number): Promise<number | undefined> {
+    const proof = await this.#read(pid);
+    return proof.kind === 'live' ? proof.start : undefined;
+  }
+  async gone(pid: number, start: number): Promise<boolean> {
+    const proof = await this.#read(pid);
+    return proof.kind === 'gone' || (proof.kind === 'live' && proof.start !== start);
   }
 }

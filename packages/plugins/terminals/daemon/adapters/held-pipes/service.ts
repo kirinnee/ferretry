@@ -48,7 +48,7 @@ export class HeldPipes implements HeldPipesApi {
   }
   async #launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>> {
     if (!this.supported) return err('unsupported');
-    if (await this.#alive(launch.ferret)) return err('already-running');
+    if (await this.#blocksLaunch(launch.ferret)) return err('already-running');
     const command = launch.command[0];
     const program = command.includes('/')
       ? isAbsolute(command)
@@ -66,7 +66,11 @@ export class HeldPipes implements HeldPipesApi {
         newSessionArguments({
           session,
           cwd: launch.cwd,
-          command: ['sh', '-c', launchLine(folder.value, [program, ...launch.command.slice(1)], generation)],
+          command: [
+            'sh',
+            '-c',
+            launchLine(folder.value, [program, ...launch.command.slice(1)], generation, this.limits.stopGraceMs),
+          ],
         }),
       )
       .catch(() => undefined);
@@ -74,7 +78,7 @@ export class HeldPipes implements HeldPipesApi {
     for (let waited = 0; waited < this.limits.startDeadlineMs; waited += 25) {
       const pid = await this.files.number(name, HELD_FILES.pid);
       const start = await this.files.number(name, HELD_FILES.start);
-      const pane = await this.#pane(launch.ferret, generation);
+      const pane = await this.files.pane(name, generation);
       if (pid !== undefined && start !== undefined && pane !== undefined) {
         const child = await this.#child(launch.ferret, generation, pid, start, pane, 0);
         return child === undefined ? err('writer-busy') : ok(child);
@@ -86,6 +90,7 @@ export class HeldPipes implements HeldPipesApi {
   }
 
   reattach(ferret: FerretId, generation: string, offset: number): Promise<Result<HeldPipe | undefined, 'writer-busy'>> {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError('invalid held-pipe offset');
     return this.#serial(ferret, async () => {
       if ((await this.files.current(ferret)) !== generation) return ok(undefined);
       const name = `${ferret}/${generation}`;
@@ -107,7 +112,15 @@ export class HeldPipes implements HeldPipesApi {
     const pid = await this.files.number(name, HELD_FILES.pid);
     const start = await this.files.number(name, HELD_FILES.start);
     if (pid !== undefined && start !== undefined && (await this.proof.startOf(pid)) === start) return true;
-    // An interrupted launch may not have written its pid yet. Its exact generation's pane prevents replacement.
+    return false;
+  }
+  async #blocksLaunch(ferret: FerretId): Promise<boolean> {
+    const generation = await this.files.current(ferret);
+    if (generation === undefined) return false;
+    const name = `${ferret}/${generation}`;
+    const pid = await this.files.number(name, HELD_FILES.pid);
+    const start = await this.files.number(name, HELD_FILES.start);
+    if (pid !== undefined) return start === undefined || !(await this.proof.gone(pid, start));
     return (await this.#pane(ferret, generation)) !== undefined;
   }
   async #child(
@@ -180,6 +193,16 @@ export class HeldPipes implements HeldPipesApi {
   }
   async #endPane(ferret: FerretId, generation: string, pane: string | undefined): Promise<void> {
     if (pane === undefined || !(await this.#owns(ferret, generation, pane))) return;
-    await this.tmux.execute(killPaneArguments(pane)).catch(() => undefined);
+    // The condition and kill execute in one tmux server, even if a previous server disappeared between requests.
+    await this.tmux
+      .execute([
+        'if-shell',
+        '-F',
+        '-t',
+        pane,
+        `#{==:#{session_name},${this.#session(ferret, generation)}}`,
+        killPaneArguments(pane).join(' '),
+      ])
+      .catch(() => undefined);
   }
 }
