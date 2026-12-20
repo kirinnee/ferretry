@@ -457,3 +457,50 @@ describe('the Tail host: its channels', () => {
     expect(rig.settled.map(event => event.result.result)).toEqual(['unknown', 'unknown']);
   });
 });
+
+test('concurrent attaches acknowledge the newest file and watch it once', async () => {
+  const rig = tailRig();
+  const { peer } = await rig.connect();
+  const first = attach(peer);
+  const second = attach(peer, 'oak', '/h/elm.jsonl');
+  expect((await first).ok && (await second).ok).toBe(true);
+  await catchUp();
+  expect(rig.files.watched.get('/h/elm.jsonl')?.size ?? 0).toBe(1);
+  expect(rig.files.watched.get(FILE)?.size ?? 0).toBe(0);
+  await rig.host.stop();
+});
+
+test('a detach retry joins cleanup before a new attach can create its live stream', async () => {
+  const { memoryFiles } = await import('./support.ts');
+  const files = memoryFiles();
+  const gate = Promise.withResolvers<void>();
+  const rig = tailRig({
+    files: {
+      ...files,
+      read: async (...args) => {
+        if (args[0] === FILE) await gate.promise;
+        return await files.read(...args);
+      },
+    },
+  });
+  const { peer } = await rig.connect();
+  await attach(peer);
+  const first = peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+  await settle();
+  let retryDone = false;
+  const retry = peer.call(nextId(), 'tails.detach', { ferretId: 'oak' }).then(answer => {
+    retryDone = true;
+    return answer;
+  });
+  await settle();
+  const premature = retryDone;
+  const replacement = attach(peer, 'oak', '/h/elm.jsonl');
+  await settle();
+  gate.resolve();
+  await Promise.all([first, retry, replacement]);
+  files.append('/h/elm.jsonl', line('new-after-detach'));
+  await catchUp();
+  const live = rig.host.sources['tails.live']?.read(null, 10);
+  expect({ premature, published: live?.length }).toEqual({ premature: false, published: 1 });
+  await rig.host.stop();
+});

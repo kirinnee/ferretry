@@ -81,6 +81,8 @@ export interface TailHost {
   readonly handlers: Record<string, TailHandler>;
   readonly sources: Record<string, TailStreamSource>;
   start(): void;
+  /** Resource counts only, for lifecycle diagnostics. */
+  retained(): { tails: number; operations: number };
   /** Stops the taps, saves what waits and writes what is queued. */
   stop(): Promise<void>;
 }
@@ -110,6 +112,12 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   });
   const delivery = createDelivery({ clock: deps.clock, announce: deps.send.deliver });
   const tails = new Map<string, Tail>();
+  /** An operation owns its attachment until all reads and cleanup have settled. Retries of a pending detach join it. */
+  const lanes = new Map<
+    string,
+    { readonly kind: 'attach' | 'detach'; readonly done: Promise<BusResult<HeadWire | null>> }
+  >();
+  let stopped = false;
   let stops: Cancel[] = [];
   const masksReady = (): boolean => deps.masker.ready?.() !== false;
 
@@ -134,8 +142,6 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     const id = ferret as FerretId;
     const [resume, head] = await Promise.all([deps.reader.resume(id), deps.reader.head(id)]);
     if (!resume.ok || !head.ok) return refused('log-unreadable');
-    // Another attach for the same ferret may have won while the log was read.
-    if (tails.has(ferret)) return { ok: true, value: head.value?.version ?? null };
     // The saved cursors are checked against the masks like any other text: with none to check them against, nothing starts.
     const masker = deps.masker.forFerret?.(ferret) ?? deps.masker;
     if (
@@ -144,7 +150,6 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       !(await masker.prepare(cursorStrings(head.value.cursors, 64 * 1024) ?? []).catch(() => false))
     )
       return refused('masks-unavailable');
-    if (tails.has(ferret)) return { ok: true, value: head.value?.version ?? null };
     const runtime = createTailRuntime<never>({
       ferret: id,
       boot: deps.boot,
@@ -199,6 +204,24 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     sync.detach(ferret);
   };
 
+  const serial = (
+    ferret: string,
+    kind: 'attach' | 'detach',
+    work: () => Promise<BusResult<HeadWire | null>>,
+  ): Promise<BusResult<HeadWire | null>> => {
+    const prior = lanes.get(ferret);
+    if (kind === 'detach' && prior?.kind === 'detach') return prior.done;
+    const done = (prior?.done ?? Promise.resolve()).then(work, work);
+    const lane = { kind, done };
+    lanes.set(ferret, lane);
+    void done
+      .finally(() => {
+        if (lanes.get(ferret) === lane) lanes.delete(ferret);
+      })
+      .catch(() => undefined);
+    return done;
+  };
+
   /** Parses a request body once, at the boundary: what does not fit its schema is refused, never half-read. */
   const handle =
     <S extends z.ZodType>(schema: S, run: (body: z.infer<S>) => Promise<BusResult<BusPayload>>): TailHandler =>
@@ -208,11 +231,17 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     };
 
   const handlers: Record<string, TailHandler> = {
-    'tails.attach': handle(AttachSchema, body => attach(body.ferretId, body.harness, body.file)),
-    'tails.detach': handle(FerretOnlySchema, async body => {
-      await detach(body.ferretId);
-      return { ok: true, value: null };
-    }),
+    'tails.attach': handle(AttachSchema, body =>
+      serial(body.ferretId, 'attach', () =>
+        stopped ? Promise.resolve(refused('stopped')) : attach(body.ferretId, body.harness, body.file),
+      ),
+    ),
+    'tails.detach': handle(FerretOnlySchema, body =>
+      serial(body.ferretId, 'detach', async () => {
+        await detach(body.ferretId);
+        return { ok: true, value: null };
+      }),
+    ),
     'tails.resume': async () => {
       const ferrets: ResumeWire['ferrets'][number][] = [];
       const unreadable: string[] = [];
@@ -258,6 +287,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     methods,
     handlers,
     sources: sync.sources,
+    retained: () => ({ tails: tails.size, operations: lanes.size }),
     start: () => {
       stops = [
         ...(deps.masker.onReady === undefined ? [] : [deps.masker.onReady(() => sync.wake())]),
@@ -274,10 +304,18 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         );
     },
     stop: async () => {
+      stopped = true;
       delivery.stop();
       for (const stop of stops) stop();
       stops = [];
-      await Promise.all([...tails.keys()].map(detach));
+      await Promise.all(
+        [...new Set([...tails.keys(), ...lanes.keys()])].map(ferret =>
+          serial(ferret, 'detach', async () => {
+            await detach(ferret);
+            return { ok: true, value: null };
+          }),
+        ),
+      );
       await deps.writer.flush();
     },
   };
