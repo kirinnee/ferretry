@@ -151,7 +151,7 @@ export function signInApprovalCard(
   if (
     daemon !== undefined &&
     ask.data.ask !== undefined &&
-    (requestCardOf(ask.data.raiseKey) !== undefined || card?.kind === 'sign-in-grant')
+    (requestCardOf(ask.data.raiseKey) !== undefined || card?.kind === 'sign-in-grant' || card?.kind === 'sign-in-stop')
   )
     return <OpenRequest daemon={daemon} ask={ask.data.ask} subject={subject} why={why} />;
   if (card !== undefined) {

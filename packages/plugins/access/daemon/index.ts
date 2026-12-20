@@ -1,6 +1,6 @@
 import { CORE_IDS } from '@ferretry/kernel/contract';
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
-import { HOSTED_APP_ORIGIN, StepUpStages } from '../contract/index.ts';
+import { HOSTED_APP_ORIGIN, StepUpStages, WORKER_KEY_ROTATION_ROUTE } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { type AccessHost, AccessRuntime } from './runtime.ts';
 import { pairingRedirectBoot } from './adapters/pairing/boot-redirect-sweep.ts';
@@ -75,6 +75,7 @@ export default implementDaemon(manifest, {
         'DELETE /v1/push/subscriptions/:pushId': route('DELETE /v1/push/subscriptions/:pushId'),
         'GET /v1/push/vapid': route('GET /v1/push/vapid'),
         'POST /v1/step-up': route('POST /v1/step-up'),
+        [WORKER_KEY_ROTATION_ROUTE]: route(WORKER_KEY_ROTATION_ROUTE),
         'POST /v1/step-up/options': route('POST /v1/step-up/options'),
         'POST /v1/unlock': route('POST /v1/unlock'),
         'POST /v1/unlock/options': route('POST /v1/unlock/options'),

@@ -1,4 +1,11 @@
-import type { PrivateKeyHandle, SessionKeyRotation } from '@ferretry/app/pair-client';
+import type {
+  AmendedRotation,
+  PrivateKeyHandle,
+  RotatingSession,
+  RotationRequest,
+  SessionKeyRotation,
+} from '@ferretry/app/pair-client';
+import { WORKER_KEY_ROTATION_PATH, WorkerKeyRotatedSchema } from '@ferretry/plugin-access/contract';
 import type { DeviceKey } from './device-key.ts';
 import {
   discardPendingIdentity,
@@ -17,26 +24,46 @@ import {
  * identity in one atomic step; `refused` forgets it; a lost answer leaves it, and the session transport then tries the pending key
  * once when the old one is refused (the same recovery the browser has), promoting it when that opens.
  *
- * DECLARED GAP: nothing asks a worker to rotate yet. A rotation rides a passkey ceremony today and Gate refuses a worker every route
- * but its link; the worker-principal route that accepts one is its own piece. This is the worker's side, ready for it.
+ * THE ROUTE IT CALLS is Access's `POST /v1/workers/key`: Gate admits a registered worker there and nobody else. The session that
+ * carries the request was opened by the CURRENT key, and `amend` puts the pending key's proof over THAT session's transcript in the
+ * body (the transport asks it to, on the session that will carry the request), so the daemon can verify it and no other session can
+ * replay it. The daemon never asks a worker to rotate: a worker rotates when it chooses to.
  */
 
-/** The transport's rotation port, over the key directory. It amends no request: a worker sends no unlock or step-up. */
+/** The transport's rotation port, over the key directory. It amends only the rotation request; every other request passes as it was. */
 export class FileKeyRotation implements SessionKeyRotation {
   constructor(
     private readonly directory: string,
     private readonly handleFor: (privateKey: string) => Promise<PrivateKeyHandle>,
   ) {}
 
-  async amend<Request>(
-    _session: unknown,
-    _daemon: unknown,
+  /**
+   * Turns the rotation request into the proof-carrying one: only a POST to the worker route, and only while a replacement is
+   * staged beside the identity. Anything else is untouched, so a worker's link and every other request pass as they were.
+   */
+  async amend<Request extends RotationRequest>(
+    session: RotatingSession,
+    daemon: { readonly daemonId: string; readonly deviceId: string },
     request: Request,
-  ): Promise<{ request: Request; rotated: boolean }> {
-    return { request, rotated: false };
+  ): Promise<AmendedRotation<Request>> {
+    const unchanged = { request, rotated: false };
+    if (request.method.toUpperCase() !== 'POST' || request.path !== WORKER_KEY_ROTATION_PATH) return unchanged;
+    const pending = loadPendingIdentity(this.directory);
+    if (pending === undefined) return unchanged;
+    const rotation = await session.signRotation(
+      daemon.deviceId,
+      await this.handleFor(pending.privateKey),
+      pending.publicKey,
+    );
+    return { request: { ...request, body: rotation }, rotated: true };
   }
 
-  async settle(): Promise<void> {}
+  /** The daemon ANSWERED a request that carried a replacement: `rotated` promotes it, anything else forgets it. */
+  async settle(_daemonId: string, answer: { readonly status: number; readonly body: unknown }): Promise<void> {
+    const taken = answer.status >= 200 && answer.status < 300 && WorkerKeyRotatedSchema.safeParse(answer.body).success;
+    if (taken) promotePendingIdentity(this.directory);
+    else discardPendingIdentity(this.directory);
+  }
 
   async pending(): Promise<PrivateKeyHandle | undefined> {
     const pending = loadPendingIdentity(this.directory);
@@ -74,3 +101,23 @@ export async function rotateKey(ports: RotatePorts): Promise<'rotated' | 'refuse
   else discardPendingIdentity(ports.directory);
   return verdict;
 }
+
+/** What `submit` needs of the session transport: one request, its answer. A request with no answer throws. */
+export interface RotationSender {
+  request(given: { readonly method: string; readonly path: string; readonly body: unknown }): Promise<{
+    readonly status: number;
+    readonly body: unknown;
+  }>;
+}
+
+/**
+ * The `submit` port, over the worker's own session transport: the route's request goes out empty and `FileKeyRotation.amend`
+ * fills in the proof on the session that carries it. `rotated` only when the daemon's answer says so; a refusal is `refused`
+ * (the old key stays); a request that got no answer throws, which `rotateKey` reports as `unsettled`.
+ */
+export const submitOverTransport = (sender: RotationSender) => async (): Promise<'rotated' | 'refused'> => {
+  const answer = await sender.request({ method: 'POST', path: WORKER_KEY_ROTATION_PATH, body: {} });
+  return answer.status >= 200 && answer.status < 300 && WorkerKeyRotatedSchema.safeParse(answer.body).success
+    ? 'rotated'
+    : 'refused';
+};
