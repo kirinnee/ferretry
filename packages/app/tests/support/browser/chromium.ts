@@ -59,21 +59,30 @@ import { type ClientConnection, ignoreLateProtocolEvents } from './late-protocol
 let shared: Promise<Browser> | null = null;
 
 const launch = async (): Promise<Browser> => {
-  const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
+  // The one client connection every Browser, Page and Frame in this process speaks through; see
+  // late-protocol-events.ts for why a page closing mid-event must not become an unhandled error.
+  ignoreLateProtocolEvents((chromium as unknown as { _connection: ClientConnection })._connection);
+  // SPIKE knobs (test/spike-browser-cpu): FY_TEST_CHROME_BIN swaps the binary (e.g. chrome-headless-shell),
+  // FY_TEST_CHROME_ARGS adds switches, FY_TEST_CDP_URL attaches to an already-running CDP browser (e.g. Lightpanda).
+  const cdpUrl = process.env.FY_TEST_CDP_URL;
+  if (cdpUrl !== undefined && cdpUrl !== '') {
+    const attached = await chromium.connectOverCDP(cdpUrl);
+    console.error(`🌐 CDP browser ${attached.version()} (${cdpUrl})`);
+    return attached;
+  }
+  const executablePath = process.env.FY_TEST_CHROME_BIN || (Bun.which('google-chrome') ?? Bun.which('chromium'));
   // FAIL CLOSED. This tier is real-browser evidence or nothing; skipping would turn
   // a missing engine into a green run that measured no browser at all.
   if (executablePath === null)
     throw new Error('❌ no Chromium binary found; this tier is real-browser evidence or nothing');
-  // The one client connection every Browser, Page and Frame in this process speaks through; see
-  // late-protocol-events.ts for why a page closing mid-event must not become an unhandled error.
-  ignoreLateProtocolEvents((chromium as unknown as { _connection: ClientConnection })._connection);
   // FY_BROWSER_LOOPBACK_ONLY=1 (the bad-network rig sets it): every address but loopback goes to a dead local proxy, so the
   // browser itself (its update, safe-browsing and push channels included) reaches nothing outside this machine.
   const loopbackOnly =
     process.env.FY_BROWSER_LOOPBACK_ONLY === '1'
       ? ['--proxy-server=socks5://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1;localhost']
       : [];
-  const browser = await chromium.launch({ executablePath, headless: true, args: loopbackOnly });
+  const extraArgs = (process.env.FY_TEST_CHROME_ARGS ?? '').split(' ').filter(a => a !== '');
+  const browser = await chromium.launch({ executablePath, headless: true, args: [...loopbackOnly, ...extraArgs] });
   // ONE line per test process naming the build every visual number came from: an unpinned Chrome moves them
   // (style-pairs: 15.67 on the box's Chrome 154, 14.855 on the CI runner's).
   console.error(`🌐 Chromium ${browser.version()} (${executablePath})`);
