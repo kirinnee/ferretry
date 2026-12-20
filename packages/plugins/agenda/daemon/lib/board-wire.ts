@@ -46,6 +46,8 @@ const KIND: Record<AskRow['type'], string> = {
   reply: 'reply',
   form: 'task',
   input: 'task',
+  topic: 'info',
+  agenda: 'reply',
 };
 
 /** The open item an ask reads as. `why` is the full ask's, or the row's summary. */

@@ -112,34 +112,73 @@ const TriageRecordShape = z.strictObject({
  * assumption contradicts a yes, and a no must name what is unknown (at least one blocking assumption), so Discovery has
  * something to settle. A vague task's unclear goal is itself a blocking unknown, so it carries one too.
  */
-export const triageDisagreement = (record: z.infer<typeof TriageRecordShape>): string | null => {
+/** One place the record disagrees with itself: the path of the field that has to change, and the sentence that says why. */
+export interface TriageDisagreement {
+  readonly path: readonly string[];
+  readonly message: string;
+}
+
+const DISCOVERY_PATH = ['discovery'] as const;
+const QUESTION_FIVE_PATH = ['clarity', 'answers', 'noBlockingUnknowns'] as const;
+const ASSUMPTIONS_PATH = ['assumptions'] as const;
+
+/**
+ * EVERY disagreement, each on the path of the field that must change (reviewer item A10: they all sat on `discovery`, so a form
+ * could not point at the answer or the list at fault). The first one is what {@link triageDisagreement} says.
+ */
+export const triageDisagreements = (record: z.infer<typeof TriageRecordShape>): readonly TriageDisagreement[] => {
+  const found: TriageDisagreement[] = [];
   const bucket = clarityBucket(record.clarity);
   if (bucket === 'partly' && record.discovery === null) {
-    return 'a partly clear task needs discovery: name at least one inquiry kind';
+    found.push({
+      path: DISCOVERY_PATH,
+      message: 'a partly clear task needs discovery: name at least one inquiry kind',
+    });
   }
   if (bucket === 'clear' && record.discovery !== null) {
-    return 'a clear task has nothing left to find out: discovery must be null';
+    found.push({
+      path: DISCOVERY_PATH,
+      message: 'a clear task has nothing left to find out: discovery must be null',
+    });
   }
   if (bucket === 'vague' && !(record.discovery ?? []).includes('scoping')) {
-    return 'a vague task is scoped with the owner first: discovery must name scoping';
+    found.push({
+      path: DISCOVERY_PATH,
+      message: 'a vague task is scoped with the owner first: discovery must name scoping',
+    });
   }
   const hasBlocking = record.assumptions.some(assumption => assumption.blocking);
   // A vague task's blocking assumption IS its unclear goal, which question 5 need not cover: only the others contradict.
   if (record.clarity.answers.noBlockingUnknowns && hasBlocking && bucket !== 'vague') {
-    return 'a blocking assumption is open, so "no blocking unknowns" cannot be yes: answer no or clear the assumption';
+    found.push({
+      path: ASSUMPTIONS_PATH,
+      message:
+        'a blocking assumption is open, so "no blocking unknowns" cannot be yes: answer no or clear the assumption',
+    });
   }
   if (!record.clarity.answers.noBlockingUnknowns && !hasBlocking) {
-    return 'a blocking unknown was declared (question 5 is no): list it as a blocking assumption so discovery has it to settle';
+    found.push({
+      path: QUESTION_FIVE_PATH,
+      message:
+        'a blocking unknown was declared (question 5 is no): list it as a blocking assumption so discovery has it to settle',
+    });
   }
   if (bucket === 'vague' && !hasBlocking) {
-    return 'a vague task has an unclear goal: list it as a blocking assumption so scoping has it to settle';
+    found.push({
+      path: ASSUMPTIONS_PATH,
+      message: 'a vague task has an unclear goal: list it as a blocking assumption so scoping has it to settle',
+    });
   }
-  return null;
+  return found;
 };
 
+/** The first disagreement's sentence, or `null` when the record tells one story. */
+export const triageDisagreement = (record: z.infer<typeof TriageRecordShape>): string | null =>
+  triageDisagreements(record)[0]?.message ?? null;
+
 export const TriageRecordSchema = TriageRecordShape.superRefine((record, ctx) => {
-  const message = triageDisagreement(record);
-  if (message !== null) ctx.addIssue({ code: 'custom', path: ['discovery'], message });
+  for (const { path, message } of triageDisagreements(record))
+    ctx.addIssue({ code: 'custom', path: [...path], message });
 });
 export type TriageRecord = z.infer<typeof TriageRecordSchema>;
 

@@ -1,4 +1,4 @@
-import { type Task, type WorkBlock } from '../../contract/index.ts';
+import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../contract/index.ts';
 import {
   actorOf,
   type BoardCaller,
@@ -7,9 +7,17 @@ import {
   type HelperDirectory,
   requireValidTask,
 } from '../../daemon/lib/board/index.ts';
+import {
+  SpecService,
+  type SpecApprovalDraft,
+  type AutonomyDraft,
+  type SpecAsks,
+  type SpecTopics,
+  type TopicFields,
+} from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { WorkService } from '../../daemon/lib/work/stage-service.ts';
-import { boardTask, type FakeLanes, MemoryBoardStore, world } from './board.ts';
+import { boardTask, type FakeLanes, MemoryBoardStore, NOW, world } from './board.ts';
 
 /** A stored `work` block: a make task at `work`, no extras. */
 export const workBlock = (overrides: Partial<WorkBlock> = {}): WorkBlock => ({
@@ -33,6 +41,16 @@ export const workWorld = (
     readonly moving?: BoardServiceDependencies['moving'];
     /** The archived boards (name of an archived project's board, else `undefined`): the board and Work both ask it. */
     readonly archived?: BoardServiceDependencies['archived'];
+    /** The topics' fields (by topic id), as Asks would answer them. */
+    readonly topics?: Readonly<Record<string, TopicFields>>;
+    /** The topic question cannot be raised (Asks is down): the message its failure carries. */
+    readonly autonomyFails?: string;
+    /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
+    readonly firstWithdrawalLost?: boolean;
+    /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
+    readonly standingTopics?: boolean | 'throws' | 'raced';
+    /** What a pause does (E6's hook); absent: none. */
+    readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -55,7 +73,72 @@ export const workWorld = (
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
   };
-  const work = new WorkService(workPorts, board);
   const prove = new ProveService(workPorts, board);
-  return { store, ports, board, work, prove };
+  // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
+  const raised: { approvals: SpecApprovalDraft[]; autonomy: AutonomyDraft[]; withdrawn: string[] } = {
+    approvals: [],
+    autonomy: [],
+    withdrawn: [],
+  };
+  let lost = false;
+  const asks: SpecAsks = {
+    // Asks answers a raise of the same key with the same ask: a repeat is no second question.
+    approval: async draft => {
+      if (!raised.approvals.some(each => each.task.id === draft.task.id && each.version === draft.version))
+        raised.approvals.push(draft);
+    },
+    autonomy: async draft => {
+      if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
+      if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
+    },
+    withdraw: async entry => {
+      if (options.firstWithdrawalLost === true && !lost) {
+        lost = true;
+        throw new Error('the process ended before the follow-up');
+      }
+      raised.withdrawn.push(entry);
+    },
+  };
+  const standingMade: string[] = [];
+  const topics: SpecTopics = {
+    fieldsOf: async topic => options.topics?.[topic.id],
+    // A build with standing topics makes ONE per project and hands the same one back.
+    standing: async project => {
+      if (options.standingTopics === 'throws') throw new Error('asks is down');
+      if (options.standingTopics === 'raced') {
+        // Another writer put the task on a topic of its own between the read and this write.
+        for (const [id, task] of store.cards)
+          if (task.work !== undefined && task.work.topic === undefined)
+            store.cards.set(id, { ...task, work: { ...task.work, topic: { ferret: 'lead', id: 'A9' } } });
+        return { ferret: 'board', id: 'A900' };
+      }
+      if (options.standingTopics !== true) return undefined;
+      if (!standingMade.includes(project)) standingMade.push(project);
+      return { ferret: 'board', id: `A${String(900 + standingMade.indexOf(project))}` };
+    },
+  };
+  const spec = new SpecService(
+    workPorts,
+    board,
+    topics,
+    asks,
+    options.pause === undefined ? {} : { pause: options.pause },
+  );
+  // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
+  const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller));
+  return { store, ports, board, work, prove, spec, raised };
+};
+
+/** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */
+export const APPROVED_SPEC = workSpecOf({
+  version: 1,
+  markdown: '## Goal\n\nit is said\n',
+  approved: { via: 'owner', at: NOW, by: 'owner' },
+});
+
+/** Gives the stored task its approved spec, as `fy task approve` would have. */
+export const approveSpec = (world: { readonly store: MemoryBoardStore }, id: TaskId): void => {
+  const task = world.store.cards.get(id);
+  if (task?.work === undefined) throw new Error(`no Work task ${id}`);
+  world.store.cards.set(id, { ...task, work: { ...task.work, spec: APPROVED_SPEC } });
 };

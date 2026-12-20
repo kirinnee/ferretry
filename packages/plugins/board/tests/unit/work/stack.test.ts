@@ -75,6 +75,39 @@ describe('stackedOn (its targets)', () => {
     expect(read).toEqual({ ok: true, targets: [{ on: { id: 'F1' }, repo: 'o/r', branch: 'feature/a' }] });
   });
 
+  test('a superseded lower task (spec v2, only a merged v1 PR) is still unfinished: the task stacked on it waits', () => {
+    const revised = (links: Task['links']): Task =>
+      workTask({ spec: workSpecOf({ version: 2, markdown: '## Goal\n\nrevised\n' }) }, { id: 'F1', links });
+    const lower = revised(links('feature/a', { ...pr(1, 'merged'), specVersion: 1 } as PrLink));
+    const upper = task('F2');
+
+    const waits = targetsOf(upper, [{ repo: 'o/r', base: 'feature/a' }], index(lower, upper));
+    expect(waits).toEqual({ ok: true, targets: [{ on: { id: 'F1' }, repo: 'o/r', branch: 'feature/a' }] });
+
+    // Its own PR, linked under v2 and merged, ends the wait: the revised task has shipped.
+    const shipped = revised(links('feature/a', { ...pr(1, 'merged'), specVersion: 2 } as PrLink));
+    expect(targetsOf(upper, [{ repo: 'o/r', base: 'feature/a' }], index(shipped, upper))).toEqual({
+      ok: true,
+      targets: [],
+    });
+  });
+
+  test('an older version’s open PR head does not make the task work on that branch, and its base is not the retarget base', () => {
+    const revised = workTask(
+      { spec: workSpecOf({ version: 2, markdown: '## Goal\n\nrevised\n' }) },
+      { id: 'F1', links: links(null, { ...pr(1, 'open', { head: 'old-head' }), specVersion: 1 } as PrLink) },
+    );
+    const upper = task('F2');
+    expect(targetsOf(upper, [{ repo: 'o/r', base: 'old-head' }], index(revised, upper))).toEqual({
+      ok: true,
+      targets: [],
+    });
+    const old = { ...pr(1, 'merged', { base: 'release/1' }), specVersion: 1 } as PrLink;
+    expect(retargetBase(workTask({ spec: revised.work?.spec }, { links: links(null, old) }), 'o/r', null)).toBe(
+      INTEGRATION_BRANCH,
+    );
+  });
+
   test('a plain repo line, a branch nobody works on and the task itself are no stack', () => {
     const upper = task('F2', { links: links('mine') });
     const other = task('F1', { links: links('feature/a') });

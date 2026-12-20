@@ -589,6 +589,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // What a feature builds that this composition's ports reach lazily: the turn watch's wake-up, the managed worktrees and
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
+  late.tailLook = tails.look;
   const lateOf = <T>(held: T | undefined, feature: string): T => {
     if (held === undefined) throw new Error(`ferrets: the ${feature} feature is not registered`);
     return held;

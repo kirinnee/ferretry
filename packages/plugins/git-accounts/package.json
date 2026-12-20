@@ -24,6 +24,8 @@
     "@ferretry/core-vault": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/plugin-accounts": "workspace:*",
+    "@ferretry/plugin-board": "workspace:*",
+    "@ferretry/plugin-loops": "workspace:*",
     "@ferretry/plugin-projects": "workspace:*",
     "@ferretry/plugin-pulls": "workspace:*",
     "@ferretry/std": "workspace:*",

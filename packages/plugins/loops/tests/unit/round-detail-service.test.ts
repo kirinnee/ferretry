@@ -1,0 +1,235 @@
+import { describe, expect, test } from 'bun:test';
+import { ApiError } from '@ferretry/kernel/contract';
+import { err, ok } from '@ferretry/std';
+import type { Finding, RoundRunRow, WatchRow } from '../../contract/index.ts';
+import type { RoundRecord } from '../../daemon/lib/round-store.ts';
+import { RoundDetailService, type DetailDeps } from '../../daemon/lib/rounds/detail-service.ts';
+import type { PendingEntry, StartIntent } from '../../daemon/lib/rounds/ledger.ts';
+import { Fakes } from '../support/rounds-rig.ts';
+import { ROUND, ROLE, RUN, VERDICT, WATCH, TRIP, finding } from '../support/detail-facts.ts';
+import { HEAD_A, HEAD_B, facts } from '../support/rounds-facts.ts';
+import { world } from '../support/world.ts';
+
+const fixture = () => {
+  const fakes = new Fakes();
+  fakes.head = ok(HEAD_A);
+  const state = {
+    run: RUN as RoundRunRow | undefined,
+    round: ROUND as RoundRecord | undefined,
+    findings: [] as Finding[],
+    roles: [ROLE],
+    starts: [] as StartIntent[],
+    outbox: [] as PendingEntry[],
+    watch: null as WatchRow | null,
+  };
+  const deps: DetailDeps = {
+    runs: { get: async () => state.run },
+    rounds: {
+      latestRound: async () => state.round,
+      roundNumbers: async () => (state.round === undefined ? [] : [1, 2]),
+      roundsOf: async (_task: string, generation: number) =>
+        state.round?.generation === generation ? [state.round] : [],
+      findings: async () => state.findings,
+      rulings: async () => [],
+      closedNeeds: async () => new Set(),
+      verdicts: async () => [VERDICT],
+      roles: async () => state.roles,
+    } as unknown as DetailDeps['rounds'],
+    ledger: {
+      starts: async () => state.starts,
+      outboxOf: async () => state.outbox.map(entry => ({ ...entry, done: true, voided: null })),
+    },
+    board: fakes.board,
+    git: fakes.git,
+    ci: fakes.ci,
+    ferrets: fakes.ferrets,
+    limits: fakes.limits,
+    nowMs: () => 10,
+    watch: async () => {
+      if (state.watch === null) throw new ApiError(404, 'no watch', 'not-found');
+      return state.watch;
+    },
+    ask: async () => '^A12',
+  };
+  return { service: new RoundDetailService(deps), deps, state, fakes };
+};
+const outcome = async (r: ReturnType<typeof fixture>) => (await r.service.show('F12')).judge;
+
+describe('the read-only detail service', () => {
+  test('validates ids, preserves watch errors and never writes; watch-only and restarted generations work', async () => {
+    const r = fixture();
+    await expect(r.service.show('nope')).rejects.toMatchObject({ status: 400 });
+    r.state.run = undefined;
+    r.state.round = undefined;
+    r.state.watch = WATCH;
+    expect(await r.service.show('F12')).toMatchObject({ run: null, round: null, judge: null, watch: WATCH });
+    r.state.run = { ...RUN, generation: 2 };
+    r.state.round = ROUND;
+    expect((await r.service.show('F12')).round).toBeNull();
+    const failure = new RoundDetailService({
+      ...r.deps,
+      watch: async () => {
+        throw new Error('watch read failed');
+      },
+    });
+    await expect(failure.show('F12')).rejects.toThrow('watch read failed');
+  });
+
+  test('current judge result and tripped choices come from the runner rules', async () => {
+    const r = fixture();
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    r.state.run = { ...RUN, state: 'tripped', reason: 'The deadline has passed.' };
+    r.state.outbox = [TRIP];
+    r.fakes.task = facts({ deadlineMs: 5 });
+    const picture = await r.service.show('F12');
+    expect(picture.judge?.outcome).toBe('stop');
+    expect(picture.breaker?.choices).toHaveLength(4);
+    expect(picture.breaker?.askId).toBe('^A12');
+    expect(r.fakes.started).toEqual([]);
+    expect(r.fakes.asked.size).toBe(0);
+    expect(r.fakes.ran).toEqual([]);
+  });
+
+  test('a missing task, unapproved or superseded spec, bad spec and no checkpoint each say why judgement waits', async () => {
+    const r = fixture();
+    r.fakes.task = undefined;
+    expect(await outcome(r)).toMatchObject({ outcome: 'waiting', reason: 'the task could not be read' });
+    r.fakes.task = facts({ specApproved: false });
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    r.fakes.task = facts({ specMarkdown: undefined });
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    r.fakes.task = facts({ specMarkdown: 'bad' });
+    r.state.round = { ...ROUND, specDigest: r.fakes.task.specDigest ?? null };
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    r.fakes.task = facts();
+    r.state.round = { ...ROUND, checkpoint: null };
+    expect(await outcome(r)).toMatchObject({ reason: 'the round has no readable checkpoint' });
+    r.state.round = { ...ROUND, headSha: null };
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    r.state.round = undefined;
+    expect((await outcome(r))?.outcome).toBe('waiting');
+  });
+
+  test('an unreadable or moved head and unknown CI never earn a judgement', async () => {
+    const r = fixture();
+    r.fakes.head = err('cannot read');
+    expect(await outcome(r)).toMatchObject({
+      reason: 'the head of the work folder cannot be read, so nothing is judged on a head nobody can confirm.',
+    });
+    r.fakes.head = ok(HEAD_B);
+    expect(await outcome(r)).toMatchObject({ reason: 'the head moved: waiting for its next checkpoint' });
+    r.fakes.head = ok(HEAD_A);
+    r.fakes.checks = { kind: 'unknown', why: 'offline' };
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    r.fakes.checks = { kind: 'read', checks: [] };
+    r.fakes.task = facts({ size: undefined });
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    r.fakes.task = facts();
+    r.state.roles = [];
+    expect(await outcome(r)).toMatchObject({ reason: 'waiting for every reviewer seat to start' });
+    let reads = 0;
+    const service = new RoundDetailService({
+      ...r.deps,
+      git: { head: async () => (++reads === 1 ? ok(HEAD_A) : err('became unreadable')) },
+    });
+    expect((await service.show('F12')).judge).toMatchObject({
+      reason: 'the head of the work folder cannot be read, so nothing is judged on a head nobody can confirm.',
+    });
+  });
+
+  test('live, unlaunched, ended and over-time verifiers use the runner verify queue without stopping anyone', async () => {
+    const r = fixture();
+    r.state.findings = [finding({ evidence: [{ kind: 'code-reading', detail: 'needs proof' }] })];
+    const intent: StartIntent = {
+      task: 'F12',
+      round: 2,
+      slot: 'verify:fnd-1',
+      visit: 3,
+      generation: 1,
+      role: 'verifier',
+      requestId: 'verify-1',
+      runtime: 'r',
+      title: 'verify',
+      prompt: 'verify',
+      baseSha: HEAD_A,
+      ferret: 'v-live',
+    };
+    r.state.starts = [intent, { ...intent, role: 'fixer' }, { ...intent, visit: 1 }, { ...intent, ferret: null }];
+    r.fakes.standings.set('v-live', 'live');
+    r.state.roles.push({ ...ROLE, role: 'verifier', ferret: 'v-live' });
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    r.fakes.standings.set('v-live', 'ended');
+    await outcome(r);
+    r.state.roles = [ROLE];
+    r.fakes.standings.set('v-live', 'live');
+    await outcome(r);
+    r.fakes.roleMs = 1;
+    await outcome(r);
+    r.state.starts = [];
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    expect(r.fakes.stopped).toEqual([]);
+  });
+
+  test('the real daemon route is read-only, schema parsed and available without Board or a watch', async () => {
+    const w = await world();
+    try {
+      const response = await w.call('GET', '/v1/rounds/F12/detail');
+      expect(response.status).toBe(200);
+      expect(response.json).toMatchObject({ task: 'F12', run: null, round: null, watch: null });
+      expect((await w.call('GET', '/v1/rounds/nope/detail')).status).toBe(400);
+    } finally {
+      await w.host.stop();
+    }
+  });
+});
+
+test('the composed detail resolves the actual breaker Inbox reference, missing item, or unavailable Inbox', async () => {
+  for (const kind of ['found', 'missing', 'off'] as const) {
+    const keys: string[] = [];
+    const w = await world(undefined, {
+      board: { card: async () => undefined },
+      ...(kind === 'off'
+        ? {}
+        : {
+            asks: {
+              find: async ({ key }: { key: string }) => {
+                keys.push(key);
+                return { rows: kind === 'found' ? [{ ref: '^A71' }] : [], more: null };
+              },
+            },
+          }),
+    });
+    try {
+      w.db.exec(
+        "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'tripped', 'stopped before the first round', ?, 1)",
+        [JSON.stringify(RUN.config)],
+      );
+      w.db.exec(
+        "INSERT INTO round_outbox (task, generation, round, visit, kind, terminal, recipient, message, created_at, done) VALUES ('F12', 1, 7, 0, 'trip', 1, 'fy-lead', ?, 1, 1)",
+        [JSON.stringify(TRIP.message)],
+      );
+      const answer = await w.call('GET', '/v1/rounds/F12/detail');
+      expect(answer).toMatchObject({ status: 200 });
+      expect(answer.json).toMatchObject({ breaker: { askId: kind === 'found' ? '^A71' : null } });
+      if (kind !== 'off') expect(keys).toEqual(['loops.trip:F12:g1:7']);
+    } finally {
+      await w.host.stop();
+    }
+  }
+});
+
+test('a visit, generation or approved spec that moves during an asynchronous detail read is refused for retry', async () => {
+  for (const changed of ['visit', 'generation', 'spec'] as const) {
+    const r = fixture();
+    const service = new RoundDetailService({
+      ...r.deps,
+      watch: async () => {
+        if (changed === 'visit') r.state.round = { ...ROUND, rev: 1, visit: 4 };
+        if (changed === 'generation') r.state.run = { ...RUN, generation: 2 };
+        if (changed === 'spec') r.fakes.task = facts({ specApproved: false });
+        return WATCH;
+      },
+    });
+    await expect(service.show('F12')).rejects.toMatchObject({ status: 409 });
+  }
+});

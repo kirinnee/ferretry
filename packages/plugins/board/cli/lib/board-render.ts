@@ -16,6 +16,7 @@ import {
   type PrLink,
   writtenProgressParts,
 } from '../../contract/index.ts';
+import { livePrs, prHistory } from '../../contract/pr-selection.ts';
 
 /** How a ferret id reads: its name when the directory knows it, else the id itself. */
 export type FerretNames = (ferretId: string) => string;
@@ -144,7 +145,7 @@ export function renderBoard(
             clip(task.title, titleWidth).padEnd(titleWidth),
             whoLabel(task, names),
             activityLabel(task),
-            prLabel(task.links.prs),
+            prLabel(livePrs(task)),
           ].join('  '),
         );
       }
@@ -178,7 +179,7 @@ export function renderBoardMarkdown(
       );
       for (const task of lane.cards) {
         lines.push(
-          `| ${formatTaskRef(task)} | ${cell(task.title)} | ${cell(whoLabel(task, names))} | ${activityLabel(task)} | ${prLabel(task.links.prs)} |`,
+          `| ${formatTaskRef(task)} | ${cell(task.title)} | ${cell(whoLabel(task, names))} | ${activityLabel(task)} | ${prLabel(livePrs(task))} |`,
         );
       }
     }
@@ -282,7 +283,7 @@ export function renderTask(
   if (task.blocks.length > 0) lines.push(...section('Blocks', task.blocks.map(refOf).join(', ')));
 
   const linkRows = [
-    ...task.links.prs.map(pr => `pr      ${pr.url}  (${prLabel([pr])})`),
+    ...prHistory(task).map(pr => `pr      ${pr.url}  (${prLabel([pr])})`),
     ...(task.links.branch === null ? [] : [`branch  ${task.links.branch}`]),
     ...task.links.commits.map(commit => `commit  ${commit}`),
     ...task.links.docs.map(doc => `doc     ${doc}`),

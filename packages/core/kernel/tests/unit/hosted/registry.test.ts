@@ -246,3 +246,102 @@ describe('a state listener that throws at its first call', () => {
     bad();
   });
 });
+
+describe('a plugin that joins a hosted process it does not own', () => {
+  const JOINER = 'mcp' as PluginId;
+  type Peer = BusPeer<never> & {
+    call(id: string, method: string, body: null): Promise<{ ok: boolean; error?: { code: string } }>;
+    onEvent(topic: string, listener: (body: unknown) => void): () => void;
+    open(topic: string, from: unknown, listener: (event: { kind: string }) => void): () => void;
+  };
+
+  test('reaches the process as itself, by its own names only: another name is refused before anything is sent', async () => {
+    const registry = new HostedRegistry();
+    const { subject, asked } = supervisor();
+    registry.register(KIND, OWNER, subject);
+    const peer = registry.portFor(JOINER, 'tails').peer('tails') as Peer | undefined;
+    expect(peer).toBeDefined();
+    expect(registry.portFor(JOINER, 'tails').peer('tails')).toBe(peer);
+    expect((await peer?.call('r1', 'mcp.wrapper.start', null))?.ok).toBe(true);
+    for (const method of ['tails.send', 'mcpx.start', 'mcp'])
+      expect((await peer?.call('r2', method, null))?.error?.code).toBe('not-granted');
+    expect(asked).toEqual([{ caller: JOINER, principal: { kind: 'owner' } }]);
+  });
+
+  test('hears its own events and streams and nothing of the owner, over a restart', () => {
+    const registry = new HostedRegistry();
+    const fake = restartable();
+    registry.register(KIND, OWNER, fake.subject);
+    const peer = registry.portFor(JOINER, 'tails').peer('tails') as Peer;
+    const heard: unknown[] = [];
+    peer.onEvent('mcp.wrapper.exit', body => heard.push(body));
+    expect(peer.onEvent('tails.registers', body => heard.push(body))).toBeInstanceOf(Function);
+    const ended: string[] = [];
+    peer.open('tails.feed', null, event => ended.push(event.kind));
+    peer.open('mcp.feed', null, event => ended.push(event.kind));
+    fake.up(registry);
+    expect(fake.peers[0]?.events.has('tails.registers')).toBe(false);
+    fake.peers[0]?.events.get('mcp.wrapper.exit')?.(1);
+    fake.down(registry);
+    fake.up(registry);
+    fake.peers[1]?.events.get('mcp.wrapper.exit')?.(2);
+    expect(heard).toEqual([1, 2]);
+    expect(ended).toEqual(['end', 'end']);
+  });
+
+  test('is told the state at once and at each change, as the owner is', () => {
+    const registry = new HostedRegistry();
+    registry.register(KIND, OWNER, supervisor('starting').subject);
+    const heard: ProcessState[] = [];
+    registry.portFor(JOINER, 'tails').onState('tails', state => heard.push(state));
+    registry.notify(KIND, 'up');
+    expect(heard).toEqual(['starting', 'up']);
+  });
+
+  test('a plugin that did not declare the join, or a kind it would own, or one that is not there, gets nothing', () => {
+    const registry = new HostedRegistry();
+    registry.register(KIND, OWNER, supervisor().subject);
+    expect(registry.portFor(JOINER).peer('tails')).toBeUndefined();
+    expect(registry.portFor(JOINER, 'work').peer('tails')).toBeUndefined();
+    expect(registry.portFor(JOINER, 'work').peer('work')).toBeUndefined();
+    const heard: ProcessState[] = [];
+    registry.portFor(JOINER).onState('tails', state => heard.push(state));
+    // The owner that names its own kind as a join still gets only its own, unconfined peer.
+    const owner = registry.portFor(OWNER, 'tails').peer('tails') as Peer;
+    expect(owner).toBeDefined();
+    expect(heard).toEqual([]);
+  });
+
+  test('with a Tail host linked from another machine registered beside it, a joiner reaches this machine’s host only, and never the linked one', async () => {
+    const registry = new HostedRegistry();
+    const local = supervisor();
+    const linked = supervisor();
+    registry.register(KIND, OWNER, local.subject);
+    registry.register('tails@h1' as ProcessKind, OWNER, linked.subject);
+    for (const joins of ['tails', 'tails@h1', undefined]) {
+      const port = registry.portFor(JOINER, joins);
+      expect(port.peer('tails@h1')).toBeUndefined();
+      expect(port.peer('tails@h2')).toBeUndefined();
+    }
+    // The joiner's one way to a Tail host is the local one: it is the only peer it can be given.
+    const peer = registry.portFor(JOINER, 'tails').peer('tails') as Peer;
+    expect((await peer.call('r1', 'mcp.wrapper.send', null)).ok).toBe(true);
+    expect(local.asked).toHaveLength(1);
+    expect(linked.asked).toEqual([]);
+    // A plugin that would ask for the linked word as its join gets nothing, and the owner is the only one who owns it.
+    expect(registry.portFor(JOINER, 'tails@h1').peer('tails@h1')).toBeUndefined();
+  });
+
+  test('a peer made while the process is already up is attached at once', () => {
+    const registry = new HostedRegistry();
+    const fake = restartable();
+    registry.register(KIND, OWNER, fake.subject);
+    fake.up(registry);
+    const late = new HostedRegistry();
+    late.register(KIND, OWNER, fake.subject);
+    const peer = late.portFor(JOINER, 'tails').peer('tails') as Peer;
+    const heard: unknown[] = [];
+    peer.onEvent('mcp.x', body => heard.push(body));
+    expect(fake.peers.length).toBe(1);
+  });
+});
