@@ -1,0 +1,89 @@
+import type { Clock, Cancel } from '../ports/clock.ts';
+import type { TailImplementation } from '../kernel.ts';
+import type { BusEffect, BusPayload, BusPeer, BusRequestContext, LedgeredAnswer } from './api.ts';
+import type { BusResult } from './errors.ts';
+import type { HostApi } from './host-methods.ts';
+import type { ProcessIdentity } from './identity.ts';
+import type { StreamFrom, StreamVersion } from './streams.ts';
+
+/**
+ * A PROGRAM A HOSTED PROCESS RUNS (docs/process-bus.md "Hosted processes"): what a kind's `fyd <word>` does once it has
+ * said hello. A package that owns a kind writes one file, `<package>/tail/hosted.ts`, whose default export is a
+ * {@link HostedProgramFactory}; the generator lists it (`scripts/gen/registries.ts`), and the kernel's hosted entry starts
+ * the one the word names. The kernel names no package.
+ *
+ * These are the bus engine's own shapes (`EngineMethod`, `RawHandler`, `StreamSource`) written as contract types, so a
+ * package can build them without importing the engine: the engine takes a value of these types as it is, and the
+ * compiler checks them where they meet.
+ */
+export interface HostedMethod {
+  readonly effect: BusEffect;
+  readonly fenced?: true;
+  /** A method with no lane runs in `default`. */
+  readonly lane?: string;
+}
+
+export type HostedHandler = (
+  body: BusPayload,
+  context: BusRequestContext,
+) => Promise<BusResult<BusPayload | LedgeredAnswer<BusPayload>>>;
+
+export interface HostedStreamItem {
+  readonly version: StreamVersion;
+  readonly body: BusPayload;
+}
+
+export type HostedStreamStart =
+  | { readonly kind: 'resume'; readonly after: StreamVersion | null }
+  | { readonly kind: 'reset'; readonly version: StreamVersion; readonly page: BusPayload; readonly more: boolean };
+
+/** What the owner of a stream topic provides. Synchronous on purpose: it reads memory or one indexed query. */
+export interface HostedStreamSource {
+  start(from: StreamFrom, caller: string): HostedStreamStart;
+  read(after: StreamVersion | null, max: number): readonly HostedStreamItem[];
+  /** `wake` is called when something new may be readable. */
+  watch(wake: () => void): Cancel;
+}
+
+/** What a program answers and serves on the bus. */
+export interface HostedProgram {
+  readonly methods: Readonly<Record<string, HostedMethod>>;
+  readonly handlers: Readonly<Record<string, HostedHandler>>;
+  /** Live: a program may add a topic while it runs. */
+  readonly sources?: Readonly<Record<string, HostedStreamSource>>;
+  /** Concurrency per lane. */
+  readonly lanes?: Readonly<Record<string, number>>;
+  /** Called once the bus is ready, after the process said hello. */
+  start?(): void;
+  /** Called when the bus ends (a drain, a close): stop work and save what waits. The exit code is the bus's, not this. */
+  stop(): Promise<void>;
+}
+
+/** What the process knows when its program is built. */
+export interface HostedProgramContext {
+  readonly clock: Clock;
+  /** A line for the operator's terminal (stderr); never the bus. */
+  readonly say: (line: string) => void;
+  /** Who the daemon launched this process as. */
+  readonly identity: ProcessIdentity;
+  /** Every plugin's `tail` half, from the generated registry. */
+  readonly halves: readonly TailImplementation[];
+  /**
+   * Asks the daemon for one of the host methods this process was granted (`redaction.mask`, …). Resolves to `closed` while the
+   * bus is not up and never rejects, like every bus call.
+   */
+  readonly host: BusPeer<HostApi>['call'];
+  /** Announces an event of this process's own API to the daemon (a topic it declared); dropped while the bus is not up. */
+  readonly announce: (topic: string, body: BusPayload) => void;
+  /** The values the daemon put in this process's launch environment for the program (a folder, a list), by name. */
+  readonly environment: Readonly<Record<string, string>>;
+}
+
+export interface HostedProgramFactory {
+  /** The word after `fyd` this program answers to (`tails`). */
+  readonly word: string;
+  /** The plugin that owns this program: the id its process says in its hello. A program a host may run on its own (`fyd tails link`) names it. */
+  readonly owner?: string;
+  /** Builds the program, or says in one sentence why it cannot run here (the process then exits as not started). */
+  build(context: HostedProgramContext): Promise<HostedProgram | { readonly refused: string }>;
+}

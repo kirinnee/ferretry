@@ -40,6 +40,36 @@ export const CauseRecordSchema = z.strictObject({
 });
 export type CauseRecord = z.infer<typeof CauseRecordSchema>;
 
+/**
+ * What another plugin may know of one cause line: WHEN, WHAT was done, by WHOM (the structured actor) and under WHICH boot.
+ * Never the reason: that is the asker's free text (a stop's own words), shown to a person by `fy status`, and never a fact a
+ * decision should be made from.
+ */
+export type CauseFact = Pick<CauseRecord, 'at' | 'act' | 'actor' | 'bootId'>;
+
+/** The structured facts of a cause line, without its free text. */
+export const causeFactOf = (record: CauseRecord): CauseFact => ({
+  at: record.at,
+  act: record.act,
+  actor: record.actor,
+  bootId: record.bootId,
+});
+
+/**
+ * What reading a ferret's cause record can come to, so a reader can tell "nobody stopped it" from "we cannot tell":
+ * - `read`: every line checked; `causes` oldest first, and empty when the file holds none.
+ * - `damaged`: the file is there but `unreadable` of its lines did not check, so the lines in `causes` may not be all there
+ *   was (the missing one could be the owner's stop).
+ * - `absent`: the ferret has no cause file (it was never written, or the ferret is unknown).
+ * - `unavailable`: the ledger is not bound, or the file could not be read at all.
+ * A reader that acts alone only on `read` (or on `absent` where the ferret is known to predate causes) and never on the rest.
+ */
+export type FerretCausesRead =
+  | { readonly kind: 'read'; readonly causes: readonly CauseFact[] }
+  | { readonly kind: 'damaged'; readonly causes: readonly CauseFact[]; readonly unreadable: number }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unavailable' };
+
 /** What `GET /v1/ferrets/:ferretId/causes` answers: the latest causes, oldest first. */
 export const CausesAnswerSchema = z.strictObject({ causes: z.array(CauseRecordSchema) });
 

@@ -103,8 +103,12 @@ export const installAppViewport = (env: AppViewportEnvironment): (() => void) =>
     if (!typing) baselines.set(width, Math.max(baselines.get(width) ?? 0, height));
     if (baselines.size > 6) baselines.delete(baselines.keys().next().value as number);
     const baseline = baselines.get(width) ?? 0;
-    const phoneLike = env.coarsePointer() || width < DRAWER_MAX;
-    const keyboardOpen = phoneLike && (hidden > KEYBOARD_MIN_PX || (typing && height < baseline - KEYBOARD_MIN_PX));
+    const coarse = env.coarsePointer();
+    const phoneLike = coarse || width < DRAWER_MAX;
+    // A shorter box is a keyboard only where one can exist: a fine pointer has no software keyboard, so a
+    // narrow desktop window made shorter is a resize, not a keyboard. What a keyboard COVERS still counts anywhere.
+    const shortened = coarse && typing && height < baseline - KEYBOARD_MIN_PX;
+    const keyboardOpen = phoneLike && (hidden > KEYBOARD_MIN_PX || shortened);
 
     // The visible box sizes the shell ONLY while a keyboard pans it. At rest the stylesheet's `100dvh` is the
     // screen, and a number read here could only be worse: a stale frame after the keyboard closed, a pinch

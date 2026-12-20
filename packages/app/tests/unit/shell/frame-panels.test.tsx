@@ -5,6 +5,7 @@ import { type ReactNode, useState } from 'react';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { LayoutOverrides } from '../../../src/layout/layout.ts';
+import { holdsFerretList } from '../../../src/shell/side-column.tsx';
 import { drawerState } from '../../../src/shell/drawer-state.ts';
 import { useAppHook } from '../../../src/shell/app-hooks.ts';
 import { PanelSlot } from '../../../src/shell/views.tsx';
@@ -660,6 +661,18 @@ describe('the device.settings slot', () => {
   });
 });
 
+describe('which side column pins its own footer', () => {
+  const screen = (plugin: string, id: string) =>
+    ({ kind: 'screen', screen: { plugin, id, path: '' } }) as unknown as Parameters<typeof holdsFerretList>[0];
+  test('only the ferret list does', () => {
+    expect(holdsFerretList(screen('ferrets', 'ferrets'))).toBe(true);
+    expect(holdsFerretList(screen('ferrets', 'other'))).toBe(false);
+    expect(holdsFerretList(screen('inbox', 'ferrets'))).toBe(false);
+    expect(holdsFerretList({ kind: 'panels' })).toBe(false);
+    expect(holdsFerretList({ kind: 'none' })).toBe(false);
+  });
+});
+
 describe('the side column', () => {
   test('shell S4: draws the side slot’s panels for the route’s daemon on a wide screen, and on a page with no daemon for the selected machine', async () => {
     // The built-in default holds the ferret list in this column, which these fixtures do not install: ask for panels.
@@ -667,8 +680,9 @@ describe('the side column', () => {
     const app = await bootApp({ surfaces: [inbox], machines: ['d1', 'd2'], path: '/d/d2/inbox', storage });
     view = app.view;
     expect(panels('inbox.side-note')).toBe(1);
-    // On the left the column is the drawer's list slot.
+    // On the left the column is the drawer's list slot, and a panel stack is NOT the ferret list: no pinned layout, it scrolls itself.
     expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
+    expect(app.view.container.querySelector('.fy-drawer__list')?.hasAttribute('data-holds')).toBe(false);
     await view.unmount();
     const home = await bootApp({ surfaces: [inbox], machines: ['d1', 'd2'], path: '/app/', arrived: true, storage });
     view = home.view;
@@ -761,6 +775,8 @@ describe('a screen the side column holds', () => {
     view = app.view;
     expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
     expect(drawn('inbox page')).toBe(1);
+    // Another screen in the slot is not the ferret list either.
+    expect(app.view.container.querySelector('.fy-drawer__list')?.hasAttribute('data-holds')).toBe(false);
     expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('inbox page');
     expect(app.view.container.querySelector('[data-slot="main"]')?.textContent).toContain(
       'Your ferrets are in the side bar',
