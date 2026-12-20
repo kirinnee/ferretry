@@ -118,6 +118,21 @@ const settle = async () => {
 };
 
 describe('hooks of the live approved version', () => {
+  test('a replacement removed before the prior child ends never schedules jobs', async () => {
+    const f = fixture();
+    let ended!: () => void;
+    const previousEnded = new Promise<void>(resolve => {
+      ended = resolve;
+    });
+    f.subject.replace('standup', hooks(), f.invoke, previousEnded);
+    expect(f.pending.size).toBe(0);
+    f.subject.remove('standup');
+    ended();
+    await settle();
+    expect(f.pending.size).toBe(0);
+    expect(f.calls).toEqual([]);
+  });
+
   test('dispatches only the running version’s declared hooks, with checked answers', async () => {
     // Arrange
     const f = fixture();
