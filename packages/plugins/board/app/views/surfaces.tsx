@@ -268,7 +268,7 @@ const taskReferenceRenderer = (runtime: BoardRuntime): AppComponent<RendererProp
     // Syntax is not proof: it links only when the task is one of this machine's, and reads as plain text otherwise.
     if (!proves(written)) return <>{formatTaskRef({ id: written })}</>;
     return (
-      <RouteLink title={state.task?.title} to={taskPagePath(written)}>
+      <RouteLink onNavigate={navigateTo} title={state.task?.title} to={taskPagePath(written)}>
         {formatTaskRef({ id: written })}
       </RouteLink>
     );
