@@ -8,12 +8,26 @@ import { type ClearFrame, type DialogClearPorts, dialogWordsOf } from './lib/ind
  * The rules in effect: the built-in ones the harness plugins provide, then the ones the owner taught
  * (`config/warden-dialogs.yaml`, the version in effect — a held or broken edit is not read). A built-in rule wins a tie,
  * so a taught rule never overrides one. A harness with no provider has no built-in rules.
+ *
+ * It also says WHICH of them are built-in. Provenance is the rule object itself, never its id: a rule the owner wrote that
+ * reuses a built-in id is a different rule (the interactive gate's list is of built-in ones, `interactive-gate.ts`).
  */
-export function dialogRulesInEffect(
+export function dialogRuleSource(
   config: Pick<ConfigPort, 'file'>,
   builtIn: Pick<BuiltInDialogRules, 'rules'>,
-): () => Promise<readonly DialogRule[]> {
-  return async () => [...builtIn.rules(), ...(config.file(WARDEN_DIALOG_RULES)?.rules ?? [])];
+): {
+  readonly rules: () => Promise<readonly DialogRule[]>;
+  readonly isBuiltIn: (rule: DialogRule) => boolean;
+} {
+  const provided = new WeakSet<DialogRule>();
+  return {
+    rules: async () => {
+      const own = builtIn.rules();
+      for (const rule of own) provided.add(rule);
+      return [...own, ...(config.file(WARDEN_DIALOG_RULES)?.rules ?? [])];
+    },
+    isBuiltIn: rule => provided.has(rule),
+  };
 }
 
 /** One read of a ferret's pane through its form seam, or `undefined` when it cannot be read. */

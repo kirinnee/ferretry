@@ -53,6 +53,7 @@ import {
   type LaneRef,
   type LeasedBoardEffect,
   type TaskPage,
+  type WriteGuard,
   type WriteOptions,
   type WriteStamp,
 } from '../../lib/board/index.ts';
@@ -72,6 +73,7 @@ import { gatherRows } from './gather-rows.ts';
 import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
+import { workHeldBy } from './work-held.ts';
 import { WorkTree } from './work-tree.ts';
 import { MAX_COUNTER, type TaskWriteHost, writeTask } from './task-write.ts';
 import {
@@ -416,13 +418,14 @@ export class SqliteTaskStore implements BoardStore {
     decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
     options: WriteOptions = {},
+    guard: WriteGuard = {},
   ): Promise<T> {
     return await this.options.serial.run(`board:card:${id}`, async () => {
       if (stamp !== undefined && (await this.replayOf(stamp)) !== undefined) {
         stamp.onReplay?.();
         return undefined as T;
       }
-      return await writeTask(this.writing, id, decide, stamp, options);
+      return await writeTask(this.writing, id, decide, stamp, options, guard);
     });
   }
 
@@ -548,6 +551,18 @@ export class SqliteTaskStore implements BoardStore {
       }),
     );
     return await this.idPage(rows, limit, page.tail);
+  }
+
+  /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */
+  async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
+    return await workHeldBy(ferrets, {
+      rows: async (sql, params) => {
+        const read = await this.db.read<StoredCard>(sql, params);
+        return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+      },
+      join: async rows => await this.joinRows(rows, OPEN_WINDOW),
+      revision: async () => await this.version(),
+    });
   }
 
   private async idPage(
@@ -716,14 +731,17 @@ export class SqliteTaskStore implements BoardStore {
         [id],
       ),
     )[0];
-    if (row === undefined) return undefined;
+    return row === undefined ? undefined : await this.loadedOf(row, tail);
+  }
+
+  private async loadedOf(row: StoredCard & SpecText, tail: number): Promise<Loaded> {
     const joined = await this.joinRows([row], { structural: OPEN_WINDOW.structural, tail });
     // A point read carries the spec's text (a page never does); a summary and text that are not one spec quarantine the task.
     const read = joined.tasks[0];
     const task = read === undefined ? undefined : withSpecText(read, row);
     if (task === undefined)
       throw new CardQuarantinedError(
-        `task ${id} is quarantined (${joined.unreadable[0]?.reason ?? 'its spec text does not match its summary'}); refusing to overwrite the damaged task`,
+        `task ${row.id} is quarantined (${joined.unreadable[0]?.reason ?? 'its spec text does not match its summary'}); refusing to overwrite the damaged task`,
       );
     return { task, version: row.version, closedAt: row.closed_at };
   }

@@ -176,6 +176,15 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
+.fy-ws-page-badge[data-tone='ended'] {
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+}
+.fy-ws-pages-item[data-ended='true'] .fy-ws-page {
+  cursor: default;
+  opacity: 0.7;
+}
 .fy-remote-browser {
   background: var(--fy-surface);
   border: var(--stroke-panel) solid var(--fy-border);
