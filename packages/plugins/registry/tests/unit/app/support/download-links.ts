@@ -7,9 +7,9 @@ import {
 import { DIGEST, ITEM } from './registry-views.ts';
 
 export const LINK_ID = `lnk_${'l'.repeat(22)}`;
-export const LINK_PUBLISHER = `fy_daemon_${'A'.repeat(43)}`;
+const LINK_PUBLISHER = `fy_daemon_${'A'.repeat(43)}`;
 export const AT = '2026-12-20T10:00:00.000Z';
-export const FUTURE = '2099-12-21T10:00:00.000Z';
+const FUTURE = '2099-12-21T10:00:00.000Z';
 export function downloadLink(change: Record<string, unknown> = {}) {
   return OwnedRegistryLinkSchema.parse({
     linkId: LINK_ID,

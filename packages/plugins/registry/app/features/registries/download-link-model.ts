@@ -95,7 +95,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
 
 /** Never display an exception's message: an address or credential can occur in a transport failure. */
 export function downloadLinkFailure(error: unknown): string {
-  return error instanceof DaemonCallError && error.code !== undefined
+  return error instanceof DaemonCallError
     ? (REFUSALS[error.code] ?? 'The machine could not complete this request. Try again.')
     : 'The machine could not be reached. Reconnect, then try again.';
 }

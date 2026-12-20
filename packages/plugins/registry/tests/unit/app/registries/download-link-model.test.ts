@@ -69,7 +69,6 @@ describe('download link choices and words', () => {
     );
     expect(downloadLinkFailure(new DaemonCallError(500, 'unexpected', privateMessage))).toContain('could not complete');
     expect(downloadLinkFailure(new Error(privateMessage))).toContain('Reconnect');
-    expect(downloadLinkFailure(new DaemonCallError(500, undefined, privateMessage))).toContain('Reconnect');
   });
 });
 function madeUpAddress(): string {
