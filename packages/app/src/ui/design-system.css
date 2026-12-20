@@ -1076,6 +1076,17 @@ body {
     min-height: var(--control-h-desktop);
     min-width: var(--control-h-desktop);
   }
+  /* THE CHAT'S ONE SLIM HEADER ROW (owner, 19 Dec): its menu button and Options button are ghost squares of the row's own
+     height, and Stop / Resume beside the status keep their 24px (never under WCAG 2.5.8), so the row is not 44px tall. */
+  :root .fy-chat-menu,
+  :root .fy-modes [data-modes-trigger] {
+    min-height: 0;
+    min-width: 0;
+  }
+  :root .fy-ferret-lifecycle__btn {
+    min-height: 0;
+    min-width: 0;
+  }
   /* The same trade for the Console's Fit / Scroll toggle (terminal-snapshot.tsx): a 24px chip in a
      header row that exists to stay one line. */
   :root button[data-terminal-fit] {

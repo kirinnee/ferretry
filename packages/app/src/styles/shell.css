@@ -806,13 +806,15 @@
 }
 
 .fy-frame[data-chat-chrome] {
-  --chat-head-h: 36px;
-  --chat-menu-w: 12px; /* the wide frame draws no menu button (the drawer is beside the chat): just a margin from its edge */
+  --chat-head-h: var(--control-h-desktop);
+  --chat-menu-w: var(
+    --gap-md
+  ); /* the wide frame draws no menu button (the drawer is beside the chat): just a margin from its edge */
 }
+/* The phone's row is as slim as the wide one: its menu button is a square of the row's own height (a ghost icon, no box). */
 @media (max-width: 767.98px) {
   .fy-frame[data-chat-chrome] {
-    --chat-head-h: 44px;
-    --chat-menu-w: 44px;
+    --chat-menu-w: var(--chat-head-h);
   }
 }
 /* The chat page runs to the window's edges under the row: its own padding is the page's, not the frame's. */
@@ -850,7 +852,19 @@
   box-sizing: border-box;
   min-height: var(--chat-head-h);
   padding-block: 0;
-  padding-inline-start: var(--chat-menu-w);
+  padding-inline: var(--chat-menu-w) var(--flow-1);
+}
+
+/* THE FERRET PAGE'S TAB ROW IS ONE SLIM LINE (owner, 19 Dec: "tabs row: much less height; the tab × much smaller"). Every control
+   in it (a tab, its ×, the tab grid, +) is the style's own small control height; on a phone the 28px control height, never the
+   44px floor (lifted for this row in design-system.css). The × is a 24px-wide slot, so a finger still has a box over 24px. */
+[data-side-tab-row] .kt-tab {
+  height: var(--control-h-sm-desktop);
+}
+@media (pointer: coarse), (max-width: 767.98px) {
+  [data-side-tab-row] .kt-tab {
+    height: var(--control-h-desktop);
+  }
 }
 
 /* "Name this machine" beside the machine switcher: a quiet word, not a button, for a machine that goes by its host name. */
