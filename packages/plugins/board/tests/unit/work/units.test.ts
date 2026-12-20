@@ -373,3 +373,31 @@ describe('the build order reads only the open waits (W2 r3)', () => {
     expect(shape(tasks)).toEqual([['F9', 'F1', 'F2', 'F3', 'F10', 'F20']]);
   });
 });
+
+describe('the build order reads the LIVE status of each wait (W3 first step, from W2 r4)', () => {
+  const wait = (on: string, until: string) => ({ task: { id: on }, until });
+  const chain = (
+    stages: readonly ['work' | 'built' | 'proven', 'work' | 'built' | 'proven', 'work' | 'built' | 'proven'],
+    until: string,
+  ) =>
+    deriveUnits(
+      unitTasksOf([
+        workTask({ stage: stages[0] }, { id: 'F1', dependsOn: [wait('F2', until)] }),
+        workTask({ stage: stages[1] }, { id: 'F2', dependsOn: [wait('F3', 'shipped')] }),
+        workTask({ stage: stages[2] }, { id: 'F3' }),
+      ]),
+    )[0];
+
+  it('a build-after on a built task is satisfied: it groups but never orders, so F1 is not sent behind F3', () => {
+    expect(chain(['work', 'built', 'work'], 'shipped')?.tasks).toEqual(['F1', 'F3', 'F2']);
+  });
+
+  it('a proven-after on a proven task is satisfied in the same way', () => {
+    expect(chain(['work', 'proven', 'work'], 'proven-after')?.tasks).toEqual(['F1', 'F3', 'F2']);
+  });
+
+  it('the same waits still order while their event has not happened', () => {
+    expect(chain(['work', 'work', 'work'], 'shipped')?.tasks).toEqual(['F3', 'F2', 'F1']);
+    expect(chain(['work', 'built', 'work'], 'proven-after')?.tasks).toEqual(['F3', 'F2', 'F1']);
+  });
+});
