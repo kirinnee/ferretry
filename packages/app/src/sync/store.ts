@@ -119,6 +119,7 @@ export class SyncStore {
   #cancelWiped: (() => void) | undefined;
   #inFrame = false;
   #started = false;
+  #disposed = false;
   #lifecycle = 0;
   #cancelLoad: (() => void) | undefined;
 
@@ -149,7 +150,7 @@ export class SyncStore {
 
   /** Read what the device already holds, then dial. The cached copies are on screen before the daemon says a word. */
   async start(): Promise<void> {
-    if (this.#started) return;
+    if (this.#disposed || this.#started) return;
     this.#started = true;
     this.#watchWipes();
     const lifecycle = ++this.#lifecycle;
@@ -223,6 +224,7 @@ export class SyncStore {
 
   /** Forget this machine (an unpair): the copies, here and in the cache. */
   async forget(): Promise<void> {
+    if (this.#disposed) return;
     this.#purge(false);
     await this.stop();
     this.#entries.clear();
@@ -235,12 +237,39 @@ export class SyncStore {
     this.#changed();
   }
 
+  /** Retire a replaced store: drop pending writes and memory, leave the saved copy, and release its wipe listener. */
+  dispose(): Promise<void> {
+    if (!this.#disposed) {
+      this.#disposed = true;
+      this.#started = false;
+      this.#lifecycle += 1;
+      this.#generation += 1;
+      this.#cancelLoad?.();
+      this.#cancelLoad = undefined;
+      this.#cancelFlush?.();
+      this.#cancelFlush = undefined;
+      this.#keeper.stop();
+      this.#cancelWiped?.();
+      this.#cancelWiped = undefined;
+      this.#connection = 'offline';
+      this.#dirty.clear();
+      this.#dropped.clear();
+      this.#entries.clear();
+      this.echo.clear();
+      this.#changed();
+      this.#listeners.clear();
+    }
+    // A transaction already handed to the cache can finish; no queued follow-up or new write is allowed.
+    return Promise.all([this.#job, this.#wiping]).then(() => undefined);
+  }
+
   /**
    * What this device kept of the machine must go NOW (the held store was wiped): every value and echo body leaves memory,
    * nothing unwritten is written, a write in flight is followed by a wipe of the cache, and every followed object is asked
    * for again as new, so the daemon says what is true under its present standing.
    */
   #purge(restart = true): void {
+    if (this.#disposed) return;
     this.#generation += 1;
     // Invalidate callbacks before clearing echoes: that clear can notify a reentrant observer.
     this.#keeper.stop();
@@ -268,6 +297,7 @@ export class SyncStore {
 
   /** Follow an object until the returned release is called. The first follower subscribes; the last unsubscribes. */
   follow(id: string): () => void {
+    if (this.#disposed) return () => undefined;
     this.#watchWipes();
     let entry = this.#entries.get(id);
     if (entry === undefined) {
@@ -315,6 +345,7 @@ export class SyncStore {
 
   /** A person asked to try the link again after a refusal. */
   retry(): void {
+    if (this.#disposed) return;
     if (this.#readAgain() && this.#keeper.state === 'open') this.#resubscribe();
     this.#keeper.connect();
   }
