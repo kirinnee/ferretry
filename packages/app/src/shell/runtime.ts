@@ -22,7 +22,7 @@ import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
 import type { HeldStores } from '../storage/held-store.ts';
-import { createDeviceSync, type DeviceSync, type SyncPorts } from './device-sync.ts';
+import { type DeviceSync, deviceSyncOver, type SyncPorts } from './device-sync.ts';
 import { ShapeMemory } from './shape-memory.ts';
 import type { PluginReach } from './plugin-identity.tsx';
 import type { Authority, Axis, CapabilityName, ViewPlace } from './view-place.tsx';
@@ -151,10 +151,7 @@ export interface ShellRuntimeOptions {
    * changes. Absent (no IndexedDB), every held read lives in memory for the page alone.
    */
   readonly held?: HeldStores | null;
-  /**
-   * What Device Sync runs on (`shell/device-sync.ts`): the sealed cache, timers, wake signals. Absent, no machine has a sync
-   * store and every screen asks the way it always did.
-   */
+  /** What Device Sync runs on (`shell/device-sync.ts`). Absent, no machine has one and every screen asks the way it always did. */
   readonly sync?: SyncPorts | null;
   /**
    * Where a client half fetched from a daemon is kept, and the crypto its signed plugin list is verified with
@@ -205,10 +202,7 @@ export class ShellRuntime {
   readonly #shape: ShapeMemory | undefined;
   readonly #held: HeldStores | undefined;
   readonly #syncPorts: SyncPorts | undefined;
-  /** Each connected machine's one Device Sync (`shell/device-sync.ts`). */
   readonly #syncs = new Map<string, DeviceSync>();
-  /** Whether each machine let this device use the fleet when its grants were last read. */
-  readonly #fleetUseOpen = new Map<string, boolean>();
   /** Every route a compiled manifest declares, by key: what `authorityOf` reads a capability from. */
   readonly #routes: ReadonlyMap<string, RouteDecl>;
   readonly #places = new Map<string, { readonly version: number; readonly place: ViewPlace }>();
@@ -253,7 +247,8 @@ export class ShellRuntime {
     this.#grants = new GrantsCache(
       () => {
         this.#changed();
-        this.#fleetUseMoved();
+        for (const [daemon, sync] of this.#syncs)
+          sync.fleetUse(this.#grants.authority(daemon, 'fleet', 'use').kind === 'open');
       },
       (daemon, rows) => {
         const connection = this.#connections.get(daemon);
@@ -530,7 +525,7 @@ export class ShellRuntime {
     return this.#halves.get(daemon, packageId);
   }
 
-  /** The machine's one Device Sync (`shell/device-sync.ts`), or `undefined` while it is not connected or none was configured. */
+  /** The machine's one Device Sync, or `undefined` while it is not connected or none was configured. */
   deviceSync(daemon: string): DeviceSync | undefined {
     return this.#syncs.get(daemon);
   }
@@ -777,16 +772,6 @@ export class ShellRuntime {
     this.#navigatedAt = this.#now();
   }
 
-  /** A machine's `fleet.use` grant that came back is a change of standing: a stream the machine refused is asked again. */
-  #fleetUseMoved(): void {
-    for (const [daemon, sync] of this.#syncs) {
-      const open = this.#grants.authority(daemon, 'fleet', 'use').kind === 'open';
-      const was = this.#fleetUseOpen.get(daemon);
-      this.#fleetUseOpen.set(daemon, open);
-      if (open && was === false) sync.standingChanged();
-    }
-  }
-
   /** A person is pressing something, and it is not the navigation that just opened this page (A555 r7). */
   #personActing(): boolean {
     return this.#activation() && this.#now() - this.#navigatedAt > NAVIGATION_GRACE_MS;
@@ -848,23 +833,12 @@ export class ShellRuntime {
       personActing: () => this.#personActing(),
     });
     if (this.#syncPorts !== undefined) {
-      const held = this.#held?.for(paired.daemon);
-      // A machine connected again (it was refused, or stopped) gets a new one: the old store would answer every wipe for good.
       void this.#syncs.get(paired.daemon)?.dispose();
       this.#syncs.set(
         paired.daemon,
-        createDeviceSync({
-          daemonId: paired.daemon,
-          ports: this.#syncPorts,
-          socket: listeners => {
-            const opened = client.forPackage('kernel').socket;
-            if (opened === undefined) throw new TypeError('this client opens no sockets');
-            return opened('GET /v1/sync', {}, listeners);
-          },
-          needsUnlock: refusal => client.streamLocked(refusal),
-          unlock: () => this.confirmUnasked(paired.daemon),
-          ...(held === undefined ? {} : { wiped: listener => held.onWipe(listener) }),
-        }),
+        deviceSyncOver(this.#syncPorts, paired.daemon, client, this.#held?.for(paired.daemon), () =>
+          this.confirmUnasked(paired.daemon),
+        ),
       );
     }
     // An inventory change (start, a reconnect, `kernel.plugins-changed`) rebuilds the halves and hooks ONLY when some
@@ -875,7 +849,7 @@ export class ShellRuntime {
     // A read nobody caused was refused for a passkey, or the confirm cleared it: the press the shell offers moves.
     client.onUnasked(() => {
       this.#changed();
-      // The need going away is a confirmed unlock: only then does a stream that waited on it dial again.
+      // The need going away is a confirmed unlock: only then does a waiting stream dial.
       if (client.unaskedNeed() === undefined) this.#syncs.get(paired.daemon)?.unlocked();
     });
     // Seeded from what the client draws NOW (the remembered list, or unread): the first live answer that says the same
@@ -953,9 +927,7 @@ export class ShellRuntime {
     // Best effort: the handler's own change (a prompt settled) re-reads the machines that wait on their unlock.
     if (handler !== undefined && !this.#handlerWatched) {
       this.#handlerWatched = true;
-      handler.subscribe(() => {
-        this.#grants.refreshLocked();
-      });
+      handler.subscribe(() => this.#grants.refreshLocked());
     }
     this.#connections.set(paired.daemon, { kind: 'connected', client, transport });
     this.#changed();
@@ -978,7 +950,6 @@ export class ShellRuntime {
     this.#shape?.clear(daemon);
     // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
     void this.#held?.for(daemon).wipe();
-    // The wipe first, then the stop: the store hears the wipe while it still holds anything, and nothing of before is kept or drawn.
     void this.#syncs.get(daemon)?.stop();
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
@@ -1018,7 +989,6 @@ export class ShellRuntime {
     this.#connections.delete(daemon);
     void this.#syncs.get(daemon)?.forget();
     this.#syncs.delete(daemon);
-    this.#fleetUseOpen.delete(daemon);
     this.#shape?.clear(daemon);
     // Unpair, forget, remove, eviction by the machine limit, and a re-pair (before the new pairing is visible).
     void this.#held?.forget(daemon);

@@ -16,7 +16,8 @@
 
 import type { JsonValue } from '@ferretry/std';
 import type { SocketListeners, TransportSocket } from '../client/transport.ts';
-import { browserHeldStores, type HeldStores } from '../storage/held-store.ts';
+import { browserHeldStores, type DeviceHeldStore, type HeldStores } from '../storage/held-store.ts';
+import type { DaemonClient } from '../client/daemon-client.ts';
 import { IndexedDbSyncCache, MemorySyncCache, type SyncCache } from '../sync/cache.ts';
 import type { SyncTransport, TimerPort, WakePort } from '../sync/resume.ts';
 import { SyncStore } from '../sync/store.ts';
@@ -69,6 +70,8 @@ export interface DeviceSync {
   retry(): void;
   /** This device's standing on the machine changed: a refusal may no longer hold. */
   standingChanged(): void;
+  /** What the machine's grants say now about `fleet.use`: a grant that comes back is a change of standing. */
+  fleetUse(open: boolean): void;
   /** The machine's unlock was settled: a stream that waited on it dials again. */
   unlocked(): void;
   /** The machine is unpaired: stop the link and forget every copy, here and in the cache. */
@@ -80,6 +83,7 @@ export interface DeviceSync {
 }
 
 export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
+  let fleetUseOpen: boolean | undefined;
   const kinds: Record<string, { requestIds(row: JsonValue): readonly string[]; validate(value: JsonValue): boolean }> =
     {};
   const transport: SyncTransport = { socket: (_path, listeners) => deps.socket(listeners) };
@@ -151,6 +155,11 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
     standingChanged() {
       if (mode === 'polled') this.retry();
     },
+    fleetUse(open) {
+      const was = fleetUseOpen;
+      fleetUseOpen = open;
+      if (open && was === false) this.standingChanged();
+    },
     unlocked: () => {
       if (store.link() === 'locked') store.retry();
     },
@@ -167,6 +176,28 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
       await store.dispose();
     },
   };
+}
+
+/** The machine's Device Sync over its connected client: the stream is its kernel socket, an unlock is the shell's own step. */
+export function deviceSyncOver(
+  ports: SyncPorts,
+  daemonId: string,
+  client: DaemonClient,
+  held: DeviceHeldStore | undefined,
+  unlock: () => Promise<boolean>,
+): DeviceSync {
+  return createDeviceSync({
+    daemonId,
+    ports,
+    socket: listeners => {
+      const opened = client.forPackage('kernel').socket;
+      if (opened === undefined) throw new TypeError('this client opens no sockets');
+      return opened('GET /v1/sync', {}, listeners);
+    },
+    needsUnlock: refusal => client.streamLocked(refusal),
+    unlock,
+    ...(held === undefined ? {} : { wiped: listener => held.onWipe(listener) }),
+  });
 }
 
 /** The page's own ports: IndexedDB under the machine's held-store vault (memory where there is none), timers, and the wake signals. */

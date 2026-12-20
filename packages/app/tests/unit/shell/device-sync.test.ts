@@ -220,3 +220,21 @@ test('the browser ports: a sealed IndexedDB cache when there is a vault, memory 
   cancel();
   expect(memory.random()).toBeLessThan(1);
 });
+
+test('a fleet.use grant that comes back is a change of standing, once, and only from not allowed to allowed', async () => {
+  const { sync, transport } = rig();
+  sync.acquire();
+  await settle();
+  sync.fleetUse(true);
+  transport.last.drop('no', undefined, { status: 403, body: {} });
+  expect(sync.mode()).toBe('polled');
+  // Allowed again with no change in between: not a change.
+  sync.fleetUse(true);
+  expect(sync.mode()).toBe('polled');
+  sync.fleetUse(false);
+  sync.fleetUse(false);
+  expect(sync.mode()).toBe('polled');
+  sync.fleetUse(true);
+  expect(sync.mode()).toBe('sync');
+  expect(transport.links).toHaveLength(2);
+});
