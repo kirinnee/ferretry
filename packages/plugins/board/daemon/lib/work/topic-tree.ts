@@ -74,6 +74,7 @@ export const drawTopic = ({ tasks, index, laneSets, now }: TopicDrawing): Drawn 
         parent: task.parent !== null && index.isLocal(task.parent) ? task.parent.id : null,
         lane,
         stage: task.work?.stage ?? null,
+        kind: task.work?.kind ?? null,
         owner: task.owner,
         assignee: task.assignee,
         open: lane !== 'done' && task.dropped === null,

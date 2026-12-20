@@ -8,6 +8,7 @@
  */
 import { z } from 'zod';
 import { AskIdTextSchema as AskIdSchema, BoardInstantSchema, CardIdSchema } from './refs.ts';
+import { WorkKindSchema } from './work/kinds.ts';
 import { WorkLaneIdSchema } from './work-lanes.ts';
 
 /** The options of a split agenda: the owner's yes, and the way to say not now. */
@@ -60,6 +61,8 @@ export const TopicTaskSchema = z.strictObject({
   lane: WorkLaneIdSchema,
   /** The stage the task is at; `null` for a task that has no `work` block (it reads as its lane says). */
   stage: z.string().nullable(),
+  /** What the task is (find-out, make, act, watch); `null` for a task that has no `work` block. */
+  kind: WorkKindSchema.nullable(),
   /** The ferret that owns it, and the one it is assigned to. */
   owner: z.string(),
   assignee: z.string().nullable(),
@@ -166,3 +169,6 @@ export type DecisionsResponse = z.infer<typeof DecisionsResponseSchema>;
 export const readTopicTree = (raw: unknown): TopicTreeResponse => TopicTreeResponseSchema.parse(raw);
 export const readTopicMove = (raw: unknown): TopicMoveResponse => TopicMoveResponseSchema.parse(raw);
 export const readDecisions = (raw: unknown): DecisionsResponse => DecisionsResponseSchema.parse(raw);
+
+// The two slot names the topic page's Tasks and health panels fill (E16): re-exported here so the contract barrel stays at its declared size.
+export * from './topic-slots.ts';

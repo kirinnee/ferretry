@@ -125,7 +125,14 @@ interface SummaryRow {
   readonly raised_at: string;
   readonly snoozed_until: string | null;
   readonly action: AgendaSummary['action'];
+  /** When it ended, or null while it is open. */
+  readonly closed_at: string | null;
+  /** When its document was last written (a rewrite, a new round). */
+  readonly changed_at: string;
 }
+
+/** The later of two instants (an empty one is no instant): ISO instants of one clock order as text. */
+const later = (left: string, right: string): string => (left >= right ? left : right);
 
 /** The two pages a topic read lists, read together with it: the open agendas, then the latest closed ones (each with one more row, to say there is a next). */
 const listPlans = (topic: number) => [
@@ -524,18 +531,23 @@ export class TopicsService {
         ...listPlans(snapshot.row.id),
         planObject(snapshot.row.id),
       ])) as NonNullable<Awaited<ReturnType<typeof readDocument>>>;
-      const listed = this.#listed(found.row, found.extra);
+      const listed = this.#listed(found.row, found.extra, found.row.closed_at ?? found.row.raised_at);
       return {
         ...existingTopicRead(
           found.row,
           existingTopic(found.row, found.read.document, projectionOf(found.extra[2]?.[0] as ObjectDb | undefined)),
           listed.agendas,
+          listed.updatedAt,
         ),
         ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
       };
     }
     const { row } = snapshot;
-    const listed = this.#listed(row, snapshot.listing as readonly (readonly unknown[])[]);
+    const listed = this.#listed(
+      row,
+      snapshot.listing as readonly (readonly unknown[])[],
+      (object as ObjectDb).updated_at,
+    );
     const stored = JSON.parse((object as ObjectDb).body_json) as { tabs: TopicBody['tabs'] };
     return {
       id: idText(row.id),
@@ -544,6 +556,7 @@ export class TopicsService {
       ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
       topic: { title: row.title, premise: row.why, context: row.context ?? '', tabs: stored.tabs },
       agendas: listed.agendas,
+      updatedAt: listed.updatedAt,
       ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
     };
   }
@@ -669,11 +682,14 @@ export class TopicsService {
   #listed(
     row: AskDb,
     read: readonly (readonly unknown[])[],
-  ): { readonly agendas: readonly AgendaSummary[]; readonly moreClosed?: AskId } {
+    touched: string,
+  ): { readonly agendas: readonly AgendaSummary[]; readonly moreClosed?: AskId; readonly updatedAt: string } {
     const open = this.#page(read[0] as readonly SummaryRow[], AGENDAS_LISTED, row.state === 'open' ? row : undefined);
     const closed = this.#page(read[1] as readonly SummaryRow[], CLOSED_LISTED, undefined);
+    const rows = [...(read[0] as readonly SummaryRow[]), ...(read[1] as readonly SummaryRow[])];
     return {
       agendas: [...open.agendas, ...closed.agendas],
+      updatedAt: rows.reduce((newest, each) => later(newest, later(each.changed_at, each.closed_at ?? '')), touched),
       ...(closed.next === undefined ? {} : { moreClosed: closed.next }),
     };
   }

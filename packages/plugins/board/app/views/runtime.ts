@@ -18,13 +18,19 @@ export interface FerretRow extends FerretLineage {
 export interface BoardRuntime {
   readonly client: Pick<PluginClient, 'call'>;
   readonly store: DaemonBoardStore;
+  /** Told on every `board.changed` this machine publishes, whether or not a view watches the thing that moved; the returned function leaves. */
+  readonly onChanged: (listener: () => void) => () => void;
   /** The ferrets of this machine (names and parents), best effort: a ferret not listed is named by its id. */
   readonly ferrets: () => Promise<readonly FerretRow[]>;
 }
 
 const createBoardRuntime = (client: PluginClient): BoardRuntime => {
   const store = new DaemonBoardStore(clientBoardPort(client));
-  client.subscribe(BoardChanged, payload => store.noteEvent(THIS_MACHINE.daemonId, payload));
+  const changed = new Set<() => void>();
+  client.subscribe(BoardChanged, payload => {
+    store.noteEvent(THIS_MACHINE.daemonId, payload);
+    for (const listener of [...changed]) listener();
+  });
   // The machine's asks changed (raised, answered, closed, retitled): the open card's Agenda asks follow it, live.
   client.subscribe(AsksChangedV2, () => store.noteAsksChanged(THIS_MACHINE.daemonId));
   const read = async (): Promise<readonly FerretRow[]> => {
@@ -47,6 +53,10 @@ const createBoardRuntime = (client: PluginClient): BoardRuntime => {
   return {
     client,
     store,
+    onChanged: listener => {
+      changed.add(listener);
+      return () => void changed.delete(listener);
+    },
     ferrets: () => {
       inFlight ??= read().finally(() => {
         inFlight = null;

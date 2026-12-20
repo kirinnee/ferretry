@@ -56,6 +56,8 @@ import {
   LANES_CHANGED_AUDIT,
   AnswersFileSchema,
   SweepFileSchema,
+  TOPIC_TASKS_SLOT,
+  TOPIC_HEALTH_SLOT,
 } from './contract/index.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
@@ -1037,6 +1039,9 @@ export default definePlugin({
     panels: [
       panel('ferret.side', { id: 'cards-of-ferret', order: 20 }),
       panel('card.detail', { id: 'card-progress', order: 10 }),
+      // The Agenda's topic page (Work E16): the topic's tasks in the nine lanes, and its health line (`app/views/topic-tasks.tsx`).
+      panel(TOPIC_TASKS_SLOT, { id: 'topic-tasks', order: 10 }),
+      panel(TOPIC_HEALTH_SLOT, { id: 'topic-health', order: 10 }),
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [
@@ -1050,7 +1055,7 @@ export default definePlugin({
   data: {
     state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
-    readModels: ['cards', 'progress', 'lanes'],
+    readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
     // `loops.v1.watch-started`: a watch now runs on a task, so the topic it hangs on is brought back if it was archived.
     subscribes: [AskAnsweredV2, AsksChangedV2, LoopsWatchStartedV1],

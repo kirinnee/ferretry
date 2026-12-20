@@ -30,6 +30,7 @@ import { LaneEditorPage } from './lane-editor.tsx';
 import { ChatTasks } from './chat-tasks.tsx';
 import { TaskEmbed } from './embed.tsx';
 import { BoardDetail } from './detail/board-detail.tsx';
+import { topicTasks, topicHealthLine } from './topic-tasks.tsx';
 import { useLocationSearch } from './location.ts';
 import { taskProse } from './prose.tsx';
 import { TaskReferences } from './task-references.tsx';
@@ -292,6 +293,8 @@ export interface BoardSurfaces {
   readonly panels: {
     readonly 'cards-of-ferret': AppComponent<PanelProps>;
     readonly 'card-progress': AppComponent<PanelProps>;
+    readonly 'topic-tasks': AppComponent<PanelProps>;
+    readonly 'topic-health': AppComponent<PanelProps>;
   };
   readonly settings: { readonly board: AppComponent<SettingsProps> };
   readonly renderers: {
@@ -305,7 +308,12 @@ export const createSurfaces = (client: PluginClient): BoardSurfaces => {
   const runtime = boardRuntimeOf(client);
   return {
     screens: { board: boardScreen(runtime), task: taskScreen(runtime), card: formerCardScreen(runtime) },
-    panels: { 'cards-of-ferret': tasksOfFerret(runtime), 'card-progress': taskProgress(runtime) },
+    panels: {
+      'cards-of-ferret': tasksOfFerret(runtime),
+      'card-progress': taskProgress(runtime),
+      'topic-tasks': topicTasks(runtime),
+      'topic-health': topicHealthLine(runtime),
+    },
     settings: { board: createBoardSettings(client) },
     renderers: {
       'ask:card': taskAskRenderer(runtime),

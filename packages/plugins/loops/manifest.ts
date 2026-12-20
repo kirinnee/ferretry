@@ -7,7 +7,7 @@ import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { TopicActivity } from '@ferretry/core-asks/contract/v2';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route, verb } from '@ferretry/kernel/manifest';
 import {
   DecisionPort,
   LOOP_CEILING_CONFIG,
@@ -16,6 +16,8 @@ import {
   LOOPS_STORE,
   LoopsPort,
   LoopsWatchStartedV1,
+  TOPIC_CHECKS_SLOT,
+  TOPIC_WATCHES_SLOT,
   WATCH_CONFIG,
 } from './contract/index.ts';
 
@@ -44,7 +46,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  kinds: ['command'],
+  kinds: ['command', 'view'],
 
   needs: { ferrets: FerretsPort },
   // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
@@ -523,6 +525,14 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload' },
         ],
       }),
+    ],
+  },
+
+  // The Watches tab of the Agenda's topic page and the checks in its Log tab (Work E16, `app/views/topic-watches.tsx`, `app/views/topic-checks.tsx`).
+  ui: {
+    panels: [
+      panel(TOPIC_WATCHES_SLOT, { id: 'topic-watches', order: 10 }),
+      panel(TOPIC_CHECKS_SLOT, { id: 'topic-checks', order: 10 }),
     ],
   },
 

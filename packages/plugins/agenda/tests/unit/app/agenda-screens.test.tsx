@@ -151,7 +151,7 @@ describe('the surfaces', () => {
     const table = tableOf(world(), DAEMON);
     const holder = {};
     const surfaces = createSurfaces(table.runtime.client as unknown as PluginClient, holder);
-    expect(Object.keys(surfaces.screens)).toEqual(['agenda', 'agenda-ask']);
+    expect(Object.keys(surfaces.screens)).toEqual(['agenda', 'agenda-ask', 'agenda-topic']);
     expect(Object.keys(surfaces.panels)).toEqual(['ferret-agenda', 'ferret-agenda-line', 'ferret-agenda-mode']);
     expect(Object.keys(surfaces.settings)).toEqual(['agenda']);
     // Every machine built with the same holder shares one fleet: its runtime for this client is the one the views read.

@@ -154,7 +154,12 @@ describe('the app half the shell builds', () => {
   });
 
   it('S-0129 LeanGroupPanel: a ferret’s cards are a panel beside the ferret, drawing that ferret’s cards', async () => {
-    expect(Object.keys(half?.panels ?? {}).sort()).toEqual(['card-progress', 'cards-of-ferret']);
+    expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
+      'card-progress',
+      'cards-of-ferret',
+      'topic-health',
+      'topic-tasks',
+    ]);
     expect(manifest.ui?.panels?.find(entry => entry.id === 'cards-of-ferret')).toMatchObject({ slot: 'ferret.side' });
     const root = await draw<PanelProps>(
       half?.panels['cards-of-ferret'],

@@ -34,6 +34,7 @@ export {
   useFerretWorkspace,
   useSlotHasUsablePanels,
   useReferenceSurface,
+  useOptionalRouter,
   useRouter,
   useScreenHref,
 } from '@ferretry/app';

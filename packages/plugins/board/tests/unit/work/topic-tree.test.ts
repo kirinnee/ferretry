@@ -27,7 +27,7 @@ describe('a topic drawn from its tasks', () => {
     expect(drawn.top).toEqual(['F1', 'F2']);
     expect(drawn.tasks.map(task => task.id)).toEqual(['F1', 'F2', 'F3', 'F4']);
     expect(drawn.tasks[0]!.children).toEqual(['F3', 'F4']);
-    expect(drawn.tasks[2]).toMatchObject({ parent: 'F1', lane: 'done', open: false, stage: 'done' });
+    expect(drawn.tasks[2]).toMatchObject({ parent: 'F1', lane: 'done', open: false, stage: 'done', kind: 'make' });
     expect(drawn.lanes).toEqual({ spec: 1, doing: 1, ready: 1, done: 1 });
     expect(drawn.counts).toEqual({ total: 4, open: 3, closed: 1 });
   });
@@ -57,6 +57,9 @@ describe('a topic drawn from its tasks', () => {
       ['F2', 'new', null, true],
       ['F3', 'ready', 'work', false],
     ]);
+    // The kind is the task's own (a watch is told from a make), and a legacy task has none.
+    expect(drawn.tasks.map(task => task.kind)).toEqual(['make', null, 'make']);
+    expect(draw([make('F9', { kind: 'watch' })]).tasks[0]!.kind).toBe('watch');
   });
 
   test('a task waits on what is not freed: a task it depends on, or the world', () => {

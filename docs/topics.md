@@ -48,6 +48,9 @@ applied again by a queued act: that act is refused 409 and the landing commits f
 - A topic's lead is the ferret that raised it.
 - **Open agendas first.** A topic read lists every open agenda (newest first, up to 50), then the latest 20 closed ones; `moreClosed`
   says when the closed ones go on, and `GET /v1/agendas?topic=…&state=closed&before=<id>&limit=<n>` pages them (`fy topic agenda ls`).
+- **`updatedAt`** is when the topic last changed: the newest of its own write and the last change of any agenda the read lists (a rewrite, a new
+  round, the moment it ended), so an empty topic has one and answering or rewriting an agenda moves it (`agenda.at` is the raise time and never moves).
+- The open agendas past the first 50 are read with `GET /v1/agendas?topic=…&state=open&before=<lowest id read>&limit=50` (`next` says there is more).
 
 ## Agenda
 
@@ -184,6 +187,22 @@ stage (standing proposals and decisions of the owner's, each with its own lifecy
 Board's gates. No disk alert producer exists in this repo yet; it calls the same path. Each producer wires it best effort: a topic that
 cannot be made never fails the ask.
 
+## The topic page (E16)
+
+`/d/<machine>/topic/<ask id>?tab=` (Agenda's `agenda-topic` screen) reads `GET /v1/topics/:id` and draws a header (the topic's title, how long since its newest agenda moved, and Board's health line) and five tabs:
+
+| Tab       | What it shows                                                                                                                                                                                                                                            | Who draws it                                                         |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Now       | the premise, the context and each topic tab, in Durian Markdown                                                                                                                                                                                          | Agenda                                                               |
+| Tasks     | the topic's tree in the nine Work lanes: a child one step in under its parent and naming it, each task with its stage, kind, who holds it and what it waits on                                                                                           | Board, slot `agenda.topic-tasks` (E7b's `GET /v1/board/topics/:ask`) |
+| Decisions | the open agendas in the board's order (what each answer frees, most first; `GET /v1/board/work/decisions?topic=`), then by urgency and wait; a got-it, a choice option or Later answers in place with the etag just read (`POST /v1/agendas/:id/answer`) | Agenda                                                               |
+| Watches   | the watch tasks of the topic with state, window, quiet count and last check                                                                                                                                                                              | Loops, slot `agenda.topic-watches`                                   |
+| Log       | the agendas that ended, newest first (Earlier pages the closed ones, `moreClosed`), then the recent checks of the topic's watches, newest first                                                                                                          | Agenda, and Loops in slot `agenda.topic-checks`                      |
+
+The topic page owns NO topic route: the tree, to-do list and counts are E7b's `GET /v1/board/topics/:ask` and the ranked decisions are E7b's `GET /v1/board/work/decisions`. Board's two panels (Tasks, health) and Loops' two (Watches, checks) each draw ONE shared read per topic: the Board panels re-read once, a moment after the last board event of a burst; Loops' panels re-read every 30 seconds and on focus. Health (slot `agenda.topic-health`, Board) is a plain reading of the tree: **Off track** when a task failed, **At risk** when an open task is blocked, stalled or waits on the owner, else **On track**, with how many tasks are open; a topic with no task has none. `?tab=` follows Back and Forward on the same mount. The header says how long ago the topic moved from the topic read's own `updatedAt` (an empty topic too). **Decisions reads every open agenda**: when the topic read lists 50 it pages on (`state=open&before=`, at most 40 pages) so snoozed agendas never hide one that waits; the count and the empty line follow that whole, and only a page that could not be read (or the page cap) shows "more are open" and a `+`. Each decision draws the controls of the agenda's CURRENT round: it reads the agenda again whenever the topic moves, a press sends the etag of the read that drew the button, "Sent." belongs to the round it was sent for, and an OLD ask (read as the topic's own agenda, id = the topic id; `POST /v1/agendas/:id/answer` answers 404 for it) shows "Open it" to its own page and no buttons. The ranking is read again on `board.changed`, on focus and when the topic moves (one read for a burst). The Log's loaded pages belong to the topic and machine (another topic drops them) and Earlier follows the topic read's `moreClosed` until paging begins. Board's panels also re-read on every `board.changed` (not only for a task a view watches), on focus and every 30 seconds; a task link opens the page through the shell router. A tree draws a child right after its parent inside a lane. A client with no event stream is read again on focus and every 30 seconds. The agenda rows link here (`/topic/:id`) with E21; until then the Agenda list and ask page still open `agenda/:ferret/:ask`. A machine without Board or Loops shows the Tasks and Watches tabs with one line saying so.
+
+Gaps: a form agenda is answered with the CLI (`--values`), not on the page; the Log holds the ended agendas and the watch checks, and the task history (what changed on the topic's tasks) arrives with E20b, which builds the one history read (task history across a project, newest first, paged, with an optional `topic` filter) and wires it into this tab and the Agenda's Log place (E21); a failed task keeps a topic Off track until it is dropped or superseded; Approve in place for spec gates waits for the spec gate asks (E3').
+
 ## Routes and verbs
 
 `POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `POST /v1/agendas/:id/answer`; Requests: `GET /v1/requests`, `POST /v1/agendas/:id/promote`, `POST /v1/requests/:id/end`.
@@ -191,7 +210,7 @@ cannot be made never fails the ask.
 
 ## Declared gaps
 
-- No UI (E16, E21), search is [work-search.md](work-search.md) (E22, E22b), no writing prompt (E19).
+- The topic page (E16) and the Agenda places with the topic list (E21) are built; search is [work-search.md](work-search.md) (E22, E22b); there is no writing prompt (E19).
 - A login deleted from config keeps its open "needs signing in again" notice and its agenda (a login not read keeps its request), so that
   topic is not pruned.
 - A walk of `GET /v1/agendas` goes on with the filter it began with: the CLI prints `--before <id>` alone for an unfiltered walk and

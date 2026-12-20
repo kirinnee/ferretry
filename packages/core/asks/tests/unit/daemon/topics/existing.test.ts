@@ -105,6 +105,7 @@ describe('an existing item read as a topic', () => {
     expect(read.topic.context).toBe('Some context.');
     expect(read.topic.tabs.map(tab => tab.id)).toEqual(['notes', 'notes-2', 't-123']);
     expect(read.topic.tabs.every(tab => tab.type === 'tab')).toBe(true);
+    expect(Number.isNaN(Date.parse(read.updatedAt))).toBe(false);
     expect(await topics.readTopic(id as never, { existing: false })).toBeUndefined();
   });
 
