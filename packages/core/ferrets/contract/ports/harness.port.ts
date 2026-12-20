@@ -94,9 +94,30 @@ export interface AskedQuestionFile {
 }
 
 /** The form seam of {@link FerretHarness}: capture the pane, press one closed key, paste text. */
+export interface FormKeyOnly {
+  /** FerretsApi.handle's runner handle, exactly as StopOnly.launch; changed or ended receives no key. */
+  readonly launch: string;
+  /**
+   * Recapture and compare the exact request, including the person's hold, inside the ferret's mutation queue.
+   * Anything but true, an exception, or an answer at or after two seconds on the monotonic clock refuses.
+   * This callback only reads: it must never wait for this ferret’s own lifecycle queue, as with StopOnly.confirm.
+   * If a caller breaks that rule, the deadline releases the lane; its late answer never presses a key.
+   */
+  readonly confirm: () => Promise<boolean>;
+}
+
+export type HarnessKeyOnlyFailure =
+  | HarnessDeliveryFailure
+  | { readonly refused: 'launch_changed' | 'confirmation_declined'; readonly reason: string };
+
 export interface HarnessForm {
   capture(): Promise<Result<RunnerFormCapture, HarnessRefusal>>;
   key(key: FormKey): Promise<Result<void, HarnessDeliveryFailure>>;
+  /**
+   * Additive: one key under the lifecycle queue, conditional on the caller's launch and final bounded check.
+   * Never call it from work that already holds this ferret's lifecycle queue: it would wait for itself.
+   */
+  keyOnly?(key: FormKey, only: FormKeyOnly): Promise<Result<void, HarnessKeyOnlyFailure>>;
   paste(text: string): Promise<Result<void, HarnessDeliveryFailure>>;
   /** Additive (live model switch): a numbered picker's row digit, from its own closed set (never a {@link FormKey}). */
   pickerKey?(key: PickerKey): Promise<Result<void, HarnessDeliveryFailure>>;
