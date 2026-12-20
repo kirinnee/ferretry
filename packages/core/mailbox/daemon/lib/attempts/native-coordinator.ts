@@ -9,6 +9,7 @@ import {
   type SessionId,
 } from '../../../contract/index.ts';
 import { nativeAdmission } from './native-admission.ts';
+import { attemptRead } from './attempt-read.ts';
 import { NativeSession } from './native-session.ts';
 import { nativeStoreView, type NativeStore } from './native-store-view.ts';
 import { nativeProofGate } from './native-proof-gate.ts';
@@ -79,15 +80,7 @@ export class NativeCoordinator implements TailRouting {
   async offer(ferret: SessionId, row: LedgerRecord): Promise<SendResult | undefined> {
     const view = this.deps.ferrets.tailView?.(ferret);
     const port = this.deps.ferrets.tailSend?.(ferret);
-    const channel = await nativeAdmission({
-      ferret,
-      row,
-      view,
-      port,
-      harness: await this.deps.ferrets.harness?.(ferret),
-      clock: this.deps.clock,
-      ...(this.deps.claude === undefined ? {} : { claude: this.deps.claude }),
-    });
+    const channel = await this.admit(ferret, row, view, port);
     if (channel === undefined) return undefined;
     const cell = this.cell(ferret);
     let graph: Graph;
@@ -273,7 +266,11 @@ export class NativeCoordinator implements TailRouting {
       clock: this.deps.clock,
       serial: cell.serial,
       proofWindowMs: this.deps.proofWindowMs,
-      processIdentity: async () => await (await this.deps.ferrets.harness?.(ferret))?.processIdentity?.(),
+      processIdentity: async () =>
+        await attemptRead(
+          async () => await (await this.deps.ferrets.harness?.(ferret))?.processIdentity?.(),
+          this.deps.clock,
+        ),
       beforeHand: async sendId => await ownership.beforeHand(sendId),
       warn: this.deps.warn,
       wantsAlias: proof => cell.canonical.has(proof.recordId) || cell.publishing.has(proof.recordId),
@@ -402,15 +399,7 @@ export class NativeCoordinator implements TailRouting {
   private async repairMissing(ferret: SessionId, graph: Graph, rows: readonly LedgerRecord[]): Promise<void> {
     for (const row of rows) {
       if (row.owner !== 'tail' || !open(row) || (await graph.store.get(row.sendId)) !== undefined) continue;
-      const channel = await nativeAdmission({
-        ferret,
-        row,
-        view: graph.view,
-        port: graph.port,
-        harness: await this.deps.ferrets.harness?.(ferret),
-        clock: this.deps.clock,
-        ...(this.deps.claude === undefined ? {} : { claude: this.deps.claude }),
-      });
+      const channel = await this.admit(ferret, row, graph.view, graph.port);
       if (channel === undefined) await graph.ownership.returnMissing(row.sendId);
       else
         await graph.session.send({
@@ -421,5 +410,26 @@ export class NativeCoordinator implements TailRouting {
         });
       await this.deps.clock.sleep(milliseconds(0));
     }
+  }
+
+  private async admit(
+    ferret: SessionId,
+    row: LedgerRecord,
+    view: FerretTailView | undefined,
+    port: TailSendAccess | undefined,
+  ) {
+    return await attemptRead(
+      async () =>
+        await nativeAdmission({
+          ferret,
+          row,
+          view,
+          port,
+          harness: await this.deps.ferrets.harness?.(ferret),
+          clock: this.deps.clock,
+          ...(this.deps.claude === undefined ? {} : { claude: this.deps.claude }),
+        }),
+      this.deps.clock,
+    );
   }
 }

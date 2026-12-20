@@ -31,6 +31,7 @@ function world() {
   let remote = false;
   let broken = false;
   let identity: string | undefined = 'invented-process';
+  let processRead = async () => identity;
   const rows: LedgerRecord[] = [];
   const records: TailRecord[] = [];
   const listeners = new Set<(event: TailEvent) => void>();
@@ -69,9 +70,14 @@ function world() {
     up: () => linked,
     onDrained: () => () => {},
   };
+  const harness = {
+    deliveryChannel: async () => 'app-server' as const,
+    processIdentity: async () => await processRead(),
+  };
+  let harnessRead = async () => harness;
   const ferrets = {
     get: async () => ({ id, harness: 'codex', ...(remote ? { machine: 'invented-other-host' } : {}) }),
-    harness: async () => ({ deliveryChannel: async () => 'app-server', processIdentity: async () => identity }),
+    harness: async () => await harnessRead(),
     tailView: () => view,
     tailSend: () => port,
   } as unknown as Pick<FerretsApi, 'get' | 'harness' | 'tailView' | 'tailSend'>;
@@ -155,6 +161,12 @@ function world() {
     },
     noIdentity: () => {
       identity = undefined;
+    },
+    hangProcess: () => {
+      processRead = async () => await new Promise<string | undefined>(() => {});
+    },
+    hangHarness: () => {
+      harnessRead = async () => await new Promise<typeof harness>(() => {});
     },
   };
 }
@@ -271,6 +283,39 @@ test('absent process identity leaves the admitted send prepared without falling 
     expect((await w.store.get('invented-send'))?.attempts.at(-1)?.phase).toBe('prepared');
     expect(w.resumed).toEqual([]);
     expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('the complete launch admission is bounded even when opening the harness never answers', async () => {
+  const w = world();
+  w.hangHarness();
+  const c = w.create();
+  try {
+    const offered = c.offer(w.id, w.row('invented-send'));
+    await flush();
+    await w.clock.advance(1000);
+    expect(await offered).toBeUndefined();
+    expect(w.rows).toEqual([]);
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a hung process observation leaves the admitted row prepared after one second and hands nothing', async () => {
+  const w = world();
+  w.hangProcess();
+  const c = w.create();
+  try {
+    const offered = c.offer(w.id, w.row('invented-send'));
+    await flush();
+    await w.clock.advance(1000);
+    await offered;
+    expect((await w.store.get('invented-send'))?.attempts.at(-1)?.phase).toBe('prepared');
+    expect(w.requests).toEqual([]);
+    expect(w.resumed).toEqual([]);
   } finally {
     c.dispose();
   }
