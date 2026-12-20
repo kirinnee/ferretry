@@ -1052,7 +1052,7 @@ async function bootLocked(
     return {
       clock,
       log: scopedLog(adapters.logSink, manifest.id),
-      hosted: hosted.registry.portFor(manifest.id as PluginId),
+      hosted: hosted.registry.portFor(manifest.id as PluginId, manifest.tail?.joins),
       state: records.get(manifest.id)?.state?.port as StatePort,
       config: config.port(manifest.id),
       roots: rootsPort,
