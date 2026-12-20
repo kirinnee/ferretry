@@ -19,7 +19,7 @@ function register({
 }: Pick<
   WardenContext,
   'host' | 'kernel' | 'conversation' | 'nowMs' | 'terminals' | 'fleetNow' | 'ladderHeld' | 'currentConfig'
-> & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service'> }) {
+> & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service' | 'outage'> }) {
   // ── the liveness monitor: what the Warden SEES of each working ferret between sweeps (today's) ────────────────────
   // Each tick takes Terminals' look at the ferret's own pane (masked screen, process tree) and Conversation's digest of
   // its transcript tail; the monitor folds them into the ledger the sus classifiers read and says which ferrets it is
@@ -66,6 +66,8 @@ function register({
         }
         return asked.verdict;
       },
+      // No ferret's silence starts before the last outage ended: the pick-up (`190-offline.feature.ts`) comes first.
+      silenceFloor: async () => await late.outage.silenceFloor(),
       nowMs,
     },
     WARDEN_LIVENESS_TICK_SECONDS,
@@ -95,6 +97,12 @@ function register({
         looking = true;
         try {
           if (!syncLiveness()) return;
+          // THE OUTAGE GATE: while the internet is down the whole pass skips its tick, with nothing written, nothing nudged and nothing
+          // owed settled: what is pending runs on the first tick after.
+          if (await late.outage.offline()) {
+            liveness.rest();
+            return;
+          }
           const config = await currentConfig();
           // Not allowed to nudge: a frozen verdict does not wait for a nudge that will never come (`reflexAssess`).
           const nudgeAllowed = config.enabled && config.mayActAlone.nudge;

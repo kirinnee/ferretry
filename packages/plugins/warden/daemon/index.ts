@@ -80,6 +80,7 @@ export default implementDaemon(manifest, {
       accounts: () => ctx.uses.accounts.current(),
       runtimes: () => ctx.uses.runtimes.current(),
       board: () => ctx.uses.board.current(),
+      tidy: () => ctx.uses.tidy?.current(),
       terminals: () => ctx.uses.terminals.current(),
       browsers: () => ctx.uses.browsers.current(),
       // The built-in dialog rules live in the harness plugins; read live, so one that starts late is heard from the next look.
@@ -133,11 +134,11 @@ export default implementDaemon(manifest, {
           if (isLaunchChange(payload)) subsystem.launched(payload.ferret);
         },
         // A harness's own hook said so (docs/launch-settings.md): sweep now, not at the next minute.
-        'ferret.signal': payload => {
-          subsystem.nudgeSweep(wardenSignalTrigger(payload.kind));
-          subsystem.hookReported(payload.ferret);
+        'ferret.signal': payload => subsystem.nudgeSweep(wardenSignalTrigger(payload.kind)),
+        'turn.ended': payload => {
+          if (payload.outcome === 'failed') subsystem.failedTurn(payload.ferret);
+          subsystem.nudgeSweep('turnEnd');
         },
-        'turn.ended': () => subsystem.nudgeSweep('turnEnd'),
       },
     };
   },

@@ -30,6 +30,8 @@ export interface SweepWatchPorts {
   /** Starts a new sweep on a fresh chain. */
   restart(): void;
   notices: MachineAgendaPort;
+  /** Whether the feature is still armed: asked before every act and write, so nothing new happens once disarming starts. */
+  armed(): boolean;
   monotonicMs(): number;
   journal(type: string, data: Readonly<Record<string, string | number | boolean>>): void;
 }
@@ -44,6 +46,7 @@ export class SweepWatch {
 
   async look(): Promise<void> {
     const finished = this.ports.finished();
+    if (!this.ports.armed()) return;
     if (finished !== this.finishedSeen) {
       // A sweep finished since the last look: the thing that hung is over, and what was said about it is over too.
       this.finishedSeen = finished;
@@ -51,6 +54,7 @@ export class SweepWatch {
       this.holdUntilMs = undefined;
       if (this.noticeUp) await this.settle();
     }
+    if (!this.ports.armed()) return;
     const stuck = this.ports.stuck(SWEEP_STUCK_MS);
     if (stuck.length === 0) return;
     const now = this.ports.monotonicMs();
@@ -61,6 +65,7 @@ export class SweepWatch {
       return;
     }
     // Fenced FIRST: a sweep that cannot be fenced is not replaced, because the old one could still act beside the new one.
+    if (!this.ports.armed()) return;
     if (!this.ports.revoke(stuck)) {
       await this.say(
         'Warden’s sweep has stopped making progress and could not be stopped safely, so it was not restarted.',
@@ -74,7 +79,7 @@ export class SweepWatch {
   }
 
   private async say(why: string): Promise<void> {
-    if (this.noticeUp) return;
+    if (this.noticeUp || !this.ports.armed()) return;
     this.noticeUp = true;
     await this.ports.notices.raiseOrUpdate(
       SWEEP_STUCK_REF,

@@ -29,6 +29,8 @@ import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
+import type { OutageGate } from '../lib/connectivity.ts';
+import type { WardenDialogClear } from '../lib/dialog-clear.ts';
 import type { WardenReviveService } from '../lib/revive-service.ts';
 import type { WardenSweepLoop } from '../lib/runtime.ts';
 import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
@@ -99,10 +101,10 @@ export interface WardenBindings {
   loop: WardenSweepLoop<WardenRunView>;
   stopCheck: WardenStopCheck;
   syncMachineReading: () => Promise<void>;
-  /** The one door of every act (`remedies.ts`): why it must not be done now, or nothing (`190-offline.feature.ts`). */
-  door: (ferret: string) => Promise<string | undefined>;
-  /** Codex's "Hooks need review" screen was seen on this ferret (or declined by its rule): the login is asked once (`200-hooks-trust.feature.ts`). */
-  hooksSeen: (ferret: string) => void;
+  /** The one gate of every pass that could act: while an outage is open it skips its tick (`190-offline.feature.ts`). */
+  outage: OutageGate;
+  /** Leaves a screen a rule knows how to leave (`080-prompts.feature.ts`): the hooks trust feature declines Codex's review screen through it, after it has asked. */
+  dialogClear: WardenDialogClear;
 }
 
 export function createWardenShared(host: WardenHost) {
@@ -164,7 +166,6 @@ export function createWardenShared(host: WardenHost) {
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
-    door: async ferret => fence.refusal() ?? (await late.door?.(ferret)),
   });
   const fleetNow = async () => await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
   // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all

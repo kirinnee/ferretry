@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { dailyLine, dailyLineRef, dayStartMs, localDay, previousDay, shortSpan } from '../../daemon/lib/daily-line.ts';
+import { OUTAGES_KEPT } from '../../daemon/lib/outage.ts';
 import type { WardenAction } from '../../daemon/lib/protocol.ts';
 
 /** Pacific, December: UTC-8. 2026-12-19 00:00 PST = 08:00Z. */
@@ -99,6 +100,27 @@ describe('the daily line', () => {
       outages: [{ since: END - 600_000, until: END + 3_600_000, pickedUp: [] }],
     });
     should(line?.why).equal('The internet was down for 10 min.');
+  });
+
+  it('should say "at least" when the ledger was full and began after the day did: an older outage of that day may be gone', () => {
+    const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
+      since: START + (index + 1) * 3_600_000,
+      until: START + (index + 1) * 3_600_000 + 60_000,
+      pickedUp: [],
+    }));
+    const line = dailyLine({ ...day, actions: [], outages });
+    should(line?.why).match(/^The internet was down for at least /u);
+  });
+
+  it('should say the plain span when the ledger still reaches back before the day began', () => {
+    const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
+      since: START - 3_600_000 + index * 60_000,
+      until: START - 3_600_000 + index * 60_000 + 30_000,
+      pickedUp: [],
+    }));
+    outages.push({ since: START + 3_600_000, until: START + 3_600_000 + 60_000, pickedUp: [] });
+    const line = dailyLine({ ...day, actions: [], outages });
+    should(line?.why).equal('The internet was down for 1 min.');
   });
 
   it('should name each day by its own key', () => {

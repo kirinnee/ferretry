@@ -68,6 +68,7 @@ function register({
     | 'revive'
     | 'autoMove'
     | 'loop'
+    | 'outage'
   >;
 }) {
   /** The board as the Warden reads it (the sweep and the done check): off, no port. */
@@ -134,6 +135,7 @@ function register({
         hostLoad: host.hostLoad ?? hostLoad,
       },
       ladder: late.stuckLadder,
+      offline: async () => await late.outage.offline(),
       spawner: late.spawner,
       artifacts: onceFiled(artifacts),
       state: late.stuckPorts.state,

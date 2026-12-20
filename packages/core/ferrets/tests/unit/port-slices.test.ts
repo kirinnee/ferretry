@@ -141,8 +141,19 @@ interface FerretsApiAtBase {
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-/** Fails the typecheck, not the run, if the composed interface is not exactly the one it replaced. */
-const composedIsTheBaseInterface: Equal<FerretsApiAtBase, FerretsApi> = true;
+/** Pins the pre-split interface, excluding the explicitly additive seven-day trash lifecycle methods. */
+const composedIsTheBaseInterface: Equal<
+  FerretsApiAtBase,
+  Omit<
+    FerretsApi,
+    | 'worktreeTrashCandidates'
+    | 'checkWorktreeTrash'
+    | 'trashWorktree'
+    | 'listTrashed'
+    | 'restoreWorktree'
+    | 'purgeTrashed'
+  >
+> = true;
 
 test('FerretsApi is the interface it was before it was split into slices', () => {
   expect(composedIsTheBaseInterface).toBe(true);

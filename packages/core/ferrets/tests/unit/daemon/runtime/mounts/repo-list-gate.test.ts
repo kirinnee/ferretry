@@ -27,6 +27,8 @@ const subsystem = (roots: (() => Promise<readonly string[]>) | undefined): Workt
   };
   return {
     asked,
+    listTrashed: unused,
+    restoreWorktree: unused,
     moveProject: unused,
     adopt: unused,
     list: unused,

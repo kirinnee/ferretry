@@ -2,8 +2,9 @@ import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /**
- * One internet outage: from the first failed connectivity test to the first good one (epoch ms). `pickedUp` names every
- * ferret that already got its one "continue" for this outage, so a daemon restart in the middle never sends a second.
+ * One internet outage: from the first offline connectivity test to the first online one (epoch ms); `since` is also its id.
+ * `pickedUp` names every ferret whose one "continue" for this outage is settled (sent, or no longer owed), so a daemon
+ * restart in the middle never sends a second (the send id is stable too: Mailbox keeps one message per id).
  */
 export const OutageSchema = z.strictObject({
   since: z.number().int().nonnegative(),
@@ -24,8 +25,8 @@ export const WARDEN_OUTAGES = defineState({
 });
 
 /**
- * The providers' own API hosts a connectivity test may ask (the manifest's `network` list): the host the failed ferret's
- * harness talks to, never a third service. GAP: a runtime on another provider (GLM, DeepSeek, …) is tested against its
- * harness's host until Runtimes publishes the provider host of a runtime.
+ * The two providers' own API hosts EVERY connectivity test asks, both at once (the manifest's `network` list), never a
+ * third service. Any reply from either is online. GAP: a runtime on another provider (GLM, DeepSeek, …) is judged by these
+ * two, so its own provider being down alone is not seen.
  */
 export const PROVIDER_HOSTS = ['api.anthropic.com', 'api.openai.com'] as const;

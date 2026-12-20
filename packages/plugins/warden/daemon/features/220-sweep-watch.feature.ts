@@ -16,6 +16,7 @@ function register({
   readonly late: Pick<WardenBindings, 'loop'>;
 }) {
   const monotonicMs = host.monotonicMs ?? stopwatch.monotonicMs;
+  let isStopped: () => boolean = () => true;
   const watch = new SweepWatch({
     stuck: quietMs => fence.stuck(quietMs),
     revoke: runs => fence.revoke(runs),
@@ -23,6 +24,7 @@ function register({
     finished: () => fence.finished(),
     restart: () => late.loop.restart(),
     notices: machineNotices,
+    armed: () => !isStopped(),
     monotonicMs,
     journal: (type, data) => kernel.log.warn(type, scalars(data)),
   });
@@ -30,11 +32,24 @@ function register({
   return {
     bindings: {},
     lifecycleOrder: 96,
-    arm: (stopped: () => boolean) => ({
-      stopTick: kernel.clock.every(milliseconds(SWEEP_WATCH_SECONDS * 1000), () => {
-        if (!stopped()) void watch.look().catch(() => undefined);
-      }),
-    }),
+    arm: (stopped: () => boolean) => {
+      isStopped = stopped;
+      // One look at a time: a tick that finds the last one still running is skipped. A look under way when the feature is
+      // disarmed finishes by itself and acts and writes nothing new (the watch asks `armed` before each act).
+      let looking = false;
+      return {
+        stopTick: kernel.clock.every(milliseconds(SWEEP_WATCH_SECONDS * 1000), () => {
+          if (stopped() || looking) return;
+          looking = true;
+          void watch
+            .look()
+            .catch(() => undefined)
+            .finally(() => {
+              looking = false;
+            });
+        }),
+      };
+    },
   };
 }
 

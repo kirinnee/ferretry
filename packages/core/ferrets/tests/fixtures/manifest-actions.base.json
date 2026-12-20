@@ -1327,6 +1327,28 @@
       ],
       "summary": "alias of fy worktree fork",
       "verb": "worktree add <branch>"
+    },
+    {
+      "args": [],
+      "options": [
+        {
+          "flag": "--json",
+          "help": "print the protocol payload"
+        }
+      ],
+      "summary": "list work folders retained for seven days",
+      "verb": "worktree trash"
+    },
+    {
+      "args": [
+        {
+          "help": "the original path from fy worktree trash",
+          "name": "path"
+        }
+      ],
+      "options": [],
+      "summary": "put a retained work folder and its Git registration back",
+      "verb": "worktree restore <path>"
     }
   ],
   "rest": {},
@@ -2122,6 +2144,43 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/worktrees"
+    },
+    {
+      "audit": {
+        "skip": "a read of retained work folders"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": {
+        "none": "paths, branches and retention dates, no file contents"
+      },
+      "key": "GET /v1/worktrees/trash",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/worktrees/trash"
+    },
+    {
+      "audit": {
+        "skip": "undoing a retained quarantine preserves every file and the existing branch"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": {
+        "none": "a restored boolean, no file contents"
+      },
+      "key": "POST /v1/worktrees/restore",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a completed restore is refused without moving anything again",
+      "noStore": true,
+      "path": "/v1/worktrees/restore"
     }
   ],
   "sockets": [

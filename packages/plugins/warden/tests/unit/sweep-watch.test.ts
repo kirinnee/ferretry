@@ -15,6 +15,7 @@ const never = new Promise<never>(() => undefined);
 
 function world(options: { readonly canFence?: boolean } = {}) {
   let now = 0;
+  const state = { armed: true };
   const fence = new SweepFence(() => now);
   const raised: { ref: string; request: MachineRaise }[] = [];
   const resolved: string[] = [];
@@ -44,6 +45,7 @@ function world(options: { readonly canFence?: boolean } = {}) {
     finished: () => fence.finished(),
     restart: () => loop.restart(),
     notices,
+    armed: () => state.armed,
     monotonicMs: () => now,
     journal: type => void journal.push(type),
   });
@@ -58,6 +60,7 @@ function world(options: { readonly canFence?: boolean } = {}) {
     resolved,
     journal,
     sweeps,
+    state,
     advance: (ms: number) => {
       now += ms;
     },
@@ -129,6 +132,47 @@ describe('the sweep watch', () => {
     release();
     await w.settle();
     should(outcome).eql(['refused']);
+  });
+
+  it('should do nothing at all while disarmed: no fence, no restart, no notice', async () => {
+    const w = world();
+    void w.loop.run(false);
+    await w.settle();
+    w.advance(SWEEP_STUCK_MS);
+    w.state.armed = false;
+    await w.watch.look();
+    await w.settle();
+    should(w.sweeps.started).equal(1);
+    should(w.fence.waiting()).equal(0);
+    should(w.journal).eql([]);
+    should(w.raised).eql([]);
+  });
+
+  it('should say nothing once disarmed, even when the sweep cannot be fenced', async () => {
+    const w = world({ canFence: false });
+    void w.loop.run(false);
+    await w.settle();
+    w.advance(SWEEP_STUCK_MS);
+    w.state.armed = false;
+    await w.watch.look();
+    should(w.raised).eql([]);
+  });
+
+  it('should not close what it said once disarmed', async () => {
+    const w = world({ canFence: false });
+    void w.loop.run(false);
+    await w.settle();
+    w.advance(SWEEP_STUCK_MS);
+    await w.watch.look();
+    should(w.raised).have.length(1);
+    w.state.armed = false;
+    // A sweep finishes: armed, the watch would close what it said; disarmed, it writes nothing.
+    await w.fence.run(w.fence.begin('sweep'), async () => 'done');
+    await w.watch.look();
+    should(w.resolved).eql([]);
+    w.state.armed = true;
+    await w.watch.look();
+    should(w.resolved).eql([SWEEP_STUCK_REF]);
   });
 
   it('should restart nothing and say so once when the old sweep cannot be fenced', async () => {
