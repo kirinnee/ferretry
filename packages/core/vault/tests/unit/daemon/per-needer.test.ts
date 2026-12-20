@@ -762,7 +762,9 @@ describe('a plugin that declares createSecrets may create a secret and never rep
   });
 
   test('records the write as this plugin’s in the mint ledger, so a later owner replacement is not its mint', async () => {
-    const { core, of, reached } = await world({ runtimes: { ...IMPORTING, network: ['api.groq.test'] } });
+    const { core, of, reached } = await world({
+      runtimes: { ...IMPORTING, network: ['api.groq.test'], mintedSecrets: ['MINTED_BY_IMPORT'] },
+    });
     const name = 'MINTED_BY_IMPORT' as SecretName;
     const exchange = { method: 'GET' as const, url: 'https://api.groq.test/v1', headers: {} };
     expect(await of('runtimes').putNew?.(name, 'imported-0123456789')).toBe('stored');
