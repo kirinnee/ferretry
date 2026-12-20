@@ -150,6 +150,9 @@ class LinkChannels {
   }
 
   #hear(frame: WorkerFrame): void {
+    // An opened answer proves that the complete launch has left our buffers. Later CDP traffic is ordinary.
+    const received = this.#live.get(frame.ch);
+    if (frame.t === 'opened' && received !== undefined) received.sensitive = false;
     const pending = this.#pending.get(frame.ch);
     if (frame.t === 'opened' || frame.t === 'refused') {
       if (pending === undefined) {

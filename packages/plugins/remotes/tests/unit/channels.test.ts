@@ -469,3 +469,44 @@ test('a backed-up credential open is bounded, and final withdrawal sends no open
     raw.finish();
   }
 });
+
+test('an acknowledged credential launch does not end other channels merely because ordinary later traffic is buffered', async () => {
+  // Arrange
+  const { FrameLink, HostFrameSchema, WorkerFrameSchema } = await import('../../contract/index.ts');
+  const { pipePair } = await import('../support/pipe-pair.ts');
+  const [daemon, far] = pipePair();
+  let buffered = 0;
+  daemon.bufferedBytes = () => buffered;
+  const registry = new WorkerRegistry();
+  const hub = hubOver(registry);
+  let linkEnds = 0;
+  const heard: import('../../contract/process-channel.ts').HostFrame[] = [];
+  const worker = new FrameLink(far, HostFrameSchema);
+  worker.onFrame(frame => heard.push(frame));
+  registry.admit(
+    {
+      id: 'w1',
+      name: 'worker',
+      capabilities: ['browser'],
+      linkedAt: '2026-12-20T00:00:00Z',
+      bytes: daemon,
+      lane: () => daemon,
+      end: () => {
+        linkEnds++;
+        daemon.close();
+      },
+    },
+    () => {},
+  );
+  // Act: the existing opened answer proves the complete credential frame was delivered.
+  const opening = hub.open('w1', 'browser', LAUNCH, { byId: true });
+  worker.send(WorkerFrameSchema.parse({ t: 'opened', ch: 1 }));
+  const opened = await opening;
+  if (!opened.ok) throw new Error(opened.sentence);
+  buffered = 1; // Subsequent, unrelated ordinary traffic.
+  opened.process.close();
+  // Assert: this close stays a channel close; only a still-buffered credential open requires ending the link.
+  expect(linkEnds).toBe(0);
+  expect(heard.at(-1)).toEqual({ t: 'close', ch: 1 });
+  daemon.close();
+});
