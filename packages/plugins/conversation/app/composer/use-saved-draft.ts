@@ -12,7 +12,18 @@ const SAVE_AFTER_MS = 400;
  * the saved draft. Cancelling the pending write on unmount threw away whatever was typed in the last 400 ms: the new box
  * came back with the older saved words, and a tap sent those instead (F8188). So the words on screen when it goes are
  * written before it goes.
+ *
+ * The same holds when the PAGE goes: a reload inside the 400 ms (the failure card's Reload, the browser's own) used to bring
+ * the box back with the older saved words and drop the newer suffix. The page hides before it goes, so the pending write is
+ * made on `pagehide`, and `flushPendingDrafts` makes it by name for a caller that reloads the page itself.
  */
+const pendingWrites = new Set<() => void>();
+
+/** Writes every box's words that are still waiting for their 400 ms save, now and synchronously. */
+export const flushPendingDrafts = (): void => {
+  for (const write of [...pendingWrites]) write();
+};
+
 export const useSavedDraft = (store: Pick<DaemonDraftStore, 'save'>, scope: DaemonFerretScope, draft: string): void => {
   const unsaved = useRef<{ readonly scope: DaemonFerretScope; readonly text: string } | null>(null);
   useEffect(() => {
@@ -23,12 +34,18 @@ export const useSavedDraft = (store: Pick<DaemonDraftStore, 'save'>, scope: Daem
     }, SAVE_AFTER_MS);
     return () => clearTimeout(timer);
   }, [draft, store, scope]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const write = (): void => {
       const left = unsaved.current;
       unsaved.current = null;
       if (left !== null) store.save(left.scope, left.text);
-    },
-    [store],
-  );
+    };
+    pendingWrites.add(write);
+    window.addEventListener('pagehide', write);
+    return () => {
+      pendingWrites.delete(write);
+      window.removeEventListener('pagehide', write);
+      write();
+    };
+  }, [store]);
 };

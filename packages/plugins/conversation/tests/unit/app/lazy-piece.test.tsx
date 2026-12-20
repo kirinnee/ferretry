@@ -3,6 +3,8 @@
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { useSavedDraft } from '../../../app/composer/use-saved-draft.ts';
+import { daemonConnection, daemonFerretScope } from '../../../app/composer/seam.ts';
 import { type LazyPiece, lazyPiece, reloadPage } from '../../../app/lazy-piece.tsx';
 
 ensureDom();
@@ -146,6 +148,50 @@ describe('lazyPiece', () => {
     expect(lines.map(line => line.dataset.lazyPieceDock)).toEqual(['inline', 'screen']);
     expect(lines[0]?.className).not.toContain('fixed');
     expect(lines[1]?.className).toContain('fixed');
+  });
+
+  test('a screen-docked line stands at the TOP of the screen, never on the bottom edge where the composer is', async () => {
+    const docked = make({ dock: 'screen' });
+    failing(docked, { n: 0 });
+    const view = await draw(docked);
+    const line = must(view.container.querySelector<HTMLElement>('[data-lazy-piece-dock="screen"]'), 'the card');
+    expect(line.className).toContain('top-');
+    expect(line.className).not.toContain('bottom-');
+  });
+
+  test('Reload writes the words still waiting for their 400 ms save before it reloads the page', async () => {
+    const saves: string[] = [];
+    const order: string[] = [];
+    const reloads = spyOn(window.location, 'reload').mockImplementation(() => void order.push('reload'));
+    restores.push(() => reloads.mockRestore());
+    const scope = daemonFerretScope(daemonConnection('lazy-piece-flush'), 's1');
+    const store = {
+      save: (_scope: unknown, text: string) => {
+        saves.push(text);
+        order.push('save');
+      },
+    };
+    const Box = () => {
+      useSavedDraft(store, scope, 'the whole sentence, typed a moment ago');
+      return <textarea />;
+    };
+    const piece = make();
+    failing(piece, { n: 0 });
+    const Piece = piece;
+    const view = await mount(
+      <>
+        <Box />
+        <Piece word="x" />
+      </>,
+    );
+    mounted.push(view);
+    await settle();
+    expect(saves).toEqual([]);
+
+    await reload(view);
+
+    expect(saves).toEqual(['the whole sentence, typed a moment ago']);
+    expect(order).toEqual(['save', 'reload']);
   });
 
   test('says what the button does: Reload, and that the chat comes back', async () => {

@@ -19,6 +19,7 @@
  * It catches every render error of the piece, not only a chunk error (the same choice as the shell's boundary): a piece
  * that throws while drawing is also better as one honest line than as a blank chat. The error is reported, never hidden.
  */
+import { flushPendingDrafts } from './composer/use-saved-draft.ts';
 import { Component, type ComponentType, createElement, type ErrorInfo, lazy, type ReactNode, Suspense } from 'react';
 
 type LoadPiece<Props> = () => Promise<{ readonly default: ComponentType<Props> }>;
@@ -30,7 +31,7 @@ export interface LazyPieceOptions<Props> {
   readonly fallback?: ReactNode;
   /**
    * Where the "could not load" line stands. `inline` (the default) is in the row the piece would have drawn in. `screen` is a
-   * card fixed to the bottom of the screen, for a piece that is a screen-level dialog and may be mounted anywhere (the Actions
+   * card fixed to the TOP of the screen (the composer owns the bottom edge; a card there covered its editor and Send), for a piece that is a screen-level dialog and may be mounted anywhere (the Actions
    * row's fork form is drawn on the page's floating surface, where an inline line would sit below the app's non-scrolling frame).
    */
   readonly dock?: 'inline' | 'screen';
@@ -44,8 +45,15 @@ export interface LazyPiece<Props> {
   swapLoader: (next: LoadPiece<Props>) => () => void;
 }
 
-/** Reloads the page at the same route: the one way to ask the network for a chunk whose import already failed. */
-export const reloadPage = (): void => window.location.reload();
+/**
+ * Reloads the page at the same route: the one way to ask the network for a chunk whose import already failed.
+ * The words typed in the last 400 ms are still waiting for their save to this device, and a reload would bring the box back
+ * without them: they are written first.
+ */
+export const reloadPage = (): void => {
+  flushPendingDrafts();
+  window.location.reload();
+};
 
 interface BoundaryProps {
   readonly what: string;
@@ -71,7 +79,7 @@ class PieceBoundary extends Component<BoundaryProps, { readonly failed: boolean 
       <div
         className={
           this.props.dock === 'screen'
-            ? 'fy-lazy-piece kt-chrome fixed inset-x-2 bottom-2 z-[60] mx-auto flex max-w-md flex-wrap items-center gap-sm rounded-panel border border-border bg-surface p-3'
+            ? 'fy-lazy-piece kt-chrome fixed inset-x-2 top-2 z-[60] mx-auto flex max-w-md flex-wrap items-center gap-sm rounded-panel border border-border bg-surface p-3'
             : 'fy-lazy-piece kt-chrome'
         }
         data-lazy-piece-dock={this.props.dock}
