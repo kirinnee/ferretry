@@ -149,6 +149,44 @@ describe('channelViewOf', () => {
     });
   });
 
+  test('says Live is the default only when the workspace is trusted for a harness that gates it (Kiro), and nothing for the rest', () => {
+    const KIRO: HarnessProtocolFact = { ...CODEX, kind: 'acp' };
+    const kiro = view({ harnessKey: 'kiro', displayName: 'Kiro', protocol: KIRO });
+    // The launch still resolves `default` to the protocol (Kiro's own guard applies the trust gate after it); only the words are conditional.
+    expect(kiro.resolved).toBe('protocol');
+    expect(kiro.replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'protocol',
+      liveRepliesOn: true,
+      defaultCondition:
+        'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.',
+      newAgentsOnly: true,
+    });
+    // Nothing to qualify when the default is Normal anyway, or when the harness has no such gate.
+    expect(view({ harnessKey: 'kiro', displayName: 'Kiro', protocol: KIRO, liveRepliesOn: false }).replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'typed',
+      liveRepliesOn: false,
+      newAgentsOnly: true,
+    });
+    expect(view({ harnessKey: 'opencode', displayName: 'OpenCode', protocol: KIRO }).replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'protocol',
+      liveRepliesOn: true,
+      newAgentsOnly: true,
+    });
+    // Codex fixes nothing at creation: its launch follows the channel at every start, so it carries none of these words.
+    expect(view({ harnessKey: 'codex', displayName: 'Codex', protocol: KIRO }).replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'protocol',
+      liveRepliesOn: true,
+    });
+  });
+
   test('carries the sentence when the asked channel is not the one used', () => {
     const answer = view({ asked: 'protocol', protocol: undefined, displayName: 'Kiro', harnessKey: 'kiro' });
     expect(answer.resolved).toBe('typed');
