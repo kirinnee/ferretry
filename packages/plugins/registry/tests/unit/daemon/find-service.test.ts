@@ -648,3 +648,11 @@ test('removal hides a downloaded registry row for a fleet caller while private r
   await service.close();
   await refreshing;
 });
+
+test('a filtered-out or missing list answers an empty page for either visibility scope', async () => {
+  const { service, names } = rig();
+  await service.refresh();
+  expect(await names({ list: MINE }, false)).toEqual([]);
+  expect(await names({ list: 'missing' }, false)).toEqual([]);
+  expect(await names({ list: 'missing' }, true)).toEqual([]);
+});

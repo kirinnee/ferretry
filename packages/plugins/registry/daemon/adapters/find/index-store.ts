@@ -112,6 +112,7 @@ const TIERS = { exact: 0, prefix: 1, text: 2 } as const;
 interface Where {
   readonly sql: string[];
   readonly params: unknown[];
+  readonly empty?: boolean;
 }
 
 export function openFindStore(db: SqliteHandle): FindStore {
@@ -155,10 +156,9 @@ export function openFindStore(db: SqliteHandle): FindStore {
           REGISTRY_FIND_MAX_LISTS,
         ],
       );
+      if (heads.length === 0) return { ...where, empty: true };
       add(
-        heads.length === 0
-          ? '0'
-          : `(${heads.map(() => `(${hold}i.list_id = ? AND ${hold}i.generation = ?)`).join(' OR ')})`,
+        `(${heads.map(() => `(${hold}i.list_id = ? AND ${hold}i.generation = ?)`).join(' OR ')})`,
         ...heads.flatMap(head => [head.id, head.live]),
       );
     }
@@ -175,6 +175,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
   ): readonly ItemRecord[] => {
     const { q } = search;
     const where = narrowed(search, after, q !== '' && tier === TIERS.exact);
+    if (where.empty) return [];
     const add = (sql: string, ...params: unknown[]): void => {
       where.sql.push(sql);
       where.params.push(...params);
