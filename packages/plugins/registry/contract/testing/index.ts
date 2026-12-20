@@ -7,22 +7,26 @@ import {
   type RegistryApprovedPart,
   RegistryApprovedPartSchema,
   RegistryPartKindSchema,
+  type RegistryPartProvider,
 } from '../index.ts';
 
 /** An in-memory `RegistryApi` over a fixed set of installs. */
 export function fakeRegistry(
   installs: readonly RegistryInstallSummary[] = [],
   approved: readonly RegistryApprovedPart[] = [],
+  providers: readonly RegistryPartProvider[] = [],
 ): RegistryApi {
   const all = installs.map(install => RegistryInstallSummarySchema.parse(install));
   const parts = approved.map(part => RegistryApprovedPartSchema.parse(part));
-  return {
+  const api: RegistryApi = {
     installs: async () => [...all],
     approvedParts: async kind => {
       const key = RegistryPartKindSchema.parse(kind);
       return structuredClone(parts.filter(entry => entry.part.kind === key));
     },
   };
+  for (const provider of providers) provider.approvedReader?.(() => api.approvedParts(provider.kind));
+  return api;
 }
 
 /** What every `RegistryApi` keeps. */

@@ -724,6 +724,7 @@ export default definePlugin({
             flag: '--item <item>',
             help: 'an item this machine already keeps (id or name), listed here too at its current version',
           },
+          { flag: '--tool <source.json>', help: 'a portable tool bundle source file, read in full before publishing' },
           { flag: '--skill <source>', help: 'a SKILL.md path from the skills inventory, or a skill name' },
           { flag: '--mcp <source>', help: 'an MCP inventory server id, or a server name' },
           { flag: '--summary <text>', help: "your own words for what it does, instead of the skill's description" },

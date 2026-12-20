@@ -1,9 +1,9 @@
+import { ScreenLaunchBindings } from './features/screens/launch.ts';
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
-import { byRecordedHarnessKey, isRecordedHarnessKey, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import { isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
 import { milliseconds } from '@ferretry/std';
-import type { RegistryMcpProvider, McpComponentRecord } from '@ferretry/plugin-registry/contract';
 import { mintedValueOf, type SecretName, type SecretSummary } from '@ferretry/core-vault/contract';
 import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
@@ -18,11 +18,11 @@ import {
   McpHarnessTrust,
   McpServerAdded,
   McpSignInChanged,
+  McpScreensChanged,
   type McpApi,
   type McpItem,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { RegistryMcpProjectFile } from './adapters/registry-project-file.ts';
 import { ConfigMcpServers } from './adapters/config-servers.ts';
 import { RootMcpHarnessDocuments } from './adapters/harness-documents.ts';
 import { FetchMcpOAuthHttp } from './adapters/oauth-http.ts';
@@ -55,7 +55,8 @@ import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from './lib/inventory
 import { PublishedHomeDocuments, type PublishedHomes } from './lib/inventory/home-documents.ts';
 import { parseHarnessDocument } from './lib/inventory/parse-document.ts';
 import { accountsOf, componentsOf, layeredMcp } from './lib/inventory/runtime-wiring.ts';
-import { mcpRegistryRuntime } from './lib/registry-runtime.ts';
+import { screensFeature } from './features/screens/index.ts';
+import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL, SpawnWrapperLauncher, wrapperCommand } from './adapters/wrapper-process.ts';
@@ -69,10 +70,12 @@ import { runtimesLoginTarget } from './lib/session/login-target.ts';
 import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
 import { inventoryRoutes, oauthRoutes, repoFilesRoutes, sessionRoutes } from './routes.ts';
+
 /** Why the seams MCP may not fill itself refuse. Each says what is missing, in words. */
 const NOT_YET = (what: string): never => {
   throw new Error(`${what} is not available on this machine yet.`);
 };
+
 /**
  * MCP (§2.3): MCP servers as items, their sign-ins, and the per-ferret wiring.
  *
@@ -126,6 +129,7 @@ export default implementDaemon(manifest, {
     const { asks, ferrets, vault, sealed } = ctx.needs;
     const { claudeCode, projects, runtimes } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
+
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
     const owners = new Map<string, FerretId>();
     const refreshOwners = async (): Promise<readonly string[]> => {
@@ -142,6 +146,7 @@ export default implementDaemon(manifest, {
         throw new McpDocumentUnreadable(`${path} is outside every ferret folder, so Ferretry will not read it.`);
       return { root: kernel.roots.root('work', { ferret: owner[1] }), base: owner[0] };
     };
+
     const items = (): ReadonlyMap<string, McpItem> =>
       kernel.config.collection(MCP_CONFIG as ConfigCollectionDef<McpItem>);
 
@@ -301,7 +306,17 @@ export default implementDaemon(manifest, {
         },
       },
     });
+    const screenBindings = new ScreenLaunchBindings({
+      state: { read: () => stateStore.read(), update: change => catalog.update(change) },
+      changed: ferretId => kernel.events.publish(McpScreensChanged, { ferretId }),
+      warn: ferret =>
+        kernel.log?.warn(
+          'Screens are refused until the next launch: the launch binding could not be saved or cleared.',
+          { ferret },
+        ),
+    });
     const launch = new McpLaunchParts({
+      bindScreens: (ferret, bindings) => screenBindings.record(ferret, bindings),
       catalog: {
         live: async subject => {
           // The ferret folders are the read roots, so they are read fresh before the launch's own folder is.
@@ -352,6 +367,10 @@ export default implementDaemon(manifest, {
     };
     const check = new McpCheckService({
       inventory,
+      neutral: neutralMachine(kernel),
+      screenItem: name => items().get(name),
+      screenPlaces: root => catalog.screenPlaces(root),
+      screenRepository: root => catalog.repositoryKey(root),
       // A command's `${secret:NAME}` values are opened by the Vault into that one child's environment. The Vault reads no
       // ferret for a plugin's own handle, and a check is the machine's, not a ferret's, so none is named. A handle the
       // check already sealed (`sealEnvironment`, below) reaches the probe sealed and passes as it is.
@@ -498,54 +517,7 @@ export default implementDaemon(manifest, {
           };
     }
 
-    // ── what Registry asks of the MCP kind (`registry.items:mcp`) ────────────────────────────────────────────────────
-    // A catalog reads every declaration on the machine with what a conversion needs (v4's `inventory.servers()`), writes a
-    // project's `.mcp.json` through the kernel's `project-files` root, and installs into a runtime through the item
-    // file and the profile layer. The component of a component-scope server is the item as this machine stores it.
-    const componentOf = (name: string): McpComponentRecord | undefined => {
-      const item = items().get(name);
-      return item === undefined
-        ? undefined
-        : { ...item, harness: item.harness === undefined ? undefined : recordedFamilyOfKey(item.harness) };
-    };
-    const catalogItems: RegistryMcpProvider = {
-      kind: 'mcp',
-      sources: async () =>
-        (await inventory.servers()).map(server => {
-          const name = server.declaration?.name ?? '';
-          return {
-            id: server.id,
-            name,
-            scope: server.scope,
-            harness: byRecordedHarnessKey(server.harness, {
-              claude: () => 'claude' as const,
-              codex: () => 'codex' as const,
-            }),
-            source: server.source,
-            declaration: server.declaration,
-            component: server.scope === 'component' ? componentOf(name) : undefined,
-          };
-        }),
-      projectRoots: async () => (await known()).map(folder => folder.root),
-      project: new RegistryMcpProjectFile(
-        async () => (await known()).map(folder => folder.root),
-        root => kernel.roots.root('project-files', { subfolder: root, within: root }),
-      ),
-      runtime: mcpRegistryRuntime({
-        runtimes: () => runtimes.current(),
-        items,
-        // The person's own install: the kernel decides from the ambient call (host, or a governed device holding
-        // fleet.configure); a ferret's credential never reaches the install route.
-        writeItem: async (name, patch, ifMatch) =>
-          await kernel.config.writeAsCaller(
-            MCP_CONFIG,
-            name,
-            { patch },
-            ifMatch === undefined ? undefined : { ifMatch },
-          ),
-        removeItem: async name => await kernel.config.remove(MCP_CONFIG, name),
-      }),
-    };
+    const catalogItems = catalogItemsFeature({ kernel, inventory, items, known, runtimes });
 
     // A running ferret's own renewed token (docs/secrets.md › The one exception): what ITS launch holds now, read back
     // through the Vault's one getter, only for a secret this plugin minted.
@@ -558,7 +530,10 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.nowMs(),
     });
 
+    const screens = screensFeature({ kernel, check, catalog, store: stateStore, bindings: screenBindings });
+
     const api: McpApi = {
+      allowScreen: use => screens.service.allowed(use),
       inventory: async ferret => (ferret === undefined ? await inventory.machine() : await inventory.ferret(ferret)),
       check: async (id, ferret) => await check.check(id, ferret),
       connections,
@@ -636,6 +611,7 @@ export default implementDaemon(manifest, {
           },
         }),
         ...tokenRoutes(tokens),
+        ...screens.routes,
         ...sessionRoutes({
           list: id => session.list(id),
           previewProject: (id, request) => session.previewProject(id, request),
@@ -659,6 +635,8 @@ export default implementDaemon(manifest, {
         }),
       },
       provides: { mcp: api },
+      beforeListen: async () =>
+        await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id)))),
       subscribers: {
         // A ferret that ended holds no wrapper credential any more (a stopped one is given a new one when it starts again).
         'ferrets.changed': payload => {
@@ -667,6 +645,9 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
+        'ferret.changed': async ({ ferret, change }) => {
+          if (change === 'removed' || change === 'archived') await screenBindings.forget(ferret);
+        },
         // Registry shares and installs MCP servers through this one provider (its `registry.items` hook, key `mcp`).
         'registry.items:mcp': catalogItems,
         'launch.parts': () => [

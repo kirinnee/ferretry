@@ -18,9 +18,9 @@
 
 import type { z } from 'zod';
 
-/** The publisher refused this browser's key. Final: another carrier would be told the same. */
+/** A refusal stops this key. Only a sealed 401 proves it; a 4403 close can also come from a carrier. */
 export class MemberRefusedError extends Error {
-  constructor() {
+  constructor(readonly proved = false) {
     super('the publisher no longer accepts this browser');
     this.name = 'MemberRefusedError';
   }

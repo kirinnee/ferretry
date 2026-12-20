@@ -480,6 +480,7 @@ export class PluginHost {
           entry: this.#deps.copies.builtPath(id, target.hash, 'daemon'),
           cwd: directory,
           hooks: target.manifest?.daemonHooks,
+          limits: target.manifest?.limits,
           load: async () => await gate.load(),
           approved: async () => await gate.approved(),
         },

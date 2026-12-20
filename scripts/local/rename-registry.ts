@@ -261,10 +261,11 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
   };
   source = source.replace(/ferretry-catalog-(?:[a-z0-9-]+)?/gu, save);
   source = source.replace(/catalog-link:/gu, save);
-  if (file === 'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts')
-    source = source.replace(/HarnessRuntimeSwitch\[(['"])(?:catalogs|registry)\1\]/gu, () =>
-      save("HarnessRuntimeSwitch['catalogs']"),
-    );
+  // Both types list MODEL catalogs: their 'catalogs' key is not this package. An earlier run's slip is put back.
+  source = source.replace(
+    /\b(HarnessRuntimeSwitch|ModelCatalogSourcesView)\[(['"])(?:catalogs|registry)\2\]/gu,
+    (_, owner: string) => save(`${owner}['catalogs']`),
+  );
   if (file === 'scripts/validate/ports-pending.ts')
     source = source.replace(/base\.pending\.includes\('catalogs'\)/gu, save);
   if (file.startsWith('migration/v4-to-v5/'))

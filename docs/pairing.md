@@ -285,7 +285,7 @@ readers require `url`/`code`/`fp`, ignore an unrecognised field name — a stray
 is therefore never honoured — and refuse a duplicated one.
 
 Two names are refused rather than ignored: `share`, which only a registry share link carries, and `k`, which only a
-catalog download link (`/get#v1;b=…;k=…;fp=…`, [catalogs.md](catalogs.md) § Links) carries. A fragment holding a pairing
+catalog download link (`/get#v1;b=…;k=…;fp=…`, [registry.md](registry.md) § Links) carries. A fragment holding a pairing
 code and either is read by no reader, and a download link is routed by its `/get` path, so it is never handed to this one.
 
 **A relayed first pairing needs nothing in the link when both ends resolve the same directory
@@ -298,7 +298,7 @@ redemption** and is never stored — what a device navigates by afterwards is th
 `carriers`, and the browser refuses a relayed pairing whose published set does not name the rendezvous
 the exchange crossed.
 
-**A registry share link follows the same rule** ([catalogs.md](catalogs.md) "A link works on the carriers
+**A registry share link follows the same rule** ([registry.md](registry.md) "A link works on the carriers
 pairing uses"). The daemon's share gate is fed the same `discoverableRelayUrl`, so a loopback-bound machine
 on the hosted relay mints a share link exactly when it would draw a pairing QR, the link carries the same
 loopback `url` and `fp` and names no rendezvous, and the join is the sealed `join` record on whichever
@@ -672,9 +672,12 @@ A **Tail host** on another machine is paired with the same two-minute, single-us
 a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
 what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
 
-1. **Mint.** `fy pair --host` prints a link and a code. The link carries this daemon's address, the code and its fingerprint (as the QR does), so
-   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server.
-2. **Redeem.** On the other machine the host generates an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
+1. **Mint.** `fy pair --host` prints a command and a code. The command carries this daemon's address, the code and its fingerprint (the QR's facts), so
+   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server. **GAP: another machine cannot link yet.** The
+   host link has no relay dial, and the daemon takes direct connections from its own machine only, so with such an address the command says that in one
+   sentence, shows no code and exits with a failure. The command and code are printed when the daemon publishes an address another machine can dial.
+   A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
+2. **Redeem.** On the other machine that command (`fyd tails link <code> --url … --fingerprint …`) makes the host generate an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
    same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is
    spent, so a corrected name still redeems it. A host never names this machine: a `machineName` sent beside a host code is ignored.

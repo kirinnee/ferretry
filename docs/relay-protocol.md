@@ -3018,11 +3018,11 @@ and says so.
 
 **Status: served (catalogs phase 2b-2).** A daemon's sequence-1 union is `auth`, `stream`, `pair`,
 `join` and `member`, on the direct carrier and the relay alike (plus `join-options`, below). The publisher half is built: the join
-gate (`catalog-members/join.ts`), the member route table (`catalog-members/shared-routes.ts`, mounted
-as `MemberDispatcher`), member passkeys and unlocks (`catalog-members/passkeys.ts`), and closing a revoked
+gate (`registry-members/join.ts`), the member route table (`registry-members/shared-routes.ts`, mounted
+as `MemberDispatcher`), member passkeys and unlocks (`registry-members/passkeys.ts`), and closing a revoked
 member's live sessions. The browser half is built in phase 2c (`join` and `member` modes of the client session); the end-to-end test is 2d. `join-options` and the optional `passkey` on `join` are built in the app too (`join-options` mode of the client session, `lib/relay-join.ts`).
 
-A catalog **member** is a person a publisher shared registries with ([catalogs.md](catalogs.md) § Members),
+A catalog **member** is a person a publisher shared registries with ([registry.md](registry.md) § Members),
 not a paired device. Their browser reaches the publisher through exactly the carriers a device uses —
 direct first, then the discovered rendezvous — and proves itself the same way, by signing this session's
 transcript with a key it made and cannot export. **A publisher that answers only on loopback is reachable
@@ -3157,7 +3157,7 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
   sealed `join-refused` is final for that attempt.
 
 **`join-options` and the proof a later join carries.** A code that names a person who already has a passkey does
-not add a browser on its own ([catalogs.md](catalogs.md#joining-as-someone-who-is-already-here)). The browser
+not add a browser on its own ([registry.md](registry.md#joining-as-someone-who-is-already-here)). The browser
 first asks, in its own session, what joining with this code needs, spending nothing:
 
 ```
@@ -3261,7 +3261,7 @@ it does not hold. The answer is one sealed, padded outcome (the same `MEMBER_JOI
   `/versions` with `404 item_unknown`, exactly as a daemon does for an item it does not offer, so the app reads the
   **signed manifest** first: an id in its `withdrawn[]` is withdrawn; an item it lists live whose `/versions` answers
   404 means "this machine offers no version list" (an old daemon, or a race with a withdrawal) and the app shows only the
-  manifest line. See [catalogs.md](catalogs.md).
+  manifest line. See [registry.md](registry.md).
 
   Answers are `Cache-Control: no-store`. The main dispatcher refuses any request that carries a member
   principal with `403` before it looks at a route, and the sweep test (`surface.test.ts`) walks every
@@ -4160,7 +4160,7 @@ reach it at the relay's own origin, which is the host a daemon signs. The store 
 (`workers_dev: false`). **Publishing the relay with the binding is a relay deploy and drops its sessions
 once** (§13 says what, for how long, and in what order to deploy). That deploy has happened: the binding
 merged at `f59c89df`, the relay deploy succeeded and `LINK_STORE` is bound
-([catalogs.md](catalogs.md)). Whether the store answers is a separate operator runtime control, the
+([registry.md](registry.md)). Whether the store answers is a separate operator runtime control, the
 `available` and `serving` switches (see "Operator routes and the kill switches"), so it can still be turned off.
 
 **Deployment is manual only.** The workflow `link-store-hosted.yaml` has `workflow_dispatch` and no
@@ -4409,20 +4409,33 @@ Several hosts reach one engine, and each picks its own ids. The bus keys its ans
 
 Every outward exchange is stamped with the crossing's **trusted link identity**, including replies and stream items:
 
-| direction             | request and cancel id          | stream id                      |
-| --------------------- | ------------------------------ | ------------------------------ |
-| inner → shared engine | `<name>/<id>`                  | `<name>/<stream>`              |
-| shared engine → inner | match this name, then strip it | match this name, then strip it |
+| direction             | request and cancel id              | stream id                          |
+| --------------------- | ---------------------------------- | ---------------------------------- |
+| inner → shared engine | `<name>.<incarnation>/<id>`        | `<name>.<incarnation>/<n>.<m>`     |
+| shared engine → inner | match this crossing, then strip it | match this crossing, then strip it |
 
 The engine also addresses requests and streams it originates with that namespace. A forwarder ignores exchanges addressed to another
 link, so a shared transport can deliver them to every forwarder without cross-delivery or closing an unrelated link. Outward replies and
 stream items receive the configured name just like requests: a peer-supplied prefix becomes part of its raw id and cannot impersonate a
 different link. Events keep their existing broadcast behaviour; hello, beat and drain belong to one bus and never cross.
 
-The name is 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen), chosen from the proven link identity by the caller
-that constructs the crossing, never from an exchange frame. The first slash ends it; raw ids may contain any characters, including slashes.
+The crossing is the name and an **incarnation**, joined by a dot: the name is chosen from the proven link identity, the incarnation names ONE
+START of the host process behind it (its hello epoch), both by the caller that constructs the crossing, never from an exchange frame. A host
+that restarts reuses its name and gets a new incarnation, so a reply meant for the process before it can never reach the one after, even when both
+chose the same id. The same process reconnecting keeps its incarnation, so an id it repeats after a drop is still answered from the ledger (exactly
+once). Each connection accepts an answer only for a request it has forwarded and still awaits: answers before a retry, after cancellation,
+or after the first answer are dropped. Ending the connection forgets its outstanding requests; retrying on a new connection keeps the same
+ledger identity and permits exactly one answer there, including an answer already in flight. A stream the inner side opens is known to the engine as `<name>.<incarnation>/<connection>.<n>`: the **connection** number (the caller's, one per
+connection of that process) keeps a reconnect's streams apart from frames still in flight from its earlier connection. The forwarder keeps no counter of
+its own. Name and incarnation together are 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen; the incarnation is at most 24). The first slash ends it; raw ids may contain any characters, including slashes.
 The bus parser keeps the complete raw budgets of **128 characters for request ids and 64 for stream ids**, plus one bounded namespace;
-the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. That stable spelling also survives reconnect for answer-ledger replay.
+the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. The spelling is stable across a reconnect of one host process, which is what answer-ledger replay needs.
+
+A stream the engine served for a link must not outlive the link, and the frames that settle it are not allowed to pile up: they wait on the shared
+transport's own drain, ONE pair of listeners per shared transport however many links end, bounded by the same 256 frames. If adding settlements would
+exceed that bound, the forwarder closes the shared transport `overflow`, settling every stream on it; no settlement is silently evicted while the
+transport could recover. A stream the engine took while its link was
+ending is closed the same way.
 
 ### What a relay can see
 
@@ -4438,6 +4451,4 @@ more legible than a request session's; nothing about a frame's content, kind or 
 - **Built — who a host is.** Gate provides the `link` mode: a host is paired with a `--host` pairing code, holds `tails.link` only, is named
   `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
   folder (a declared gap against a phone's non-extractable key).
-- **GAP — nothing mounts the dispatch yet.** The daemon serves the `link` mode but builds no link dispatch at boot, and `fyd` has no `tails link`
-  command: the Tail host in `fyd` (FT-7b) wires both. Until then a `link` credential is refused like an unknown holder. No process opens a link;
-  hosted processes and the Tail host are what do.
+- **Built — the dispatch is mounted.** The kernel serves each accepted link with its own host-side bus (`host/link/lib/link-bus.ts`, docs/process-bus.md "A Tail host on another machine"), admitted by Gate through the kernel-bound `HostLinkPort`, and `fyd tails link <code>` runs the Tail host on the far machine. A link of a host Gate does not hold is refused like an unknown holder.

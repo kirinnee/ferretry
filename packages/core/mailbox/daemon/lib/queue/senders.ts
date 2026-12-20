@@ -11,6 +11,8 @@ export interface SenderFlags {
   readonly loops?: true | undefined;
   /** The daemon's own failed-send notice. */
   readonly notice?: true | undefined;
+  /** The terminals plugin is speaking (also a `notice`): its chip reads Terminals. */
+  readonly terminals?: true | undefined;
   /** The session monitor is waking a ferret whose declared wait ended. */
   readonly monitor?: true | undefined;
   /** An agent's credential that names no ferret: the daemon's, never a person's. */
@@ -18,8 +20,8 @@ export interface SenderFlags {
 }
 
 /**
- * THE SEVEN WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
- * chip (Ferretry · Warden, Agenda, Loops, Delivery, Monitor) and a message to a ferret the owner is chatting with keeps the direct
+ * THE EIGHT WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
+ * chip (Ferretry · Warden, Agenda, Loops, Delivery, Terminals, Monitor) and a message to a ferret the owner is chatting with keeps the direct
  * path it always took. The Warden, Agenda, the loops runner, the daemon's notices and the monitor's wake are the daemon's own; an owner's
  * message is a person's.
  */
@@ -29,6 +31,7 @@ export class Senders {
   private readonly agenda: QueueingSends;
   private readonly loops: QueueingSends;
   private readonly notice: QueueingSends;
+  private readonly terminals: QueueingSends;
   private readonly monitor: QueueingSends;
   /**
    * An agent's credential that names no ferret (the Warden's or Agenda's token over the route, which carries no flag): it is
@@ -42,6 +45,7 @@ export class Senders {
     this.agenda = new QueueingSends(ports, 'daemon', 'Agenda');
     this.loops = new QueueingSends(ports, 'daemon', 'Loops');
     this.notice = new QueueingSends(ports, 'daemon', 'Delivery');
+    this.terminals = new QueueingSends(ports, 'daemon', 'Terminals');
     this.monitor = new QueueingSends(ports, 'daemon', 'Monitor');
     this.unnamed = new QueueingSends(ports, 'daemon');
   }
@@ -52,6 +56,7 @@ export class Senders {
     if (flags.agenda === true) return this.agenda;
     if (flags.loops === true) return this.loops;
     if (flags.monitor === true) return this.monitor;
+    if (flags.terminals === true) return this.terminals;
     if (flags.notice === true) return this.notice;
     return flags.unnamedAgent ? this.unnamed : this.owner;
   }

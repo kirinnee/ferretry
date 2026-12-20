@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { registriesConformance, fakeRegistry } from '../../contract/testing/index.ts';
-import { RegistryDigestSchema, RegistryShareCodeSchema, type RegistryApprovedPart } from '../../contract/index.ts';
+import {
+  RegistryDigestSchema,
+  RegistryShareCodeSchema,
+  type RegistryApprovedPart,
+  type RegistryPartProvider,
+} from '../../contract/index.ts';
 
 const approved: RegistryApprovedPart = {
   installId: `cin_${'A'.repeat(22)}`,
@@ -41,6 +46,17 @@ registriesConformance('fakeRegistry', () =>
 );
 
 describe('registries wire', () => {
+  test('the fake wires the optional provider reader with only that provider kind', async () => {
+    let read: (() => Promise<readonly RegistryApprovedPart[]>) | undefined;
+    const provider = {
+      kind: 'harness',
+      approvedReader: (value: typeof read) => {
+        read = value;
+      },
+    } as RegistryPartProvider;
+    fakeRegistry([], [approved, { ...approved, part: { ...approved.part, kind: 'other' } }], [provider]);
+    expect(await read?.()).toEqual([approved]);
+  });
   test('the fake returns current approved payloads by kind without exposing mutable shared state', async () => {
     const subject = fakeRegistry([], [approved]);
     const actual = await subject.approvedParts('harness');

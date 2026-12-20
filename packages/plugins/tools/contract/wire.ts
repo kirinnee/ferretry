@@ -81,6 +81,11 @@ export const ToolListAnswerSchema = z.strictObject({
 });
 export type ToolListAnswer = z.infer<typeof ToolListAnswerSchema>;
 
+export const ToolPackageFilesSchema = z.strictObject({
+  manifest: ToolPackageSchema,
+  skill: z.array(SkillFileSchema).max(200),
+});
+
 export const ToolShowAnswerSchema = z.strictObject({
   package: ToolPackageSummarySchema,
   installs: z.array(ToolInstallRowSchema),
@@ -150,6 +155,8 @@ export const ToolNeedRequestSchema = z.strictObject({
     .min(1)
     .max(500)
     .regex(/^[^\r\n]*$/u, 'one line'),
+  /** Ask for the newer version of a tool the project already has (TL-5). */
+  update: z.boolean().optional(),
 });
 export type ToolNeedRequest = z.infer<typeof ToolNeedRequestSchema>;
 
@@ -172,6 +179,8 @@ export const ToolNeedRowSchema = z.strictObject({
   /** The ferret that asked. */
   ferret: z.string().min(1).optional(),
   at: z.string().min(1),
+  /** It asks for a newer version of a tool the project has, not for a new tool. */
+  update: z.literal(true).optional(),
 });
 export type ToolNeedRow = z.infer<typeof ToolNeedRowSchema>;
 

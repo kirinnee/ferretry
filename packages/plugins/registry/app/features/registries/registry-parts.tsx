@@ -4,7 +4,7 @@
  */
 
 import { CircleAlert, Lock } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
 import { readThisDeviceId } from '../../lib/this-device.ts';
@@ -23,6 +23,7 @@ export function RegistrySheet({
   onClose,
   children,
   touchControls = false,
+  footer,
 }: {
   readonly name: string;
   readonly title: string;
@@ -31,8 +32,28 @@ export function RegistrySheet({
   readonly onClose: () => void;
   readonly children: ReactNode;
   readonly touchControls?: boolean;
+  readonly footer?: ReactNode;
 }) {
   const titleId = useId();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLElement>(null);
+  const hasFooter = footer !== undefined;
+  useEffect(() => {
+    const body = bodyRef.current;
+    const foot = footerRef.current;
+    if (body === null) return;
+    if (!hasFooter || foot === null) {
+      body.style.scrollPaddingBottom = '';
+      return;
+    }
+    const measure = (): void => {
+      body.style.scrollPaddingBottom = `${foot.getBoundingClientRect().height}px`;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(foot);
+    return () => observer.disconnect();
+  }, [hasFooter]);
   return (
     <BottomSheet
       id={`registry-${name}-${titleId.replace(/:/gu, '')}`}
@@ -43,14 +64,35 @@ export function RegistrySheet({
       maxHeight="min(92dvh, calc(var(--app-h, 100dvh) - var(--gap-sm)))"
       panelClassName={`mx-auto max-w-[720px]${touchControls ? ' [&_button]:min-h-11 [&_button]:min-w-11 [&_summary]:min-h-11' : ''}`}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto p-panel" data-registry-sheet={name}>
-        <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-registry-sheet={name}>
+        <div className="flex min-w-0 shrink-0 flex-col gap-0.5 px-panel pt-panel">
           <h3 id={titleId} className="m-0 break-words text-row font-semibold text-fg">
             {title}
           </h3>
           {subtitle === undefined ? null : <p className="m-0 break-words text-meta text-muted">{subtitle}</p>}
         </div>
-        {children}
+        <div
+          ref={bodyRef}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto p-panel"
+          onFocusCapture={event => {
+            if (!hasFooter) return;
+            const target = event.target;
+            requestAnimationFrame(() => {
+              if (target.isConnected) target.scrollIntoView({ block: 'nearest' });
+            });
+          }}
+        >
+          {children}
+        </div>
+        {footer === undefined ? null : (
+          <footer
+            ref={footerRef}
+            className="shrink-0 border-t border-border-soft bg-surface p-panel pb-[max(var(--gap-sm),var(--safe-bottom,0px))]"
+            data-registry-sheet-footer={name}
+          >
+            {footer}
+          </footer>
+        )}
       </div>
     </BottomSheet>
   );

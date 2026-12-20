@@ -48,6 +48,7 @@ async function line() {
     held += Buffer.from(next.value).toString('utf8');
   }
 }
+if (process.argv.includes('--limits-scope')) send({ t: 'prepared', cgroup: await Bun.file('/proc/self/cgroup').text() });
 const startup = await line();
 if (startup === undefined) process.exit(1);
 const snapshot = Buffer.from(JSON.parse(startup).source, 'base64');

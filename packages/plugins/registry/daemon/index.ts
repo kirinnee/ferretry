@@ -62,6 +62,7 @@ import {
 import { ChallengeLedger } from './lib/member-passkeys/challenges.ts';
 import { RegistryInstallService } from './lib/registry-installs/service.ts';
 import { RegistryPartInstalls } from './lib/registry-installs/parts.ts';
+import { RegistryApprovedReaders } from './lib/registry-installs/approved-readers.ts';
 import { RegistryInstallStateSchema, EMPTY_REGISTRY_INSTALL_STATE } from './lib/registry-installs/store.ts';
 import { RegistryInstallPrefsStateSchema, EMPTY_REGISTRY_INSTALL_PREFS } from './lib/registry-installs/prefs.ts';
 import { sharedRegistryRoutes } from './lib/routes/shared-registries.ts';
@@ -227,6 +228,10 @@ export default implementDaemon(manifest, {
       documents: registryDocuments,
       blobs: blobStore(kernel.state, file('blobs')),
       skillTree: providers.tree,
+      parts: kind => {
+        const provider = ctx.hooks.provider(RegistryParts, kind);
+        return provider === 'unavailable' ? undefined : provider;
+      },
       skills: providers.skills,
       mcp: providers.mcp,
       identity,
@@ -299,14 +304,17 @@ export default implementDaemon(manifest, {
           harness,
         })),
       }),
-      parts: new RegistryPartInstalls(kind => {
-        const provider = ctx.hooks.provider(RegistryParts, kind);
-        return provider === 'unavailable' ? undefined : provider;
-      }),
+      parts: new RegistryPartInstalls(kind => approvedReaders.provider(kind)),
       secretNames: async () => new Set((await ctx.needs.vault.names()).map(secret => secret.name)),
       now,
       mint: prefix => `${prefix}_${toBase64Url(crypto.randomBytes(16))}`,
     });
+    const approvedReaders = new RegistryApprovedReaders(
+      () => ctx.hooks.providers(RegistryParts),
+      kind => installs.approvedParts(kind),
+      () => !kernel.lifecycle.stopping(),
+    );
+    approvedReaders.wire();
     const findAfter = (ms: number, run: () => void) => kernel.clock.after(milliseconds(ms), run);
     const findIndex = findIndexClient({
       workers: kernel.workers,
@@ -459,6 +467,9 @@ export default implementDaemon(manifest, {
       });
     };
     return {
+      beforeListen: async () => {
+        approvedReaders.wire();
+      },
       resolvers: { 'link-store': linkStoreNetwork },
       routes: routes as DaemonHalf<typeof manifest>['routes'],
       memberRoutes: memberRoutes as DaemonHalf<typeof manifest>['memberRoutes'],

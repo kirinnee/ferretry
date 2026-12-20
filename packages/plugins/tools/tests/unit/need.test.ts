@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
-import type { ProjectToolsFile } from '../../contract/index.ts';
+import { CHANGED_SINCE, type ProjectToolsFile, type ToolRequestApproval } from '../../contract/index.ts';
 import { AsksNeeds } from '../../daemon/adapters/asks-needs.ts';
+import { installApproval } from '../../daemon/lib/need-install.ts';
 import { NeedApply } from '../../daemon/lib/need-apply.ts';
 import { needKey, parseNeedKey } from '../../daemon/lib/need-key.ts';
 import { ToolNeedService } from '../../daemon/lib/need-service.ts';
 import { type NeedRaised, type NeedRequest, ToolsRefused } from '../../daemon/lib/ports.ts';
-import { addRequest, ID_A, manifest, world } from './support.ts';
+import { addRequest, ID_A, manifest, skill, world } from './support.ts';
 
 describe('the raise key', () => {
   test('carries the project, the tool and the round, and reads back only its own shape', () => {
@@ -28,8 +29,12 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
     packages: w.packages,
     installs: w.installs,
     workFolder: async () => ('folder' in over ? over.folder : '/work/ferretry/src'),
+    offer: async () => ({ refused: 'no update is asked for here' }),
     asks: {
-      raise: async request => (raised.push(request), over.raised ?? { ask: 'A3', repeat: false }),
+      raise: async request => {
+        raised.push(request);
+        return over.raised ?? { ask: 'A3', repeat: false };
+      },
     },
   });
   return { ...w, need, raised };
@@ -57,7 +62,7 @@ describe('a ferret needs a tool', () => {
     expect(await w.need.need('f1', { tool: 'jq', why: 'x' })).toEqual({ ask: 'A3', repeat: true });
     expect(w.raised[0]?.about.join(' ')).toContain('needs no secrets');
     expect(w.raised[0]?.about.join(' ')).toContain('works as soon as it is installed');
-    expect(w.raised[0]?.about[0]).toBe('jq (jq)');
+    expect(w.raised[0]?.about).toContain('jq (jq)');
   });
 
   test('a refusal of the agenda is passed on in its own sentence', async () => {
@@ -113,7 +118,9 @@ function applyWorld() {
   const apply = new NeedApply({
     packages: w.packages,
     installs: w.installs,
-    add: async request => await w.service.add(request),
+    add: async (request, approval) => await w.service.add(request, { approve: approval }),
+    asked: async () => installApproval(manifest(), skill()),
+    update: async () => Promise.reject(new Error('no update is approved here')),
   });
   return { ...w, apply };
 }
@@ -129,6 +136,57 @@ describe('the owner answers a tool request', () => {
     // Answering twice installs nothing a second time.
     expect(await w.apply.apply(answerOf())).toBe('applied');
     expect(w.installs.writes).toBe(before + 1);
+  });
+
+  test('Allow refuses a missing record, a changed flake, skill, secret slot or inherited project pin', async () => {
+    for (const change of ['record', 'flake', 'skill', 'secrets', 'pin']) {
+      const w = world();
+      const pkg = manifest();
+      await w.service.add(addRequest({ project: 'liftoff-infra' }));
+      let approved: ToolRequestApproval | undefined = installApproval(pkg, skill());
+      if (change === 'record') approved = undefined;
+      if (change === 'flake')
+        await w.packages.put({ ...pkg, flake: { ...pkg.flake, ref: 'github:example/another' } }, skill());
+      if (change === 'skill') await w.packages.put(pkg, [{ path: 'SKILL.md', content: 'changed instructions' }]);
+      if (change === 'secrets') await w.packages.put({ ...pkg, secrets: [] }, skill());
+      if (change === 'pin')
+        w.installs.files.set(ID_A, {
+          tools: { aws: { installs: {}, pin: { rev: 'b'.repeat(40), lock: pkg.flake.lock, version: '2' } } },
+        });
+      const apply = new NeedApply({
+        packages: w.packages,
+        installs: w.installs,
+        asked: async () => approved,
+        add: async (request, approval) => await w.service.add(request, { approve: approval }),
+        update: async () => {
+          throw new Error('not an update');
+        },
+      });
+      const before = w.installs.writes;
+      expect(await apply.apply(answerOf())).toEqual({
+        refused: `${CHANGED_SINCE}. Choose Not now; the ferret can ask again.`,
+      });
+      expect(w.installs.writes).toBe(before);
+    }
+  });
+
+  test('a package changed between the answer check and locked add is refused', async () => {
+    const w = world();
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    const apply = new NeedApply({
+      packages: w.packages,
+      installs: w.installs,
+      asked: async () => installApproval(manifest(), skill()),
+      add: async (request, approval) => {
+        await w.packages.put(manifest({ bin: 'different' }), skill());
+        return await w.service.add(request, { approve: approval });
+      },
+      update: async () => {
+        throw new Error('not an update');
+      },
+    });
+    expect(await apply.apply(answerOf())).toMatchObject({ refused: expect.stringContaining(CHANGED_SINCE) });
+    expect(w.installs.files.has(ID_A)).toBeFalse();
   });
 
   test('Not now installs nothing', async () => {
@@ -169,6 +227,8 @@ describe('the owner answers a tool request', () => {
       packages: w.packages,
       installs: w.installs,
       add: async () => Promise.reject(new Error('disk gone')),
+      asked: async () => installApproval(manifest(), skill()),
+      update: async () => Promise.reject(new Error('disk gone')),
     });
     await expect(broken.apply(answerOf())).rejects.toThrow('disk gone');
   });
@@ -198,7 +258,7 @@ describe('rounds of one tool and project', () => {
       why: 'parse',
       about: [],
     };
-    const needs = new AsksNeeds(asks);
+    const needs = new AsksNeeds(asks, { put: async () => undefined });
     expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: false });
     expect(raisedKeys).toEqual([needKey(ID_A, 'jq', 26)]);
     expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: true });

@@ -6,6 +6,7 @@ import { nodeFs } from './adapters/node-fs.ts';
 import { homedir, hostname } from 'node:os';
 import { platformRootPinner } from './adapters/pinned/index.ts';
 import { bunSpawn, bunWebSockets, bunWorkers, globalFetch } from './adapters/process.ts';
+import { harnessTranscriptRoots, realHostedAdapters } from './hosted/adapters/real.ts';
 import { scratchPort } from './scratch.ts';
 import { nodeHostFacts } from './adapters/host-facts.ts';
 import { nodeSelfCounters } from './adapters/self-counters.ts';
@@ -247,6 +248,11 @@ export function realAdapters(
       options.sealedEnv ?? {},
       options.managerEnv ?? {},
     ),
+    hosted: realHostedAdapters({
+      release: options.release,
+      environment: { ...options.childEnv, ...options.managerEnv },
+      transcriptRoots: harnessTranscriptRoots(homedir(), home),
+    }),
     fetch: globalFetch(),
     publicWeb: publicWeb(httpsWebIO(clock)),
     workers: bunWorkers(),

@@ -257,6 +257,20 @@ describe('the provider list over the real catalog', () => {
     ]);
     expect(withCopilot.find(provider => provider.id === 'github-copilot-api-key')?.harnesses).toEqual(['copilot']);
   });
+  test('GLM (Z.ai) is also offered for OpenCode and GitHub Copilot when installed, and for neither when they are not', () => {
+    const catalog = PresetCatalogSchema.parse(realCatalog);
+    const offered = (installed: readonly { key: string; label: string }[]) =>
+      providersOf(catalog, [...HARNESSES, ...installed]).find(provider => provider.id === 'zai-glm')?.harnesses;
+    expect(offered([])).toEqual(['claude-code']);
+    expect(offered([{ key: 'opencode', label: 'OpenCode' }])).toEqual(['claude-code', 'opencode']);
+    expect(offered([{ key: 'copilot', label: 'GitHub Copilot' }])).toEqual(['claude-code', 'copilot']);
+    expect(
+      offered([
+        { key: 'copilot', label: 'GitHub Copilot' },
+        { key: 'opencode', label: 'OpenCode' },
+      ]),
+    ).toEqual(['claude-code', 'copilot', 'opencode']);
+  });
   test('a provider only Kiro spends (a Kiro API key) is offered when Kiro is installed, never for Codex', () => {
     expect(harnessesOf('kiro-api-key')).toBeUndefined();
     const withKiro = providersOf(PresetCatalogSchema.parse(realCatalog), [
@@ -268,12 +282,13 @@ describe('the provider list over the real catalog', () => {
   test('every harness any offered half names is one the page can run (none is silently dropped)', () => {
     const named = new Set(realCatalog.presets.flatMap(row => row.halves.map(half => half.harness)));
     // dsh is one more half of DeepSeek's (it spends the same key), so the picker offers DeepSeek for it once it is installed.
-    expect([...named].sort()).toEqual(['claude-code', 'codex', 'copilot', 'dsh', 'kiro']);
+    expect([...named].sort()).toEqual(['claude-code', 'codex', 'copilot', 'dsh', 'kiro', 'opencode']);
     const installed = [
       ...HARNESSES,
       { key: 'copilot', label: 'GitHub Copilot' },
       { key: 'dsh', label: 'DeepSeek dsh' },
       { key: 'kiro', label: 'Kiro' },
+      { key: 'opencode', label: 'OpenCode' },
     ];
     const all = providersOf(PresetCatalogSchema.parse(realCatalog), installed);
     for (const row of realCatalog.presets) expect(all.some(provider => provider.id === row.id)).toBe(true);

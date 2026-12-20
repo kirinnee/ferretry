@@ -62,6 +62,10 @@ async function rig(setup: Setup = {}) {
     turn: 3,
     began: 'began' in setup ? setup.began : -10,
     locked: false,
+    /** Whether a window of the caller covers the stop heard (a locked stream shows the hit only then). */
+    vouched: false,
+    /** When set, only a stop whose audio overlaps these units [from, to) is covered by a window of the caller (the owner's, not a television's). */
+    vouchRange: undefined as readonly [number, number] | undefined,
     /** The last unit of the audio that belongs to the open turn now (its speech plus the margin); far ahead unless a test says. */
     speechEnd: 1_000 as number | undefined,
   };
@@ -76,6 +80,8 @@ async function rig(setup: Setup = {}) {
     turn: () => state.turn,
     began: () => state.began,
     speakerLocked: () => state.locked,
+    vouches: (onset, end) =>
+      state.vouched || (state.vouchRange !== undefined && onset < state.vouchRange[1] && end > state.vouchRange[0]),
     speechEnd: () => state.speechEnd,
     keyword: (words, onsetUnit) => void heard.push({ words, onsetUnit }),
   };
@@ -338,21 +344,150 @@ describe('the guards on a hit', () => {
     r.port.next = STOP;
     await r.hear(LOUD);
     expect(r.heard).toHaveLength(0);
-    // …and a spotter-only stop in a turn that is open or finishing is not published either while locked (the page cuts on words before
-    // the gate's verdict): the same hit with the lock unlocked is.
+    // …and a spotter-only stop in a turn that is open or finishing is not published as live words while locked (the page cuts on words
+    // before the gate's verdict), but it is kept for the final words.
     for (const phase of ['hearing', 'working'] as const) {
       const open = await rig({ phase });
       open.state.locked = true;
       open.port.next = STOP;
       await open.hear(LOUD);
       expect(open.heard).toHaveLength(0);
+      // The hit is KEPT for the turn's final words (the lock's gate judges it there like any stop), never shown as live words until a
+      // window of the caller covers it.
       expect(open.keywords.withKeyword('.')).toBe('.');
-      // A rejected hit does not start the quiet window: the unlocked next one is heard.
-      open.state.locked = false;
-      open.port.next = STOP;
-      await open.hear(LOUD);
-      expect(open.heard.map(item => item.words)).toEqual(['Stop.']);
+      expect(open.keywords.usedFor(3)).toBeUndefined();
+      // No window of the caller covers it yet: not even the final words are the hit's (a television's "stop" is never the caller's words).
+      expect(open.keywords.withKeyword('S.', true)).toBe('S.');
+      expect(open.keywords.usedFor(3)).toBeUndefined();
+      open.state.vouched = true;
+      expect(open.keywords.withKeyword('S.', true)).toBe('Stop.');
+      expect(open.keywords.usedFor(3)).toMatchObject({ onsetUnit: expect.any(Number), endUnit: expect.any(Number) });
+      expect(open.keywords.usedFor(4)).toBeUndefined();
+      expect(open.keywords.withKeyword('Check the build.', true)).toBe('Check the build.');
+      // Unlocked, the same hit is published as live words at once.
+      const free = await rig({ phase });
+      free.port.next = STOP;
+      await free.hear(LOUD);
+      expect(free.heard.map(item => item.words)).toEqual(['Stop.']);
     }
+  });
+
+  test('while locked a hit is shown as live words once a window of the caller covers it, not before', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP;
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+    r.state.vouched = true;
+    await r.hear(LOUD);
+    expect(r.heard.map(item => item.words)).toEqual(['Stop.']);
+    expect(r.keywords.withKeyword('.')).toBe('Stop.');
+  });
+
+  test('while locked a "no" is ignored and starts no quiet window: the owner\'s "Stop." right after it is still heard', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = { keyword: 'NO', agoS: 0.2 };
+    await r.hear(LOUD);
+    r.port.next = STOP;
+    await r.hear(LOUD);
+    r.state.vouched = true;
+    expect(r.keywords.withKeyword('S.', true)).toBe('Stop.');
+  });
+
+  test('while locked an unvouched "Stop" (another voice) starts no quiet window: the owner\'s "Stop" 2 s later still reaches the spotter and is shown once vouched', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP; // a television: no window of the caller covers it
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+    r.advance(2_000);
+    r.port.next = STOP; // the owner
+    await r.hear(LOUD);
+    expect(r.port.fed).toHaveLength(2); // the spotter heard it: no quiet window followed the television
+    r.state.vouched = true; // a window of the caller now covers it
+    await r.hear(LOUD);
+    expect(r.heard.map(item => item.words)).toEqual(['Stop.']);
+    // Once a hit is accepted the quiet window starts: one word is one cut.
+    await r.hear(LOUD);
+    expect(r.port.fed).toHaveLength(2);
+  });
+
+  test('while locked the owner\'s pending "Stop" is kept when a television\'s "Stop" comes 1.6 s later: the owner\'s own window still vouches for it, the television\'s is dropped', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP; // the owner: unit 0, no window covers it yet
+    await r.hear(LOUD);
+    for (let at = 0; at < 39; at += 1) await r.hear(LOUD);
+    r.port.next = STOP; // a television, 1.6 s later
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+    r.state.vouchRange = [-5, 2]; // the owner's window resolves: it covers the owner's stop, not the television's
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(1);
+    expect(r.heard[0]?.onsetUnit).toBeLessThan(2);
+    expect(r.keywords.withKeyword('S.', true)).toBe('Stop.');
+    expect(r.keywords.usedFor(3)?.onsetUnit).toBeLessThan(2);
+  });
+
+  test('while locked the owner\'s pending "Stop" survives any number of television "Stop"s while its window is delayed: it is vouched once, and the television\'s never stop anything', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP; // the owner: unit 0, its window is delayed (under load)
+    await r.hear(LOUD);
+    for (let tv = 0; tv < 6; tv += 1) {
+      for (let at = 0; at < 5; at += 1) await r.hear(LOUD); // 0.2 s: a television's next "Stop"
+      r.port.next = STOP;
+      await r.hear(LOUD);
+    }
+    expect(r.heard).toHaveLength(0);
+    r.state.vouchRange = [-5, 2]; // the owner's window resolves: it covers the owner's stop only
+    await r.hear(LOUD);
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(1);
+    expect(r.heard[0]?.onsetUnit).toBeLessThan(2);
+    expect(r.keywords.withKeyword('S.', true)).toBe('Stop.');
+  });
+
+  test('while locked television "Stop"s no window covers stop nothing, however many follow', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    for (let tv = 0; tv < 6; tv += 1) {
+      r.port.next = STOP;
+      await r.hear(LOUD);
+      for (let at = 0; at < 10; at += 1) await r.hear(LOUD);
+    }
+    r.state.vouchRange = [-500, -400]; // the caller's windows cover none of them
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+  });
+
+  test('while locked a pending "Stop" no window judged in 10 s is let go: a window that resolves late covers nothing', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP; // unit 0
+    await r.hear(LOUD);
+    r.advance(10_100);
+    await r.hear(LOUD);
+    r.state.vouchRange = [-5, 2];
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+  });
+
+  test('while locked the memory guard drops the NEWEST unvouched hit, so the owner\'s oldest pending "Stop" still counts after 40 television "Stop"s', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP; // the owner: unit 0
+    await r.hear(LOUD);
+    for (let tv = 0; tv < 40; tv += 1) {
+      r.port.next = STOP;
+      await r.hear(LOUD);
+      await r.hear(LOUD);
+    }
+    r.state.vouchRange = [-5, 2];
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(1);
+    expect(r.heard[0]?.onsetUnit).toBeLessThan(2);
   });
 
   test('while a turn is open a keyword must lie inside the audio that belongs to it now: its last speech plus the margin', async () => {

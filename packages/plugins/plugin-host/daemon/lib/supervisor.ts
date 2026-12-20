@@ -4,6 +4,7 @@ import type { PluginChannel } from './channel.ts';
 import { type ProxyRequest, type ProxyResponse, RunningVersion, type RunningOptions } from './running.ts';
 import type { AddedDaemonHooks } from './daemon-hooks.ts';
 import type { LiveDaemonHooks } from './live-hooks.ts';
+import type { PluginLimits } from './os-limits.ts';
 
 /** What starting one approved version needs; the launcher hosts its checked snapshot in an empty daemon-owned folder. */
 export interface LaunchSpec {
@@ -17,6 +18,7 @@ export interface LaunchSpec {
   /** Re-read durable approval and return a private snapshot of its exact built executable. */
   readonly load: () => Promise<Uint8Array>;
   readonly hooks?: AddedDaemonHooks;
+  readonly limits?: PluginLimits;
   /** Re-read the durable approval for this hash before every hook, including scheduled jobs. */
   readonly approved?: () => Promise<boolean>;
 }
@@ -24,7 +26,7 @@ export interface LaunchSpec {
 /** Starts a plugin's process and hands back its channel. The Bun child is one adapter; a test's fake is another. */
 export interface Launcher {
   /** Prepare the trusted host, then authorize immediately before releasing executable bytes to it. */
-  start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>): Promise<PluginChannel>;
+  start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>, current?: () => boolean): Promise<PluginChannel>;
 }
 
 export interface SupervisorDeps {
@@ -157,11 +159,15 @@ export class Supervisor {
     let candidate: RunningVersion | undefined;
     try {
       // The one launch gate, including automatic retries. Adapters call it after their asynchronous preparation.
-      const channel = await this.#deps.launcher.start(spec, async () => {
-        const bytes = await spec.load();
-        if (!this.#wanted(slot, spec, generation)) throw new Error('this plugin launch was superseded');
-        return bytes;
-      });
+      const channel = await this.#deps.launcher.start(
+        spec,
+        async () => {
+          const bytes = await spec.load();
+          if (!this.#wanted(slot, spec, generation)) throw new Error('this plugin launch was superseded');
+          return bytes;
+        },
+        () => this.#wanted(slot, spec, generation),
+      );
       candidate = new RunningVersion(channel, this.#deps.clock, this.#deps.running);
       await candidate.ready();
       if (!this.#wanted(slot, spec, generation)) {

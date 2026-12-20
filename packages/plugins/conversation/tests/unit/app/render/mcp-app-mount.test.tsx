@@ -54,6 +54,8 @@ const ports: McpAppPorts = {
 };
 const scope = (over: Partial<McpAppMountContext> = {}): McpAppMountContext => ({
   enabled: true,
+  enabledServers: new Set(['chart']),
+  unreviewedServers: new Set(),
   ferretActive: true,
   ferretId: 'f1',
   grants: new McpAppGrants(),
@@ -103,13 +105,31 @@ describe('McpAppMount', () => {
     should(plain.toJSON()).be.null();
   });
 
-  test('should show one quiet line, fetch nothing and make no frame while the switch is off', async () => {
+  test('should show only the existing tool text, fetch nothing and make no frame while this server is off', async () => {
     fetched.n = 0;
     const tree = await mount(within(scope({ enabled: false })));
 
     should(tree.root.findAllByType('iframe')).have.length(0);
     should(fetched.n).equal(0);
-    should(String(tree.root.findByProps({ 'data-mcp-app-off': '' }).children.join(''))).match(/Show MCP apps in chat/);
+    should(tree.toJSON()).be.null();
+  });
+
+  test('a never-approved server has one quiet Review link without fetching or framing; an explicit off stays quiet', async () => {
+    fetched.n = 0;
+    const tree = await mount(
+      within(
+        scope({ enabled: false, unreviewedServers: new Set(['chart']), reviewHref: '/d/d1/settings/mcp?ferretId=f1' }),
+      ),
+    );
+    should(tree.root.findAllByProps({ 'data-mcp-screen-hint': '' })).have.length(1);
+    should(JSON.stringify(tree.toJSON())).containEql('This tool has a screen.');
+    should(tree.root.findByType('a').props.href).equal('/d/d1/settings/mcp?ferretId=f1&server=chart');
+    should(tree.root.findAllByType('iframe')).have.length(0);
+    should(fetched.n).equal(0);
+    await runAsync(async () =>
+      tree.update(within(scope({ enabled: false, reviewHref: '/d/d1/settings/mcp?ferretId=f1' }))),
+    );
+    should(tree.toJSON()).be.null();
   });
 
   test('should run the app in a frame when the switch is on, with the call’s own input and result', async () => {

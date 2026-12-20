@@ -335,4 +335,97 @@ describe('the session client, frames', () => {
     });
     expect(credits.length).toBeGreaterThan(0);
   });
+
+  test('a record that arrived before the close is read before the end is told', async () => {
+    // Arrange: a daemon that says its last word and closes in the same turn
+    const rig = await makeLinkRig({ raw: true });
+    const key = await hostKey();
+    rig.mode.keys.set(key.linkId, key.spki);
+    const conn = rig.connect();
+    let closing = false;
+    const client = new SessionClient({
+      crypto: relayCrypto,
+      daemonId: rig.daemonId,
+      carrier: {
+        ...conn.carrier,
+        onFrame: listener =>
+          conn.carrier.onFrame(bytes => {
+            listener(bytes);
+            if (closing) conn.drop();
+          }),
+      },
+    });
+    await client.handshake();
+    const opened = await openHostLink(client, key, toBase64Url(relayCrypto.randomBytes(16)));
+    if (!opened.ok) throw new Error('the link did not open');
+    const told: string[] = [];
+    client.onRecord(() => told.push('record'));
+    client.onEnd(() => told.push('end'));
+
+    // Act
+    closing = true;
+    rig.rawLinks[0]?.link.write(new Uint8Array(10));
+    await until(() => told.includes('end'), 'the end');
+
+    // Assert
+    expect(told).toEqual(['record', 'end']);
+  });
+
+  test('a listener that was taken back hears no end and no drain', async () => {
+    // Arrange
+    const { conn, client } = await keyed();
+    const told: string[] = [];
+    client.onEnd(() => told.push('end'))();
+    client.onDrained(() => told.push('drain'))();
+    client.onRecord(() => told.push('record'))();
+
+    // Act
+    client.send(enc('{"t":"x"}'));
+    await until(() => client.buffered() === 0, 'the record leaving');
+    client.close(4440, 'done');
+    await until(() => conn.ended !== undefined, 'the close');
+
+    // Assert
+    expect(told).toEqual([]);
+  });
+
+  test('a record listener that throws ends the session', async () => {
+    // Arrange
+    const rig = await makeLinkRig({ raw: true });
+    const key = await hostKey();
+    rig.mode.keys.set(key.linkId, key.spki);
+    const conn = rig.connect();
+    const client = new SessionClient({ crypto: relayCrypto, daemonId: rig.daemonId, carrier: conn.carrier });
+    await client.handshake();
+    const opened = await openHostLink(client, key, toBase64Url(relayCrypto.randomBytes(16)));
+    if (!opened.ok) throw new Error('the link did not open');
+    const ends: CarrierEnd[] = [];
+    client.onEnd(end => ends.push(end));
+    client.onRecord(() => {
+      throw new Error('a listener bug');
+    });
+
+    // Act
+    rig.rawLinks[0]?.link.write(new Uint8Array(10));
+    await until(() => ends.length === 1, 'the session ending');
+
+    // Assert
+    expect(ends[0]?.code).toBe(SESSION_CLOSE_CODES.relayInternal);
+  });
+
+  test('an end listener that throws is its own failure when the carrier drops', async () => {
+    // Arrange
+    const { conn, client, ends } = await keyed();
+    client.onEnd(() => {
+      throw new Error('an end listener bug');
+    });
+
+    // Act
+    conn.drop();
+    await until(() => ends.length === 1, 'the end');
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    // Assert
+    expect(client.send(enc('x'))).toBe(false);
+  });
 });

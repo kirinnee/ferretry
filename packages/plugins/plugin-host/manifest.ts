@@ -179,8 +179,11 @@ export default definePlugin({
     roots: ['plugin-sources', 'downloads'],
     // Approved copies are made read-only (files 0400, folders 0500) and turned writable again only to be removed.
     setMode: true,
-    // The one program an added plugin needs: Bun runs its daemon half and builds its client half (in a sealed child). A plugin's own `programs` are
-    // started by its own process, not through this declaration.
-    spawn: ['bun'],
+    // Bun runs the ordinary child and builds each half; systemd-run wraps only a version that requested OS limits.
+    // A plugin's own `programs` are started by its own process, not through this declaration.
+    spawn: ['bun', 'systemd-run'],
+    hostFacts: true,
+    which: true,
+    checkDirectory: true,
   },
 });

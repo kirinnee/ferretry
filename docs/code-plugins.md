@@ -145,7 +145,7 @@ while a bundle is made. The barriers are that every build runs in a sealed child
 [The built files](#the-principle-everything-here-holds-to)), not that the review notices the spelling.
 
 The manifest is refused when: its id is not the folder's name or is kebab-case-invalid; the id belongs to a built-in plugin or
-to a core or security-path plugin (kernel, gate, vault, ferrets, mailbox, asks, access, connections, catalogs); it claims
+to a core or security-path plugin (kernel, gate, vault, ferrets, mailbox, asks, access, connections, registry); it claims
 `core`, or a kind only core and security-path plugins have (`carrier`, `session-mode`, `credential-provider`, `login`); a route
 is outside `/v1/<id>/`, public, unlock-exempt or declared twice; it declares sockets or member routes, or `needs`, `uses`,
 `provides` or `hooks` (they wire a plugin into the daemon's own process); `title`, `author` or `describe` is missing; or, on
@@ -263,7 +263,7 @@ that refusal rather than a 404; and a built-in path of the shape `/v1/<id>/<rest
 inventory). It is `{ daemonId, signedAt, entries, publicKey, signature }`: the entries are
 `{ id, version, origin: 'in-tree'|'added', core, chatSet, state: 'running'|'pending-approval'|'parked'|'stopped', reason?, client?: { hash, url } }`,
 `signature` is Ed25519 (base64url) over `ferretry-plugin-list-v1 ‖ 0x00 ‖ SHA-256(canonical)` where `canonical` is the RFC 8785
-form of `{ daemonId, signedAt, entries }`, and `publicKey` is the identity's SPKI (base64url). It reuses the catalog signer
+form of `{ daemonId, signedAt, entries }`, and `publicKey` is the identity's SPKI (base64url). It reuses the registry signer
 (`kernel.signer.signRegistry`, kind `plugin-list`); the kernel lets only Plugin Host ask for that kind, and Plugin Host for
 nothing else. `chatSet` is always false until the wave that owns it. Each entry's `version` and `client` are the **running**
 version's (see [Approved is not running](#approved-is-not-running)).
@@ -293,8 +293,28 @@ grants on every call. An added plugin never carries it: its calls stay under its
 `plugin.approved`, `plugin.rejected`, `plugin.removed` (each route's own record) and `plugin.parked` (written by Plugin Host)
 are in [audit.md](audit.md): plugin ids only, never source.
 
+## Hooks: where they are shown today
+
+A plugin may register menu rows and text changes for any target the contract names. The app draws them only where a call site exists;
+a registration for any other target is accepted and shown nowhere, and Settings › Plugins says so on that plugin's row ("not shown
+anywhere yet"). `packages/app/src/hooks/wired.ts` is the one list.
+
+| Hook            | Target                                                 | Shown today | Where                                                                              |
+| --------------- | ------------------------------------------------------ | ----------- | ---------------------------------------------------------------------------------- |
+| menu row        | `ferret`                                               | yes         | the ferret's Actions menu and its row menu, under the app's "From plugins" heading |
+| menu row        | `task`, `ask`, `page`, `terminal`, `project`, `daemon` | no          | no menu of that kind exists yet                                                    |
+| text change     | `ferret-message`                                       | yes         | the prose of a finished assistant message that has been on screen                  |
+| text change     | `agenda-text`                                          | yes         | a notice's description (open or closed), no other kind of ask                      |
+| text change     | `terminal-output`                                      | no          | needs its own design (the terminal draws coloured runs)                            |
+| overlay, layout | home machine only                                      | yes         | see the home machine contract                                                      |
+
+A plugin's text change never changes what is stored or copied (a copy of the drawing puts the original on the clipboard), is never
+applied to approval text, never reaches code, a link's address or a part (`fy-render` included), and is never run on a message still
+arriving or on a row nobody has scrolled to. A message or notice a plugin changed carries ONE line under its prose, drawn by the app ("Changed by notes", "Changed by notes and emoji", "Changed by notes and 2 more"), never inside a sentence; it is named only for a plugin that really changed a run, is not part of copied text, and takes no room while nothing changed.
+
 ## Declared gaps
 
+- **A same-user program can change scope limits through systemd at any time.** The cap protects against a runaway plugin, not an attacker already running as the same user; that needs a root-owned scope, which Ferretry does not install.
 - **No jail.** An approved daemon half runs with the owner's rights: it can read any file the owner can, **the secret store's
   files included**. Approving means trusting the code; the ask says so. A client half sees what the app shows it.
 - **`osLimits` is recorded and enforced nowhere** in this build (a request for cgroups or namespaces is shown on the ask).

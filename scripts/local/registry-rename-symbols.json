@@ -69,6 +69,7 @@
   "CatalogApiClient",
   "CatalogApprovedPart",
   "CatalogApprovedPartSchema",
+  "CatalogApprovedReaders",
   "CatalogArtifact",
   "CatalogArtifactSchema",
   "CatalogBinding",

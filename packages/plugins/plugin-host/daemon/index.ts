@@ -6,6 +6,7 @@ import { StateApprovalRecord } from './adapters/approval-record.ts';
 import { RootApprovedCopies } from './adapters/approved-copies.ts';
 import { BunHalfBundler } from './adapters/bun-bundler.ts';
 import { BunLauncher } from './adapters/bun-launcher.ts';
+import { LimitedPluginLauncher } from './adapters/limited-launcher.ts';
 import { IdentityListSigner } from './adapters/list-signer.ts';
 import { RuntimePrograms } from './adapters/programs.ts';
 import { webSha256 } from './adapters/sha256.ts';
@@ -17,6 +18,7 @@ import { type Launcher, Supervisor } from './lib/supervisor.ts';
 import { LiveDaemonHooks } from './lib/live-hooks.ts';
 import { addedHookTools } from './lib/hook-tools.ts';
 import { addedHookRoutes } from './lib/hook-routes.ts';
+import { ScopeReadback } from './lib/scope-readback.ts';
 
 /** What a test may stand in. The product passes none: Bun runs every plugin and the folders are read from disk. */
 export interface PluginHostOptions {
@@ -41,13 +43,34 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
       const downloads = kernel.roots.root('downloads');
       const programs = new RuntimePrograms(downloads, kernel.log);
       const liveHooks = new LiveDaemonHooks(kernel.clock, kernel.log);
+      const scopeReadback = new ScopeReadback(kernel.hostFacts);
       let generation = 0;
       const changed = (): void => {
         generation += 1;
         kernel.events.publish(PluginListChanged, { generation });
       };
       const supervisor = new Supervisor({
-        launcher: options.launcher ?? new BunLauncher(kernel.spawn, programs, kernel.clock),
+        launcher:
+          options.launcher ??
+          new LimitedPluginLauncher(
+            new BunLauncher(kernel.spawn, programs, kernel.clock),
+            kernel.spawn,
+            programs,
+            {
+              platform: () => kernel.hostFacts.platform,
+              executable: async () => await kernel.paths.which('bun'),
+              path: () => kernel.hostFacts.launchGuard().searchPath ?? '/usr/bin:/bin',
+              exists: async path => (await kernel.paths.checkDirectory(path)).ok,
+              verifyScope: async target => {
+                await scopeReadback.check(target);
+              },
+              directory: async path => {
+                const checked = await kernel.paths.checkDirectory(path);
+                return checked.ok ? checked.value.realPath : undefined;
+              },
+            },
+            kernel.clock,
+          ),
         hooks: liveHooks,
         clock: kernel.clock,
         log: kernel.log,
