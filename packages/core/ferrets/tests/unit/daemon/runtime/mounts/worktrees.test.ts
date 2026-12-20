@@ -132,6 +132,58 @@ const thrownBy = async (work: Promise<unknown>): Promise<unknown> =>
   );
 
 describe('the managed-worktree mount', () => {
+  it('should list retained trash, or an empty list when the host has no retained-trash capability', async () => {
+    const rows = [
+      {
+        path: PATH,
+        branch: 'feat/one',
+        phase: 'held' as const,
+        trashedAt: '2026-08-04T00:00:00.000Z',
+        expiresAt: '2026-08-11T00:00:00.000Z',
+      },
+    ];
+    const worktrees = Object.assign(new FakeWorktrees(), { listTrashed: async () => rows });
+    should(jsonOf(await call(worktrees, 'GET /v1/worktrees/trash'))).eql(rows);
+    should(jsonOf(await call(new FakeWorktrees(), 'GET /v1/worktrees/trash'))).eql([]);
+  });
+
+  it('should restore the named checkout once and return success only after completion', async () => {
+    const restored: string[] = [];
+    const worktrees = Object.assign(new FakeWorktrees(), {
+      restoreWorktree: async (path: string) => {
+        restored.push(path);
+      },
+    });
+    const response = await call(worktrees, 'POST /v1/worktrees/restore', { body: { path: PATH } });
+    should(response.status).equal(200);
+    should(jsonOf(response)).eql({ restored: true });
+    should(restored).eql([PATH]);
+    for (const body of [{}, { path: '' }, { path: PATH, force: true }])
+      should(await refusalOf(call(worktrees, 'POST /v1/worktrees/restore', { body }))).match({ status: 400 });
+    should(restored).eql([PATH]);
+  });
+
+  it('should refuse restore when the host has no retained-trash capability', async () => {
+    should(await thrownBy(call(new FakeWorktrees(), 'POST /v1/worktrees/restore', { body: { path: PATH } }))).match({
+      status: 409,
+      code: 'unavailable',
+      message: 'worktree trash is unavailable',
+    });
+  });
+
+  it('should preserve the domain refusal from either retained-trash route', async () => {
+    const refuseTrash = async (): Promise<never> => {
+      throw new WorktreeError('unsafe_remove', 'the trash identity changed');
+    };
+    const worktrees = Object.assign(new FakeWorktrees(), { listTrashed: refuseTrash, restoreWorktree: refuseTrash });
+    for (const key of ['GET /v1/worktrees/trash', 'POST /v1/worktrees/restore'] as const)
+      should(await thrownBy(call(worktrees, key, { body: { path: PATH } }))).match({
+        status: 409,
+        code: 'unsafe_remove',
+        message: 'the trash identity changed',
+      });
+  });
+
   it('should parse one reviewed move without accepting client paths, force flags or missing identity', async () => {
     const worktrees = new FakeWorktrees();
     const body = { project: 'p1', worktreeId: 'tracked-1', reviewedIdentity: 'a'.repeat(64) };
