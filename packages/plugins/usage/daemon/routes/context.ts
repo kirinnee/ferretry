@@ -10,9 +10,10 @@ import {
 } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import { type AnalyticsPricingRate, type ContextCost, ContextScopeSchema } from '../../contract/index.ts';
-import { ContextAnalyzer } from '../lib/context/analyzer.ts';
-import { liveCostOf } from '../lib/context/live-cost.ts';
+import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema } from '../../contract/index.ts';
+import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
+import { FoldReads, type FoldReadsDeps } from '../lib/context/fold-reads.ts';
+import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { StateFoldStore } from '../adapters/context/fold-store.ts';
 
 /**
@@ -52,26 +53,44 @@ export function buildContext(deps: {
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
 }): {
   readonly handler: RouteHandler;
-  readonly liveCost: (session: string) => Promise<ContextCost | undefined>;
+  readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
-  const analyzer = new ContextAnalyzer({
-    // Conversation's read is additive: a build without it has no per-turn numbers and says so.
-    events: async (ferret, options) => {
-      if (conversation.events === undefined)
-        throw new ApiError(
-          503,
-          'Conversation offers no per-turn transcript read on this daemon.',
-          'plugin_unavailable',
-        );
-      return await conversation.events(ferret, options);
+  const nowMs = (): number => kernel.clock.nowMs();
+  const yieldToLoop = async (): Promise<void> => await kernel.clock.sleep(milliseconds(0));
+  // Conversation's read is additive: a build without it has no per-turn numbers and says so.
+  const events: FoldReadsDeps['events'] = async (ferret, options) => {
+    if (conversation.events === undefined)
+      throw new ApiError(503, 'Conversation offers no per-turn transcript read on this daemon.', 'plugin_unavailable');
+    return await conversation.events(ferret, options);
+  };
+  // ONE reader of folds for the view of every caller and for the background reader of session spend: one fold per
+  // ferret, so the two can only ever show the same number.
+  const reads = new FoldReads({
+    events,
+    store: new StateFoldStore(kernel.state),
+    nowMs,
+    yieldToLoop,
+    pageBytes: CONTEXT_LIMITS.pageBytes,
+  });
+  const analyzer = new ContextAnalyzer(
+    {
+      events,
+      store: new StateFoldStore(kernel.state),
+      get: async ferret => await ferrets.get(ferret),
+      list: async () => await ferrets.list(),
+      rates: deps.rates,
+      nowMs,
+      yieldToLoop,
     },
-    get: async ferret => await ferrets.get(ferret),
+    reads,
+  );
+  const spend = new SessionSpendReader({
+    reads,
     list: async () => await ferrets.list(),
     rates: deps.rates,
-    store: new StateFoldStore(kernel.state),
-    nowMs: () => kernel.clock.nowMs(),
-    yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
+    nowMs,
+    yieldToLoop,
   });
-  return { handler: contextHandler(analyzer, ferrets), liveCost: async session => await liveCostOf(analyzer, session) };
+  return { handler: contextHandler(analyzer, ferrets), sessionSpend: async sessions => spend.spend(sessions) };
 }

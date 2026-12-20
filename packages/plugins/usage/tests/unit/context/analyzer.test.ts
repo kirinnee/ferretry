@@ -6,9 +6,9 @@ import {
   ContextAnalyzer,
   CONTEXT_LIMITS,
   type ContextAnalyzerDeps,
-  type FoldStore,
   packOf,
 } from '../../../daemon/lib/context/analyzer.ts';
+import type { FoldStore } from '../../../daemon/lib/context/fold-reads.ts';
 import type { FerretFold } from '../../../daemon/lib/context/fold-state.ts';
 import { CATALOG, message, T0, usage } from '../../support/context-fixtures.ts';
 
@@ -221,7 +221,7 @@ describe('the limits on one answer', () => {
     expect(answer.kpis.calls).toBe(1);
   });
 
-  test('refuses a third analysis while two run, and joins one that asks the same question', async () => {
+  test('refuses a third analysis while two run, and a slot frees when one ends', async () => {
     const h = new Harness();
     h.ferrets = [summary('one'), summary('two'), summary('three')];
     const release: (() => void)[] = [];
@@ -231,19 +231,47 @@ describe('the limits on one answer', () => {
       });
     const analyzer = new ContextAnalyzer(h.deps);
     const first = analyze(analyzer, 'one', 'self');
-    const same = analyze(analyzer, 'one', 'self');
     const second = analyze(analyzer, 'two', 'self');
     await new Promise(resolve => setTimeout(resolve, 5));
 
     await expect(analyze(analyzer, 'three', 'self')).rejects.toMatchObject({ status: 429, code: 'context_busy' });
     for (const finish of release.splice(0)) finish();
-    expect<unknown>((await same).ferret).toBe('one');
     await Promise.all([first, second]);
     // A slot is free again.
     const later = analyze(analyzer, 'three', 'self');
     await new Promise(resolve => setTimeout(resolve, 5));
     for (const finish of release.splice(0)) finish();
     expect<unknown>((await later).ferret).toBe('three');
+  });
+
+  test('an owner and a ferret with less reach asking at the same moment each get only their own pack, from one read per ferret', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead'), summary('a', 'lead', 1), summary('b', 'lead', 2)];
+    for (const name of ['lead', 'a', 'b'])
+      h.transcripts.set(name, { file: `f-${name}`, pages: [turnOf(0, `m-${name}`)] });
+    const reading: (() => void)[] = [];
+    const inner = h.deps.events;
+    h.deps.events = async (ferret, options) => {
+      await new Promise<void>(resolve => reading.push(resolve));
+      return await inner(ferret, options);
+    };
+    const analyzer = new ContextAnalyzer(h.deps);
+    const owner = analyzer.analyze(id('lead'), 'pack', { fresh: false, mayRead: () => true });
+    const limited = analyzer.analyze(id('lead'), 'pack', { fresh: false, mayRead: ferret => ferret === 'a' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    for (let rounds = 0; rounds < 10; rounds += 1) {
+      for (const go of reading.splice(0)) go();
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+
+    const [whole, narrow] = await Promise.all([owner, limited]);
+    expect<unknown>(whole.members.map(member => member.id)).toEqual(['lead', 'b', 'a']);
+    expect<unknown>(narrow.members.map(member => member.id)).toEqual(['a']);
+    expect(narrow.kpis).toMatchObject({ ferrets: 1, calls: 1, turns: 1 });
+    expect<unknown>(narrow.turns.map(row => row.ferret)).toEqual(['a']);
+    expect(JSON.stringify(narrow)).not.toContain('lead ferret');
+    // The folding of a transcript was shared: each ferret was read once for the two answers.
+    expect(h.asked.filter(item => item.ferret === 'a').length).toBe(1);
   });
 
   test('reads at most three ferrets of a pack at once', async () => {

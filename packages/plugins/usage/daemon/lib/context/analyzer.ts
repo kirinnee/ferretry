@@ -1,11 +1,8 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
-import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
 import { ApiError } from '@ferretry/kernel/contract';
-import type { Result } from '@ferretry/std';
-import type { AnalyticsPricingRate, ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
+import type { AnalyticsPricingRate, ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { assembleContext, type Folded } from './assemble.ts';
-import { emptyFold, type FerretFold } from './fold-state.ts';
-import { foldEvents } from './turn-fold.ts';
+import { type Budget, FoldReads, type FoldReadsDeps, type Read } from './fold-reads.ts';
 
 /**
  * THE LIMITS. A transcript reaches hundreds of MB and a pack 300+ ferrets, so one answer reads a bounded amount, says so
@@ -25,38 +22,11 @@ export const CONTEXT_LIMITS = {
   pageBytes: 4 * 1024 * 1024,
 } as const;
 
-/** Where a ferret's fold is kept between answers. */
-export interface FoldStore {
-  read(ferret: string): Promise<FerretFold | undefined>;
-  write(ferret: string, fold: FerretFold): Promise<void>;
-}
-
-type ConversationRefusal = { readonly code: string; readonly message: string };
-
-export interface ContextAnalyzerDeps {
-  readonly events: (
-    ferret: FerretId,
-    options: ContextEventsOptions,
-  ) => Promise<Result<ContextEventPage, ConversationRefusal>>;
+export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly list: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
-  readonly store: FoldStore;
-  readonly nowMs: () => number;
-  readonly yieldToLoop: () => Promise<void>;
 }
-
-/** The sentence for a refusal of the transcript read: why this ferret has no per-turn numbers. */
-const refusalSentence = (refusal: ConversationRefusal): string => {
-  switch (refusal.code) {
-    case 'not_found':
-      return 'It has no transcript yet that this daemon can prove is its own, so it has no per-turn numbers.';
-    case 'unsupported':
-      return 'Its harness keeps no transcript bytes to read per turn, so it has no per-turn numbers.';
-    default:
-      return 'Its transcript could not be read, so it has no per-turn numbers.';
-  }
-};
 
 /** The ferrets of a pack: the root, then everything under it, the newest first. A ferret of no list is the root alone. */
 export function packOf(root: FerretSummary, all: readonly FerretSummary[]): readonly FerretSummary[] {
@@ -79,42 +49,33 @@ export function packOf(root: FerretSummary, all: readonly FerretSummary[]): read
   return [root, ...members.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))];
 }
 
-interface Budget {
-  bytes: number;
-  readonly deadline: number;
-}
-
-/** What one ferret's read made of it. */
-interface Read {
-  readonly fold: FerretFold;
-  readonly status: ContextMember['status'];
-  readonly note: string | undefined;
-  /** Whether a limit (bytes or time) is why it is not whole. */
-  readonly limited: boolean;
-}
-
 /**
  * Reads transcripts into folds and assembles the Context answer. The only code here that touches the world is behind
  * the deps: one page at a time from Conversation, a store for the fold, a clock and a yield.
  */
 export class ContextAnalyzer {
   #running = 0;
-  readonly #inflight = new Map<string, Promise<ContextAnalysis>>();
+  readonly #reads: FoldReads;
 
-  constructor(private readonly deps: ContextAnalyzerDeps) {}
+  /** `reads` is the daemon's one reader of folds; without one the analyzer makes its own over its deps. */
+  constructor(
+    private readonly deps: ContextAnalyzerDeps,
+    reads?: FoldReads,
+  ) {
+    this.#reads = reads ?? new FoldReads({ ...deps, pageBytes: CONTEXT_LIMITS.pageBytes });
+  }
 
   /**
-   * One answer. The same question asked while it is being worked on joins it; more than {@link CONTEXT_LIMITS}.analyses
-   * different ones at once are told to wait (429), so a busy pack can never stack up reads of the daemon.
+   * One answer, for ONE caller: `mayRead` is that caller's reach and decides which ferrets are in it. What callers share
+   * is only the per-ferret work of folding a transcript ({@link FoldReads}); an answer is assembled for each caller from
+   * the folds it may read, so a caller with less reach can never be handed another's pack. More than
+   * {@link CONTEXT_LIMITS}.analyses answers at once are told to wait (429), so a busy pack can never stack up reads of the daemon.
    */
   async analyze(
     root: FerretId,
     scope: ContextScope,
     options: { readonly fresh: boolean; readonly mayRead: (ferret: string) => boolean },
   ): Promise<ContextAnalysis> {
-    const key = `${root}:${scope}:${String(options.fresh)}`;
-    const joined = this.#inflight.get(key);
-    if (joined !== undefined) return await joined;
     if (this.#running >= CONTEXT_LIMITS.analyses)
       throw new ApiError(
         429,
@@ -122,12 +83,11 @@ export class ContextAnalyzer {
         'context_busy',
       );
     this.#running += 1;
-    const work = this.#analyze(root, scope, options).finally(() => {
+    try {
+      return await this.#analyze(root, scope, options);
+    } finally {
       this.#running -= 1;
-      this.#inflight.delete(key);
-    });
-    this.#inflight.set(key, work);
-    return await work;
+    }
   }
 
   async #analyze(
@@ -147,7 +107,7 @@ export class ContextAnalyzer {
     const worker = async (): Promise<void> => {
       for (let at = next++; at < members.length; at = next++) {
         const member = members[at] as FerretSummary;
-        reads[at] = await this.#read(member.id, catalog, options.fresh, budget);
+        reads[at] = await this.#reads.read(member.id, catalog, options.fresh, budget);
       }
     };
     await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, members.length) }, worker));
@@ -182,62 +142,5 @@ export class ContextAnalyzer {
               ofFerrets: members.length,
             },
     });
-  }
-
-  /** One ferret: its cached fold, read on from where it stopped until its transcript's end or a limit. */
-  async #read(
-    ferret: FerretId,
-    catalog: readonly AnalyticsPricingRate[],
-    fresh: boolean,
-    budget: Budget,
-  ): Promise<Read> {
-    let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
-    const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
-    let restarted = false;
-    let progressed = false;
-    try {
-      for (;;) {
-        if (exhausted())
-          return {
-            fold,
-            status: 'partial',
-            note: 'Not read to its end: the read limit was reached. Open Context again to read on.',
-            limited: true,
-          };
-        const page = await this.deps.events(ferret, {
-          from: fold.offset,
-          maxBytes: CONTEXT_LIMITS.pageBytes,
-          ...(fold.file === '' ? {} : { file: fold.file }),
-        });
-        if (!page.ok) {
-          // Another file than the cached offsets came from: read it from the start, once.
-          if (page.error.code === 'log_cursor_stale' && !restarted) {
-            restarted = true;
-            fold = emptyFold();
-            continue;
-          }
-          return { fold, status: 'unreadable', note: refusalSentence(page.error), limited: false };
-        }
-        const read = page.value;
-        foldEvents(fold, read.events, catalog);
-        const moved = read.end - read.from;
-        budget.bytes -= moved;
-        fold.offset = read.end;
-        fold.file = read.file;
-        fold.size = read.size;
-        progressed = progressed || moved > 0;
-        if (read.end >= read.size) return { fold, status: 'read', note: undefined, limited: false };
-        if (moved === 0)
-          return {
-            fold,
-            status: 'partial',
-            note: 'Not read to its end: a record in its transcript is bigger than one read may take.',
-            limited: false,
-          };
-        await this.deps.yieldToLoop();
-      }
-    } finally {
-      if (progressed) await this.deps.store.write(ferret, fold);
-    }
   }
 }

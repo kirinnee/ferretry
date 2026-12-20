@@ -11,7 +11,7 @@ import type {
 import type { LoginId } from './ids.ts';
 import type { LoginPause } from './pause.ts';
 import type { UsageFeedView } from './feed.ts';
-import type { ContextCost } from './context.ts';
+import type { SessionSpend } from './context.ts';
 import type { SpentToday, SpentTodayRequest } from './spend.ts';
 import type { PerformanceProfileView } from './performance.ts';
 import type { BudgetsView } from './wire.ts';
@@ -75,8 +75,13 @@ export interface UsageApi {
    * zero. Folders match by whole path segments inside Usage; a caller never writes a query. See `contract/spend.ts`.
    */
   spentToday(request: SpentTodayRequest): Promise<SpentToday>;
-  /** What a ferret that may still be running has cost so far: the Context view's own figure, bounded and cached; `undefined` when there is nothing to read. */
-  liveCost(session: string): Promise<ContextCost | undefined>;
+  /**
+   * What each of these sessions has spent so far (the Context view's own figures, same fold), for a list that must not wait:
+   * it answers AT ONCE from cached folds, one entry per session asked, and never reads a transcript itself. What is missing
+   * or has grown is read afterwards by one bounded background reader (ferrets still running first), so the next call has it.
+   * The caller has already checked who may see those sessions.
+   */
+  sessionSpend(sessions: readonly string[]): Promise<ReadonlyMap<string, SessionSpend>>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;
   previewPricing(request: AnalyticsPricingSyncPreviewRequest): Promise<AnalyticsPricingSyncPreview>;
@@ -96,6 +101,6 @@ export const USAGE_READ_MODELS = [
   'quota',
   'insights',
   'spentToday',
-  'liveCost',
+  'sessionSpend',
   'pricing',
 ] as const;

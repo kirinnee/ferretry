@@ -11,7 +11,7 @@ import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 import { call, message, result, turn, usage as usageEvent } from '../support/context-fixtures.ts';
@@ -40,6 +40,7 @@ async function boot() {
     ...fakeConversation(),
     events: async (_ferret: string, options?: ContextEventsOptions) => {
       asked.push(options ?? {});
+      if (_ferret !== 'lead') return err({ code: 'not_found', message: 'no transcript' });
       // Read on from the end of the page already given: nothing more was written.
       return ok(options?.from === undefined || options.from === 0 ? PAGE : { ...PAGE, from: options.from, events: [] });
     },
@@ -77,16 +78,57 @@ describe('GET /v1/ferrets/:ferretId/context over the real index', () => {
     await h.stop();
   });
 
-  test('gives Packs the very cost the view shows for the ferret, and nothing for a ferret with no transcript', async () => {
+  test('gives Packs the very figures the view shows, filled in behind an answer that never waited', async () => {
     const { h } = await boot();
+    const usage = h.provided(UsagePort);
+    const first = await usage.sessionSpend(['lead', 'ghost']);
+    expect(first.get('lead')).toMatchObject({ status: 'pending' });
+    expect(first.get('ghost')).toMatchObject({ status: 'pending' });
+
+    let later = await usage.sessionSpend(['lead', 'ghost']);
+    for (let tries = 0; tries < 200 && later.get('lead')?.status !== 'read'; tries += 1) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      later = await usage.sessionSpend(['lead', 'ghost']);
+    }
     const view = (
       await h.request('GET', '/v1/ferrets/lead/context', { query: { scope: 'self' } })
     ).json<ContextAnalysis>();
-    const live = await h.provided(UsagePort).liveCost('lead');
-    expect(live).toEqual(view.kpis.cost);
-    expect(live).toMatchObject({ unpricedCalls: 1 });
-    expect(live?.why).toEqual(expect.any(String));
-    expect(await h.provided(UsagePort).liveCost('ghost')).toBeUndefined();
+    const spend = later.get('lead');
+    expect(spend).toMatchObject({ status: 'read', turns: view.kpis.turns, calls: view.kpis.calls });
+    expect(spend).toMatchObject({
+      cost: view.kpis.cost,
+      inputTokens: view.kpis.tokensIn,
+      outputTokens: view.kpis.tokensOut,
+    });
+    // A ferret nobody knows is never read and never a zero.
+    expect(later.get('ghost')).toMatchObject({ status: 'unreadable' });
+    await h.stop();
+  });
+
+  test('answers 60 sessions whose transcripts never answer, without waiting on a read', async () => {
+    const asked: string[] = [];
+    const ferrets = new FakeFerrets();
+    const sessions = Array.from({ length: 60 }, (_, n) => `s${String(n)}`);
+    for (const name of sessions) ferrets.add({ id: ferretId(name), state: 'working', login: 'work' });
+    const conversation = {
+      ...fakeConversation(),
+      // A transcript that never answers: nothing of the call may wait for it.
+      events: (ferret: string) => {
+        asked.push(ferret);
+        return new Promise<never>(() => undefined);
+      },
+    };
+    const h = await testHost({
+      plugins: [usage],
+      clock: fixedClock('2026-12-20T09:30:00.000Z'),
+      fakes: { ferrets, conversation, logins: fakeLogins([sampleLogin('work')]), vault: new FakeVault() },
+    });
+    const answer = await h.provided(UsagePort).sessionSpend(sessions);
+    expect(answer.size).toBe(60);
+    expect([...answer.values()].every(entry => entry.status === 'pending')).toBe(true);
+    // The daemon is not held: other work runs while the reader is stuck on its first transcript.
+    const other = await h.request('GET', '/v1/ferrets/s1/context', { query: { scope: 'galaxy' } });
+    expect(other.status).toBe(400);
     await h.stop();
   });
 

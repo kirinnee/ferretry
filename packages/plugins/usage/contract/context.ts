@@ -219,6 +219,26 @@ export const ContextAnalysisSchema = z.strictObject({
 export type ContextAnalysis = z.infer<typeof ContextAnalysisSchema>;
 
 /** Every field of {@link ContextAnalysis} that is estimated (an {@link EstimatedTokens} or a list of them). */
+/**
+ * WHAT ONE SESSION HAS SPENT, for readers that list many (Packs): the Context view's own figures for a ferret, read from the
+ * same cached fold, so both show the same number. `read` is a fold at the end of the transcript; `partial` is read so far
+ * (still being read, or cut by a limit: `note` says which); `pending` is not read yet (queued, no numbers); `unreadable`
+ * will not be read (`note` says why). Counts and cost are present only for `read` and `partial`, and are never a made-up 0.
+ * `inputTokens` is the gross billed input (cache reads + cache writes + uncached), the same meaning for Claude and Codex.
+ */
+export type SessionSpend =
+  | {
+      readonly status: 'read' | 'partial';
+      readonly note?: string;
+      readonly turns: number;
+      readonly calls: number;
+      readonly inputTokens: number;
+      readonly cachedInputTokens: number;
+      readonly outputTokens: number;
+      readonly cost: ContextCost;
+    }
+  | { readonly status: 'pending' | 'unreadable'; readonly note: string };
+
 export const CONTEXT_ESTIMATED_FIELDS: readonly string[] = [
   'turns[].items[].tokens',
   'tools[].returned',

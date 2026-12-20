@@ -2,7 +2,7 @@ import type { StatePort } from '@ferretry/kernel/contract';
 import { CONTEXT_FOLD_STATE, CONTEXT_FOLD_VERSION } from '../../../contract/index.ts';
 import { fittedFold } from '../../lib/context/fit-fold.ts';
 import type { FerretFold } from '../../lib/context/fold-state.ts';
-import type { FoldStore } from '../../lib/context/analyzer.ts';
+import type { FoldStore } from '../../lib/context/fold-reads.ts';
 
 const isFold = (value: unknown): value is FerretFold => {
   if (typeof value !== 'object' || value === null) return false;

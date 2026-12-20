@@ -1,3 +1,4 @@
+import { costOfFolds } from './figures.ts';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import {
   type AddedItem,
@@ -149,8 +150,7 @@ export function assembleContext(input: {
   readonly partial: ContextAnalysis['partial'];
 }): ContextAnalysis {
   const { folded } = input;
-  const totals = { calls: 0, turns: 0, inCache: 0, inNew: 0, out: 0, costMicros: 0, unpricedCalls: 0 };
-  let costWhy: string | undefined;
+  const totals = { calls: 0, turns: 0, inCache: 0, inNew: 0, out: 0 };
   let firstAt: number | undefined;
   let lastAt: number | undefined;
   let peak: { tokens: number; window: number | null; ferret: FerretId; turn: number } | null = null;
@@ -163,9 +163,6 @@ export function assembleContext(input: {
     totals.inCache += fold.totals.inCache;
     totals.inNew += fold.totals.inNew;
     totals.out += fold.totals.out;
-    totals.costMicros += fold.totals.costMicros;
-    totals.unpricedCalls += fold.totals.unpricedCalls;
-    costWhy ??= fold.totals.costWhy;
     if (fold.firstAt !== undefined) firstAt = Math.min(firstAt ?? fold.firstAt, fold.firstAt);
     if (fold.lastAt !== undefined) lastAt = Math.max(lastAt ?? fold.lastAt, fold.lastAt);
     if (fold.peak !== null && (peak === null || fold.peak.tokens > peak.tokens))
@@ -197,11 +194,7 @@ export function assembleContext(input: {
       ferrets: members.length,
       turns: totals.turns,
       calls: totals.calls,
-      cost: {
-        usdMicros: totals.costMicros,
-        unpricedCalls: totals.unpricedCalls,
-        ...(costWhy === undefined ? {} : { why: costWhy }),
-      },
+      cost: costOfFolds(folded.map(entry => entry.fold)),
       tokensIn: billed,
       tokensInNew: totals.inNew,
       tokensOut: totals.out,
