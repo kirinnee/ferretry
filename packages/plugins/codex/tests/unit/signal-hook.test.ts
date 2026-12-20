@@ -109,6 +109,7 @@ describe('Codex native Warden readings', () => {
       ).toEqual(['codex', `-c${assignment}`]);
     }
     expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{date=2026-01-01}]'])).toEqual([]);
+    expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{timeout=9007199254740992.0}]'])).toEqual([]);
     expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{timeout=9223372036854775807}]'])).toEqual([]);
   });
 });
