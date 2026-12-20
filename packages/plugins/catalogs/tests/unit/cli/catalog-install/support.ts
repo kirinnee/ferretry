@@ -133,9 +133,11 @@ export const installOf = (
   installedAt: AT,
   provenance: provenance(),
   target:
-    scope === 'project'
-      ? { scope: 'project', projectRoot: '/work/repo', harness: 'claude' }
-      : { scope: 'runtime', runtime: 'claude-work', profile: 'work' },
+    scope === 'machine'
+      ? { scope: 'machine' }
+      : scope === 'project'
+        ? { scope: 'project', projectRoot: '/work/repo', harness: 'claude' }
+        : { scope: 'runtime', runtime: 'claude-work', profile: 'work' },
   destination:
     scope === 'project'
       ? '/work/repo/.claude/skills/pdf-tools/ (1 file)'

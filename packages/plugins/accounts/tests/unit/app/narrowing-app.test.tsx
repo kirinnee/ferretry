@@ -21,9 +21,8 @@ import { click, settle, typeInto } from '../../support/app/dom-form.ts';
 import { answeredClient, fakeClient } from '../../support/app/fake-client.ts';
 import { ruleClient } from '../../support/app/sign-in-rule-client.ts';
 import {
-  codeRule,
   machineStage,
-  pageRule,
+  handRule,
   RULE_ID,
   ruleList,
   STAGE_ID,
@@ -75,23 +74,23 @@ describe('what only takes away asks no passkey', () => {
 
   it('G128b and S110 narrowing a sign-in rule is one POST to its narrow route, with only what was taken away, and no passkey', async () => {
     const { ask, asked } = passkeys();
-    const fake = ruleClient({ list: ruleList({ rules: [codeRule()] }) });
+    const fake = ruleClient({ list: ruleList({ rules: [handRule()] }) });
     const screen = await view(<SignInRulesSurface askPasskey={ask} client={fake.client} pollMs={60_000} />);
 
     await click(screen.q('[data-rule-narrow]'));
-    await click(screen.q('[data-rule-drop-totp]'));
+    await typeInto(screen.q('[data-rule-cap]'), '3');
     await click(screen.q('[data-rule-narrow-apply]'));
     await settle();
 
     const sent = fake.calls.filter(call => call.key.startsWith('POST'));
-    expect(sent.map(call => call.key)).toEqual([`POST /v1/sign-in-rules/${codeRule().id}/narrow`]);
-    expect(sent[0]?.body).toEqual({ dropTotp: true });
+    expect(sent.map(call => call.key)).toEqual([`POST /v1/sign-in-rules/${RULE_ID}/narrow`]);
+    expect(sent[0]?.body).toEqual({ uses: 3 });
     expect(asked).toEqual([]);
   });
 
   it('G128c and S110 revoking a sign-in rule is one DELETE of that rule and never asks a passkey', async () => {
     const { ask, asked } = passkeys();
-    const fake = ruleClient({ list: ruleList({ rules: [pageRule()] }) });
+    const fake = ruleClient({ list: ruleList({ rules: [handRule()] }) });
     const screen = await view(<SignInRulesSurface askPasskey={ask} client={fake.client} pollMs={60_000} />);
 
     await click(screen.q('[data-rule-revoke]'));
@@ -103,7 +102,9 @@ describe('what only takes away asks no passkey', () => {
 
   it('G128d revoking every rule of an account is one POST for that account, counted and confirmed first, and never asks a passkey', async () => {
     const { ask, asked } = passkeys();
-    const fake = ruleClient({ list: ruleList({ rules: [pageRule()] }) });
+    const fake = ruleClient({
+      list: ruleList({ rules: [handRule({ account: { id: 'GITHUB_WORK', label: 'github work' } })] }),
+    });
     const screen = await view(
       <AccountRulesRevoke
         account={{ id: 'GITHUB_WORK', label: 'github work' } as never}

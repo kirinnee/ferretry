@@ -8,6 +8,7 @@
 
 import type { SharedCatalogManifestEntry, ShareLinkSeed } from '../../../contract/wire/index.ts';
 import { revealHidden } from '../../../contract/wire/index.ts';
+import { catalogItemKindLabel } from '../../../contract/words.ts';
 import { fingerprintHead, type MemberSubscription } from '../../lib/member-keys.ts';
 import type { Attempt, RedeemOutcome, SharedBrowse, SharedCatalogView } from './shared-controller.ts';
 import {
@@ -138,7 +139,7 @@ export function nameProblem(label: string): string | null {
 }
 
 export function kindLabel(kind: SharedCatalogManifestEntry['kind']): string {
-  return kind === 'skill' ? 'Skill' : kind === 'mcp' ? 'MCP server' : 'File';
+  return catalogItemKindLabel(kind);
 }
 
 export interface ItemLine {

@@ -43,6 +43,8 @@ async function offered() {
     rules: w.service,
     ledger: new SignInGrantLedger(),
     keys: async () => KEY as AccountKey,
+    // W1-12: a page rule fills only while its account reads Use automatically; this world has that switch on.
+    switchAuto: () => true,
     terminal: () => true,
     stampedProject: async sessionId => await stampedProjectOfFerret(ferrets as never, sessionId),
     clock: { now: () => w.clock.now },
