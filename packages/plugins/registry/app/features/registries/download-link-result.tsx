@@ -24,7 +24,7 @@ export function DownloadLinkResult({
   onNew,
 }: LinkDelivery & {
   readonly made: CreatedRegistryLink;
-  readonly onNew: () => void;
+  readonly onNew?: () => void;
 }) {
   const [notice, setNotice] = useState<string | null>(null);
   const clock = useClock(now, secondTicker, made.link.expiresAt !== undefined);
@@ -117,11 +117,13 @@ export function DownloadLinkResult({
           {notice}
         </p>
       )}
-      <div>
-        <Button type="button" variant="ghost" onClick={onNew} data-download-new="">
-          Make another link
-        </Button>
-      </div>
+      {onNew === undefined ? null : (
+        <div>
+          <Button type="button" variant="ghost" onClick={onNew} data-download-new="">
+            Make another link
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 /** The owner's link ledger carries ids and counts, never addresses. Only an explicit Copy asks for one. */
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Loading, readPress } from '@ferretry/app/ui';
-import type { OwnedRegistryLinkList } from '../../../contract/wire/index.ts';
+import type { CreatedRegistryLink, OwnedRegistryLink, OwnedRegistryLinkList } from '../../../contract/wire/index.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { secondTicker, useClock } from '../shared/use-clock.ts';
@@ -15,9 +15,10 @@ import {
   linkState,
   linkWhenEnded,
 } from './download-link-model.ts';
-import { FailureLine } from './registry-parts.tsx';
+import { FailureLine, RegistrySheet } from './registry-parts.tsx';
 import { MarkedText } from './registry-review-view.tsx';
-import type { LinkDelivery } from './download-link-result.tsx';
+import { DownloadLinkResult, type LinkDelivery } from './download-link-result.tsx';
+import { copyDownloadAddress } from './download-link-copy.ts';
 
 const now = (): Date => new Date();
 type Read =
@@ -47,6 +48,7 @@ export function DownloadLinksList({
   const readPressed = useRef(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<CreatedRegistryLink | null>(null);
   const clock = useClock(
     now,
     secondTicker,
@@ -76,21 +78,25 @@ export function DownloadLinksList({
     setRefresh(n => n + 1);
   };
 
-  const act = async (id: string, action: 'copy' | 'end'): Promise<void> => {
+  const act = async (link: OwnedRegistryLink, action: 'copy' | 'end'): Promise<void> => {
     if (lock.current) return;
     lock.current = true;
-    setBusy(id);
+    setBusy(link.linkId);
     setFailure(null);
     setNotice(null);
+    setRecovery(null);
     try {
-      const client = await createClient(connection);
       if (action === 'copy') {
-        const { url } = await copyDownloadLink(client, id);
-        if (copyText === undefined) await navigator.clipboard.writeText(url);
-        else await copyText(url);
-        setNotice('Link copied.');
+        const address = createClient(connection)
+          .then(client => copyDownloadLink(client, link.linkId))
+          .then(answer => answer.url);
+        // No await before the clipboard call: Safari needs the write to start inside this press.
+        const [answer, copied] = await Promise.allSettled([address, copyDownloadAddress(address, copyText)]);
+        if (answer.status === 'rejected') throw answer.reason;
+        if (copied.status === 'rejected') setRecovery({ link, url: answer.value });
+        else setNotice('Link copied.');
       } else {
-        await endDownloadLink(client, id);
+        await endDownloadLink(await createClient(connection), link.linkId);
         setEnding(null);
         setNotice('The link is ending. New opens stop when the store confirms it.');
       }
@@ -177,7 +183,7 @@ export function DownloadLinksList({
                             type="button"
                             variant="danger"
                             disabled={busy !== null}
-                            onClick={() => void act(link.linkId, 'end')}
+                            onClick={() => void act(link, 'end')}
                             data-download-end-confirm=""
                           >
                             End now
@@ -194,7 +200,7 @@ export function DownloadLinksList({
                             type="button"
                             size="sm"
                             disabled={busy !== null}
-                            onClick={() => void act(link.linkId, 'copy')}
+                            onClick={() => void act(link, 'copy')}
                             data-download-list-copy=""
                           >
                             Copy link
@@ -225,6 +231,17 @@ export function DownloadLinksList({
         <p className="m-0 text-meta text-muted" role="status">
           {notice}
         </p>
+      )}
+      {recovery === null ? null : (
+        <RegistrySheet
+          name="copy-download-link"
+          title={`Copy link for ${recovery.link.name}`}
+          closeLabel="Close the copied link"
+          onClose={() => setRecovery(null)}
+        >
+          <p className="m-0 text-cell text-fg">Press Copy once more.</p>
+          <DownloadLinkResult made={recovery} copyText={copyText} />
+        </RegistrySheet>
       )}
     </section>
   );
