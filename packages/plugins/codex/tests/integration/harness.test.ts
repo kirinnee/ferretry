@@ -768,22 +768,26 @@ describe('the Codex harness: the channel a launch runs on', () => {
         `sandbox_workspace_write.writable_roots=["/work/override","/work/shared","${HOME}/codex-correlation/unreachable"]`,
       );
     });
-    it(`a default runtime's ${name} launch stays byte-identical with Live replies on`, async () => {
-      const bare = harnessOver(LOCATED, 'auto');
-      const normal = harnessOver(
-        LOCATED,
-        'auto',
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        async () => resolveChannel('default', CODEX_FACTS.protocol, true).channel,
-      );
-      const [one, two] = [fakeRunner(), fakeRunner()];
-      await launch(bare.harness, one.runner);
-      await launch(normal.harness, two.runner);
-      should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
-    });
+    for (const liveRepliesOn of [false, true])
+      it(`a default runtime's ${name} follows Live replies ${liveRepliesOn ? 'on' : 'off'}`, async () => {
+        const expected = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () =>
+          liveRepliesOn ? 'protocol' : 'typed',
+        );
+        const subject = harnessOver(
+          LOCATED,
+          'auto',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          async () => resolveChannel('default', CODEX_FACTS.protocol, liveRepliesOn).channel,
+        );
+        const [one, two] = [fakeRunner(), fakeRunner()];
+        await launch(expected.harness, one.runner);
+        await launch(subject.harness, two.runner);
+        should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
+        should(two.seen[0]?.spec.command.join(' ').includes('--remote')).equal(liveRepliesOn);
+      });
     it(`a typed runtime's ${name} argv is byte-identical to a launch that was never told a channel`, async () => {
       const bare = harnessOver(LOCATED, 'auto');
       const typed = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => 'typed');
