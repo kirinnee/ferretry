@@ -56,7 +56,11 @@ function fromRollout(
   const continuing = held !== undefined && !rotated;
   let skipped = continuing ? held.skipped : 0;
   let context: TurnContext = continuing
-    ? { proved: held.proved, ...(held.turn === undefined ? {} : { turn: held.turn }) }
+    ? {
+        proved: held.proved,
+        ...(held.turn === undefined ? {} : { turn: held.turn }),
+        ...(held.user === undefined ? {} : { user: held.user }),
+      }
     : { proved: false };
 
   const { lines, consumed } = splitLines(input.bytes);
@@ -99,6 +103,7 @@ function fromRollout(
       skipped,
       proved: context.proved,
       ...(context.turn === undefined ? {} : { turn: context.turn }),
+      ...(context.user === undefined ? {} : { user: context.user }),
     }),
     consumed,
   };
