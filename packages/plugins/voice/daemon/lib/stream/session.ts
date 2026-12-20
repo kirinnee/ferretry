@@ -683,7 +683,7 @@ export class VoiceStream implements SocketHandler {
       timeline: this.start?.timeline,
       last: this.last,
       scanned: this.unitsScanned,
-      speaker: this.speaker.key(this.turn),
+      speaker: this.deliverer.interrupts.mark(this.speaker.key(this.turn), this.turn),
       fatal: this.fatal,
     });
     const reply = this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: nextSound() } : undefined;

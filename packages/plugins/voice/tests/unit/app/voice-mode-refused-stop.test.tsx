@@ -98,6 +98,9 @@ function rig(answer: InterruptTurnResult) {
     asked,
     /** The person's hushes the page sent the machine (a hush frame with a cut). */
     personHushes: () => texts.filter(text => text.includes('"t":"hush"') && text.includes('"cut"')).length,
+    /** The turns the page told the machine it interrupted the work for (an `interrupted` frame). */
+    interruptedTurns: () =>
+      texts.flatMap(text => (text.includes('"t":"interrupted"') ? [JSON.parse(text).turn as number] : [])),
     store,
     tree,
     listeners: () => listeners,
@@ -147,6 +150,13 @@ describe('voice mode says the turn stopped only when the machine stopped it', ()
     await talkOverWork(r);
     expect(r.asked).toEqual([['ferret-1', 'speech-wins']]);
     expect(r.personHushes()).toBe(1);
+  });
+
+  test('the page tells the machine which turn it interrupted (one frame naming it), so its stop goes plain', async () => {
+    const r = rig({ interrupted: true });
+    await talkOverWork(r);
+    expect(r.asked).toEqual([['ferret-1', 'speech-wins']]);
+    expect(r.interruptedTurns()).toEqual([1]);
   });
 
   test('a stop the machine carried out: the panel says it stopped', async () => {

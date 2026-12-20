@@ -47,8 +47,8 @@ export class StopAlone {
       if (!this.stop.owes(turn)) return;
       // A note that waits is the page's cut: it goes with the instruction to wait, by its own path.
       if (host.out.said.note() !== undefined) return this.stop.stopped(turn, true, true, false, this.stop.vouchedStop);
-      // Only a stop vouched by a speaker reading ends the ferret's active turn (a send-now); any other goes plain, as before.
-      const now = this.stop.vouchedStop;
+      // Only a stop vouched by a speaker reading, on a turn the page did not interrupt, ends the ferret's active turn (a send-now); any other goes plain.
+      const now = this.stop.claimNow(turn);
       this.stop.take(turn);
       void parts
         .send(

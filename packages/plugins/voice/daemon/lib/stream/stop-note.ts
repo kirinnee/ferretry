@@ -1,4 +1,5 @@
 import type { ReplyOut } from './reply-out.ts';
+import type { WorkInterrupts } from './work-interrupts.ts';
 
 /**
  * WHETHER THE PERSON'S BARE STOP IS A STOP, kept out of the deliverer: the page's hush while a turn is heard, and the cut-off
@@ -16,7 +17,11 @@ export class StopNote {
   /** The stop the machine's own send has taken (in flight): given back when that send fails, gone once words went out or another stop came. */
   private taken: number | undefined;
 
-  constructor(out: Pick<ReplyOut, 'onCut'>, idle: () => boolean) {
+  constructor(
+    out: Pick<ReplyOut, 'onCut'>,
+    idle: () => boolean,
+    private readonly interrupts: WorkInterrupts,
+  ) {
     out.onCut(() => {
       if (!idle()) this.hushed = true;
     });
@@ -28,6 +33,14 @@ export class StopNote {
 
   get waitsToGo(): boolean {
     return this.waits;
+  }
+
+  /**
+   * Whether the stop owed or waiting (`turn`: the one the machine is about to send, else the one waiting for its note) goes as a send-now:
+   * vouched, and its turn not already interrupted by the page (one turn, at most one work interrupt). Records the turn as stopped now.
+   */
+  claimNow(turn = this.turn ?? this.taken): boolean {
+    return this.vouched && turn !== undefined && this.interrupts.claimNow(turn);
   }
 
   /** Whether the stop owed or waiting is vouched by a speaker reading: the ONE predicate a work-stop send asks before it picks `now`. */

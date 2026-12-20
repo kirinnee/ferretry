@@ -6,6 +6,7 @@ import type { Announcer } from './announce.ts';
 import type { ReplyOut } from './reply-out.ts';
 import { StopAlone } from './stop-alone.ts';
 import { StopNote } from './stop-note.ts';
+import { WorkInterrupts } from './work-interrupts.ts';
 
 /** HANDING A TURN TO THE FERRET (V-0): the one send of a finished turn (a stable id) and the note that says what was heard of a cut-off reply. */
 const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this, doubling each time...
@@ -82,9 +83,10 @@ export class Deliverer {
   private vouchedTurn: number | undefined;
   private readonly stop: StopNote;
   private readonly alone: StopAlone;
+  readonly interrupts = new WorkInterrupts();
 
   constructor(private readonly host: DeliverHost) {
-    this.stop = new StopNote(host.out, host.idle);
+    this.stop = new StopNote(host.out, host.idle, this.interrupts);
     this.alone = new StopAlone(host, this.stop);
   }
 
@@ -141,11 +143,9 @@ export class Deliverer {
     let result: SendResult;
     const sendStartMs = parts.clock.nowMs();
     try {
-      // THE ONE PREDICATE for a send-now (here, in StopAlone and in noteSoon): the lock is `locked` (so the page does NOT interrupt the work,
-      // or the work would be stopped twice) AND the stop is vouched by an actual speaker reading. A stop word alone that is both ends the
-      // ferret's turn NOW, whether it goes as the stop-and-wait instruction or as the words ("Wait."). Anything else (a sentence, lock off,
-      // learning, unavailable, no reading, a score under the bar) goes plain exactly as before: the page stopped the work, or nobody did.
-      const now = isStopWordOnly(text) && this.vouchedTurn === turn;
+      // THE ONE PREDICATE for a send-now (also in StopAlone, noteSoon): a stop word alone, vouched by the lock (`locked` + a speaker reading), on a turn the
+      // page did not interrupt (`WorkInterrupts`: one turn, at most one work interrupt), ends the ferret's turn NOW. Anything else goes plain.
+      const now = isStopWordOnly(text) && this.vouchedTurn === turn && this.interrupts.claimNow(turn);
       result = await parts.send(ferretId, message, sendId, now ? { now: true } : undefined);
     } catch {
       result = { ok: false, code: 'send_refused' };
@@ -242,7 +242,7 @@ export class Deliverer {
       if (sending === undefined) return;
       const { text, n } = sending.note;
       const waits = this.stop.waitsToGo;
-      const vouchedWait = this.stop.vouchedStop;
+      const vouchedWait = this.stop.claimNow();
       void parts
         .send(
           ferretId,
