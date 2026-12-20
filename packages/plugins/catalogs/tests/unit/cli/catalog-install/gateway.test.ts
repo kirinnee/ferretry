@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { ClientCatalogInstallGateway } from '../../../../cli/lib/catalog-install/gateway.ts';
 import type { CatalogInstallApiClient } from '../../../../cli/lib/catalog-install/ports.ts';
-import type { CatalogInstallPreviewRequest } from '../../../../contract/wire/index.ts';
+import type { CatalogInstallPreviewRequest, CatalogInstallScope } from '../../../../contract/wire/index.ts';
 import { catalogFileText, INSTALL_ID, installOf, previewOf, PREVIEW_ID, skillItem } from './support.ts';
 
 type Call = { key: string; init: unknown };
@@ -20,17 +20,19 @@ function client(answer: unknown) {
 }
 
 const file = JSON.parse(catalogFileText([skillItem()]));
-const previewRequest = (scope: 'project' | 'runtime'): CatalogInstallPreviewRequest => ({
+const previewRequest = (scope: CatalogInstallScope): CatalogInstallPreviewRequest => ({
   signedManifest: file.signedManifest,
   item: file.items[0],
   target:
-    scope === 'project'
-      ? { scope: 'project', projectRoot: '/work/repo', harness: 'claude' }
-      : { scope: 'runtime', runtime: 'claude-work', profile: 'work' },
+    scope === 'machine'
+      ? { scope: 'machine' }
+      : scope === 'project'
+        ? { scope: 'project', projectRoot: '/work/repo', harness: 'claude' }
+        : { scope: 'runtime', runtime: 'claude-work', profile: 'work' },
 });
 
 describe('ClientCatalogInstallGateway', () => {
-  for (const scope of ['project', 'runtime'] as const) {
+  for (const scope of ['project', 'runtime', 'machine'] as const) {
     it(`previews a ${scope} install through that scope's own route`, async () => {
       const { fake, calls } = client(previewOf());
       const result = await new ClientCatalogInstallGateway(fake).previewCatalogInstall(scope, previewRequest(scope));

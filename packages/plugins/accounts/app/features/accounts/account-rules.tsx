@@ -22,7 +22,11 @@ export function AccountRulesRevoke({
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ readonly ok: boolean; readonly words: string } | undefined>(undefined);
 
-  const count = read.kind === 'ready' ? read.list.rules.filter(each => each.account.id === account.id).length : 0;
+  // Only sudo, su and doas rules are ended here: a website account's one rule is its switch (W1-12b).
+  const count =
+    read.kind === 'ready'
+      ? read.list.rules.filter(each => each.account.id === account.id && each.place.kind === 'terminal').length
+      : 0;
   if (read.kind !== 'ready' || (count === 0 && outcome === undefined)) return null;
 
   const revoke = (): void => {

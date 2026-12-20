@@ -102,6 +102,8 @@ function world(
     readonly request?: (init: { readonly headers: Headers }) => Response;
     /** What the Connections port answers WHEN ASKED (a live read, so a test may provide it after the runtime is built). */
     readonly connections?: () => ConnectionsApi | undefined;
+    /** What Gate's host registry answers to an enrolment (a code minted for a host); absent refuses every one. */
+    readonly hosts?: AccessRuntimeDeps['hosts'];
   } = {},
 ): World {
   const folder = options.folder ?? new MemoryStateFolder();
@@ -151,7 +153,7 @@ function world(
   const runtime = new AccessRuntime({
     kernel,
     gate,
-    hosts: { enroll: async () => ({ ok: false, refusal: 'not-saved' }) },
+    hosts: options.hosts ?? { enroll: async () => ({ ok: false, refusal: 'not-saved' }) },
     connections: options.connections ?? (() => undefined),
     host,
     ...(options.stages === undefined ? {} : { stages: options.stages }),
@@ -184,7 +186,7 @@ test('runtime wiring logs a damaged unlock ledger notice once and keeps devices 
 });
 
 /** Mints a code at the machine (the owner's `fy pair`) and hands it back; never printed. */
-async function mint(w: World, grants?: 'full' | 'limited'): Promise<string> {
+async function mint(w: World, grants?: 'full' | 'limited' | 'host'): Promise<string> {
   const response = await w.runtime.handler('POST /v1/pair/code')(
     call({
       host: true,
@@ -355,6 +357,27 @@ describe('the pair session mode', () => {
     expect(Object.keys(outcome.fields)).toEqual(['response']);
     expect(PairingResponseSchema.parse(outcome.fields.response)).toEqual(outcome.fields.response as never);
     expect((outcome.fields.response as { carriers: unknown }).carriers).toEqual([]);
+  });
+
+  test('a HOST code answers its redemption flagged as a host, and a device code does not', async () => {
+    const w = world({
+      hosts: {
+        enroll: async () => ({
+          ok: true,
+          host: {
+            id: `fy_device_id_${'h'.repeat(22)}`,
+            name: 'build box',
+            pairedAt: '2026-11-06T09:00:00.000Z' as never,
+            local: false,
+          },
+        }),
+      },
+    });
+    const host = await redeem(w, { code: await mint(w, 'host'), deviceKey: await newDeviceKey() });
+    const device = await redeem(w, { code: await mint(w), deviceKey: await newDeviceKey() });
+    if (host === 'refused' || device === 'refused') throw new Error('refused');
+    expect(host.fields.host).toBe(true);
+    expect(Object.keys(device.fields)).toEqual(['response']);
   });
 
   test('P6 no bearer value exists: the paired outcome holds no token and the device record holds only the public key', async () => {
