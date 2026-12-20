@@ -115,6 +115,48 @@ for (const size of WINDOWS)
         }
       });
 
+      it('words the default as conditional for Kiro: Live only when the workspace is trusted', async () => {
+        const { tab, keep, close } = await open('kiro-trust');
+        try {
+          await tab.waitForSelector('[data-runtime-replies]');
+          expect(await tab.locator('[data-choice]').allTextContents()).toEqual([
+            'Live (default when trusted)Words appear as the agent writes them (its streaming protocol).',
+            'Normal (default otherwise)The reply appears when it is finished.',
+          ]);
+          expect(await tab.locator('[data-runtime-replies-condition]').textContent()).toBe(
+            'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.',
+          );
+          // The default is its own state: neither card is picked, and a click on Live is a real choice.
+          expect(await tab.locator('[data-runtime-replies] input[type="radio"]:checked').count()).toBe(0);
+          await keep();
+          await tab.click('[data-choice="protocol"]');
+          await tab.waitForFunction(
+            () => document.querySelector<HTMLInputElement>('[data-choice="protocol"] input')?.checked,
+          );
+          await keep();
+        } finally {
+          await close();
+        }
+      });
+
+      it('keeps Normal as the Copilot default and says what each route does about the folder approval', async () => {
+        const { tab, keep, close } = await open('copilot-default');
+        try {
+          await tab.waitForSelector('[data-runtime-replies]');
+          expect(await tab.locator('[data-choice]').allTextContents()).toEqual([
+            "LiveWords appear as the agent writes them (its streaming protocol). No folder approval prompt: Copilot's native one is skipped.",
+            "Normal (default)The reply appears when it is finished. Keeps Copilot's native folder approval.",
+          ]);
+          expect(await tab.locator('[data-choice="typed"] input').isChecked()).toBe(true);
+          expect(await tab.locator('[data-runtime-replies-note]').textContent()).toBe(
+            'Applies to new agents only. An existing agent keeps the route it started on.',
+          );
+          await keep();
+        } finally {
+          await close();
+        }
+      });
+
       it('holds Live while Live replies is off and says why in words', async () => {
         const { tab, keep, close } = await open('codex-off');
         try {
