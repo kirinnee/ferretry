@@ -389,7 +389,13 @@ function toMatches(rule: PasteRule, facts: InputTargetFacts, settings: PasteRule
     case 'browser':
       return facts.kind === 'page' && facts.origin === rule.to.origin;
     case 'secret':
-      // Only the EXACT name the owner approved: a rule can never write a secret it does not name.
-      return facts.kind === 'secret' && facts.name === rule.to.name;
+      // Only the EXACT name AND place the owner approved: a rule can never write a secret it does not name, and a rule
+      // that names no scope is the MACHINE's (what it meant before a paste could go to a project or one ferret).
+      return (
+        facts.kind === 'secret' &&
+        facts.name === rule.to.name &&
+        facts.scope === rule.to.scope &&
+        facts.scopeId === rule.to.scopeId
+      );
   }
 }

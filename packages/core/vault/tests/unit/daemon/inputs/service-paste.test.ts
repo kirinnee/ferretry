@@ -148,7 +148,7 @@ describe('raising a paste', () => {
       source: { kind: 'sealed', name: 'vercel' },
     });
 
-    should(store.cards[0]?.ask).containEql('into the secret TOKEN, replacing its value.');
+    should(store.cards[0]?.ask).containEql('into the secret TOKEN on this machine, replacing its value.');
     should(browser.cards[0]?.ask).containEql('from https://vercel.com) into a field on github.com.');
   });
 
@@ -854,6 +854,15 @@ describe('a paste into a project or a ferret secret (docs/secure-copy.md › Whe
     should(replacing.cards[0]?.ask).containEql('into the secret TOKEN in project shop, replacing its value.');
     should((await replacing.pending()).risk).match({ level: 'amber', reason: /old value is gone for good/u });
     should(mine.cards[0]?.ask).containEql('into the secret TOKEN for this ferret only.');
+
+    // A machine save says so too, however it came about (the ferret asked for the machine, or it was the default).
+    const machine = world({ withSealed: true, facts: { kind: 'secret', name: 'TOKEN', exists: false } });
+    machine.copy();
+    await machine.service.raise(SESSION_ID, STORE_RAISE);
+    should(machine.cards[0]?.ask).containEql('into the secret TOKEN on this machine.');
+    should((await machine.pending()).risk?.reason).equal(
+      'Saved encrypted on this machine; ferrets can use it by name and never read it.',
+    );
   });
 
   it('should audit a scoped save by name, scope and source host, never a value', async () => {
@@ -883,6 +892,22 @@ describe('a paste into a project or a ferret secret (docs/secure-copy.md › Whe
 
     should(replacing.ruleLog.reserved).eql([]);
     should(fresh.ruleLog.reserved).have.length(1);
+  });
+
+  it('should raise the owner a request, and save nothing, when no rule names this scope (a rule approved for the machine does not)', async () => {
+    const w = world({ withSealed: true, withRules: true, facts: SHOP(false) });
+    w.copy();
+    // The rule the machine holds names the MACHINE place, so its matcher answers nothing for a project save.
+    w.state.ruleId = undefined;
+
+    await w.service.raise(SESSION_ID, STORE_RAISE);
+    const request = await w.pending();
+
+    should(w.ruleLog.reserved).have.length(1);
+    should(w.ruleLog.reserved[0]?.[2]).match({ scope: 'project', scopeId: 'shop' });
+    should(request.state).equal('pending');
+    should(w.writes).eql([]);
+    should(w.stores).eql([]);
   });
 
   it('should tell the ferret in words when the target refuses its scope', async () => {

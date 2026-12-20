@@ -9,6 +9,7 @@ import {
   INPUT_PROMPT_MAX_LENGTH,
   InputSubmitModeSchema,
   SecretNameSchema,
+  ScopeIdSchema,
   SecretScopeSchema,
   SurfaceKeySchema,
 } from '@ferretry/core-vault/contract';
@@ -249,7 +250,21 @@ export type CopyRouteFrom = z.infer<typeof CopyRouteFromSchema>;
 export const CopyRouteToSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('terminal'), program: ProgramSchema }),
   z.strictObject({ kind: z.literal('browser'), origin: OriginSchema }),
-  z.strictObject({ kind: z.literal('secret'), name: SecretStoreNameSchema }),
+  z
+    .strictObject({
+      kind: z.literal('secret'),
+      name: SecretStoreNameSchema,
+      /** Absent is the MACHINE: a rule never covers a place it does not name (a project or one ferret, with its id). */
+      scope: z.enum(['project', 'ferret']).optional(),
+      scopeId: ScopeIdSchema.optional(),
+    })
+    .superRefine((to, context) => {
+      if ((to.scope === undefined) !== (to.scopeId === undefined))
+        context.addIssue({
+          code: 'custom',
+          message: 'a project or ferret rule names its id; a machine rule names neither',
+        });
+    }),
 ]);
 export type CopyRouteTo = z.infer<typeof CopyRouteToSchema>;
 
@@ -412,7 +427,7 @@ export const pasteToWords = (to: CopyRouteTo): string =>
     ? `${to.program} in a terminal`
     : to.kind === 'browser'
       ? `a field on ${to.origin}`
-      : `the secret ${to.name}`;
+      : `the secret ${to.name}${to.scope === undefined ? '' : to.scope === 'project' ? ` in project ${to.scopeId ?? ''}` : ` for ferret ${to.scopeId ?? ''}`}`;
 
 /** Who a paste rule covers: any ferret, or one session. */
 const pasteWhoWords = (sessionId: string | undefined): string =>

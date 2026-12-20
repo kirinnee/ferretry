@@ -160,6 +160,13 @@ describe('pasting, rules and plans', () => {
     ).be.false();
     should(CopyRouteToSchema.safeParse({ kind: 'secret', name: 'vercel_token' }).success).be.false();
     should(CopyRouteToSchema.safeParse({ kind: 'secret' }).success).be.false();
+    should(
+      CopyRouteToSchema.safeParse({ kind: 'secret', name: 'TOKEN', scope: 'project', scopeId: 'shop' }).success,
+    ).be.true();
+    // A place is its scope AND its id; one without the other, or the machine spelled out, is not a rule.
+    should(CopyRouteToSchema.safeParse({ kind: 'secret', name: 'TOKEN', scope: 'project' }).success).be.false();
+    should(CopyRouteToSchema.safeParse({ kind: 'secret', name: 'TOKEN', scopeId: 'shop' }).success).be.false();
+    should(CopyRouteToSchema.safeParse({ kind: 'secret', name: 'TOKEN', scope: 'machine' }).success).be.false();
     should(CopyRouteToSchema.safeParse({ kind: 'terminal', program: 'vercel' }).success).be.true();
     should(
       PasteRuleCreateSchema.safeParse({
@@ -284,6 +291,12 @@ describe('a staged paste rule (^A244)', () => {
       'a field on https://vercel.com',
     );
     should(secureCopy.pasteToWords({ kind: 'secret', name: 'VERCEL_TOKEN' })).equal('the secret VERCEL_TOKEN');
+    should(secureCopy.pasteToWords({ kind: 'secret', name: 'TOKEN', scope: 'project', scopeId: 'shop' })).equal(
+      'the secret TOKEN in project shop',
+    );
+    should(secureCopy.pasteToWords({ kind: 'secret', name: 'TOKEN', scope: 'ferret', scopeId: 'abc' })).equal(
+      'the secret TOKEN for ferret abc',
+    );
     should([until(86_400), until(3 * 86_400), until(3_600), until(2_700), until(61), until(60)]).deepEqual([
       'For 1 day from approval',
       'For 3 days from approval',

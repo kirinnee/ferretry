@@ -65,8 +65,19 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const VARIANTS = [
-  { name: 'new', query: '', into: 'the secret OPENAI_API_KEY in project shop (new)' },
-  { name: 'replace', query: '&replace=1', into: 'the secret OPENAI_API_KEY in project shop (replacing its value)' },
+  { name: 'new', query: '', into: 'the secret OPENAI_API_KEY in project shop (new)', allow: 'Save secret' },
+  {
+    name: 'replace',
+    query: '&replace=1',
+    into: 'the secret OPENAI_API_KEY in project shop (replacing its value)',
+    allow: 'Replace secret',
+  },
+  {
+    name: 'machine',
+    query: '&scope=machine',
+    into: 'the secret OPENAI_API_KEY on this machine (new)',
+    allow: 'Save secret',
+  },
 ] as const;
 
 for (const variant of VARIANTS)
@@ -92,6 +103,7 @@ for (const variant of VARIANTS)
             await tab.waitForSelector('[data-scene-ready] [data-input-paste-to]', { timeout: 15_000 });
             await tab.evaluate(async () => await document.fonts.ready);
             expect((await tab.locator('[data-input-paste-to]').textContent())?.trim()).toBe(variant.into);
+            expect((await tab.locator('[data-input-allow]').textContent())?.trim()).toBe(variant.allow);
             expect(await tab.locator('[data-input-paste-from]').textContent()).toContain('platform.openai.com');
             expect(
               await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),

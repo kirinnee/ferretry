@@ -3013,7 +3013,7 @@ function riskOf(field: Pick<InputRequestField, 'id' | 'sensitivity'>, facts: Inp
       ? { level: 'amber', reason: 'This replaces the value the secret holds now; the old value is gone for good.' }
       : {
           level: 'green',
-          reason: `Saved encrypted on this machine${scopeWords(facts)}; ferrets can use it by name and never read it.`,
+          reason: `Saved encrypted${scopeWords(facts)}; ferrets can use it by name and never read it.`,
         };
   if (facts.kind === 'page') return pageRiskOf(field, facts);
   if (sensitivity === 'private') return { level: 'amber', reason: PRIVATE_FLAG };
@@ -3161,10 +3161,10 @@ function auditDetail(request: InputRequest): InputAuditDetail {
 
 const PASTE_TITLE = 'Wants to paste a secure copy';
 
-/** Where a scoped secret applies, as the card says it: nothing for the machine's. */
+/** Where a secret applies, as the card and the agenda say it: a machine save says so too. */
 function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }>): string {
   return facts.scope === undefined
-    ? ''
+    ? ' on this machine'
     : facts.scope === 'project'
       ? ` in project ${facts.scopeId ?? ''}`
       : ' for this ferret only';

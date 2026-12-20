@@ -290,7 +290,9 @@ without ever reading it. It is the same input request, with the store as the des
   save into project B or into another ferret. A ferret secret ends with the ferret unless the owner taps **Keep**
   ([secrets › Scopes](secrets.md#scopes-machine-project-ferret)); it is stored at the scoped key
   (`project:<id>:NAME`, `ferret:<id>:NAME`) and its exists check and its write are on that key, so a machine `NAME` never
-  makes a project paste "replace". What the paste rules (below) allow does not change: still add-only, at any scope.
+  makes a project paste "replace". A paste rule names the PLACE as well as the name: `to.scope` and `to.scopeId` (absent: the machine). A rule matches only a
+  save to the same name, scope and id, so a rule approved when pastes went to the machine never covers a project or ferret
+  save (and the reverse): a save to a place no rule names raises the owner's request. Rules stay add-only at any scope.
 - **The name is a suggestion.** `name` is optional: left out, it comes from where the DAEMON saw the copy (the page's
   host, never the ferret's words) through a small table (`platform.openai.com` → `OPENAI_API_KEY`, `vercel.com` →
   `VERCEL_TOKEN`, `github.com` → `GITHUB_TOKEN`, …; `daemon/lib/secure-copy/suggested-names.ts`). A name the ferret gave wins
