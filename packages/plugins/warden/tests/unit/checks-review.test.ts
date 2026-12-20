@@ -458,3 +458,29 @@ test('unreadable counters at expiry establish a fresh baseline before any later 
   monitor.compacted('f', 'start');
   expect(monitor.isCompacting('f')).toBe(true);
 });
+
+test('settled stop records pay no final hold-read cost; an open episode still gets its final check', async () => {
+  const reads = async (phase: InterruptWatch['phase']) => {
+    let count = 0;
+    const monitor = new WardenLivenessMonitor(
+      {
+        nowMs: () => NOW,
+        targets: async () => [],
+        sample: async () => ({}),
+        ownerHold: async () => {
+          count++;
+          return undefined;
+        },
+      },
+      30,
+    );
+    await monitor.tick({
+      nudgeAllowed: true,
+      interrupted: new Map([['f', { phase, pressedAt: iso(NOW), messaged: 'delivered' }]]),
+    });
+    return count;
+  };
+  expect(await reads('pressed')).toBe(2);
+  expect(await reads('stopped')).toBe(1);
+  expect(await reads('stop-requested')).toBe(1);
+});

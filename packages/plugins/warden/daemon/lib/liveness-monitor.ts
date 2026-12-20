@@ -432,9 +432,11 @@ export class WardenLivenessMonitor {
         this.delivered.set(target.id, nowMs);
       }
       // Only open episodes pay for another bounded hold read, after every awaited look/receipt.
+      const watch = interrupted?.get(target.id);
       if (
         ownerHeld ||
-        ((interrupted?.has(target.id) === true || before?.nudgedAt !== undefined) && (await this.held(target.id)))
+        ((watch?.phase === 'pressed' || watch?.phase === 'intended' || before?.nudgedAt !== undefined) &&
+          (await this.held(target.id)))
       ) {
         this.silent.delete(target.id);
         continue;
@@ -442,7 +444,6 @@ export class WardenLivenessMonitor {
       if (settled.nudge) events.push({ sessionId: target.id, kind: 'nudge', assessment: settled.assessment });
       if (settled.frozen) events.push({ sessionId: target.id, kind: 'frozen', assessment: settled.assessment });
       if (interrupted !== undefined) {
-        const watch = interrupted.get(target.id);
         // Step 3 is for a ferret CONFIRMED frozen AFTER a nudge that was DELIVERED to this launch, not suspended, and read this tick.
         const deliveredAt = this.delivered.get(target.id);
         const frozenMs = instantMs(settled.track.frozenAt);
@@ -483,7 +484,13 @@ export class WardenLivenessMonitor {
     // An interrupted ferret that is no longer there to watch — it answered and ended its turn, finished, or the owner stopped it.
     if (interrupted !== undefined)
       for (const id of interrupted.keys()) {
-        if (targets.some(target => target.id === id) || holds.get(id) === true || (await this.held(id))) continue;
+        const phase = interrupted.get(id)?.phase;
+        if (
+          targets.some(target => target.id === id) ||
+          holds.get(id) === true ||
+          ((phase === 'pressed' || phase === 'intended') && (await this.held(id)))
+        )
+          continue;
         this.silent.delete(id);
         events.push({ sessionId: id, kind: 'answered' });
       }
