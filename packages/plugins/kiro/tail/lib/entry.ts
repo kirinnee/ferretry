@@ -54,6 +54,10 @@ const NEVER: ReadonlySet<string> = new Set([
   'usage_summary',
 ]);
 
+/** The register changes that close these questions. */
+export const closing = (asking: readonly string[]): readonly RegisterOp[] =>
+  asking.map(open => ({ register: 'approvals', remove: open }));
+
 /** What a person can answer an offer with, by the kinds Kiro names for them. */
 const ANSWER: Readonly<Record<string, ApprovalOption>> = {
   allow_once: 'accept',
@@ -109,11 +113,14 @@ function ask(payload: Json, frame: Frame, at: Instant | undefined): Interpreted 
     summary: asString(payload.question) ?? 'Kiro asks for permission',
     options,
   };
-  const asking = [...frame.context.asking.filter(open => open !== id), id].slice(-MAX_ASKING);
+  const all = [...frame.context.asking.filter(open => open !== id), id];
+  const asking = all.slice(-MAX_ASKING);
+  // The cursor keeps only the newest questions, so one pushed out is closed here: nothing could ever close it later.
+  const dropped = all.slice(0, all.length - asking.length);
   return {
     records: [],
     proofs: [],
-    approvals: [{ register: 'approvals', upsert }],
+    approvals: [...closing(dropped), { register: 'approvals', upsert }],
     turn: { state: 'waiting_approval', ...inTurn(frame.context.turn), at },
     ...stamp(at),
     context: { ...frame.context, asking },
@@ -209,6 +216,8 @@ export function interpretLine(frame: Frame): Interpreted | undefined {
       return {
         ...none,
         records: [{ recordId: id, kind: 'turn', text: 'start', turnId: turn, ...stamp(at) }],
+        // A question the last turn left open is over with it, even when its `turn_end` was never written.
+        approvals: closing(context.asking),
         turn: { state: 'working', turnId: turn, at },
         context: { turn, asking: [] },
       };
@@ -220,7 +229,7 @@ export function interpretLine(frame: Frame): Interpreted | undefined {
         ...none,
         records: [{ recordId: id, kind: 'turn', text: stopped ? 'aborted' : 'end', ...inTurn(turn), ...stamp(at) }],
         // A turn that is over asks nothing: whatever was still open is closed with it.
-        approvals: context.asking.map(open => ({ register: 'approvals', remove: open }) as const),
+        approvals: closing(context.asking),
         turn: { state: stopped ? 'stopped' : 'idle', ...inTurn(turn), at },
         context: { asking: [] },
       };

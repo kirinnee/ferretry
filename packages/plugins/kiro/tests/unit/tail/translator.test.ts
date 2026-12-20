@@ -259,3 +259,51 @@ describe('Kiro tail: the other sources and the half', () => {
     expect(kiroTailImplementation.translator.harness).toBe('kiro');
   });
 });
+
+describe('Kiro tail: a question never stays open for good', () => {
+  const ask = (id: string, round = 1) =>
+    line(id, { type: 'pending_interaction', toolCallId: id, consentRound: round, options: [] });
+  const removes = (out: ReturnType<typeof read>) =>
+    out.registers.flatMap(register =>
+      register.register === 'approvals' && register.remove !== undefined ? [register.remove] : [],
+    );
+
+  it('closes what a turn still asked when the next turn starts', () => {
+    const first = read(bytesOf(line('t-1', { type: 'turn_start', turnId: T1 }), ask('a'), ask('b')));
+    expect(decodeCursor(first.cursor)?.asking).toEqual(['a:1', 'b:1']);
+    const next = bytesOf(line('t-2', { type: 'turn_start', turnId: T2 }));
+    const out = read(next, { from: first.consumed, cursor: first.cursor });
+    expect(removes(out)).toEqual(['a:1', 'b:1']);
+    expect(turnOf(out)).toBe('working');
+    expect(decodeCursor(out.cursor)).toMatchObject({ turn: T2, asking: [] });
+  });
+
+  it('closes what the old file still asked when it is handed another file', () => {
+    const first = read(bytesOf(ask('a')));
+    const out = read(bytesOf(line('u-1', { type: 'user', content: 'Invented words.' })), {
+      file: '/demo/other/messages.jsonl',
+      from: first.consumed,
+      cursor: first.cursor,
+    });
+    expect<unknown>(out.gaps).toEqual([{ reason: 'source-rotated' }]);
+    expect(removes(out)).toEqual(['a:1']);
+    expect(decodeCursor(out.cursor)?.asking).toEqual([]);
+  });
+
+  it('closes what bytes that do not start where it stopped had left open', () => {
+    const first = read(bytesOf(ask('a')));
+    const out = read(bytesOf(line('u-1', { type: 'user', content: 'Invented words.' })), {
+      from: first.consumed + 9,
+      cursor: first.cursor,
+    });
+    expect(removes(out)).toEqual(['a:1']);
+  });
+
+  it('closes the oldest question when a seventeenth pushes it out of the cursor', () => {
+    const lines = Array.from({ length: 17 }, (_, index) => ask(`q${index}`));
+    const out = read(bytesOf(...lines));
+    expect(removes(out)).toEqual(['q0:1']);
+    expect(decodeCursor(out.cursor)?.asking).toHaveLength(16);
+    expect(decodeCursor(out.cursor)?.asking[0]).toBe('q1:1');
+  });
+});

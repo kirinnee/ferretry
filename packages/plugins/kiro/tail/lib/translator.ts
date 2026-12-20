@@ -8,7 +8,7 @@ import type {
   SendProof,
 } from '@ferretry/core-ferrets/contract';
 import { decodeCursor, encodeCursor, fileFingerprint, MAX_ASKING } from './cursor.ts';
-import { type Context, interpretLine, type TurnDecision } from './entry.ts';
+import { closing, type Context, interpretLine, type TurnDecision } from './entry.ts';
 import { splitLines } from './lines.ts';
 import type { Instant } from '@ferretry/std';
 
@@ -45,7 +45,8 @@ function fromMessages(
   const { lines, consumed } = splitLines(input.bytes);
   const records: UnifiedRecord[] = [];
   const proofs: SendProof[] = [];
-  const approvals: RegisterOp[] = [];
+  // What the old position left open can never be closed from the new one: close it now.
+  const approvals: RegisterOp[] = rotated ? [...closing(held.asking)] : [];
   let turn: TurnDecision | undefined;
   let latest: Instant | undefined;
   for (const line of lines) {
