@@ -715,7 +715,7 @@ describe('an agent-to-agent send', () => {
     const a = agentSend();
     const b = { ...agentSend(), sendId: 'send-2', message: 'hello', matchText: 'hello' };
     const world = new World(a, b);
-    let late: (value: SendEvidenceReading) => void = () => should.fail('fresh read never started');
+    let late: (value: SendEvidenceReading) => void = () => should.fail('', '', 'fresh read never started');
     world.readOverride = async index =>
       index === 2
         ? await new Promise(resolve => {
