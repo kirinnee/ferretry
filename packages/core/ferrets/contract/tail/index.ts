@@ -1,6 +1,7 @@
 import type { TailImplementation } from '@ferretry/kernel/contract';
 import type { Translator } from './translator.ts';
 
+export * from './channel-wire.ts';
 export * from './channel.ts';
 export * from './feed.ts';
 export * from './link.ts';

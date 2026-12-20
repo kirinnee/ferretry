@@ -50,7 +50,8 @@ export const SendRequestSchema = z.object({
 });
 export type SendRequestWire = z.infer<typeof SendRequestSchema>;
 
-const ResultSchema = z.discriminatedUnion('result', [
+/** What one channel says about one attempt, as it crosses the bus. */
+export const AttemptResultSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('acked'), key: z.string().min(1).max(512).optional() }),
   z.object({ result: z.literal('refused'), reason: z.string().max(512) }),
   z.object({ result: z.literal('unknown'), reason: z.string().max(512) }),
@@ -60,7 +61,7 @@ export const SettledEventSchema = z.object({
   ferretId: FerretNameSchema,
   sendId: SendIdSchema,
   n: z.number().int().positive(),
-  result: ResultSchema,
+  result: AttemptResultSchema,
 });
 export type SettledEventWire = z.infer<typeof SettledEventSchema>;
 
