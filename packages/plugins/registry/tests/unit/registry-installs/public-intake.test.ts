@@ -3,6 +3,7 @@ import type { PublicWebLimits, PublicWebResponse } from '@ferretry/kernel/contra
 import type { RegistryFindRead, RegistryFindSource } from '../../../contract/find.ts';
 import { RegistryPublicIntake } from '../../../daemon/lib/registry-installs/public-intake.ts';
 import { crypto, newIdentity, publish, skillItem } from '../../support/registry-fixtures.ts';
+import { GOVERNANCE, STEP_UP, projectTarget, rig } from './service-support.ts';
 
 const key = 'io.example/weather';
 const version = '1.2.3';
@@ -283,6 +284,44 @@ test('one SKILL.md keeps all bytes and a full content pin; a changed file is a n
   expect(first.provenance.revision).toMatch(/^sha256:[0-9a-f]{64}$/u);
   expect(first.provenance.revision).not.toBe(second.provenance.revision);
   expect(first.item.kind === 'skill' && first.item.skill.files[0]?.content).toBe('# First');
+});
+
+test.each(['https', 'github'] as const)(
+  'different names for the same %s skill have separate install identities',
+  async type => {
+    const w = world();
+    const base =
+      type === 'https'
+        ? { type, url: 'https://example.org/example/SKILL.md' }
+        : { type, owner: 'example', repo: 'project', ref: full, path: 'example' };
+    const first = await w.intake.read({ ...base, name: 'first-copy' });
+    const second = await w.intake.read({ ...base, name: 'second-copy' });
+    if (first.kind !== 'public' || second.kind !== 'public') throw new Error('expected two public skills');
+    expect(first.provenance.sourceKey).not.toBe(second.provenance.sourceKey);
+    expect(first.item.name).toBe('first-copy');
+    expect(second.item.name).toBe('second-copy');
+  },
+);
+
+test('two named copies install independently and removing one preserves the other copy and its record', async () => {
+  const r = rig({ publicReader: world().intake });
+  const target = projectTarget();
+  const installs = [];
+  for (const name of ['first-copy', 'second-copy']) {
+    const preview = await r.service.previewPublic('project', {
+      public: { type: 'https', url: 'https://example.org/example/SKILL.md', name },
+      target,
+    });
+    installs.push(await r.service.apply('project', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE));
+  }
+  expect(r.store.state.installs.map(record => record.provenance.name).sort()).toEqual(['first-copy', 'second-copy']);
+  expect(r.folders.folders.size).toBe(2);
+  const first = [...r.folders.folders].find(([path]) => path.endsWith('/first-copy'));
+  const second = installs[1];
+  if (first === undefined || second === undefined) throw new Error('expected independent installed copies');
+  await r.service.remove('project', second.install.installId, GOVERNANCE, STEP_UP);
+  expect(r.store.state.installs.map(record => record.provenance.name)).toEqual(['first-copy']);
+  expect([...r.folders.folders]).toEqual([first]);
 });
 
 test.each([

@@ -63,7 +63,7 @@ export class RegistryPublicIntake implements RegistryPublicReader {
       signedByPerson: false,
       kind: item.kind,
       name: item.name,
-      sourceKey: await this.#digest(bytesOf(JSON.stringify(identity))),
+      sourceKey: await this.#digest(bytesOf(JSON.stringify([...identity, item.kind, item.name]))),
       digest: await this.#digest(bytesOf(canonical.text)),
       ...(find === undefined ? {} : { find }),
     });
