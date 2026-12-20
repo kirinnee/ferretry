@@ -97,6 +97,11 @@ export type FerretAddress =
 export interface ReadsApi {
   get(ferret: FerretId): Promise<FerretSummary | undefined>;
   /**
+   * Committed retention standing for per-ferret caches. Archived and unreadable-on-disk records are `present`.
+   * `gone` proves a committed purge tombstone or absent lineage row; `unavailable` authorizes no deletion.
+   */
+  retentionStanding(ferret: FerretId): Promise<'present' | 'gone' | 'unavailable'>;
+  /**
    * The ferret an id or a callsign (`:name`, case-insensitive) addresses: the ONE rule every surface that takes a ferret in a
    * path applies. An exact id wins; a live holder of a name wins over a dormant one; two on one footing are `ambiguous`.
    */

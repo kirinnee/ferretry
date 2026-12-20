@@ -49,8 +49,15 @@ export class SessionSpendReader {
   readonly #entries = new Map<string, Entry>();
   readonly #queue = new Set<string>();
   #draining = false;
+  #reading: { readonly session: string; cancelled: boolean } | undefined;
 
   constructor(private readonly deps: SessionSpendDeps) {}
+
+  forget(session: string): void {
+    if (this.#reading?.session === session) this.#reading.cancelled = true;
+    this.#entries.delete(session);
+    this.#queue.delete(session);
+  }
 
   spend(sessions: readonly string[]): ReadonlyMap<string, SessionSpend> {
     const now = this.deps.nowMs();
@@ -143,8 +150,11 @@ export class SessionSpendReader {
       return;
     }
     const budget: Budget = { bytes: SPEND_LIMITS.passBytes, deadline: checkedAt + SPEND_LIMITS.passMs };
+    const reading = { session, cancelled: false };
+    this.#reading = reading;
     const read = await this.deps.reads.read(session as FerretId, catalog, false, budget).catch(() => undefined);
-    if (read === undefined) return;
+    this.#reading = undefined;
+    if (reading.cancelled || read === undefined) return;
     if (read.status === 'unreadable') {
       this.#remember(session, {
         spend: { status: 'unreadable', note: read.note ?? 'Its transcript could not be read.' },

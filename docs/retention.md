@@ -60,6 +60,11 @@ and every document survive a power loss together.) A write that revives an archi
 purge is under way gets the purge's answer: `not_archived` for the purge, or `410 ferret_purged` for the write — never both. The harness's
 own transcript lives outside every folder named here and is never touched.
 
+Usage refuses cached figures for a deleted ferret as soon as its committed tombstone is visible. A fold written while
+deletion is in flight is checked again after the write and removed. Any usage figures left by a crash go within
+15 minutes: Usage sweeps its fold files at boot and every 15 minutes, in bounded batches. Archived ferrets keep their
+figures. If Ferrets cannot prove committed retention standing, Usage removes nothing and retries on a later sweep.
+
 ### Declared gaps
 
 - "Unfinished" (`in_use`) reads the ferret's effect ledger, its moves, and a pending or unknown receipt of the kernel's
@@ -68,3 +73,5 @@ own transcript lives outside every folder named here and is never touched.
 - Per-ferret entries in global documents (`tokens.json`, `names.json`, `worktrees.json`, `restarts.json`,
   `auto-resume.json`) are not yet removed: CORE-72 turns them into per-ferret collections.
 - A deletion **by the setting** (not `fy purge`) writes a log line, not an audit line: a job has no caller for Gate to record.
+
+Usage keeps at most 2,000 disposable context folds. A new disk write evicts first: ended ferrets before live ones, oldest first, while active reads are pinned. A failed removal skips the new disk write; the current answer still uses its in-memory fold. Startup repairs older homes above the cap in batches of 32. Evicted folds are rebuilt on demand, and missing transcripts remain explicitly unavailable.

@@ -992,6 +992,9 @@ export class FakeFerrets implements FerretsApi {
       message: `the name ${name} is held by ${holders.length} sessions: ${holders.map(h => h.id).join(', ')}`,
     };
   }
+  async retentionStanding(ferret: FerretId): Promise<'present' | 'gone' | 'unavailable'> {
+    return this.#ferrets.has(ferret) ? 'present' : 'gone';
+  }
   async list(
     filter: {
       readonly state?: FerretState;
