@@ -498,7 +498,7 @@ describe('fy daemon', () => {
       restart: async (options: unknown) => void calls.push(`restart ${JSON.stringify(options)}`),
     } as unknown as DaemonController;
     let code = 0;
-    const wired = { ...world, daemon: () => ({ controller, exitCode: () => code }) };
+    const wired = { ...world, daemon: async () => ({ controller, exitCode: () => code }) };
     should(await runFy(['daemon', 'stop'], wired)).equal(0);
     should(await runFy(['daemon', 'restart'], wired)).equal(0);
     should(await runFy(['daemon', 'restart', '--when-idle'], wired)).equal(0);
@@ -519,7 +519,7 @@ describe('fy daemon', () => {
       logs: record('logs'),
       which: record('which'),
     } as unknown as DaemonController;
-    const wired = { ...world, daemon: () => ({ controller, exitCode: () => 0 }) };
+    const wired = { ...world, daemon: async () => ({ controller, exitCode: () => 0 }) };
     for (const words of [
       ['daemon', 'reset', '--yes'],
       ['daemon', 'reset', '-y'],

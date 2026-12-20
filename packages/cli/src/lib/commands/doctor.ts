@@ -208,11 +208,11 @@ export const doctorVerb: ShellVerb = async ctx => {
   const halves: HalfStatus[] = [];
   for (const entry of world.registry.plugins) {
     try {
-      halves.push({ id: entry.id, title: entry.manifest.title, skeleton: (await entry.load()).skeleton === true });
+      halves.push({ id: entry.id, title: entry.facts.title, skeleton: (await entry.load()).skeleton === true });
     } catch (error) {
       halves.push({
         id: entry.id,
-        title: entry.manifest.title,
+        title: entry.facts.title,
         skeleton: false,
         error: error instanceof Error ? error.message : String(error),
       });

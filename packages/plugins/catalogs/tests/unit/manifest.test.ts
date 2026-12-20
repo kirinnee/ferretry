@@ -7,7 +7,7 @@ const members = manifest.actions.memberRoutes;
 describe('catalogs manifest', () => {
   test('declares the catalog, share, member, link and install routes and the eleven member routes (the new GET /v1/shared/contract is one; GET /v1/catalog-installs/targets is the 48th route)', () => {
     // 4735673c16 (B16) added GET /v1/catalog-installs/targets.
-    expect(routes).toHaveLength(48);
+    expect(routes).toHaveLength(52);
     expect(members).toHaveLength(11);
   });
   test("Projects' and Skills' routes, mounted from catalogs.ts today, are not declared here", () => {

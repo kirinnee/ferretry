@@ -15,6 +15,8 @@ import { parseBody } from '../../lib/body.ts';
 import type { ProjectFolders } from '../../lib/ports.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
+import { MoveConfirmations } from '../folders/moved.ts';
+import { commonClash } from './common-clash.ts';
 import { sameRepoVet } from './same-repo.ts';
 import { PLAIN_SCAN_MS, keepScan, projectId } from './routes.ts';
 import type { ScanDeps } from './scan.ts';
@@ -47,6 +49,7 @@ export const moveRoute =
     folders: Pick<ProjectFolders, 'repairWorktrees'>,
     listChanged: (id: ProjectId) => void = () => undefined,
     now: () => number = () => performance.now(),
+    confirmations: MoveConfirmations = new MoveConfirmations(),
   ): RouteHandler =>
   async call => {
     const id = projectId(call.params.get('id'));
@@ -60,10 +63,22 @@ export const moveRoute =
     };
     const started = now();
     const expired = (): boolean => now() - started >= PLAIN_SCAN_MS;
-    const moved = await registry.move(id, body.folder, {
-      confirmedHome: body.confirmHome === true,
-      ...(body.confirmDifferent === true ? {} : { vet: sameRepoVet(scan, gate, expired) }),
-    });
+    const sameRepo = sameRepoVet(scan, gate, expired);
+    // A repository has one owner whatever its checkouts: the folder's Git directory may be one another project's scan recorded.
+    const vet = async (
+      project: ProjectInfo,
+      root: string,
+      git: ProjectInfo['git'],
+    ): Promise<ProjectRefusal | undefined> =>
+      (git === undefined ? undefined : commonClash(await registry.list(), project.id, git.commonDirectory, root)) ??
+      (body.confirmDifferent === true ? undefined : await sameRepo(project, root, git));
+    confirmations.note(id, { confirmedDifferent: body.confirmDifferent === true });
+    let moved: Awaited<ReturnType<ProjectRegistry['move']>>;
+    try {
+      moved = await registry.move(id, body.folder, { confirmedHome: body.confirmHome === true, vet });
+    } finally {
+      confirmations.take(id);
+    }
     if (!moved.ok) throw moveRefusal(moved.error);
     if (before?.path === moved.value.path) return jsonResponse(moved.value);
     const scanStarted = now();
