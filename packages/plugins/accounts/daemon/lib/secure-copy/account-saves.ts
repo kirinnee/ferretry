@@ -77,7 +77,7 @@ export interface CopyAccountSavesDeps {
   readonly waitMs?: number;
 }
 
-export const DEFAULT_FIELD_LABEL = 'API key';
+const DEFAULT_FIELD_LABEL = 'API key';
 /** The profile an Unfiled ferret, or a project that names none, signs in from (adapters/pending-reads.ts). */
 const DEFAULT_SIGN_IN_PROFILE = 'agent';
 /** What the closed ask says, from the daemon's own knowledge: never the account's or the copy's facts. */

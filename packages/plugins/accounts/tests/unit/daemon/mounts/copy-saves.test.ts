@@ -33,6 +33,7 @@ function world() {
     find: async (id: string) => (id === ID ? VIEW : undefined),
     save: async (id: string) => {
       calls.push(`save ${id}`);
+      if (id === 'cs_eeeeeeeeeeeeeeeeeeeeeeee') throw new Error('not ours');
       if (id !== ID) throw new SecureCopyError('not_found', 'there is no such save waiting.');
       return { ...VIEW, state: 'saved' as const };
     },
@@ -76,6 +77,18 @@ describe('the owner answers a copy save', () => {
       standing: machine(),
     });
     should(refused).match({ status: 404, code: 'not_found' });
+  });
+
+  it("should not turn a failure that is not the service's into a sentence", async () => {
+    const w = world();
+    const failing = w.call('POST', '/v1/copy-saves/:saveId/save', {
+      params: { saveId: 'cs_eeeeeeeeeeeeeeeeeeeeeeee' },
+      standing: machine(),
+    });
+    await failing.then(
+      () => should.fail('no error', 'an error', 'expected the error to pass through'),
+      (error: unknown) => should((error as Error).message).equal('not ours'),
+    );
   });
 
   it('should refuse a ferret every route, writing nothing', async () => {

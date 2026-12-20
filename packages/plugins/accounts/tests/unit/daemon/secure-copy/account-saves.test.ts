@@ -20,6 +20,10 @@ interface Options {
   readonly from?: string | undefined;
   readonly switchOf?: 'ask-first' | 'auto' | 'never';
   readonly project?: boolean;
+  /** The owner's ask cannot be raised. */
+  readonly asksFail?: boolean;
+  /** The directory's write fails with something that is not a stop of ours. */
+  readonly writeFails?: boolean;
 }
 
 function world(options: Options = {}) {
@@ -64,12 +68,20 @@ function world(options: Options = {}) {
         state.uses += 1;
       },
     },
-    directory,
+    directory:
+      options.writeFails === true
+        ? Object.assign(Object.create(directory) as typeof directory, {
+            transact: async () => {
+              throw new Error('the disk is full');
+            },
+          })
+        : directory,
     projectOf: async () =>
       options.project === false ? undefined : { accounts: options.accounts ?? ['ACME'], profile: 'work' },
     switchOf: () => options.switchOf ?? 'ask-first',
     asks: {
       raise: async (ferret, raise) => {
+        if (options.asksFail === true) return { ok: false, message: 'no ask' };
         raised.push({ ferret, raise });
         return { ok: true, id: `A${String(raised.length)}` };
       },
@@ -302,6 +314,36 @@ describe('the copy and the owner', () => {
       { save: 'requested', account: 'STRIPE', field: 'API key', from: 'dashboard.stripe.com' },
     ]);
     should(w.raised[0]?.raise.key).equal('accounts.copy-save:cs_000000000000000000000001');
+  });
+});
+
+describe('the edges of a save', () => {
+  it('should hold nothing when the owner cannot be asked, and say so', async () => {
+    const w = world({ asksFail: true });
+    should(await refused(w.saves.raise(FERRET, 'key' as never, {}))).containEql('could not be asked');
+    should(await w.saves.list()).have.length(0);
+    should(w.audits).have.length(0);
+  });
+
+  it('should read one waiting save by its id, and none once it is gone', async () => {
+    const w = world();
+    await w.saves.raise(FERRET, 'key' as never, {});
+    const [view] = await w.saves.list();
+    should(await w.saves.find(view?.id as string)).eql(view);
+    should(await w.saves.find('cs_ffffffffffffffffffffffff')).equal(undefined);
+  });
+
+  it('should let a failure of the account store through and leave the save waiting', async () => {
+    const w = world({ writeFails: true });
+    await w.saves.raise(FERRET, 'key' as never, {});
+    const [view] = await w.saves.list();
+    const error = await w.saves.save(view?.id as string).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    should((error as Error).message).equal('the disk is full');
+    should((await w.saves.list())[0]?.state).equal('pending');
+    should(w.state.uses).equal(0);
   });
 });
 
