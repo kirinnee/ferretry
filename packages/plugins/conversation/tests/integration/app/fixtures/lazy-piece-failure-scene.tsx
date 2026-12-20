@@ -4,8 +4,9 @@
  * `ForkRowPanel` offers, drawn on the page's floating surface as the real menu does), the phone's tabs (Chat, Files,
  * Terminal; the chat stays mounted behind another tab with `display: none`, the way the workspace keeps it), a log, and the
  * REAL `Composer` under the REAL `LazyNoticeHost` the chat page draws above it. The fork dialog's chunk always fails to
- * load. The Options row says its failure in the menu's toast (the REAL `ActionToast`, handed to the row as `notify` the way
- * the header's Actions panel hands it). A message's "Fork from here…"
+ * load. The Options row says its failure in the menu's toast (a copy of core's `ActionToast` markup and its `.fy-action-toast` placement: a plugin's tests reach core only
+ * through its contract, so the real one cannot be imported here; core's own tests hold the real one), handed to the row as
+ * `notify` the way the header's Actions panel hands it. A message's "Fork from here…"
  * (the button in the log) opens the real `LazyForkDialog`, which draws its failure in the chat's notice row. The Terminal
  * tab has a key bar at the bottom of its panel. The draft store is the page's own (the browser's local storage), so a real
  * reload brings back whatever was saved. Fake data only; no network, no real daemon.
@@ -17,8 +18,6 @@ import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import { FloatingHost } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useState } from 'react';
-import { ActionToast } from '../../../../../core/ferrets/app/features/header/action-toast.tsx';
-import '../../../../../core/ferrets/app/features/header/ferret-actions.css';
 import { createRoot } from 'react-dom/client';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { Composer } from '../../../../app/composer/composer.tsx';
@@ -99,6 +98,50 @@ function Options({ notify }: { readonly notify: (sentence: string) => void }) {
   );
 }
 
+/** Core's toast, as drawn: centred above the composer (bottom 96 px + the safe inset), a live region, a ✕ that dismisses. */
+function Toast({ notice, onDismiss }: { readonly notice: string | null; readonly onDismiss: () => void }) {
+  return (
+    <div
+      className={notice === null ? 'sr-only' : 'kt-panel'}
+      data-action-toast=""
+      style={
+        notice === null
+          ? undefined
+          : {
+              position: 'fixed',
+              zIndex: 40,
+              bottom: 'calc(96px + var(--safe-bottom, 0px))',
+              left: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              width: 'max-content',
+              maxWidth: 'calc(100vw - 32px)',
+              padding: '8px 8px 8px 12px',
+              border: '1px solid var(--border-strong)',
+              background: 'var(--surface)',
+              transform: 'translateX(-50%)',
+            }
+      }
+    >
+      <p role="status" style={{ margin: 0 }}>
+        {notice ?? ''}
+      </p>
+      {notice === null ? null : (
+        <button
+          aria-label="Dismiss"
+          className="kt-btn"
+          onClick={onDismiss}
+          style={{ width: 44, height: 44 }}
+          type="button"
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
+}
+
 type Tab = 'chat' | 'files' | 'terminal';
 const firstTab: Tab = params.get('tab') === 'files' ? 'files' : params.get('tab') === 'terminal' ? 'terminal' : 'chat';
 
@@ -131,7 +174,7 @@ function Scene() {
           </button>
           <Options notify={setToast} />
         </header>
-        <ActionToast dismissMs={60_000} notice={toast} onDismiss={() => setToast(null)} />
+        <Toast notice={toast} onDismiss={() => setToast(null)} />
         <nav style={{ display: 'flex', gap: 8, padding: '4px 12px' }}>
           {(['chat', 'files', 'terminal'] as const).map(name => (
             <button className="kt-btn" data-tab={name} key={name} onClick={() => setTab(name)} type="button">

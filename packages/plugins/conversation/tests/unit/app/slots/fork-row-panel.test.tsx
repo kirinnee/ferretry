@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { FloatingHost } from '@ferretry/app/ui';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import { LazyForkDialog } from '../../../../app/fork/fork-control.ts';
 import { FORK_CHUNK_FAILED, ForkRowPanel, FORK_ROW_ID } from '../../../../app/slots/fork-row-panel.tsx';

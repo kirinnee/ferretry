@@ -15,7 +15,8 @@
  *    header, the tabs, the composer and every Terminal key still reach themselves by `elementFromPoint`;
  *  - a toast said on Files is still on screen after switching to Chat, and the other way round;
  *  - the toast's ✕ takes it away.
- * (The scene's toast waits 60 s instead of 6 s so a measurement is not racing its own timer.)
+ * (The scene's toast is a copy of core's markup and placement and does not time out, so a measurement is not racing a timer;
+ * core's own tests hold the real toast's 6 s.)
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
