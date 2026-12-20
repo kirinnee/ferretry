@@ -4,15 +4,31 @@ import {
   type ProjectInfo,
   type ProjectRefusal,
   projectCommonDirectories,
+  projectOwningCommon,
   REPO_CLASH_CODE,
 } from '../../../contract/index.ts';
 import type { ProjectFolders } from '../../lib/ports.ts';
+
+const plain = (path: string): string => path.replace(/\/+$/u, '') || '/';
+
+/** Whether the project's own folder is the folder or above it: its scan lists whatever Git repository sits there. */
+const encloses = (project: ProjectInfo, folder: string): boolean => {
+  const home = plain(project.path);
+  const inside = plain(folder);
+  return inside === home || inside.startsWith(home === '/' ? '/' : `${home}/`);
+};
+
+/** Whether the Git directory is the project's own repository (its folder is a checkout of it). */
+const ownRepository = (project: ProjectInfo, target: string): boolean =>
+  project.git !== undefined && plain(project.git.commonDirectory) === target;
 
 /**
  * The project, other than `self`, that already owns a Git common directory: its own repository, a clone or work tree its scan
  * recorded (wherever the repository really lives), or a repository from elsewhere. A repository has ONE owner however many
  * checkouts it has, so a second project cannot take another checkout of it. Read from the shared resolver's facts, never
- * re-derived here.
+ * re-derived here: the owner is the one `projectOwningCommon` names (its own repository, else the deepest folder), and a project
+ * whose own folder encloses `folder` (a home project: its scan lists whatever sits inside it) is no owner unless the repository
+ * is its own. Moving or adding a folder inside a home project is not a clash with that project.
  */
 export const commonClash = (
   projects: readonly ProjectInfo[],
@@ -20,8 +36,14 @@ export const commonClash = (
   commonDirectory: string,
   folder: string,
 ): ProjectRefusal | undefined => {
-  const target = commonDirectory.replace(/\/+$/u, '') || '/';
-  const owner = projects.find(other => other.id !== self && projectCommonDirectories(other).has(target));
+  const target = plain(commonDirectory);
+  const owners = projects.filter(
+    other =>
+      other.id !== self &&
+      projectCommonDirectories(other).has(target) &&
+      (ownRepository(other, target) || !encloses(other, folder)),
+  );
+  const owner = projectOwningCommon(owners, target);
   return owner === undefined
     ? undefined
     : {
