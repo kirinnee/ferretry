@@ -533,6 +533,24 @@ describe('the watcher write', () => {
     should(world.store.cards.get('F1' as TaskId)?.history.filter(event => event.type === 'staged').length).equal(1);
   });
 
+  it('should only cache in a write whose clash queue is not settled yet, and build once the queue is settled', async () => {
+    // Arrange
+    const world = workWorld([open()]);
+
+    // Act
+    const deferred = await world.board.githubBatch(
+      async batch => await batch.recordPullRequests('F1' as TaskId, update('passing'), undefined, true),
+    );
+    const cached = world.store.cards.get('F1' as TaskId);
+    const built = await world.board.recordPullRequests('F1' as TaskId, update('passing'));
+
+    // Assert
+    should(deferred.task?.work?.stage).equal('work');
+    should(cached?.links.prs[0]?.state).equal('merged');
+    should(cached?.history.filter(event => event.type === 'staged')).deepEqual([]);
+    should(built.task?.work?.stage).equal('built');
+  });
+
   it('should move the task in the same write that records the merge, once', async () => {
     // Arrange
     const world = workWorld([open()]);

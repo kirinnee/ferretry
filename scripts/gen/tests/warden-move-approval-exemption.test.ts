@@ -44,3 +44,28 @@ test('the exemption grants no other Asks implementation or test path', () => {
   expect(refusal(edge('tests/support/daemon/asks-db-rig.ts', 'daemon'))).toBeDefined();
   expect(refusal(edge('daemon/adapters/store/retention-db.ts', 'tests'))).toBeDefined();
 });
+
+test('only the named move integration test may compose the real Ferrets port fixture', () => {
+  const ferrets = {
+    name: '@ferretry/core-ferrets',
+    dir: '/repo/packages/core/ferrets',
+    kind: 'core',
+  } as WorkspacePackage;
+  const allowed: ImportEdge = {
+    ...edge('tests/unit/daemon/ferrets/route-fixture.ts', 'tests'),
+    from: `${warden.dir}/tests/integration/auto-move.test.ts`,
+    toPkg: ferrets,
+    specifier: '../../../../core/ferrets/tests/unit/daemon/ferrets/route-fixture.ts',
+  };
+  expect(refusal(allowed)).toBeUndefined();
+  expect(refusal({ ...allowed, typeOnly: true })).toBeUndefined();
+  expect(refusal({ ...allowed, from: `${warden.dir}/tests/integration/other.test.ts` })).toBeDefined();
+  expect(refusal({ ...allowed, from: `${warden.dir}/daemon/auto-move.ts`, fromArea: 'daemon' })).toBeDefined();
+  expect(
+    refusal({ ...allowed, specifier: '../../../../core/ferrets/daemon/lib/ferrets/port.ts', toArea: 'daemon' }),
+  ).toBeDefined();
+  expect(
+    refusal({ ...allowed, specifier: '../../../../core/ferrets/tests/unit/daemon/ferrets/other.ts' }),
+  ).toBeDefined();
+  expect(refusal({ ...allowed, fromPkg: { ...warden, name: '@ferretry/plugin-other' } })).toBeDefined();
+});

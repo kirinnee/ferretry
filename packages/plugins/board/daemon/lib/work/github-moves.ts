@@ -196,12 +196,17 @@ export const githubMoved = async (
 
 /**
  * What the watcher's poll does to a task: the PR cache and its lane moves (`applyPrUpdate`), then the stage move a green merge
- * makes ({@link githubMoved}), asking what the task waits on of the task as the write holds it.
+ * makes ({@link githubMoved}), asking what the task waits on of the task as the write holds it. `cacheOnly` is a write whose
+ * clash queue is not settled yet (the watcher's batch): it only caches, never moves a stage or runs a build check, because that
+ * check reads the STORED waits; the watcher asks for the build once the queue is settled, on the live row.
  */
 export const githubUpdated = async (
   task: Task,
   update: PrUpdate,
   context: TaskContext,
   ports: DependencyPorts,
-): Promise<PrUpdateOutcome> =>
-  await githubMoved(task, applyPrUpdate(task, update, context), context, held => waitingOn(held, ports));
+  cacheOnly = false,
+): Promise<PrUpdateOutcome> => {
+  const applied = applyPrUpdate(task, update, context);
+  return cacheOnly ? applied : await githubMoved(task, applied, context, held => waitingOn(held, ports));
+};
