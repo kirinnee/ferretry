@@ -3,7 +3,7 @@ import { HousekeepingFile, type Housekeeping } from '../../contract/index.ts';
 import type { ScratchTrashState } from '../lib/scratch-trash.ts';
 
 /** Absence is a new store; an invalid format or unreadable journal never becomes an empty one. */
-export const initialScratchState = (): Housekeeping => ({
+const initialScratchState = (): Housekeeping => ({
   format: 2,
   trash: [],
   reclaimedBytes: 0,

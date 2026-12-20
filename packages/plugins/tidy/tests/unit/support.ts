@@ -110,6 +110,15 @@ export function scratchTrash(folders: ScratchFolders, nowMs = () => NOW) {
       value = edit(value);
     },
   };
-  const trash = new ScratchTrash({ folders, state, nowMs, seed: () => String(++sequence), inUse: async () => false });
+  const trash = new ScratchTrash({
+    folders,
+    state,
+    nowMs,
+    seed: () => String(++sequence),
+    inUse: async () => false,
+    withFolderLease: async (_folder, run) => await run(),
+    cooperate: async () => {},
+    monotonicMs: () => 0,
+  });
   return { trash, state };
 }

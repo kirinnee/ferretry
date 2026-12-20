@@ -97,6 +97,7 @@ interface FerretsApiAtBase {
   causes?(ferret: FerretId): Promise<FerretCausesRead>;
   bootId?(): Promise<string | undefined>;
   repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
+  withFolderLease?(path: string, move: () => Promise<void>): Promise<void>;
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
   removeProjectWorktree?(request: ProjectWorktreeRemovalRequest): Promise<RemovedWorktree>;

@@ -220,25 +220,29 @@ describe('defaults', () => {
 });
 
 describe('Core-owned descendants stay outside scratch collection', () => {
-  test.each(['.fy-remove-held', 'out/deep/.fy-remove-held', 'out/checkout/.git'])(
-    'keeps the whole folder containing %s',
-    async child => {
-      const w = world();
-      w.stopped('f1', ROOT + '/f1');
-      w.folders.dir(ROOT + '/f1').file(ROOT + '/f1/note', 3);
-      const parts = child.split('/');
-      let at = ROOT + '/f1';
-      for (const part of parts) {
-        at += '/' + part;
-        w.folders.dir(at);
-      }
-      w.folders.file(at + '/kept', 5);
-      expect((await w.collector.plan())[0]!.eligible).toBe(false);
-      expect(await w.collector.sweep()).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
-      expect(w.folders.removed).toEqual([]);
-      expect(w.folders.nodes.has(at + '/kept')).toBe(true);
-    },
-  );
+  test.each([
+    '.fy-remove-held',
+    'out/deep/.fy-remove-held',
+    'out/checkout/.git',
+    '.fy-trash',
+    'out/.fy-trash/id',
+    'out/.FY-TRASH/id',
+  ])('keeps the whole folder containing %s', async child => {
+    const w = world();
+    w.stopped('f1', ROOT + '/f1');
+    w.folders.dir(ROOT + '/f1').file(ROOT + '/f1/note', 3);
+    const parts = child.split('/');
+    let at = ROOT + '/f1';
+    for (const part of parts) {
+      at += '/' + part;
+      w.folders.dir(at);
+    }
+    w.folders.file(at + '/kept', 5);
+    expect((await w.collector.plan())[0]!.eligible).toBe(false);
+    expect(await w.collector.sweep()).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(w.folders.removed).toEqual([]);
+    expect(w.folders.nodes.has(at + '/kept')).toBe(true);
+  });
 });
 
 test('an unreadable descendant keeps the whole scratch folder', async () => {
