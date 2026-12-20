@@ -35,7 +35,7 @@ test('empty status, rename source, complete listing and retention', () => {
   expect(WORKTREE_TRASH_KEEP_MS).toBe(604_800_000);
 });
 const facts = (cwd: (pid: number) => Promise<string | undefined>, pids = async () => [1, 2]) =>
-  ({ pids, procWorkingDirectory: cwd }) as HostFactsPort;
+  ({ pids, procWorkingDirectory: cwd }) as unknown as HostFactsPort;
 test('process cwd containment includes nested paths, never a string prefix', async () => {
   expect(
     await worktreeProcessInUse(

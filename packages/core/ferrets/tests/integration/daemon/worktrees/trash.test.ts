@@ -256,3 +256,106 @@ test.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 
     expect(f.row().trash).toBeUndefined();
   },
 );
+
+test('a new occupant of the original path holds purge as well as restore', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  await mkdir(f.target);
+  await expect(f.built.trash!.purge()).rejects.toThrow();
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+});
+
+test('a missing restore or unlock primitive refuses without deleting the retained bytes', async () => {
+  const { RetainedQuarantine } = await import('../../../../daemon/adapters/worktrees/retained-quarantine.ts');
+  const f = await fixture();
+  await f.trash();
+  const entry = f.row();
+  const noMove = new RetainedQuarantine({ ...f.io.fileSystem, restoreQuarantine: undefined }, async () => false);
+  await expect(noMove.restore(entry, async () => {})).rejects.toThrow();
+  const noUnlock = new RetainedQuarantine({ ...f.io.fileSystem, removeFile: undefined }, async () => false);
+  await expect(noUnlock.restore(entry, async () => {})).rejects.toThrow();
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+  await f.built.trash!.restore(f.target);
+  expect(await f.built.trash!.list()).toEqual([]);
+});
+
+test('trash cannot adopt a missing journal identity or a changed ownership marker', async () => {
+  const { RetainedQuarantine } = await import('../../../../daemon/adapters/worktrees/retained-quarantine.ts');
+  const f = await fixture();
+  await f.trash();
+  const adapter = new RetainedQuarantine(f.io.fileSystem, async () => false);
+  await expect(adapter.location({ ...f.row(), trash: undefined }, async () => {})).rejects.toThrow();
+  await Bun.write(path.join(f.row().gitDir, 'worktree-owner'), 'somebody else');
+  await expect(adapter.location(f.row(), async () => {})).rejects.toThrow();
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+});
+
+test('a crash before Git creates its prune lock is abandoned without moving anything', async () => {
+  const f = await fixture();
+  const run = f.io.git.runBytes;
+  f.io.git.runBytes = async (program, args, options) => {
+    if (args.includes('lock')) throw new Error('crash before Git lock');
+    return await run(program, args, options);
+  };
+  await expect(f.trash()).rejects.toThrow();
+  expect(f.row().trash!.phase).toBe('moving');
+  f.io.git.runBytes = run;
+  expect(await f.build().trash!.list()).toEqual([]);
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
+test('purge resumes after checkout deletion and after metadata deletion without touching a branch', async () => {
+  for (const after of [false, true]) {
+    const f = await fixture();
+    await f.trash();
+    f.clock.advance(7 * 24 * 60 * 60_000);
+    const remove = f.io.fileSystem.removeTree;
+    f.io.fileSystem.removeTree = async (...args) => {
+      if (args[0] === f.row().gitDir) {
+        if (after) await remove(...args);
+        throw new Error('purge crash');
+      }
+      return await remove(...args);
+    };
+    await expect(f.built.trash!.purge()).rejects.toThrow('purge crash');
+    expect(f.row().trash!.identity.checkoutRemoved).toBe(true);
+    f.io.fileSystem.removeTree = remove;
+    await f.build().trash!.purge();
+    expect(f.row().removedAt).toBeString();
+  }
+});
+
+test('a reappeared quarantine after metadata deletion is preserved instead of treated as completed purge', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  const remove = f.io.fileSystem.removeTree;
+  f.io.fileSystem.removeTree = async (...args) => {
+    const result = await remove(...args);
+    if (args[0] === f.row().gitDir) throw new Error('metadata removed before final save');
+    return result;
+  };
+  await expect(f.built.trash!.purge()).rejects.toThrow();
+  f.io.fileSystem.removeTree = remove;
+  await mkdir(quarantinePath(f.row()));
+  await Bun.write(path.join(quarantinePath(f.row()), 'new-owner'), 'keep');
+  expect(f.row().trash!.phase).toBe('purging');
+  expect(f.row().trash!.identity.metadataCleanupStarted).toBe(true);
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+  await expect(f.build().trash!.purge()).rejects.toThrow();
+  expect(await readFile(path.join(quarantinePath(f.row()), 'new-owner'), 'utf8')).toBe('keep');
+});
+
+test('restore detects replacement after rename and does not unlock a different checkout', async () => {
+  const f = await fixture();
+  await f.trash();
+  const restore = f.io.fileSystem.restoreQuarantine!;
+  f.io.fileSystem.restoreQuarantine = async (...args) => {
+    await restore(...args);
+    await rename(f.target, `${f.target}-kept`);
+    await mkdir(f.target);
+  };
+  await expect(f.built.trash!.restore(f.target)).rejects.toThrow();
+  expect(await f.io.fileSystem.type(path.join(f.row().gitDir, 'locked'))).toBe('file');
+});

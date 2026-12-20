@@ -1,0 +1,338 @@
+import { expect, test } from 'bun:test';
+import { WorktreeTrash } from '../../../../daemon/lib/worktrees/trash.ts';
+import type { ManagedWorktree, WorktreeRemovalIdentity } from '../../../../daemon/lib/worktrees/types.ts';
+import type { ManagedWorktreeRegistryState } from '../../../../daemon/lib/worktrees/registry.ts';
+import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
+import { WORKTREE_TRASH_KEEP_MS } from '../../../../daemon/lib/worktrees/trash-policy.ts';
+const at = '2026-11-16T00:00:00.000Z';
+const identity: WorktreeRemovalIdentity = { checkout: '1:2', gitDirectory: '1:3', commonDirectory: '1:4' };
+const initial: ManagedWorktree = {
+  version: 1,
+  path: '/work/feature',
+  branch: 'feature',
+  repositoryRoot: '/repo',
+  commonDir: '/repo/.git',
+  gitDir: '/repo/.git/worktrees/feature',
+  ownershipToken: 'own',
+  createdAt: at,
+  initialHead: 'a'.repeat(40),
+  branchPreexisted: false,
+  sourceCwd: '/repo',
+  relativeCwd: '',
+};
+const request = {
+  path: initial.path,
+  expectedHead: initial.initialHead,
+  expectedIdentity: { recordId: 'own', branchRef: 'refs/heads/feature', checkout: '1:2', head: initial.initialHead },
+};
+function world() {
+  let state: ManagedWorktreeRegistryState = { worktrees: [{ ...initial }], intents: [] };
+  let now = at;
+  let use: boolean | undefined = false;
+  let sessions: readonly WorktreeSessionFact[] | undefined = [
+    { id: 'ended', cwd: initial.path, status: 'stopped', finishedAt: '2026-11-13T00:00:00.000Z' },
+  ];
+  let location: 'held' | 'original' = 'held';
+  let moves = 0;
+  let restores = 0;
+  let deletes = 0;
+  let locked = false;
+  let writeFault = false;
+  let changeOnDisk = false;
+  let failRestore = false;
+  const registry = {
+    read: async () => state,
+    write: async (mutate: (s: ManagedWorktreeRegistryState) => ManagedWorktreeRegistryState) => {
+      if (writeFault) throw new Error('disk full');
+      state = mutate(state);
+    },
+  };
+  const deps: ConstructorParameters<typeof WorktreeTrash>[0] = {
+    registry,
+    clock: { nowIso: () => now },
+    managedRoot: '/work',
+    processInUse: async () => use,
+    exclusive: async act => await act(),
+    sessions: { sessions: async () => sessions },
+    terminals: {
+      roots: async () => [],
+      withRemoval: async (_path, act) => {
+        locked = true;
+        try {
+          return await act();
+        } finally {
+          locked = false;
+        }
+      },
+    },
+    operations: {
+      create: async () => {
+        throw new Error('unused');
+      },
+      examine: async () => {
+        throw new Error('unused');
+      },
+      adopt: async () => {
+        throw new Error('unused');
+      },
+      presence: async () => ({ kind: 'owned' }),
+      remove: async input => {
+        expect(locked).toBe(true);
+        expect(input.retainQuarantine).toBe(true);
+        expect(input.deleteBranch).toBe(false);
+        await input.refreshEvidence!();
+        await input.recordRemovalIdentity!(identity);
+        moves++;
+        return { path: initial.path, branch: 'feature', branchRetained: true, branchBlockers: [], removedAt: at };
+      },
+    },
+    disk: {
+      location: async (_entry, check) => {
+        await check();
+        return location;
+      },
+      restore: async (_entry, check) => {
+        if (changeOnDisk)
+          state = {
+            ...state,
+            worktrees: state.worktrees.map(row => ({ ...row, ownershipToken: row.ownershipToken + 'x' })),
+          };
+        await check();
+        if (failRestore) throw new Error('occupied');
+        restores++;
+      },
+      purge: async (_entry, check, record) => {
+        await check();
+        await record({ ...identity, checkoutRemoved: true });
+        await check();
+        await record({ ...identity, checkoutRemoved: true, metadataCleanupStarted: true });
+        await check();
+        deletes++;
+      },
+    },
+  };
+  const guard = new WorktreeTrash(deps);
+  return {
+    guard,
+    deps,
+    get state() {
+      return state;
+    },
+    set state(s) {
+      state = s;
+    },
+    get moves() {
+      return moves;
+    },
+    get restores() {
+      return restores;
+    },
+    get deletes() {
+      return deletes;
+    },
+    setNow: (v: string) => {
+      now = v;
+    },
+    setUse: (v: typeof use) => {
+      use = v;
+    },
+    setSessions: (v: typeof sessions) => {
+      sessions = v;
+    },
+    setLocation: (v: typeof location) => {
+      location = v;
+    },
+    setFault: (v: boolean) => {
+      writeFault = v;
+    },
+    setChanged: () => {
+      changeOnDisk = true;
+    },
+    setRestoreFault: () => {
+      failRestore = true;
+    },
+  };
+}
+test('trash journal precedes the retained move, retry is idempotent, and purge journals each deletion phase', async () => {
+  const w = world();
+  expect((await w.guard.trash(request)).phase).toBe('held');
+  expect(w.moves).toBe(1);
+  await w.guard.trash(request);
+  expect(w.moves).toBe(1);
+  await w.guard.purge();
+  expect(w.deletes).toBe(0);
+  w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  await w.guard.purge();
+  expect(w.deletes).toBe(1);
+  expect(w.state.worktrees[0]!.removedAt).toBeDefined();
+  expect(w.state.worktrees[0]!.trash).toBeUndefined();
+});
+test('restore records its obligation before acting; restart retries a failed restore and clears only after success', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  w.setRestoreFault();
+  await expect(w.guard.restore(initial.path)).rejects.toThrow('occupied');
+  expect(w.state.worktrees[0]!.trash!.phase).toBe('restoring');
+  const good = {
+    ...w.deps.disk,
+    restore: async (_entry: ManagedWorktree, check: () => Promise<void>) => {
+      await check();
+    },
+  };
+  const restarted = new WorktreeTrash({ ...w.deps, disk: good });
+  expect(await restarted.list()).toEqual([]);
+  await expect(restarted.restore(initial.path)).rejects.toThrow('not restorable');
+});
+test('an abandoned move keeps the checkout and does not fabricate a successful trash answer', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  w.state = {
+    ...w.state,
+    worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase: 'moving' } })),
+  };
+  w.setLocation('original');
+  await expect(w.guard.trash(request)).rejects.toThrow('abandoned');
+  expect(w.restores).toBe(1);
+  expect(await w.guard.list()).toEqual([]);
+});
+test.each(['missing', 'duplicate', 'removed', 'removing', 'moving', 'intent'] as const)(
+  'unsettled %s registry refuses before any act',
+  async kind => {
+    const w = world();
+    const row = w.state.worktrees[0]!;
+    w.state =
+      kind === 'missing'
+        ? { worktrees: [], intents: [] }
+        : kind === 'duplicate'
+          ? { worktrees: [row, row], intents: [] }
+          : kind === 'intent'
+            ? { ...w.state, intents: [{ ...row, declaredAt: at }] }
+            : {
+                ...w.state,
+                worktrees: [
+                  {
+                    ...row,
+                    ...(kind === 'removed'
+                      ? { removedAt: at }
+                      : kind === 'removing'
+                        ? { removalStartedAt: at }
+                        : { pendingMove: { destination: '/elsewhere', identity } }),
+                  },
+                ],
+              };
+    await expect(w.guard.trash(request)).rejects.toThrow('unsettled');
+    expect(w.moves).toBe(0);
+  },
+);
+test.each(['recordId', 'branchRef', 'head'] as const)('stale reviewed %s refuses', async key => {
+  const w = world();
+  await expect(
+    w.guard.trash({ ...request, expectedIdentity: { ...request.expectedIdentity, [key]: 'changed' } }),
+  ).rejects.toThrow('reviewed');
+  expect(w.moves).toBe(0);
+});
+test.each(['missing', 'unknown', 'live', 'shared', 'no-date', 'recent', 'future'] as const)(
+  'incomplete or active owner evidence %s cannot authorize trash',
+  async kind => {
+    const w = world();
+    const row: WorktreeSessionFact = {
+      id: 'ended',
+      cwd: initial.path,
+      status: 'stopped',
+      finishedAt: '2026-11-13T00:00:00.000Z',
+    };
+    w.setSessions(
+      kind === 'missing'
+        ? []
+        : kind === 'unknown'
+          ? undefined
+          : kind === 'shared'
+            ? [row, { ...row, id: 'second' }]
+            : [
+                {
+                  ...row,
+                  ...(kind === 'live'
+                    ? { status: 'running' as const }
+                    : kind === 'no-date'
+                      ? { finishedAt: undefined }
+                      : kind === 'recent'
+                        ? { finishedAt: at }
+                        : kind === 'future'
+                          ? { finishedAt: '2026-12-01T00:00:00.000Z' }
+                          : {}),
+                },
+              ],
+    );
+    await expect(w.guard.trash(request)).rejects.toThrow('24 hours');
+    expect(w.moves).toBe(0);
+  },
+);
+test.each([true, undefined])('unproven process table %s keeps folder', async use => {
+  const w = world();
+  w.setUse(use);
+  await expect(w.guard.trash(request)).rejects.toThrow('process');
+  expect(w.moves).toBe(0);
+});
+test('invalid clock and a failed durable write never move a checkout', async () => {
+  const w = world();
+  w.setNow('unreadable');
+  await expect(w.guard.trash(request)).rejects.toThrow();
+  w.setNow(at);
+  w.setFault(true);
+  await expect(w.guard.trash(request)).rejects.toThrow('disk full');
+  expect(w.moves).toBe(0);
+});
+test('a replaced registry row is never cleared by restore, and list preserves the unresolved obligation', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  w.setChanged();
+  await expect(w.guard.restore(initial.path)).rejects.toThrow('changed');
+  expect((await w.guard.list())[0]!.phase).toBe('restoring');
+});
+test('an expired moving entry is never purged until it is positively held; unreadable time leaves trash untouched', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  w.state = {
+    ...w.state,
+    worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase: 'moving' } })),
+  };
+  w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  await w.guard.purge();
+  expect(w.deletes).toBe(0);
+  w.setNow('invalid');
+  await w.guard.purge();
+  expect(w.deletes).toBe(0);
+});
+test('trash can use a host without a terminal exclusion only after all evidence passes', async () => {
+  const w = world();
+  const guard = new WorktreeTrash({
+    ...w.deps,
+    terminals: { roots: async () => [] },
+    operations: {
+      ...w.deps.operations,
+      remove: async input => {
+        await input.recordRemovalIdentity!(identity);
+        return { path: initial.path, branch: 'feature', branchRetained: true, branchBlockers: [], removedAt: at };
+      },
+    },
+  });
+  await guard.trash(request);
+  await guard.restore(initial.path);
+  expect(await guard.list()).toEqual([]);
+});
+test('a registry row replaced just before the durable intent cannot authorize a move', async () => {
+  const w = world();
+  const guard = new WorktreeTrash({
+    ...w.deps,
+    operations: {
+      ...w.deps.operations,
+      remove: async input => {
+        w.state = { ...w.state, worktrees: w.state.worktrees.map(row => ({ ...row, ownershipToken: 'replacement' })) };
+        await input.recordRemovalIdentity!(identity);
+        throw new Error('should never move');
+      },
+    },
+  });
+  await expect(guard.trash(request)).rejects.toThrow('checkout record changed');
+  expect(w.moves).toBe(0);
+});

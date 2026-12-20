@@ -81,6 +81,7 @@ export class RetainedQuarantine {
 
   async purge(entry: ManagedWorktree, check: () => Promise<void>, record: RecordRemovalIdentity): Promise<void> {
     const expected = entry.trash!.identity;
+    if ((await this.files.type(entry.path)) !== 'missing') return refuse();
     // A completed metadata cleanup can be confirmed without reopening anything that disappeared.
     if (expected.metadataCleanupStarted && (await this.files.type(entry.gitDir)) === 'missing') {
       await check();
@@ -97,6 +98,7 @@ export class RetainedQuarantine {
       removeTree: async (target, identity, veto) =>
         await this.files.removeTree(target, identity, async () => {
           await check();
+          if ((await this.files.type(entry.path)) !== 'missing') return refuse();
           if ((await this.processInUse(quarantinePath(entry))) !== false) return refuse();
           await veto?.();
         }),

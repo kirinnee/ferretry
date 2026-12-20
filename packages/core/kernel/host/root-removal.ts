@@ -4,6 +4,32 @@ import type { FolderRemoval, FolderSteps } from './adapters/pinned/descriptor-fo
 import { same } from './fence-guard.ts';
 import type { RootRefusal } from './roots.ts';
 import type { RootIdentity } from '../contract/ports/roots.ts';
+import type { FencedPath, RootHandle, RootName } from '../contract/index.ts';
+
+/** The two directions share the root's existing fence, writable check and held-parent proof. */
+export function quarantineMethods<S>(
+  name: RootName,
+  writable: () => void,
+  gate: (path: FencedPath, operation: 'remove') => void,
+  parent: (path: FencedPath) => Promise<{ readonly full: string; readonly scope: S }>,
+  refuse: (reason: RootRefusal) => never,
+  forward: (scope: S, from: string, to: string, identity: RootIdentity, veto?: () => Promise<void>) => Promise<void>,
+  reverse: typeof forward,
+): Pick<RootHandle, 'quarantineRename' | 'quarantineRestore'> {
+  const move =
+    (act: typeof forward): NonNullable<RootHandle['quarantineRename']> =>
+    async (from, to, identity, veto) => {
+      writable();
+      if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
+      gate(from, 'remove');
+      gate(to, 'remove');
+      const source = await parent(from);
+      const target = await parent(to);
+      if (source.full !== from || target.full !== to) return refuse('link_escape');
+      await act(source.scope, source.full, target.full, identity, veto);
+    };
+  return { quarantineRename: move(forward), quarantineRestore: move(reverse) };
+}
 
 interface RemovalScope {
   readonly fs: HostFs;

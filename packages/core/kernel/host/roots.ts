@@ -39,7 +39,7 @@ import type {
 } from '../contract/ports.ts';
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
 import { pinnedHome } from './harness-pin.ts';
-import { rootQuarantine, rootRemoval } from './root-removal.ts';
+import { rootQuarantine, rootRemoval, quarantineMethods } from './root-removal.ts';
 import {
   readBytesOf,
   readCapped,
@@ -1167,6 +1167,7 @@ const removeChecked = rootRemoval<Scope>({
   removed: async (scope, identity) => await scope.base.guard?.removed(identity),
 });
 const quarantineChecked = rootQuarantine<Scope>({ openCheckedFolder, heldMember, refuse });
+const restoreChecked = rootQuarantine<Scope>({ openCheckedFolder, heldMember, refuse, restore: true });
 
 /** The names in a checked folder, each with its own (never followed) identity reached through that folder. */
 async function entriesChecked(
@@ -2957,32 +2958,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
       PLACED_LINKS.forgetUnder(full);
       return removeOptions?.expectedIdentity === undefined ? undefined : result;
     },
-    quarantineRename: async (from, to, expected, beforeRename) => {
-      writable();
-      if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
-      gate(from, 'remove');
-      gate(to, 'remove');
-      const source = await realParent(from);
-      const target = await realParent(to);
-      if (source.full !== from || target.full !== to) return refuse('link_escape');
-      await quarantineChecked(source.scope, source.full, target.full, expected, beforeRename);
-    },
-    quarantineRestore: async (from, to, expected, beforeRename) => {
-      writable();
-      if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
-      gate(from, 'remove');
-      gate(to, 'remove');
-      const source = await realParent(from);
-      const target = await realParent(to);
-      if (source.full !== from || target.full !== to) return refuse('link_escape');
-      await rootQuarantine({ openCheckedFolder, heldMember, refuse, restore: true })(
-        source.scope,
-        source.full,
-        target.full,
-        expected,
-        beforeRename,
-      );
-    },
+    ...quarantineMethods(name, writable, gate, realParent, refuse, quarantineChecked, restoreChecked),
     linkTo: async (at: FencedPath, target: RootLinkTarget) => {
       writable();
       if (setup.poolView === true || POOL_VIEWS.has(target?.root ?? {})) refuse('link_escape');
