@@ -23,6 +23,22 @@ const ClientHashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 /** The plugin states the daemon lists. */
 const LIST_STATES = ['running', 'pending-approval', 'parked', 'stopped'] as const;
 
+const RouteKeySchema = z
+  .string()
+  .max(300)
+  .regex(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/\S*$/u);
+
+/**
+ * THE CLIENT-CAPABILITY DESCRIPTOR: what one built-in package declares at the version this daemon runs, each listing only
+ * its own keys and naming the packages it consumes. Signed with the list, so it is as true as the list is.
+ */
+const ClientBridgesSchema = z.strictObject({
+  consumes: z.array(z.string().min(1).max(40)).max(200),
+  routes: z.array(RouteKeySchema).max(1000),
+  sockets: z.array(RouteKeySchema).max(100),
+  events: z.array(z.string().min(1).max(128)).max(200),
+});
+
 export const PluginListEntrySchema = z.strictObject({
   id: z
     .string()
@@ -40,6 +56,7 @@ export const PluginListEntrySchema = z.strictObject({
       url: z.string().regex(/^\/v1\/plugins\/[a-z][a-z0-9-]*\/client\/[0-9a-f]{64}\.js$/u),
     })
     .optional(),
+  bridges: ClientBridgesSchema.optional(),
 });
 
 export type PluginListEntry = z.infer<typeof PluginListEntrySchema>;

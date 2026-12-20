@@ -18,6 +18,8 @@ export const PhoneViewSchema = PhoneSchema.extend({
   workerName: z.string().min(1),
   open: z.boolean(),
   holder: PhoneHolderSchema,
+  /** True only for the screen that asked: it is the one that took the phone over (several screens may watch one phone). */
+  heldByYou: z.boolean(),
 });
 export type PhoneView = z.infer<typeof PhoneViewSchema>;
 
@@ -48,6 +50,11 @@ export const PHONE_REFUSALS = {
   notOpen: { status: 409, code: 'not_open', sentence: 'Open the phone first.' },
   full: { status: 409, code: 'capacity', sentence: 'Close a phone before opening another.' },
   watched: { status: 409, code: 'capacity', sentence: 'That phone already has as many screens watching as it allows.' },
+  heldByOther: {
+    status: 409,
+    code: 'held_by_other',
+    sentence: 'Another screen has taken over this phone; it must hand it back first.',
+  },
   takenOver: {
     status: 409,
     code: 'taken_over',

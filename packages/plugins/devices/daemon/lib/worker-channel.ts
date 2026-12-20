@@ -1,6 +1,7 @@
 import type { Cancel, Clock, Log } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
+  type ByteLink,
   ChannelReader,
   type DaemonMessage,
   type LinkedWorker,
@@ -33,6 +34,8 @@ type Answer = Extract<WorkerMessage, { t: 'result' | 'tree' }>;
  */
 export class WorkerChannel {
   readonly #reader = new ChannelReader<WorkerMessage>(WorkerMessageSchema);
+  /** This worker's phones lane: the one byte stream this channel reads and writes. */
+  private readonly phones: ByteLink;
   readonly #pending = new Map<
     number,
     { resolve: (answer: Answer) => void; reject: (error: Error) => void; cancel: Cancel }
@@ -49,10 +52,11 @@ export class WorkerChannel {
     private readonly log: Log,
     private readonly events: ChannelEvents,
   ) {
+    this.phones = worker.lane('phones');
     this.#cancels.push(
-      worker.bytes.onData(run => this.#feed(run)),
-      worker.bytes.onWritable(() => this.#drain()),
-      worker.bytes.onClose(() => this.#end()),
+      this.phones.onData(run => this.#feed(run)),
+      this.phones.onWritable(() => this.#drain()),
+      this.phones.onClose(() => this.#end()),
     );
   }
 
@@ -102,7 +106,7 @@ export class WorkerChannel {
 
   #drain(): void {
     for (let head = this.#outbox[0]; head !== undefined && !this.#over; head = this.#outbox[0]) {
-      const taken = this.worker.bytes.write(head);
+      const taken = this.phones.write(head);
       if (taken <= 0) return;
       this.#outboxBytes -= taken;
       if (taken >= head.length) this.#outbox.shift();

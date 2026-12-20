@@ -514,6 +514,28 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
   });
 });
 
+describe('the machine agent browser — closing it', () => {
+  it('should tell the screens watching it why, in the sentence it was closed with (the default when none is given)', async () => {
+    // Arrange
+    const { service } = harness();
+    await service.act('s1', { action: 'start' });
+    const told: ViewerTerminalSignal[] = [];
+    await attach(service, 's1', undefined, signal => told.push(signal));
+
+    // Act
+    await service.closeAll('its machine changed, so its browser was closed');
+    await service.act('s1', { action: 'start' });
+    await attach(service, 's1', undefined, signal => told.push(signal));
+    await service.closeAll();
+
+    // Assert
+    should(told).deepEqual([
+      { code: 1000, reason: 'its machine changed, so its browser was closed' },
+      { code: 1000, reason: 'browser stopped' },
+    ]);
+  });
+});
+
 describe('the machine agent browser — a person and an agent at once', () => {
   it('should stream only the page a person is viewing, and land their input there while the agent works elsewhere', async () => {
     // Arrange — the agent's page and the person's page, both in session s1.
