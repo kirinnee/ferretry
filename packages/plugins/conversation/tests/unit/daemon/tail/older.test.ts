@@ -153,7 +153,14 @@ describe('older rows for the chat', () => {
     expect(await wholeOf(cut, 'oak', 'r1')).toEqual({
       ok: true,
       value: {
-        row: { id: 'r1', kind: 'tool-result', text: 'head…tail', clippedFrom: 90_000, failed: true },
+        row: {
+          id: 'r1',
+          version: { epoch: 1, seq: 1 },
+          kind: 'tool-result',
+          text: 'head…tail',
+          clippedFrom: 90_000,
+          failed: true,
+        },
       },
     });
     const failed: TailOlderResult<never> = { ok: false, why: 'log-unreadable', sentence: 's' };
