@@ -375,7 +375,8 @@ export class BoardService {
           { archived: 'maintain' },
           true,
         ),
-      written: async task => await this.afterWrite({ kind: 'daemon' }, task, [task.projectId]),
+      // NOT awaited: this runs inside the dependency section, and the follow-up's gate ask may move the task, which takes it.
+      written: async task => void this.afterWrite({ kind: 'daemon' }, task, [task.projectId]),
     });
     this.pending = false;
   }
@@ -1025,7 +1026,9 @@ export class BoardService {
       'skip',
       inSection,
     );
-    if (outcome.task !== null) await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
+    // Inside the dependency section the follow-up is not awaited either (the settler's `written` says why).
+    const after = outcome.task === null ? undefined : this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
+    if (!inSection) await after;
     return outcome;
   }
 
