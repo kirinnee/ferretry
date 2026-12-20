@@ -59,13 +59,17 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
         after: config.after,
       }),
     });
+    // The link going away for any reason: from here a lane closing is the link's end, not a fault of the lane.
+    let over = false;
     const wire =
       config.serve === undefined
         ? undefined
-        : linkPipe(
-            bytes => link.send(bytes),
-            () => link.leave(),
-          );
+        : linkPipe({
+            send: bytes => link.send(bytes),
+            leave: () => link.leave(),
+            queued: () => link.queued(),
+            after: config.timer,
+          });
     // The link after the welcome is cut into lanes, as the daemon cuts it: a frame no lane can read ends the link.
     const lanes = wire === undefined ? undefined : new LaneMux(wire.pipe, () => link.leave());
     let stop = (): void => undefined;
@@ -85,7 +89,9 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
     return {
       leave: link.leave,
       send: link.send,
+      queued: link.queued,
       ended: link.ended.finally(() => {
+        over = true;
         wire?.end();
         stop();
         transport.close();

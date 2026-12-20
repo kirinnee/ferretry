@@ -6,8 +6,11 @@ const track = <T>(set: Set<T>, listener: T) => {
   return () => set.delete(listener);
 };
 
-/** A raw link that takes `room` bytes a write (all by default), records what it took, and can be fed and ended. */
-function rawLink(room = Number.POSITIVE_INFINITY) {
+/**
+ * A raw link with `room` bytes it can take before it must be drained; a drain gives it `refill` more (when given), then tells
+ * the mux. It records what it took, and can be fed and ended.
+ */
+function rawLink(room = Number.POSITIVE_INFINITY, refill?: number) {
   const data = new Set<(chunk: Uint8Array) => void>();
   const writable = new Set<() => void>();
   const closed = new Set<() => void>();
@@ -17,6 +20,7 @@ function rawLink(room = Number.POSITIVE_INFINITY) {
     write: bytes => {
       const taken = Math.min(state.room, bytes.length);
       sent.push(...bytes.subarray(0, taken));
+      state.room -= taken;
       return taken;
     },
     onData: l => track(data, l),
@@ -32,6 +36,7 @@ function rawLink(room = Number.POSITIVE_INFINITY) {
       for (const l of [...data]) l(new Uint8Array(bytes));
     },
     drain: () => {
+      if (refill !== undefined) state.room = refill;
       for (const l of [...writable]) l();
     },
     end: () => {
@@ -42,8 +47,8 @@ function rawLink(room = Number.POSITIVE_INFINITY) {
 
 const frame = (lane: number, payload: readonly number[]) => [0, 0, 0, payload.length + 1, lane, ...payload];
 
-function rig(room?: number) {
-  const raw = rawLink(room);
+function rig(room?: number, refill?: number) {
+  const raw = rawLink(room, refill);
   const fails: string[] = [];
   const mux = new LaneMux(raw.link, sentence => fails.push(sentence));
   return { raw, fails, mux };
@@ -122,7 +127,7 @@ describe('the lanes of one worker link', () => {
   });
 
   test('a raw link that takes a slice keeps frames whole and never interleaved; a lane has one frame waiting behind the one in flight', () => {
-    const { raw, mux } = rig(3);
+    const { raw, mux } = rig(3, 3);
     const phones = mux.lane('phones');
     const processes = mux.lane('processes');
     let freed = 0;
@@ -183,5 +188,93 @@ describe('a lane and its own writable call', () => {
     raw.state.room = Number.POSITIVE_INFINITY;
     phones.write(new Uint8Array([1])); // the link takes the stuck frame; the waiting ones go in turn
     expect(told).toBe(1);
+  });
+});
+
+/**
+ * A writer as the real ones are written (`FrameLink`, the phones channel): it advances its outbox only AFTER `write` returns,
+ * and is told to drain when its lane is writable. `reentered` counts a drain that began while one of its own writes was still
+ * on the stack, which would send the head of its outbox twice.
+ */
+function writer(lane: ByteLink, chunks: readonly number[][] = []) {
+  const outbox = chunks.map(chunk => new Uint8Array(chunk));
+  const state = { depth: 0, reentered: 0 };
+  const drain = (): void => {
+    if (state.depth > 0) state.reentered += 1;
+    for (let head = outbox[0]; head !== undefined; head = outbox[0]) {
+      state.depth += 1;
+      const taken = lane.write(head);
+      state.depth -= 1;
+      if (taken <= 0) return;
+      if (taken >= head.length) outbox.shift();
+      else outbox[0] = head.subarray(taken);
+    }
+  };
+  lane.onWritable(drain);
+  return {
+    state,
+    drain,
+    push: (...more: number[][]) => outbox.push(...more.map(chunk => new Uint8Array(chunk))),
+  };
+}
+
+describe('lanes writing from their writable callbacks', () => {
+  test('both lanes write from their callbacks after backpressure clears: exact ordered bytes, no writer re-entered', () => {
+    const { raw, mux } = rig(0, Number.POSITIVE_INFINITY);
+    const phones = writer(mux.lane('phones'), [[1]]);
+    const processes = writer(mux.lane('processes'), [[11], [12], [13]]);
+    phones.drain(); // [1] is in flight and stuck: the link takes nothing yet
+    processes.drain(); // [11] waits behind it; [12] and [13] wait for a callback
+    // The link has room again but has not said so. The next write, by the phones, is the active one: it sends everything
+    // waiting, which frees the processes lane first and the phones lane second.
+    raw.state.room = Number.POSITIVE_INFINITY;
+    phones.push([2], [3]);
+    phones.drain();
+    expect(phones.state.reentered).toBe(0);
+    expect(processes.state.reentered).toBe(0);
+    expect(raw.sent).toEqual([
+      ...frame(LANES.phones, [1]),
+      ...frame(LANES.processes, [11]),
+      ...frame(LANES.phones, [2]),
+      ...frame(LANES.processes, [12]),
+      ...frame(LANES.processes, [13]),
+      ...frame(LANES.phones, [3]),
+    ]);
+  });
+
+  test("a writable callback that writes does not start another lane's callback inside its own", () => {
+    const { raw, mux } = rig(0, Number.POSITIVE_INFINITY);
+    const phones = mux.lane('phones');
+    const processes = mux.lane('processes');
+    const order: string[] = [];
+    let inside = 0;
+    for (const [name, lane] of [
+      ['phones', phones],
+      ['processes', processes],
+    ] as const) {
+      let left = 2;
+      lane.onWritable(() => {
+        inside += 1;
+        order.push(`${name} in (depth ${String(inside)})`);
+        if (left > 0) {
+          left -= 1;
+          lane.write(new Uint8Array([left]));
+        }
+        inside -= 1;
+      });
+    }
+    phones.write(new Uint8Array([9])); // in flight, stuck
+    phones.write(new Uint8Array([8])); // waits
+    processes.write(new Uint8Array([7])); // waits
+    raw.drain();
+    // One callback at a time, each at depth 1: the phones callback did not start inside the processes callback's write.
+    expect(order).toEqual(['processes in (depth 1)', 'phones in (depth 1)']);
+    expect(raw.sent).toEqual([
+      ...frame(LANES.phones, [9]),
+      ...frame(LANES.processes, [7]),
+      ...frame(LANES.phones, [8]),
+      ...frame(LANES.processes, [1]),
+      ...frame(LANES.phones, [1]),
+    ]);
   });
 });

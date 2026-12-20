@@ -49,6 +49,8 @@ export interface RunningLink {
   readonly ended: Promise<LinkEnd>;
   /** Sends bytes to the daemon (after the welcome). */
   readonly send: (bytes: Uint8Array) => void;
+  /** Bytes `send` accepted that the session has not sent yet (0 when the socket cannot say). */
+  readonly queued: () => number;
   readonly leave: () => void;
 }
 
@@ -109,6 +111,7 @@ export function openLink(ports: LinkPorts): RunningLink {
   return {
     ended,
     send: bytes => socket?.send(bytes),
+    queued: () => socket?.queued?.() ?? 0,
     leave: () => {
       socket?.close(1000, 'this worker stopped');
       finish('this worker stopped', 1000);
