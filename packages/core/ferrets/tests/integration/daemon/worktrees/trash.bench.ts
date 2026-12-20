@@ -1,4 +1,3 @@
-import type { LineageIndex } from '../../../../daemon/lib/registry/lineage-index.ts';
 import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
 /** Run explicitly on a test server: bun <this file> [files=20000] [archived=2000]. No timing assertion or CI budget. */
 import assert from 'node:assert/strict';
@@ -45,7 +44,6 @@ const beforeTmp = process.env.TMPDIR;
 process.env.TMPDIR = sandbox;
 const identity = (id: string) => ({ id, title: id, version: '5.0.0', api: 5 as const, core: false, kinds: [] });
 let state: HostStatePort | undefined, host: TestHost | undefined;
-let lineage: LineageIndex | undefined;
 let diagnostics: (() => Promise<unknown>) | undefined;
 let service: BuiltWorktrees['service'] | undefined;
 let measuring = false,
@@ -58,7 +56,6 @@ let queued: ReturnType<BuiltWorktrees['service']['create']> | undefined;
 const register = worktreesFeature.register;
 worktreesFeature.register = ctx => {
   const contribution = register(ctx);
-  lineage = ctx.registry.lineage;
   diagnostics = async () => ({
     complete: await ctx.service.rosterComplete(),
     archived: ctx.registry.lineage.archivedRows().length,
@@ -234,11 +231,8 @@ try {
         if (waitTemplate !== undefined) await state!.write(FerretWaitFiles, waitTemplate, id);
       }),
     );
-  const originalRows = lineage!.ids().map(id => lineage!.get(id)!);
-  const archivedTemplate = lineage!.get(reserved.value)!;
-  assert(archivedTemplate.archived);
-  lineage!.load([...originalRows, ...ids.map(id => ({ ...archivedTemplate, id }))]);
-  assert.equal(lineage!.archivedCount(), archived);
+  host = await host.restart();
+  port = host.provided(FerretsPort, 'warden');
   const candidates = await port.worktreeTrashCandidates!();
   if (candidates.length !== 1) {
     const owner = await port.get(reserved.value);
