@@ -174,10 +174,17 @@ describe('phone search filter chips', () => {
         await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}&search=1`);
         const chip = tab.getByRole('button', { name: 'Tools & thinking', exact: true });
         await chip.waitFor({ state: 'visible' });
+        await tab.evaluate(() => document.fonts.ready);
+        await framesSettled(tab);
         const box = await chip.boundingBox();
+        const filters = tab.locator('.fy-chat-search__filters');
+        const clip = await filters.boundingBox();
         expect(box).not.toBeNull();
+        expect(clip).not.toBeNull();
         expect(box!.x).toBeGreaterThanOrEqual(0);
         expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(clip!.x + clip!.width);
+        expect(await filters.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
         await shoot(tab, `phone-${scheme}-search-filters`);
       } finally {
         await context.close();
