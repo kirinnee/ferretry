@@ -334,9 +334,9 @@ const WITH_REASON = new Set([
 ]);
 
 /** The machine itself could not be reached, and nothing was written there: the person is told what to do. */
-export const MACHINE_OFFLINE = 'Your machine is offline. Connect it, then install.';
+const MACHINE_OFFLINE = 'Your machine is offline. Connect it, then install.';
 /** The connection dropped while an install was being made: it may have landed, so nothing says to do it again. */
-export const INSTALL_RESULT_UNKNOWN =
+const INSTALL_RESULT_UNKNOWN =
   'The connection dropped. It may already be installed: check Installed before you try again.';
 
 /**

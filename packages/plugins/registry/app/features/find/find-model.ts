@@ -153,7 +153,7 @@ const listTypeWord = (type: RegistryFindListType): string => LIST_TYPE_WORD[type
 
 /** The one sentence on a list shown from this device's saved copy (the quiet line adds how old the copy is). */
 export const PHONE_COPY_NOTE = 'From the copies on this device';
-export const NOT_SAVED_BADGE = 'Not saved on this device';
+const NOT_SAVED_BADGE = 'Not saved on this device';
 
 export function findRow(item: RegistryFindItem, phone?: 'saved' | 'list-only'): FindRow {
   // Signed is the normal case and stays in the item's sheet; Update is what the button says. Only what is unusual is a badge.
