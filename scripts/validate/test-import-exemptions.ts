@@ -38,6 +38,22 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
+  // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-codex' &&
+    resolve(edge.from) === resolve(edge.fromPkg.dir, 'tests/sit/protocol-turns.test.ts') &&
+    to === 'daemon' &&
+    [
+      ['@ferretry/core-mailbox', 'daemon/tail-delivery.ts'],
+      ['@ferretry/core-ferrets', 'daemon/lib/ferrets/serial.ts'],
+      ['@ferretry/core-ferrets', 'daemon/lib/ferrets/harness-facade.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+
   // ONE EXEMPTION: the send path is one path split by ownership (Conversation keeps the files, the Mailbox the rules), and
   // its integration proof drives the real halves together. Only Conversation's tests may reach the Mailbox's daemon half.
   ({ edge, from, to, toPkg }) =>

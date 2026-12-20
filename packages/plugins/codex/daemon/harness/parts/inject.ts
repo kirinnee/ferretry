@@ -1,5 +1,6 @@
 import { seconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/kernel/contract';
+import type { HarnessProtocolSendResult } from '@ferretry/core-ferrets/contract';
 import type { HarnessPart } from './context.ts';
 import { z } from 'zod';
 import type {
@@ -88,6 +89,7 @@ export function protocolTurns(thread: CodexProtocolThread<CodexEvent, CodexView>
 export async function sendProtocol(
   thread: CodexProtocolThread<CodexEvent, CodexView>,
   input: CodexProtocolSend,
+  clientUserMessageId: string = crypto.randomUUID(),
 ): Promise<CodexProtocolSendResult> {
   if (thread.link.state !== 'ready') return { kind: 'unavailable', reason: 'link-down' };
   const view = threadView(thread.view(), thread.threadId);
@@ -100,7 +102,7 @@ export async function sendProtocol(
   const params = {
     threadId: thread.threadId,
     input: text,
-    clientUserMessageId: crypto.randomUUID(),
+    clientUserMessageId,
   } satisfies ThreadQueueAddParams;
   const answer = await thread.link.request('thread/queue/add', params, { timeoutMs: INJECT_TIMEOUT });
   if (!answer.ok) return { kind: 'unavailable', reason: answer.reason === 'refused' ? 'refused' : 'unconfirmed' };
@@ -137,7 +139,7 @@ const MAX_INJECT_BYTES = 64 * 1024;
 const PLAIN_THREAD = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
 /** The recorded launch selects the shared protocol link or the typed TUI's existing queue. */
-export const injectPart: HarnessPart<'inject'> = ({
+export const injectPart: HarnessPart<'inject' | 'sendProtocol'> = ({
   options,
   kernel,
   locate,
@@ -145,7 +147,82 @@ export const injectPart: HarnessPart<'inject'> = ({
   homeOf,
   launchedSqliteHome,
 }) => {
+  const unavailable = (reason: string): HarnessProtocolSendResult => ({ outcome: 'unavailable', reason });
+  const handoff = async (ferret: FerretId, text: string, protocolOnly: boolean): Promise<HarnessProtocolSendResult> => {
+    let dispatched = false;
+    try {
+      if (new TextEncoder().encode(text).length > MAX_INJECT_BYTES) return unavailable('the message is too large');
+      const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+      if (!recorded.ok) return unavailable('the launch settings could not be read');
+      if (recorded.value?.channel === 'protocol') {
+        const threads = options.protocol?.threads;
+        if (threads === undefined) return unavailable('the protocol route is not available');
+        const controller = new AbortController();
+        const cancel = kernel.clock.after(INJECT_TIMEOUT, () => controller.abort());
+        try {
+          const connection = await threads.thread(ferret, controller.signal);
+          if (connection === undefined || controller.signal.aborted)
+            return unavailable('the protocol link is not ready');
+          // Read once, before dispatch: a failed view read proves no mutation was attempted. The exact-item queue
+          // start still judges a stale snapshot atomically; this is the same path for inject and the Tail.
+          const view = connection.view();
+          const key = crypto.randomUUID();
+          dispatched = true;
+          const sent = await sendProtocol({ ...connection, view: () => view }, { text }, key);
+          if (sent.kind !== 'unavailable') return { outcome: 'handed', key };
+          return sent.reason === 'unconfirmed'
+            ? { outcome: 'uncertain', reason: 'Codex did not confirm the protocol send' }
+            : unavailable(sent.reason);
+        } finally {
+          cancel();
+        }
+      }
+      if (protocolOnly) return unavailable('this ferret was launched on the typed channel');
+      return await injectTyped(ferret, text);
+    } catch {
+      if (dispatched) return { outcome: 'uncertain', reason: 'the protocol send did not report what happened' };
+      kernel.log.warn('codex could not hand the message over; it will be typed', { ferret });
+      return unavailable('Codex could not prepare the send');
+    }
+  };
+
+  const injectTyped = async (ferret: FerretId, text: string): Promise<HarnessProtocolSendResult> => {
+    const spawn = kernel.spawn;
+    if (spawn === undefined) return unavailable('the queue program is not available');
+    const thread = (await rollouts.provedConversation(ferret))?.id;
+    if (thread === undefined || !PLAIN_THREAD.test(thread)) return unavailable('the conversation is not proved');
+    const location = await locate();
+    if (location.outcome !== 'located') return unavailable('Codex could not be located');
+    const sqlite = await launchedSqliteHome(ferret);
+    if (sqlite === undefined) return unavailable('the queue database is not known');
+    // The located codex itself, never `env` (which would let this plugin run any program): CODEX_HOME goes in the
+    // child's environment. `--message=<text>` keeps a message that starts with `-` from reading as an option.
+    const result = await spawn.run(location.path, ['queue', '--thread', thread, `--message=${text}`], {
+      env: { CODEX_HOME: homeOf(ferret), CODEX_SQLITE_HOME: sqlite },
+      timeout: INJECT_TIMEOUT,
+    });
+    // Codex's own acknowledgement is the proof, whatever the exit: a message it said it queued is never typed again.
+    const queued = new RegExp(`Queued message \\S+ for thread ${thread}`, 'u');
+    if (queued.test(result.stdout)) return { outcome: 'handed' };
+    if (result.exitCode === null) {
+      kernel.log.warn('codex queue was cut off; the message may still land and is not sent again', {
+        ferret,
+        thread,
+        signal: result.signal,
+      });
+      return { outcome: 'uncertain', reason: 'the queue program was cut off after the message may have left' };
+    }
+    kernel.log.warn('codex queue did not hand a message over; it will be typed', {
+      ferret,
+      thread,
+      exitCode: result.exitCode,
+      signal: result.signal,
+    });
+    return unavailable('the queue program did not accept the message');
+  };
+
   return {
+    sendProtocol: (ferret, text) => handoff(ferret, text, true),
     /**
      * A protocol launch queues and starts the exact item; a server-side busy refusal keeps it for the next turn.
      * An absent or
@@ -164,63 +241,7 @@ export const injectPart: HarnessPart<'inject'> = ({
      * types the message as before. Total. The message text is never logged: ids only.
      */
     async inject(ferret: FerretId, text: string): Promise<'handed' | 'unavailable' | 'uncertain'> {
-      try {
-        if (new TextEncoder().encode(text).length > MAX_INJECT_BYTES) return 'unavailable';
-        const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
-        if (!recorded.ok) return 'unavailable';
-        if (recorded.value?.channel === 'protocol') {
-          const threads = options.protocol?.threads;
-          if (threads === undefined) return 'unavailable';
-          const controller = new AbortController();
-          const cancel = kernel.clock.after(INJECT_TIMEOUT, () => controller.abort());
-          try {
-            const connection = await threads.thread(ferret, controller.signal);
-            if (connection === undefined || controller.signal.aborted) return 'unavailable';
-            const sent = await protocolTurns(connection).send({ text });
-            if (sent.kind !== 'unavailable') return 'handed';
-            return sent.reason === 'unconfirmed' ? 'uncertain' : 'unavailable';
-          } finally {
-            cancel();
-          }
-        }
-        const spawn = kernel.spawn;
-        if (spawn === undefined) return 'unavailable';
-        const thread = (await rollouts.provedConversation(ferret))?.id;
-        if (thread === undefined || !PLAIN_THREAD.test(thread)) return 'unavailable';
-        const location = await locate();
-        if (location.outcome !== 'located') return 'unavailable';
-        const sqlite = await launchedSqliteHome(ferret);
-        if (sqlite === undefined) return 'unavailable';
-        // The located codex itself, never `env` (which would let this plugin run any program): CODEX_HOME goes in the
-        // child's environment. `--message=<text>` keeps a message that starts with `-` from reading as an option.
-        const result = await spawn.run(location.path, ['queue', '--thread', thread, `--message=${text}`], {
-          env: { CODEX_HOME: homeOf(ferret), CODEX_SQLITE_HOME: sqlite },
-          timeout: INJECT_TIMEOUT,
-        });
-        // Codex's own acknowledgement is the proof, whatever the exit: a message it said it queued is never typed again.
-        const queued = new RegExp(`Queued message \\S+ for thread ${thread}`, 'u');
-        if (queued.test(result.stdout)) return 'handed';
-        // Cut off by a signal (the timeout included) after the request may have reached Codex: it may still land, so it is
-        // `uncertain` — answered unconfirmed and never sent again. An exit of its own without the line refused it.
-        if (result.exitCode === null) {
-          kernel.log.warn('codex queue was cut off; the message may still land and is not sent again', {
-            ferret,
-            thread,
-            signal: result.signal,
-          });
-          return 'uncertain';
-        }
-        kernel.log.warn('codex queue did not hand a message over; it will be typed', {
-          ferret,
-          thread,
-          exitCode: result.exitCode,
-          signal: result.signal,
-        });
-        return 'unavailable';
-      } catch {
-        kernel.log.warn('codex could not hand the message over; it will be typed', { ferret });
-        return 'unavailable';
-      }
+      return (await handoff(ferret, text, false)).outcome;
     },
   };
 };
