@@ -10,8 +10,9 @@ import {
 } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import { type AnalyticsPricingRate, ContextScopeSchema } from '../../contract/index.ts';
+import { type AnalyticsPricingRate, type ContextCost, ContextScopeSchema } from '../../contract/index.ts';
 import { ContextAnalyzer } from '../lib/context/analyzer.ts';
+import { liveCostOf } from '../lib/context/live-cost.ts';
 import { StateFoldStore } from '../adapters/context/fold-store.ts';
 
 /**
@@ -49,7 +50,10 @@ export function buildContext(deps: {
   readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
-}): { readonly handler: RouteHandler } {
+}): {
+  readonly handler: RouteHandler;
+  readonly liveCost: (session: string) => Promise<ContextCost | undefined>;
+} {
   const { kernel, ferrets, conversation } = deps;
   const analyzer = new ContextAnalyzer({
     // Conversation's read is additive: a build without it has no per-turn numbers and says so.
@@ -69,5 +73,5 @@ export function buildContext(deps: {
     nowMs: () => kernel.clock.nowMs(),
     yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
   });
-  return { handler: contextHandler(analyzer, ferrets) };
+  return { handler: contextHandler(analyzer, ferrets), liveCost: async session => await liveCostOf(analyzer, session) };
 }

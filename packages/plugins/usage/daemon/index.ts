@@ -542,6 +542,7 @@ export default implementDaemon(manifest, {
             const read = ingestion.read();
             return spentToday(read.rows, request, read.now);
           },
+          liveCost: context.liveCost,
           pricing: async () => await pricing.view(),
           patchPricing: async patch => await pricing.patch(patch),
           previewPricing: async request => await pricing.preview(request),

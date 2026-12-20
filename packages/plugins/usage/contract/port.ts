@@ -11,6 +11,7 @@ import type {
 import type { LoginId } from './ids.ts';
 import type { LoginPause } from './pause.ts';
 import type { UsageFeedView } from './feed.ts';
+import type { ContextCost } from './context.ts';
 import type { SpentToday, SpentTodayRequest } from './spend.ts';
 import type { PerformanceProfileView } from './performance.ts';
 import type { BudgetsView } from './wire.ts';
@@ -74,6 +75,8 @@ export interface UsageApi {
    * zero. Folders match by whole path segments inside Usage; a caller never writes a query. See `contract/spend.ts`.
    */
   spentToday(request: SpentTodayRequest): Promise<SpentToday>;
+  /** What a ferret that may still be running has cost so far: the Context view's own figure, bounded and cached; `undefined` when there is nothing to read. */
+  liveCost(session: string): Promise<ContextCost | undefined>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;
   previewPricing(request: AnalyticsPricingSyncPreviewRequest): Promise<AnalyticsPricingSyncPreview>;
@@ -93,5 +96,6 @@ export const USAGE_READ_MODELS = [
   'quota',
   'insights',
   'spentToday',
+  'liveCost',
   'pricing',
 ] as const;

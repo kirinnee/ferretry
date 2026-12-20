@@ -12,7 +12,7 @@ import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-co
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { ok } from '@ferretry/std';
-import { type ContextAnalysis } from '../../contract/index.ts';
+import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 import { call, message, result, turn, usage as usageEvent } from '../support/context-fixtures.ts';
 
@@ -40,7 +40,8 @@ async function boot() {
     ...fakeConversation(),
     events: async (_ferret: string, options?: ContextEventsOptions) => {
       asked.push(options ?? {});
-      return ok(PAGE);
+      // Read on from the end of the page already given: nothing more was written.
+      return ok(options?.from === undefined || options.from === 0 ? PAGE : { ...PAGE, from: options.from, events: [] });
     },
   };
   const h = await testHost({
@@ -73,6 +74,19 @@ describe('GET /v1/ferrets/:ferretId/context over the real index', () => {
     expect(asked.at(-1)).toMatchObject({ from: 4_000, file: 'file-1' });
     await h.request('GET', '/v1/ferrets/lead/context', { query: { scope: 'self', fresh: '1' } });
     expect(asked.at(-1)).toMatchObject({ from: 0 });
+    await h.stop();
+  });
+
+  test('gives Packs the very cost the view shows for the ferret, and nothing for a ferret with no transcript', async () => {
+    const { h } = await boot();
+    const view = (
+      await h.request('GET', '/v1/ferrets/lead/context', { query: { scope: 'self' } })
+    ).json<ContextAnalysis>();
+    const live = await h.provided(UsagePort).liveCost('lead');
+    expect(live).toEqual(view.kpis.cost);
+    expect(live).toMatchObject({ unpricedCalls: 1 });
+    expect(live?.why).toEqual(expect.any(String));
+    expect(await h.provided(UsagePort).liveCost('ghost')).toBeUndefined();
     await h.stop();
   });
 
