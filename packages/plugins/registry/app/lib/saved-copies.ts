@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { RelayCrypto } from '@ferretry/app';
 import {
+  revealHidden,
   SharedRegistryItemSchema,
   SignedRegistryManifestSchema,
   type SharedRegistryItem,
@@ -14,9 +15,10 @@ export const COPY_DAMAGED = 'A saved copy was incomplete or changed, so it was r
 export const COPY_UNAVAILABLE =
   'This browser could not keep a saved copy; you can still use the publisher while it is online.';
 export const COPY_FULL = 'This browser has no room for this item, so it was not saved.';
-export const COPY_OLDER =
-  'You have already seen a newer copy of this registry. This file is older. Nothing was installed.';
-export const COPY_PRIVACY = 'Anyone who can open Ferretry on this phone can read it.';
+export const COPY_LIST_FULL = 'This browser has no room for this registry list, so it was not saved.';
+export const olderCopySentence = (publisherLabel: string): string =>
+  `${revealHidden(publisherLabel)} now shows an older list than the one you saved. Remove the saved copy to use it.`;
+export const COPY_PRIVACY = 'Anyone who can open Ferretry on this device can read it.';
 export const COPY_REMOVE_NOTE =
   'This removes the saved list, items and revision history from this browser; installed items stay.';
 
@@ -178,7 +180,9 @@ export class SavedCopies {
       const result = await this.#change<Remembered>(index => {
         const old = index.copies.find(copy => same(copy, publisher, signed.manifest.registryId));
         if (old !== undefined && old.signed.manifest.revision > parsed.manifest.revision)
-          return { value: { kind: 'older', copy: summary(old), notice: COPY_OLDER } };
+          return {
+            value: { kind: 'older', copy: summary(old), notice: olderCopySentence(parsed.manifest.publisherName) },
+          };
         const next: Copy = {
           signed: parsed,
           checkedAt: at,
@@ -232,7 +236,7 @@ export class SavedCopies {
           remove.push(item.key);
         }
         if (total() > this.limits.total || size(next) > this.limits.registry)
-          return { value: { kind: 'unavailable', notice: COPY_FULL } };
+          return { value: { kind: 'unavailable', notice: checkedItem === undefined ? COPY_LIST_FULL : COPY_FULL } };
         index.copies = copies;
         return {
           value: { kind: 'saved', copy: summary(next), ...(notice === undefined ? {} : { notice }) },

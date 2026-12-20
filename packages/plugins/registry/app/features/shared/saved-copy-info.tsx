@@ -1,5 +1,6 @@
 /** One saved registry: status, its own date and size, and one explicit way to remove this browser's copy. */
 import { Button, useBusyAction } from '@ferretry/app/ui';
+import { viewerTime } from '@ferretry/app';
 import { useState } from 'react';
 import { COPY_PRIVACY, COPY_REMOVE_NOTE } from '../../lib/saved-copies.ts';
 import { revealHidden } from '../../../contract/wire/index.ts';
@@ -18,6 +19,7 @@ export function SavedCopyInfo({
   onAgain,
   privacy = true,
   now = wallClock,
+  compact = false,
 }: {
   readonly view: SharedRegistryView;
   readonly publisherLabel: string;
@@ -26,6 +28,8 @@ export function SavedCopyInfo({
   readonly onAgain?: () => void;
   readonly privacy?: boolean;
   readonly now?: () => Date;
+  /** Add skills keeps only a thin last-answer line; management belongs to Subscriptions. */
+  readonly compact?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
@@ -42,6 +46,20 @@ export function SavedCopyInfo({
         {view.notice}
       </p>
     );
+  if (compact)
+    return view.offline !== true ? null : (
+      <div className="flex min-w-0 flex-wrap items-center gap-xs" data-saved-copy={view.registryId}>
+        <p className="m-0 min-w-0 flex-1 break-words text-meta text-muted" role="status" data-saved-copy-status="">
+          {revealHidden(publisherLabel)} last answered {savedCopyAge(copy.checkedAt, clock)}. Showing the copy saved{' '}
+          <time dateTime={copy.savedAt}>{formatWhen(copy.savedAt)}</time>.
+        </p>
+        {onAgain === undefined ? null : (
+          <Button type="button" size="sm" variant="ghost" onClick={onAgain}>
+            Refresh
+          </Button>
+        )}
+      </div>
+    );
   return (
     <aside
       className="kt-panel flex min-w-0 flex-col gap-xs px-control-x py-2"
@@ -51,7 +69,7 @@ export function SavedCopyInfo({
       <div className="flex min-w-0 flex-wrap items-center gap-xs">
         <p className="m-0 min-w-0 flex-1 break-words text-cell text-fg" role="status" data-saved-copy-status="">
           {view.offline === true
-            ? `${revealHidden(publisherLabel)} has not answered since ${savedCopyAge(copy.checkedAt, clock)}.`
+            ? `${revealHidden(publisherLabel)} last answered ${savedCopyAge(copy.checkedAt, clock)}.`
             : 'Saved on this browser'}
         </p>
         {view.offline !== true || onAgain === undefined ? null : (
@@ -62,11 +80,9 @@ export function SavedCopyInfo({
       </div>
       <p className="m-0 break-words text-meta text-muted" data-saved-copy-details="">
         {savedCopySize(copy.size)} · List from{' '}
-        <time dateTime={copy.signed.manifest.issuedAt}>
-          {formatWhen(copy.signed.manifest.issuedAt, { time: true })}
-        </time>
+        <time dateTime={copy.signed.manifest.issuedAt}>{formatWhen(copy.signed.manifest.issuedAt)}</time>
         {' · Saved '}
-        <time dateTime={copy.savedAt}>{formatWhen(copy.savedAt, { time: true })}</time>
+        <time dateTime={copy.savedAt}>{viewerTime(copy.savedAt)}</time>
       </p>
       {privacy ? <p className="m-0 text-meta text-muted">{COPY_PRIVACY}</p> : null}
       {view.notice === undefined ? null : (

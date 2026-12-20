@@ -2,7 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import {
   COPY_DAMAGED,
   COPY_FULL,
-  COPY_OLDER,
+  olderCopySentence,
+  COPY_LIST_FULL,
   COPY_UNAVAILABLE,
   SavedCopies,
 } from '../../../../app/lib/saved-copies.ts';
@@ -66,7 +67,7 @@ describe('saved registry copies', () => {
     await copies.remember(publisher.daemonId, next);
     expect(await copies.remember(publisher.daemonId, file.signedManifest)).toMatchObject({
       kind: 'older',
-      notice: COPY_OLDER,
+      notice: olderCopySentence('kirin-box'),
     });
     const snapshot = structuredClone(db.value) as { version: number; copies: { signed: SignedRegistryManifest }[] };
     const fresh = await newer(3);
@@ -161,6 +162,12 @@ describe('saved registry copies', () => {
     expect((await copies.list(publisher.daemonId)).notice).toBe(COPY_DAMAGED);
     db.commit = async () => false;
     expect((await copies.list(publisher.daemonId)).notice).toBe(COPY_UNAVAILABLE);
+  });
+
+  it('says the list could not fit when no item was being saved', async () => {
+    const { publisher, file, db } = await world();
+    const copies = new SavedCopies(db, crypto, () => new Date(NOW), { total: 1, registry: 1 });
+    expect((await copies.remember(publisher.daemonId, file.signedManifest)).notice).toBe(COPY_LIST_FULL);
   });
 
   it('evicts the oldest closed item to meet the per-registry bound, keeps its signed list, and protects an open item', async () => {

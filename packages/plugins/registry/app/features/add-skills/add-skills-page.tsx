@@ -296,6 +296,12 @@ export function AddSkillsPage({
   // A registry that no longer lists anything (after a refresh) reads as All.
   const active = chips.some(entry => entry.key === chip) ? chip : ALL_CHIP;
   const registries = groupByRegistry(kept, active);
+  const visibleViews = registries.flatMap(group => (group.rows[0] === undefined ? [] : [group.rows[0].view]));
+  const knownViews = groups.flatMap(group =>
+    group.state.kind === 'ok' ? group.state.blocks.flatMap(block => (block.kind === 'ok' ? [block.view] : [])) : [],
+  );
+  const shownViews = visibleViews.length === 0 ? knownViews : visibleViews;
+  const allSaved = shownViews.length > 0 && shownViews.every(view => view.offline === true);
   const settled = groups.every(group => group.state.kind !== 'loading');
 
   return (
@@ -320,11 +326,13 @@ export function AddSkillsPage({
           >
             {refreshing
               ? ''
-              : unreached.length > 0
-                ? unreachableLine(unreached)
-                : updatedAt === null
-                  ? ''
-                  : updatedLine(updatedAt, now.getTime())}
+              : allSaved
+                ? 'Saved copies'
+                : unreached.length > 0
+                  ? unreachableLine(unreached)
+                  : updatedAt === null
+                    ? ''
+                    : updatedLine(updatedAt, now.getTime())}
           </p>
           <Button
             type="button"
@@ -433,6 +441,7 @@ export function AddSkillsPage({
                             </div>
                             {group.rows[0] === undefined ? null : (
                               <SavedCopyInfo
+                                compact
                                 view={group.rows[0].view}
                                 publisherLabel={label}
                                 {...(members.removeSavedCopy === undefined

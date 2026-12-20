@@ -18,14 +18,22 @@ overall and 20 MiB per registry; the oldest item that is not open is evicted fir
 Oversized items are not saved. Unavailable or full browser storage is reported,
 and live browsing continues.
 
-Only a refusal received inside the publisher's verified session means membership
-is gone. A carrier failure, relay refusal or timeout cannot delete copies. A
+Only a sealed 401 received inside the publisher's verified session proves membership
+is gone. A plain 4403 refusal hides the saved copy immediately and keeps its first
+refusal date. A later good answer makes it available again; seven days of refusal
+removes it when this browser next reads its subscriptions. A carrier failure or timeout cannot delete copies. A
 reachable publisher that requires an unlock shows the unlock prompt. Leaving,
 Forget, lost membership, a removed registry grant and **Remove saved copy** delete
 the corresponding saved data. Remove also clears the revision history so a
 publisher restored from a backup can be read again; installed items stay.
 
-Anyone who can open Ferretry on this phone can read its saved copies. They are not
+A verified grant removal is recorded in the member record before deleting its
+copy. The current grants and up to 256 recently removed registry ids are kept
+there, independently of the copy database. Removed lists stay hidden if deletion
+fails, including after reopening the app; only a later verified grant admits them
+again.
+
+Anyone who can open Ferretry on this device can read its saved copies. They are not
 encrypted by this feature.
 
 ## Declared gaps

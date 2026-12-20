@@ -96,6 +96,8 @@ describe('signed saved registry copies in a browser', () => {
         it(`${surface}: ${width}px ${mode}, offline and still verifiable by the installing machine`, async () => {
           const context = await browser.newContext({
             viewport: { width, height: 900 },
+            timezoneId: 'America/Los_Angeles',
+            locale: 'en-US',
             colorScheme: mode,
             reducedMotion: 'reduce',
           });
@@ -104,11 +106,16 @@ describe('signed saved registry copies in a browser', () => {
             await tab.goto(`${server?.url.origin}/?surface=${surface}&mode=${mode}`);
             await tab.waitForSelector('[data-saved-copy]');
             expect(await tab.locator('[data-saved-copy-status]').textContent()).toContain(
-              'kirin-box has not answered since 3 hours ago',
+              'kirin-box last answered 3 hours ago',
             );
-            expect(await tab.locator('[data-saved-copy-details] time').count()).toBe(2);
-            if (surface === 'subscriptions')
+            if (surface === 'subscriptions') {
+              expect(await tab.locator('[data-saved-copy-details] time').count()).toBe(2);
               expect(await tab.getByText('Needs kirin-box', { exact: true }).count()).toBe(1);
+            } else {
+              expect(await tab.locator('[data-add-skills-updated]').textContent()).toBe('Saved copies');
+              expect(await tab.locator('[data-saved-copy-details]').count()).toBe(0);
+              expect(await tab.locator('[data-saved-copy-remove]').count()).toBe(0);
+            }
             if (shots !== '')
               await tab.screenshot({
                 path: join(shots, `saved-copies-${surface}-${width}-${mode}.png`),

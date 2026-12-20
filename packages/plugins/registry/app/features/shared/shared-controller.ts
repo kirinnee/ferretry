@@ -38,7 +38,7 @@ import {
 } from '../../lib/registry-signature.ts';
 import type { MemberClient } from '../../lib/member-client.ts';
 import type { MemberKeyStore, MemberSubscription, MintedMemberKeys } from '../../lib/member-keys.ts';
-import { COPY_OLDER, type SavedCopies, type SavedCopy } from '../../lib/saved-copies.ts';
+import { olderCopySentence, type SavedCopies, type SavedCopy } from '../../lib/saved-copies.ts';
 import {
   assertPasskey,
   type CredentialsPort,
@@ -68,6 +68,7 @@ import {
   type Problem,
   problemFor,
   redeemRefusal,
+  refusedCopyExpired,
 } from './shared-model.ts';
 
 /** An item that did not verify against its signed manifest: its sentence is shown, the item never is. */
@@ -207,7 +208,7 @@ export class SharedController {
   async list(): Promise<readonly MemberSubscription[]> {
     const subscriptions = await this.#ports.keys.list();
     await this.#ports.savedCopies?.retainPublishers(
-      subscriptions.filter(sub => sub.status === 'active').map(sub => sub.daemonId),
+      subscriptions.filter(sub => !refusedCopyExpired(sub, this.#ports.now())).map(sub => sub.daemonId),
     );
     return subscriptions;
   }
@@ -353,29 +354,29 @@ export class SharedController {
         me.keyId !== subscription.keyId
       )
         throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
-      await this.#ports.savedCopies?.retain(
-        subscription.daemonId,
-        me.registries.map(registry => registry.registryId),
-      );
+      const notice = await this.#rememberGrants(subscription, me);
       const registries: SharedRegistryView[] = [];
       for (const listed of me.registries) {
         registries.push(await this.#viewRegistry(client, subscription, listed));
       }
-      return { me, registries };
+      return { me, registries, ...(notice === undefined ? {} : { notice }) };
     });
     if (attempt.kind !== 'failed' || attempt.problem.kind !== 'unreachable' || this.#ports.savedCopies === undefined)
       return attempt;
     if (!(await this.#membership(subscription))) return { kind: 'refused' };
     const saved = await this.#ports.savedCopies.list(subscription.daemonId);
     if (!(await this.#membership(subscription))) return { kind: 'refused' };
-    if (saved.value.length === 0)
+    const allowed: SavedCopy[] = [];
+    for (const copy of saved.value)
+      if (await this.#copyAllowed(subscription, copy.signed.manifest.registryId)) allowed.push(copy);
+    if (allowed.length === 0)
       return saved.notice === undefined
         ? attempt
         : { kind: 'failed', problem: { kind: 'unreachable', sentence: saved.notice } };
     return {
       kind: 'ok',
       value: {
-        registries: saved.value.map(copy => ({
+        registries: allowed.map(copy => ({
           registryId: copy.signed.manifest.registryId,
           name: copy.signed.manifest.name,
           revision: copy.signed.manifest.revision,
@@ -396,6 +397,7 @@ export class SharedController {
     entry: SharedRegistryManifestEntry,
   ): Promise<Attempt<OpenedItemValue>> {
     if (!(await this.#membership(subscription))) return { kind: 'refused' };
+    if (!(await this.#copyAllowed(subscription, view.registryId))) return this.#removedGrant();
     const { signed, manifest } = view;
     if (signed === undefined || manifest === undefined) {
       return { kind: 'failed', problem: { kind: 'gone', sentence: NOT_SHOWN_SENTENCE } };
@@ -416,9 +418,13 @@ export class SharedController {
         throw new ItemNotVerifiedError(ITEM_NOT_THE_LISTED_ONE);
       }
       if (!(await this.#membership(subscription))) throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+      if (!(await this.#copyAllowed(subscription, view.registryId)))
+        throw new ItemNotVerifiedError('The publisher no longer shares this registry with you.');
       const saved = await this.#ports.savedCopies?.remember(subscription.daemonId, signed, item);
       if (!(await this.#membership(subscription))) throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
-      if (saved?.kind === 'older') throw new ItemNotVerifiedError(COPY_OLDER);
+      if (!(await this.#copyAllowed(subscription, view.registryId)))
+        throw new ItemNotVerifiedError('The publisher no longer shares this registry with you.');
+      if (saved?.kind === 'older') throw new ItemNotVerifiedError(olderCopySentence(subscription.ownLabel));
       return {
         ...(saved?.notice === undefined ? {} : { notice: saved.notice }),
         item,
@@ -446,8 +452,10 @@ export class SharedController {
     entry: SharedRegistryManifestEntry,
   ): Promise<Attempt<OpenedItemValue>> {
     if (!(await this.#membership(subscription))) return { kind: 'refused' };
+    if (!(await this.#copyAllowed(subscription, view.registryId))) return this.#removedGrant();
     const copy = await this.#ports.savedCopies?.item(subscription.daemonId, view.registryId, entry.itemId);
     if (!(await this.#membership(subscription))) return { kind: 'refused' };
+    if (!(await this.#copyAllowed(subscription, view.registryId))) return this.#removedGrant();
     if (copy?.value === undefined)
       return {
         kind: 'failed',
@@ -461,7 +469,8 @@ export class SharedController {
       candidate =>
         candidate.itemId === entry.itemId && candidate.version === entry.version && candidate.digest === entry.digest,
     );
-    if (checked === undefined) return { kind: 'failed', problem: { kind: 'gone', sentence: COPY_OLDER } };
+    if (checked === undefined)
+      return { kind: 'failed', problem: { kind: 'gone', sentence: olderCopySentence(subscription.ownLabel) } };
     return {
       kind: 'ok',
       value: {
@@ -492,9 +501,48 @@ export class SharedController {
   async #membership(subscription: MemberSubscription): Promise<boolean> {
     if (this.#ports.savedCopies === undefined) return true;
     const current = await this.#ports.keys.load(subscription.daemonId);
-    if (current?.status === 'active' && current.keyId === subscription.keyId) return true;
-    await this.#ports.savedCopies.remove(subscription.daemonId);
+    if (current !== undefined && current.keyId === subscription.keyId) {
+      if (current.status === 'active') return true;
+      if (refusedCopyExpired(current, this.#ports.now())) await this.#ports.savedCopies.remove(subscription.daemonId);
+    } else await this.#ports.savedCopies.remove(subscription.daemonId);
     return false;
+  }
+
+  /** Save authority FIRST. A failed copy deletion must not make a removed private registry available later. */
+  async #rememberGrants(subscription: MemberSubscription, me: SharedMe): Promise<string | undefined> {
+    if (this.#ports.savedCopies === undefined) return undefined;
+    const current = await this.#ports.keys.load(subscription.daemonId);
+    if (current === undefined || current.keyId !== subscription.keyId)
+      throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+    const granted = me.registries.map(registry => registry.registryId);
+    const removed = new Set(current.removedRegistryIds ?? []);
+    for (const id of current.grantedRegistryIds ?? []) if (!granted.includes(id)) removed.add(id);
+    for (const id of granted) removed.delete(id);
+    // The current allow-list also rejects any older denial that has fallen out of this bounded recent set.
+    await this.#ports.keys.save({
+      ...current,
+      grantedRegistryIds: granted,
+      removedRegistryIds: [...removed].slice(-256),
+    });
+    return await this.#ports.savedCopies.retain(subscription.daemonId, granted);
+  }
+
+  async #copyAllowed(subscription: MemberSubscription, registryId: string): Promise<boolean> {
+    if (this.#ports.savedCopies === undefined) return true;
+    const current = await this.#ports.keys.load(subscription.daemonId);
+    const allowed =
+      current?.keyId === subscription.keyId &&
+      current.removedRegistryIds?.includes(registryId) !== true &&
+      (current.grantedRegistryIds === undefined || current.grantedRegistryIds.includes(registryId));
+    if (!allowed) await this.#ports.savedCopies.remove(subscription.daemonId, registryId);
+    return allowed;
+  }
+
+  #removedGrant<T>(): Attempt<T> {
+    return {
+      kind: 'failed',
+      problem: { kind: 'gone', sentence: 'The publisher no longer shares this registry with you.' },
+    };
   }
 
   /**
@@ -587,7 +635,14 @@ export class SharedController {
   /** Asks the publisher once more with the key this browser kept; if it answers, the refused mark comes off. */
   async tryAgain(subscription: MemberSubscription): Promise<Attempt<void>> {
     const attempt = await this.#attempt(subscription, async client => {
-      await readMe(client);
+      const me = await readMe(client);
+      if (
+        me.daemonId !== subscription.daemonId ||
+        me.memberId !== subscription.memberId ||
+        me.keyId !== subscription.keyId
+      )
+        throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+      await this.#rememberGrants(subscription, me);
     });
     // A locked answer means the publisher accepted the key and wants the passkey: the key is fine.
     const accepted = attempt.kind === 'ok' || (attempt.kind === 'failed' && attempt.problem.kind === 'locked');
@@ -656,10 +711,18 @@ export class SharedController {
       verified.value.registryId === listed.registryId;
     if (!trusted || !verified.ok) return { ...base, problem: NOT_SHOWN_SENTENCE };
     if (!(await this.#membership(subscription))) throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+    if (!(await this.#copyAllowed(subscription, listed.registryId)))
+      throw new ItemNotVerifiedError('The publisher no longer shares this registry with you.');
     const saved = await this.#ports.savedCopies?.remember(subscription.daemonId, signed);
     if (!(await this.#membership(subscription))) throw new ItemNotVerifiedError(NOT_SHOWN_SENTENCE);
+    if (!(await this.#copyAllowed(subscription, listed.registryId)))
+      throw new ItemNotVerifiedError('The publisher no longer shares this registry with you.');
     if (saved?.kind === 'older')
-      return { ...base, problem: COPY_OLDER, ...(saved.copy === undefined ? {} : { saved: saved.copy }) };
+      return {
+        ...base,
+        problem: olderCopySentence(subscription.ownLabel),
+        ...(saved.copy === undefined ? {} : { saved: saved.copy }),
+      };
     return {
       ...base,
       revision: verified.value.revision,
@@ -680,8 +743,16 @@ export class SharedController {
     } catch (error) {
       if (isKeyRefused(error)) {
         this.#dropClient(subscription.daemonId);
-        await this.#ports.keys.markRefused(subscription.daemonId, this.#ports.now().toISOString());
-        await this.#ports.savedCopies?.remove(subscription.daemonId);
+        const current = await this.#ports.keys.load(subscription.daemonId);
+        // An in-flight answer for an old key must not refuse a newly joined membership.
+        if (current !== undefined && current.keyId !== subscription.keyId) return { kind: 'refused' };
+        const refusedAt =
+          current?.status === 'refused'
+            ? (current.refusedAt ?? this.#ports.now().toISOString())
+            : this.#ports.now().toISOString();
+        await this.#ports.keys.markRefused(subscription.daemonId, refusedAt);
+        if (error.proved || refusedCopyExpired({ ...subscription, status: 'refused', refusedAt }, this.#ports.now()))
+          await this.#ports.savedCopies?.remove(subscription.daemonId);
         return { kind: 'refused' };
       }
       if (error instanceof ItemNotVerifiedError) {

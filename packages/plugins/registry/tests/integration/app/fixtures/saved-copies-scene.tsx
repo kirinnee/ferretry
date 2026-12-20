@@ -35,7 +35,7 @@ let online = params.get('warm') !== '0';
 let refused = false;
 const member: MemberClient = {
   async request<T>(path: string, schema: z.ZodType<T>): Promise<T> {
-    if (refused) throw new MemberRefusedError();
+    if (refused) throw new MemberRefusedError(true);
     if (!online) throw new MemberUnreachableError(1);
     if (path.endsWith('/me'))
       return schema.parse({

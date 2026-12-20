@@ -36,7 +36,7 @@ describe('saved-copy management', () => {
         }}
       />,
     );
-    expect(screen.container.textContent).toContain('kirin-box has not answered since 3 hours ago.');
+    expect(screen.container.textContent).toContain('kirin-box last answered 3 hours ago.');
     expect(screen.container.textContent).toContain('2.0 KB');
     expect(screen.container.textContent).toContain(COPY_PRIVACY);
     expect([...screen.container.querySelectorAll('time')].map(time => time.dateTime)).toEqual([
@@ -117,6 +117,27 @@ describe('saved-copy management', () => {
       />,
     );
     expect(screen.container.textContent).toBe('This browser could not save the copy.');
+    await screen.unmount();
+  });
+
+  it('Add skills has only a thin saved-copy line and Refresh', async () => {
+    const screen = await mount(
+      <SavedCopyInfo
+        compact
+        view={await savedView()}
+        publisherLabel="kirin-box"
+        now={now}
+        onAgain={() => undefined}
+        onRemoved={() => undefined}
+        remove={async () => undefined}
+      />,
+    );
+    expect(screen.container.textContent).toContain(
+      'kirin-box last answered 3 hours ago. Showing the copy saved Dec 20.',
+    );
+    expect(screen.container.textContent).not.toContain(COPY_PRIVACY);
+    expect(screen.container.querySelector('[data-saved-copy-remove]')).toBeNull();
+    expect(screen.container.querySelector('[data-saved-copy-details]')).toBeNull();
     await screen.unmount();
   });
 });

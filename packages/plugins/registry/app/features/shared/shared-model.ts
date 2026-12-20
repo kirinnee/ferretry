@@ -13,7 +13,7 @@ export const JOIN_REFUSED_SENTENCE = 'This link did not work: it may be used, ex
 export const NOT_A_SHARE_LINK = 'This is not a share link. Ask the person who sent it for a new one.';
 export const REFUSED_TITLE = 'Access refused';
 export const REFUSED_SENTENCE =
-  'This machine refused this browser just now. Its saved copies were removed; your member key and installed items were kept.';
+  'This machine refused this browser just now. It may have revoked access, or the connection may have been interrupted. Saved copies are hidden while access is refused. Your member key and installed items were kept.';
 export const STILL_REFUSED_SENTENCE = 'It refused again. If you were taken off, ask the owner for a new link.';
 export const REFUSED_JOIN_AGAIN = 'Join with a new link';
 export const REFUSED_JOIN_AGAIN_NOTE = 'Ask the owner for a new link, then open it here.';
@@ -136,7 +136,16 @@ export function problemFor(error: unknown, origin: string): Problem {
   return { kind: 'other', sentence: 'That did not work. Try again in a moment.' };
 }
 
-export const isKeyRefused = (error: unknown): boolean => error instanceof MemberRefusedError;
+export const isKeyRefused = (error: unknown): error is MemberRefusedError => error instanceof MemberRefusedError;
+
+/** A plain refusal hides saved data immediately; seven days without a good answer removes it. */
+export function refusedCopyExpired(subscription: MemberSubscription, now: Date): boolean {
+  return (
+    subscription.status === 'refused' &&
+    subscription.refusedAt !== undefined &&
+    now.getTime() - Date.parse(subscription.refusedAt) >= 7 * 24 * 60 * 60 * 1000
+  );
+}
 
 // ── Opening a link with a key already here ──────────────────────────────────────────────────────
 
