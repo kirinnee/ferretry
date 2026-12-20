@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import type { ProjectId } from '../../../contract/index.ts';
+import type { ProjectId, ProjectRepo } from '../../../contract/index.ts';
 import type { CallContext } from '@ferretry/kernel/contract';
-import { reposRoute } from '../../../daemon/features/repos/routes.ts';
+import { keepScan, reposRoute } from '../../../daemon/features/repos/routes.ts';
 import type { FolderBrowser, HeldFolder } from '../../../daemon/features/folders/port.ts';
 import { fakeMachine, registryOver } from './support.ts';
 
@@ -104,15 +104,26 @@ describe('two scans of one project that overlap', () => {
     checkouts: Object.fromEntries(names.map(name => [`${P}/${name}`, { origin: ORIGIN }])),
   });
 
-  test('a complete scan that lands while a cut scan is waiting to publish is not undone by it', async () => {
+  /**
+   * A cut scan stalls at one of its two reads of the record (`1`: it has read the project and not walked yet; `2`: it reads the
+   * saved row inside its publication step), a complete scan runs while it waits, and the cut scan is released. Stalled at `2`,
+   * the complete scan walks and is queued behind it (`discovered` fires the moment before its step queues); stalled at `1`, the
+   * complete scan publishes before the cut scan walks, so the cut scan's own project is stale by the time it publishes.
+   */
+  const overlap = async (
+    saved: readonly ProjectRepo[],
+    cutWorld: ReturnType<typeof clones>,
+    cutLooks: number,
+    wholeWorld: ReturnType<typeof clones>,
+    stallAt: 1 | 2 = 2,
+  ) => {
     const machine = fakeMachine([P], { [P]: `${P}/.git` });
     const { registry } = registryOver(machine);
     const added = await registry.register({ kind: 'existing-folder', path: P });
     if (!added.ok) throw new Error('setup');
     const id = added.value.id;
-    await registry.recordRepos(id, [{ path: 'app', checkouts: 2, checkoutPaths: ['app', 'app-2'] }], true);
+    await registry.recordRepos(id, saved, true);
 
-    // The cut scan reads the saved row, then stalls before it writes.
     let release: () => void = () => undefined;
     const held = new Promise<void>(resolve => (release = resolve));
     let reads = 0;
@@ -123,7 +134,7 @@ describe('two scans of one project that overlap', () => {
         key === 'find'
           ? async (which: ProjectId) => {
               const row = await target.find(which);
-              if (++reads === 2) {
+              if (++reads === stallAt) {
                 reached();
                 await held;
               }
@@ -131,24 +142,106 @@ describe('two scans of one project that overlap', () => {
             }
           : (Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key)),
     });
-    const old = clones(['app', 'app-2']);
-    const now = clones(['app', 'app-2', 'app-3']);
     let looks = 0;
-    const cut = reposRoute(slow, { browser: world(old.tree, old.checkouts) }, undefined, () =>
-      ++looks > 4 ? 30_000 : 0,
+    const cut = reposRoute(slow, { browser: world(cutWorld.tree, cutWorld.checkouts) }, undefined, () =>
+      ++looks > cutLooks ? 30_000 : 0,
     );
-    const whole = reposRoute(registry, { browser: world(now.tree, now.checkouts) });
-
     const first = cut(call(id));
     await atRead;
-    const second = whole(call(id));
-    await new Promise(resolve => setTimeout(resolve, 50));
+    let queued: () => void = () => undefined;
+    const published = new Promise<void>(resolve => (queued = resolve));
+    const second = keepScan(
+      registry,
+      { browser: world(wholeWorld.tree, wholeWorld.checkouts) },
+      () => undefined,
+      added.value,
+      async () => undefined,
+      undefined,
+      () => queued(),
+    );
+    if (stallAt === 2) await published;
+    else await second;
     release();
-    await Promise.all([first, second]);
+    const [answer] = await Promise.all([first, second]);
+    return { registry, id, cut: JSON.parse(String(answer.body)) as { truncated: boolean } };
+  };
 
+  test('a complete scan that lands while a cut scan is waiting to publish is not undone by it', async () => {
+    const { registry, id, cut } = await overlap(
+      [{ path: 'app', checkouts: 2, checkoutPaths: ['app', 'app-2'] }],
+      clones(['app', 'app-2']),
+      4,
+      clones(['app', 'app-2', 'app-3']),
+    );
+    expect(cut.truncated).toBe(true);
     expect((await registry.find(id))?.repos?.[0]).toMatchObject({
       path: 'app',
       checkoutPaths: ['app', 'app-2', 'app-3'],
     });
+  });
+
+  test('a complete scan that EMPTIES the list is not undone either: the cut scan cannot bring back a checkout it did not see', async () => {
+    // One grouped repository `[a, b]`: the cut scan reaches only `a`, the complete scan, which ran first, found nothing at all.
+    const { registry, id, cut } = await overlap(
+      [{ path: 'a', checkouts: 2, checkoutPaths: ['a', 'b'] }],
+      clones(['a', 'b']),
+      4,
+      clones([]),
+      1,
+    );
+    expect(cut.truncated).toBe(true);
+    // It records what it saw (`a`), and nothing of the checkout and the count only the list it never re-read held.
+    const [row, ...others] = (await registry.find(id))?.repos ?? [];
+    expect(others).toEqual([]);
+    expect(row?.path).toBe('a');
+    expect(row?.checkoutPaths).toBeUndefined();
+    expect(row?.checkouts).toBeUndefined();
+  });
+});
+
+describe('a scan the caller no longer trusts when its turn comes', () => {
+  test('is judged again inside the publication step: the record stays as it was', async () => {
+    const machine = fakeMachine([P], { [P]: `${P}/.git` });
+    const { registry } = registryOver(machine);
+    const added = await registry.register({ kind: 'existing-folder', path: P });
+    if (!added.ok) throw new Error('setup');
+    await registry.recordRepos(added.value.id, [{ path: 'old' }], true);
+    const found = {
+      tree: { [P]: ['app'], [`${P}/app`]: [] as string[] },
+      checkouts: { [`${P}/app`]: { origin: ORIGIN } },
+    };
+    let asked = 0;
+    // Trusted when the walk ends, distrusted by the time the step runs (a boot scan aborted while it waited).
+    const answer = await keepScan(
+      registry,
+      { browser: world(found.tree, found.checkouts) },
+      () => undefined,
+      added.value,
+      async () => undefined,
+      undefined,
+      undefined,
+      () => ++asked > 1,
+    );
+    expect(asked).toBe(2);
+    expect(answer.truncated).toBe(true);
+    expect((await registry.find(added.value.id))?.repos?.map(repo => repo.path)).toEqual(['old']);
+  });
+});
+
+describe('a project removed while its scan waits to publish', () => {
+  test('still answers 404, as it always did', async () => {
+    const machine = fakeMachine([P], { [P]: `${P}/.git` });
+    const { registry } = registryOver(machine);
+    const added = await registry.register({ kind: 'existing-folder', path: P });
+    if (!added.ok) throw new Error('setup');
+    await registry.remove(added.value.id);
+    const gone = await keepScan(
+      registry,
+      { browser: world({ [P]: [] }, {}) },
+      () => undefined,
+      added.value,
+      async () => undefined,
+    ).catch((error: unknown) => error as { status: number });
+    expect(gone).toMatchObject({ status: 404 });
   });
 });

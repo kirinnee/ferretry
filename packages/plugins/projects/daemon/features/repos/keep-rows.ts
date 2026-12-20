@@ -10,6 +10,9 @@ const checkoutsOf = (repo: Pick<ProjectRepo, 'path' | 'checkoutPaths'>): readonl
   ...(repo.checkoutPaths ?? []),
 ];
 
+/** What a row says about where its repository came from: a scan that reached only one clone may not have read all of it. */
+const METADATA = ['remote', 'provider', 'rootCommits', 'via', 'viaPort'] as const;
+
 /** The entries of `saved` first, then the ones of `found` that are new, cut at the cap, then sorted: a saved entry is never evicted. */
 const admitted = (saved: readonly string[], found: readonly string[]): string[] =>
   sorted([...new Set([...saved, ...found])].slice(0, MAX_CHECKOUT_PATHS));
@@ -20,7 +23,8 @@ const admitted = (saved: readonly string[], found: readonly string[]): string[] 
  * `checkoutPaths`, and a clone dropped from it starts with the host's identity. A found row that shares a checkout with ONE saved
  * row, which no other found row shares, is that repository: it keeps the saved row's `path`, the union of both rows' checkouts and
  * common directories (the saved ones admitted first, the new ones after, then cut at the cap a scan cuts at) and the larger
- * count; fewer than two known paths keep the count and leave `checkoutPaths` out, the row stays valid and incomplete. When the
+ * count; what the saved row says of the remote (`remote`, `provider`, `rootCommits`, the SSH nickname `via` and its port) stays
+ * unless the found row has its own value; fewer than two known paths keep the count and leave `checkoutPaths` out, the row stays valid and incomplete. When the
  * grouping is ambiguous (one saved row several found rows share, or one found row several saved rows) the saved rows stay exactly
  * as they are and those found rows are dropped: a scan that sees everything records the split. A finished scan is the truth and
  * replaces rows as it always did; a repository that really lost a clone is corrected by the next scan that sees everything.
@@ -43,9 +47,13 @@ export const unshrunk = (saved: readonly ProjectRepo[], found: readonly FoundRep
     const commons = admitted(before.commonDirectories ?? [], repo.commonDirectories ?? []);
     const { checkouts: _count, checkoutPaths: _paths, commonDirectories: _commons, ...rest } = repo;
     const count = Math.max(repo.checkouts ?? 1, before.checkouts ?? 1, checkouts.length);
+    const remembered = Object.fromEntries(
+      METADATA.flatMap(key => (before[key] === undefined ? [] : [[key, before[key]]])),
+    );
     return [
       {
-        ...rest,
+        ...remembered,
+        ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
         path: before.path,
         ...(count < 2 ? {} : { checkouts: count }),
         ...(count < 2 || paths.length < 2 ? {} : { checkoutPaths: paths }),

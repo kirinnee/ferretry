@@ -19,10 +19,25 @@ describe('a scan that did not see everything never shrinks a saved row', () => {
     );
     expect(row).toEqual({
       path: 'a',
+      remote: 'https://github.com/o/a',
       checkouts: 3,
       checkoutPaths: ['a', 'b', 'c'],
       commonDirectories: ['/x/a/.git', '/x/c/.git'],
     });
+  });
+
+  test('a found row that reached only a linked work tree keeps the saved row’s SSH nickname and remote; a value it has wins', () => {
+    const withNickname = { ...saved, via: 'github-work', viaPort: 22, provider: 'github' as const };
+    const [kept] = unshrunk([withNickname], [{ path: 'b' }]);
+    expect(kept).toMatchObject({
+      path: 'a',
+      remote: saved.remote,
+      via: 'github-work',
+      viaPort: 22,
+      provider: 'github',
+    });
+    const [won] = unshrunk([withNickname], [{ path: 'b', via: 'github-home', remote: 'https://github.com/o/b' }]);
+    expect(won).toMatchObject({ via: 'github-home', remote: 'https://github.com/o/b', viaPort: 22 });
   });
 
   test('a found row that reached only another clone of the repository keeps the saved row’s path, so no second row appears', () => {

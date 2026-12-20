@@ -177,12 +177,20 @@ export const keepScan = async (
   // A scan that changed the list means the folder changed under what the file index holds (plan §3.5): it is out of date.
   // The registry says so from inside its serial update: a scan that overlapped another is judged against what that one wrote.
   // A scan that did not see everything must not shrink a saved row (a dropped clone would start with the host's identity).
+  // The fresh record's own list is the base: an empty one (a complete scan removed the last row) must not fall back to the list
+  // THIS scan started from, which would bring back a checkout it never saw. A project that is gone answers 404 below.
   const kept = await oneAtATime(id, async () => {
-    const found = result.truncated
-      ? unshrunk((await registry.find(id))?.repos ?? project.repos ?? [], result.repos)
-      : result.repos;
+    // The caller's distrust is judged again here: what it judged may have changed while this step waited its turn.
+    if (discard?.(result) === true) return 'discarded' as const;
+    const found = result.truncated ? unshrunk((await registry.find(id))?.repos ?? [], result.repos) : result.repos;
     return registry.recordRepos(id, found, !result.truncated, () => listChanged(id));
   });
+  if (kept === 'discarded')
+    return {
+      repos: [...(project.repos ?? []), ...extraEntries(project)],
+      truncated: true,
+      truncatedBy: result.truncatedBy ?? 'time',
+    };
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
   return {
     repos: [...(kept.value.repos ?? []), ...extraEntries(kept.value)],
