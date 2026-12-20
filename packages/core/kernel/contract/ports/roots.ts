@@ -493,7 +493,7 @@ export interface RootHandle {
    * The caller durably records the identity and destination before calling, then removes with `expectedIdentity`.
    * `beforeRename` vetoes after asynchronous preflight, immediately before either rename syscall.
    * Retained trash sets `requireExclusive`: without an atomic non-overwriting inverse, it must stay in place.
-   * Optional for test doubles; every production handle supplies it (other roots refuse `read_only`).
+   * Optional only for partial test doubles; every production handle supplies it. Other roots refuse `read_only`.
    */
   quarantineRename?(
     from: FencedPath,

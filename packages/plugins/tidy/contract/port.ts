@@ -5,6 +5,6 @@ import type { TidyTotals } from './wire.ts';
 export interface TidyApi {
   totals(): Promise<TidyTotals>;
   /** Warden's ended-folder cleanup: Tidy proves merged/clean/pushed, Ferrets retains its quarantine for seven days. */
-  trashMergedWorktree?(path: string): Promise<{ readonly trashed: boolean; readonly reason: string }>;
+  trashMergedWorktree(path: string): Promise<{ readonly trashed: boolean; readonly reason: string }>;
 }
 export const TidyPort = definePort<TidyApi>('tidy');

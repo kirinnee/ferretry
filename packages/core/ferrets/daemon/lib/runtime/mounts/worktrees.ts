@@ -58,8 +58,8 @@ type RouteContext = CallContext;
 
 /** The whole surface, as the routes need it. The composition root supplies the real implementation. */
 export interface WorktreeSubsystem {
-  listTrashed?(): Promise<readonly TrashedWorktree[]>;
-  restoreWorktree?(path: string): Promise<void>;
+  listTrashed(): Promise<readonly TrashedWorktree[]>;
+  restoreWorktree(path: string): Promise<void>;
   moveProject(request: MoveProjectWorktreeRequest): Promise<MovedProjectWorktree>;
   adopt(request: AdoptWorktreeRequest): Promise<CreatedWorktree>;
   list(): Promise<WorktreeListResponse>;
@@ -184,7 +184,7 @@ async function create(worktrees: WorktreeSubsystem, context: RouteContext): Prom
   return jsonResponse(await worktrees.create(request).catch(refuse));
 }
 
-/** The five route keys, exactly as `manifest.ts` declares them (R-… rows of the parity table, paths unchanged). */
+/** The nine route keys, exactly as `manifest.ts` declares them (R-… rows of the parity table, paths unchanged). */
 export const WORKTREE_ROUTE_KEYS = [
   'GET /v1/worktrees/trash',
   'POST /v1/worktrees/restore',
@@ -205,11 +205,9 @@ export type WorktreeRouteKey = (typeof WORKTREE_ROUTE_KEYS)[number];
  */
 export function worktreeRoutes(worktrees: WorktreeSubsystem): { readonly [K in WorktreeRouteKey]: RouteHandler } {
   return {
-    'GET /v1/worktrees/trash': async () => jsonResponse((await worktrees.listTrashed?.().catch(refuse)) ?? []),
+    'GET /v1/worktrees/trash': async () => jsonResponse(await worktrees.listTrashed().catch(refuse)),
     'POST /v1/worktrees/restore': async context => {
       const { path } = await parseBody(context.request, RestoreWorktreeRequestSchema);
-      if (worktrees.restoreWorktree === undefined)
-        throw new ApiError(409, 'worktree trash is unavailable', 'unavailable');
       await worktrees.restoreWorktree(path).catch(refuse);
       return jsonResponse({ restored: true });
     },

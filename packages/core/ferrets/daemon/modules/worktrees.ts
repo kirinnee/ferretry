@@ -1,3 +1,5 @@
+import { quarantinePath } from '../adapters/worktrees/quarantine.ts';
+import { isWithinDirectory } from '../lib/worktrees/policy.ts';
 import type { Clock, RouteHandler, StatePort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { type GitByteSpawn, KernelGitRunner } from '../adapters/git/runner.ts';
@@ -36,9 +38,7 @@ import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo
 
 /**
  * The host IO the Git operations need: byte-level Git, the managed root's file system, and the directory pinner.
- * These are the `kernel.spawn` / `RootHandle` additions being made on `rebuild/port-kernel`; until they land the host
- * passes none, and this daemon hosts no managed checkouts — which every route then says plainly (`no_managed_root`),
- * exactly as today's daemon did without a managed root.
+ * A current host without authority for a managed root supplies no IO; every mutation then refuses `no_managed_root`.
  */
 export interface WorktreeHostIo {
   readonly repoAccess: RepoWorktreeAccess;
@@ -167,6 +167,8 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
       ? undefined
       : async (folder, token, planned) => await inPlace.adoptExisting(folder, token, planned),
   );
+  const readTrashSessions = async (owners: readonly string[] = []) =>
+    await (needs.trashSessions === undefined ? needs.sessions() : needs.trashSessions(owners)).catch(() => undefined);
   const trash =
     io === undefined
       ? undefined
@@ -175,20 +177,31 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
           operations,
           clock,
           managedRoot: io.managedRoot,
-          sessions: {
-            sessions: async owners =>
-              await (needs.trashSessions === undefined ? needs.sessions() : needs.trashSessions(owners ?? [])).catch(
-                () => undefined,
-              ),
-          },
+          sessions: { sessions: readTrashSessions },
           kept: needs.trashKept,
+          withFerretMove: needs.withFerretMove,
           terminals: {
             roots: async () => await needs.terminalRoots().catch(() => undefined),
             ...(needs.withTerminalRemoval === undefined ? {} : { withRemoval: needs.withTerminalRemoval }),
           },
           processInUse: needs.processInUse ?? (async () => undefined),
-          disk: new RetainedQuarantine(io.fileSystem, needs.processInUse ?? (async () => undefined), entry =>
-            verifyTrashStatus(gateway!, io.pinner, entry),
+          disk: new RetainedQuarantine(
+            io.fileSystem,
+            needs.processInUse ?? (async () => undefined),
+            entry => verifyTrashStatus(gateway!, io.pinner, entry),
+            async entry => {
+              const folder = quarantinePath(entry);
+              const [sessions, terminals] = await Promise.all([
+                readTrashSessions(entry.ownerSessionId === undefined ? [] : [entry.ownerSessionId]),
+                needs.terminalRoots().catch(() => undefined),
+              ]);
+              if (sessions === undefined || terminals === undefined)
+                throw new WorktreeError('unsafe_remove', 'held checkout kept: ferret or terminal list is unreadable');
+              if (sessions.some(session => isWithinDirectory(folder, session.cwd)))
+                throw new WorktreeError('unsafe_remove', 'a ferret is inside the held checkout; kept');
+              if (terminals.some(root => isWithinDirectory(folder, root)))
+                throw new WorktreeError('unsafe_remove', 'a live terminal is inside the held checkout; kept');
+            },
           ),
           exclusive: act => service.runExclusive(act),
         });
@@ -345,9 +358,14 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     return scope?.full === true ? await moves.offers(project, list) : list;
   };
   const subsystem: WorktreeSubsystem = {
-    ...(trash === undefined
-      ? {}
-      : { listTrashed: () => trash.list(), restoreWorktree: (path: string) => trash.restore(path) }),
+    listTrashed: async () => {
+      if (trash === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
+      return await trash.list();
+    },
+    restoreWorktree: async path => {
+      if (trash === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
+      await trash.restore(path);
+    },
     list: async () => await service.list(),
     checkRemoval: async (path, cwd) => await service.checkRemoval(path, cwd),
     remove: async request => await service.remove(request),

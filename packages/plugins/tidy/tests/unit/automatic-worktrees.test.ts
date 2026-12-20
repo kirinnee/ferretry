@@ -159,25 +159,13 @@ test('automatic Tidy delegates only a current merged verdict and exact identity 
   expect(w.calls).toEqual([{ path: folder, expectedHead: head, expectedIdentity: identity }]);
   expect((await w.service.list(w.project.id)).rows[0]!.verdict.removable).toBe(false);
 });
-test.each(['projects', 'registry', 'trash'] as const)(
-  'missing %s capability gives no automatic permission',
-  async missing => {
-    const w = world();
-    const needs = {
-      ...w.needs,
-      ...(missing === 'projects'
-        ? { projects: () => undefined }
-        : {
-            ferrets: {
-              ...w.needs.ferrets,
-              ...(missing === 'registry' ? { managedWorktrees: undefined } : { trashWorktree: undefined }),
-            },
-          }),
-    };
-    expect((await new TidyWorktreesService(needs).trashMergedWorktree(folder)).trashed).toBe(false);
-    expect(w.calls).toEqual([]);
-  },
-);
+test('Projects being off gives no automatic permission', async () => {
+  const w = world();
+  expect(
+    (await new TidyWorktreesService({ ...w.needs, projects: () => undefined }).trashMergedWorktree(folder)).trashed,
+  ).toBe(false);
+  expect(w.calls).toEqual([]);
+});
 test.each(['missing', 'duplicate', 'removed', 'unresolved'] as const)(
   'a %s registry row cannot authorize trash',
   async kind => {
@@ -232,16 +220,8 @@ test.each([
   expect(w.calls).toEqual([]);
   if (kind === 'valuable-ignored') expect(result.reason).toContain('.env');
 });
-test('a missing automatic safety check or an unreadable registry keeps the folder', async () => {
+test('an unreadable registry keeps the folder', async () => {
   const w = world();
-  expect(
-    (
-      await new TidyWorktreesService({
-        ...w.needs,
-        ferrets: { ...w.needs.ferrets, checkWorktreeTrash: undefined },
-      }).trashMergedWorktree(folder)
-    ).trashed,
-  ).toBe(false);
   expect(
     (
       await new TidyWorktreesService({

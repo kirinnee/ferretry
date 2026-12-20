@@ -87,20 +87,14 @@ test('asks Tidy for Core-proven managed owners and honors kept owners', async ()
   await w.guard.look();
   expect(w.actions).toHaveLength(1);
 });
-test.each(['disabled', 'tidy-off', 'stopped', 'no-candidate-port'] as const)('does nothing when %s', async why => {
+test.each(['disabled', 'tidy-off', 'stopped'] as const)('does nothing when %s', async why => {
   const w = world();
   if (why === 'disabled') w.enable(false);
   if (why === 'tidy-off') w.tidy(false);
   if (why === 'stopped') w.stop();
-  if (why === 'no-candidate-port') w.deps.ferrets.worktreeTrashCandidates = undefined;
   await w.guard.look(w.stopped);
   expect(w.actions).toEqual([]);
   expect(w.purges).toBe(0);
-});
-test('old Tidy without the additive method grants no cleanup', async () => {
-  const w = world();
-  await new WardenDiskGuard({ ...w.deps, tidy: () => ({}) }).look();
-  expect(w.actions).toEqual([]);
 });
 test.each(['path', 'owner', 'endedAt'] as const)('fresh Core evidence changing %s keeps the folder', async key => {
   const w = world();

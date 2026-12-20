@@ -1,3 +1,4 @@
+import type { GitReadMetadata } from '@ferretry/kernel/contract';
 import type { GitRunner, GitWorkingDirectory, WorktreeClock, WorktreeFileSystem } from '../../lib/worktrees/ports.ts';
 import { parseWorktreeList, parseWorktreeStatus } from '../../lib/worktrees/parser.ts';
 import type {
@@ -46,6 +47,22 @@ export class GitWorktreeGateway {
     private readonly fileSystem: WorktreeFileSystem,
     private readonly clock: WorktreeClock,
   ) {}
+
+  /** Reads a retained checkout through its separately held, recorded metadata even after .git was unlinked. */
+  withMetadata(gitDirectory: string, metadata: GitReadMetadata): GitWorktreeGateway {
+    return new GitWorktreeGateway(
+      {
+        run: invocation =>
+          this.runner.run({
+            ...invocation,
+            gitMetadata: metadata,
+            args: ['--git-dir=' + gitDirectory, '--work-tree=.', ...invocation.args],
+          }),
+      },
+      this.fileSystem,
+      this.clock,
+    );
+  }
 
   async list(cwd: string): Promise<readonly WorktreeListEntry[]> {
     const execution = await runGit(this.runner, cwd, ['worktree', 'list', '--porcelain', '-z'], 'git worktree list');
@@ -233,8 +250,13 @@ export class GitWorktreeGateway {
     await runGit(this.runner, cwd, args, 'git worktree add', [0], { timeoutMs });
   }
 
-  async status(cwd: GitWorkingDirectory, automaticTrash = false): Promise<WorktreeStatusSummary> {
+  async status(cwd: GitWorkingDirectory, automaticTrash = false, allowMissing = false): Promise<WorktreeStatusSummary> {
     await this.assertCheckoutFiltersSafe(cwd, true);
+    if (automaticTrash) {
+      const flags = await runGit(this.runner, cwd, ['ls-files', '-v', '-z'], 'git hidden index flags');
+      if (flags.stdoutTruncated || flags.stderrTruncated || /(?:^|\0)[a-zS] /u.test(decodeGitOutput(flags)))
+        throw new WorktreeError('unsafe_remove', 'kept: index flags hide files (assume-unchanged or skip-worktree)');
+    }
     // A populated gitlink is refused here AND status never recurses (--ignore-submodules=all): a submodule's own
     // config and metadata have not passed this repository's guard.
     const index = await runGit(this.runner, cwd, ['ls-files', '--stage', '-z'], 'git submodule inspection');
@@ -248,7 +270,14 @@ export class GitWorktreeGateway {
       'git status',
     );
     const raw = decodeGitOutput(execution);
-    const status = parseWorktreeStatus(raw, execution.stdoutTruncated);
+    // A deletion already begun may have unlinked tracked files, never staged a change or added work.
+    const observed = allowMissing
+      ? raw
+          .split('\0')
+          .filter(row => !row.startsWith('1 .D N... '))
+          .join('\0')
+      : raw;
+    const status = parseWorktreeStatus(observed, execution.stdoutTruncated);
     if (!automaticTrash) return status;
     const metadata = await runGit(
       this.runner,

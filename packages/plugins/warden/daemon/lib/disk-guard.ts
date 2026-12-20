@@ -20,13 +20,13 @@ export class WardenDiskGuard {
     this.looking = true;
     try {
       const tidy = this.needs.tidy();
-      const read = this.needs.ferrets.worktreeTrashCandidates;
-      if (!(await this.needs.enabled()) || !tidy?.trashMergedWorktree || !read || stopped()) return;
+      const read = this.needs.ferrets.worktreeTrashCandidates!;
+      if (!(await this.needs.enabled()) || tidy === undefined || stopped()) return;
       const [all, kept] = await Promise.all([read(), this.needs.kept()]);
       if (stopped()) return;
-      await this.needs.ferrets
-        .purgeTrashed?.()
-        .catch(() => this.needs.record('', { trashed: false, reason: 'Trash could not be read this time; kept' }));
+      await this.needs.ferrets.purgeTrashed!().catch(() =>
+        this.needs.record('', { trashed: false, reason: 'Trash could not be read this time; kept' }),
+      );
       const candidates = all
         .filter(row => !kept.has(row.owner))
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

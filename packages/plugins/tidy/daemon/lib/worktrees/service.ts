@@ -84,7 +84,7 @@ export class TidyWorktreesService {
           let removal: WorktreeRemovalDecision | undefined;
           if (!worktree.main && !worktree.bare && !worktree.live.detached && worktree.tracked !== 'none')
             removal = automaticTrash
-              ? await this.needs.ferrets.checkWorktreeTrash?.(worktree.path).catch(() => undefined)
+              ? await this.needs.ferrets.checkWorktreeTrash!(worktree.path).catch(() => undefined)
               : await this.needs.ferrets.checkWorktreeRemoval?.(worktree.path, cwd).catch(() => undefined);
           rows.push({
             commonDirectory: listing.commonDirectory,
@@ -104,14 +104,9 @@ export class TidyWorktreesService {
   async trashMergedWorktree(target: string): Promise<{ readonly trashed: boolean; readonly reason: string }> {
     const keep = (reason: string) => ({ trashed: false, reason });
     const projects = this.needs.projects();
-    if (
-      projects?.list === undefined ||
-      this.needs.ferrets.managedWorktrees === undefined ||
-      this.needs.ferrets.trashWorktree === undefined
-    )
-      return keep('Worktree trash is unavailable');
+    if (projects === undefined) return keep('Projects is unavailable');
     try {
-      const [registry, known] = await Promise.all([this.needs.ferrets.managedWorktrees(), projects.list()]);
+      const [registry, known] = await Promise.all([this.needs.ferrets.managedWorktrees!(), projects.list!()]);
       const owned = registry.filter(
         row => row.path === target && row.removedAt === undefined && row.unresolved === undefined,
       );
@@ -128,7 +123,11 @@ export class TidyWorktreesService {
       const identity = row?.verdict.reviewedIdentity;
       if (!row?.verdict.removable || identity === undefined)
         return keep(row?.verdict.reason ?? 'The worktree is unavailable');
-      await this.needs.ferrets.trashWorktree({ path: target, expectedHead: identity.head, expectedIdentity: identity });
+      await this.needs.ferrets.trashWorktree!({
+        path: target,
+        expectedHead: identity.head,
+        expectedIdentity: identity,
+      });
       return { trashed: true, reason: row.verdict.reason };
     } catch {
       return keep('Trash was refused; the folder and its record are kept');

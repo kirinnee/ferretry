@@ -20,6 +20,7 @@ export class RetainedQuarantine {
     private readonly files: WorktreeFileSystem,
     private readonly processInUse: (folder: string) => Promise<boolean | undefined>,
     private readonly unchanged: (entry: ManagedWorktree) => Promise<void>,
+    private readonly idle?: (entry: ManagedWorktree) => Promise<void>,
   ) {}
 
   private async verify(entry: ManagedWorktree, check: () => Promise<void>, allowUnlocked = false): Promise<void> {
@@ -34,36 +35,45 @@ export class RetainedQuarantine {
       allowUnlocked || expected.metadataCleanupStarted === true,
       trashLockReason(entry),
     );
-    if ((await this.files.readText(path.join(entry.gitDir, 'worktree-owner'))) !== entry.ownershipToken) refuse();
+    const owner = path.join(entry.gitDir, 'worktree-owner');
+    const alreadyUnlinked = expected.metadataCleanupStarted === true && (await this.files.type(owner)) === 'missing';
+    if (!alreadyUnlinked && (await this.files.readText(owner)) !== entry.ownershipToken) refuse();
   }
 
   /** Returns held or original. Any third incarnation is preserved and refused. */
   async location(entry: ManagedWorktree, check: () => Promise<void>): Promise<'held' | 'original'> {
-    await this.verify(entry, check, true);
-    const original = await this.files.type(entry.path);
-    const trash = quarantinePath(entry);
-    const held = await this.files.type(trash);
-    if (
-      original === 'missing' &&
-      held === 'directory' &&
-      (await this.files.directoryIdentity(trash)) === entry.trash!.identity.checkout
-    ) {
-      await this.verify(entry, check);
-      return 'held';
+    try {
+      await this.verify(entry, check, true);
+      const original = await this.files.type(entry.path);
+      const trash = quarantinePath(entry);
+      const held = await this.files.type(trash);
+      if (held === 'directory' && (await this.files.directoryIdentity(trash)) === entry.trash!.identity.checkout) {
+        await this.verify(entry, check);
+        if (original !== 'missing')
+          throw new WorktreeError('destination_exists', 'the original name is occupied; trash kept');
+        return 'held';
+      }
+      if (
+        held === 'missing' &&
+        original === 'directory' &&
+        (await this.files.directoryIdentity(entry.path)) === entry.trash!.identity.checkout
+      )
+        return 'original';
+      return refuse();
+    } catch (error) {
+      throw new WorktreeError(
+        error instanceof WorktreeError ? error.code : 'unsafe_remove',
+        'retained files are at ' +
+          quarantinePath(entry) +
+          '; ' +
+          (error instanceof WorktreeError ? error.message : 'repository metadata cannot be verified'),
+      );
     }
-    if (
-      held === 'missing' &&
-      original === 'directory' &&
-      (await this.files.directoryIdentity(entry.path)) === entry.trash!.identity.checkout
-    )
-      return 'original';
-    return refuse();
   }
 
   async restore(entry: ManagedWorktree, check: () => Promise<void>): Promise<void> {
     const at = await this.location(entry, check);
     if (at === 'held') {
-      if (this.files.restoreQuarantine === undefined) return refuse();
       await this.files.restoreQuarantine(
         quarantinePath(entry),
         entry.path,
@@ -75,7 +85,6 @@ export class RetainedQuarantine {
     if ((await this.files.directoryIdentity(entry.path)) !== entry.trash!.identity.checkout) return refuse();
     const lock = path.join(entry.gitDir, 'locked');
     if ((await this.files.type(lock)) !== 'missing') {
-      if (this.files.removeFile === undefined) return refuse();
       await this.files.removeFile(lock, async () => await this.verify(entry, check));
     }
   }
@@ -103,19 +112,24 @@ export class RetainedQuarantine {
           await check();
           if ((await this.files.type(entry.path)) !== 'missing') return refuse();
           if (!looked) {
-            if ((await this.processInUse(quarantinePath(entry))) !== false) return refuse();
-            if (entry.trash!.phase !== 'purging') {
+            if ((await this.files.type(quarantinePath(entry))) !== 'missing') {
+              if ((await this.processInUse(quarantinePath(entry))) !== false) return refuse();
               await this.unchanged(entry);
-              await record(expected);
+              if (entry.trash!.phase !== 'purging') await record(expected);
             }
             looked = true;
           }
           await veto?.();
+          if (target === quarantinePath(entry)) await this.idle?.(entry);
         }),
     };
-    const completed = expected.checkoutRemoved
-      ? expected
-      : await removeQuarantinedCheckout(guarded, entry, expected, record, trashLockReason(entry));
+    let completed = expected;
+    if (!expected.checkoutRemoved) {
+      if (entry.trash!.phase === 'purging' && (await this.files.type(quarantinePath(entry))) === 'missing') {
+        completed = { ...expected, checkoutRemoved: true };
+        await record(completed);
+      } else completed = await removeQuarantinedCheckout(guarded, entry, expected, record, trashLockReason(entry));
+    }
     await removeRecordedMetadata(guarded, entry, completed, record, trashLockReason(entry));
   }
 }
