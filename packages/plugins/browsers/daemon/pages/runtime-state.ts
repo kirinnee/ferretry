@@ -7,12 +7,12 @@ import type { PageLifetime } from './lifetime.ts';
 import type { PageObservations } from './observations.ts';
 
 /**
- * Who caused a page to appear, as the daemon saw it: a ferret's own act (`agent`) or a person's (`person`). `via` names
- * the page the cause was only INHERITED from — nobody was seen acting on the opener, so the end asks again whether a
- * person holds that page before it closes this one.
+ * Who caused a page to appear, as the daemon saw it, and only when it is CERTAIN (`./popup-ownership.ts`): a ferret's own
+ * act (`agent`, with `chain`: the pages it was opened from, nearest first, empty for a page the ferret opened itself) or
+ * a person's (`person`). A page with no cause is uncertain and a ferret's end leaves it open.
  */
 export type PageCause =
-  | { readonly by: 'agent'; readonly sessionId: string; readonly via?: string }
+  | { readonly by: 'agent'; readonly sessionId: string; readonly chain: readonly string[] }
   | { readonly by: 'person' };
 
 /** A timer the composition root owns. */
@@ -65,6 +65,8 @@ export interface Running {
    * hand-back, input, a snapshot or its opener closing.
    */
   readonly causes: Map<string, PageCause>;
+  /** Pages a person ever sent input to (never forgotten within a run): a ferret's end keeps a popup of one, whatever else is known. */
+  readonly touched: Set<string>;
   /** Session id → the page that session's own view shows (a call that names no screen): where its toolbar goes. */
   readonly viewed: Map<string, string>;
   /** Page id → viewport. */

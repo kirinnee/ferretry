@@ -1,6 +1,14 @@
 import { optionalElement, requiredElement, requiredTarget } from './act-target.ts';
 import type { BrowserIdleTimer, PageCause, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
+import {
+  causeOfOpener,
+  causeOfPage,
+  anyHeld,
+  decidePopups,
+  pagesToCheckBeforeClosing,
+  type PopupOrigin,
+} from './popup-ownership.ts';
 import { PageLifetime } from './lifetime.ts';
 import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
@@ -103,12 +111,6 @@ export interface BrowserGuardPage {
   pairingState?(): Promise<BrowserPairingState>;
 }
 
-/** The act whose answer is being listed, and who does it: a popup it opened off `pageId` is that doer's. */
-interface PopupOrigin {
-  readonly pageId: string;
-  readonly cause: PageCause;
-}
-
 /** The answer when the pages cannot be read, or one of them shows a code: marked, and counts no real group has. */
 const UNREADABLE_PAIRING_STATE: BrowserPairingState = {
   marked: true,
@@ -159,10 +161,9 @@ export type BrowserActAfter = (page: BrowserGuardPage) => Promise<void>;
 export type BrowserPageGuard = (pageId: string, page: BrowserGuardPage) => Promise<void>;
 
 /**
- * What an AUTOMATIC end (a ferret stopped, archived or removed) may close: only the pages the ferret itself opened, and
- * popups of those, that no person holds. A page a person opened (a paired device or the local admin with no agent
- * declared), a page whose opener cannot be told, and a page a person has taken over are the person's: the end leaves
- * them open, and they stay in the person's hands to close. `held` says whether a person holds a page now.
+ * What an AUTOMATIC end (a ferret stopped, archived or removed) may close: only a page it is CERTAIN the ferret owns
+ * (`./popup-ownership.ts`) that no person holds. Everything uncertain is left open, in the person's hands to close.
+ * `held` says whether a person holds a page now.
  */
 export interface FerretEnd {
   readonly held: (pageId: string) => Promise<boolean>;
@@ -400,7 +401,8 @@ export interface BrowserSubsystem {
    * register for a session that has ended after its pages were counted.
    */
   endSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void>;
-  closeAll(): Promise<void>;
+  /** Closes the browser. `sentence` is what the pages watching it are told (a short reason); absent, "browser stopped". */
+  closeAll(sentence?: string): Promise<void>;
 }
 
 /** One identity's Chrome, shared by sessions over a dedicated agent profile. Each session owns its pages;
@@ -539,6 +541,8 @@ export class BrowserSessionService implements BrowserSubsystem {
           guard,
           undefined,
           viewer,
+          // The doer of the address-bar navigation is the one the daemon attests, so a popup it opens is decided from it.
+          causeOfOpener(openedBy),
         );
       } finally {
         settled();
@@ -583,11 +587,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       content,
       viewer,
       // The doer is the one the daemon attests for the act: a ferret's own, or a person's (device or local toolbar).
-      openedBy === undefined
-        ? undefined
-        : openedBy.by === 'agent'
-          ? { by: 'agent', sessionId: openedBy.sessionId }
-          : { by: 'person' },
+      causeOfOpener(openedBy),
     );
   }
 
@@ -626,7 +626,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.requireRunning();
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
-      const cause: PageCause = { by: 'agent', sessionId };
+      const cause: PageCause = { by: 'agent', sessionId, chain: [] };
       return await this.guarded(guard, run, page.id, async () => {
         // Cleared BEFORE an act that may change who the page signs in, and after ANY act that failed partway (a fill that
         // typed the email and then broke, an Enter that timed out after the page moved): the agent tools put a record
@@ -743,7 +743,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.requireRunning();
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
-      const cause: PageCause = { by: 'agent', sessionId };
+      const cause: PageCause = { by: 'agent', sessionId, chain: [] };
       return await this.guarded(guard, run, page.id, async () => {
         return await this.duringAct(run, page.id, cause, async () => {
           let staged: WorkerStagedFile | undefined;
@@ -777,7 +777,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.requireRunning();
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
-      const cause: PageCause = { by: 'agent', sessionId };
+      const cause: PageCause = { by: 'agent', sessionId, chain: [] };
       return await this.guarded(guard, run, page.id, async () => {
         // A script can type or choose an account on any page of the session: who they sign in is no longer known.
         this.signIns?.forget(sessionId);
@@ -810,8 +810,6 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.run;
     if (run === undefined) return;
     const asked = new Set<string>();
-    // The ferret's own pages found so far, kept after they close: a popup of one is the ferret's too, whenever it appears.
-    const ferretsOwn = new Set<string>();
     // An act that was running in a page while it waited to close can open a popup: the browser is asked again, after
     // each pass, until it lists no page of this session that has not been closed once.
     for (let round = 0; round < RELEASE_ROUNDS && !run.closed; round += 1) {
@@ -819,17 +817,14 @@ export class BrowserSessionService implements BrowserSubsystem {
       await this.refresh(run).catch(() => undefined);
       const pages = this.owned(run, sessionId).filter(page => !asked.has(page.id));
       if (pages.length === 0) break;
-      // Judged before any of this round closes: a popup's opener is gone from the browser's list once it is closed.
-      if (ending !== undefined)
-        for (const page of pages)
-          if (await this.ferretCaused(run, sessionId, page, ferretsOwn, ending)) ferretsOwn.add(page.id);
       for (const page of pages) {
         asked.add(page.id);
-        // A ferret's end closes the ferret's own pages and nothing a person opened or holds. The takeover is read again
-        // in the page's own queue, where a person who took the page over while it waited is still honoured.
-        if (ending !== undefined && !ferretsOwn.has(page.id)) continue;
+        // A ferret's end closes only a page it is CERTAIN the ferret owns (`./popup-ownership.ts`); anything uncertain stays.
+        // The hold is read again in the page's own queue, where a person who took the page over while it waited is honoured.
+        const check = ending === undefined ? [] : this.certainlyFerrets(run, sessionId, page);
+        if (check === undefined) continue;
         await this.exclusive(page.id, async () => {
-          if (ending !== undefined && (await ending.held(page.id).catch(() => true))) return;
+          if (ending !== undefined && (await anyHeld(ending.held, check))) return;
           // A refusal is the caller's to hear; only a close that failed is let go, as a session's end always did.
           await guard?.(page.id, this.guardPage(run, page.id));
           await this.closeIn(run, sessionId, page.id).catch(() => undefined);
@@ -899,6 +894,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     // A person typing or pressing in the live view (an account tile in a chooser, the "pick the account" hand-off) may be
     // signing someone else in: who the session's pages sign in is no longer known. A move, a wheel or a release is not.
     if (input.kind !== 'mouse' || input.type === 'mousePressed') this.signIns?.forget(sessionId);
+    // Whatever this page opens from now on, or opened before, is no longer certainly a ferret's.
+    if (input.kind !== 'mouse' || (input.type !== 'mouseMoved' && input.type !== 'mouseWheel')) run.touched.add(pageId);
     await run.driver.dispatchInput(pageId, input);
     // A click or a key can open a popup: list it NOW, while this input is the only thing acting on the page, so the popup
     // is the person's from its first sight. While a ferret's act is running on the page the popup may be that act's, and the
@@ -920,8 +917,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     };
   }
 
-  async closeAll(): Promise<void> {
-    await this.stop();
+  async closeAll(sentence?: string): Promise<void> {
+    await this.stop(sentence);
   }
 
   async clearClipboard(): Promise<boolean> {
@@ -972,6 +969,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         openers: new Map(),
         agentActs: new Map(),
         causes: new Map(),
+        touched: new Set(),
         viewed: new Map(),
         viewports: new Map(),
       };
@@ -1273,21 +1271,21 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
   }
 
-  private async stop(): Promise<void> {
-    this.stopping ??= this.teardown().finally(() => {
+  private async stop(sentence?: string): Promise<void> {
+    this.stopping ??= this.teardown(sentence).finally(() => {
       this.stopping = undefined;
     });
     await this.stopping;
   }
 
-  private async teardown(): Promise<void> {
+  private async teardown(sentence = 'browser stopped'): Promise<void> {
     await this.starting?.catch(() => undefined);
     const run = this.run;
     if (run === undefined) return;
     run.closed = true;
     this.toldAll(run);
     run.idle?.cancel();
-    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: 'browser stopped' });
+    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: sentence });
     run.viewers.clear();
     await run.driver.close().catch(() => undefined);
     if (this.run === run) this.run = undefined;
@@ -1312,38 +1310,15 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   /**
-   * Whether the ferret ITSELF opened this page, or a popup of one it opened: the daemon's own opener record, never a claim.
-   * A page with no record, or opened by a person, a device or the local admin, is not.
+   * The pages whose hold to ask before closing `page` for the ferret that ended, or `undefined` when it is not CERTAIN the
+   * ferret owns it: the daemon's own record, never a claim by the page.
    */
-  private async ferretCaused(
-    run: Running,
-    sessionId: string,
-    page: BrowserPageSummary,
-    found: ReadonlySet<string>,
-    ending: FerretEnd,
-  ): Promise<boolean> {
-    const cause = this.causeOf(run, page);
-    if (cause !== undefined) {
-      if (cause.by !== 'agent' || cause.sessionId !== sessionId) return false;
-      // Nobody was seen acting on the opener: a person who holds it may have opened this one, so it is left alone.
-      return cause.via === undefined || !(await ending.held(cause.via).catch(() => true));
-    }
-    // Its opener already closed in an earlier round and left no record of who acted: the ferret's own page's popup.
-    return (
-      page.openerId !== undefined && found.has(page.openerId) && !(await ending.held(page.openerId).catch(() => true))
-    );
+  private certainlyFerrets(run: Running, sessionId: string, page: BrowserPageSummary): readonly string[] | undefined {
+    return pagesToCheckBeforeClosing(sessionId, page.id, this.causeOf(run, page), run.touched);
   }
 
-  /**
-   * Who caused a page: the cause decided when it was first listed (a popup), else who opened it by name. Never inferred
-   * again later and never a claim by the page.
-   */
   private causeOf(run: Running, page: BrowserPageSummary): PageCause | undefined {
-    const fixed = run.causes.get(page.id);
-    if (fixed !== undefined) return fixed;
-    const opener = run.openers.get(page.id);
-    if (opener === undefined) return undefined;
-    return opener.by === 'agent' ? { by: 'agent', sessionId: opener.sessionId } : { by: 'person' };
+    return causeOfPage(run.causes.get(page.id), run.openers.get(page.id));
   }
 
   /** Runs a ferret's act on a page; a person's input listing the page meanwhile leaves its popups to the act's own answer. */
@@ -1364,55 +1339,15 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
   }
 
-  /**
-   * Decides, ONCE, who owns and who caused each popup first listed now. The owner is the session its opener belongs to.
-   * The cause is the doer of the act that asked for this listing when it ran on the popup's opener (a person's input, a
-   * ferret's act), else what the opener's own cause was — a ferret's, then marked `via` that opener so the end asks whether
-   * a person holds it. An opener first listed in the same snapshot is resolved first, so a nested popup is decided from it.
-   */
+  /** A popup's owner and cause are decided once, when it is first listed (`./popup-ownership.ts`), and never again. */
   private decideOrigins(run: Running, fresh: readonly BrowserPageSummary[], origin?: PopupOrigin): void {
-    interface Decided {
-      readonly owner?: string;
-      readonly cause?: PageCause;
-      /** Decided from the act that listed it, not inherited: a popup listed with it shares that act. */
-      readonly byAct: boolean;
-    }
-    const decided = new Map<string, Decided>();
-    const known = (id: string): Decided => {
-      const same = decided.get(id);
-      if (same !== undefined) return same;
+    const known = (id: string): { owner?: string; cause?: PageCause } => {
       const page = run.seen.get(id);
       const owner = page === undefined ? run.closedOwners.get(id) : this.ownerOf(run, page);
       const cause = page === undefined ? undefined : this.causeOf(run, page);
-      return { ...(owner === undefined ? {} : { owner }), ...(cause === undefined ? {} : { cause }), byAct: false };
+      return { ...(owner === undefined ? {} : { owner }), ...(cause === undefined ? {} : { cause }) };
     };
-    let waiting = [...fresh];
-    while (waiting.length > 0) {
-      const ready = waiting.filter(page => !waiting.some(other => other.id === page.openerId));
-      // A lineage that loops cannot be resolved: take the rest as they are rather than never finish.
-      const now = ready.length > 0 ? ready : waiting;
-      for (const page of now) {
-        const parent = page.openerId === undefined ? undefined : known(page.openerId);
-        let cause: PageCause | undefined;
-        let byAct = false;
-        if (origin !== undefined && origin.pageId === page.openerId) {
-          cause = origin.cause;
-          byAct = true;
-        } else if (parent?.cause?.by === 'agent') {
-          // Same act as its opener, listed together: the same certainty. Otherwise nobody was seen acting on the opener, so
-          // the end asks again whether a person holds that opener before it closes this one.
-          byAct = parent.byAct;
-          cause = byAct ? parent.cause : { by: 'agent', sessionId: parent.cause.sessionId, via: page.openerId ?? '' };
-        } else cause = parent?.cause;
-        decided.set(page.id, {
-          ...(parent?.owner === undefined ? {} : { owner: parent.owner }),
-          ...(cause === undefined ? {} : { cause }),
-          byAct,
-        });
-      }
-      waiting = waiting.filter(page => !now.includes(page));
-    }
-    for (const [id, found] of decided) {
+    for (const [id, found] of decidePopups(fresh, origin, known)) {
       if (found.owner !== undefined && !run.owners.has(id)) run.owners.set(id, found.owner);
       if (found.cause !== undefined && !run.causes.has(id)) run.causes.set(id, found.cause);
     }
