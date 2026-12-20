@@ -405,11 +405,18 @@ export const remoteViewportForContainer = (
 };
 
 /**
- * The scale a watching screen asks the browser to draw at: its own device pixel ratio, in quarters, held to the contract's 1..3
- * (`BROWSER_MIN_SCALE`..`BROWSER_MAX_SCALE`; the daemon lowers it further to the pixel cap). A ratio that is not a number asks for 1.
+ * The sharpest a screen asks for. The contract allows 3, but measured on a server at 390x700 (the pull request has the table)
+ * a 3x frame of a text page is 261 KB against 148 KB at 2x, arrives at about 12 frames a second against 15, and takes more of
+ * the CPU, for a picture only 1.5 times finer than 2x: a 3x phone shows a 2x frame a little soft and the page stays quick.
+ */
+const REMOTE_MAX_DEVICE_SCALE = 2;
+
+/**
+ * The scale a watching screen asks the browser to draw at: its own device pixel ratio, in quarters, from 1 to
+ * {@link REMOTE_MAX_DEVICE_SCALE}; the daemon lowers it further to the contract's pixel cap. A ratio that is not a number asks for 1.
  */
 export const remoteScaleForDevice = (ratio: number): number =>
-  Number.isFinite(ratio) ? Math.min(3, Math.max(1, Math.round(ratio * 4) / 4)) : 1;
+  Number.isFinite(ratio) ? Math.min(REMOTE_MAX_DEVICE_SCALE, Math.max(1, Math.round(ratio * 4) / 4)) : 1;
 
 export const remoteCanvasPoint = (
   rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },

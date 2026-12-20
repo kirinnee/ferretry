@@ -600,16 +600,16 @@ describe('RemoteBrowserPane viewport', () => {
   });
 
   describe('how sharp the page is drawn', () => {
-    it('sends this screen\u2019s device pixel ratio with its size, in quarters and never above 3', async () => {
-      const { transport, observer, debounce } = await mountResizable({ devicePixelRatio: () => 2.625 });
+    it('sends this screen\u2019s device pixel ratio with its size, in quarters and never above 2', async () => {
+      const { transport, observer, debounce } = await mountResizable({ devicePixelRatio: () => 1.6 });
       run(() => observer.resize({ width: 390, height: 700 }));
       await runAsync(async () => debounce.fire());
-      expect(transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 700, scale: 2.75 }]);
+      expect(transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 700, scale: 1.5 }]);
 
       const tall = await mountResizable({ devicePixelRatio: () => 7 });
       run(() => tall.observer.resize({ width: 390, height: 700 }));
       await runAsync(async () => tall.debounce.fire());
-      expect(tall.transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 700, scale: 3 }]);
+      expect(tall.transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 700, scale: 2 }]);
     });
 
     it('asks for nothing extra at a ratio of 1, and for nothing it cannot read', async () => {
@@ -622,7 +622,7 @@ describe('RemoteBrowserPane viewport', () => {
     });
 
     it('sends again only when the size or the ratio changes, never for the same pair twice', async () => {
-      let ratio = 2;
+      let ratio = 1.5;
       const { transport, observer, debounce } = await mountResizable({ devicePixelRatio: () => ratio });
       run(() => observer.resize({ width: 390, height: 700 }));
       await runAsync(async () => debounce.fire());
@@ -633,8 +633,8 @@ describe('RemoteBrowserPane viewport', () => {
       run(() => observer.resize({ width: 390, height: 700 }));
       await runAsync(async () => debounce.fire());
       expect(transport.dispatched()).toEqual([
+        { action: 'resize', width: 390, height: 700, scale: 1.5 },
         { action: 'resize', width: 390, height: 700, scale: 2 },
-        { action: 'resize', width: 390, height: 700, scale: 3 },
       ]);
     });
   });

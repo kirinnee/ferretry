@@ -30,10 +30,11 @@ export const BROWSER_MAX_SCALE = 3;
 /** Scales move in quarters, so one byte (`scale * 4`) carries it on the frame envelope and nothing needs a float compare. */
 export const BROWSER_SCALE_STEP = 0.25;
 /**
- * The most pixels one frame may hold (`width * height * scale^2`), decided ONCE here for every caller. The number comes
- * from the measurement in the pull request that introduced it (390x700 at scale 1, 2, 3 on a text page and a moving page):
- * 2x costs about as much as a 1280x720 desktop frame, which the stream already carries; 3x buys little more on a phone
- * and costs about twice as much, and a frame at the largest viewport (1920x1200) is already 2.3 million pixels at scale 1.
+ * The most pixels one frame may hold (`width * height * scale^2`), decided ONCE here for every caller. Why this number: measured
+ * on a server at 390x700, a text page scrolling steadily gave 59 KB frames at 60 fps and 1.0 CPU cores at scale 1 (0.27 million
+ * pixels), 148 KB at 15 fps and 1.2 cores at scale 2 (1.09 million), and 261 KB at 11 fps and 1.4 cores at scale 3 (2.46 million).
+ * A frame is cut into relay records of 48 KB, so the cap holds one frame to about 5 of them. The largest viewport
+ * (1920x1200, 2.3 million at scale 1) therefore has no room to sharpen and is drawn at 1; a smaller one is lowered in quarters.
  */
 export const BROWSER_MAX_RENDERED_PIXELS = 2_600_000;
 

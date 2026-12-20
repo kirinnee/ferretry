@@ -1,0 +1,112 @@
+/**
+ * A PHONE WATCHING THE HOSTED BROWSER SHARPLY, in a real browser. The real `RemoteBrowserPane` (`fixtures/browser-sharp-scene.tsx`,
+ * a fake display handing it one frame of a fake page, no daemon) on a 390 px phone whose screen has 2 device pixels per CSS pixel,
+ * light and dark, shown twice: the frame the daemon draws today (scale 1, 390x700 pixels, stretched by the phone: soft) and the one
+ * it draws for a scale-2 screen (780x1400 pixels, set at the same CSS size: sharp). The proof is on pixels the phone really painted:
+ * the picture is the same CSS size either way (a sharp frame is not shown twice as big), and the 1 CSS px hairline is a black line
+ * at scale 2 and a grey one at scale 1.
+ *
+ * Set `FY_BROWSER_SHARP_SHOTS_DIR` to keep `<scale>-<scheme>.png` (they are not committed).
+ */
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { sharedChromium } from '@ferretry/app/testing/browser';
+import type { Browser, Page } from 'playwright-core';
+import { type ServedScene, serveScene } from '../../support/app/scene-page.ts';
+
+setDefaultTimeout(120_000);
+const shotsDir = process.env.FY_BROWSER_SHARP_SHOTS_DIR ?? '';
+
+let browser: Browser;
+let decoder: Page;
+let served: ServedScene;
+
+beforeAll(async () => {
+  served = await serveScene(import.meta.dir, 'fixtures/browser-sharp-scene.tsx', 'browser-sharp');
+  browser = await sharedChromium();
+  decoder = await (await browser.newContext()).newPage();
+  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
+}, 180_000);
+
+afterAll(async () => {
+  await served?.stop();
+});
+
+/** The darkest grey in one column of the picture, between two rows (device pixels): how black the line there is. */
+async function darkest(png: Buffer, column: number, from: number, to: number): Promise<number> {
+  return await decoder.evaluate(
+    async ({ base64, column, from, to }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('no canvas');
+      ctx.drawImage(image, 0, 0);
+      let darkest = 255;
+      for (let y = from; y < to; y += 1) {
+        const [r = 255, g = 255, b = 255] = ctx.getImageData(column, y, 1, 1).data;
+        darkest = Math.min(darkest, (r + g + b) / 3);
+      }
+      return darkest;
+    },
+    { base64: png.toString('base64'), column, from, to },
+  );
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  describe(`sharp frame on a 2x phone: ${scheme}`, () => {
+    it('shows the same CSS size at both scales, and a black hairline only at scale 2', async () => {
+      const lines: Record<number, number> = {};
+      for (const scale of [1, 2]) {
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          deviceScaleFactor: 2,
+          hasTouch: true,
+          isMobile: true,
+          colorScheme: scheme,
+          reducedMotion: 'reduce',
+        });
+        try {
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === served.origin ? await route.continue() : await route.abort(),
+          );
+          const page = await context.newPage();
+          await page.goto(`${served.origin}/?theme=studio-${scheme}&scale=${String(scale)}`);
+          const image = page.getByRole('img', { name: 'Live remote browser frame' });
+          await image.waitFor();
+          await page.waitForFunction(() => {
+            const each = document.querySelector('img[alt="Live remote browser frame"]') as HTMLImageElement | null;
+            return each !== null && each.complete && each.naturalWidth > 0;
+          });
+          await page.evaluate(async () => await document.fonts.ready);
+          const facts = await image.evaluate(each => {
+            const picture = each as HTMLImageElement;
+            const box = picture.getBoundingClientRect();
+            return {
+              natural: picture.naturalWidth,
+              shown: box.width,
+              scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            };
+          });
+          // The picture holds `scale` times the pixels and is shown at the same CSS width: 2x is sharper, never bigger.
+          expect(facts.shown).toBeCloseTo(390, 0);
+          expect(facts.scrollX).toBeLessThanOrEqual(0);
+          expect(facts.natural).toBe(390 * scale);
+          const png = await image.screenshot();
+          if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${String(scale)}x-${scheme}.png`) });
+          // The hairline is at CSS y=100 and 300 CSS px wide from x=20: look at device pixels around row 200, column 150 CSS.
+          lines[scale] = await darkest(png, 300, 194, 208);
+        } finally {
+          await context.close();
+        }
+      }
+      console.log(`hairline darkest grey (0 black, 255 white) at 1x: ${String(lines[1])}, at 2x: ${String(lines[2])}`);
+      expect(lines[2]).toBeLessThan(60);
+      expect(lines[1]).toBeGreaterThan(lines[2] ?? 0);
+    });
+  });
+}

@@ -477,9 +477,9 @@ describe('remote browser frame and geometry helpers', () => {
     expect(remoteViewportForContainer(12.4, 900.7, 'responsive')).toEqual({ width: 320, height: 901 });
     expect(remoteViewportForContainer(3000, 3000, 'responsive')).toEqual({ width: 1920, height: 1200 });
     expect(remoteViewportForContainer(10, 10, 'desktop')).toEqual({ width: 1280, height: 800 });
-    // A screen asks for its device pixel ratio in quarters, from 1 to 3; a ratio it cannot read asks for 1.
+    // A screen asks for its device pixel ratio in quarters, from 1 to 2 (a 3x phone asks for 2); a ratio it cannot read asks for 1.
     expect([1, 1.5, 2, 2.625, 3.4, 0.5, Number.NaN, Number.POSITIVE_INFINITY].map(remoteScaleForDevice)).toEqual([
-      1, 1.5, 2, 2.75, 3, 1, 1, 1,
+      1, 1.5, 2, 2, 2, 1, 1, 1,
     ]);
     expect(remoteViewportForContainer(Number.NaN, 1, 'responsive')).toBeNull();
     expect(remoteCanvasPoint({ left: 10, top: 10, width: 100, height: 50 }, 200, 100, 200, -2)).toEqual({
