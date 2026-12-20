@@ -3,46 +3,65 @@ import { milliseconds } from '@ferretry/std';
 import { StateListedNotices } from '../adapters/index.ts';
 import { ferretDialogs } from '../dialogs.ts';
 import { HOOKS_REVIEW_KIND, HooksTrust } from '../lib/hooks-trust.ts';
-import { type WardenContext, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
+import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
-import type { WardenApi } from '../subsystem-types.ts';
 
 function register({
   kernel,
   ferrets,
   machineNotices,
   fleetNow,
-}: Pick<WardenContext, 'kernel' | 'ferrets' | 'machineNotices' | 'fleetNow'>) {
-  // ONE ask per login about Codex's own "Hooks need review" screen (`lib/hooks-trust.ts`). Warden never answers that
-  // screen and never writes a trust mark; a login or a trust it cannot read asks nothing.
+  currentConfig,
+  late,
+}: Pick<WardenContext, 'kernel' | 'ferrets' | 'machineNotices' | 'fleetNow' | 'currentConfig'> & {
+  readonly late: Pick<WardenBindings, 'dialogClear'>;
+}) {
+  // THE ONE PATH for Codex's own "Hooks need review" screen (`lib/hooks-trust.ts`); `080-prompts` skips it entirely. Warden never
+  // answers that screen with a yes and never writes a trust mark. Quiet when Warden is off, as the dialog look is.
+  let isStopped: () => boolean = () => true;
   const trust = new HooksTrust({
-    loginOf: async ferret => (await ferrets.get(ferret as FerretId))?.login,
+    armed: () => !isStopped(),
     notices: machineNotices,
     listed: new StateListedNotices(kernel.state),
     journal: (type, data) => kernel.log.info(type, data),
   });
-  const hooksSeen = (ferret: string): void => {
-    if (ferret !== '') void trust.seen(ferret).catch(() => undefined);
-  };
-  const port: Partial<WardenApi> = {
-    hookReported: ferret => void trust.reported(ferret).catch(() => undefined),
-  };
 
-  // A ferret you drive is never pressed on this screen, so it stands: its own look finds it.
   const look = async (): Promise<void> => {
-    for (const watched of await ferretDialogs(ferrets, fleetNow))
-      if (watched.dialog.kind === HOOKS_REVIEW_KIND) hooksSeen(watched.sessionId);
+    const enabled = (await currentConfig()).enabled;
+    const watched = enabled
+      ? (await ferretDialogs(ferrets, fleetNow)).filter(each => each.dialog.kind === HOOKS_REVIEW_KIND)
+      : [];
+    const screens = await Promise.all(
+      watched.map(async each => ({
+        ferret: each.sessionId,
+        login: (await ferrets.get(each.sessionId as FerretId).catch(() => undefined))?.login,
+        autonomous: each.mode === 'auto',
+      })),
+    );
+    const declinable = new Set(await trust.look(screens));
+    // A ferret you drive is never pressed on this screen. An autonomous one is declined only once its login's ask stands.
+    const toDecline = watched.filter(each => declinable.has(each.sessionId));
+    if (toDecline.length > 0 && !isStopped()) await late.dialogClear.clear(toDecline);
   };
 
   return {
-    bindings: { hooksSeen },
-    port,
+    bindings: {},
     lifecycleOrder: 98,
-    arm: (stopped: () => boolean) => ({
-      stopTick: kernel.clock.every(milliseconds(WARDEN_DIALOG_TICK_SECONDS * 1000), () => {
-        if (!stopped()) void look().catch(() => undefined);
-      }),
-    }),
+    arm: (stopped: () => boolean) => {
+      isStopped = stopped;
+      let looking = false;
+      return {
+        stopTick: kernel.clock.every(milliseconds(WARDEN_DIALOG_TICK_SECONDS * 1000), () => {
+          if (stopped() || looking) return;
+          looking = true;
+          void look()
+            .catch(error => kernel.log.warn('warden: a hooks trust look failed', { error: String(error) }))
+            .finally(() => {
+              looking = false;
+            });
+        }),
+      };
+    },
   };
 }
 

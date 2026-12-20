@@ -285,6 +285,8 @@ export function harness(
     readonly redact?: (text: string) => string;
     /** The stuck ladder (steps 3 and 4), when a test is about one. */
     readonly ladder?: WardenStuckLadder;
+    /** The outage gate: whether the internet is down. The port is absent unless a test sets it. */
+    readonly offline?: () => Promise<boolean>;
     /** Make one remedy throw. */
     readonly remedyFails?: string;
     /** What Mailbox says of a reflex nudge; `false`: the remedy has no receipt to give (the plain nudge is used). */
@@ -552,6 +554,7 @@ export function harness(
       },
     },
     ...(options.ladder === undefined ? {} : { ladder: options.ladder }),
+    ...(options.offline === undefined ? {} : { offline: options.offline }),
     nowMs: () => options.now?.() ?? NOW,
     capabilities: () => {
       capability += 1;

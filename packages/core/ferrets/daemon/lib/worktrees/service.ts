@@ -95,6 +95,9 @@ const SESSION_TERMINAL_STATUS = {
 
 /** One session, reduced to the two things a worktree decision may consider. */
 export interface WorktreeSessionFact {
+  readonly mode?: 'auto' | 'interactive';
+  readonly birth?: 'person' | 'agent' | 'daemon';
+  readonly machine?: string;
   readonly id: string;
   readonly cwd: string;
   readonly status: SessionStatus;
@@ -355,14 +358,18 @@ export class ManagedWorktreeService {
     path: string,
     currentWorkingDirectory?: string,
     readOnly = false,
+    automaticTrash = false,
   ): Promise<WorktreeRemovalDecision> {
-    return await this.runExclusive(async () => await this.#checkRemoval(path, currentWorkingDirectory, readOnly));
+    return await this.runExclusive(
+      async () => await this.#checkRemoval(path, currentWorkingDirectory, readOnly, automaticTrash),
+    );
   }
 
   async #checkRemoval(
     path: string,
     currentWorkingDirectory?: string,
     readOnly = false,
+    automaticTrash = false,
   ): Promise<WorktreeRemovalDecision> {
     const { managed, managedRoot } = await this.#live(path, !readOnly);
     const [sessions, terminalRoots] = await Promise.all([this.#sessionFacts(), this.terminals.roots()]);
@@ -375,6 +382,7 @@ export class ManagedWorktreeService {
         ...(currentWorkingDirectory === undefined ? {} : { currentWorkingDirectory }),
       }),
       reviewIdentity: readOnly,
+      automaticTrash,
     });
     return examined.decision;
   }
@@ -525,6 +533,8 @@ export class ManagedWorktreeService {
       ...(request.group === undefined ? {} : { group: request.group }),
       base: request.base,
       onPlanned: async plan => {
+        if ((await this.registry.read()).worktrees.some(row => row.path === plan.path && !row.removedAt))
+          throw new WorktreeError('destination_exists', 'a live or trashed checkout already reserves this path');
         await this.registry.write(state =>
           withManagedWorktreeIntent(state, managedWorktreeIntent(plan, this.clock.nowIso(), owner)),
         );
@@ -625,7 +635,11 @@ export class ManagedWorktreeService {
         `the worktree at ${path} was already removed at ${managed.removedAt}`,
       );
     }
-    if (isRemovalInterrupted(managed) || state.intents.some(intent => intent.path === path))
+    if (
+      managed.trash !== undefined ||
+      isRemovalInterrupted(managed) ||
+      state.intents.some(intent => intent.path === path)
+    )
       throw new WorktreeError(
         'unsafe_remove',
         'the path has an unresolved ownership or removal intent; only recovery may act on it',

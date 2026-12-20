@@ -1,6 +1,7 @@
 /**
- * The internet-down rule (design: machine › Case 17), as pure functions: what a network sign looks like, when two of them
- * are an outage, which host a ferret's harness talks to, and which ferrets get their one pick-up and in what order.
+ * The internet-down rule (design: machine › Case 17), as pure functions: how two probe answers make one verdict, when two
+ * failed turns are a sign of an outage, the silence a ferret is owed back after one, and which ferrets get their one
+ * pick-up.
  */
 import type { Outage } from '../../contract/outages.ts';
 
@@ -13,56 +14,32 @@ export const NETWORK_SIGN_WINDOW_MS = 60_000;
 /** A test this young is the answer; an older one is run again. */
 export const TEST_FRESH_MS = 30_000;
 
-/** How long one provider host has to answer before it counts as failed at the connection. */
+/** How long one provider host has to answer before the probe reads as unclear. */
 export const PROBE_TIMEOUT_MS = 5_000;
+
+/** The most one test may take, whatever its probes do: after this the answer is `unknown`. */
+export const VERDICT_BOUND_MS = 6_000;
 
 /** The most ferrets one pick-up batch continues (one batch per 30 s tick). */
 export const PICKUP_BATCH = 3;
 
-/** A ferret's last model output this long after the outage began is progress: it was not cut by it. */
-export const PROGRESS_SLACK_MS = 60_000;
+/** How long after an outage ended a ferret may still be picked up (the ordinary ladder takes over after that). */
+export const PICKUP_WINDOW_MS = 30 * 60_000;
 
-const NETWORK_SIGN =
-  /\b(ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT)\b|unable to connect|connection error|fetch failed|network (?:error|is unreachable)|getaddrinfo|stream disconnected before completion/iu;
+/** What one probe of one host found: it replied with anything, it failed at the connection (refused, no such name), or it proved nothing. */
+export type Reach = 'answered' | 'failed' | 'unclear';
 
-/** One transcript log line that is an error record (`<role>/error: <code>: <message>`), with its text after the colon. */
-const ERROR_LINE = /^(?:\[[0-9:]+\] )?\w+\/error: (.*)$/u;
-const TURN_LINE = /^(?:\[[0-9:]+\] )?\w+\/turn: (\w+)$/u;
-const EVENT_LINE = /^(?:\[[0-9:]+\] )?\w+\/\w+: /u;
+export type Online = 'online' | 'offline' | 'unknown';
 
-/** The newest events of a rendered transcript log, one string per event (continuation lines joined to their event). */
-function events(log: string): readonly string[] {
-  const out: string[] = [];
-  for (const line of log.split('\n')) {
-    if (EVENT_LINE.test(line) || out.length === 0) out.push(line);
-    else out[out.length - 1] += `\n${line}`;
-  }
-  return out;
-}
+/** Any reply from any host is online; every host failing at the connection is offline; anything else proves nothing. */
+export const verdictOf = (answers: readonly Reach[]): Online =>
+  answers.includes('answered')
+    ? 'online'
+    : answers.length > 0 && answers.every(a => a === 'failed')
+      ? 'offline'
+      : 'unknown';
 
-/** Whether the log holds an error record that names a network failure. */
-export function hasNetworkSign(log: string): boolean {
-  return events(log).some(event => {
-    const error = ERROR_LINE.exec(event.split('\n')[0] ?? '');
-    return error !== null && NETWORK_SIGN.test(error[1] ?? '');
-  });
-}
-
-/**
- * Whether the turn ended in a way that only an outage explains: the NEWEST event is a network error (Claude), or the
- * newest turn marker is `started` with no end after it (Codex). Anything else is not provable, so no pick-up.
- */
-export function endedDisorderly(log: string): boolean {
-  const all = events(log).filter(event => event.trim() !== '');
-  const newest = all.at(-1);
-  if (newest === undefined) return false;
-  const error = ERROR_LINE.exec(newest.split('\n')[0] ?? '');
-  if (error !== null) return NETWORK_SIGN.test(error[1] ?? '');
-  const marker = all.findLast(event => TURN_LINE.test(event.split('\n')[0] ?? ''));
-  return marker !== undefined && TURN_LINE.exec(marker.split('\n')[0] ?? '')?.[1] === 'started';
-}
-
-/** Two DIFFERENT ferrets seen with a network sign inside {@link NETWORK_SIGN_WINDOW_MS}: the one trigger from transcripts. */
+/** Two DIFFERENT ferrets seen with a network sign inside {@link NETWORK_SIGN_WINDOW_MS}: the one trigger. Only the last minute is kept. */
 export class NetworkWitness {
   private readonly seen = new Map<string, number>();
 
@@ -74,57 +51,65 @@ export class NetworkWitness {
   }
 }
 
-/** The provider host a ferret's harness talks to (its own fact, `HarnessFacts.apiHost`); none known = no test (the machine acts as before). */
-export const providerHostsOf = (apiHost: string | undefined): readonly string[] =>
-  apiHost === undefined ? [] : [apiHost];
-
 /** The outage still open (no good test since it began), if any. */
 export const openOutage = (outages: readonly Outage[]): Outage | undefined =>
   outages.findLast(o => o.until === undefined);
 
+/** The outages with a new open one, or the SAME array when one is already open. */
 export const beginOutage = (outages: readonly Outage[], nowMs: number): readonly Outage[] =>
   openOutage(outages) === undefined ? [...outages, { since: nowMs, pickedUp: [] }].slice(-OUTAGES_KEPT) : outages;
 
+/** The outages with the open one ended, or the SAME array when none is open. */
 export const endOutage = (outages: readonly Outage[], nowMs: number): readonly Outage[] =>
-  outages.map(o => (o.until === undefined ? { ...o, until: Math.max(nowMs, o.since) } : o));
+  openOutage(outages) === undefined
+    ? outages
+    : outages.map(o => (o.until === undefined ? { ...o, until: Math.max(nowMs, o.since) } : o));
 
-export const markPickedUp = (
-  outages: readonly Outage[],
-  since: number,
-  ferrets: readonly string[],
-): readonly Outage[] =>
-  outages.map(o => (o.since === since ? { ...o, pickedUp: [...new Set([...o.pickedUp, ...ferrets])] } : o));
+/** The outages with `ferret` marked as picked up for the outage that began at `since`, or the SAME array when it already was. */
+export const markPickedUp = (outages: readonly Outage[], since: number, ferret: string): readonly Outage[] =>
+  outages.some(o => o.since === since && !o.pickedUp.includes(ferret))
+    ? outages.map(o => (o.since === since ? { ...o, pickedUp: [...o.pickedUp, ferret] } : o))
+    : outages;
+
+/** When the last outage ended: a ferret's silence starts no earlier than this, so nothing is due the moment the network returns. */
+export const silenceFloorOf = (outages: readonly Outage[]): number | undefined =>
+  outages.reduce<number | undefined>(
+    (floor, o) => (o.until === undefined ? floor : Math.max(floor ?? Number.NEGATIVE_INFINITY, o.until)),
+    undefined,
+  );
+
+/** Mailbox's idempotency key for one ferret's pick-up of one outage: the same key twice is one message, across restarts. */
+export const pickupSendId = (outage: Outage, ferret: string): string => `outage-${String(outage.since)}-${ferret}`;
 
 /** What a pick-up needs to know of one ferret, all read just now. */
 export interface PickupCandidate {
   readonly id: string;
-  readonly lead: boolean;
   readonly autonomous: boolean;
-  readonly alive: boolean;
+  /** Stopped, or finished (it said `signal done`). */
+  readonly ended: boolean;
+  /** Whether its current launch started after the outage began. */
+  readonly relaunched: boolean;
   /** When its model last wrote, or `undefined` when that could not be read. */
   readonly lastProgressMs: number | undefined;
-  /** Whether its turn ended in a way only the outage explains ({@link endedDisorderly}). */
-  readonly disorderly: boolean;
 }
 
 /** Why a ferret is not picked up; `undefined` = it is owed one. Anything not proved is a refusal. */
 export function pickupRefusal(outage: Outage, c: PickupCandidate): string | undefined {
   if (outage.pickedUp.includes(c.id)) return 'it already got its pick-up for this outage';
   if (!c.autonomous) return 'it is a ferret a person drives';
-  if (!c.alive) return 'it is not alive';
+  if (c.ended) return 'it is stopped or finished';
+  if (c.relaunched) return 'its current launch began after the outage did';
   if (c.lastProgressMs === undefined) return 'when it last made progress could not be read';
-  if (c.lastProgressMs > outage.since + PROGRESS_SLACK_MS) return 'it made progress after the outage began';
-  if (!c.disorderly) return 'its turn did not end in a way the outage explains';
+  if (c.lastProgressMs >= outage.since) return 'it made progress after the outage began';
   return undefined;
 }
 
-/** The ferrets owed a pick-up, leads first, then in id order. */
-export function pickupOrder(outage: Outage, candidates: readonly PickupCandidate[]): readonly string[] {
-  return candidates
+/** The ferrets owed a pick-up, in id order. */
+export const pickupOrder = (outage: Outage, candidates: readonly PickupCandidate[]): readonly string[] =>
+  candidates
     .filter(c => pickupRefusal(outage, c) === undefined)
-    .toSorted((a, b) => Number(b.lead) - Number(a.lead) || a.id.localeCompare(b.id))
-    .map(c => c.id);
-}
+    .map(c => c.id)
+    .toSorted();
 
 /** The milliseconds of `[fromMs, toMs)` the outages cover (an open outage counts to `nowMs`). */
 export function downMsBetween(outages: readonly Outage[], fromMs: number, toMs: number, nowMs: number): number {

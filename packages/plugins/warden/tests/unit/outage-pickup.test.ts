@@ -2,43 +2,46 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { Outage } from '../../contract/outages.ts';
 import type { OutageStore } from '../../daemon/lib/connectivity.ts';
-import { PICKUP_BATCH, type PickupCandidate } from '../../daemon/lib/outage.ts';
-import { OutagePickup, PICKUP_WINDOW_MS, PICKUP_WORD } from '../../daemon/lib/outage-pickup.ts';
+import { PICKUP_BATCH, PICKUP_WINDOW_MS, type PickupCandidate } from '../../daemon/lib/outage.ts';
+import { OutagePickup, type PickupDelivery } from '../../daemon/lib/outage-pickup.ts';
 
 const SINCE = 10_000;
-const cut = (id: string, lead = false): PickupCandidate => ({
+const cut = (id: string): PickupCandidate => ({
   id,
-  lead,
   autonomous: true,
-  alive: true,
+  ended: false,
+  relaunched: false,
   lastProgressMs: SINCE - 1,
-  disorderly: true,
 });
 
-function world(candidates: readonly PickupCandidate[], holds: Record<string, string> = {}) {
+function world(ids: readonly string[], deliveries: Record<string, PickupDelivery | 'throw'> = {}) {
   let saved: readonly Outage[] = [{ since: SINCE, until: SINCE + 5_000, pickedUp: [] }];
   let now = SINCE + 6_000;
+  let armed = true;
   const sent: string[] = [];
   const journal: string[] = [];
-  const fail = { write: false, read: false, nudge: false };
+  const fail = { write: false, read: false };
   const outages: OutageStore = {
     read: async () => {
       if (fail.read) throw new Error('unreadable');
       return saved;
     },
-    write: async next => {
+    update: async change => {
       if (fail.write) throw new Error('unwritable');
-      saved = next;
+      saved = change(saved);
+      return saved;
     },
   };
   const pickup = new OutagePickup({
     outages,
-    candidates: async () => candidates,
-    held: async id => holds[id],
-    nudge: async (id, message) => {
-      if (fail.nudge) throw new Error('refused');
-      sent.push(`${id}:${message}`);
+    candidates: async () => ids.map(cut),
+    deliver: async (ferret, sendId) => {
+      const answer = deliveries[ferret] ?? 'sent';
+      if (answer === 'throw') throw new Error('refused');
+      if (answer === 'sent') sent.push(`${ferret}:${sendId}`);
+      return answer;
     },
+    armed: () => armed,
     nowMs: () => now,
     journal: type => void journal.push(type),
   });
@@ -48,82 +51,123 @@ function world(candidates: readonly PickupCandidate[], holds: Record<string, str
     journal,
     fail,
     saved: () => saved,
-    setNow: (n: number) => {
-      now = n;
-    },
-    setSaved: (o: Outage[]) => {
-      saved = o;
+    set: (change: { now?: number; armed?: boolean; outages?: readonly Outage[] }) => {
+      if (change.now !== undefined) now = change.now;
+      if (change.armed !== undefined) armed = change.armed;
+      if (change.outages !== undefined) saved = change.outages;
     },
   };
 }
 
 describe('the pick-up after an outage', () => {
-  it('should continue each cut ferret once, leads first, a batch at a time', async () => {
-    const w = world([cut('d'), cut('c'), cut('b'), cut('a', true), cut('e')]);
-    should(await w.pickup.batch()).equal(PICKUP_BATCH);
-    should(w.sent).eql([`a:${PICKUP_WORD}`, `b:${PICKUP_WORD}`, `c:${PICKUP_WORD}`]);
+  it('should send each cut ferret ONE word under a stable send id, and mark it after', async () => {
+    const w = world(['f1', 'f2']);
     should(await w.pickup.batch()).equal(2);
-    should(w.sent.slice(3)).eql([`d:${PICKUP_WORD}`, `e:${PICKUP_WORD}`]);
+    should(w.sent).eql([`f1:outage-${SINCE}-f1`, `f2:outage-${SINCE}-f2`]);
+    should(w.saved()[0]?.pickedUp).eql(['f1', 'f2']);
     should(await w.pickup.batch()).equal(0);
-    should(w.saved()[0]?.pickedUp).eql(['a', 'b', 'c', 'd', 'e']);
+    should(w.sent).have.length(2);
   });
 
-  it('should never type into a screen a person holds, and try that ferret again later', async () => {
-    const w = world([cut('a'), cut('b')], { a: 'someone has its own screen open' });
+  it('should settle a few at a time', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    const w = world(ids);
+    should(await w.pickup.batch()).equal(PICKUP_BATCH);
+    should(await w.pickup.batch()).equal(2);
+    should(w.sent).have.length(5);
+  });
+
+  it('should try a ferret that could not be told yet again on the next tick, and the others go on', async () => {
+    const w = world(['held', 'free'], { held: 'later' });
     should(await w.pickup.batch()).equal(1);
-    should(w.sent).eql([`b:${PICKUP_WORD}`]);
-    should(w.journal).eql(['warden.pickup_held']);
-    should(w.saved()[0]?.pickedUp).eql(['b']);
+    should(w.sent).eql([`free:outage-${SINCE}-free`]);
+    should(w.saved()[0]?.pickedUp).eql(['free']);
+    should(w.journal).eql(['warden.pickup_later']);
   });
 
-  it('should send nothing twice when the daemon restarts: the mark is stored before the word', async () => {
-    const w = world([cut('a')]);
-    w.fail.nudge = true;
-    await w.pickup.batch();
-    should(w.journal).eql(['warden.pickup_failed']);
-    should(w.saved()[0]?.pickedUp).eql(['a']);
-    w.fail.nudge = false;
+  it('should settle a ferret that is no longer owed, without sending', async () => {
+    const w = world(['gone'], { gone: 'not-owed' });
+    should(await w.pickup.batch()).equal(1);
+    should(w.sent).eql([]);
+    should(w.saved()[0]?.pickedUp).eql(['gone']);
+  });
+
+  it('should keep retrying until the window after the outage ended has passed, then stop', async () => {
+    const w = world(['held'], { held: 'later' });
+    should(await w.pickup.batch()).equal(0);
+    w.set({ now: SINCE + 5_000 + PICKUP_WINDOW_MS });
+    should(await w.pickup.batch()).equal(0);
+    should(w.journal).eql(['warden.pickup_later', 'warden.pickup_later']);
+    w.set({ now: SINCE + 5_000 + PICKUP_WINDOW_MS + 1 });
+    should(await w.pickup.batch()).equal(0);
+    should(w.journal).have.length(2);
+  });
+
+  it('should do nothing for an open outage, or before any', async () => {
+    const w = world(['f1']);
+    w.set({ outages: [{ since: SINCE, pickedUp: [] }] });
+    should(await w.pickup.batch()).equal(0);
+    w.set({ outages: [] });
     should(await w.pickup.batch()).equal(0);
     should(w.sent).eql([]);
   });
 
-  it('should send nothing when the mark cannot be stored', async () => {
-    const w = world([cut('a')]);
+  it('should send nothing once the feature is disarmed, before or between ferrets', async () => {
+    const w = world(['f1']);
+    w.set({ armed: false });
+    should(await w.pickup.batch()).equal(0);
+    should(w.sent).eql([]);
+    const between = world(['f1', 'f2']);
+    const first = between.pickup.batch();
+    between.set({ armed: false });
+    await first;
+    should(between.sent.length).be.lessThan(2);
+  });
+
+  it('should send nothing when disarmed while the candidates were being read', async () => {
+    let armed = true;
+    const sent: string[] = [];
+    const pickup = new OutagePickup({
+      outages: {
+        read: async () => [{ since: SINCE, until: SINCE + 1, pickedUp: [] }],
+        update: async change => change([]),
+      },
+      candidates: async () => {
+        armed = false;
+        return [cut('f1')];
+      },
+      deliver: async ferret => {
+        sent.push(ferret);
+        return 'sent';
+      },
+      armed: () => armed,
+      nowMs: () => SINCE + 2,
+      journal: () => undefined,
+    });
+    should(await pickup.batch()).equal(0);
+    should(sent).eql([]);
+  });
+
+  it('should send the SAME id again when the mark did not land, never a second message', async () => {
+    const w = world(['f1']);
     w.fail.write = true;
     should(await w.pickup.batch()).equal(0);
-    should(w.sent).eql([]);
+    w.fail.write = false;
+    should(await w.pickup.batch()).equal(1);
+    should(w.sent).eql([`f1:outage-${SINCE}-f1`, `f1:outage-${SINCE}-f1`]);
     should(w.journal).eql(['warden.pickup_unreadable']);
   });
 
-  it('should send nothing when the ledger cannot be read', async () => {
-    const w = world([cut('a')]);
+  it('should say so and send nothing when the ledger cannot be read', async () => {
+    const w = world(['f1']);
     w.fail.read = true;
     should(await w.pickup.batch()).equal(0);
+    should(w.journal).eql(['warden.pickup_unreadable']);
   });
 
-  it('should do nothing while an outage is open, or long after one ended', async () => {
-    const open = world([cut('a')]);
-    open.setSaved([{ since: SINCE, pickedUp: [] }]);
-    should(await open.pickup.batch()).equal(0);
-    const late = world([cut('a')]);
-    late.setNow(SINCE + 5_000 + PICKUP_WINDOW_MS + 1);
-    should(await late.pickup.batch()).equal(0);
-    const none = world([cut('a')]);
-    none.setSaved([]);
-    should(await none.pickup.batch()).equal(0);
-  });
-
-  it('should leave out a ferret that is not proved cut', async () => {
-    const w = world([
-      { ...cut('a'), disorderly: false },
-      { ...cut('b'), autonomous: false },
-    ]);
-    should(await w.pickup.batch()).equal(0);
-  });
-
-  it('should run one batch at a time', async () => {
-    const w = world([cut('a')]);
-    const [first, second] = await Promise.all([w.pickup.batch(), w.pickup.batch()]);
-    should(first + second).equal(1);
+  it('should not run two batches at once', async () => {
+    const w = world(['f1']);
+    const [a, b] = await Promise.all([w.pickup.batch(), w.pickup.batch()]);
+    should(a + b).equal(1);
   });
 });

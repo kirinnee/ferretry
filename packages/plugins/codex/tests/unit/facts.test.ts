@@ -12,7 +12,6 @@ describe('Codex’s facts', () => {
       mcp: { format: 'toml', file: 'config.toml' },
       transcriptFormat: 'codex',
       catalogHalf: 'codex',
-      apiHost: 'api.openai.com',
       historyPool: 'codex',
       paneReportsBackgroundTerminals: true,
       protocol: {

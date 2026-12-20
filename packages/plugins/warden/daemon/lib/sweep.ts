@@ -622,6 +622,8 @@ export interface WardenSweepPorts {
   readonly stuckInbox?: WardenStuckInboxPort;
   /** Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`). Absent: a frozen ferret is only reported, as before. */
   readonly ladder?: WardenStuckLadder;
+  /** THE OUTAGE GATE: whether the internet is down; the revive, the move and a verdict's act skip this sweep. Absent or unknown: they run. */
+  readonly offline?: () => Promise<boolean>;
   /** Jev's checks, one record each, kept beside the reports (`jev-checks.ts`). */
   readonly jevChecks: WardenJevCheckLog;
   /** Wall-clock milliseconds. */
@@ -1597,7 +1599,10 @@ export class WardenSweepService {
     const held = Object.keys(input.state.assignments ?? {}).length > 0;
     if (input.anomalies.length === 0 && queuedBefore.length === 0 && !held) return { state: input.state, spawned: [] };
 
-    const reconciled = await this.reconcileAssignments(input.state, byId, input.config, input.at);
+    // Offline, a finished investigation is neither retired nor acted on: its verdict (a nudge, a resume, a failover proposal) waits.
+    const reconciled = (await this.down())
+      ? { state: input.state }
+      : await this.reconcileAssignments(input.state, byId, input.config, input.at);
     let state = reconciled.state;
     // Off: the reconciliation above still had to happen, and its result is
     // persisted, but nothing new is triaged or spawned.
@@ -2314,6 +2319,8 @@ export class WardenSweepService {
     return next;
   }
 
+  private readonly down = async (): Promise<boolean> => (await this.ports.offline?.().catch(() => false)) === true;
+
   /**
    * Revive what died abnormally, by rule (`revive.ts`): no Jev, no investigation, no spend. Each wave is
    * written as it completes, so a daemon that dies mid-cascade has already spent those cooldowns. A session
@@ -2326,7 +2333,7 @@ export class WardenSweepService {
     nowMs: number,
   ): Promise<{ readonly state: WardenRuntimeState; readonly revived: ReadonlySet<string> }> {
     const service = this.ports.revive;
-    if (service === undefined) return { state, revived: new Set() };
+    if (service === undefined || (await this.down())) return { state, revived: new Set() };
     let next = state;
     try {
       const result = await service.run({ fleet, config, revive: state.revive, nowMs }, async (revive, actions) => {
@@ -2358,7 +2365,7 @@ export class WardenSweepService {
     readonly resumed: ReadonlySet<string>;
   }> {
     const service = this.ports.autoMove;
-    if (service === undefined) return { state, moved: new Set(), resumed: new Set() };
+    if (service === undefined || (await this.down())) return { state, moved: new Set(), resumed: new Set() };
     try {
       // The move ledger is the mover's own, kept under its lock: only what it did is written down here.
       const result = await service.run({ fleet, config, nowMs });

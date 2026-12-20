@@ -504,7 +504,6 @@ describe('POST /v1/warden/run answers a ferret through the projection', () => {
     leave: unreached,
     nudgeSweep: unreached,
     launched: unreached,
-    hookReported: unreached,
     stopping: unreached,
     arm: unreached,
   };

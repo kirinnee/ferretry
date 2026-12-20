@@ -4,6 +4,7 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi, JobKeeperSource } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
+import type { TidyApi } from '@ferretry/plugin-tidy/contract';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -26,6 +27,7 @@ import type {
 
 /** What the warden needs of the rest of the daemon: ports it was handed, and the optional Usage and Board. */
 export interface WardenHost {
+  readonly tidy?: () => Pick<TidyApi, 'trashMergedWorktree'> | undefined;
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
@@ -88,10 +90,10 @@ export interface WardenSubsystem {
   nudgeSweep(trigger: 'turnEnd' | 'question' | 'paneDied'): void;
   /** A ferret was launched (started, resumed, revived, restarted, model switch): its quiet clock starts again now. */
   launched(ferret: string): void;
+  /** A turn of this ferret ended in failure (`turn.ended`): two ferrets' within a minute are one connectivity test. */
+  failedTurn(ferret: string): void;
   /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
   stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
-  /** A hook report of this ferret arrived (`ferret.signal`): Codex runs the hooks on its login, so the trust ask closes. */
-  hookReported(ferret: string): void;
   arm(): () => void;
 }
 
