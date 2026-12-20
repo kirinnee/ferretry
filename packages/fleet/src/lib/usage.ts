@@ -301,8 +301,9 @@ export function statuslineRecordSeconds(usageIntervalSeconds?: number): number {
  * steal from a successor and nothing to leave stuck: a winner killed before it wrote the stamp costs one missed refresh,
  * because the claim is keyed by the minute and the next minute's caller claims again. Every time read from disk or from
  * `date` is validated (digits only, no leading zero, at most ten of them) BEFORE any arithmetic, because `sh` reads `08`
- * as a bad octal number and exits; an invalid stamp counts as none. GAP: a winner frozen between two statements across a
- * minute boundary can start `fy` after a successor did — one extra start, only after such a stall. With no `FY_HOME`,
+ * as a bad octal number and exits; an invalid stamp counts as none. A loser whose `mkdir` failed also skips when the claim has already gone, because the winner removes it only after
+ * writing the new stamp. A claim in the adjacent minute is treated as a held one, so two callers whose clock reads straddle a minute
+ * boundary cannot both win. GAP: a winner frozen for over a minute between two statements can start `fy` after a successor did — one extra start, only after such a stall. With no `FY_HOME`,
  * `FY_CREDENTIAL` or a readable `date`, or a state directory that cannot be written, there is nothing to claim and `fy` runs
  * every time, as before.
  *
@@ -323,11 +324,11 @@ export function claudeStatuslineCommand(binary: string, ownCommand?: string, usa
     // young: the clock moved back. A few seconds ahead is only a session whose date ran just before the winner's.
     `w() { t=$(cat "$s.stamp" 2>/dev/null); case "$t" in ""|0*|*[!0-9]*|???????????*) t=0;; esac; [ $((n-t)) -lt ${seconds} ] && [ $((t-n)) -lt ${STATUSLINE_CLOCK_SKEW_SECONDS} ]; }`,
     `if [ -n "$s" ]; then w && ${skip}`,
-    // The claim names the stamp value it replaces and the minute: a competitor that saw the same stamp loses, and a claim from a killed winner expires with its minute.
+    // The claim names the stamp value it replaces and the minute: a competitor that saw the same stamp loses, and a claim from a killed winner expires with its minute. A claim in the minute before or after is a competitor whose clock read straddled a minute boundary: back off (a missed refresh at worst, never two starts).
     `o=$t; c="$s.g.$o.$((n/${STATUSLINE_CLAIM_SECONDS}))"`,
-    `if mkdir "$c" 2>/dev/null; then w && { rmdir "$c"; ${skip}; }; echo "$n" > "$s.stamp.$$" 2>/dev/null && mv -f "$s.stamp.$$" "$s.stamp" 2>/dev/null && rm -rf "$s".g."$o".*; rm -f "$s.stamp.$$"`,
-    // A held claim means another caller is starting fy: run only the own command. No claim and no way to make one (state directory unwritable): run fy every time.
-    `elif [ -d "$c" ]; then ${skip}`,
+    `if mkdir "$c" 2>/dev/null; then w && { rmdir "$c"; ${skip}; }; if [ -d "$s.g.$o.$((n/${STATUSLINE_CLAIM_SECONDS}-1))" ] || [ -d "$s.g.$o.$((n/${STATUSLINE_CLAIM_SECONDS}+1))" ]; then rmdir "$c"; ${skip}; fi; echo "$n" > "$s.stamp.$$" 2>/dev/null && mv -f "$s.stamp.$$" "$s.stamp" 2>/dev/null && rm -rf "$s".g."$o".*; rm -f "$s.stamp.$$"`,
+    // A held claim means another caller is starting fy: run only the own command. The holder may have finished and removed it between our mkdir and this test, but it removes it only AFTER writing the new stamp, so a claim that is gone and a stamp that is fresh mean the same: skip. No claim, no fresh stamp and no way to make one (state directory unwritable): run fy every time.
+    `elif [ -d "$c" ] || w; then ${skip}`,
     `fi; fi`,
     `exec ${chained}`,
   ].join('; ');

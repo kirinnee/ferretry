@@ -214,6 +214,37 @@ describe('claudeStatuslineCommand as a shell script', () => {
     should(readFileSync(stamp(), 'utf8').trim()).not.equal(String(old));
   });
 
+  it('should not start fy when its claim failed because a winner held it and had finished and removed it before the test (the claim is gone, the stamp is fresh)', () => {
+    // Arrange: mkdir loses to a peer that has meanwhile written the new stamp and removed its claim.
+    const command = claudeStatuslineCommand('fy');
+    stampedAgo(120);
+    shim('mkdir', `echo ${now()} > '${stamp()}'; exit 1`);
+
+    // Act
+    const result = run(command, known());
+
+    // Assert
+    should(result.status).equal(0);
+    should(starts()).have.length(0);
+  });
+
+  it('should back off for a claim in the adjacent minute (a competitor whose clock read straddled a minute boundary)', () => {
+    // Arrange: a peer claimed the same stamp one minute before or after any minute this caller may be in.
+    const command = claudeStatuslineCommand('fy');
+    stampedAgo(120);
+    const replaced = readFileSync(stamp(), 'utf8').trim();
+    const minute = Math.floor(now() / 60);
+    mkdirSync(claimFor(replaced, minute - 1));
+    mkdirSync(claimFor(replaced, minute + 2));
+
+    // Act
+    run(command, known());
+
+    // Assert
+    should(starts()).have.length(0);
+    should(claims()).have.length(2);
+  });
+
   it('should never remove a claim it did not make, so a peer in flight keeps its start exclusive', () => {
     // Arrange: a peer holds the claim on the stamp that is current for everybody (it has not written its stamp yet).
     const command = claudeStatuslineCommand('fy');
