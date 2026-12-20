@@ -172,6 +172,8 @@ const viewports = new Map<string, Viewport>();
 const pointers = new Map<string, PointerPosition>();
 const screencasts = new Map<string, CDPSession>();
 const heldFrames = new Map<number, HeldFrame>();
+import { appendFileSync as dbgAppend } from 'node:fs';
+const dbg = (message: string) => dbgAppend('/tmp/a2dbg.log', `${String(Date.now() % 100000)} ${message}\n`);
 const castEpochs = new Map<string, number>();
 const framesInFlight = new Set<string>();
 const castListeners = new Map<string, (event: CaptureFrameEvent) => void>();
@@ -187,6 +189,7 @@ const sharp = new SharpSettle({
   take: async id => await capture.sharpFrame(targetPage(id)),
   send: (id, pixels) => {
     const viewport = viewports.get(id);
+    dbg('SEND sharp');
     if (viewport === undefined || viewport.scale === undefined) return;
     send({
       type: 'screencast-frame',
@@ -199,6 +202,7 @@ const sharp = new SharpSettle({
   },
   recheck: (id, epoch) => {
     const held = echoed.get(id);
+    dbg(`RECHECK held=${String(held !== undefined)}`);
     echoed.delete(id);
     if (held === undefined || castEpochs.get(id) !== epoch || screencasts.get(id) !== held.session) return;
     deliver(held.event, held.session, held.page, epoch, true);
@@ -1025,7 +1029,9 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
     // Any event but the echo of a sharp shot means the page is moving: a sharp picture waits for quiet, and one being taken is dropped.
     // The echo is acknowledged and kept, the last one only: one look at it is owed when the window ends (`SharpSettle`), because a
     // change the page made by itself inside the window arrives as nothing else.
-    if (sharp.arrived(id)) {
+    const echo = sharp.arrived(id);
+    dbg(`EVENT echo=${String(echo)}`);
+    if (echo) {
       acknowledge(session, event);
       echoed.set(id, { event, session, page });
       return;
@@ -1074,6 +1080,7 @@ function deliver(
   framesInFlight.add(flight);
   void frame(event, session, page, epoch, acknowledged)
     .catch(() => {
+      dbg(`WITHHELD ack=${String(acknowledged)}`);
       // A failed inspection/paint drops the pixels. Acknowledge so a later safe frame can still arrive.
       if (!acknowledged) acknowledge(session, event);
       rearm.withheld(page, id, epoch);
@@ -1116,10 +1123,12 @@ async function frame(
   if (soft && lastSoft.get(id) === pixels) {
     // The page repainted the same picture (a redraw nobody asked for): nothing to send, and a sharp picture already shown stays.
     sharp.unchanged(id, epoch);
+    dbg(`UNCHANGED ack=${String(acknowledged)}`);
     if (!acknowledged) acknowledge(session, event);
     return;
   }
   if (soft) lastSoft.set(id, pixels);
+  dbg(`SEND 1x ack=${String(acknowledged)}`);
   if (!acknowledged) {
     frameSerial += 1;
     heldFrames.set(frameSerial, { session, cdpSessionId: event.sessionId });
