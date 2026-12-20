@@ -684,6 +684,69 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     should((await service.status('s2')).pages.map(page => page.name)).deepEqual(['docs']);
   });
 
+  it('should keep a popup a person opened from a page they took over when the ferret ends', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
+    const screen = await attach(service, 's1');
+    // The person's own input on the taken-over page opens a popup.
+    const originalInput = tabs.automation.dispatchInput;
+    Object.assign(tabs.automation, {
+      dispatchInput: async (id: string, input: never) => {
+        await originalInput(id, input);
+        tabs.pages.push({ id: 'pop-owner', url: 'https://pop.test/owner', title: '', openerId: id });
+      },
+    });
+    await service.dispatchHumanInput('s1', { kind: 'key', type: 'keyDown', key: 'a' } as never, screen.viewer);
+
+    await service.endSession('s1', undefined, { held: async pageId => pageId === app.id });
+
+    const left = (await tabs.automation.location()).pages.map(page => page.id);
+    should(left).containEql(app.id);
+    should(left).containEql('pop-owner');
+  });
+
+  it('should keep a popup of a taken-over page whose cause cannot be told', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
+    tabs.pages.push({ id: 'pop-unknown', url: 'https://pop.test/u', title: '', openerId: app.id });
+
+    await service.endSession('s1', undefined, { held: async pageId => pageId === app.id });
+
+    should((await tabs.automation.location()).pages.map(page => page.id)).containEql('pop-unknown');
+  });
+
+  it('should close a popup a ferret action opened when its opener closed before the ferret ended', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
+    const originalClick = tabs.automation.click;
+    Object.assign(tabs.automation, {
+      click: async (id: string, ...rest: never[]) => {
+        tabs.pages.push({ id: 'pop-ferret', url: 'https://pop.test/f', title: '', openerId: id });
+        return await (originalClick as (...args: unknown[]) => Promise<never>)(id, ...rest);
+      },
+    });
+    await service.actOnPage('s1', app.id, { action: 'click', selector: 'a' });
+    // The opener goes first; the popup is still the session's.
+    await service.closePage('s1', app.id);
+    should(service.ownsId('s1', 'pop-ferret')).equal(true);
+
+    await service.endSession('s1', undefined, { held: async () => false });
+
+    should((await tabs.automation.location()).pages.map(page => page.id)).not.containEql('pop-ferret');
+    should((await service.status('s1')).pages).deepEqual([]);
+  });
+
+  it('should close a popup of a ferret page whose opener closed before it was ever listed', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
+    tabs.pages.push({ id: 'pop-late', url: 'https://pop.test/l', title: '', openerId: app.id });
+    await service.closePage('s1', app.id);
+
+    await service.endSession('s1', undefined, { held: async () => false });
+
+    should((await tabs.automation.location()).pages.map(page => page.id)).not.containEql('pop-late');
+  });
+
   it('should keep a page a person took over while the end was waiting for its queue', async () => {
     const { tabs, service } = harness();
     const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });

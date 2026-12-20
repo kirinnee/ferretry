@@ -6,6 +6,15 @@ import type { BrowserAutomation } from './automation.ts';
 import type { PageLifetime } from './lifetime.ts';
 import type { PageObservations } from './observations.ts';
 
+/**
+ * Who caused a page to appear, as the daemon saw it: a ferret's own act (`agent`) or a person's (`person`). `via` names
+ * the page the cause was only INHERITED from — nobody was seen acting on the opener, so the end asks again whether a
+ * person holds that page before it closes this one.
+ */
+export type PageCause =
+  | { readonly by: 'agent'; readonly sessionId: string; readonly via?: string }
+  | { readonly by: 'person' };
+
 /** A timer the composition root owns. */
 export interface BrowserIdleTimer {
   cancel(): void;
@@ -49,6 +58,10 @@ export interface Running {
   readonly names: Map<string, string>;
   /** Page id → who opened it by name. */
   readonly openers: Map<string, SurfaceOpener>;
+  /** Page id → who acted on it last (a ferret's act, a person's input): a popup it opens is that actor's. */
+  readonly acting: Map<string, PageCause>;
+  /** Popup id → who caused it, fixed when it was first listed so it outlives its opener. */
+  readonly causes: Map<string, PageCause>;
   /** Session id → the page that session's own view shows (a call that names no screen): where its toolbar goes. */
   readonly viewed: Map<string, string>;
   /** Page id → viewport. */

@@ -1,5 +1,5 @@
 import { optionalElement, requiredElement, requiredTarget } from './act-target.ts';
-import type { BrowserIdleTimer, Running, Viewer } from './runtime-state.ts';
+import type { BrowserIdleTimer, PageCause, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { PageLifetime } from './lifetime.ts';
 import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
@@ -569,6 +569,16 @@ export class BrowserSessionService implements BrowserSubsystem {
       run,
       viewed,
       async () => {
+        // The doer is the one the daemon attests for the act: a ferret's own, or a person's (device or local toolbar).
+        this.acted(
+          run,
+          viewed,
+          openedBy === undefined
+            ? undefined
+            : openedBy.by === 'agent'
+              ? { by: 'agent', sessionId: openedBy.sessionId }
+              : { by: 'person' },
+        );
         if (!toolbarActLeavesSignIn(action)) this.signIns?.cleared(sessionId, viewed);
         return await this.perform(run, viewed, action);
       },
@@ -615,6 +625,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
       return await this.guarded(guard, run, page.id, async () => {
+        this.acted(run, page.id, { by: 'agent', sessionId });
         // Cleared BEFORE an act that may change who the page signs in, and after ANY act that failed partway (a fill that
         // typed the email and then broke, an Enter that timed out after the page moved): the agent tools put a record
         // back only from what they saw a finished act do.
@@ -729,6 +740,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
       return await this.guarded(guard, run, page.id, async () => {
+        this.acted(run, page.id, { by: 'agent', sessionId });
         let staged: WorkerStagedFile | undefined;
         let result: BrowserPageActionSnapshot;
         if (action.action === 'upload')
@@ -760,6 +772,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
       return await this.guarded(guard, run, page.id, async () => {
+        this.acted(run, page.id, { by: 'agent', sessionId });
         // A script can type or choose an account on any page of the session: who they sign in is no longer known.
         this.signIns?.forget(sessionId);
         const { text, scriptOrigin, ...result } = await run.driver.evaluate(page.id, script);
@@ -800,7 +813,8 @@ export class BrowserSessionService implements BrowserSubsystem {
       if (pages.length === 0) break;
       // Judged before any of this round closes: a popup's opener is gone from the browser's list once it is closed.
       if (ending !== undefined)
-        for (const page of pages) if (this.ferretOwned(run, sessionId, page, ferretsOwn)) ferretsOwn.add(page.id);
+        for (const page of pages)
+          if (await this.ferretCaused(run, sessionId, page, ferretsOwn, ending)) ferretsOwn.add(page.id);
       for (const page of pages) {
         asked.add(page.id);
         // A ferret's end closes the ferret's own pages and nothing a person opened or holds. The takeover is read again
@@ -877,6 +891,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     // A person typing or pressing in the live view (an account tile in a chooser, the "pick the account" hand-off) may be
     // signing someone else in: who the session's pages sign in is no longer known. A move, a wheel or a release is not.
     if (input.kind !== 'mouse' || input.type === 'mousePressed') this.signIns?.forget(sessionId);
+    this.acted(run, pageId, { by: 'person' });
     await run.driver.dispatchInput(pageId, input);
   }
 
@@ -942,6 +957,8 @@ export class BrowserSessionService implements BrowserSubsystem {
         closedOwners: new Map(),
         names: new Map(),
         openers: new Map(),
+        acting: new Map(),
+        causes: new Map(),
         viewed: new Map(),
         viewports: new Map(),
       };
@@ -1063,6 +1080,13 @@ export class BrowserSessionService implements BrowserSubsystem {
   private observe(run: Running, next: BrowserPageSnapshot, before?: number): void {
     if (run.closed) return;
     next = { ...next, pages: next.pages.filter(page => !run.closedPages.has(page.id)) };
+    const fresh = next.pages.filter(page => page.openerId !== undefined && run.seen.get(page.id) === undefined);
+    // A popup's cause is fixed the first time it is listed, while its opener is still known, so closing the opener
+    // later cannot erase it.
+    for (const page of fresh) {
+      const cause = this.causeOf(run, page);
+      if (cause !== undefined && !run.causes.has(page.id)) run.causes.set(page.id, cause);
+    }
     const gone = run.seen.record(next.pages, before);
     for (const page of next.pages) if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());
     // Who owned each is read before any of them is forgotten: a popup is its opener's, and the opener may be gone too.
@@ -1080,6 +1104,12 @@ export class BrowserSessionService implements BrowserSubsystem {
     if (sessionId !== undefined)
       for (const page of run.seen.values())
         if (page.openerId === pageId && !run.owners.has(page.id)) run.owners.set(page.id, sessionId);
+    // And its cause, for the same reason: the opener's records go next.
+    for (const page of run.seen.values()) {
+      if (page.openerId !== pageId || run.causes.has(page.id)) continue;
+      const cause = this.causeOf(run, page);
+      if (cause !== undefined) run.causes.set(page.id, cause);
+    }
     const lifetime = run.lifetimes.get(pageId);
     if (confirmed) run.closedPages.add(pageId);
     lifetime?.end();
@@ -1088,6 +1118,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     run.owners.delete(pageId);
     run.names.delete(pageId);
     run.openers.delete(pageId);
+    run.acting.delete(pageId);
+    run.causes.delete(pageId);
     run.viewports.delete(pageId);
     for (const viewer of [...run.viewers])
       if (viewer.pageId === pageId) {
@@ -1278,19 +1310,47 @@ export class BrowserSessionService implements BrowserSubsystem {
    * Whether the ferret ITSELF opened this page, or a popup of one it opened: the daemon's own opener record, never a claim.
    * A page with no record, or opened by a person, a device or the local admin, is not.
    */
-  private ferretOwned(
+  private async ferretCaused(
     run: Running,
     sessionId: string,
     page: BrowserPageSummary,
     found: ReadonlySet<string>,
-    depth = 0,
-  ): boolean {
+    ending: FerretEnd,
+  ): Promise<boolean> {
+    const cause = this.causeOf(run, page);
+    if (cause !== undefined) {
+      if (cause.by !== 'agent' || cause.sessionId !== sessionId) return false;
+      // Nobody was seen acting on the opener: a person who holds it may have opened this one, so it is left alone.
+      return cause.via === undefined || !(await ending.held(cause.via).catch(() => true));
+    }
+    // Its opener already closed in an earlier round and left no record of who acted: the ferret's own page's popup.
+    return (
+      page.openerId !== undefined && found.has(page.openerId) && !(await ending.held(page.openerId).catch(() => true))
+    );
+  }
+
+  /**
+   * Who caused a page: the cause fixed when it was first listed, who opened it by name, else — for a popup — the one
+   * seen acting on its opener last, else what its opener's own cause was. Never a claim by the page.
+   */
+  private causeOf(run: Running, page: BrowserPageSummary, depth = 0): PageCause | undefined {
+    const fixed = run.causes.get(page.id);
+    if (fixed !== undefined) return fixed;
     const opener = run.openers.get(page.id);
-    if (opener !== undefined) return opener.by === 'agent' && opener.sessionId === sessionId;
-    if (page.openerId === undefined || depth > 8) return false;
-    if (found.has(page.openerId)) return true;
+    if (opener !== undefined)
+      return opener.by === 'agent' ? { by: 'agent', sessionId: opener.sessionId } : { by: 'person' };
+    if (page.openerId === undefined || depth > 8) return undefined;
+    const acted = run.acting.get(page.openerId);
+    if (acted !== undefined) return acted;
     const parent = run.seen.get(page.openerId);
-    return parent !== undefined && this.ferretOwned(run, sessionId, parent, found, depth + 1);
+    const inherited = parent === undefined ? undefined : this.causeOf(run, parent, depth + 1);
+    return inherited?.by === 'agent' ? { ...inherited, via: page.openerId } : inherited;
+  }
+
+  /** Who acted on a page last: a popup it opens is theirs. An act whose doer is not known leaves no claim. */
+  private acted(run: Running, pageId: string, cause: PageCause | undefined): void {
+    if (cause === undefined) run.acting.delete(pageId);
+    else run.acting.set(pageId, cause);
   }
 
   /** Pages that belong to some session (popups included) — what the machine cap counts. */
