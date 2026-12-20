@@ -22,7 +22,7 @@ export function quarantineMethods<S>(
     requireExclusive?: true,
   ) => Promise<void>,
   reverse: typeof forward,
-): Pick<RootHandle, 'quarantineRename' | 'quarantineRestore'> {
+) {
   const move =
     (act: typeof forward): NonNullable<RootHandle['quarantineRename']> =>
     async (from, to, identity, veto, requireExclusive) => {

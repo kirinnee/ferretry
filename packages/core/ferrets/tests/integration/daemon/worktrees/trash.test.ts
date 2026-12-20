@@ -8,8 +8,32 @@ import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
 import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
+import { worktreeProcessInUse } from '../../../../daemon/adapters/worktrees/process-use.ts';
+import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
 
 afterAll(cleanupTempDirectories);
+
+test('real process cwd facts hold only a containing folder and unreadable facts give the declared opinion', async () => {
+  const real = nodeHostFacts({ platform: 'linux' });
+  const cwd = await real.procWorkingDirectory(process.pid);
+  expect(cwd).toBeString();
+  const facts = { ...real, pids: async () => [2147483647, process.pid] };
+  expect(await worktreeProcessInUse(facts, cwd!)).toBe(true);
+  expect(await worktreeProcessInUse(facts, `${cwd!}-neighbor`)).toBe(false);
+  expect(await worktreeProcessInUse(nodeHostFacts({ platform: 'darwin' }), cwd!)).toBe(false);
+  expect(
+    await worktreeProcessInUse(
+      {
+        ...facts,
+        pids: async () => {
+          throw new Error('unreadable process listing');
+        },
+      },
+      cwd!,
+    ),
+  ).toBeUndefined();
+});
+
 async function fixture() {
   const w = await worktreeRouteWorld('retained-trash');
   await Bun.write(
