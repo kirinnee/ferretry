@@ -6,9 +6,12 @@
  *   ?setup=none|done        whether the project's settings file says the setup was finished (default: none)
  *   ?rename=ok|refused      how the daemon answers a rename
  *   ?repos=unscanned|scanning  the record holds no repos (registered, never scanned): the scan finds three / is still walking
+ *   ?loops=broken  the Loops file does not check (the daemon names its first problem)
+ *   ?grants=read  a device that may read but not change what the other domains keep
  *   ?theme=<palette>-<mode>
  */
-import { RouterProvider } from '@ferretry/app/testing/router';
+import { RouterProvider, WithViewPlace } from '@ferretry/app/testing/router';
+import type { ViewPlace } from '@ferretry/app';
 import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
 import { createRoot } from 'react-dom/client';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../../contract/index.ts';
@@ -24,6 +27,17 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const view = params.get('view') ?? 'settings';
 const done = params.get('setup') === 'done';
 const refuseRename = params.get('rename') === 'refused';
+const brokenLoops = params.get('loops') === 'broken';
+const readOnly = params.get('grants') === 'read';
+/** A device that holds the machine's reads but none of its configure grants: every route that changes a file is refused. */
+const readOnlyPlace: ViewPlace = {
+  daemon: 'fake',
+  machine: 'workstation',
+  online: true,
+  authority: () => ({ kind: 'refused', refusal: 'not-granted' }),
+  authorityOf: route => (route.startsWith('GET ') ? { kind: 'open' } : { kind: 'refused', refusal: 'not-granted' }),
+  press: act => act(),
+};
 
 const unscanned = params.get('repos');
 const repoRecords = ['zinc', 'docs', 'infra'].map(path => ({
@@ -93,7 +107,32 @@ const client = scripted({
     return scanJob('done');
   },
   'GET /v1/ferrets': [],
+  // Tools' project-filtered read: names only (a slot's pointer is never drawn).
+  'GET /v1/tools': {
+    packages: [],
+    installs: [
+      {
+        project: { id: PROJECT.id, name: 'nitroso' },
+        tool: 'aws',
+        install: 'work',
+        label: 'aws · work',
+        default: true,
+      },
+      { project: { id: PROJECT.id, name: 'nitroso' }, tool: 'gh', install: 'fake', label: 'gh · fake', default: false },
+    ],
+  },
   'GET /v1/board/projects/:projectId/switch': { projectId: PROJECT.id, on: false, setBy: 'default', setAt: null },
+  // Pulls' watch overview: the PR-alerts panel reads this project's row.
+  'GET /v1/pulls/watch': {
+    projects: [
+      {
+        project: PROJECT.id,
+        watch: true,
+        watchedBy: 'you',
+        notify: { ciFailed: true, approved: true, comment: false },
+      },
+    ],
+  },
   [FILES]: (call: { query?: Readonly<Record<string, string>> }) =>
     answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
   'GET /v1/git-accounts': [{ id: 'github-1', login: 'fake-octocat', keys: { ssh: { id: 1 } } }],
@@ -107,7 +146,16 @@ const client = scripted({
             : '',
           etag: 'e1',
         }
-      : { path: call.query?.path, exists: false, text: '', etag: 'absent' },
+      : brokenLoops && (call.query?.path ?? '').startsWith('loop-projects/')
+        ? {
+            path: call.query?.path,
+            exists: true,
+            text: 'run:\n  minutes: soon\n',
+            etag: 'e2',
+            state: 'invalid',
+            issues: [{ path: 'run.minutes', severity: 'error', message: 'run.minutes must be a number of minutes' }],
+          }
+        : { path: call.query?.path, exists: false, text: '', etag: 'absent' },
   'GET /v1/browser/identities': {
     identities: [
       { identity: 'agent', builtIn: true },
@@ -130,6 +178,10 @@ if (root !== null)
       <RouterProvider>
         {view === 'detail' ? (
           <ProjectDetailPage client={client} daemon="fake" projectId={PROJECT.id} />
+        ) : readOnly ? (
+          <WithViewPlace place={readOnlyPlace}>
+            <ProjectSettingsPage client={client} daemon="fake" projectId={PROJECT.id} />
+          </WithViewPlace>
         ) : (
           <ProjectSettingsPage client={client} daemon="fake" projectId={PROJECT.id} />
         )}

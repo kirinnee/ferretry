@@ -167,6 +167,30 @@ describe('ClaudeTranscriptParser', () => {
     });
   });
 
+  it('should carry a real Claude call as it is: input 148 uncached, cache read 12,992, context the sum', () => {
+    // Anthropic's input_tokens EXCLUDES the cache, so it is already the one meaning (uncached input).
+    const subject = new ClaudeTranscriptParser();
+
+    const actual = subject.parseRecord({
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [],
+        usage: {
+          input_tokens: 148,
+          output_tokens: 30,
+          cache_read_input_tokens: 12_992,
+          cache_creation_input_tokens: 0,
+        },
+      },
+    });
+
+    should(actual.events[0]).containDeep({
+      kind: 'usage',
+      usage: { inputTokens: 148, cachedInputTokens: 12_992, outputTokens: 30, contextTokens: 13_140 },
+    });
+  });
+
   it('should leave the cache-write split absent when the harness records no retention detail', () => {
     // Absent is not zero: a consumer must be able to see that it cannot price this write.
     const subject = new ClaudeTranscriptParser();

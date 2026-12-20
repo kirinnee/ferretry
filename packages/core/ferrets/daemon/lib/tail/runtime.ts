@@ -404,7 +404,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (result.result === 'acked') return result;
     return result.result === 'refused'
       ? { result: 'refused', reason: 'the channel refused the send' }
-      : { result: 'unknown', reason: 'the channel could not confirm the send' };
+      : {
+          result: 'unknown',
+          reason: 'the channel could not confirm the send',
+          ...(result.key === undefined ? {} : { key: result.key }),
+        };
   };
 
   return {

@@ -355,7 +355,7 @@ describe('why a runtime cannot start a ferret', () => {
 
   it('should refuse a model the runtime does not offer, by its catalog or its model set', () => {
     const catalog = runtime({
-      models: { choices: [{ id: 'opus' }], catalog: { id: 'anthropic', customIds: false } },
+      models: { choices: [{ id: 'opus', available: true }], catalog: { id: 'anthropic', customIds: false } },
     });
     should(refusal(catalog, 'opus', facts())).be.undefined();
     should(refusal(catalog, 'haiku', facts())).match({ code: 'model_unavailable' });

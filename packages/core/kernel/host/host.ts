@@ -1038,6 +1038,7 @@ async function bootLocked(
           ? {}
           : { shareCredentials: manifest.permissions.shareCredentials }),
         // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
+        ownerHome: ownerPaths.home,
         hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
         hostAntigravityHome: () => join(ownerPaths.home(), '.gemini', 'antigravity-cli'),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
@@ -1454,9 +1455,8 @@ async function bootLocked(
     bus: {
       subscribe: listener => events.onAny(listener),
       publisher: name => eventPublishers.get(name),
-      // The projection `GET /v1/plugins` answers with: what the caller may discover. With no Gate bound that is the core
-      // pieces only; when Gate IS bound and its projection throws (an undetermined device, a provider error) the answer
-      // is no frame at all: a live feed fails closed, where the plugin list falls back to core.
+      // What `GET /v1/plugins` shows this caller. No Gate: the core pieces only; a Gate projection that throws (undetermined
+      // device, provider error) is no frame at all: a live feed fails closed, where the plugin list falls back to core.
       admits: (request, plugin) => {
         const admission = bound.admission;
         if (admission === undefined) return isCore(plugin);
@@ -1470,6 +1470,7 @@ async function bootLocked(
       frame: (request, name, payload) =>
         name !== ConfigChanged.name || configFrameShown(bound.admission, request, payload, CONFIG_FILE_READ),
     },
+    sync: { hooks },
     snapshot: () => frozen as PostBuildSnapshot,
     switching: {
       manifests: () => manifests,

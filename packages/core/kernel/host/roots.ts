@@ -38,6 +38,7 @@ import type {
   SharedTreeSource,
 } from '../contract/ports.ts';
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
+import { pinnedHome } from './harness-pin.ts';
 import { rootQuarantine, rootRemoval } from './root-removal.ts';
 import {
   readBytesOf,
@@ -118,6 +119,7 @@ import {
   anchorWalk,
   chainFault,
   chainProblem,
+  harnessFileGrant,
   harnessFileRefusal,
   permittedMode,
   renameNamesRefusal,
@@ -1916,6 +1918,8 @@ interface HarnessFileSetup {
   readonly home: string;
   readonly absolutePath: string;
   readonly privateFiles: PrivatePlaces;
+  /** The one path a PINNED plugin (Logins) may open: its folder must really BE the pin's folder and the read walks down from the owner home (`pinnedHome`). */
+  readonly pin?: string;
 }
 
 /**
@@ -1926,7 +1930,7 @@ interface HarnessFileSetup {
  * descriptor holds. Nothing lists the folder, writes, or reaches another name.
  */
 function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
-  const { fs, home, absolutePath, privateFiles } = setup;
+  const { fs, home, absolutePath, privateFiles, pin } = setup;
   const folder = dirname(absolutePath);
   const leaf = basename(absolutePath);
   const noImmutable = async (): Promise<readonly string[]> => [];
@@ -1935,9 +1939,11 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
     const resolved = await resolveChecked(fs, home, folder, true, folder, undefined, privateFiles);
     if (!resolved.ok) return refuse(resolved.error);
     const base = resolved.value.base;
+    // A pinned file is read down ONE descriptor chain from its owner home (`heldFrom`), never by a path a link could redirect.
+    const heldFrom = pin === undefined ? undefined : ((await pinnedHome(fs, pin, base.real)) ?? refuse('link_escape'));
     const full = join(base.real, leaf);
     if (base.fence !== undefined && fencedByName(base.fence, full)) refuse('fenced');
-    return { full, scope: { fs, base, ownerRoot: true, immutable: noImmutable } };
+    return { full, scope: { fs, base, ownerRoot: true, immutable: noImmutable, ...(heldFrom ? { heldFrom } : {}) } };
   };
   const read = async <T>(use: (file: OpenedFile) => Promise<T>): Promise<T> => {
     const { full, scope } = await placed();
@@ -3272,6 +3278,8 @@ export interface RootsOptions {
   readonly shareTrees?: boolean;
   /** The manifest's `permissions.shareCredentials` (`RootsPort.shareCredential`); absent, every mint is refused. */
   readonly shareCredentials?: readonly string[];
+  /** The owner's home (`kernel.paths.home()`), which pins Logins' one `harnessFile` to `<home>/.claude/.credentials.json`; absent: it opens nothing. */
+  readonly ownerHome?: () => string;
   /** The person's own Codex home as the kernel names it (`hostCodexHomeOf`), for a host sign-in; none named: `absent`. */
   readonly hostCodexHome?: () => string | undefined;
   /** The owner's `.gemini/antigravity-cli`, named only by kernel composition, never by a plugin. */
@@ -3467,16 +3475,17 @@ export function rootsPortFor(
       return handle;
     },
     harnessFile: absolutePath => {
+      const grant = harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), options.ownerHome?.());
       const refusal = harnessFileRefusal({
         plugin: layout.plugin,
-        mayHold: mayHoldRoot(layout.plugin, 'harness-home'),
+        ...grant,
         roots: declared,
         names: options.harnessFiles,
         home,
         absolutePath,
       });
       if (refusal !== undefined) throw new RootError(refusal);
-      return harnessFileHandle({ fs, home, absolutePath, privateFiles });
+      return harnessFileHandle({ fs, home, absolutePath, privateFiles, ...(grant.pin ? { pin: grant.pin } : {}) });
     },
     share: async (source: SharedTreeSource) => {
       if (options.shareTrees !== true) return refuseShared('not_permitted');

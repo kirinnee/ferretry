@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import type { TranslatorOutput } from '@ferretry/core-ferrets/contract';
 import { claudeTailImplementation } from '../../../tail/index.ts';
 import { bytesOf, fixtureBytes, line, pane, read, translator, turnOf } from './support.ts';
+import { resolveChannel } from '../../../../runtimes/contract/channel.ts';
+import { CLAUDE_CODE_FACTS } from '../../../daemon/lib/harness/facts.ts';
 
 const kinds = (out: TranslatorOutput): string[] => out.records.map(record => record.kind);
 
@@ -521,6 +523,11 @@ describe('Claude pane', () => {
 });
 
 describe('Claude tail half', () => {
+  it('FT-20 an unsupported protocol choice resolves typed and keeps MCP, without offering a protocol attempt', () => {
+    expect(resolveChannel('protocol', CLAUDE_CODE_FACTS.protocol, true).channel).toBe('typed');
+    expect(claudeTailImplementation.channels).toEqual(['mcp-channel', 'typed']);
+    expect(claudeTailImplementation.channels).not.toContain('app-server');
+  });
   it('offers one translator for the claude-code harness and consumes nothing from a protocol', () => {
     expect<unknown>(claudeTailImplementation).toMatchObject({ half: 'tail', plugin: 'claude-code' });
     // The order a send tries them: the MCP server's push first, typing second.

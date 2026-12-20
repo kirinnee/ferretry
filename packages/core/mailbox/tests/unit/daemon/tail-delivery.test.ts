@@ -124,6 +124,7 @@ describe('the tail send over the channel the daemon already has', () => {
     });
     expect(await delivery.deliver(request('mcp-channel'))).toEqual({
       result: 'unknown',
+      key: 's1',
       reason: 'the channel no longer holds the message, so what became of it is not known',
     });
   });

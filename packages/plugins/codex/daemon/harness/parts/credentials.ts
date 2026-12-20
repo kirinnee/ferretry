@@ -3,7 +3,7 @@ import type { CodexCredentialLinks } from '../../lib/index.ts';
 import type { HarnessPart } from './context.ts';
 
 /** Taking a login's sign-in back out of the ferret homes it was linked into. */
-export const credentialsPart: HarnessPart<'credentials'> = ({ kernel, linked, homeRoot, say }) => {
+export const credentialsPart: HarnessPart<'credentials'> = ({ kernel, linked, homeRoot, say, options }) => {
   /**
    * Takes the login's sign-in out of one ferret's home: the link this plugin made, and a file Codex may have written in
    * its place (a copy of the same sign-in). A FOLDER at the name is left alone. Total: a ferret that never had a link, a
@@ -11,6 +11,7 @@ export const credentialsPart: HarnessPart<'credentials'> = ({ kernel, linked, ho
    * or a token). The next `prepareHome` clears the name again, so a failure here never outlives the next launch.
    */
   const clearCredential = async (ferret: string): Promise<void> => {
+    await options.protocol?.threads.release(ferret as FerretId);
     linked.delete(ferret);
     try {
       const root = homeRoot(ferret as FerretId);

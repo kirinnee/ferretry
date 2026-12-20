@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import type { BusPeer } from '@ferretry/kernel/contract/bus';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { AttemptResult, ChannelKind, TailDelivery } from '../../../contract/index.ts';
+import { SettledEventSchema, settledOf } from '../../../contract/index.ts';
 import { DELIVER_DEADLINE_MS } from '../../../tail/lib/channels.ts';
 import type { TailsApi } from '../../../tail/lib/api.ts';
 import { createTailDeliveryListener } from '../../../tail/lib/delivery.ts';
@@ -72,6 +73,28 @@ async function ledger(rig: Awaited<ReturnType<typeof rigged>>, sendId: string, o
 }
 
 describe('a tail send through the Claude channel and the pane', () => {
+  test('an unknown key survives the channel, tails.settled and the Mailbox contract parser for its later proof', async () => {
+    const side = daemonSide({ channel: 'listening', pane: 'types' });
+    side.delivery.deliver = async () => ({ result: 'unknown', key: 'client-late', reason: 'invented lost answer' });
+    const one = await rigged(side);
+    expect(await ledger(one, 's-late', ['typed', 'mcp-channel'])).toEqual([{ channel: 'typed', result: 'unknown' }]);
+    // This is the shared consumer parser, not a copy of the event shape.
+    const parsed = settledOf(SettledEventSchema.parse(one.rig.settled.at(-1)));
+    expect(parsed).toEqual({
+      sendId: 's-late',
+      n: 1,
+      result: {
+        result: 'unknown',
+        key: 'client-late',
+        reason: 'the channel could not confirm the send',
+      },
+    });
+    expect(one.rig.deliveries.map(event => event.channel)).toEqual(['typed']);
+    one.rig.files.append(FILE, line('u-late', 'hello oak', undefined, 'client-late'));
+    await catchUp();
+    expect(one.rig.proofs).toEqual([{ ferretId: 'oak', key: 'client-late', recordId: 'u-late', via: 'transcript' }]);
+  });
+
   test('a channel send reaches the channel server and is proved by the wrapper send id', async () => {
     const side = daemonSide({ channel: 'listening', pane: 'types' });
     const one = await rigged(side);
