@@ -81,6 +81,10 @@ describe('CiRunPage', () => {
     expect(logs.length).toBe(3);
     expect(logs[0]?.getAttribute('rel')).toContain('noopener');
     expect(logs[0]?.textContent).toContain('for lint');
+    // The link is a 44 px box that centres its own text (it is a bare inline anchor otherwise).
+    expect(logs[0]?.className).toContain('min-h-control');
+    expect(logs[0]?.className).toContain('inline-flex');
+    expect(logs[0]?.className).toContain('items-center');
   });
 
   test('opening a job shows its steps with durations and marks the slowest once', async () => {
