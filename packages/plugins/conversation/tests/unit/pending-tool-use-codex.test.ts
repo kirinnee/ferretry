@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
-import { pendingToolUseIn, type TranscriptEvent } from '../../contract/index.ts';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
+import { CONVERSATION_STATE, ConversationPort, pendingToolUseIn, type TranscriptEvent } from '../../contract/index.ts';
+import daemon from '../../daemon/index.ts';
+import { memoryStatePort } from '../support/state.ts';
+import { wardenStandIn } from '../support/warden-plugin.ts';
 import { TranscriptReadService } from '../../daemon/reader/lib/reads.ts';
 import { CodexTranscriptParser } from '../../daemon/reader/lib/transcript/codex.ts';
 
@@ -34,6 +41,90 @@ const said = (turnId: string | null, role: 'user' | 'assistant' = 'assistant'): 
   ({ kind: 'message', role, text: 'x', ...(turnId === null ? {} : { turnId }) }) as TranscriptEvent;
 /** What proves turn t2 began inside the window: a record of the turn before it. */
 const before = [said('t1'), said('t2', 'user')];
+
+describe('transcript candidates require a proved Codex pane launch', () => {
+  for (const channel of ['typed', 'protocol', 'unrecorded', 'no method', 'no port', 'throws'] as const) {
+    test(`${channel}: only a recorded typed launch offers the transcript call`, async () => {
+      const id = ferretId('f1');
+      const bytes = new TextEncoder().encode(
+        [
+          { type: 'event_msg', payload: { type: 'task_started', turn_id: 'old' } },
+          {
+            type: 'response_item',
+            payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] },
+          },
+          { type: 'event_msg', payload: { type: 'task_complete', turn_id: 'old' } },
+          { type: 'event_msg', payload: { type: 'task_started', turn_id: 'now' } },
+          {
+            type: 'response_item',
+            payload: {
+              type: 'function_call',
+              call_id: 'pending',
+              name: 'exec_command',
+              arguments: JSON.stringify({ cmd: 'ls' }),
+            },
+          },
+        ]
+          .map(record => JSON.stringify(record))
+          .join('\n') + '\n',
+      );
+      const fake = new FakeFerrets();
+      fake.add({ id, harness: 'codex', state: 'working' });
+      const ferrets = Object.assign(fake, {
+        harness: async () =>
+          ({
+            transcriptBytes: async () => ({
+              format: 'codex',
+              file: 'rollout',
+              size: bytes.length,
+              mtimeMs: 1,
+              read: async (offset: number, length: number) => bytes.slice(offset, offset + length),
+              stat: async () => ({ size: bytes.length, mtimeMs: 1 }),
+              close: async () => undefined,
+            }),
+          }) as never,
+      });
+      const conversation = {
+        ...daemon,
+        build: (ctx: Parameters<NonNullable<typeof daemon.build>>[0]) =>
+          daemon.build?.({ ...ctx, kernel: { ...ctx.kernel, state: memoryStatePort(CONVERSATION_STATE) } }),
+      } as typeof daemon;
+      const host = await testHost({
+        plugins: [conversation, wardenStandIn],
+        clock: fixedClock('2026-11-07T09:00:00Z'),
+        fakes: {
+          mailbox: new FakeMailbox(),
+          ferrets,
+          asks: new StubAsksV2(),
+          ...(channel === 'no port'
+            ? {}
+            : {
+                codex: {
+                  view: async () => undefined,
+                  discovery: async () => undefined,
+                  ...(channel === 'no method'
+                    ? {}
+                    : {
+                        recordedLaunchChannel: async () => {
+                          if (channel === 'throws') throw new Error('unreadable launch');
+                          return channel === 'unrecorded' ? undefined : channel;
+                        },
+                      }),
+                },
+              }),
+        },
+      });
+      try {
+        const pending = await host.provided(ConversationPort, 'warden').pendingToolUse?.(id);
+        if (channel === 'typed')
+          expect(pending).toEqual({ toolUseId: 'pending', tool: 'exec_command', input: { command: 'ls' } });
+        else expect(pending).toBeUndefined();
+      } finally {
+        await host.stop();
+      }
+    });
+  }
+});
 
 describe('a Codex shell call is the one a ferret waits on (pendingToolUseIn)', () => {
   test('answers with the id, the tool and the cmd as the command, when the window holds the start of the call’s turn', () => {
@@ -182,6 +273,24 @@ describe('the command is the one the real pinned Codex shows on its approval scr
   test('a ferret’s first turn has no earlier turn in the window: none, however the call looks', async () => {
     expect(pendingToolUseIn(await eventsOf(read('exec-simple', 'rollout.jsonl')))).toBeUndefined();
   });
+
+  for (const [name, boundary] of [
+    ['newer task_started', { type: 'event_msg', payload: { type: 'task_started', turn_id: 'new-turn' } }],
+    ['unproved task_started', { type: 'event_msg', payload: { type: 'task_started' } }],
+    ['newer turn_context', { type: 'turn_context', payload: { turn_id: 'new-turn', model: 'm' } }],
+    ['unproved turn_context', { type: 'turn_context', payload: { model: 'm' } }],
+    [
+      'restarted task_started with the same id',
+      { type: 'event_msg', payload: { type: 'task_started', turn_id: '01a2931d-4817-71a1-a0b3-b6e66bf36605' } },
+    ],
+  ] as const) {
+    test(`a trailing ${name} refuses the previous unanswered call without a recorded end`, async () => {
+      const events = await eventsOf(
+        `${priorTurn}\n${read('exec-simple', 'rollout.jsonl')}${JSON.stringify(boundary)}\n`,
+      );
+      expect(pendingToolUseIn(events)).toBeUndefined();
+    });
+  }
 
   test('the same call after its turn was aborted is none (a cancelled turn)', async () => {
     const aborted = JSON.stringify({
