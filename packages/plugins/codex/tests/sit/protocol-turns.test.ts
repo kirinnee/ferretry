@@ -463,8 +463,30 @@ trust_level = "trusted"
           prompts.some(prompt => prompt.includes('READ_FAILURE_P7_SYNTHETIC')) &&
           threadView(view, threadId)?.status === 'idle',
       );
-      expect(prompts.filter(prompt => prompt.includes('LOST_DELETE_P7_SYNTHETIC'))).toHaveLength(1);
-      expect(prompts.filter(prompt => prompt.includes('READ_FAILURE_P7_SYNTHETIC'))).toHaveLength(1);
+      // A later provider request may repeat earlier user input as context. Count delivered user items, not HTTP
+      // requests containing a marker: two appearances in provider history do not mean two submissions.
+      const delivered = await link.request('thread/read', { threadId, includeTurns: true });
+      expect(delivered).toMatchObject({ ok: true, result: { thread: { id: threadId, turns: expect.any(Array) } } });
+      if (!delivered.ok) throw new Error('delivery history could not be read');
+      const history = delivered.result as {
+        thread: {
+          turns: {
+            items: {
+              type: string;
+              content?: { type: string; text?: string }[];
+            }[];
+          }[];
+        };
+      };
+      const userItems = history.thread.turns.flatMap(turn => turn.items).filter(item => item.type === 'userMessage');
+      for (const marker of ['LOST_DELETE_P7_SYNTHETIC', 'READ_FAILURE_P7_SYNTHETIC'])
+        expect(
+          userItems.filter(item => item.content?.some(part => part.type === 'text' && part.text === marker)),
+        ).toHaveLength(1);
+      expect(await link.request('thread/queue/list', { threadId })).toEqual({
+        ok: true,
+        result: { data: [], nextCursor: null },
+      });
       console.log(
         'M15',
         JSON.stringify({
