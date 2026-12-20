@@ -1822,6 +1822,8 @@ worker whose device id `machine:` names, inside the end-to-end session, never wr
 residual: on the worker it passes through the memory of a process of the same user the worker's ferrets run as, and a same-user process
 there could read it. Putting an identity on a worker is putting the pages the owner types into on that machine.
 
+Who the secret goes to: the owner names the worker (by name or id); the daemon resolves it once and sends only to that worker's PROVED device id. Details: [remotes.md](remotes.md).
+
 ## Speed-up keys: the fifth holder
 
 Settings › This machine › **Speed-ups** takes four optional keys, stored here like any other secret:

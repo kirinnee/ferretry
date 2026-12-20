@@ -17,5 +17,11 @@ export type { CarrierDial } from '../session/session-transport.ts';
  * sessions, the key-rotation port and its pending-key recovery), so `fyw run` opens its link with the code the browser's
  * streams run, not a second reading of the protocol.
  */
-export { SessionTransport, type SessionKeyRotation } from '../session/session-transport.ts';
+export {
+  type AmendedRotation,
+  type RotatingSession,
+  type RotationRequest,
+  SessionTransport,
+  type SessionKeyRotation,
+} from '../session/session-transport.ts';
 export type { SocketListeners, TransportSocket } from '../client/transport.ts';
