@@ -104,14 +104,17 @@ export class BootRevive {
   ): Promise<readonly ReviveSubject[]> {
     const subjects: ReviveSubject[] = [];
     for (const row of rows) {
+      let unread = true;
       try {
         const view = await this.current(row);
         if (view === undefined) continue;
         const events = await this.ports.events.read(row.ferret);
         if (events.length === 0) throw new Error('ferret end could not be read');
         const end = classifyEnd(view.state.status, events);
+        unread = false;
         const mark = async (): Promise<void> => {
-          if (end.kind === 'revive') await settled?.(row.ferret, end.diedAt);
+          if (end.kind === 'revive' && Date.parse(end.diedAt) <= Date.parse(row.askedAt))
+            await settled?.(row.ferret, end.diedAt);
         };
         if ((await this.evidence(row, mark)) === false) continue;
         if (row.phase === 'telling') {
@@ -149,7 +152,7 @@ export class BootRevive {
           ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
         });
       } catch {
-        if (nowMs - Date.parse(row.askedAt) >= DAY_MS)
+        if (unread && nowMs - Date.parse(row.askedAt) >= DAY_MS)
           await (row.phase === 'telling'
             ? this.tell(row)
             : this.end(row, 'expired', 'it could not be read for 24 hours')

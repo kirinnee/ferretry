@@ -655,3 +655,43 @@ test('settlement persists one death mark before removal; a crash there leaves th
   await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
   expect(w.starts).toEqual(['a']);
 });
+
+test('failed mark persistence keeps an expired row durable instead of treating the failure as an unknown read', async () => {
+  const w = await world();
+  await w.mount().run(
+    {
+      fleet: [view('a')],
+      config: { ...config, revive: { ...config.revive, enabled: false } },
+      revive: EMPTY_REVIVE_STATE,
+      nowMs: NOW + 86_400_000,
+    },
+    async () => {
+      throw new Error('mark could not be saved');
+    },
+  );
+  expect((await w.rows())[0]).toMatchObject({ phase: 'telling', word: { key: 'expired' } });
+  await w.run(w.remount(), [view('a')], NOW + 86_400_001);
+  expect(await w.rows()).toEqual([]);
+  expect(w.starts).toEqual([]);
+  expect(w.sends.size).toBe(1);
+});
+
+test('settling an older handoff never marks a newer death as already judged', async () => {
+  const w = await world();
+  w.current.set('a', { ...view('a'), state: { ...view('a').state, finishedAt: at(1000) } });
+  Object.assign(w.ports.events, {
+    read: async () => [{ type: 'session.exited', time: at(1000), data: { status: 'failed', pane: 'gone' } }],
+  });
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'start', bootId: 'boot-2' }] }),
+    },
+  });
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect(await w.rows()).toEqual([]);
+  expect(w.memory().refused[`a@${at(1000)}`]).toBeUndefined();
+  expect(w.starts).toEqual([]);
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect(w.starts).toEqual(['a']);
+});
