@@ -75,7 +75,7 @@ async function prefixCheckpoint(
   handle: HarnessTranscriptBytes,
   offset: number,
   generation: number,
-): Promise<{ readonly value: string; readonly tail: Uint8Array } | 'replaced' | undefined> {
+): Promise<{ readonly value: string; readonly tail: Uint8Array; readonly size: number } | 'replaced' | undefined> {
   const stat = await handle.stat();
   if (stat === undefined || stat.size < offset) return 'replaced';
   const start = Math.max(0, offset - CHECKPOINT_BYTES);
@@ -90,8 +90,13 @@ async function prefixCheckpoint(
   if (bytes === undefined) return undefined;
   if (bytes === 'replaced' || bytes.byteLength !== offset - start) return 'replaced';
   const after = await handle.stat();
-  if (after === undefined || stat.size !== after.size || stat.mtimeMs !== after.mtimeMs) return 'replaced';
-  return { value: JSON.stringify([generation, stat.size, stat.mtimeMs, Bun.hash(bytes).toString(16)]), tail: bytes };
+  if (after === undefined || after.size < stat.size || (after.size === stat.size && stat.mtimeMs !== after.mtimeMs))
+    return 'replaced';
+  return {
+    value: JSON.stringify([generation, stat.size, stat.mtimeMs, Bun.hash(bytes).toString(16)]),
+    tail: bytes,
+    size: after.size,
+  };
 }
 
 /** Only append growth may change a saved revision; same-size edits invalidate even outside the tail checkpoint. */
@@ -438,7 +443,7 @@ export class FileTranscriptReads
         events: [],
         from: query.from,
         end: query.from,
-        size: revision[1],
+        size: prefix.size,
         file: where.token,
         checkpoint: before,
         ...(spendFromOffset === undefined ? {} : { spendFromOffset }),
@@ -483,8 +488,8 @@ export class FileTranscriptReads
     const after = await where.handle.stat().catch(() => undefined);
     if (
       after === undefined ||
-      after.size !== revision[1] ||
-      after.mtimeMs !== revision[2] ||
+      after.size < revision[1] ||
+      (after.size === revision[1] && after.mtimeMs !== revision[2]) ||
       this.runtime.handle(where.token) !== where.handle ||
       this.runtime.released(ferret, generation)
     )
@@ -498,7 +503,7 @@ export class FileTranscriptReads
       kind: 'read',
       ...read,
       from: query.from,
-      size: revision[1],
+      size: after.size,
       file: where.token,
       checkpoint,
       ...(spendFromOffset === undefined ? {} : { spendFromOffset }),

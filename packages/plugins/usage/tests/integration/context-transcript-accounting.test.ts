@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { appendFile, mkdtemp, open, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { FerretId, AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -685,5 +688,70 @@ test('an incomplete named replacement across pages removes only its request unti
     await assertSpend(h, id, restored);
   } finally {
     await h.stop();
+  }
+});
+
+test('a real transcript growing during every page reaches its end through FoldReads without restarting', async () => {
+  // Arrange: each real descriptor read is followed by an append after parsing, for three successive pages.
+  const rows = (n: number) => [
+    { ...human(n * 2), message: { role: 'user', content: 'invented padding '.repeat(600) } },
+    reply(n * 2 + 1, `page-${n}`, 1, 0, 0, 1),
+  ];
+  const encode = (records: readonly object[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n';
+  const folder = await mkdtemp(join(tmpdir(), 'context-live-append-'));
+  const path = join(folder, 'session.jsonl');
+  const fd = await open(path, 'w+');
+  await fd.write(encode(rows(0)));
+  const { h, id, handles } = await boot(rows(0), 'claude', 0);
+  const starts: number[] = [];
+  let parsed = false;
+  let validations = 0;
+  let appends = 0;
+  let closed = false;
+  const close = async () => {
+    if (!closed) {
+      closed = true;
+      await fd.close();
+    }
+  };
+  handles.set(id, {
+    ...handles.get(id)!,
+    read: async (offset, length) => {
+      const bytes = new Uint8Array(length);
+      const read = await fd.read(bytes, 0, length, offset);
+      if (length > 4096) {
+        starts.push(offset);
+        parsed = true;
+        validations = 0;
+      }
+      return bytes.subarray(0, read.bytesRead);
+    },
+    stat: async () => {
+      const stat = await fd.stat();
+      if (parsed && ++validations === 2 && appends < 3) {
+        await appendFile(path, encode(rows(++appends)));
+        parsed = false;
+      }
+      return { size: stat.size, mtimeMs: stat.mtimeMs };
+    },
+    close,
+  });
+  try {
+    // Act
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+    // Assert: one forward pass accounts for every request once, including the last append.
+    expect(response.status).toBe(200);
+    expect(response.json<ContextAnalysis>()).toMatchObject({
+      partial: null,
+      kpis: { calls: 4, tokensIn: 4, tokensOut: 4 },
+    });
+    expect(appends).toBe(3);
+    expect(starts).toHaveLength(4);
+    expect(starts[0]).toBe(0);
+    expect(starts.slice(1).every((offset, index) => offset > starts[index]!)).toBe(true);
+  } finally {
+    await h.stop();
+    await close();
+    await rm(folder, { recursive: true, force: true });
   }
 });
