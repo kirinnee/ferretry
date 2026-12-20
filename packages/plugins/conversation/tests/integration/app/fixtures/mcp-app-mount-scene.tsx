@@ -58,6 +58,8 @@ let current: Config | null = null;
 let latest: McpAppMountContext | undefined;
 let refuseScreen = false;
 let screenRevision = 0;
+let otherRevision = 0;
+let otherScreensOff = false;
 const listeners = new Set<(change: McpScreensChange) => void>();
 
 const client = {
@@ -84,6 +86,13 @@ const client = {
             revision: screenRevision.toString(16).padStart(16, '0'),
             on: current?.screensOn === true,
             approved: current?.unreviewed !== true,
+          },
+          {
+            server: 'other',
+            serverId: '2'.repeat(64),
+            revision: otherRevision.toString(16).padStart(16, '0'),
+            on: current?.screensOn === true && !otherScreensOff,
+            approved: true,
           },
         ],
       };
@@ -165,6 +174,10 @@ window.__mount = {
     for (const notify of listeners) notify({ serverId: '1'.repeat(64) });
   },
   notifyChange(change) {
+    if ('serverId' in change && change.serverId === '2'.repeat(64)) {
+      otherScreensOff = true;
+      otherRevision++;
+    }
     for (const notify of listeners) notify(change);
   },
   setStatus(next) {
@@ -179,6 +192,8 @@ window.__mount = {
     current = config;
     refuseScreen = false;
     screenRevision = 0;
+    otherRevision = 0;
+    otherScreensOff = false;
     status = config.status ?? 'running';
     render();
   },

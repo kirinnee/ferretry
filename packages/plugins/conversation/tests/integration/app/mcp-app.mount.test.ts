@@ -367,6 +367,8 @@ for (const change of ['another ferret', 'another server', 'same approval', 'unre
         else window.__mount.changeScreens(true, false, true);
       }, change);
       await page.waitForTimeout(50);
+      const reads = (await routes(page)).filter(key => key === 'GET /v1/mcp/screens/status').length;
+      expect(reads).toBe(change === 'another ferret' ? 1 : 2);
       expect(frame.isDetached()).toBe(false);
       expect(await frame.locator('#draft').inputValue()).toBe('Keep my unfinished form');
       expect(await page.locator('iframe').count()).toBe(1);
