@@ -206,14 +206,15 @@ export class WardenLivenessMonitor {
   }
 
   /** Start stays open until done, bounded by one ten-minute episode; only later strong work renews an exhausted episode. */
-  compacted(sessionId: string, phase: 'start' | 'done' = 'done'): void {
+  compacted(sessionId: string, phase: 'start' | 'done'): void {
     const now = this.monotonicMs(),
       before = this.marks.get(sessionId);
+    const compactionBeganAtMs = before?.compactionBeganAtMs ?? now;
     this.marks.set(sessionId, {
       ...before,
-      compactionBeganAtMs: before?.compactionBeganAtMs ?? now,
-      compactionRunning: phase === 'start',
-      compactedAtMs: phase === 'done' ? now : undefined,
+      ...(phase === 'start'
+        ? { compactionBeganAtMs, compactionRunning: true as const, compactedAtMs: undefined }
+        : { compactionBeganAtMs, compactionRunning: false as const, compactedAtMs: now }),
     });
   }
 
@@ -353,7 +354,7 @@ export class WardenLivenessMonitor {
       const before = this.tracks.get(target.id);
       const marks = this.marks.get(target.id);
       if (marks?.compactionBeganAtMs !== undefined && !this.isCompacting(target.id)) {
-        const until = graceUntilMs({ ...marks, launchedAtMs: undefined }) ?? mono;
+        const until = graceUntilMs({ ...marks, launchedAtMs: undefined });
         const old = marks.afterGrace?.until === until ? marks.afterGrace : undefined;
         const counters = sample.pane === undefined ? undefined : paneWorkCounters(sample.pane);
         const baseline = old ?? { until, wall: nowMs - (mono - until), track: { ...looked, counters } };

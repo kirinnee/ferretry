@@ -83,18 +83,38 @@ test('only a learned pace contributes a limit, bounded by ten and sixty minutes'
 test('launch and compaction grace use the later deadline, with a hard cap on consecutive compaction reports', () => {
   expect(graceUntilMs({})).toBeUndefined();
   expect(graceUntilMs({ launchedAtMs: NOW })).toBe(NOW + GRACE_AFTER_LAUNCH_SECONDS * 1000);
-  expect(graceUntilMs({ compactedAtMs: NOW })).toBe(NOW + GRACE_AFTER_COMPACTION_SECONDS * 1000);
-  expect(graceUntilMs({ launchedAtMs: NOW, compactedAtMs: NOW + 120000 })).toBe(NOW + 240000);
-  expect(graceUntilMs({ compactionBeganAtMs: NOW, compactedAtMs: NOW + 590000 })).toBe(
+  expect(graceUntilMs({ compactedAtMs: NOW, compactionBeganAtMs: NOW, compactionRunning: false })).toBe(
+    NOW + GRACE_AFTER_COMPACTION_SECONDS * 1000,
+  );
+  expect(
+    graceUntilMs({
+      launchedAtMs: NOW,
+      compactedAtMs: NOW + 120000,
+      compactionBeganAtMs: NOW,
+      compactionRunning: false,
+    }),
+  ).toBe(NOW + 240000);
+  expect(graceUntilMs({ compactionBeganAtMs: NOW, compactedAtMs: NOW + 590000, compactionRunning: false })).toBe(
     NOW + MAX_COMPACTION_GRACE_SECONDS * 1000,
   );
 });
 test('readiness holds only inside the bounded compaction window, never for launch grace alone', () => {
   expect(compactionOpen({ nowMs: NOW })).toBe(false);
   expect(compactionOpen({ nowMs: NOW, launchedAtMs: NOW })).toBe(false);
-  expect(compactionOpen({ nowMs: NOW + 60000, compactedAtMs: NOW })).toBe(true);
-  expect(compactionOpen({ nowMs: NOW + 121000, compactedAtMs: NOW })).toBe(false);
-  expect(compactionOpen({ nowMs: NOW + 600000, compactedAtMs: NOW + 590000, compactionBeganAtMs: NOW })).toBe(false);
+  expect(
+    compactionOpen({ nowMs: NOW + 60000, compactedAtMs: NOW, compactionBeganAtMs: NOW, compactionRunning: false }),
+  ).toBe(true);
+  expect(
+    compactionOpen({ nowMs: NOW + 121000, compactedAtMs: NOW, compactionBeganAtMs: NOW, compactionRunning: false }),
+  ).toBe(false);
+  expect(
+    compactionOpen({
+      nowMs: NOW + 600000,
+      compactedAtMs: NOW + 590000,
+      compactionBeganAtMs: NOW,
+      compactionRunning: false,
+    }),
+  ).toBe(false);
 });
 test('a prompt, dialog, permission or question refuses readiness before any ladder message', () => {
   expect(notReadyReason({})).toBeUndefined();

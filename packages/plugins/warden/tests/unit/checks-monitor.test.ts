@@ -52,7 +52,7 @@ test.each(['launch', 'compaction'] as const)('%s grants its grace even with a on
   const { w, step } = subject();
   w.target.nudgeAfterSeconds = 60;
   if (kind === 'launch') w.monitor.launched('f');
-  else w.monitor.compacted('f');
+  else w.monitor.compacted('f', 'done');
   const events: string[] = [];
   for (let tick = 0; tick <= 8; tick++) for (const e of await step()) events.push(`${tick}:${e}`);
   expect(events).toEqual([kind === 'launch' ? '6:nudge' : '4:nudge']);
@@ -63,7 +63,7 @@ test('repeated start/done compaction signals cannot hold grace open beyond ten c
   w.target.nudgeAfterSeconds = 60;
   const events: string[] = [];
   for (let tick = 0; tick <= 80; tick++) {
-    w.monitor.compacted('f');
+    w.monitor.compacted('f', 'done');
     for (const e of await step()) events.push(`${tick}:${e}`);
   }
   expect(events).toEqual(['20:nudge', '31:frozen']);
@@ -73,16 +73,16 @@ test('repeated start/done compaction signals cannot hold grace open beyond ten c
 test('a genuinely separate compaction needs strong work after the exhausted grace', async () => {
   const { w, step } = subject();
   for (let tick = 0; tick <= 21; tick++) {
-    w.monitor.compacted('f');
+    w.monitor.compacted('f', 'done');
     await step();
   }
   expect(w.monitor.isCompacting('f')).toBe(false);
   for (let tick = 0; tick < 5; tick++) await step();
-  w.monitor.compacted('f');
+  w.monitor.compacted('f', 'done');
   expect(w.monitor.isCompacting('f')).toBe(false);
   w.model = new Date(w.now).toISOString();
   await step(true);
-  w.monitor.compacted('f');
+  w.monitor.compacted('f', 'done');
   expect(w.monitor.isCompacting('f')).toBe(true);
   expect(w.monitor.inGrace('f')).toBe(true);
 });
@@ -96,7 +96,7 @@ test.each(['held', 'waiting', 'working', 'grace', 'late', 'clock'] as const)(
     if (kind === 'held') w.held = true;
     if (kind === 'waiting') w.target.waiting = true;
     if (kind === 'working') w.target.workingUntil = new Date(w.now + 3600000).toISOString();
-    if (kind === 'grace') w.monitor.compacted('f');
+    if (kind === 'grace') w.monitor.compacted('f', 'done');
     if (kind === 'late') {
       w.now += 3 * 3600000;
       w.mono += 3 * 3600000;
@@ -122,7 +122,7 @@ test('leaving the watched fleet forgets its grace and learned pace', async () =>
   const { w, step, pace } = subject();
   for (let i = 0; i < 7; i++) await step(true);
   expect(pace()).toBeDefined();
-  w.monitor.compacted('f');
+  w.monitor.compacted('f', 'done');
   w.present = false;
   await step();
   expect(pace()).toBeUndefined();

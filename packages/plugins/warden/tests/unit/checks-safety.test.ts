@@ -74,7 +74,7 @@ test('renewed sign-in/compaction grace is wired onto the internal subsystem port
     usage: () => undefined,
     board: () => undefined,
   });
-  expect(() => subsystem.compacted('f')).not.toThrow();
+  expect(() => subsystem.compacted('f', 'done')).not.toThrow();
 });
 
 test('a failed sample leaves no invented progress in the three checks', async () => {

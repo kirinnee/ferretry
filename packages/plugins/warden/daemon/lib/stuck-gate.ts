@@ -54,8 +54,8 @@ export interface StuckGatePorts {
   /** Why a FRESH look shows it alive or could not be read, or `undefined` when it shows nothing new. */
   fresh(sessionId: string): Promise<string | undefined>;
   nowMs(): number;
-  /** Compaction grace reported by the three checks. Absent on older hosts. */
-  compacting?(sessionId: string): boolean;
+  /** Current compaction grace reported by the three checks. */
+  compacting(sessionId: string): boolean;
 }
 
 /** Why `act` on this ferret must not happen right now, or `undefined`. */
@@ -87,7 +87,7 @@ export async function liveGate(
   } else if (act !== 'interrupt') return 'there is no episode for it';
   const asked = await ports.prompt(sessionId);
   if (asked === undefined) return 'what its screen asks could not be read';
-  const notReady = notReadyReason({ ...asked, compacting: act !== 'message' && ports.compacting?.(sessionId) });
+  const notReady = notReadyReason({ ...asked, compacting: act !== 'message' && ports.compacting(sessionId) });
   if (notReady !== undefined) return notReady;
   // Escape needs the turn to be worked right now: a prompt that came back is a ferret that finished, not one that is stuck.
   if (act === 'interrupt' && (ferret.state !== 'working' || asked.turnState !== 'working'))
@@ -98,5 +98,5 @@ export async function liveGate(
   if (fresh !== undefined) return fresh;
   const lastHold = await ports.ownerHold(sessionId);
   if (lastHold !== undefined) return lastHold;
-  return notReadyReason({ compacting: act !== 'message' && ports.compacting?.(sessionId) });
+  return notReadyReason({ compacting: act !== 'message' && ports.compacting(sessionId) });
 }
