@@ -176,6 +176,7 @@ describe('MCP App mounted in the chat', () => {
       );
       expect(await page.locator('iframe').count()).toBe(0);
       expect(await page.evaluate(() => window.__mount.calls.some(call => call.key.includes('/apps/')))).toBe(false);
+      await page.locator('.kt-chrome > button').first().click();
       expect(await page.locator('body').textContent()).toContain('The chart has three bars.');
     } finally {
       await page.close();

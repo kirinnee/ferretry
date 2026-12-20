@@ -78,6 +78,7 @@ for (const width of [390, 1280])
             );
             expect(await page.locator('[data-mcp-screen-hint]').count()).toBe(0);
           }
+          await page.locator('.kt-chrome > button').first().click();
           expect(await page.locator('body').textContent()).toContain('Revenue is 42');
           expect(await page.locator('iframe').count()).toBe(0);
           expect(await page.evaluate(() => window.__mount.calls.some(call => call.key.includes('/apps/')))).toBe(false);
