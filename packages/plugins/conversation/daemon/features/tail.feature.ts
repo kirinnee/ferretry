@@ -31,6 +31,9 @@ export default {
       reads: {
         page: async (ferret, before, max) => (await f.ferrets.tailPage?.(ferret as FerretId, before, max)) ?? absent,
         record: async (ferret, recordId) => (await f.ferrets.tailRecord?.(ferret as FerretId, recordId)) ?? absent,
+        after: async (ferret, after, max) => (await f.ferrets.tailAfter?.(ferret as FerretId, after, max)) ?? absent,
+        around: async (ferret, place, before, after) =>
+          (await f.ferrets.tailAround?.(ferret as FerretId, place, before, after)) ?? absent,
       },
       exists: async ferret => {
         const id = tryParseSessionId(ferret);
@@ -40,6 +43,7 @@ export default {
     return {
       routes: {
         'GET /v1/ferrets/:ferretId/conversation-rows': older.rows,
+        'GET /v1/ferrets/:ferretId/conversation-around': older.around,
         'GET /v1/ferrets/:ferretId/conversation-rows/:recordId': older.row,
       },
       hooks: () => ({ 'sync.objects': () => [{ id: 'conversation', item: source }] }),

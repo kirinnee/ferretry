@@ -33,6 +33,8 @@ import {
   AttachSchema,
   type DetachWire,
   FerretOnlySchema,
+  AfterSchema,
+  AroundSchema,
   type HeadWire,
   LOOK_MAX_AGE_MS,
   LookSchema,
@@ -348,6 +350,19 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       const page = await sync.page(body.ferretId, body.before ?? undefined, body.max);
       if (page === 'unknown-row') return refused('unknown-row');
       return page === undefined ? refused('log-unreadable') : { ok: true, value: page };
+    }),
+    // The mirror image: the rows after a version, from the same log.
+    'tails.after': handle(AfterSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const later = await sync.after(body.ferretId, body.after, body.max);
+      if (later === 'unknown-row') return refused('unknown-row');
+      return later === undefined ? refused('log-unreadable') : { ok: true, value: later };
+    }),
+    // The rows around the line of a transcript that STARTS at a place: found by (identity, start), never by an offset alone.
+    'tails.around': handle(AroundSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const found = await sync.around(body.ferretId, body.identity, body.offset, body.before, body.after);
+      return found === undefined ? refused('log-unreadable') : { ok: true, value: found };
     }),
     'tails.record': handle(RecordRequestSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');

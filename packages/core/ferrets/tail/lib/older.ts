@@ -14,6 +14,7 @@ const SENTENCES: Readonly<Record<TailOlderWhy, string>> = {
   'record-too-large': 'This record is stored but too large to be carried whole.',
   'unknown-row': 'The conversation log does not hold that row, so its older rows cannot be found.',
   'not-on-this-machine': "This ferret's log is on another machine, so its older rows are not on this one.",
+  'unknown-place': 'This place is not in the conversation log.',
   'host-refused': 'The Tail host refused the request.',
 };
 

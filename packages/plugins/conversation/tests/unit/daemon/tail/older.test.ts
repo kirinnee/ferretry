@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import type { TailOlderResult, TailPageView, TailRecordView } from '@ferretry/core-ferrets/contract';
 import { jsonBytes, ROW_MAX_BYTES } from '../../../../daemon/lib/tail/rows.ts';
-import { OLDER_PAGE_BYTES, olderOf, wholeOf, type OlderDeps } from '../../../../daemon/lib/tail/older.ts';
+import {
+  afterOf,
+  aroundOf,
+  OLDER_PAGE_BYTES,
+  olderOf,
+  wholeOf,
+  type OlderDeps,
+} from '../../../../daemon/lib/tail/older.ts';
 import { record } from './support.ts';
 
 const seqs = (rows: readonly { readonly [key: string]: unknown }[]): unknown[] => rows.map(row => row.id);
@@ -25,6 +32,36 @@ function log(count: number, make = (seq: number) => record(seq)) {
       return {
         ok: true,
         value: { records, below: first > 1 ? 'more' : 'start', head: { epoch: 1, seq: count } } satisfies TailPageView,
+      };
+    },
+    after: async (_ferret, from, max) => {
+      const at = 'recordId' in from ? all.find(item => item.recordId === from.recordId)?.version : from;
+      if (at === undefined)
+        return { ok: false, why: 'unknown-row', sentence: 'The conversation log does not hold that row.' };
+      const later = all.filter(item => item.version.seq > at.seq);
+      return {
+        ok: true,
+        value: {
+          records: later.slice(0, max),
+          above: later.length > max ? 'more' : 'head',
+          head: { epoch: 1, seq: count },
+        },
+      };
+    },
+    around: async (_ferret, place, before, after) => {
+      const hit = all.find(item => place.offset === (item.version.seq - 1) * 100);
+      if (hit === undefined)
+        return { ok: false, why: 'unknown-place', sentence: 'This place is not in the conversation log.' };
+      const low = Math.max(0, hit.version.seq - 1 - before);
+      return {
+        ok: true,
+        value: {
+          records: all.slice(low, hit.version.seq + after),
+          hit: hit.recordId,
+          below: low > 0 ? 'more' : 'start',
+          above: hit.version.seq + after < count ? 'more' : 'head',
+          head: { epoch: 1, seq: count },
+        },
       };
     },
     record: async (_ferret, id) => ({
@@ -116,10 +153,111 @@ describe('older rows for the chat', () => {
     expect(await wholeOf(cut, 'oak', 'r1')).toEqual({
       ok: true,
       value: {
-        row: { id: 'r1', kind: 'tool-result', text: 'head…tail', clippedFrom: 90_000, failed: true, version: '1.1' },
+        row: { id: 'r1', kind: 'tool-result', text: 'head…tail', clippedFrom: 90_000, failed: true },
       },
     });
     const failed: TailOlderResult<never> = { ok: false, why: 'log-unreadable', sentence: 's' };
     expect(await wholeOf({ ...deps, record: async () => failed }, 'oak', 'r1')).toEqual(failed);
+  });
+});
+
+describe('reading DOWN from a version', () => {
+  test('rows after a version oldest first, the cursor of the newest, to the head without a double or a hole', async () => {
+    const { deps } = log(120);
+    const seen: unknown[] = [];
+    let after: { epoch: number; seq: number } | undefined = { epoch: 1, seq: 0 };
+    for (let pages = 0; pages < 10 && after !== undefined; pages += 1) {
+      const answer = await afterOf(deps, 'oak', { after, max: 50 });
+      if (!answer.ok) throw new Error(answer.sentence);
+      seen.push(...seqs(answer.value.rows));
+      const [epoch, seq] = (answer.value.next ?? '').split('.').map(Number);
+      after = answer.value.above === 'more' ? { epoch: epoch ?? 0, seq: seq ?? 0 } : undefined;
+    }
+    expect(seen).toEqual(Array.from({ length: 120 }, (_, i) => `r${i + 1}`));
+    const byId = await afterOf(deps, 'oak', { afterId: 'r118', max: 5 });
+    expect(byId.ok && seqs(byId.value.rows)).toEqual(['r119', 'r120']);
+    expect(byId.ok && byId.value).toMatchObject({ next: '1.120', above: 'head' });
+    expect(await afterOf(deps, 'oak', { afterId: 'zz', max: 5 })).toMatchObject({ ok: false, why: 'unknown-row' });
+    // No cursor reads from the very start of the log.
+    const start = await afterOf(deps, 'oak', { max: 2 });
+    expect(start.ok && seqs(start.value.rows)).toEqual(['r1', 'r2']);
+  });
+
+  test('a page cut to the budget keeps the OLDEST rows and says there is more above; nothing is lost', async () => {
+    const { deps } = log(50, seq => record(seq, { text: 'x'.repeat(10_000) }));
+    const first = await afterOf(deps, 'oak', { after: { epoch: 1, seq: 0 }, max: 50 });
+    if (!first.ok) throw new Error(first.sentence);
+    expect(first.value.rows.length).toBeLessThan(50);
+    expect(first.value.rows[0]?.id).toBe('r1');
+    expect(first.value.above).toBe('more');
+    expect(jsonBytes(first.value.rows as never)).toBeLessThanOrEqual(OLDER_PAGE_BYTES);
+    const [epoch, seq] = (first.value.next ?? '').split('.').map(Number);
+    const second = await afterOf(deps, 'oak', { after: { epoch: epoch ?? 0, seq: seq ?? 0 }, max: 50 });
+    expect(second.ok && second.value.rows[0]?.id).toBe(`r${(seq ?? 0) + 1}`);
+  });
+
+  test('an empty page has no cursor, and a failure is passed on whole', async () => {
+    const { deps } = log(3);
+    expect(await afterOf(deps, 'oak', { after: { epoch: 1, seq: 3 }, max: 5 })).toEqual({
+      ok: true,
+      value: { rows: [], next: null, above: 'head', head: { epoch: 1, seq: 3 } },
+    });
+    const down: TailOlderResult<never> = { ok: false, why: 'host-down', sentence: 'The Tail host is not answering.' };
+    expect(await afterOf({ ...deps, after: async () => down }, 'oak', { after: { epoch: 1, seq: 1 }, max: 5 })).toEqual(
+      down,
+    );
+  });
+});
+
+describe('the page AROUND a place', () => {
+  const place = (offset: number) => ({ identity: 'a'.repeat(16), offset });
+
+  test('the hit, its line and its neighbours, with the cursors of both ends', async () => {
+    const { deps } = log(60);
+    const answer = await aroundOf(deps, 'oak', { ...place(2_900), before: 3, after: 2 });
+    if (!answer.ok) throw new Error(answer.sentence);
+    expect(seqs(answer.value.rows)).toEqual(['r27', 'r28', 'r29', 'r30', 'r31', 'r32']);
+    expect(answer.value).toMatchObject({
+      hit: 'r30',
+      first: '1.27',
+      last: '1.32',
+      below: 'more',
+      above: 'more',
+      head: { epoch: 1, seq: 60 },
+    });
+    expect(await aroundOf(deps, 'oak', { ...place(2_950), before: 3, after: 2 })).toMatchObject({
+      ok: false,
+      why: 'unknown-place',
+    });
+  });
+
+  test('a page over the budget keeps the hit and its nearest neighbours: it grows outwards, one below then one above', async () => {
+    const { deps } = log(41, seq => record(seq, { text: 'x'.repeat(12_000) }));
+    const answer = await aroundOf(deps, 'oak', { ...place(2_000), before: 20, after: 20 });
+    if (!answer.ok) throw new Error(answer.sentence);
+    const ids = seqs(answer.value.rows) as string[];
+    expect(ids).toContain('r21');
+    expect(ids.length).toBeLessThan(41);
+    expect(jsonBytes(answer.value.rows as never)).toBeLessThanOrEqual(OLDER_PAGE_BYTES);
+    // Balanced around the hit: the sides differ by at most one row.
+    const below = ids.indexOf('r21');
+    expect(Math.abs(below - (ids.length - 1 - below))).toBeLessThanOrEqual(1);
+    expect(answer.value).toMatchObject({ below: 'more', above: 'more' });
+  });
+
+  test('a row too big for its side stops that side only; the other side goes on', async () => {
+    const { deps } = log(9, seq =>
+      record(seq, { text: seq === 3 ? 'z'.repeat(ROW_MAX_BYTES * 20) : 'y'.repeat(30_000) }),
+    );
+    const answer = await aroundOf(deps, 'oak', { ...place(400), before: 3, after: 4 });
+    expect(answer.ok && answer.value.rows.length).toBeGreaterThan(1);
+  });
+
+  test('a failure is passed on whole', async () => {
+    const { deps } = log(3);
+    const down: TailOlderResult<never> = { ok: false, why: 'host-busy', sentence: 'The Tail host is busy.' };
+    expect(await aroundOf({ ...deps, around: async () => down }, 'oak', { ...place(0), before: 1, after: 1 })).toEqual(
+      down,
+    );
   });
 });

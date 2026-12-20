@@ -40,6 +40,43 @@ async function scrolled(over: { page?: () => Promise<TailOlderResult<TailPageVie
           },
         };
       },
+      tailAfter: async (_ferret: string, from: TailBefore, max: number) => {
+        asked.push({ kind: 'after', before: from, max });
+        const at = 'recordId' in from ? all.find(item => item.recordId === from.recordId)?.version : from;
+        if (at === undefined)
+          return { ok: false, why: 'unknown-row', sentence: 'The conversation log does not hold that row.' };
+        const later = all.filter(item => item.version.seq > at.seq);
+        return {
+          ok: true,
+          value: {
+            records: later.slice(0, max),
+            above: later.length > max ? 'more' : 'head',
+            head: { epoch: 1, seq: 12 },
+          },
+        };
+      },
+      tailAround: async (
+        _ferret: string,
+        place: { identity: string; offset: number },
+        before: number,
+        after: number,
+      ) => {
+        asked.push({ kind: 'around', id: `${place.identity}@${place.offset}`, max: before + after });
+        const hit = all.find(item => (item.version.seq - 1) * 100 === place.offset);
+        if (hit === undefined)
+          return { ok: false, why: 'unknown-place', sentence: 'This place is not in the conversation log.' };
+        const low = Math.max(0, hit.version.seq - 1 - before);
+        return {
+          ok: true,
+          value: {
+            records: all.slice(low, hit.version.seq + after),
+            hit: hit.recordId,
+            below: low > 0 ? 'more' : 'start',
+            above: hit.version.seq + after < 12 ? 'more' : 'head',
+            head: { epoch: 1, seq: 12 },
+          },
+        };
+      },
       tailRecord: async (_ferret: string, id: string): Promise<TailOlderResult<TailRecordView>> => {
         asked.push({ kind: 'record', id });
         return { ok: true, value: { record: all.find(item => item.recordId === id) ?? null } };
@@ -157,6 +194,90 @@ describe('GET /v1/ferrets/:ferretId/conversation-rows', () => {
     expect(answer.status).toBe(503);
     expect(answer.body).toContain('not wired');
     expect((await host.request('GET', '/v1/ferrets/f1/conversation-rows/r1', { as: owner() })).status).toBe(503);
+    await host.stop();
+  });
+});
+
+describe('reading down and jumping to a place', () => {
+  test('after a cursor or a row id: oldest first, the cursor of the newest, a secret masked, and the host asked with the right form', async () => {
+    const { host, asked } = await scrolled();
+    const down = (await ask(host, '/v1/ferrets/f1/conversation-rows', 'after=1.3&max=3')).json<{
+      rows: { id: string }[];
+      next: string;
+      above: string;
+    }>();
+    expect(down.rows.map(row => row.id)).toEqual(['r4', 'r5', 'r6']);
+    expect(down).toMatchObject({ next: '1.6', above: 'more' });
+    expect(JSON.stringify(down)).not.toContain(SECRET);
+    const byId = (await ask(host, '/v1/ferrets/f1/conversation-rows', 'afterId=r11')).json<{
+      rows: { id: string }[];
+      above: string;
+    }>();
+    expect(byId.rows.map(row => row.id)).toEqual(['r12']);
+    expect(byId.above).toBe('head');
+    expect(asked.filter(item => item.kind === 'after').map(item => item.before)).toEqual([
+      { epoch: 1, seq: 3 },
+      { recordId: 'r11' },
+    ]);
+    expect((await ask(host, '/v1/ferrets/f1/conversation-rows', 'afterId=nope')).status).toBe(404);
+    for (const query of [
+      'after=1',
+      'before=1.2&after=1.3',
+      'beforeId=r1&afterId=r2',
+      'after=1.2&afterId=r1',
+      'afterId=',
+    ]) {
+      const answer = await ask(host, '/v1/ferrets/f1/conversation-rows', query);
+      expect([query, answer.status]).toEqual([query, 400]);
+    }
+    await host.stop();
+  });
+
+  const IDENTITY = 'a'.repeat(16);
+  test('around: the line that starts at an offset of a named file, with both cursors and the ends of the log', async () => {
+    const { host, asked } = await scrolled();
+    const found = (
+      await ask(host, '/v1/ferrets/f1/conversation-around', `identity=${IDENTITY}&offset=500&before=2&after=2`)
+    ).json<{
+      rows: { id: string }[];
+      hit: string;
+      first: string;
+      last: string;
+      below: string;
+      above: string;
+    }>();
+    expect(found.rows.map(row => row.id)).toEqual(['r4', 'r5', 'r6', 'r7', 'r8']);
+    expect(found).toMatchObject({ hit: 'r6', first: '1.4', last: '1.8', below: 'more', above: 'more' });
+    expect(JSON.stringify(found)).not.toContain(SECRET);
+    expect(asked.at(-1)).toMatchObject({ kind: 'around', id: `${IDENTITY}@500` });
+    const defaults = await ask(host, '/v1/ferrets/f1/conversation-around', `identity=${IDENTITY}&offset=0`);
+    expect(defaults.json<{ below: string }>().below).toBe('start');
+    const missing = await ask(host, '/v1/ferrets/f1/conversation-around', `identity=${IDENTITY}&offset=550`);
+    expect(missing.status).toBe(404);
+    expect(missing.body).toContain('not in the conversation log');
+    await host.stop();
+  });
+
+  test('around: a query that is not a place is a 400 and the host is not asked; an unknown ferret is a 404', async () => {
+    const { host, asked } = await scrolled();
+    for (const query of [
+      '',
+      'offset=1',
+      'identity=XYZ&offset=1',
+      `identity=${IDENTITY}`,
+      `identity=${IDENTITY}&offset=-1`,
+      `identity=${IDENTITY}&offset=1&before=0`,
+      `identity=${IDENTITY}&offset=1&before=26`,
+      `identity=${IDENTITY}&offset=1&after=26`,
+      `identity=${IDENTITY}&offset=1.5`,
+    ]) {
+      const answer = await ask(host, '/v1/ferrets/f1/conversation-around', query);
+      expect([query, answer.status]).toEqual([query, 400]);
+    }
+    expect((await ask(host, '/v1/ferrets/ghost/conversation-around', `identity=${IDENTITY}&offset=0`)).status).toBe(
+      404,
+    );
+    expect(asked).toEqual([]);
     await host.stop();
   });
 });
