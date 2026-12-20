@@ -226,4 +226,5 @@ test('an unreadable blessing list starts nothing', async () => {
   });
   await expect(guard.look()).rejects.toThrow('unreadable blessings');
   expect(w.actions).toEqual([]);
+  expect(w.purges).toBe(0);
 });
