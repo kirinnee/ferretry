@@ -7,7 +7,7 @@ import type { TailEvent, TailRecord } from '@ferretry/core-ferrets/contract';
 import type { ApiRequest, SyncChange, SyncSource, SyncVersion } from '@ferretry/kernel/contract';
 import { pageOf, rowOf } from './rows.ts';
 
-export const CONVERSATION_SYNC_KIND = 'conversation';
+const CONVERSATION_SYNC_KIND = 'conversation';
 
 /** One ferret's records as the tail holds them now, and every later one as it arrives. */
 export interface HeldTail {
