@@ -58,6 +58,42 @@ test('rollback preserves an origin established by a later registry transaction',
   await rig.host.stop();
 });
 
+test('forgetting a folderless origin holds the mutation turn until its marker is deleted', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  rig.source.folders.clear();
+  const operation = await rig.provider.prepareRemove(receipt);
+  const origin = (await rig.origins.all()).standup!;
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const deleting = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const remove = rig.origins.delete;
+  rig.origins.delete = async id => {
+    entered();
+    await wait;
+    await remove(id);
+  };
+  const removal = operation.apply();
+  await deleting;
+  let nextStarted = false;
+  const next = rig.host.mutate('standup', async () => {
+    nextStarted = true;
+    await rig.origins.set({ ...origin, version: origin.version + 1 });
+  });
+  await Promise.resolve();
+  const overlapped = nextStarted;
+  release();
+  await Promise.all([removal, next]);
+  expect(overlapped).toBe(false);
+  expect((await rig.origins.all()).standup?.version).toBe(origin.version + 1);
+  await rig.host.stop();
+});
+
 test('failed rollback cannot give registry ownership to an identical local replacement', async () => {
   const rig = registryRig();
   const receipt = await rig.install();

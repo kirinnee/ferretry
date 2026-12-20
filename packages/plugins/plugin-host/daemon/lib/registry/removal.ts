@@ -49,8 +49,11 @@ export async function pluginRemoval(
           await deps.folders.replace(id, hash, undefined);
         });
       else {
-        touched = true;
-        await deps.origins.delete(id);
+        await deps.host.mutate(id, async () => {
+          if (!(await owns())) return;
+          touched = true;
+          await deps.origins.delete(id);
+        });
       }
     },
     async rollback() {
