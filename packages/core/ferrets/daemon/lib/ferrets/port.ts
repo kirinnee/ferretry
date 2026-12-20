@@ -217,11 +217,25 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(principal, requestId, digest),
     // Who stops is the consumer's own id, never what it claims: only a person's stop is the owner's, so a plugin's never
     // sticks as one.
-    stop: (ferret, how, reason, only) => {
+    stop: async (ferret, how, reason, only) => {
       const by: CauseActor = warden ? { kind: 'warden' } : { kind: 'plugin', id: consumer };
-      return only === undefined
-        ? service.stop(ferret, how, reason, { kind: 'stopped' }, by)
-        : stopOnly(service, ferret, how, reason, by, only);
+      // The 4th argument used to be an end cause a plugin could not stamp, and was ignored. It is now `only`: an object that
+      // does not NAME a launch is that old argument and is still ignored; one that names a launch is read strictly (a bad
+      // `confirm` is refused, never turned into an unconditional stop).
+      const asked: unknown = only;
+      const named = typeof asked === 'object' && asked !== null && 'launch' in asked;
+      if (!named) return await service.stop(ferret, how, reason, { kind: 'stopped' }, by);
+      const { launch, confirm } = asked as { launch?: unknown; confirm?: unknown };
+      if (typeof launch !== 'string' || launch === '' || (confirm !== undefined && typeof confirm !== 'function'))
+        throw new ApiError(
+          400,
+          'a conditional stop names a launch and, optionally, a confirm function',
+          'invalid_request',
+        );
+      return await stopOnly(service, ferret, how, reason, by, {
+        launch,
+        ...(confirm === undefined ? {} : { confirm: confirm as () => Promise<boolean> }),
+      });
     },
     resume: async (ferret, message, options) => {
       // Read once, as the rest of the options are: the check and the forward see the same origin.
