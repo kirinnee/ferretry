@@ -111,7 +111,7 @@ export default implementDaemon(manifest, {
 
     const probeHome = kernel.roots.root('agent-homes', { subfolder: 'probe' }).resolve('');
     if (!probeHome.ok) throw new Error(`Codex's probe home could not be placed: ${probeHome.error}`);
-    const probe = new HostCodexProbe(kernel.spawn, host, probeHome.value);
+    const probe = new HostCodexProbe(kernel.spawn, host, probeHome.value, undefined, kernel.lifecycle.signal);
 
     const service = new HarnessUpdateService({
       homeDirectory,
