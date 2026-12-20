@@ -161,7 +161,7 @@ test('review checks and probes one resolved definition without a second lookup',
   expect(probes).toBe(1);
 });
 
-test('a riding repository screen read uses the neutral launch without reading the runtime environment', async () => {
+test('review and ordinary Check share the neutral launch without reading the runtime environment', async () => {
   let runtimeReads = 0;
   const specs: McpProbeSpec[] = [];
   const service = new McpCheckService({
@@ -206,7 +206,11 @@ test('a riding repository screen read uses the neutral launch without reading th
     now: () => 1000,
   });
   await service.readScreens('chart');
+  expect((await service.check('chart')).outcome).toBe('connected');
   expect(runtimeReads).toBe(0);
+  expect(specs).toHaveLength(2);
+  const { purpose: _purpose, ...reviewSpec } = specs[0]!;
+  expect(specs[1]).toEqual(reviewSpec);
   expect(specs[0]).toMatchObject({
     transport: 'stdio',
     command: '/usr/bin/env',
@@ -218,6 +222,38 @@ test('a riding repository screen read uses the neutral launch without reading th
   expect(specs[0]).toMatchObject({
     args: expect.arrayContaining(['-i', 'OWN=yes', 'PATH=/usr/bin', '/state/neutral', 'npx']),
   });
+});
+
+test('Check refuses a repository launch without an origin or neutral support instead of starting it', async () => {
+  const w = world();
+  w.server = {
+    ...w.server,
+    scope: 'project',
+    runtimes: [{ runtime: 'work', approval: 'approved' }],
+  };
+  expect(await w.service.check('chart')).toMatchObject({
+    outcome: 'error',
+    message: expect.stringContaining('origin'),
+  });
+  w.server = { ...w.server, project: { root: '/checkout' } };
+  expect(await w.service.check('chart')).toMatchObject({
+    outcome: 'error',
+    message: expect.stringContaining('empty folder'),
+  });
+  expect(w.specs).toHaveLength(0);
+});
+
+test('Check propagates an unexpected launch failure and starts no probe', async () => {
+  const w = world();
+  const failure = new Error('Machine environment unavailable');
+  const service = new McpCheckService({
+    ...w.deps,
+    launchEnvironment: async () => {
+      throw failure;
+    },
+  });
+  await expect(service.check('chart')).rejects.toBe(failure);
+  expect(w.specs).toHaveLength(0);
 });
 
 test('machine review uses the original complete item, including auth, rather than a rewritten runtime address', async () => {
