@@ -73,14 +73,24 @@ describe('Settings › Project tools', () => {
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
         const page = await context.newPage();
+        // The window, never `fullPage`: a full-page capture on a phone context drops its touch emulation, and everything
+        // after it draws at desktop size. A second window shows what is below the fold.
         const shot = async (step: string): Promise<void> => {
           if (shotsDir === '') return;
-          await page.screenshot({
-            path: join(shotsDir, `${variant.name}-${scheme}-${step}.jpg`),
-            type: 'jpeg',
-            quality: 55,
-            fullPage: true,
-          });
+          const take = async (name: string): Promise<void> => {
+            await page.screenshot({
+              path: join(shotsDir, `${variant.name}-${scheme}-${name}.jpg`),
+              type: 'jpeg',
+              quality: 55,
+            });
+          };
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await take(step);
+          const below = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+          if (below <= 0) return;
+          await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+          await take(`${step}-below`);
+          await page.evaluate(() => window.scrollTo(0, 0));
         };
         const address = `${origin}/?theme=studio-${scheme}`;
         try {
@@ -95,7 +105,16 @@ describe('Settings › Project tools', () => {
           await page.click('[data-tool-row="ripgrep"] button');
           await page.waitForSelector('text=mira has your message');
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          // Words that do not fit a button are cut off inside it without the page scrolling: each button is asked itself.
+          expect(
+            await page.$$eval('[data-tools-tab] button, [data-tools-tab] a.kt-btn', nodes =>
+              nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.textContent),
+            ),
+            'no button cuts off its words',
+          ).toEqual([]);
           if (variant.phone) {
+            // The check only counts on a touch screen, or the 44 px floor never applies.
+            expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'a coarse pointer').toBe(true);
             const small = await page.$$eval('[data-tools-tab] button, [data-tools-tab] a.kt-btn', nodes =>
               nodes
                 .map(node => ({ words: node.textContent, height: Math.round(node.getBoundingClientRect().height) }))

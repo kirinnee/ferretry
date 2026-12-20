@@ -23,6 +23,10 @@ import {
 } from '../lib/tools-model.ts';
 import { useTools } from './use-tools.ts';
 
+/** An ask's button holds a package name, however long: it wraps inside the screen instead of being cut off. */
+const ASK_BUTTON =
+  '!h-auto min-h-[var(--control-h-sm)] max-w-full !whitespace-normal py-1 text-left [overflow-wrap:anywhere]';
+
 /** A message the person sent from this page: shown at once, before the daemon answers. */
 interface Sent {
   readonly sendId: string;
@@ -88,7 +92,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
   const link = (path: string, label: string, handOver?: string) =>
     daemon === undefined ? null : (
       <RouteLink
-        className="kt-btn kt-btn--sm shrink-0"
+        className={`kt-btn kt-btn--sm ${ASK_BUTTON}`}
         to={`${daemonHomeHref(daemon)}${path}`}
         onNavigate={to => {
           // The words go across in memory, never in the address.
@@ -131,7 +135,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
       <Button
         type="button"
         size="sm"
-        className="max-w-full shrink-0"
+        className={ASK_BUTTON}
         onClick={() =>
           void deliver({
             sendId: crypto.randomUUID(),
@@ -292,7 +296,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
 
       <SettingGroup label="Find a tool">
         <li className="flex min-w-0 flex-col gap-2 py-3 pl-panel pr-1">
-          <form className="flex min-w-0 gap-2" onSubmit={event => void search(event)}>
+          <form className="flex min-w-0 items-stretch gap-2" onSubmit={event => void search(event)}>
             <input
               type="search"
               className="kt-input min-w-0 flex-1"
@@ -305,6 +309,8 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
             <Button
               type="submit"
               variant="primary"
+              // As tall as the box beside it.
+              className="!h-auto"
               busy={searching}
               busyLabel="Searching…"
               icon={<Search size={16} aria-hidden="true" />}
@@ -411,7 +417,9 @@ function Row({
           ),
         )}
       </div>
-      {action === undefined || action === null ? null : <div className="max-w-full shrink-0">{action}</div>}
+      {action === undefined || action === null ? null : (
+        <div className="min-w-0 max-w-full sm:max-w-[45%] sm:shrink-0">{action}</div>
+      )}
     </li>
   );
 }

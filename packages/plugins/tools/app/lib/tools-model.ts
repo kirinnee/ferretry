@@ -96,7 +96,8 @@ export function installsState(installs: readonly ToolInstallRow[]): {
 export function toolFacts(tool: ToolPackageSummary): readonly string[] {
   return [
     ...(tool.secrets.length === 0 ? [] : [`Uses secrets: ${tool.secrets.map(secret => secret.name).join(', ')}`]),
-    tool.setup.kind === 'none' ? 'No sign-in' : 'You sign in once',
-    tool.expiry === 'never' ? 'Sign-in never expires' : `Sign-in lasts: ${expiryWords(tool.expiry)}`,
+    ...(tool.setup.kind === 'none'
+      ? ['No sign-in']
+      : [tool.expiry === 'never' ? 'Sign in once' : `Sign in again ${expiryWords(tool.expiry)}`]),
   ];
 }

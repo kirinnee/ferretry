@@ -26,7 +26,8 @@ describe('the tools of a project', () => {
     expect(installsState([install('jq')])).toEqual({ tone: 'ok', words: 'Ready' });
     expect(installsState([install('jq'), install('jq', { signIn: 'needed' })]).words).toBe('Needs sign-in');
     expect(installsState([install('jq', { signIn: 'skipped' })]).words).toBe('Sign-in skipped');
-    expect(toolFacts(summary('jq'))).toEqual(['No sign-in', 'Sign-in never expires']);
+    expect(toolFacts(summary('jq'))).toEqual(['No sign-in']);
+    expect(toolFacts(summary('gh', { setup: { kind: 'token' } }))).toEqual(['Sign in once']);
     expect(
       toolFacts(
         summary('aws', {
@@ -35,7 +36,7 @@ describe('the tools of a project', () => {
           secrets: [{ name: 'AWS_PROFILE', describe: 'the profile', required: true }],
         }),
       ),
-    ).toEqual(['Uses secrets: AWS_PROFILE', 'You sign in once', 'Sign-in lasts: every 12 h']);
+    ).toEqual(['Uses secrets: AWS_PROFILE', 'Sign in again every 12 h']);
   });
 });
 
