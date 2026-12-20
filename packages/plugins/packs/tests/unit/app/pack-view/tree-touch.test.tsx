@@ -127,7 +127,7 @@ describe('touch on the canvas', () => {
   });
   it('follows a gesture that starts on a card, and claims its moves from the browser by the same rule', async () => {
     view = await mount(draw());
-    const { frame, transform, scale } = state(view);
+    const { transform, scale } = state(view);
     const card = view.container.querySelector('[data-pack-node="f-tobi"]') as HTMLElement;
     const other = view.container.querySelector('[data-pack-node="f-wren"]') as HTMLElement;
     const before = transform();
