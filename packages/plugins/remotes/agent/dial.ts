@@ -59,13 +59,17 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
         after: config.after,
       }),
     });
+    // The link going away for any reason: from here a lane closing is the link's end, not a fault of the lane.
+    let over = false;
     const wire =
       config.serve === undefined
         ? undefined
-        : linkPipe(
-            bytes => link.send(bytes),
-            () => link.leave(),
-          );
+        : linkPipe({
+            send: bytes => link.send(bytes),
+            leave: () => link.leave(),
+            queued: () => link.queued(),
+            after: config.timer,
+          });
     // The link after the welcome is cut into lanes, as the daemon cuts it: a frame no lane can read ends the link.
     const lanes = wire === undefined ? undefined : new LaneMux(wire.pipe, () => link.leave());
     let stop = (): void => undefined;
@@ -78,14 +82,25 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
       after: config.timer,
       ...(wire === undefined ? {} : { onBinary: wire.feed }),
       onWelcome: () => {
-        if (lanes !== undefined) stop = config.serve?.(lanes.lane('processes')) ?? stop;
+        if (lanes !== undefined) {
+          const processes = lanes.lane('processes');
+          // A lane that ends while the link is up ended on a fault (a frame nobody can read, an outbox the daemon will not
+          // drain): the daemon would still list this worker and wait for answers that can never come, so the whole session ends
+          // and the loop dials a fresh one.
+          processes.onClose(() => {
+            if (!over) link.leave();
+          });
+          stop = config.serve?.(processes) ?? stop;
+        }
         config.onLinked?.(identity.daemonName);
       },
     });
     return {
       leave: link.leave,
       send: link.send,
+      queued: link.queued,
       ended: link.ended.finally(() => {
+        over = true;
         wire?.end();
         stop();
         transport.close();

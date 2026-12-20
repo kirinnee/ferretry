@@ -204,17 +204,22 @@ describe('the hello offers a browser only where one can run', () => {
 describe('a link’s bytes as a pipe', () => {
   test('writes in session-sized pieces, hears what the daemon sends, and tells its users when the link is over', () => {
     const sent: number[] = [];
-    const pipe = linkPipe(
-      bytes => void sent.push(bytes.length),
-      () => void sent.push(-1),
-    );
+    const pipe = linkPipe({
+      send: bytes => void sent.push(bytes.length),
+      leave: () => void sent.push(-1),
+      queued: () => 0,
+      after: () => () => undefined,
+    });
     const heard: number[] = [];
     let ended = 0;
     pipe.pipe.onData(chunk => void heard.push(chunk.length));
     pipe.pipe.onClose(() => {
       ended += 1;
     });
-    expect(pipe.pipe.write(new Uint8Array(70 * 1024))).toBe(70 * 1024);
+    // One session frame a write: the caller takes the rest from the answer.
+    expect(pipe.pipe.write(new Uint8Array(70 * 1024))).toBe(32768);
+    expect(pipe.pipe.write(new Uint8Array(70 * 1024 - 32768))).toBe(32768);
+    expect(pipe.pipe.write(new Uint8Array(6144))).toBe(6144);
     expect(sent).toEqual([32768, 32768, 6144]);
     pipe.feed(new Uint8Array(5));
     pipe.pipe.close();
