@@ -81,6 +81,21 @@ function world() {
   };
   return { w, ports, write, run };
 }
+test('an accepted closed debt frees the next nudge episode without resetting the per-ferret restart budget', async () => {
+  const { w, ports, write, run } = world();
+  w.throwDoor = true;
+  await run();
+  await run('answered');
+  expect(w.state.recoveryEpisodes?.f?.closed).toBe(true);
+  w.lead = 'pending';
+  await run('none');
+  expect(w.state.recoveryEpisodes?.f).toBeUndefined();
+  expect(w.state.recoveryRestarts?.f).toHaveLength(1);
+  const next = await new WardenStuckLadder(ports).nudge('f', w.state, write);
+  expect(next.receipt?.delivered).toBe(true);
+  expect(next.state.recoveryNotes?.f?.tries).toBe(1);
+  expect(next.state.recoveryRestarts?.f).toHaveLength(1);
+});
 test.each(['answered', 'new-launch', 'gone'] as const)(
   'an unknown restart keeps its lead word through %s until the outbox accepts it',
   async transition => {
@@ -117,7 +132,8 @@ test.each(['intended', 'resume-requested', 'stop-requested', 'stopped'] as const
     expect(w.told).toEqual([]);
     w.lead = 'pending';
     await run('none');
-    expect(w.state.recoveryEpisodes!.f!.told).toBe(true);
+    expect(w.state.recoveryEpisodes?.f).toBeUndefined();
+    expect(w.told).toHaveLength(1);
     expect(w.calls).toEqual([]);
   },
 );
@@ -232,7 +248,8 @@ test('a crash before an undelivered word was reported retains that debt even thr
   expect(w.state.recoveryEpisodes?.f).toMatchObject({ closed: true, leadOwed: 'words' });
   w.lead = 'pending';
   await run('none');
-  expect(w.state.recoveryEpisodes?.f?.told).toBe(true);
+  expect(w.state.recoveryEpisodes?.f).toBeUndefined();
+  expect(w.told).toHaveLength(1);
 });
 test('a nudge-only episode survives unreadable launch reconciliation and is cleared only by a new launch', async () => {
   const { w, ports, run } = world();

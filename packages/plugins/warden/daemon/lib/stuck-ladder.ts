@@ -38,6 +38,7 @@ export interface LadderPass {
 type Write = (state: WardenRuntimeState) => Promise<void>;
 type Why = NonNullable<InterruptEpisode['leadOwed']>;
 type Pass = { state: WardenRuntimeState; act?: WardenAction };
+type StopReading = Awaited<ReturnType<StuckLadderPorts['stopped']>>;
 export class WardenStuckLadder {
   constructor(private readonly ports: StuckLadderPorts) {}
   async run(
@@ -416,7 +417,9 @@ export class WardenStuckLadder {
     row: InterruptEpisode,
     write: Write,
   ): Promise<Pass> {
-    const owned = await this.ports.stopped(id, row.restartAt!).catch(() => ({ state: 'unknown' as const }));
+    const owned: StopReading = await this.ports
+      .stopped(id, row.restartAt!)
+      .catch(() => ({ state: 'unknown' as const }));
     if (owned.state === 'live') return { state: await this.close(state, id, write, true) };
     const elapsed = this.ports.nowMs() - Date.parse(row.restartAt!);
     let why =
@@ -432,7 +435,7 @@ export class WardenStuckLadder {
     // Persist the one start intent first. An uncertain result never earns another resume.
     const intent: InterruptEpisode = { ...row, stopCause: owned.cause, phase: 'resume-requested' };
     let next = await this.put(state, id, intent, write);
-    const last = await this.ports.stopped(id, row.restartAt!).catch(() => ({ state: 'unknown' as const }));
+    const last: StopReading = await this.ports.stopped(id, row.restartAt!).catch(() => ({ state: 'unknown' as const }));
     if (last.state === 'live') return { state: await this.close(next, id, write, true) };
     why =
       last.state !== 'stopped' || last.cause !== intent.stopCause
@@ -539,6 +542,14 @@ export class WardenStuckLadder {
       ...Object.keys(state.recoveryNotes ?? {}),
     ]);
     for (const id of ids) {
+      const closed = next.recoveryEpisodes?.[id],
+        note = next.recoveryNotes?.[id];
+      if (
+        (closed?.closed || note?.closed) &&
+        !(closed?.leadOwed !== undefined && !closed.told) &&
+        !(note?.leadOwed && !note.told)
+      )
+        next = await this.close(next, id, write, true);
       if (await this.ports.present(id).catch(() => true)) continue;
       next = await this.close(next, id, write, true);
       const row = next.recoveryEpisodes?.[id],
