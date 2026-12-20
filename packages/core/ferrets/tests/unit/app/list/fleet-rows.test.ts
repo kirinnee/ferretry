@@ -66,7 +66,7 @@ describe('readFleet', () => {
   });
 
   test('a wait with a condition longer than a label can use is refused, not cut', () => {
-    expect(readFleet({ a: row({ waiting: { condition: 'x'.repeat(81) } }) })?.skipped).toBe(1);
+    expect(readFleet({ a: row({ waiting: { condition: 'x'.repeat(81) } }), b: row() })?.skipped).toBe(1);
   });
 
   test('a document that is not an object of rows is nothing, never an empty list', () => {
@@ -92,5 +92,15 @@ describe('holdsEveryLive', () => {
   test('a cut document of running ferrets only may have left one out', () => {
     expect(holdsEveryLive(ferrets('working', 'starting', 'idle'), true)).toBe(false);
     expect(holdsEveryLive([], true)).toBe(false);
+  });
+});
+
+describe('a document whose rows are all unreadable', () => {
+  test('is not an empty fleet: it is a document this page cannot read; one good row among bad ones still draws', () => {
+    expect(readFleet({})).toEqual({ ferrets: [], skipped: 0 });
+    expect(readFleet({ nope: { name: 'x' }, also: 3 })).toBeUndefined();
+    const good = readFleet({ a: row(), b: 3 });
+    expect(good?.ferrets).toHaveLength(1);
+    expect(good?.skipped).toBe(1);
   });
 });

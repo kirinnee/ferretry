@@ -17,7 +17,10 @@ export interface FleetRead {
   readonly skipped: number;
 }
 
-/** The ferrets a `fleet:rows` document holds, or `undefined` when the document is not one (an object of rows). */
+/**
+ * The ferrets a `fleet:rows` document holds, or `undefined` when the document is not one (an object of rows) or none of its
+ * rows can be read (an empty object is an empty fleet; a full one that parses to nothing is not).
+ */
 export function readFleet(document: unknown): FleetRead | undefined {
   if (typeof document !== 'object' || document === null || Array.isArray(document)) return undefined;
   const ferrets: ListedFerret[] = [];
@@ -28,6 +31,8 @@ export function readFleet(document: unknown): FleetRead | undefined {
     if (!id.success || !row.success) skipped += 1;
     else ferrets.push(fromFleetRow(id.data, row.data));
   }
+  // Rows that ALL fail to parse are a document this page cannot read, not an empty fleet: nothing to draw from, say so.
+  if (ferrets.length === 0 && skipped > 0) return undefined;
   return { ferrets, skipped };
 }
 
