@@ -17,7 +17,7 @@ import type { Running, Viewer } from './runtime-state.ts';
 /** How long after one try the next may start: a worker that dies at once on some page must not be started in a loop. */
 const RETRY_AFTER_MS = 30_000;
 
-export const UNDRIVEN =
+const UNDRIVEN =
   'This browser is still open, but the program that drives it stopped and could not be started again. Ferretry will try again; ' +
   'to start over, stop this browser in Settings › Browser.';
 
