@@ -29,7 +29,7 @@ const LEAD = 'mvuc7tsf-0c3d50df';
 const tasks = [
   boardTask('F3', { title: 'Rich CI cache summary', laneId: 'plan', owner: LEAD }),
   boardTask('F4', { title: 'Release notes for 4.111', laneId: 'implement', owner: LEAD }),
-  boardTask('F5', { title: 'Fix the flaky retry in the uploader when the link drops', laneId: 'review', owner: LEAD }),
+  boardTask('F5', { title: 'Fix the flaky uploader retry', laneId: 'review', owner: LEAD }),
   boardTask('F6', { title: 'Lane editor copy', laneId: 'todo', owner: LEAD }),
 ];
 
