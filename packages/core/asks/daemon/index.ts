@@ -102,7 +102,8 @@ export default implementDaemon(manifest, {
       store,
       asks: v2,
       clock: { now },
-      publish: { changed: announceChanged },
+      // A topic or agenda write marks its ask for the search index: `v2.changed` announces it AND starts the index job.
+      publish: { changed: payload => v2.changed(payload) },
       activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
     });
     // Requests: agendas that block work. They expire in the SAME job that wakes snoozes (no second timer).

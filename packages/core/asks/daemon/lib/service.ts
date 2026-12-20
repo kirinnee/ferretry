@@ -277,6 +277,14 @@ export class AsksService {
     });
   }
 
+  /**
+   * A change the topic service made to an ask (a topic or an agenda written whole): announced like every other change, and the search
+   * index job started, because the write marked the ask. Without the start the first search after the write is a firm miss.
+   */
+  changed(payload: { readonly ask: AskId }): void {
+    this.#deps.publish.changed(payload);
+  }
+
   /** Starts the search index job (never waited for): once when the plugin starts, so marks left from before a restart are taken with no write and no search. */
   kickSearchIndex(): void {
     this.#search.kick();

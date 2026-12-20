@@ -191,7 +191,7 @@ cannot be made never fails the ask.
 
 ## Declared gaps
 
-- No UI (E16, E21), no search (E22), no writing prompt (E19).
+- No UI (E16, E21), search is [work-search.md](work-search.md) (E22, E22b), no writing prompt (E19).
 - A login deleted from config keeps its open "needs signing in again" notice and its agenda (a login not read keeps its request), so that
   topic is not pruned.
 - A walk of `GET /v1/agendas` goes on with the filter it began with: the CLI prints `--before <id>` alone for an unfiltered walk and
