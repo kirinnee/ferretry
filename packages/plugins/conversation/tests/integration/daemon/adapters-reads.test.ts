@@ -117,7 +117,6 @@ describe('a ferret’s conversation read through its harness’s transcript read
     for (const source of [unknown, failing]) {
       const kind = source === unknown ? 'unresolved' : 'unreadable';
       expect(await source.tail('f1', 5)).toEqual({ kind });
-      expect(await source.page('f1', { limit: 5 })).toEqual({ kind });
       expect(await source.search('f1', { needle: undefined, accept: async () => true, limit: 5 })).toEqual({ kind });
       expect(await source.read('f1')).toEqual({ kind });
     }
@@ -130,23 +129,6 @@ describe('a ferret’s conversation read through its harness’s transcript read
     if (read.kind !== 'read') return;
     expect(read.events.map(event => event.kind)).toEqual(['tool-result', 'message', 'message']);
     expect(read.events.map(event => event.role)).toEqual(['tool', 'system', 'assistant']);
-  });
-
-  test('a page is the events before or from a byte coordinate, newest last, with where it starts', async () => {
-    const source = sourceOf(five);
-    const all = await source.page('f1', { limit: 10 });
-    if (all.kind !== 'read') throw new Error('unreadable');
-    const second = all.events[1]?.byteOffset ?? 0;
-
-    const before = await source.page('f1', { before: second, limit: 10 });
-    const from = await source.page('f1', { from: second, limit: 2 });
-    const none = await source.page('f1', { before: 0, limit: 10 });
-
-    expect(before.kind === 'read' && before.events.map(event => event.recordId)).toEqual(['e0']);
-    expect(from.kind === 'read' && from.events.map(event => event.recordId)).toEqual(['e3', 'e4']);
-    expect(none.kind === 'read' && [none.events.length, none.start]).toEqual([0, 0]);
-    expect(all.start).toBe(0);
-    expect(all.file).toHaveLength(22);
   });
 
   test('a search walks from the newest, filters by the needle and by what is accepted, and says when it stopped short', async () => {

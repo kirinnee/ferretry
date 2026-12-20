@@ -184,14 +184,14 @@ test('stopping a ferret closes the transcript handle held for it', async () => {
   }
 });
 
-test('real composition masks an escaped tool input in log-page', async () => {
+test('real composition masks an escaped tool input in the retained logs read', async () => {
   const w = await boot();
   try {
     // SECRET is fixture text known to kernel redaction, including characters escaped by JSON.
     w.harness.bytes.set(ferretId(w.id), conversation());
-    const response = await get(w, 'log-page');
+    const response = await get(w, 'logs');
     expect(response.status).toBe(200);
-    expect(response.json<{ log: string }>().log).not.toContain(JSON.stringify(SECRET).slice(1, -1));
+    expect(response.body).not.toContain(JSON.stringify(SECRET).slice(1, -1));
   } finally {
     await w.h.stop();
   }

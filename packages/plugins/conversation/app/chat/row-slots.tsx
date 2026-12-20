@@ -71,7 +71,7 @@ export function rowSlotEntry(entry: TranscriptEntry): ConversationRowEntry | nul
 /** The tools whose input IS a command line; only these are ever offered (never a Write, Edit or Read input). */
 const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'exec_command', 'shell', 'local_shell']);
 
-/** The program name a ferret runs to reach the product; the name `transcriptEntriesFromLog` reads peer sends by. */
+/** The program name a ferret runs to reach the product; the name the conversation projection reads peer sends by. */
 const CLIENT_NAME = 'fy';
 
 /** The text a tool result carries, as the transcript reads it: `text`, else a string `content`. Never an image. */

@@ -1,40 +1,4 @@
-/**
- * THE NON-RENDERING HALF OF THE SESSION CHAT PAGE. Ported from the model,
- * predicate and projection code in kteam `ui/src/pages/SessionChatPage.tsx`.
- *
- * The chat page shows an OPTIMISTIC bubble the moment a message is sent, and
- * then has to recognise that same message when the daemon's own record of it
- * comes back — otherwise the reader sees their message twice, or watches the
- * optimistic copy hang forever. Everything that decides "is this the record my
- * pending send became?" lives here rather than inside the page, because getting
- * it wrong is a data bug the reader sees, not a layout detail.
- *
- * THREE RULES THIS FILE EXISTS TO KEEP.
- *
- *   1. A pending send is reaped only by a record that could plausibly BE it: same
- *      text, same attachment ids, and no peer author. The harness's clock can sit
- *      slightly behind the browser's, so the window opens `RECORD_CLOCK_SLACK_MS`
- *      early — but never so far back that an identical OLDER message reaps it.
- *   2. A resend is a NEW delivery attempt and may never inherit the old ledger
- *      identity, or the audit trail quietly rewrites itself.
- *   3. Record identity never truncates. An earlier key hashed only the first 256
- *      characters, so two long assistant messages sharing an opening ("Let me
- *      check the…", a repeated tool preamble) collided and the second was dropped
- *      as already-seen — losing whole streamed paragraphs. `recordUuid` is the
- *      harness's own exact id when present; otherwise the hash covers the WHOLE
- *      string plus its length.
- *
- * WHAT CHANGED. Nothing here reads a store, a connection or a clock it was not
- * given, so it is daemon-agnostic by construction: the page that calls it already
- * holds a `(daemonId, sessionId)` scope, and no key minted here is ever used as a
- * cache key across daemons. `journalEventKey` deliberately keeps the session id in
- * the key it builds, so two daemons' event streams cannot collide inside one
- * page's seen-set.
- */
-
-// biome-ignore-all lint/complexity/useLiteralKeys: event payloads are
-// unknown-shaped daemon output, so every field is read through an index
-// signature on purpose rather than asserted into a shape we do not control.
+/** Question gating and the honest labels beside an accepted send. Log record identity comes from the store. */
 import type { ChatSession } from './chat-session.ts';
 import { TERMINAL_STATUSES } from '@ferretry/app';
 
@@ -58,32 +22,6 @@ export const hasOpenQuestion = (view: ChatSession | undefined): boolean => {
   if (!view) return false;
   if (TERMINAL_STATUSES.has(view.state.status)) return false;
   return view.state.status === 'awaiting_question' || Boolean(view.state.pendingQuestion);
-};
-
-/**
- * djb2 over the WHOLE string, plus the length as a cheap collision guard.
- * Truncation is not allowed here — see the file header for what it cost.
- */
-export const fieldHash = (value: unknown): string => {
-  const text = String(value ?? '');
-  let hash = 5381;
-  for (let index = 0; index < text.length; index++) hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0;
-  return `${(hash >>> 0).toString(36)}:${text.length}`;
-};
-
-/** The fields of a journal event its de-duplication identity reads (today's `FyEvent`). */
-export interface JournalEventIdentity {
-  readonly sequence: number;
-  readonly sessionId: string;
-  readonly type: string;
-  readonly time: string;
-  readonly data?: unknown;
-}
-
-/** The de-duplication identity of a journal event, always session-qualified. */
-export const journalEventKey = (event: JournalEventIdentity): string => {
-  if (event.sequence > 0) return `${event.sessionId}:${event.sequence}`;
-  return `${event.sessionId}:${event.type}:${event.time}:${fieldHash(JSON.stringify(event.data ?? null))}`;
 };
 
 /**

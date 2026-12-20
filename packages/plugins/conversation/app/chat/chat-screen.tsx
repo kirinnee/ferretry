@@ -1,7 +1,7 @@
 /**
  * THE CHAT SCREEN (`screens.chat`, `/ferrets/:ferret/chat`): one ferret's conversation, kept fresh. Today's
  * `SessionRoute` in `App.tsx`, cut down to what is Conversation's: the refresh that reads the ferret's view, its
- * transcript pages, its send ledger and its queue (`chat-refresh.ts`); the ledger rows placed into the transcript;
+ * conversation log, its send ledger and its queue (`chat-companions.ts`); the ledger rows placed into the transcript;
  * Retry, Cancel and Press Enter on a row; the queue's Edit and Cancel; the question it is asking; and the device
  * outbox every composer below saves into first.
  *
@@ -49,13 +49,8 @@ import { DRAFT_LINGER_MS, type HeldDraft } from './reply-draft.ts';
 import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from './conversation-draw.ts';
 import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
-import {
-  type ChatRefreshEnvironment,
-  queueWatcher,
-  sendCanceller,
-  sendRetrier,
-  sendSubmitter,
-} from './chat-refresh.ts';
+import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-send-actions.ts';
+import type { ChatCompanionEnvironment } from './chat-companions.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
@@ -67,7 +62,7 @@ import { ConversationBodyContext } from './conversation-rest.tsx';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 
 /** The browser's clock, timers and visibility, for the refresh (today's `browserWorkspaceRefreshEnvironment`). */
-const browserChatRefreshEnvironment: ChatRefreshEnvironment = {
+const browserChatCompanionEnvironment: ChatCompanionEnvironment = {
   visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
   setInterval: (callback, milliseconds) => globalThis.setInterval(callback, milliseconds),
   clearInterval: handle => globalThis.clearInterval(handle as ReturnType<typeof globalThis.setInterval>),
@@ -173,7 +168,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     const control = startChatCompanions({
       api: chatCompanionApi(client),
       ferretId,
-      environment: browserChatRefreshEnvironment,
+      environment: browserChatCompanionEnvironment,
       // DISPLAY ONLY: the held tail, ledger and queue are drawn and nothing is sent for them. The held ledger's open
       // rows are marked unread from the moment the store saw them, so none claims the daemon's current word.
       onHeld: copy => {

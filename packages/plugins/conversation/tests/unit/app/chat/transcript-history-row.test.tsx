@@ -7,7 +7,7 @@ import {
   wantsOlder,
 } from '../../../../app/chat/transcript-history-row.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
-import type { TranscriptHistoryStatus } from '../../../../app/chat/transcript-history.ts';
+import type { TranscriptHistoryStatus } from '../../../../app/chat/transcript-history-row.tsx';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 
 /**

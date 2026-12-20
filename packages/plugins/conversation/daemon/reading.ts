@@ -352,11 +352,7 @@ export function buildReading(deps: {
         await knownFerret(ferret);
         return { v: 1 as const, ferret, log: await reader.reads.logs(ferret, options?.limit) };
       }),
-    logPage: async (ferret, options) =>
-      await guarded(async () => {
-        await knownFerret(ferret);
-        return await reader.reads.logPage(ferret, options ?? {});
-      }),
+
     logSearch: async (ferret, query, options) =>
       await guarded(async () => {
         await knownFerret(ferret);
