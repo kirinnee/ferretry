@@ -21,6 +21,8 @@ import {
   type OneOffInput,
   OneOffSchema,
   type OneOffRef,
+  type RaiseMeta,
+  RaiseMetaSchema,
   type RequestMeta,
   RequestMetaSchema,
   oneOffHash,
@@ -196,6 +198,8 @@ export class TopicsService {
     input: AgendaCreate,
     meta: RequestMeta,
     raiseKey?: string,
+    /** `plugin`: the writer is a plugin acting as itself on a topic that is somebody else's (the board asking its question on the topic a task belongs to). */
+    options: { readonly plugin?: boolean } = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = AgendaCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -203,7 +207,11 @@ export class TopicsService {
     const who = whoOf(by, caller);
     checkRaiseAuthority(who, by, caller);
     const topic = await this.#topicRow(parsed.agenda.topic);
-    const mayWrite = isOwner(by) || topic.raiser === by || topic.from_ferret === by;
+    const mayWrite =
+      isOwner(by) ||
+      topic.raiser === by ||
+      topic.from_ferret === by ||
+      (options.plugin === true && who.raisedBy === 'daemon');
     if (!mayWrite) throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${parsed.agenda.topic}`);
     const { agenda } = parsed;
     const write: ObjectWrite = {
@@ -221,6 +229,39 @@ export class TopicsService {
       wake: topic.kind === 'topic' ? topic.id : undefined,
       raiseKey,
     });
+  }
+
+  /**
+   * An agenda a plugin raises under a raise key of its own, ONCE per key: a second raise (a retry, a second task that needs the same
+   * answer) finds the agenda the key made and returns it, so the same question is never asked twice and never conflicts with itself.
+   * Created like any agenda (`createAgenda`: the topic must be open, the writer the topic's own raiser).
+   */
+  async raiseAgenda(caller: string, input: AgendaCreate, meta: RaiseMeta): Promise<AskId> {
+    const parsed = RaiseMetaSchema.parse(meta);
+    const key = parsed.raiseKey;
+    if (key === undefined) throw new AskRefusedError('an agenda a plugin raises names its raiseKey', 'invalid');
+    const found = async (): Promise<AskId | undefined> => {
+      const known = await this.deps.store.keyed(caller, key);
+      return known === undefined ? undefined : idText(known.id);
+    };
+    const known = await found();
+    if (known !== undefined) return known;
+    try {
+      return (
+        await this.createAgenda(
+          caller,
+          input,
+          { requestId: parsed.requestId, ...(parsed.by === undefined ? {} : { by: parsed.by }) },
+          key,
+          { plugin: true },
+        )
+      ).id;
+    } catch (error) {
+      // Another copy of this raise made it between the look and the insert: its agenda is the answer.
+      const raced = error instanceof AskRefusedError && error.code === 'full' ? await found() : undefined;
+      if (raced === undefined) throw error;
+      return raced;
+    }
   }
 
   /**

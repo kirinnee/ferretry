@@ -1,56 +1,103 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { AUTONOMY_OWN, AsksSpecAsks, SPEC_APPROVE } from '../../../daemon/adapters/spec-asks.ts';
+import {
+  AUTONOMY_ASK,
+  AUTONOMY_OWN,
+  AsksSpecAsks,
+  SPEC_APPROVE,
+  SPEC_CHANGE,
+  SPEC_NOT_NOW,
+} from '../../../daemon/adapters/spec-asks.ts';
 import { AsksSpecTopics } from '../../../daemon/adapters/spec-topics.ts';
 
 const TASK = { id: 'F1', title: 'Badge colour' } as never;
 
 describe('AsksSpecAsks', () => {
+  type Agenda = Record<string, unknown> & {
+    topic: string;
+    title: string;
+    context: string;
+    links: { tasks: string[]; artifacts: unknown[] };
+    rounds: { action: { options: { id: string }[]; recommended: string } }[];
+  };
+  type Raised = { input: { agenda: Agenda }; meta: { raiseKey?: string; requestId: string } };
   const view = () => {
-    const raised: { input: Record<string, unknown>; meta: { raiseKey?: string; requestId: string } }[] = [];
+    const raised: Raised[] = [];
     const closed: { id: string; reason: string }[] = [];
     const asks = {
-      raise: async (input: Record<string, unknown>, meta: { raiseKey?: string; requestId: string }) =>
-        void raised.push({ input, meta }),
+      // Asks answers a raise of the same key with the agenda the key made: a repeat is no second question.
+      raiseAgenda: async (input: Raised['input'], meta: Raised['meta']) => {
+        if (!raised.some(each => each.meta.raiseKey === meta.raiseKey)) raised.push({ input, meta });
+        return 'A9';
+      },
       find: async (query: { key?: string }) => ({ rows: query.key === 'board.spec:F1:v1' ? [{ id: 'A5' }] : [] }),
       close: async (id: string, input: { reason: string }) => void closed.push({ id, reason: input.reason }),
-    } as unknown as Pick<AsksApiV2, 'raise' | 'find' | 'close'>;
+    } as unknown as Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>;
     return { raised, closed, adapter: new AsksSpecAsks(asks) };
   };
+  const TOPIC = { ferret: 'lead', id: 'A7' };
 
-  it('should raise the owner’s yes as ONE choice about the task, keyed by task and version', async () => {
+  it('should raise the owner’s yes as ONE agenda on the task’s topic, linked to the task, keyed by task and version', async () => {
     const { raised, adapter } = view();
 
-    await adapter.approval({ task: TASK, version: 1, intent: 'Ship it.', reasons: ['his idea'], ferret: 'lead' });
-    await adapter.approval({ task: TASK, version: 1, intent: '', reasons: ['his idea'], ferret: 'lead' });
+    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: 'Ship it.', reasons: ['his idea'] });
+    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: '', reasons: ['his idea'] });
 
+    should(raised).have.length(1);
     should(raised[0]?.meta.raiseKey).equal('board.spec:F1:v1');
-    should(raised[0]?.input).containEql({
-      kind: 'choice',
-      about: { kind: 'task', ref: 'F1' },
-      raisedBy: 'daemon',
-      from: 'lead',
-    });
-    should(((raised[0]?.input.options ?? []) as { label: string }[]).map(option => option.label)).eql([
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.topic).equal('A7');
+    should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
+    should(agenda.context).equal('Intent: Ship it.');
+    should(agenda.rounds).have.length(1);
+    should(agenda.rounds[0]?.action.type).equal('choice');
+    should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
       SPEC_APPROVE,
-      'Change',
-      'Not now',
+      SPEC_CHANGE,
+      SPEC_NOT_NOW,
     ]);
-    should(raised[0]?.input.context).equal('Intent: Ship it.');
-    should(raised[1]?.input.context).containEql('The spec of &F1');
+    should(agenda.rounds[0]?.action.recommended).equal(SPEC_APPROVE);
   });
 
-  it('should raise the topic’s word once with its two exact labels', async () => {
+  it('should word an empty intent by the task and keep the title one line', async () => {
     const { raised, adapter } = view();
 
-    await adapter.autonomy({ topic: { ferret: 'lead', id: 'A7' }, task: TASK, ferret: 'lead' });
+    await adapter.approval({
+      task: { id: 'F2', title: 'Two\nlines  of   words' } as never,
+      topic: TOPIC,
+      version: 3,
+      intent: '',
+      reasons: [],
+    });
 
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.title).equal('Approve the spec of Two lines of words');
+    should(agenda.context).containEql('The spec of &F2');
+  });
+
+  it('should raise the topic’s word once with its two option ids, in words that name no task', async () => {
+    const { raised, adapter } = view();
+
+    await adapter.autonomy({ topic: TOPIC });
+    await adapter.autonomy({ topic: TOPIC });
+
+    should(raised).have.length(1);
     should(raised[0]?.meta.raiseKey).equal('board.autonomy:A7');
-    should(((raised[0]?.input.options ?? []) as { label: string }[]).map(option => option.label)).eql([
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
       AUTONOMY_OWN,
-      'Ask me every time',
+      AUTONOMY_ASK,
     ]);
+    should(agenda.links.tasks).eql([]);
+    should(JSON.stringify(agenda)).not.containEql('F1');
+  });
+
+  it('should raise nothing on a build with no topics', async () => {
+    const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
+
+    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: '', reasons: [] });
+    await adapter.autonomy({ topic: TOPIC });
   });
 
   it('should close the open ask of an entry and nothing for an entry with none', async () => {

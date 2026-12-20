@@ -31,6 +31,7 @@ import {
   type PrLink,
   prUrlParts,
   type ReleasedIn,
+  linkedUnder,
 } from '../../../contract/index.ts';
 import { lastSentBackMs, mergedBefore } from './lane-facts.ts';
 import { type TaskContext, reconcileFacts, requireStanding, triggerMove, withEvent } from './task-actions.ts';
@@ -256,7 +257,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
       { type: 'note', text: `PR #${link.number} linked automatically: ${candidate.because}` },
       context,
     );
-    next = { ...next, links: { ...next.links, prs: [...next.links.prs, link] } };
+    next = { ...next, links: { ...next.links, prs: [...next.links.prs, { ...link, ...linkedUnder(next.work) }] } };
   }
   const changes = next.links.prs.map(pr => nextLink(pr, update, context.now));
   const prs = changes.map(change => change.link);

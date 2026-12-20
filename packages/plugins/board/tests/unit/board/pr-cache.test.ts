@@ -609,6 +609,20 @@ describe('applyPrUpdate', () => {
     should(task?.laneId).equal('review');
   });
 
+  it('should link a PR found by a rule under the version of the spec that stands, and under none for a task with no spec', () => {
+    const found = { link: [{ url: URL, because: "its head branch is the task's branch" }], observed: [observed()] };
+    const withSpec = boardTask({
+      laneId: 'implement',
+      workflow: 'quick',
+      work: { kind: 'make', stage: 'work', spec: { version: 3, bytes: 0 } },
+    });
+
+    should(apply(withSpec, found).task?.links.prs[0]?.specVersion).equal(3);
+    should(apply(boardTask({ laneId: 'implement', workflow: 'quick' }), found).task?.links.prs[0]?.specVersion).equal(
+      undefined,
+    );
+  });
+
   it('should treat a lane it cannot find as no category, and move nothing on release.running', () => {
     const odd = withPr(
       { state: 'merged', mergedAt: MERGED_AT, mergeSha: SHA, releasedIn: RELEASE, polledAt: NOW },

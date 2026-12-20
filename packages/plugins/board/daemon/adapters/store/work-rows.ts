@@ -25,6 +25,8 @@ export interface SpecText {
 }
 const UPSERT_SPEC_SQL =
   'INSERT INTO work_specs (task_id, version, markdown) VALUES (?, ?, ?) ON CONFLICT (task_id) DO UPDATE SET version = excluded.version, markdown = excluded.markdown';
+/** Every version is kept as it was written, once: a plain INSERT, so a second write of one version is refused and never replaces it. */
+const SNAPSHOT_SPEC_SQL = 'INSERT INTO work_spec_versions (task_id, version, markdown, at) VALUES (?, ?, ?, ?)';
 const DELETE_SPEC_SQL = 'DELETE FROM work_specs WHERE task_id = ?';
 
 /** The block as the task row's body keeps it: no spec text, and no topic on a task that has a parent. */
@@ -75,7 +77,14 @@ export const specStatements = (
   }
   if (!spec.markdown.isWellFormed()) throw new BoardError('invalid', `&${task.id}: ${ILL_FORMED_SPEC}`);
   if (was?.version === spec.version && was.markdown === spec.markdown) return [];
-  return [{ sql: UPSERT_SPEC_SQL, params: [task.id, spec.version, spec.markdown] }];
+  return [
+    { sql: UPSERT_SPEC_SQL, params: [task.id, spec.version, spec.markdown] },
+    // The version that now stands is also kept for good, written WITH the task, so no change of mind loses the text it replaces.
+    {
+      sql: SNAPSHOT_SPEC_SQL,
+      params: [task.id, spec.version, spec.markdown, task.history.at(-1)?.at ?? task.createdAt],
+    },
+  ];
 };
 
 /**

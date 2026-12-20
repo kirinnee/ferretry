@@ -417,15 +417,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   const work = new WorkService(workPorts, service);
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
-  const specs = specWiring({
-    ports: workPorts,
-    host: service,
-    asks,
-    move: async (id, request, caller, requestId) => await work.move(id, request, caller, requestId),
-    note: async (id, text, caller) => {
-      await service.act(id, { action: 'note', text }, caller);
-    },
-  });
+  const specs = specWiring({ ports: workPorts, host: service, asks });
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
@@ -752,13 +744,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const appliedProposals = new Set<string>();
   type Applied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
   const refusal = (refused: string, kind: 'gone' | 'transient' | 'final'): Applied => ({ refused, kind });
-  const applyDetailed = async (answer: ApplyingAnswer): Promise<Applied> => {
+  /** `committed`: Asks has recorded the answer (the feed); the apply hook runs BEFORE it does, and a spec's agenda writes nothing then. */
+  const applyDetailed = async (answer: ApplyingAnswer, committed: boolean): Promise<Applied> => {
     const entry = entryOfKey(answer.raiseKey ?? '');
     // The board applies only answers to asks in its own key namespace.
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
     // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
-    const specAnswer = await specs.apply(entry, answer);
+    const specAnswer = await specs.apply(entry, answer, committed);
     if (specAnswer !== undefined) return specAnswer;
     // A lane proposal's Accept (a daemon ask whose key names the project and version), once per answer id.
     if (parseGateReference(entry) === undefined) {
@@ -795,14 +788,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   /** The apply hook: Asks keeps the ask open on any refusal, so the owner can answer again. */
   const applyAnswer = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
-    const outcome = await applyDetailed(answer);
+    const outcome = await applyDetailed(answer, false);
     return outcome === 'applied' ? 'applied' : { refused: outcome.refused };
   };
   /** The answers feed: the answer is already committed, so what happens next is about the CURSOR, not the ask. */
   const applyFromFeed = async (answer: ApplyingAnswer): Promise<FeedOutcome> => {
     // A throw is an unknown outcome (the write may have committed): the feed counts it and tries the answer again, which finds
     // its first write by the answer id.
-    const outcome = await applyDetailed(answer).catch(
+    const outcome = await applyDetailed(answer, true).catch(
       (error: unknown): Applied => refusal(`the board could not tell whether it wrote: ${String(error)}`, 'transient'),
     );
     if (outcome === 'applied') return 'applied';

@@ -12,7 +12,13 @@
  *   whether an agent's spec comes to him (`ask`) or runs on (`own`).
  * - **The owner's yes is the owner's act**: on his agenda (the ask this raises, answered once) or `fy task approve` as himself.
  *   A lead approves only what the model gives the lead; a helper never approves.
- * - **A spec needing no yes** is approved inside the same write and the task moves on at once; a note says which rule let it.
+ * - **A spec needing no yes** is approved inside the same write and the task moves on at once; a note says which rule let it. That
+ *   holds for a change of mind too: a replacement that needs no yes is approved inside its own write, never left waiting.
+ * - **The owner's yes is an AGENDA on the topic**, raised once per version (and the topic's own word once per topic), with a
+ *   `decision` block on the card for as long as it is awaited. His answer is applied from the COMMITTED answer, one task write per
+ *   answer id (`approve`, `change`, `park`): a replay finds what the first write answered, before it looks at the task again.
+ * - **Every version is kept**: the store writes each version as an immutable snapshot with the task. A change of mind moves what the
+ *   old version had built or proven into history (`milestones.earlier`), so the new spec stands on none of it.
  */
 import {
   type Autonomy,
@@ -25,9 +31,11 @@ import {
   type WorkSpecRequest,
   type WorkSpecResponse,
   type WorkSupersedeRequest,
+  MAX_EARLIER_MILESTONES,
   WorkSpecResponseSchema,
   approvalInputOf,
   formatTaskRef,
+  specBound,
   specIntent,
   specPhaseFacts,
   supersede as planSupersede,
@@ -45,10 +53,18 @@ import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
-import { approvalAnswer, ideaOf, type TopicFields } from './spec-rules.ts';
+import {
+  approvalAnswer,
+  freeSpecDecision,
+  ideaOf,
+  specEntry,
+  type TopicFields,
+  withSpecDecision,
+} from './spec-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
 
+export { specEntry } from './spec-rules.ts';
 export type { TopicFields } from './spec-rules.ts';
 
 export interface SpecTopics {
@@ -58,19 +74,19 @@ export interface SpecTopics {
 
 export interface SpecApprovalDraft {
   readonly task: Pick<Task, 'id' | 'title'>;
+  /** The topic the agenda is raised on: the task's own top task's. */
+  readonly topic: AskRef;
   readonly version: number;
   readonly intent: string;
   readonly reasons: readonly string[];
-  readonly ferret: string;
 }
 
+/** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
 export interface AutonomyDraft {
   readonly topic: AskRef;
-  readonly task: Pick<Task, 'id' | 'title'>;
-  readonly ferret: string;
 }
 
-/** The asks a spec raises: the owner's yes to a spec, and the once-per-topic word. Both idempotent by their entry. */
+/** The agendas a spec raises on its topic: the owner's yes to a spec, and the once-per-topic word. Both idempotent by their entry. */
 export interface SpecAsks {
   approval(draft: SpecApprovalDraft): Promise<void>;
   autonomy(draft: AutonomyDraft): Promise<void>;
@@ -83,8 +99,6 @@ export interface SpecEffects {
   pause?(ids: readonly TaskId[]): Promise<void>;
 }
 
-/** `spec:<task id>:v<version>`: the entry of the owner's yes to one version of one spec (the raise key is `board.<entry>`). */
-export const specEntry = (id: TaskId, version: number): string => `spec:${id}:v${String(version)}`;
 const SPEC_ENTRY = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u;
 export const parseSpecEntry = (entry: string): { readonly id: TaskId; readonly version: number } | undefined => {
   const found = SPEC_ENTRY.exec(entry);
@@ -160,20 +174,24 @@ export class SpecService {
         );
       this.requireComplete(work, request.markdown);
       const version = (work.spec?.version ?? 0) + 1;
-      const next: WorkBlock = { ...work, spec: workSpecOf({ version, markdown: request.markdown }) };
-      const decided = await this.decide(held, request.markdown);
+      // A bound the discovery or an earlier rewrite crossed stays crossed until a yes settles it.
+      const next: WorkBlock = {
+        ...work,
+        spec: workSpecOf({ version, markdown: request.markdown, boundCrossed: work.spec?.boundCrossed }),
+      };
+      const decided = await this.decide({ ...held, work: next }, request.markdown);
       const free = decided.approver === 'none';
       const written = withEvent(
         { ...held, work: next },
         { type: 'spec-written', version, bytes: next.spec?.bytes ?? 0, approver: decided.approver },
         context,
       );
-      return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided);
+      return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided, context);
     });
     // A newer version replaces the question about the older one: the owner is asked about the spec that stands.
     const written = done.task.work?.spec?.version ?? 1;
     if (written > 1) await this.asks.withdraw(specEntry(id, written - 1), 'superseded').catch(() => undefined);
-    await this.ensureAsks(done.task);
+    await this.ensureAsks(done.task, caller);
     return done.response;
   }
 
@@ -183,8 +201,6 @@ export class SpecService {
     request: WorkApproveRequest,
     caller: BoardCaller,
     requestId?: string,
-    /** The owner's answer to the ask is what is being applied: Asks closes that ask itself, and waits on this very turn, so none is closed here. */
-    answering = false,
   ): Promise<WorkSpecResponse> {
     const done = await this.act(id, caller, requestId, { approve: request }, async (held, context) => {
       const work = this.requireTriaged(held);
@@ -203,10 +219,10 @@ export class SpecService {
       this.requireMaySay(held, decided, context.standing);
       return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
     });
-    if (!answering)
-      await this.asks
-        .withdraw(specEntry(done.task.id, done.task.work?.spec?.version ?? 0), 'withdrawn')
-        .catch(() => undefined);
+    // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
+    await this.asks
+      .withdraw(specEntry(done.task.id, done.task.work?.spec?.version ?? 0), 'withdrawn')
+      .catch(() => undefined);
     return done.response;
   }
 
@@ -240,10 +256,31 @@ export class SpecService {
       const text = request.markdown ?? old.markdown ?? '';
       this.requireComplete(work, text);
       await this.requireNoLoop(held);
+      // The old version's build and proof are history now: the new spec stands on none of it.
+      const { milestones: earlierMilestones, ...stripped } = voided(work);
+      const earlier = [
+        ...(earlierMilestones?.earlier ?? []),
+        ...(earlierMilestones?.builtAt === undefined && earlierMilestones?.provenAt === undefined
+          ? []
+          : [
+              {
+                version: old.version,
+                ...(earlierMilestones.builtAt === undefined ? {} : { builtAt: earlierMilestones.builtAt }),
+                ...(earlierMilestones.provenAt === undefined ? {} : { provenAt: earlierMilestones.provenAt }),
+              },
+            ]),
+      ].slice(-MAX_EARLIER_MILESTONES);
+      // A bound the replacement moved (or one a discovery ended at) is crossed: it is the owner's whatever the idea.
+      const widened = old.markdown !== undefined && specBound(old.markdown) !== specBound(text);
       const next: WorkBlock = {
-        ...voided(work),
+        ...stripped,
         stage: 'spec',
-        spec: workSpecOf({ version: plan.newVersion.version, markdown: text }),
+        spec: workSpecOf({
+          version: plan.newVersion.version,
+          markdown: text,
+          boundCrossed: widened || old.boundCrossed === true ? true : undefined,
+        }),
+        ...(earlier.length === 0 ? {} : { milestones: { earlier } }),
       };
       const lane = workLaneOfTask({ work: next, assignee: held.assignee }) ?? 'new';
       const stopped = plan.stopRunning;
@@ -277,14 +314,70 @@ export class SpecService {
         { type: 'note', text: note.slice(0, 2000) },
         context,
       );
-      const waiting = this.waiting(written, await this.decide(written, text));
-      return { ...waiting, retriage: listed, stopped };
+      const decided = await this.decide(written, text);
+      // A replacement that needs no yes is approved inside its own write, like any other spec: it never stalls waiting for nobody.
+      const settled =
+        decided.approver === 'none'
+          ? await this.approved(written, decided, 'none', context)
+          : this.waiting(written, decided, context);
+      return { ...settled, retriage: listed, stopped };
     });
     if (done.stopped.length > 0) await this.effects.pause?.(done.stopped);
     await this.asks
       .withdraw(specEntry(done.task.id, (done.task.work?.spec?.version ?? 1) - 1), 'superseded')
       .catch(() => undefined);
-    await this.ensureAsks(done.task);
+    await this.ensureAsks(done.task, caller);
+    return done.response;
+  }
+
+  /**
+   * The owner's "Change" on one version of the spec: a note on the task, once per answer. The version must still be the one waiting for
+   * a yes: an answer to a version that was replaced is refused (`version-conflict`) and writes nothing. The lead writes the next version.
+   */
+  async change(
+    id: TaskId,
+    request: { readonly version: number; readonly text?: string | undefined },
+    caller: BoardCaller,
+    requestId: string,
+  ): Promise<WorkSpecResponse> {
+    const done = await this.act(id, caller, requestId, { change: request }, async (held, context) => {
+      this.requireWaiting(held, request.version);
+      const decided = await this.decide(held, held.work?.spec?.markdown ?? '');
+      const words = request.text === undefined ? '' : `: ${request.text}`;
+      const noted = withEvent(
+        held,
+        {
+          type: 'note',
+          text: `the owner asked for changes to spec version ${String(request.version)}${words}`.slice(0, 2000),
+        },
+        context,
+      );
+      return this.waiting(noted, decided, context);
+    });
+    return done.response;
+  }
+
+  /** The owner's "Not now" on one version of the spec: the task is parked, once per answer, and the question about it is over. */
+  async park(
+    id: TaskId,
+    request: { readonly version: number },
+    caller: BoardCaller,
+    requestId: string,
+  ): Promise<WorkSpecResponse> {
+    const done = await this.act(id, caller, requestId, { park: request }, async (held, context) => {
+      this.requireWaiting(held, request.version);
+      const decided = await this.decide(held, held.work?.spec?.markdown ?? '');
+      const reason = 'the owner said not now to its spec';
+      const moved = stagedWork(held, { stage: 'parked', reason }, context.now, await waitingOn(held, this.ports));
+      if (!moved.ok) throw new BoardError(moved.error.code, moved.error.message);
+      const lane = workLaneOfTask({ work: moved.value.work, assignee: held.assignee }) ?? 'new';
+      const parked = withEvent(
+        freeSpecDecision({ ...held, work: moved.value.work, laneId: lane }, context.now),
+        { type: 'staged', from: moved.value.from, to: moved.value.to, reason, lane },
+        context,
+      );
+      return this.waiting(parked, decided, context, false);
+    });
     return done.response;
   }
 
@@ -350,6 +443,18 @@ export class SpecService {
     return { task: await this.requireTask(id), response: response.data, stopped: [] };
   }
 
+  /** The spec version the owner answered must still be the one waiting for a yes; any other is a refusal that names why. */
+  private requireWaiting(task: Task, version: number): void {
+    const spec = task.work?.stage === 'spec' ? task.work.spec : undefined;
+    if (spec === undefined || spec.approved !== undefined)
+      throw new BoardError('invalid', `${formatTaskRef(task)} has no spec waiting for a yes`);
+    if (spec.version !== version)
+      throw new BoardError(
+        'version-conflict',
+        `${formatTaskRef(task)} holds spec version ${String(spec.version)}, not ${String(version)}: read it again`,
+      );
+  }
+
   private missing(id: TaskId): never {
     throw new BoardError('not-found', `there is no task &${id} on this machine`);
   }
@@ -403,8 +508,10 @@ export class SpecService {
           idea: ideaOf(task, markdown, fields),
           autonomy: fields?.autonomy ?? 'ask',
           riskTags: work.triage?.risk.tags ?? [],
-          // A bound crossed is a fact of the work as it runs, which the spec stage has none of.
-          crossedBound: false,
+          // A bound is crossed when its discovery ended at it, or a replacement moved it: both are recorded with the work.
+          crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
+          // The task a triage made to mitigate an emergency (E2 records it): only what is hard to undo comes to the owner.
+          mitigation: work.origin?.kind === 'mitigation',
         },
         markdown,
       ),
@@ -412,10 +519,18 @@ export class SpecService {
     return { approver: result.approver, reasons: result.reasons, topic, autonomy: fields?.autonomy };
   }
 
-  /** The spec as written, still waiting for its yes. */
-  private waiting(task: Task, decided: Decided): Stored {
+  /**
+   * The spec as written, still waiting for its yes. While the owner's yes is awaited the card holds an open `decision` block, written
+   * with the spec itself from the same versioned record the agenda is raised for; any other state frees it.
+   */
+  private waiting(task: Task, decided: Decided, context: Pick<Context, 'now'>, awaited = true): Stored {
+    const version = task.work?.spec?.version;
+    const marked =
+      awaited && decided.approver === 'owner' && version !== undefined
+        ? withSpecDecision(task, version, context.now)
+        : freeSpecDecision(task, context.now);
     return {
-      task,
+      task: marked,
       response: { approval: approvalAnswer(decided.approver, false, decided.reasons), made: [] },
       retriage: [],
       stopped: [],
@@ -435,7 +550,7 @@ export class SpecService {
     const by = via === 'owner' ? 'owner' : context.caller.kind === 'ferret' ? context.caller.ferret : undefined;
     const approvedSpec = { ...spec, approved: { via, at: context.now, ...(by === undefined ? {} : { by }) } };
     let written = withEvent(
-      { ...task, work: { ...work, spec: approvedSpec } },
+      freeSpecDecision({ ...task, work: { ...work, spec: approvedSpec } }, context.now),
       { type: 'spec-approved', version: spec.version, via, ...(by === undefined ? {} : { by }) },
       context,
     );
@@ -485,21 +600,57 @@ export class SpecService {
     return current;
   }
 
-  /** The owner's yes is asked on his agenda, and the topic's own word once. Both are idempotent by their entry. */
-  private async ensureAsks(task: Task): Promise<void> {
+  /**
+   * The owner's yes is asked on his agenda ON THE TASK'S TOPIC, and the topic's own word once. Both are idempotent by their entry.
+   * A task with no topic has no agenda to ask on: its decision block stands and `fy task approve` as the owner says the yes. A
+   * question that cannot be raised never takes the spec down with it: the spec is written, so a note on the task says what failed.
+   */
+  private async ensureAsks(task: Task, caller: BoardCaller): Promise<void> {
     const spec = task.work?.spec;
     if (task.work?.stage !== 'spec' || spec === undefined || spec.approved !== undefined) return;
     const decided = await this.decide(task, spec.markdown ?? '');
-    if (decided.topic !== undefined && decided.autonomy === undefined)
-      await this.asks.autonomy({ topic: decided.topic, task, ferret: task.owner });
-    if (decided.approver === 'owner')
-      await this.asks.approval({
-        task,
-        version: spec.version,
-        intent: specIntent(spec.markdown ?? ''),
-        reasons: decided.reasons.map(reason => reason.text),
-        ferret: task.owner,
-      });
+    if (decided.topic === undefined) {
+      if (decided.approver === 'owner')
+        await this.noteFailure(
+          task.id,
+          caller,
+          `spec version ${String(spec.version)} needs the owner's yes but the task has no topic to ask it on: attach it to a topic, or say the yes with fy task approve`,
+        );
+      return;
+    }
+    try {
+      if (decided.autonomy === undefined) await this.asks.autonomy({ topic: decided.topic });
+      if (decided.approver === 'owner')
+        await this.asks.approval({
+          task,
+          topic: decided.topic,
+          version: spec.version,
+          intent: specIntent(spec.markdown ?? ''),
+          reasons: decided.reasons.map(reason => reason.text),
+        });
+    } catch (error) {
+      await this.noteFailure(
+        task.id,
+        caller,
+        `the owner’s question about spec version ${String(spec.version)} could not be raised: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /** A note on the task saying what could not be done; a note that fails is lost, never thrown (the spec write it follows stands). */
+  private async noteFailure(id: TaskId, caller: BoardCaller, text: string): Promise<void> {
+    try {
+      const actor = await this.ports.actorOf(caller);
+      await this.host.write(id, async current => ({
+        task:
+          current === undefined
+            ? null
+            : withEvent(current, { type: 'note', text: text.slice(0, 2000) }, { now: this.ports.clock.now(), actor }),
+        result: undefined,
+      }));
+    } catch {
+      // The note is a courtesy: the failure it names is already the thing that went wrong.
+    }
   }
 
   /** The task and its descendants as the planner reads them, from the store (unique ids, bounded). */

@@ -6,7 +6,7 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import type { TaskId } from '../../../contract/index.ts';
+import { type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
 import { TASK_SEARCH_SCHEMA } from '../../../daemon/adapters/store/task-search-schema.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
@@ -201,5 +201,92 @@ describe('blocks on board.sqlite (Work wiring E4)', () => {
     // Assert
     should(back?.worldBlocks).be.undefined();
     should(back?.dependsOn).deepEqual([{ task: { id: 'F2' }, until: 'released' }]);
+  });
+});
+
+describe('every spec version is kept as written (Work wiring E3′)', () => {
+  const specTask = (version: number, markdown: string) =>
+    workTask({ stage: 'spec', spec: workSpecOf({ version, markdown }) }, { laneId: 'todo' });
+  const versions = async (rig: BoardDbRig, id: string) => {
+    const rows = await rig.db.read<{ version: number; markdown: string; at: string }>(
+      'SELECT version, markdown, at FROM work_spec_versions WHERE task_id = ? ORDER BY version',
+      [id],
+    );
+    if (!rows.ok) throw new Error(JSON.stringify(rows.error));
+    return rows.value;
+  };
+
+  it('should write each version WITH the task, so a change of mind never loses the text it replaces', async () => {
+    // Arrange
+    const rig = await open();
+
+    // Act
+    await rig.store.write('F1' as TaskId, async () => ({ task: specTask(1, '## Goal\n\none\n'), result: null }));
+    await rig.store.write('F1' as TaskId, async current => ({
+      task: {
+        ...(current as Task),
+        work: { ...(current as Task).work, spec: workSpecOf({ version: 2, markdown: '## Goal\n\ntwo\n' }) } as never,
+      },
+      result: null,
+    }));
+    // A write that changes nothing about the spec adds no row.
+    await rig.store.write('F1' as TaskId, async current => ({
+      task: { ...(current as Task), assignee: 'helper' },
+      result: null,
+    }));
+
+    // Assert
+    const kept = await versions(rig, 'F1');
+    should(kept.map(row => [row.version, row.markdown])).deepEqual([
+      [1, '## Goal\n\none\n'],
+      [2, '## Goal\n\ntwo\n'],
+    ]);
+    should(kept.every(row => row.at !== '')).equal(true);
+    // The row that stands is the newest; the text of the older one is only in its snapshot.
+    should((await rig.store.get('F1' as TaskId))?.work?.spec?.markdown).equal('## Goal\n\ntwo\n');
+  });
+
+  it('should never replace a version once it is written: the same version with other words is refused', async () => {
+    // Arrange
+    const rig = await open();
+    await rig.store.write('F1' as TaskId, async () => ({ task: specTask(1, '## Goal\n\none\n'), result: null }));
+
+    // Act
+    const refused = await rig.store
+      .write('F1' as TaskId, async current => ({
+        task: {
+          ...(current as Task),
+          work: {
+            ...(current as Task).work,
+            spec: workSpecOf({ version: 1, markdown: '## Goal\n\nother\n' }),
+          } as never,
+        },
+        result: null,
+      }))
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    // Assert
+    should(refused).be.instanceOf(Error);
+    should((await versions(rig, 'F1')).map(row => row.markdown)).deepEqual(['## Goal\n\none\n']);
+  });
+
+  it('should be one CREATE appended at the END of the list, so a file built before it takes it and keeps every row', () => {
+    // Arrange: a file built by the list as it stood before this table, holding a task and its spec
+    const db = new Database(':memory:');
+    const last = BOARD_DB_SCHEMA.at(-1) as string;
+    for (const statement of BOARD_DB_SCHEMA.slice(0, -1)) db.run(statement);
+    db.run("INSERT INTO work_specs (task_id, version, markdown) VALUES ('F1', 1, 'kept')");
+
+    // Act: the kernel runs only the new tail
+    db.run(last);
+
+    // Assert
+    should(last).startWith('CREATE TABLE work_spec_versions');
+    should(db.query('SELECT markdown FROM work_specs WHERE task_id = ?').get('F1')).deepEqual({ markdown: 'kept' });
+    should(db.query('SELECT COUNT(*) AS n FROM work_spec_versions').get()).deepEqual({ n: 0 });
+    db.close();
   });
 });

@@ -602,3 +602,32 @@ describe('the watcher write', () => {
     should(task?.links.prs[0]?.state).equal('merged');
   });
 });
+
+describe('a PR covers the spec version it was linked under', () => {
+  const v2 = (prs: readonly PrLink[]): Task => makeTask({ spec: workSpecOf({ version: 2, markdown: SPEC }) }, prs);
+
+  it('should not build a superseding spec from the sole PR of the version it replaced', async () => {
+    const old = pr({ specVersion: 1 });
+    const task = v2([old]);
+
+    should(mayBeBuiltByMerge(task)).equal(false);
+    should((await moved(task)).task).equal(null);
+  });
+
+  it('should read a PR linked before versions were kept as version 1, and build from one linked under the version that stands', async () => {
+    const task = v2([pr({ specVersion: 2 })]);
+
+    should(mayBeBuiltByMerge(makeTask({}, [pr()]))).equal(true);
+    should(mayBeBuiltByMerge(v2([pr()]))).equal(false);
+    should(mayBeBuiltByMerge(task)).equal(true);
+    should((await moved(task)).task?.work?.stage).equal('built');
+  });
+
+  it('should keep the older version’s merged PR as history beside the one that builds the version that stands', () => {
+    const history = pr({ specVersion: 1 });
+    const current = pr({ specVersion: 2, url: 'https://github.com/o/r/pull/2', number: 2 });
+
+    should(mayBeBuiltByMerge(v2([history, current]))).equal(true);
+    should(mayBeBuiltByMerge(v2([history, { ...current, checks: 'pending' }]))).equal(false);
+  });
+});

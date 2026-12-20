@@ -74,6 +74,7 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
       'triaged',
       'staged', // spec
       'spec-written',
+      'note', // the owner's yes has no topic to be asked on: the note says so, and the yes below is his
       'spec-approved',
       'staged', // work, by the yes
       'staged', // built

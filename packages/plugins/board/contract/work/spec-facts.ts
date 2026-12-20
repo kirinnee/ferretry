@@ -4,46 +4,92 @@
  *
  * `approvalInputOf` is the one place the approval input is DERIVED from the parsed spec (act steps and their undo, the stated
  * bound, the `Decisions` marks) so a writer cannot claim "no new decision" or "every step has an undo" (reviewer items A4, A5).
- * Every reader goes through `specSection` / `specSectionList`, so none can disagree with the validator about a heading.
- * A fact that cannot be read is read in the direction that asks the owner (an unmarked decision is `new`; a step is
- * `no undo` when any line of `Steps` says so).
+ * Every reader goes through `specSection` / `specSectionList` / `specSectionGroups`, so none can disagree with the validator
+ * about a heading. EVERY fact that cannot be read is read in the direction that ASKS the owner:
+ * - a step is `no undo` unless its own lines say how to undo it (and none of them says there is none);
+ * - an act spec whose `Steps` holds no readable step has one step with no undo;
+ * - a `Decisions` row with no mark, a `(new)` mark anywhere in a row or a paragraph, or a paragraph that is not a row is `new`;
+ * - a `Bound` that says "none" in any form (a list, a labelled line, a paragraph) is no bound.
  */
 import type { ApprovalInput, Autonomy, DecisionSource, Idea } from './approval.ts';
 import { DECISION_SOURCES } from './approval.ts';
 import type { RiskTag, WorkKind } from './kinds.ts';
-import { specSection, specSectionList } from './spec.ts';
+import { specSection, specSectionGroups } from './spec.ts';
 
-const NO_UNDO = /\bno[ -]undo\b/iu;
+/** A step that says there is no way back: "no undo", "undo: none", "irreversible", "cannot be undone". */
+const NO_UNDO =
+  /\bno[ -]undo\b|\bundo\s*[:=—–-]?\s*(?:none|n\/a|nothing|no|impossible|not possible)\b|\birreversible\b|\bcannot be (?:undone|reversed)\b|\bcan(?:'|’)?t be (?:undone|reversed)\b/iu;
+/** A step that says how to undo it: an `undo` clause, a rollback, a revert or a restore. */
+const HAS_UNDO = /\b(?:undo|rollback|roll back|revert|restore)\b/iu;
 /** A bound written as "none" is no bound. */
 const NO_BOUND = /^(?:none|n\/a|no bound|unbounded|unlimited|tbd)\b/iu;
 const SOURCES: readonly string[] = DECISION_SOURCES;
 const MARK = /(?:^|[\s[(:—–-])(owner|lead|rule|new)[\])\s.,;]*$/iu;
+/** A row that says there is nothing decided: no decision to ask about. */
+const NO_DECISION = /^(?:none|n\/a|nothing|no decisions?)\b/iu;
+/** A `(new)` mark written anywhere in a row, however the row ends. */
+const NEW_MARK = /[([]\s*new\s*[)\]]/iu;
 
-/** The acts steps of an `act` spec: one per top-level item, plus one `no undo` per detail or prose line that says so. */
+/** The acts steps of an `act` spec: one per top-level item (its own lines decide its undo), one per prose line that says no undo. */
 const stepsOf = (markdown: string): ApprovalInput['steps'] => {
-  const list = specSectionList(markdown, 'Steps');
-  if (list === undefined) return [];
-  const items = list.items.filter(item => item.top).map(item => ({ undo: !NO_UNDO.test(item.text) }));
-  const hidden = [...list.details, ...list.prose, ...list.items.filter(item => !item.top).map(item => item.text)]
-    .filter(line => NO_UNDO.test(line))
-    .map(() => ({ undo: false }));
-  return [...items, ...hidden];
+  const read = specSectionGroups(markdown, 'Steps');
+  if (read === undefined) return [];
+  const items = read.groups.map(group => {
+    const words = group.lines.join(' ');
+    return { undo: HAS_UNDO.test(words) && !NO_UNDO.test(words) };
+  });
+  const hidden = read.prose.filter(line => NO_UNDO.test(line)).map(() => ({ undo: false }));
+  const steps = [...items, ...hidden];
+  // Steps that cannot be read as steps (a paragraph) are read as a step with no undo: the owner is asked.
+  return steps.length === 0 && read.prose.length > 0 ? [{ undo: false }] : steps;
 };
 
-/** The marks of the `Decisions` rows: a row with no recognisable mark is `new` (not traceable to anyone). */
-const decisionsOf = (markdown: string): readonly DecisionSource[] =>
-  (specSectionList(markdown, 'Decisions')?.items ?? [])
-    .filter(item => item.top)
-    .map(item => {
-      const found = MARK.exec(item.text)?.[1]?.toLowerCase();
-      return found !== undefined && SOURCES.includes(found) ? (found as DecisionSource) : 'new';
-    });
+const sourceOf = (words: string): DecisionSource => {
+  if (NEW_MARK.test(words)) return 'new';
+  const found = MARK.exec(words)?.[1]?.toLowerCase();
+  return found !== undefined && SOURCES.includes(found) ? (found as DecisionSource) : 'new';
+};
 
-/** The `Bound` section says a bound (any words that are not "none"). */
-const boundStatedIn = (markdown: string): boolean => {
+/**
+ * The marks of the `Decisions` rows: a list item is a row (its own lines decide its mark), a paragraph line is a row too, and a
+ * row with no recognisable mark is `new` (not traceable to anyone).
+ */
+const decisionsOf = (markdown: string): readonly DecisionSource[] => {
+  const read = specSectionGroups(markdown, 'Decisions');
+  if (read === undefined) return [];
+  return [
+    ...read.groups
+      .filter(group => !NO_DECISION.test(group.text))
+      .map(group => (group.lines.some(line => NEW_MARK.test(line)) ? 'new' : sourceOf(group.text))),
+    ...read.prose.filter(line => !NO_DECISION.test(line)).map(sourceOf),
+  ];
+};
+
+/** One line of a bound with its list marker, its emphasis and a leading label (`time:`, `money -`) taken off. */
+const boundValue = (line: string): string =>
+  line
+    .replace(/^\s*(?:[-*+]|[0-9]{1,9}[.)])\s+/u, '')
+    .replace(/[*_`]/gu, '')
+    .replace(/^[A-Za-z][A-Za-z ]{0,24}[:=]\s*/u, '')
+    .trim();
+
+/**
+ * The `Bound` section says a bound: at least one of its lines, read without list marker or label, is words that are not
+ * "none". A list of "None" is no bound; a list with one real limit is bounded.
+ */
+export const boundStatedIn = (markdown: string): boolean => {
   const bound = specSection(markdown, 'Bound');
-  return bound !== undefined && bound !== '' && !NO_BOUND.test(bound);
+  return (
+    bound !== undefined &&
+    bound
+      .split('\n')
+      .map(boundValue)
+      .some(value => value !== '' && !NO_BOUND.test(value))
+  );
 };
+
+/** What the spec says its bound is, as written (blank edges trimmed), or `undefined` when it has no `Bound` section. */
+export const specBound = (markdown: string): string | undefined => specSection(markdown, 'Bound');
 
 /** What a spec says about the phases after it: whether it splits (a `Plans` section) and whether it has a proof check. */
 export const specPhaseFacts = (
@@ -74,6 +120,8 @@ export interface ApprovalFacts {
   readonly autonomy: Autonomy;
   readonly riskTags: readonly RiskTag[];
   readonly crossedBound: boolean;
+  /** The task is the mitigation an emergency's triage made (E2's recorded `origin`). */
+  readonly mitigation: boolean;
 }
 
 /** The approval input for a spec: the task's facts plus everything the text says. Nothing here comes from the caller's claim. */
@@ -87,4 +135,5 @@ export const approvalInputOf = (facts: ApprovalFacts, markdown: string): Approva
   steps: facts.kind === 'act' ? [...stepsOf(markdown)] : [],
   riskTags: [...facts.riskTags],
   boundStated: facts.kind === 'find-out' && boundStatedIn(markdown),
+  mitigation: facts.mitigation,
 });

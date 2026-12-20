@@ -114,4 +114,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   ...TASK_SEARCH_SCHEMA,
   // Asks' topic pruning (appended): the tasks that name a topic, found by the ask id alone (the ferret in the key is whoever wrote it).
   `CREATE INDEX tasks_topic_ask ON tasks (${TOPIC_ASK_SQL}) WHERE topic IS NOT NULL`,
+  // Work wiring E3' (appended): every spec VERSION, kept as written (one row per task and version, never updated): `work_specs` holds only the version that stands, and a change of mind needs the old ones.
+  'CREATE TABLE work_spec_versions (task_id TEXT NOT NULL, version INTEGER NOT NULL, markdown TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (task_id, version)) WITHOUT ROWID',
 ];

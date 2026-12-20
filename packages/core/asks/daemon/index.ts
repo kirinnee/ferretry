@@ -170,6 +170,7 @@ export default implementDaemon(manifest, {
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
+          raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
           touchTopic: topic => topics.touch(topic),
           topicFields: topic => fields.topicFields(topic),
           setTopicAutonomy: (topic, autonomy, proof, meta) =>

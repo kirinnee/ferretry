@@ -27,6 +27,8 @@ const GrantSchema = z.strictObject({
 const LABELS = { own: 'Keep going on its own', ask: 'Ask me every time' } as const;
 
 interface ProofRow {
+  readonly ask_id: number;
+  readonly kind: string;
   readonly raiser: string;
   readonly raise_key: string | null;
   readonly by: string;
@@ -74,7 +76,7 @@ export class TopicFieldsService {
         return;
       }
       const answer = await store.one<ProofRow>({
-        sql: `SELECT a.raiser, a.raise_key, a.by, a.answer_json, k.options_json, k.state
+        sql: `SELECT a.ask_id, k.kind, a.raiser, a.raise_key, a.by, a.answer_json, k.options_json, k.state
               FROM ask_acts a JOIN asks k ON k.id = a.ask_id WHERE a.answer_id = ?`,
         params: [grant.proof.answerId],
       });
@@ -89,12 +91,7 @@ export class TopicFieldsService {
           'autonomy needs an owner answer to this caller’s board.autonomy ask for this topic',
         );
       const picked = AnswerInputSchema.parse(JSON.parse(answer.answer_json));
-      const options = z.array(z.object({ label: z.string() })).parse(JSON.parse(answer.options_json ?? '[]'));
-      if (
-        picked.effect !== 'choose' ||
-        picked.choice !== LABELS[grant.autonomy] ||
-        !options.some(option => option.label === picked.choice)
-      )
+      if (picked.effect !== 'choose' || !(await this.#offered(answer, picked.choice, grant.autonomy)))
         throw new AskForbiddenError('the owner’s chosen option does not grant that topic autonomy');
       const row = await store.ask(idNumber(grant.topic));
       if (row === undefined || row.kind !== 'topic' || row.state !== 'open') throw new AskNotFoundError(topic);
@@ -140,5 +137,30 @@ export class TopicFieldsService {
       unwrap(done);
       if (changed) this.deps.publish.changed({ ask: idText(row.id) });
     });
+  }
+
+  /**
+   * Whether the owner's pick is the option that grants `autonomy`: an AGENDA's choice is the id of one of its current round's options
+   * (the ids `own` and `ask`), an older flat ask's is the label of one of its options. Either way the option must be one the question offered.
+   */
+  async #offered(answer: ProofRow, choice: string | undefined, autonomy: 'own' | 'ask'): Promise<boolean> {
+    if (choice === undefined) return false;
+    if (answer.kind === 'agenda') {
+      const object = await this.deps.store.one<ObjectDb>(planObject(answer.ask_id));
+      if (object === undefined) return false;
+      const rounds = z
+        .object({
+          rounds: z.array(
+            z.object({
+              action: z.object({ type: z.string(), options: z.array(z.object({ id: z.string() })).optional() }),
+            }),
+          ),
+        })
+        .safeParse(JSON.parse(object.body_json));
+      const options = rounds.success ? (rounds.data.rounds.at(-1)?.action.options ?? []) : [];
+      return choice === autonomy && options.some(option => option.id === choice);
+    }
+    const options = z.array(z.object({ label: z.string() })).parse(JSON.parse(answer.options_json ?? '[]'));
+    return choice === LABELS[autonomy] && options.some(option => option.label === choice);
   }
 }

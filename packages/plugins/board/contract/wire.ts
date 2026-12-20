@@ -275,6 +275,12 @@ export const PrLinkSchema = z
       .string()
       .regex(/^[0-9a-f]{40}$/u)
       .optional(),
+    /**
+     * The version of the task's spec this PR was linked under: the build and the checks it holds cover THAT version only, so a
+     * superseding spec is never built by an older version's PR. Absent on a link made before it was kept (read as version 1) or on
+     * a task with no spec.
+     */
+    specVersion: PositiveIntegerSchema.optional(),
   })
   .superRefine((value, context) => {
     const parts = prUrlParts(value.url);

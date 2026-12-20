@@ -30,7 +30,7 @@ const spec = (record: TriageRecord, over: Readonly<Record<string, string>> = {})
     '# Spec',
     ...requiredSections(record.kind, triageDepth(record)).flatMap(name => [
       `## ${name}`,
-      over[name] ?? 'something said',
+      over[name] ?? (name === 'Decisions' ? '- keep it as it is [rule]' : 'something said'),
       '',
     ]),
   ].join('\n');
@@ -52,7 +52,7 @@ const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
 const atSpec = (record: TriageRecord, over: Partial<Task> = {}, work: Partial<WorkBlock> = {}): Task =>
   boardTask({
     askedBy: 'person',
-    work: { kind: record.kind, stage: 'spec', triage: record, ...work },
+    work: { kind: record.kind, stage: 'spec', triage: record, topic: TOPIC, ...work },
     ...over,
   });
 
@@ -77,8 +77,13 @@ describe('SpecService.write', () => {
     should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['owner-idea']);
     should(task.history.at(-1)).containEql({ type: 'spec-written', version: 1, approver: 'owner' });
     should(world.raised.approvals).have.length(1);
-    should(world.raised.approvals[0]).containEql({ version: 1, ferret: 'lead' });
+    should(world.raised.approvals[0]).containEql({ version: 1, topic: TOPIC });
     should(specEntry(F1, 1)).equal('spec:F1:v1');
+    // The card holds the owner's yes as an open decision block, from the same versioned record.
+    should(task.worldBlocks).have.length(1);
+    should(task.worldBlocks?.[0]).containEql({ kind: 'decision', on: null, freedBy: 'spec-approval' });
+    should(task.worldBlocks?.[0]?.freedAt).equal(undefined);
+    should(task.worldBlocks?.[0]?.note).containEql('spec:F1:v1');
   });
 
   it('should refuse a spec that lacks a section, naming it, and one written at the wrong stage or before triage', async () => {
@@ -144,12 +149,169 @@ describe('SpecService.write', () => {
     const mix = await world.spec.write(F1, { markdown: spec(record, { Goal: 'ship Dark Mode   first' }) }, LEAD);
 
     should(mix.approval.reasons.map(reason => reason.code)).deepEqual(['mix-idea']);
-    const child = workWorld([
-      atSpec(record, { id: F2, parent: { id: F1 }, askedBy: 'person' }),
-      atSpec(record, { askedBy: 'person' }, { topic: TOPIC }),
-    ]);
+    const child = workWorld(
+      [
+        atSpec(record, { id: F2, parent: { id: F1 }, askedBy: 'agent' }),
+        atSpec(record, { askedBy: 'person' }, { topic: TOPIC }),
+      ],
+      { topics: { A7: { autonomy: 'own', pinned: [] } } },
+    );
     const kid = await child.spec.write(F2, { markdown: spec(record) }, LEAD);
-    should(kid.approval.reasons.map(reason => reason.code)).deepEqual(['topic-asks']);
+    should(kid.approval.reasons.map(reason => reason.code)).deepEqual(['agent-idea']);
+  });
+
+  it('should read an owner-made CHILD as the owner’s idea, and a task no boot has stamped by what its ask says', async () => {
+    const record = triage();
+    const own = { topics: { A7: { autonomy: 'own' as const, pinned: [] } } };
+    const child = workWorld(
+      [atSpec(record, { id: F2, parent: { id: F1 }, askedBy: 'person' }), atSpec(record, { askedBy: 'person' })],
+      own,
+    );
+    const kid = await child.spec.write(F2, { markdown: spec(record) }, LEAD);
+    should(kid.approval.reasons.map(reason => reason.code)).deepEqual(['owner-idea']);
+
+    // No stored `askedBy`: the ask's source names the owner, so it is his; a source that does not is the agent's.
+    const owner = boardTask({ work: { kind: 'make', stage: 'spec', triage: record, topic: TOPIC } });
+    const named = { ...owner, askedBy: undefined, ask: { ...owner.ask, source: 'owner via lead jaeda' } } as Task;
+    const unnamed = { ...owner, id: F3, askedBy: undefined, ask: { ...owner.ask, source: 'session:lead' } } as Task;
+    const stamped = workWorld([named, unnamed], own);
+    should((await stamped.spec.write(F1, { markdown: spec(record) }, LEAD)).approval.reasons[0]?.code).equal(
+      'owner-idea',
+    );
+    should((await stamped.spec.write(F3, { markdown: spec(record) }, LEAD)).approval.reasons[0]?.code).equal(
+      'agent-idea',
+    );
+  });
+
+  it('should send a Decisions row marked (new) in any written form to the owner, even on a topic left to run on its own', async () => {
+    const record = triage();
+    const own = { topics: { A7: { autonomy: 'own' as const, pinned: [] } } };
+    for (const decisions of [
+      'We will use Redis for the queue (new).',
+      '- Use Redis (new), as the lead sees it [lead]',
+      'a queue',
+    ]) {
+      const world = workWorld([atSpec(record, { askedBy: 'agent' })], own);
+      const answer = await world.spec.write(F1, { markdown: spec(record, { Decisions: decisions }) }, LEAD);
+      should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['new-decision']);
+      should(answer.approval.state).equal('waiting-owner');
+    }
+    const settled = workWorld([atSpec(record, { askedBy: 'agent' })], own);
+    const none = await settled.spec.write(F1, { markdown: spec(record, { Decisions: '- keep sqlite [lead]' }) }, LEAD);
+    should(none.approval.approver).equal('none');
+  });
+
+  it('should send an act step with no undo clause to the owner on a topic left to run on its own', async () => {
+    const record = triage({ kind: 'act' });
+    const world = workWorld([atSpec(record, { askedBy: 'agent' })], {
+      topics: { A7: { autonomy: 'own', pinned: [] } },
+    });
+
+    const answer = await world.spec.write(
+      F1,
+      { markdown: spec(record, { Steps: '1. Drop the prod table\n\nundo: none' }) },
+      LEAD,
+    );
+
+    should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['step-without-undo']);
+  });
+
+  it('should run a reversible mitigation of an emergency on, and still ask for a step that cannot be undone', async () => {
+    const record = triage({ kind: 'act', emergency: true, risk: { level: 'high', tags: ['prod'] } });
+    const mitigating = { origin: { kind: 'mitigation' as const, of: 'F9' } };
+    const world = workWorld([atSpec(record, { askedBy: 'agent' }, mitigating)]);
+
+    const reversible = await world.spec.write(
+      F1,
+      { markdown: spec(record, { Steps: '1. scale the pool up\n   - undo: scale it back down' }) },
+      LEAD,
+    );
+    const hard = workWorld([atSpec(record, { askedBy: 'agent' }, mitigating)]);
+    const point = await hard.spec.write(F1, { markdown: spec(record, { Steps: '1. drop the cache (no undo)' }) }, LEAD);
+
+    should(reversible.approval).containEql({ state: 'approved', approver: 'none' });
+    should(reversible.approval.reasons.map(reason => reason.code)).deepEqual(['emergency-mitigation']);
+    should(stored(world, F1).work?.stage).equal('work');
+    should(point.approval.reasons.map(reason => reason.code)).deepEqual(['step-without-undo']);
+  });
+
+  it('should ask the owner when a discovery ended at its bound, whatever the idea', async () => {
+    const record = triage();
+    const discovery = {
+      outcome: { outcome: 'inconclusive' as const, learned: 'too big', options: ['widen-bound' as const] },
+      assumptions: [],
+    };
+    const world = workWorld([atSpec(record, { askedBy: 'agent' }, { discovery })], {
+      topics: { A7: { autonomy: 'own', pinned: [] } },
+    });
+
+    const answer = await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+
+    should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['crossed-bound']);
+  });
+
+  it('should tell the owner when the task has no topic to ask on, and when the question could not be raised', async () => {
+    const record = triage();
+    const bare = workWorld([atSpec(record, {}, { topic: undefined })]);
+    const answer = await bare.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(answer.approval.state).equal('waiting-owner');
+    should(bare.raised.approvals).have.length(0);
+    should(stored(bare, F1).history.at(-1)).containEql({ type: 'note' });
+    should((stored(bare, F1).history.at(-1) as { text: string }).text).containEql('no topic');
+
+    const broken = workWorld([atSpec(record)]);
+    const specs = broken.spec as unknown as { asks: { approval: () => Promise<void> } };
+    specs.asks.approval = async () => {
+      throw new Error('asks is down');
+    };
+    await broken.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should((stored(broken, F1).history.at(-1) as { text: string }).text).containEql('asks is down');
+    should(stored(broken, F1).work?.spec?.version).equal(1);
+    // A note that cannot be written is never thrown over the write it follows.
+    const lost = workWorld([atSpec(record)]);
+    const lostSpecs = lost.spec as unknown as { asks: { approval: () => Promise<void> }; host: unknown };
+    lostSpecs.asks.approval = async () => {
+      throw new Error('asks is down');
+    };
+    let writes = 0;
+    const board = lost.board as unknown as { write: (...args: unknown[]) => Promise<unknown> };
+    lostSpecs.host = Object.create(lost.board, {
+      write: {
+        value: async (...args: unknown[]) => {
+          writes += 1;
+          if (writes > 1) throw new Error('disk');
+          return await board.write(...args);
+        },
+      },
+    });
+    should(await lost.spec.write(F1, { markdown: spec(record) }, LEAD)).be.ok();
+    // A task that is gone by the time the note is written gets none.
+    const gone = workWorld([atSpec(record)]);
+    const goneSpecs = gone.spec as unknown as { asks: { approval: () => Promise<void> } };
+    goneSpecs.asks.approval = async () => {
+      gone.store.cards.delete(F1);
+      throw new Error('asks is down');
+    };
+    should(await gone.spec.write(F1, { markdown: spec(record) }, LEAD)).be.ok();
+    should(gone.store.cards.has(F1)).equal(false);
+  });
+
+  it('should answer a delivery that lost the race to its own copy with the copy’s answer', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, {}, { spec: stored1(spec(record)) })]);
+    const first = await world.spec.change(F1, { version: 1, text: 'smaller' }, OWNER, 'answer-1');
+    // The copy committed between this delivery's first look and its write: the first look finds nothing, the write finds the copy.
+    const real = world.store.replayed.bind(world.store);
+    let looks = 0;
+    world.store.replayed = async stamp => {
+      looks += 1;
+      return looks === 1 ? undefined : await real(stamp);
+    };
+
+    const second = await world.spec.change(F1, { version: 1, text: 'smaller' }, OWNER, 'answer-1');
+
+    should(second.approval).deepEqual(first.approval);
+    should(stored(world, F1).history.filter(event => event.type === 'note')).have.length(1);
   });
 
   it('should send a step with no undo to the owner even on a topic left to run on its own', async () => {
@@ -178,6 +340,15 @@ describe('SpecService.write', () => {
 
     should(free.approval).containEql({ state: 'approved', approver: 'none' });
     should(asked.approval).containEql({ state: 'waiting-lead', approver: 'lead' });
+  });
+
+  it('should read a Bound that says none in a list, or with a label, as no bound', async () => {
+    const record = triage({ kind: 'find-out', discovery: null });
+    for (const bound of ['- None', '* **Time:** none\n* **Rounds:** none', '1. unbounded']) {
+      const world = workWorld([atSpec(record)]);
+      const answer = await world.spec.write(F1, { markdown: spec(record, { Bound: bound }) }, LEAD);
+      should(answer.approval).containEql({ state: 'waiting-lead', approver: 'lead' });
+    }
   });
 
   it('should answer a replay with the first answer and write nothing twice', async () => {
@@ -424,5 +595,187 @@ describe('SpecService.supersede', () => {
     const quiet = { ...world.ports, machineId: () => undefined };
     should(quiet.machineId()).equal(undefined);
     should(MACHINE).be.a.String();
+  });
+});
+
+describe('SpecService.supersede: what a change of mind carries over', () => {
+  const approved = (record: TriageRecord, over: Partial<Task> = {}, work: Partial<WorkBlock> = {}) =>
+    atSpec(record, over, {
+      stage: 'built',
+      spec: stored1(spec(record), 1, { via: 'owner', at: NOW, by: 'owner' }),
+      milestones: { builtAt: NOW, provenAt: NOW },
+      ...work,
+    });
+  const own = { topics: { A7: { autonomy: 'own' as const, pinned: [] } } };
+
+  it('should approve a replacement that needs no yes inside its own write, never leaving it at spec with nobody to say yes', async () => {
+    const record = triage();
+    const world = workWorld([approved(record, { askedBy: 'agent' })], own);
+
+    const answer = await world.spec.supersede(F1, { words: 'smaller scope' }, OWNER);
+
+    const task = stored(world, F1);
+    should(answer.approval).containEql({ state: 'approved', approver: 'none' });
+    should(task.work?.stage).equal('work');
+    should(task.work?.spec).containEql({ version: 2 });
+    should(task.work?.spec?.approved).containEql({ via: 'none' });
+    should(world.raised.approvals).have.length(0);
+    should(task.worldBlocks ?? []).deepEqual([]);
+  });
+
+  it('should keep the old build and proof as history and stand the new version on none of it', async () => {
+    const record = triage();
+    const world = workWorld([approved(record)]);
+
+    await world.spec.supersede(F1, { words: 'new words' }, OWNER);
+
+    const work = stored(world, F1).work;
+    should(work?.stage).equal('spec');
+    should(work?.milestones).deepEqual({ earlier: [{ version: 1, builtAt: NOW, provenAt: NOW }] });
+    should(work?.proof).equal(undefined);
+    // A second change of mind adds to the history and never drops it.
+    await world.spec.approve(F1, {}, OWNER);
+    await world.spec.supersede(F1, { words: 'again' }, OWNER);
+    should(stored(world, F1).work?.milestones).deepEqual({ earlier: [{ version: 1, builtAt: NOW, provenAt: NOW }] });
+  });
+
+  it('should keep nothing from a version that was never built, and a milestone of one half only', async () => {
+    const record = triage();
+    const world = workWorld([
+      approved(record, {}, { stage: 'work', milestones: undefined }),
+      approved(record, { id: F2 }, { milestones: { provenAt: NOW } }),
+    ]);
+
+    await world.spec.supersede(F1, { words: 'x' }, OWNER);
+    await world.spec.supersede(F2, { words: 'x' }, OWNER);
+
+    should(stored(world, F1).work?.milestones).equal(undefined);
+    should(stored(world, F2).work?.milestones).deepEqual({ earlier: [{ version: 1, provenAt: NOW }] });
+  });
+
+  it('should hold a replacement that moves a find-out’s bound for the owner, however the topic runs', async () => {
+    const record = triage({ kind: 'find-out', discovery: null });
+    const world = workWorld(
+      [
+        approved(
+          record,
+          { askedBy: 'agent' },
+          { stage: 'work', spec: stored1(spec(record, { Bound: '2 hours' }), 1, { via: 'none', at: NOW }) },
+        ),
+      ],
+      own,
+    );
+
+    const answer = await world.spec.supersede(
+      F1,
+      { words: 'it needs more time', markdown: spec(record, { Bound: '2 days' }) },
+      OWNER,
+    );
+
+    should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['crossed-bound']);
+    should(stored(world, F1).work?.spec).containEql({ version: 2, boundCrossed: true });
+    // A rewrite of that version keeps the crossing until a yes settles it.
+    await world.spec.write(F1, { markdown: spec(record, { Bound: '2 days, 3 rounds' }) }, LEAD);
+    should(stored(world, F1).work?.spec).containEql({ version: 3, boundCrossed: true });
+  });
+});
+
+describe('SpecService.change and park: the owner’s other answers, once per answer', () => {
+  const waiting = (record: TriageRecord) => atSpec(record, {}, { spec: stored1(spec(record)) });
+
+  it('should note the owner’s change once whoever delivers it, and leave the spec waiting', async () => {
+    const record = triage();
+    const world = workWorld([waiting(record)]);
+
+    const first = await world.spec.change(F1, { version: 1, text: 'smaller' }, OWNER, 'answer-1');
+    const again = await world.spec.change(F1, { version: 1, text: 'smaller' }, OWNER, 'answer-1');
+
+    const task = stored(world, F1);
+    should(again.approval).deepEqual(first.approval);
+    should(task.history.filter(event => event.type === 'note')).have.length(1);
+    should((task.history.at(-1) as { text: string }).text).containEql('smaller');
+    should(task.work?.stage).equal('spec');
+    should(task.worldBlocks?.filter(block => block.freedAt === undefined)).have.length(1);
+    // No words is no colon; an answer that is a different request is a second note.
+    await world.spec.change(F1, { version: 1 }, OWNER, 'answer-2');
+    should((stored(world, F1).history.at(-1) as { text: string }).text).not.containEql(':');
+  });
+
+  it('should refuse an answer to a version that was replaced, or one that is not waiting, and write nothing', async () => {
+    const record = triage();
+    const world = workWorld([
+      waiting(record),
+      atSpec(record, { id: F2 }, { spec: stored1(spec(record), 1, { via: 'owner', at: NOW, by: 'owner' }) }),
+      atSpec(record, { id: F3 }),
+    ]);
+
+    const stale = await refusal(world.spec.change(F1, { version: 3 }, OWNER, 'a'));
+    const done = await refusal(world.spec.park(F2, { version: 1 }, OWNER, 'b'));
+    const none = await refusal(world.spec.park(F3, { version: 1 }, OWNER, 'c'));
+
+    should(stale.code).equal('version-conflict');
+    should(done.message).containEql('no spec waiting');
+    should(none.message).containEql('no spec waiting');
+    should(stored(world, F1).history.filter(event => event.type === 'note')).have.length(0);
+  });
+
+  it('should park the task once on "Not now", free the decision block and answer a replay with the first answer', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)]);
+    await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+
+    const first = await world.spec.park(F1, { version: 1 }, OWNER, 'answer-1');
+    const again = await world.spec.park(F1, { version: 1 }, OWNER, 'answer-1');
+
+    const task = stored(world, F1);
+    should(task.work?.stage).equal('parked');
+    should(task.history.filter(event => event.type === 'staged' && event.to === 'parked')).have.length(1);
+    should(task.worldBlocks?.every(block => block.freedAt !== undefined)).equal(true);
+    should(again.approval).deepEqual(first.approval);
+  });
+
+  it('should refuse a park the stage table does not allow, and keep the task as it was', async () => {
+    const record = triage();
+    const untriaged = boardTask({ work: { kind: 'make', stage: 'spec', topic: TOPIC, spec: stored1(spec(record)) } });
+    const world = workWorld([untriaged]);
+
+    const refused = await refusal(world.spec.park(F1, { version: 1 }, OWNER, 'x'));
+
+    should(refused.message).containEql('triage');
+    should(stored(world, F1).work?.stage).equal('spec');
+  });
+});
+
+describe('SpecService: the decision block follows the yes', () => {
+  it('should free the decision block when the owner says yes, and replace it with a new one for the next version', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)]);
+    await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+    await world.spec.write(F1, { markdown: spec(record, { Goal: 'a changed goal' }) }, LEAD);
+
+    const open = stored(world, F1).worldBlocks ?? [];
+    should(open.filter(block => block.freedAt === undefined).map(block => block.note)).have.length(1);
+    should(open.filter(block => block.freedAt !== undefined)).have.length(1);
+
+    await world.spec.approve(F1, {}, OWNER);
+
+    should(stored(world, F1).worldBlocks?.every(block => block.freedAt !== undefined)).equal(true);
+  });
+});
+
+describe('a PR linked by hand carries the spec version it is linked under', () => {
+  it('should stamp the version that stands, and none on a task with no spec', async () => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(record, {}, { stage: 'work', spec: stored1(spec(record), 2, { via: 'owner', at: NOW, by: 'owner' }) }),
+      boardTask({ id: F2 }),
+    ]);
+    const url = 'https://github.com/o/r/pull/7';
+
+    const linked = await world.board.act(F1, { action: 'link', pr: url }, OWNER);
+    const bare = await world.board.act(F2, { action: 'link', pr: url }, OWNER);
+
+    should(linked.card.links.prs[0]?.specVersion).equal(2);
+    should(bare.card.links.prs[0]?.specVersion).equal(undefined);
   });
 });

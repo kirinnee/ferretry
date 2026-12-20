@@ -287,6 +287,11 @@ export interface SpecListItem {
   readonly top: boolean;
 }
 
+/** A list item with every line that belongs to it: the indented lines that continue it and the deeper items under it. */
+export interface SpecListGroup extends SpecListItem {
+  readonly lines: readonly string[];
+}
+
 /**
  * A section read as a list: its items, the INDENTED lines that continue an item (`details`: kept, never skipped, so a caller can
  * refuse one that hides a goal or a command), and every non-blank line outside a code fence that is neither an item nor a detail.
@@ -298,6 +303,44 @@ export interface SpecList {
 }
 
 const LIST_ITEM = /^([ \t]*)([-*+]|[0-9]{1,9}[.)])(?:[ \t]+(.*?))?[ \t]*$/;
+
+interface ReadList {
+  readonly items: readonly SpecListItem[];
+  readonly groups: readonly SpecListGroup[];
+  readonly details: readonly string[];
+  readonly prose: readonly string[];
+}
+
+const readList = (markdown: string, name: string): ReadList | undefined => {
+  const lines = readSectionEntries(markdown).get(name.toLowerCase());
+  if (lines === undefined) return undefined;
+  const words = lines.filter(line => !line.fenced && line.text.trim() !== '').map(line => line.text);
+  const top = Math.min(...words.flatMap(line => (LIST_ITEM.test(line) ? [indentOf(line)] : [])));
+  const items: SpecListItem[] = [];
+  const groups: { text: string; top: boolean; lines: string[] }[] = [];
+  const details: string[] = [];
+  const prose: string[] = [];
+  let inItem = false;
+  for (const line of words) {
+    const item = LIST_ITEM.exec(line);
+    if (item !== null) {
+      inItem = true;
+      const entry = { text: item[3] ?? '', top: indentOf(line) === top };
+      items.push(entry);
+      // A deeper item belongs to the top item above it; a top item starts a group of its own.
+      if (entry.top || groups.length === 0) groups.push({ ...entry, lines: [entry.text] });
+      else groups[groups.length - 1]?.lines.push(entry.text);
+    } else if (inItem && indentOf(line) > top) {
+      details.push(line.trim());
+      groups[groups.length - 1]?.lines.push(line.trim());
+    } else {
+      inItem = false;
+      prose.push(line.trim());
+    }
+  }
+  return { items, groups, details, prose };
+};
+
 /**
  * One section of a spec read as a LIST, the one list reader every consumer of a spec's items goes through (the round
  * runner's `Done when` goals and `Built check` commands both do), or `undefined` when the heading is not there. An item
@@ -307,24 +350,19 @@ const LIST_ITEM = /^([ \t]*)([-*+]|[0-9]{1,9}[.)])(?:[ \t]+(.*?))?[ \t]*$/;
  * rather than lose it. Text inside a code fence is example, never an item and never prose.
  */
 export const specSectionList = (markdown: string, name: string): SpecList | undefined => {
-  const lines = readSectionEntries(markdown).get(name.toLowerCase());
-  if (lines === undefined) return undefined;
-  const words = lines.filter(line => !line.fenced && line.text.trim() !== '').map(line => line.text);
-  const top = Math.min(...words.flatMap(line => (LIST_ITEM.test(line) ? [indentOf(line)] : [])));
-  const items: SpecListItem[] = [];
-  const details: string[] = [];
-  const prose: string[] = [];
-  let inItem = false;
-  for (const line of words) {
-    const item = LIST_ITEM.exec(line);
-    if (item !== null) {
-      inItem = true;
-      items.push({ text: item[3] ?? '', top: indentOf(line) === top });
-    } else if (inItem && indentOf(line) > top) details.push(line.trim());
-    else {
-      inItem = false;
-      prose.push(line.trim());
-    }
-  }
-  return { items, details, prose };
+  const read = readList(markdown, name);
+  return read === undefined ? undefined : { items: read.items, details: read.details, prose: read.prose };
+};
+
+/**
+ * The same section as {@link specSectionList}, each TOP-LEVEL item with every line that belongs to it (its own words, the
+ * indented lines that continue it and the deeper items under it), so a reader can ask of ONE step or ONE decision what its
+ * own lines say and never what a neighbour's do. The prose lines come with it.
+ */
+export const specSectionGroups = (
+  markdown: string,
+  name: string,
+): { readonly groups: readonly SpecListGroup[]; readonly prose: readonly string[] } | undefined => {
+  const read = readList(markdown, name);
+  return read === undefined ? undefined : { groups: read.groups.filter(group => group.top), prose: read.prose };
 };

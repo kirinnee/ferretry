@@ -7,6 +7,8 @@ const SEARCH_TESTS: readonly string[] = [
   'packages/plugins/board/tests/integration/board/work-search-vault.test.ts',
   'packages/plugins/board/tests/integration/board/work-related-deadline.test.ts',
   'packages/plugins/board/tests/realworld/board/work-related-deadline.test.ts',
+  // The spec's yes and the topic's word over the REAL Asks (E3' fix 1): the agenda store, the topic services and the answers feed.
+  'packages/plugins/board/tests/integration/board/spec-real-asks.test.ts',
 ];
 
 /**

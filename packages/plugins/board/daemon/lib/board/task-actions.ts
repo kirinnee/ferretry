@@ -56,6 +56,7 @@ import {
   type BoardReopenAttachments,
   type TaskRef,
   variantLanes,
+  linkedUnder,
 } from '../../../contract/index.ts';
 import { refuseLaneEdit, stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
 import {
@@ -821,7 +822,7 @@ const link = (
     if (links.prs.some(pr => pr.url === action.pr)) already(action.pr);
     const linked: Task = {
       ...withEvent(task, { type: 'linked', field: 'pr', value: action.pr }, context),
-      links: { ...links, prs: [...links.prs, unpolledPr(action.pr, context.index)] },
+      links: { ...links, prs: [...links.prs, { ...unpolledPr(action.pr, context.index), ...linkedUnder(task.work) }] },
     };
     return { task: reconcileFacts(linked, context) ?? linked };
   }

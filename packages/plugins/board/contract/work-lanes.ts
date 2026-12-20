@@ -237,3 +237,14 @@ export const workLaneOfTask = (task: {
   task.work === undefined
     ? undefined
     : workLaneOf(task.work.stage, { working: task.assignee !== null, proving: task.work.proof !== undefined });
+
+/** The spec version a PR linked NOW is linked under: the stored spec's, none for a task with no spec. */
+export const linkedUnder = (work: WorkBlock | undefined): { readonly specVersion?: number } =>
+  work?.spec === undefined ? {} : { specVersion: work.spec.version };
+
+/**
+ * Whether a PR covers the spec that stands: it was linked under that version (a link made before versions were kept reads as
+ * version 1). A PR of an older version stays on the task as history and never builds, checks or proves the version that replaced it.
+ */
+export const prCoversSpec = (pr: { readonly specVersion?: number | undefined }, work: WorkBlock | undefined): boolean =>
+  work?.spec === undefined || (pr.specVersion ?? 1) === work.spec.version;

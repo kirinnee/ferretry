@@ -8,12 +8,14 @@
  * - A find-out (Discovery) is its question and its bound and no spec to approve: inside a stated bound it runs on, with no bound
  *   the lead is asked.
  * - STILL the owner's, whatever the idea: a crossed bound, a step with no undo, a hard-to-undo risk tag, a NEW decision.
+ * - A reversible MITIGATION of an emergency (E2's recorded mitigation origin) runs on whatever the idea and the topic say: only
+ *   what is hard to undo (a step with no undo, a data / money / hard-to-undo tag), a new decision or a crossed bound is still his.
  * - A plan has no yes of its own: it follows its spec's answer (only a crossed bound, a runtime stop, is still his).
  *
  * WHY reasons come back: "the owner has to approve this" is only useful when it says which rule fired.
  */
 import { z } from 'zod';
-import { hasHardToUndoTag, RiskTagSchema, WorkKindSchema } from './kinds.ts';
+import { hasHardToUndoTag, RiskTagSchema, WorkKindSchema, type RiskTag } from './kinds.ts';
 
 /** Who a `Decisions` row was settled by. `new` is an approach nobody asked for and no rule gives. */
 export const DECISION_SOURCES = ['owner', 'lead', 'rule', 'new'] as const;
@@ -45,6 +47,8 @@ export const ApprovalInputSchema = z.strictObject({
   riskTags: z.array(RiskTagSchema).default([]),
   /** The find-out spec states its bound (time, money or rounds). A find-out with none is not "inside its bound". */
   boundStated: z.boolean().default(false),
+  /** The task is the mitigation an emergency's triage made (`work.origin.kind === 'mitigation'`): the model asks the owner only about what is hard to undo. */
+  mitigation: z.boolean().default(false),
 });
 export type ApprovalInput = z.infer<typeof ApprovalInputSchema>;
 
@@ -63,7 +67,8 @@ export interface ApprovalReason {
     | 'topic-asks'
     | 'discovery-in-bound'
     | 'discovery-no-bound'
-    | 'plan-follows-spec';
+    | 'plan-follows-spec'
+    | 'emergency-mitigation';
   readonly text: string;
 }
 
@@ -73,6 +78,9 @@ export interface ApprovalResult {
 }
 
 const CROSSED: ApprovalReason = { code: 'crossed-bound', text: 'a bound (time, money or rounds) was crossed' };
+
+/** What makes a mitigation hard to undo: a prod tag is not one (an emergency is in prod by definition), the others are. */
+const MITIGATION_HARD_TAGS: readonly RiskTag[] = ['data', 'money', 'hard-to-undo'];
 
 /** The owner triggers that hold for any SPEC, whatever the idea and the kind. */
 const ownerTriggers = (input: ApprovalInput): readonly ApprovalReason[] => [
@@ -88,7 +96,11 @@ const ownerTriggers = (input: ApprovalInput): readonly ApprovalReason[] => [
   ...(input.steps.some(step => !step.undo)
     ? [{ code: 'step-without-undo', text: 'an act step has no undo: it is a point of no return' } as const]
     : []),
-  ...(hasHardToUndoTag(input.riskTags)
+  ...((
+    input.mitigation
+      ? input.riskTags.some(tag => MITIGATION_HARD_TAGS.includes(tag))
+      : hasHardToUndoTag(input.riskTags)
+  )
     ? [{ code: 'hard-to-undo-risk', text: 'the risk tags say data, prod, money or hard-to-undo' } as const]
     : []),
 ];
@@ -108,6 +120,16 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
   }
   const triggers = ownerTriggers(input);
   if (triggers.length > 0) return { approver: 'owner', reasons: triggers };
+  if (input.mitigation)
+    return {
+      approver: 'none',
+      reasons: [
+        {
+          code: 'emergency-mitigation',
+          text: 'a reversible mitigation of an emergency runs on: only a step that cannot be undone needs the owner',
+        },
+      ],
+    };
   if (input.kind === 'find-out') {
     return input.boundStated
       ? {

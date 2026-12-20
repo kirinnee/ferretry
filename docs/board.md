@@ -1638,34 +1638,51 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 | change of mind             | `fy task supersede <id> --words … [--file f.md]` | `POST /v1/board/tasks/:taskId/supersede`    |
 
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
-  section the triage depth asks for that is missing (`validateSpec`). The text lives in `work_specs`; the history keeps a
-  `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
+  section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
+  also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing); the history
+  keeps a `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
 - **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
-  topic and the spec text (`approvalInputOf`): act steps and their `no undo`, the stated `Bound`, the `Decisions` marks (an unmarked
-  row is `new`). The caller claims none of it. His own top-level task (`askedBy: person`) is an `owner` idea: his yes, on his agenda.
-  A ferret's task is the agent's: no yes when its topic says `own`, his yes when it says `ask` (the default until he answers). A
-  spec that names a suggestion he pinned on the topic is a `mix`: the intent comes to him first. A find-out inside its stated
-  bound runs on; with no bound the lead is asked. A crossed bound, a step with no undo, a hard-to-undo risk tag and a `new`
-  decision are always his. A plan has no yes of its own.
-- **The owner's yes is an ask on his agenda**: one choice ask per spec version about the task (`board.spec:<task>:v<n>`:
-  Approve, Change, Not now; the intent and the reasons in it). Answering applies once by answer id: Approve says the yes and
-  moves the task to `work` (to `plans` when the spec has a `Plans` section); Change tells the task; Not now parks it. A newer
-  version closes the older version's ask. `fy task approve` does the same as the owner and closes the ask. A lead approves only
-  what the model gives the lead; a helper never approves.
-- **Once per topic**, before the first spec on a topic, one ask (`board.autonomy:<topic id>`): "keep going on its own" or "ask me
-  every time". Asks stores the answer on the topic (`autonomy`); it is read back through `topicFields`.
+  topic and the spec text (`approvalInputOf`). The caller claims none of it, and a fact that cannot be read is read in the direction
+  that ASKS the owner: a step is `no undo` unless its own lines say how to undo it (an act spec whose `Steps` is a paragraph is one
+  step with no undo); a `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new`; a `Bound` that reads
+  "none" in a list, a labelled line or a paragraph is no bound. Any task a person asked for (`askedBy: person`, or what its ask names
+  when it has not been stamped; a child of his included) is an `owner` idea: his yes, on his agenda. A ferret's task is the agent's:
+  no yes when its topic says `own`, his yes when it says `ask` (the default until he answers). A spec that names a suggestion he
+  pinned on the topic is a `mix`: the intent comes to him first. A find-out inside its stated bound runs on; with no bound the lead is
+  asked. A crossed bound (a discovery that ended at its bound, or a replacement that moved the `Bound` of an approved spec: recorded as
+  `spec.boundCrossed`), a step with no undo, a hard-to-undo risk tag and a `new` decision are always his. The mitigation an emergency's
+  triage made (`work.origin.kind: mitigation`) runs on whatever the idea and the topic say, and only what is hard to undo (a step with no
+  undo, a data, money or hard-to-undo tag), a new decision or a crossed bound comes to him. A plan has no yes of its own.
+- **The owner's yes is an AGENDA on the task's topic** (Asks' E7a objects): one agenda per spec version, linked to the task
+  (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
+  open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
+  A task with no topic has no agenda to ask on: a note says so and `fy task approve` as the owner says the yes. Raising is once per
+  key, so a retry, a replay and a second task never make a second question. **The owner's answer is applied from the COMMITTED answer**
+  (the answers feed after Asks recorded it, never inside the `apply` hook, which only checks whose answer it is and that the
+  option is one offered): each effect is one task write stamped with the answer id (`approve`, `change`, `park`) and a replay returns the
+  first write's answer before the task is read, so Approve says the yes once and moves the task to `work` (to `plans` when the spec has a
+  `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
+  nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
+  A lead approves only what the model gives the lead; a helper never approves.
+- **Once per topic**, before the first spec on a topic, ONE agenda (`board.autonomy:<topic id>`) with words that name no task, so a
+  second task on the same unanswered topic finds the same agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`).
+  The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
 - **The yes is the gate out of spec**: a stage move to `plans` or `work` is refused (`blocked-by`) until the spec holds a yes. A
   spec that needs none is approved inside its own write and the task moves on at once, with a note that says which rule let it.
+  A change of mind whose replacement needs none is approved inside its own write too, never left at spec for nobody.
 - **Supersede** needs an approved spec (a spec nobody approved is just edited). The task returns to `spec` with the next version
   and no approval; the planner (`supersede`) lists the tasks with a ferret running (stopped at the end of the round: through E6's
   pause when it exists, else the note names them) and the unfinished children for the lead to keep, move or drop. A wait that the
-  approval had freed opens again, and a loop that would make is refused. Rulings made under the old version are void: the loops
-  plugin reads the spec version (a declared gap until the round runner reads it).
+  approval had freed opens again, and a loop that would make is refused. **The old version's build and proof are history**: what it had
+  built or proven moves to `milestones.earlier` (by version), the live proof ends, and every PR is linked under the version that stood
+  when it was (`links.prs[].specVersion`; none reads as version 1), so only a PR of the version that stands can build it. The branch and
+  the old PRs stay. Rulings made under the old version are void: the loops plugin reads the spec version (a declared gap until the
+  round runner reads it).
 - **Approve in place.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
   sentences, so a button on the topic page's Decisions row is one line over them. The button itself is a declared gap: it is wired
   once E16 (#3775, the topic page) lands.
-- **Declared gaps.** Old spec texts are not kept (the history keeps their version and size); the merge grant per topic (D18) is
-  split to E3m; the Approve-in-place button waits for E16; a crossed bound is a fact of the running work, so the spec stage passes none.
+- **Declared gaps.** The merge grant per topic (D18) is split to E3m; the Approve-in-place button waits for E16; a spec yes that
+  waits only because the topic had no word is not re-read when the owner later answers `own` (the next write is).
 
 ## Block kinds (Work wiring E4)
 

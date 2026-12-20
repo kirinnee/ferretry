@@ -11,6 +11,7 @@ const input = (overrides: Partial<ApprovalInput> = {}): ApprovalInput => ({
   steps: [],
   riskTags: [],
   boundStated: true,
+  mitigation: false,
   ...overrides,
 });
 
@@ -102,6 +103,36 @@ describe('whoApproves: a plan follows its spec', () => {
   });
   test('a crossed bound is still the owner', () => {
     expect(whoApproves(input({ subject: 'plan', crossedBound: true }))).toMatchObject({ approver: 'owner' });
+  });
+});
+
+describe('whoApproves: a mitigation of an emergency', () => {
+  const mitigation = (overrides: Partial<ApprovalInput> = {}) =>
+    whoApproves(input({ kind: 'act', idea: 'agent', autonomy: 'ask', mitigation: true, ...overrides }));
+  test('a reversible mitigation runs on whatever the idea and the topic say, and says why', () => {
+    for (const idea of ['owner', 'agent', 'mix'] as const)
+      for (const autonomy of ['ask', 'own'] as const)
+        expect(mitigation({ idea, autonomy, steps: [{ undo: true }], riskTags: ['prod'] })).toMatchObject({
+          approver: 'none',
+          reasons: [{ code: 'emergency-mitigation' }],
+        });
+  });
+  test('only what is hard to undo comes to the owner: a step with no undo, a data, money or hard-to-undo tag', () => {
+    expect(mitigation({ steps: [{ undo: true }, { undo: false }] }).reasons.map(reason => reason.code)).toEqual([
+      'step-without-undo',
+    ]);
+    for (const tag of ['data', 'money', 'hard-to-undo'] as const)
+      expect(mitigation({ riskTags: [tag] })).toMatchObject({
+        approver: 'owner',
+        reasons: [{ code: 'hard-to-undo-risk' }],
+      });
+  });
+  test('the mandatory triggers are kept: a new decision and a crossed bound', () => {
+    expect(mitigation({ decisions: ['new'] }).reasons.map(reason => reason.code)).toEqual(['new-decision']);
+    expect(mitigation({ crossedBound: true }).reasons.map(reason => reason.code)).toEqual(['crossed-bound']);
+  });
+  test('a task that is no mitigation keeps every prod tag as a trigger', () => {
+    expect(whoApproves(input({ idea: 'agent', autonomy: 'own', riskTags: ['prod'] })).approver).toBe('owner');
   });
 });
 

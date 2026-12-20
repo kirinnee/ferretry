@@ -10,7 +10,7 @@
  */
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as textOf } from 'mdast-util-to-string';
-import { specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
+import { prCoversSpec, specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
@@ -150,7 +150,8 @@ const readTree = (tree: Tree, source: string): boolean => {
  * one, or a rollup of another commit) is not green.
  */
 const mergedGreen = (task: Task): boolean => {
-  const open = task.links.prs.filter(pr => pr.state !== 'closed');
+  // Only a PR linked under the spec that stands counts: an older version's PR is history, never the build of the version that replaced it.
+  const open = task.links.prs.filter(pr => pr.state !== 'closed' && prCoversSpec(pr, task.work));
   return (
     open.length > 0 &&
     open.every(pr => pr.state === 'merged' && pr.checks === 'passing' && pr.checksRevision !== undefined)
