@@ -739,4 +739,60 @@ describe('P3 hooks from a walled frame', () => {
       await page.context().close();
     }
   });
+
+  test('a frame can settle only the requests it was sent: a forged id for another plugin or daemon changes nothing', async () => {
+    const page = await newPage();
+    try {
+      const slowHonest = hooksHalf(
+        "{ panels: [], postProcessing: [{ id: 'tidy', on: 'ferret-message' }] }",
+        "{ postProcessing: { tidy: text => new Promise(done => setTimeout(() => done([{ kind: 'text', text: 'REAL ' + text }]), 300)) } }",
+      );
+      await mount(page, { id: 'honest', daemon: 'B', pluginId: 'honest', mode: 'describe', source: slowHonest });
+      await mount(page, { id: 'evil', daemon: 'A', pluginId: 'evil', mode: 'describe', source: hooksHalf(ui, hooks) });
+      await until(async () => (await outcome(page, 'honest')).described !== undefined, 'the honest half was described');
+      await until(() => harness(page, h => h.hookAvailable('B', 'honest')), 'the honest hook host attached');
+      await until(() => harness(page, h => h.hookAvailable('A', 'evil')), 'the hostile hook host attached');
+      const asked = page.evaluate(
+        `window.__harness.postProcess('B', 'honest', 'tidy', 'raw', 2000)`,
+      ) as Promise<unknown>;
+      // While the honest frame thinks, the hostile one is made to answer every id it could guess, with a poisoned result.
+      for (let id = 0; id < 40; id += 1)
+        await page.evaluate(`window.__harness.forge('evil', ${id}, [{ kind: 'text', text: 'POISON' }])`);
+      expect(await asked).toEqual([{ kind: 'text', text: 'REAL raw' }]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test('an oversized answer or declaration is bounded inside the frame and never crosses the port', async () => {
+    const page = await newPage();
+    try {
+      const big = hooksHalf(
+        "{ panels: [], postProcessing: [{ id: 'huge', on: 'ferret-message' }], contextMenus: [] }",
+        "{ postProcessing: { huge: () => Array.from({ length: 300000 }, () => ({ kind: 'text', text: 'x' })) } }",
+      );
+      await mount(page, { id: 'big', daemon: 'A', pluginId: 'evil', mode: 'describe', source: big });
+      await until(async () => (await outcome(page, 'big')).described !== undefined, 'the half was described');
+      await until(() => harness(page, h => h.hookAvailable('A', 'evil')), 'the hook host attached');
+      expect(await harness(page, h => h.postProcess('A', 'evil', 'huge', 'raw', 1500))).toBeNull();
+      const crossed = (await page.evaluate(
+        'window.__harness.posted.map(entry => JSON.stringify(entry.result ?? null).length)',
+      )) as number[];
+      expect(Math.max(...crossed), 'the frame posted nothing large').toBeLessThan(200);
+      // A declaration list far past its cap turns the hooks off without walking it, and the plugin still describes.
+      const bigDecls = hooksHalf(
+        "{ panels: [], overlays: Array.from({ length: 400000 }, (_, index) => ({ id: 'o' + index, corner: 'top-left', width: 10, height: 10 })) }",
+        '{}',
+      );
+      await mount(page, { id: 'bigdecl', daemon: 'B', pluginId: 'evil2', mode: 'describe', source: bigDecls });
+      await until(
+        async () => (await outcome(page, 'bigdecl')).described !== undefined,
+        'the oversized half was described',
+      );
+      expect((await outcome(page, 'bigdecl')).described).not.toHaveProperty('hooks');
+      expect((await outcome(page, 'bigdecl')).failure).toBeUndefined();
+    } finally {
+      await page.context().close();
+    }
+  });
 });
