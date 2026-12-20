@@ -256,7 +256,7 @@ describe('1M archived rows beside the 100k live cards (B4)', () => {
     const counted = await rig.db.read<{ n: number; archived: number }>(
       'SELECT count(*) AS n, count(archived_at) AS archived FROM tasks',
     );
-    if (!counted.ok) throw new Error('count failed');
+    if (!counted.ok) throw new Error(`count failed: ${JSON.stringify(counted.error)}`);
     expect(counted.value[0]).toEqual({ n: LIVE + ARCHIVED, archived: ARCHIVED });
     await gates('archived');
 
