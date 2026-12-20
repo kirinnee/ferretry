@@ -15,7 +15,7 @@ import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
 import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
 import { createMaskSupply, type MaskTransport } from './lib/remote-masker.ts';
 import { createTailProcess } from './lib/process.ts';
-import { transcriptGuard } from './adapters/guard.ts';
+import { transcriptRootsOf } from './lib/roots.ts';
 import { TAIL_MASK_DEADLINE_MS, TAIL_STATE_FILE } from './lib/names.ts';
 import type { TailHost } from './lib/host.ts';
 
@@ -54,7 +54,7 @@ const program: HostedProgramFactory = {
       db,
       clock: context.clock,
       boot: randomUUID(),
-      files: nodeTranscriptFiles({ guard: transcriptGuard(context.environment) }),
+      files: nodeTranscriptFiles({ roots: transcriptRootsOf(context.environment.ROOTS) }),
       halves: context.halves as never,
       masker: masks,
       emit: event => context.announce('tails.registers', event as unknown as BusPayload),

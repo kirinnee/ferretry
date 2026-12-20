@@ -2,6 +2,7 @@ import type { Manifest } from '../manifest/types.ts';
 import { systemClock } from './adapters/clock.ts';
 import { nodeFs } from './adapters/node-fs.ts';
 import { homedir, hostname } from 'node:os';
+import { join } from 'node:path';
 import { platformRootPinner } from './adapters/pinned/index.ts';
 import { bunSpawn, bunWebSockets, bunWorkers, globalFetch } from './adapters/process.ts';
 import { realHostedAdapters } from './hosted/adapters/real.ts';
@@ -246,6 +247,8 @@ export function realAdapters(
     hosted: realHostedAdapters({
       release: options.release,
       environment: { ...options.childEnv, ...options.managerEnv },
+      // The harness homes a transcript may live in: the host's own (shared in place) and one per runtime under the fleet folder.
+      transcriptRoots: [join(homedir(), '.claude'), join(homedir(), '.codex'), join(home, 'fleet', 'homes')],
     }),
     fetch: globalFetch(),
     workers: bunWorkers(),

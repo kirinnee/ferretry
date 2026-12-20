@@ -17,7 +17,9 @@ import type { TranscriptFiles } from './taps.ts';
 export interface TailProcessDeps {
   /** Masks for the host. One that is also a supply (`forFerret`, `ready`) gates what is served until masks are available. */
   /** The process's own database, already opened with `TAIL_LOG_SCHEMA`. */
-  readonly db: Parameters<typeof createTailLogWriter>[0]['db'];
+  readonly db: Parameters<typeof createTailLogWriter>[0]['db'] &
+    Parameters<typeof createTailLogReader>[0] &
+    Parameters<typeof createTailLogRetention>[0]['db'];
   readonly clock: Clock;
   /** Names this start of the process (a new one means the registers the daemon holds are stale). */
   readonly boot: string;

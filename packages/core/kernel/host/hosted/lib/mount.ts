@@ -10,6 +10,8 @@ import { HostedSupervisor, type HostedSpawn, type SupervisorOptions } from './su
 
 /** The environment name the Tail host's state folder travels in (`FYD_HOSTED_` + `STATE`: the program reads `STATE`). */
 export const TAILS_STATE_ENVIRONMENT = 'FYD_HOSTED_STATE';
+/** The environment name the harness homes the Tail host may read travel in: a JSON list of absolute folders (the program reads `ROOTS`). */
+export const TAILS_ROOTS_ENVIRONMENT = 'FYD_HOSTED_ROOTS';
 
 /** What the host's composition supplies to run the hosted kinds: the real launcher and the facts of this program. */
 export interface HostedAdapters {
@@ -21,6 +23,8 @@ export interface HostedAdapters {
   readonly planner: (kind: HostedKind, environment: Readonly<Record<string, string>>) => SupervisorOptions['planFor'];
   /** The hash of the program started: this build of `fyd`. */
   readonly build: BuildHash;
+  /** The harness homes the Tail host may read transcripts from: a file beneath none of them is never opened. */
+  readonly transcriptRoots: readonly string[];
   /** Makes the state folder `0700` (and its parents), or says why not. */
   readonly makeFolder: (path: string) => Promise<void>;
 }
@@ -57,7 +61,10 @@ export function mountTails(options: {
     build: adapters.build,
     clock: options.clock,
     spawn: adapters.spawn,
-    planFor: adapters.planner(kind, { [TAILS_STATE_ENVIRONMENT]: options.stateFolder }),
+    planFor: adapters.planner(kind, {
+      [TAILS_STATE_ENVIRONMENT]: options.stateFolder,
+      [TAILS_ROOTS_ENVIRONMENT]: JSON.stringify(adapters.transcriptRoots),
+    }),
     declaration: options.declaration,
     methods: { 'redaction.mask': { effect: 'none' } },
     handlers: { 'redaction.mask': maskHandler(options.redaction) },

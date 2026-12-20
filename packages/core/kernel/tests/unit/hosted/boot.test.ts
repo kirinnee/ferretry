@@ -3,7 +3,7 @@ import type { Manifest } from '../../../manifest/types.ts';
 import { planLaunch } from '../../../host/hosted/lib/launch.ts';
 import { declarationOf, hostedAtBoot } from '../../../host/hosted/lib/boot.ts';
 import type { HostedAdapters } from '../../../host/hosted/lib/mount.ts';
-import { TAILS_STATE_ENVIRONMENT } from '../../../host/hosted/lib/mount.ts';
+import { TAILS_ROOTS_ENVIRONMENT, TAILS_STATE_ENVIRONMENT } from '../../../host/hosted/lib/mount.ts';
 import { BUILD, clockAt, FakeSpawn, settle } from './rig.ts';
 
 const NO_MASK = { read: async <T>(fn: (scope: never) => T | Promise<T>) => await fn({} as never) };
@@ -12,7 +12,7 @@ const manifest = (id: string, tail?: Manifest['tail'], permissions?: Manifest['p
 
 const adapters = (spawn: FakeSpawn, folders: string[]): HostedAdapters => ({
   spawn,
-  planner: (kind, environment) => launched =>
+  planner: (kind, environment) => async launched =>
     planLaunch({
       kind,
       launched,
@@ -23,6 +23,7 @@ const adapters = (spawn: FakeSpawn, folders: string[]): HostedAdapters => ({
       environment: { PATH: '/bin', ...environment },
     }),
   build: BUILD,
+  transcriptRoots: ['/h/.claude'],
   makeFolder: async path => void folders.push(path),
   probe: async () => undefined,
 });
@@ -61,6 +62,7 @@ describe('the Tail host at boot', () => {
     await settle();
     expect(folders).toEqual(['/home/x/state/tails']);
     expect(spawn.starts[0]?.plan.env[TAILS_STATE_ENVIRONMENT]).toBe('/home/x/state/tails');
+    expect(spawn.starts[0]?.plan.env[TAILS_ROOTS_ENVIRONMENT]).toBe('["/h/.claude"]');
     expect(booted.registry.portFor('ferrets' as never).peer('tails')).toBeDefined();
     expect(booted.registry.portFor('chat' as never).peer('tails')).toBeUndefined();
     const stopping = booted.stop();

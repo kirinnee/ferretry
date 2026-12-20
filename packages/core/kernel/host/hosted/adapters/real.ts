@@ -14,6 +14,8 @@ import { nodeHostedSpawn } from './spawn.ts';
 export function realHostedAdapters(options: {
   readonly release: string | undefined;
   readonly environment: Readonly<Record<string, string>>;
+  /** The harness homes the Tail host may read transcripts from. */
+  readonly transcriptRoots: readonly string[];
 }): HostedAdapters {
   const compiled = Bun.main.startsWith('/$bunfs/');
   return {
@@ -27,6 +29,7 @@ export function realHostedAdapters(options: {
         executable: compiled ? [process.execPath] : [process.execPath, Bun.main],
         environment: { ...options.environment, ...environment },
       }),
+    transcriptRoots: options.transcriptRoots,
     build: createHash('sha256')
       .update(options.release ?? 'source')
       .digest('hex') as BuildHash,
