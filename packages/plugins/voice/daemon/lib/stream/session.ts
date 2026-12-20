@@ -577,7 +577,7 @@ export class VoiceStream implements SocketHandler {
     onset?: { readonly at: number | undefined },
   ): Promise<void> {
     const pausedAfter = this.nonces.last;
-    this.setWords(text, true);
+    this.setWords(text, true, turn); // the turn these words belong to: a held turn goes after later ones
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
@@ -661,9 +661,9 @@ export class VoiceStream implements SocketHandler {
     this.emit(() => undefined);
   }
 
-  private setWords(text: string, final: boolean): void {
+  private setWords(text: string, final: boolean, turn = this.turn): void {
     // Final and held words are already repaired; display exactly what is sent.
-    this.words = newWords(this.words, this.turn, text, final);
+    this.words = newWords(this.words, turn, text, final);
   }
 
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */
