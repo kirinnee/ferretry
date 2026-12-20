@@ -241,6 +241,7 @@ const fieldsToWire = (record: RecordFields): Partial<WireRecord> => ({
   ...(record.images === undefined ? {} : { images: [...record.images] }),
   ...(record.failed === undefined ? {} : { failed: record.failed }),
   ...(record.app === undefined ? {} : { app: record.app as WireRecord['app'] }),
+  ...(record.sent === undefined ? {} : { sent: record.sent }),
 });
 
 /** The row's own fields of a wire record (already parsed). */
@@ -251,6 +252,7 @@ const fieldsOfWire = (wire: WireRecord): RecordFields => ({
   ...(wire.images === undefined ? {} : { images: wire.images }),
   ...(wire.failed === undefined ? {} : { failed: wire.failed }),
   ...(wire.app === undefined ? {} : { app: wire.app }),
+  ...(wire.sent === undefined ? {} : { sent: wire.sent }),
 });
 
 export const toWire = (record: TailRecord): WireRecord => ({

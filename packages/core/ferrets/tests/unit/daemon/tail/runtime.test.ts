@@ -885,3 +885,80 @@ describe('the row contract: what the runtime lets through', () => {
     expect([body.images, body.by, body.app, body.text]).toEqual([undefined, undefined, undefined, 'text of x']);
   });
 });
+
+describe('the send proof on the stored row (`sent`)', () => {
+  const ofFile = (): TranslatorInput<string> => ({
+    input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' },
+  });
+  const proof = (key: string, recordId: string, via: 'transcript' | 'protocol-echo' = 'transcript') => ({
+    key,
+    recordId,
+    via,
+  });
+  const bodies = (log: { entries: readonly TailEntry[] }) => log.entries.map(entry => JSON.parse(entry.body));
+
+  test('the runtime sets it from the proof of the SAME batch with that record id', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [rec('u1', { kind: 'user' }), rec('a1')],
+          proofs: [proof('send-1', 'u1', 'protocol-echo')],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    expect(bodies(log).map(body => body.sent)).toEqual([{ key: 'send-1', via: 'protocol-echo' }, undefined]);
+  });
+
+  test('a `sent` a translator put on a record itself is dropped', async () => {
+    const forged = { key: 'forged', via: 'transcript' } as const;
+    const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', sent: forged })] })));
+    await runtime.ingest(ofFile());
+    expect(bodies(log)[0].sent).toBeUndefined();
+  });
+
+  test('a key the masks would change, or one that is empty or over 256 characters, leaves the field off', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [rec('u1', { kind: 'user' }), rec('u2', { kind: 'user' }), rec('u3', { kind: 'user' })],
+          proofs: [proof('sk-secret', 'u1'), proof('', 'u2'), proof('k'.repeat(257), 'u3')],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    expect(bodies(log).map(body => body.sent)).toEqual([undefined, undefined, undefined]);
+  });
+
+  test('a proof for a record that is not in this batch rewrites nothing, and two records may share a key', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({ records: [rec('u1', { kind: 'user' })] }),
+        out({
+          records: [rec('u2', { kind: 'user' }), rec('u3', { kind: 'user' })],
+          proofs: [proof('late', 'u1'), proof('same', 'u2'), proof('same', 'u3')],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    await runtime.ingest(ofFile());
+    expect(bodies(log).map(body => body.sent)).toEqual([
+      undefined,
+      { key: 'same', via: 'transcript' },
+      { key: 'same', via: 'transcript' },
+    ]);
+  });
+
+  test('a record that is already in the log keeps its first content: a repeated proof does not add the field', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({ records: [rec('u1', { kind: 'user' })] }),
+        out({ records: [rec('u1', { kind: 'user' })], proofs: [proof('again', 'u1')] }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    await runtime.ingest(ofFile());
+    expect(bodies(log)).toHaveLength(1);
+    expect(bodies(log)[0].sent).toBeUndefined();
+  });
+});
