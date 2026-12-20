@@ -1,8 +1,8 @@
 /**
- * MEMBER SESSIONS: the records a catalog member's browser opens a session with (docs/relay-protocol.md
- * §14 "Member sessions", docs/catalogs.md § Members).
+ * MEMBER SESSIONS: the records a registry member's browser opens a session with (docs/relay-protocol.md
+ * §14 "Member sessions", docs/registry.md § Members).
  *
- * A member is a person the publisher shared catalogs with, not a paired device. Their browser holds a
+ * A member is a person the publisher shared registries with, not a paired device. Their browser holds a
  * non-extractable Ed25519 MEMBER key for this publisher and proves it the way a device proves its device
  * key — by signing this session's transcript hash — under labels of its OWN, so a member proof can never
  * be read as a device proof, a pairing proof, or the reverse:
@@ -28,7 +28,7 @@
  * - `member` — a request session on the MEMBER route table (`/v1/shared/*`) and nothing else, with the
  *   same lease, renew and close rules a device's request session has.
  *
- * A `guest` record (public catalogs, design §2.8) is reserved for phase 4 and is not part of this union.
+ * A `guest` record (public registries, design §2.8) is reserved for phase 4 and is not part of this union.
  * The publisher's side of every record is 2b's; this module is the shared wire both ends parse with.
  */
 import { z } from 'zod';
@@ -36,7 +36,7 @@ import { concatBytes, fromBase64UrlFixed, isAllZero, lengthPrefixed, utf8Bytes }
 import { SESSION_PROTOCOL_ID, X25519_PUBLIC_KEY_BYTES } from './constants.ts';
 import { AppSessionSchema, DeviceKeySchema, DeviceProofSchema } from './proofs.ts';
 
-/** One label per act, none shared with a device, a pairing, a handshake or a catalog signature. */
+/** One label per act, none shared with a device, a pairing, a handshake or a registry signature. */
 export const MEMBER_JOIN_LABEL = 'ferretry-member-join-v1' as const;
 export const MEMBER_AUTH_LABEL = 'ferretry-member-auth-v1' as const;
 export const MEMBER_RENEW_LABEL = 'ferretry-member-renew-v1' as const;
@@ -98,7 +98,7 @@ const Dialect = z.literal(SESSION_PROTOCOL_ID);
  * `join`: redeem a share code once, registering a member key and proving this session holds it.
  *
  * Bounded only so a hostile record cannot be enormous. What a code, a client name or a key may BE is the
- * share API's to decide (`@ferretry/protocol`'s `catalog-member.ts`), and a field that is merely malformed
+ * share API's to decide (`@ferretry/protocol`'s `registry-member.ts`), and a field that is merely malformed
  * must be refused exactly like a wrong code — the one generic `join-refused` — never as a parse failure a
  * guesser could tell apart. So this record is deliberately looser than those schemas.
  */
@@ -164,7 +164,7 @@ export const MEMBER_JOIN_OUTCOME_BYTES = 24 * 1024;
 
 /**
  * A join outcome's content before it is padded: `t`, `protocol` and the fields the member mode decided. Its shape
- * beyond `t` is the member mode's contract (Catalogs); the session layer only pads and seals it.
+ * beyond `t` is the member mode's contract (Registry); the session layer only pads and seals it.
  */
 export interface JoinOutcomeContent {
   readonly t: 'joined' | 'join-refused' | 'join-challenge' | 'join-open';

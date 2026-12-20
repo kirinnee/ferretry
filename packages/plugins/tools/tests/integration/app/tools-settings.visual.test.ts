@@ -124,6 +124,30 @@ describe('Settings › Project tools', () => {
           }
           await shot('asked');
 
+          // The update list: what is offered and what failed, then the press, said at once.
+          await page.locator('[data-tool-update="jq"] button').scrollIntoViewIfNeeded();
+          await page.screenshot(
+            shotsDir === ''
+              ? {}
+              : { path: join(shotsDir, `${variant.name}-${scheme}-updates.jpg`), type: 'jpeg', quality: 55 },
+          );
+          // The press first finds the exact new program; both are shown whole, and nothing is sent yet.
+          await page.click('[data-tool-update="jq"] button');
+          await page.waitForSelector('[data-tool-program="New"]');
+          await page.locator('[data-tool-update="jq"]').scrollIntoViewIfNeeded();
+          expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          if (variant.phone)
+            for (const copy of await page.locator('[data-tool-update="jq"] button').all())
+              expect((await copy.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+          await page.screenshot(
+            shotsDir === ''
+              ? {}
+              : { path: join(shotsDir, `${variant.name}-${scheme}-approve.jpg`), type: 'jpeg', quality: 55 },
+          );
+          await page.click('text=Approve update');
+          await page.waitForSelector('text=Updating…');
+          expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+
           await page.goto(`${address}&ferrets=none`);
           await page.waitForSelector('[data-tools-no-ferret]');
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
@@ -154,6 +178,29 @@ describe('Settings › Project tools', () => {
           await failed.scrollIntoViewIfNeeded();
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
           await view('not-sent');
+
+          await page.goto(`${address}&view=ask`);
+          await page.waitForSelector('[data-tools-ask] >> text=sha256-TmV3');
+          expect(await sideways(page), 'the whole revision and hashes wrap').toBeLessThanOrEqual(0);
+          await view('ask');
+
+          await page.goto(`${address}&view=install-ask`);
+          await page.waitForSelector('[data-tools-install-ask] >> text=AWS_AWS_AWS_PROFILE');
+          expect(
+            await sideways(page),
+            'the initial install address, hash, skill and secret names wrap',
+          ).toBeLessThanOrEqual(0);
+          const facts = page.locator('[data-tools-install-ask] code');
+          expect(await facts.allTextContents()).toContain(
+            'github:example/aws-login/3f0b6a1c9d2e4875b0a1c6f9e2d4837a5b1c9e0f#awscli2',
+          );
+          await shot('install-ask');
+          await page.getByRole('button', { name: 'Allow', exact: true }).scrollIntoViewIfNeeded();
+          if (variant.phone)
+            expect(
+              (await page.getByRole('button', { name: 'Allow', exact: true }).boundingBox())?.height ?? 0,
+            ).toBeGreaterThanOrEqual(43.5);
+          await view('install-ask-allow');
         } finally {
           await context.close();
         }
