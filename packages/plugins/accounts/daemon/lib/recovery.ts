@@ -7,6 +7,7 @@ import type {
 } from '@ferretry/plugin-browsers/contract';
 import { type AccountList, type IdentityLink, placeHosts, type SignInSummary } from '../../contract/routes/index.ts';
 import { resolveIdentity, recoveryPlan } from './identity-graph.ts';
+import { decideStep } from './recipe-step.ts';
 import type { ProviderHosts } from './provider-hosts.ts';
 
 /**
@@ -142,7 +143,8 @@ export class IdentityRecovery implements BrowserIdentityGuide {
       if (host !== from) return NONE;
       if (!facts.login && !formShown(facts)) return NONE;
       if (facts.verify) return { do: 'hand-over' };
-      return formShown(facts) ? { do: 'raise', signIn: step.signIn } : NONE;
+      if (!formShown(facts)) return NONE;
+      return unreadStep(facts) ? { do: 'hand-over' } : { do: 'raise', signIn: step.signIn };
     }
     if (step.do !== 'click-provider') return NONE;
 
@@ -172,7 +174,7 @@ export class IdentityRecovery implements BrowserIdentityGuide {
       await this.pressed(ask, 'provider-button', viaSite.id);
       return { do: 'click', selector: button.selector, origins: [originOf(button.url) as string], provider: true };
     }
-    if (formShown(facts)) return { do: 'raise', signIn: provider.id };
+    if (formShown(facts)) return unreadStep(facts) ? { do: 'hand-over' } : { do: 'raise', signIn: provider.id };
     // The page says which button mentions the account (its label may read masked once the Vault typed the name there).
     if (!facts.chooser) return NONE;
     const entries = facts.buttons.filter(
@@ -218,6 +220,14 @@ const usernameOf = (list: Listing, account: string): string | undefined =>
 /** A login form is on the page: a password box, or a box that takes a one-time code. */
 const formShown = (facts: BrowserLoginFacts): boolean =>
   facts.passwordForm || facts.fields.some(field => field.role === 'code');
+
+/**
+ * The page's form is one the step reader could not read as a sign-in step (a box it cannot tell, a sign-up page, a code box
+ * beside a password box: W1-16): nothing is raised for it, the owner has the page. The Vault's card, not this, decides which
+ * fields the account holds, so here every field counts as held; only a stop that is about the page itself stops.
+ */
+const unreadStep = (facts: BrowserLoginFacts): boolean =>
+  facts.step !== undefined && decideStep(facts.step, { username: true, password: true, code: true }).do === 'stop';
 
 const originOf = (url: string | undefined): string | undefined => {
   try {
