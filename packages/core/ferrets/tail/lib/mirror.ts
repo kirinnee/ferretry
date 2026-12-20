@@ -128,28 +128,45 @@ const closedAnswer: BusResult<never> = {
 
 const REGISTER_NAMES = ['turn', 'partial', 'approvals', 'usage'] as const;
 
+/** The start (boot) a snapshot is of: the one that wrote any of its registers. */
+const bootOf = (snapshot: RegisterSnapshot): string | undefined =>
+  REGISTER_NAMES.map(name => (snapshot[name] as Versioned<unknown> | undefined)?.version.boot).find(
+    boot => boot !== undefined,
+  );
+
 /**
- * What a ferret's registers are after `incoming` is heard. A register is never taken back to an older version of the start it
- * is from. A snapshot (`authoritative`) is the host's whole answer: another start's value is taken whole, and a register of
- * a start that is over that the snapshot does not have is dropped. An update (an event) of a start other than the host's
- * current one is an old word and is ignored.
+ * What a ferret's registers are after `incoming` is heard. `host` is the start the host named in this link's resume, and is
+ * unknown until that answers: an update then speaks for itself, because it can only come from the process on this link.
+ *
+ *   - A register never goes back to an older version of the start it is from.
+ *   - A snapshot (`authoritative`) is the host's whole answer, and so is an update that carries a register of the current start
+ *     (the host sends its whole saved snapshot every time): a register of another start that it does not have is over (a
+ *     half-written `partial` never carries over a restart) and is dropped.
+ *   - An update of a start other than the current one is an old word and is ignored; a snapshot's register of another start
+ *     is taken whole.
  */
 function mergeRegisters(
   held: RegisterSnapshot | undefined,
   incoming: RegisterSnapshot,
-  boot: string | undefined,
+  host: string | undefined,
   authoritative: boolean,
 ): RegisterSnapshot {
+  const boot = host ?? bootOf(incoming);
+  const whole =
+    authoritative ||
+    (boot !== undefined &&
+      REGISTER_NAMES.some(name => (incoming[name] as Versioned<unknown> | undefined)?.version.boot === boot));
   const merged: Record<string, unknown> = {};
   for (const name of REGISTER_NAMES) {
     const had = held?.[name] as Versioned<unknown> | undefined;
     const heard = incoming[name] as Versioned<unknown> | undefined;
     let kept = had;
     if (heard === undefined) {
-      if (authoritative && had !== undefined && had.version.boot !== boot) kept = undefined;
-    } else if (had === undefined) kept = heard;
-    else if (heard.version.boot === had.version.boot) kept = heard.version.n > had.version.n ? heard : had;
-    else if (authoritative || boot === undefined || heard.version.boot === boot) kept = heard;
+      if (whole && had !== undefined && had.version.boot !== boot) kept = undefined;
+    } else if (authoritative || heard.version.boot === boot) {
+      if (had === undefined || heard.version.boot !== had.version.boot) kept = heard;
+      else if (heard.version.n > had.version.n) kept = heard;
+    }
     if (kept !== undefined) merged[name] = kept;
   }
   return merged as RegisterSnapshot;
@@ -538,6 +555,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       quietAll();
       const link: Link = { peer: via };
       current = link;
+      // The host of this link has not named its start yet: until its resume does, an update speaks for itself.
+      hostBoot = undefined;
       stops = [
         via.onEvent('tails.registers', body => {
           const parsed = EventShape.safeParse(body);

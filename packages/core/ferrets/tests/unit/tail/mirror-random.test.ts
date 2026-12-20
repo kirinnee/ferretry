@@ -3,6 +3,7 @@ import type { BusPeer, StreamEvent, StreamFrom } from '@ferretry/kernel/contract
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { FerretId } from '../../../contract/index.ts';
 import type { TailsApi } from '../../../tail/lib/api.ts';
+import { parseSavedRegisters } from '../../../daemon/lib/tail/registers.ts';
 import { createTailMirror } from '../../../tail/lib/mirror.ts';
 import { nextId, settle } from './support.ts';
 
@@ -29,6 +30,9 @@ function pretendHost(random: () => number) {
   const checkpointed = new Set<string>();
   const tails = new Set<string>();
   const version = new Map<string, number>();
+  /** A half-written message per ferret: its text, or `null` once it was finished. It never carries over a restart. */
+  const partials = new Map<string, string | null>();
+  let restarts = 0;
   /** `gens`: how many times the run attached or detached each ferret so far (a ferret attached again is a new entry). */
   const world = { chaos: true, boot: 'b', gens: {} as Record<string, number> };
   const peers: PretendPeer[] = [];
@@ -50,6 +54,14 @@ function pretendHost(random: () => number) {
     return n === 0
       ? '{}'
       : JSON.stringify({
+          ...(partials.has(ferret)
+            ? {
+                partial: {
+                  version: { boot: world.boot, n },
+                  value: partials.get(ferret) === null ? null : { recordId: 'r1', text: 'half' },
+                },
+              }
+            : {}),
           turn: {
             version: { boot: world.boot, n },
             value: { state: n % 2 === 0 ? 'idle' : 'working', since: '2026-12-19T00:00:00.000Z' },
@@ -153,9 +165,25 @@ function pretendHost(random: () => number) {
     },
     checkpoint: (ferret: string): void => void checkpointed.add(ferret),
     lost: (): void => newest()?.listener?.(item({ lost: true })),
-    bump: (ferret: string): void => {
+    registersOf,
+    /** The host process restarts: another boot, its tails gone, registers restored (count 1) without the half-written text. */
+    restart: (): void => {
+      restarts += 1;
+      world.boot = `b${restarts}`;
+      tails.clear();
+      partials.clear();
+      for (const [ferret, n] of version) if (n > 0) version.set(ferret, 1);
+    },
+    /** Changes a ferret's registers; `true` when the host told the link about it. */
+    bump: (ferret: string): boolean => {
       version.set(ferret, (version.get(ferret) ?? 0) + 1);
-      if (tails.has(ferret)) newest()?.onRegisters?.({ ferretId: ferret, registers: registersOf(ferret) });
+      // A partial appears on some changes only: after a restart a snapshot has none until the host writes one again.
+      const roll = random();
+      if (roll < 0.25) partials.set(ferret, 'half');
+      else if (roll < 0.5 && partials.has(ferret)) partials.set(ferret, null);
+      const told = tails.has(ferret) ? newest()?.onRegisters : undefined;
+      told?.({ ferretId: ferret, registers: registersOf(ferret) });
+      return told !== undefined;
     },
   };
 }
@@ -187,15 +215,17 @@ describe('the tail mirror under every interleaving (seeded)', () => {
       const random = seeded(seed * 7919);
       const host = pretendHost(random);
       const time = fixedClock();
-      const versions = new Map<string, number>();
+      const versions = new Map<string, { boot: string; n: number }>();
       const regressions: string[] = [];
       const mirror = createTailMirror({
         newId: nextId,
         clock: time,
         onRegisters: (ferret, snapshot) => {
-          const n = snapshot.turn?.version.n ?? 0;
-          if (n < (versions.get(ferret) ?? 0)) regressions.push(`${ferret}: ${versions.get(ferret)} -> ${n}`);
-          versions.set(ferret, n);
+          const seen = snapshot.turn?.version;
+          const before = versions.get(ferret);
+          if (seen !== undefined && before?.boot === seen.boot && seen.n < before.n)
+            regressions.push(`${ferret}: ${before.n} -> ${seen.n}`);
+          if (seen !== undefined) versions.set(ferret, seen);
         },
       });
       const wanted = new Set<string>();
@@ -244,9 +274,17 @@ describe('the tail mirror under every interleaving (seeded)', () => {
         } else if (pick < 0.58) relink();
         else if (pick < 0.62) mirror.unlink();
         else if (pick < 0.68) host.lost();
-        else if (pick < 0.74) host.bump(ferret);
-        else if (pick < 0.76) host.checkpoint(ferret);
-        else {
+        else if (pick < 0.74) {
+          // The host sends its WHOLE saved snapshot: whatever the mirror holds of this ferret is that snapshot the moment it is heard.
+          const told = host.bump(ferret);
+          const held = mirror.registers(ferret);
+          if (told && mirror.linked() && held !== undefined)
+            expect(held).toEqual(parseSavedRegisters(host.registersOf(ferret)));
+        } else if (pick < 0.76) host.checkpoint(ferret);
+        else if (pick < 0.79) {
+          host.restart();
+          relink();
+        } else {
           await time.advance(Math.floor(random() * 3_000));
           await turns(Math.floor(random() * 4));
         }
@@ -268,7 +306,12 @@ describe('the tail mirror under every interleaving (seeded)', () => {
         if (!wanted.has(ferret)) {
           expect(held).toBe('none');
           expect(mirror.registers(ferret)).toBeUndefined();
-        } else expect(held).toEqual(Array.from({ length: host.rows.get(ferret) ?? 0 }, (_, i) => `r${i + 1}`));
+        } else {
+          expect(held).toEqual(Array.from({ length: host.rows.get(ferret) ?? 0 }, (_, i) => `r${i + 1}`));
+          // What the host named in the final resume is what the mirror holds, with nothing left of an earlier start.
+          if (host.newest()?.resumes.at(-1)?.heads.has(ferret))
+            expect(mirror.registers(ferret)).toEqual(parseSavedRegisters(host.registersOf(ferret)));
+        }
       }
     });
 });
