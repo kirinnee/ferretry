@@ -101,6 +101,8 @@ export type LeadCause =
       /** The stuck ladder's end: the ferret answered neither a nudge nor an interrupt. `stopped`: the Warden stopped it. */
       readonly kind: 'unanswered';
       readonly stopped: boolean;
+      readonly stopUnknown?: true;
+      readonly stopWhy?: string;
       /** Escape could not be confirmed pressed (twice), so the ladder went no further: the Warden did NOT stop it. */
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
@@ -404,6 +406,14 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
 }
 
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
+  if (cause.stopUnknown === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `The result of the Warden's stop of ${ferret.name} is unknown. The Warden will not claim it stopped.`,
+      why: cause.stopWhy ?? 'Its stopped state and the Warden cause could not both be confirmed.',
+      options: [{ label: 'Look at its state before choosing another recovery', commands: [] }],
+    };
   if (cause.nudgeUnproven === true)
     return {
       kind: 'unanswered',

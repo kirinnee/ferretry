@@ -66,6 +66,7 @@ function subject(leadHeld = false) {
   const acted: string[] = [];
   const undelivered: string[] = [];
   const made = createWardenRemedies({
+    launchKey: async (id: string) => await ferrets.handle(id as never),
     nowMs: () => Date.parse('2026-12-20T01:00:00Z'),
     ferrets,
     asks,

@@ -217,6 +217,7 @@ test('compaction beginning after confirmed Escape queues the parent resume words
     state: WardenRuntimeState = {},
     words = 0;
   const ladder = new WardenStuckLadder({
+    monotonicMs: () => NOW,
     present: async () => true,
     stop: async () => true,
     startCheck: async () => {
@@ -254,7 +255,7 @@ test('compaction beginning after confirmed Escape queues the parent resume words
         episode,
       ),
     launch: async () => 'L1',
-    ended: async () => 'live',
+
     lead: async () => 'lead',
     journal: { record: () => {} },
     nowMs: () => NOW,

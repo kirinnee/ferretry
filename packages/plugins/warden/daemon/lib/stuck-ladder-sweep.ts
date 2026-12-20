@@ -49,6 +49,7 @@ export async function runReflex(
   const ladderEvents: LadderEvent[] = [];
   for (const event of events) {
     if (isLadderEvent(event)) {
+      if (event.launch === undefined && event.kind !== 'answered') continue;
       ladderEvents.push(event);
       continue;
     }
@@ -62,7 +63,15 @@ export async function runReflex(
     }
     if (!config.enabled || !config.mayActAlone.nudge) continue;
     if (ports.ladder !== undefined) {
-      const pass = await ports.ladder.nudge(event.sessionId, state, async next => await ports.state.write(next));
+      if (event.launch === undefined) continue;
+      const pass = await ports.ladder.nudge(
+        event.sessionId,
+        state,
+        async next => await ports.state.write(next),
+        undefined,
+        undefined,
+        event.launch,
+      );
       state = pass.act === undefined ? pass.state : record(pass.state, pass.act);
       if (pass.receipt !== undefined) nudges.push({ sessionId: event.sessionId, ...pass.receipt });
       continue;
@@ -140,7 +149,15 @@ export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, In
   ]);
 
 /** One more launch of a ferret, as this Warden heard it: an episode that began before it is for a ferret that is gone. */
-export const withLaunch = (state: WardenRuntimeState, sessionId: string): WardenRuntimeState => ({
-  ...state,
-  launches: { ...state.launches, [sessionId]: (state.launches?.[sessionId] ?? 0) + 1 },
-});
+export const withLaunch = (state: WardenRuntimeState, sessionId: string): WardenRuntimeState => {
+  const episodes = { ...state.recoveryEpisodes },
+    notes = { ...state.recoveryNotes };
+  if (episodes[sessionId]?.told) delete episodes[sessionId];
+  if (notes[sessionId]?.told) delete notes[sessionId];
+  return {
+    ...state,
+    ...(state.recoveryEpisodes === undefined ? {} : { recoveryEpisodes: episodes }),
+    ...(state.recoveryNotes === undefined ? {} : { recoveryNotes: notes }),
+    launches: { ...state.launches, [sessionId]: (state.launches?.[sessionId] ?? 0) + 1 },
+  };
+};

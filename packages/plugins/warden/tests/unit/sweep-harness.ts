@@ -201,6 +201,7 @@ export function withGuardedRestart(subject: Harness): void {
   ports.remedies.handle = async id => `L${launches.get(id) ?? 1}`;
   Object.assign(ports, {
     ladder: new WardenStuckLadder({
+      monotonicMs: ports.nowMs,
       remedies: ports.remedies,
       present: async () => true,
       stop: async (id, _reason, episode, act) =>
@@ -215,7 +216,7 @@ export function withGuardedRestart(subject: Harness): void {
       gate: async (id, _act, episode) =>
         episode?.launch === (await ports.remedies.handle?.(id)) ? undefined : 'the launch changed',
       launch: async id => await ports.remedies.handle?.(id),
-      ended: async () => 'live',
+
       lead: async () => 'pending',
       journal: ports.journal,
       nowMs: ports.nowMs,

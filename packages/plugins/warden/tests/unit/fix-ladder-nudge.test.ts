@@ -26,6 +26,7 @@ function world() {
     writeFail: 0,
   };
   const ports: StuckLadderPorts = {
+    monotonicMs: () => w.now,
     remedies: {
       interrupt: async () => ({ pressed: true }),
       stop: async () => {},
@@ -61,7 +62,7 @@ function world() {
       return w.gates === w.refuseAt ? 'held' : undefined;
     },
     launch: async () => w.launch,
-    ended: async () => 'live',
+
     lead: async r => {
       w.told.push(r.causeKey);
       if (w.lead === 'throw') throw Error('lead');

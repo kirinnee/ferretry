@@ -3,6 +3,7 @@ import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../contract/wire.ts
 import { WardenStuckLadder, type StuckLadderPorts, type LadderAct } from '../../daemon/lib/stuck-ladder.ts';
 import { parseWardenRuntimeState, type InterruptEpisode, type WardenRuntimeState } from '../../daemon/lib/state.ts';
 import type { LadderEvent } from '../../daemon/lib/liveness-monitor.ts';
+import { withLaunch } from '../../daemon/lib/stuck-ladder-sweep.ts';
 
 const NOW = Date.parse('2026-12-20T01:00:00Z');
 const AT = new Date(NOW - 900000).toISOString();
@@ -30,6 +31,7 @@ function world() {
     ended: 'live' as 'live' | 'ended' | 'unknown',
   };
   const ports: StuckLadderPorts = {
+    monotonicMs: () => w.now,
     remedies: {
       interrupt: async () => {
         w.acts.push('interrupt');
@@ -61,7 +63,7 @@ function world() {
       return w.gate(act, w.gates.filter(a => a === act).length);
     },
     launch: async () => w.launch,
-    ended: async () => w.ended,
+
     lead: async r => {
       w.told.push(r.causeKey);
       return w.lead ? 'lead' : 'unsent';
@@ -178,6 +180,7 @@ test('an unreadable or externally changed launch cannot claim an old restart as 
   expect(w.told).toHaveLength(1);
   expect(w.state.recoveryEpisodes?.f?.messaged).toBe('delivered');
   w.launch = 'L2';
+  w.state = withLaunch(w.state, 'f');
   await run([]);
   expect(w.state.recoveryEpisodes?.f).toBeUndefined();
   expect(w.acts).toEqual([]);
@@ -266,7 +269,7 @@ test('disabling restarts and stops leaves one word to the lead', async () => {
   expect(w.told[0]).toStartWith(`unanswered:${AT}:`);
 });
 
-test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'gate', 'lead'] as const)(
+test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-cause', 'gate', 'lead'] as const)(
   '%s read failure preserves budgets and performs no action',
   async kind => {
     const { w, ports } = world();
@@ -276,7 +279,7 @@ test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'ga
         ...w.state,
         recoveryEpisodes: { f: { restartAt: AT, stopCause: 'own-stop', ...pressed, phase: 'resume-requested' } },
       };
-    if (kind === 'stop-ended')
+    if (kind === 'stop-cause')
       w.state = { ...w.state, recoveryEpisodes: { f: { ...pressed, phase: 'stop-requested' } } };
     if (kind === 'lead') w.state = { ...w.state, recoveryEpisodes: { f: { ...pressed, phase: 'stopped' } } };
     if (kind === 'first-launch') w.state = {};
@@ -284,9 +287,9 @@ test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'ga
       ports.launch = async () => {
         throw new Error('launch unreadable');
       };
-    if (kind === 'stop-ended')
-      ports.ended = async () => {
-        throw new Error('end unreadable');
+    if (kind === 'stop-cause')
+      ports.stopped = async () => {
+        throw new Error('stop cause unreadable');
       };
     if (kind === 'gate')
       ports.gate = async () => {

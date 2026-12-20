@@ -66,7 +66,7 @@ function world(
   const stop = ferrets.stop.bind(ferrets);
   ferrets.stop = async (id, how, reason, only) => {
     await stop(id, how, reason, only);
-    if (options.restartRung && (await ferrets.get(id))?.state === 'stopped')
+    if ((await ferrets.get(id))?.state === 'stopped')
       ferrets.setCauses(
         id,
         options.restartRefusal === 'cause'
@@ -378,19 +378,23 @@ describe('a ferret that ignores Escape', () => {
     should((await w.state()).recoveryEpisodes ?? {}).eql({});
   });
 
-  it('should press Escape once and stop once across a restart between the interrupt and the stop', async () => {
+  it('should discard an earlier daemon judgment and earn a fresh nudge before a later stop', async () => {
     // Arrange: interrupted, then the daemon restarts with a fresh monitor
     const w = world();
     await w.pass(17 * 60);
     should(w.pressed).eql(['f1']);
     w.restart();
 
-    // Act: the new monitor watches five quiet minutes of its own, then the ladder stops it
-    await w.pass(20 * 60);
+    // The earlier counter cannot authorize a stop in the new daemon.
+    await w.pass(6 * 60);
+    should(w.ferrets.stops).eql([]);
+    should(w.pressed).eql(['f1']);
+    await w.pass(25 * 60);
     await w.sweep();
 
     // Assert
-    should(w.pressed).eql(['f1']);
+    should(w.pressed).eql(['f1', 'f1']);
+    should((await w.typedTo('f1')).filter(text => text === REFLEX_NUDGE_MESSAGE)).have.length(2);
     should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
     should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).have.length(1);
   });
@@ -554,7 +558,7 @@ it.each(['machine', 'login', 'folder', 'unreadable', 'cause', 'owner-stop'] as c
     const told = await w.typedTo('boss');
     should(told).have.length(1);
     should(told[0]).containEql(
-      stopped ? 'could not be started again' : 'left f1 running because its restart prerequisites were refused',
+      stopped ? 'guarded restart is unknown' : 'left f1 running because its restart prerequisites were refused',
     );
   },
 );

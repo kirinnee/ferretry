@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { withLaunch } from '../../daemon/lib/stuck-ladder-sweep.ts';
 import { DEFAULT_WARDEN_CONFIG as BASE_CONFIG, type WardenConfig } from '../../contract/index.ts';
 import {
   INTERRUPT_MESSAGE,
@@ -38,6 +39,7 @@ interface World {
   /** What the runner says: key pressed, withheld (Mailbox ok, `pressed: false`), or the call refused. */
   key: 'pressed' | 'withheld' | 'refused';
   failStop: boolean;
+  refuseStop: boolean;
   failSay: boolean;
   /** What Mailbox said of the words: delivered, only queued, or that it has no receipt to give. */
   receipt: 'delivered' | 'queued' | 'none';
@@ -58,11 +60,13 @@ function world(): World {
     ended: 'ended',
     key: 'pressed',
     failStop: false,
+    refuseStop: false,
     failSay: false,
     receipt: 'delivered',
     lead: 'lead',
     ladder: () =>
       new WardenStuckLadder({
+        monotonicMs: () => w.now,
         remedies: {
           ...(w.receipt === 'none'
             ? {}
@@ -89,12 +93,13 @@ function world(): World {
         startCheck: async () => {
           throw Error('unexpected restart');
         },
-        stopped: async () => ({ state: 'unknown' }),
+        stopped: async () => (w.ended === 'ended' ? { state: 'stopped', cause: 'own-stop' } : { state: w.ended }),
         start: async () => {
           throw Error('unexpected resume');
         },
         stop: async (_id, reason) => {
           w.duringAct.stop = w.state.recoveryEpisodes?.f1;
+          if (w.refuseStop) return false;
           if (w.failStop) throw Error('would not stop');
           w.done.push(`stop:${reason}`);
           return true;
@@ -104,7 +109,7 @@ function world(): World {
           return w.refuse(act, w.gated.filter(asked => asked === act).length);
         },
         launch: async () => w.launch,
-        ended: async () => w.ended,
+
         lead: async request => {
           w.told.push(request);
           return w.lead;
@@ -654,7 +659,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     should(w.done).eql([`stop:${LADDER_STOP_REASON}`]);
   });
 
-  it('should tell the lead exactly once after a crash that came right after the stop', async () => {
+  it('should tell the lead exactly once for a saved stop with confirmed own-cause proof', async () => {
     // Arrange: the stop was asked for and the daemon died before it wrote "stopped" — only stop-requested is on disk
     const w = world();
     withEpisode(w, episode({ phase: 'stop-requested' }));
@@ -672,7 +677,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     should(w.done).eql([]);
   });
 
-  it('should read a stop that did not land as still pressed, and count it', async () => {
+  it('should leave an unconfirmed live stop unresolved and tell the lead once', async () => {
     // Arrange
     const w = world();
     withEpisode(w, episode({ phase: 'stop-requested' }));
@@ -682,8 +687,9 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     await pass(w, w.ladder(), []);
 
     // Assert
-    should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'pressed', stopAttempts: 1 });
-    should(w.told).eql([]);
+    should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'stop-requested', told: true });
+    should(w.told).have.length(1);
+    should(w.told[0]?.cause).containDeep({ kind: 'unanswered', stopped: false, stopUnknown: true });
   });
 
   it('should leave a stop it cannot read about as it was', async () => {
@@ -712,11 +718,11 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     should(w.state.recoveryEpisodes?.f1?.phase).equal('stopped');
   });
 
-  it('should count a stop that failed, and give up with a message to the lead after the second', async () => {
+  it('should count refused stops, and give up with a message to the lead after the second', async () => {
     // Arrange
     const w = world();
     withEpisode(w, episode());
-    w.failStop = true;
+    w.refuseStop = true;
     const ladder = w.ladder();
 
     // Act
@@ -727,7 +733,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     const third = await pass(w, ladder, [event('unanswered')]);
 
     // Assert
-    should([first, second, third]).eql([['stop:failed'], ['stop:failed'], []]);
+    should([first, second, third]).eql([['stop:held'], ['stop:held'], []]);
     should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'pressed', stopAttempts: 2, told: true });
     should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: false });
     should(w.told).have.length(1);
@@ -738,6 +744,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     const w = world();
     withEpisode(w, episode({ phase: 'stopped', told: true, stopResult: 'Stopped.' }));
     w.launch = 'L2';
+    w.state = withLaunch(w.state, 'f1');
 
     // Act
     const acts = await pass(w, w.ladder(), [event('interrupt')]);

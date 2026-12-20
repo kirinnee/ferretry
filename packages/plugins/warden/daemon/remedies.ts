@@ -15,6 +15,8 @@ export interface WardenRemedyHost {
   readonly asks: AsksApiV2;
   /** The kernel clock validates transcript delivery proof. */
   readonly nowMs: () => number;
+  /** The Warden's current-run counter and pane judgment identity. */
+  readonly launchKey: (ferret: string) => Promise<string | undefined>;
   /**
    * Told after every remedy, whether it was done or failed (the `WardenActed` event), with the browsers a leftover
    * close left alone (each pid and why), so the owner is told what was not closed.
@@ -56,18 +58,13 @@ export interface WardenRemedies {
   readonly remedies: WardenRemedyPort;
   /** An automatic resume (today's `resume` with actor `warden`): refused where today's `authorizeResume` refuses. */
   readonly resume: (ferret: string, message: string | undefined, origin: LaunchOrigin) => Promise<WardenResumeOutcome>;
-  /**
-   * The stop check's second stop: CONDITIONAL on the launch the first one was of, and `confirm` asked inside Ferrets' queue for
-   * that ferret right before it (Ferrets' `stop` `only`). A refusal Ferrets answers by its code (`stop_launch_moved`,
-   * `stop_declined`) is an outcome, not a failure: nothing was stopped and nothing is recorded as a Warden act. Any other
-   * error is a failed stop, recorded as one, and rethrown.
-   */
   /** The restart ladder's one ordinary resume; already-running does not send words. */
   readonly startStopped: (
     ferret: string,
     message: string | undefined,
     origin: LaunchOrigin,
-  ) => Promise<{ kind: 'started' | 'running' | 'failed'; reason?: string }>;
+  ) => Promise<{ kind: 'started' | 'running' | 'refused' | 'failed' | 'unknown'; reason?: string }>;
+  /** Conditional transport; callers verify the resulting cause before recording their act. Errors remain unknown. */
   readonly stopIf: (
     ferret: string,
     launch: string,
@@ -174,7 +171,7 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   };
 
   const remedies: WardenRemedyPort = {
-    handle: async id => await ferrets.handle(id as FerretId),
+    handle: async id => await host.launchKey(id),
     nudgeStatus: async (id, sendId) =>
       nudgeStatusOf(await conversation.sendRecord(id as FerretId, sendId).catch(() => undefined), host.nowMs()),
     nudge: async (ferret, message, delivery) =>
@@ -253,26 +250,25 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
             decision = value;
           },
         });
-        if (!result.ok) return { kind: 'failed', reason: result.error.reason };
+        if (!result.ok)
+          return { kind: result.error.code === 'failed' ? 'failed' : 'refused', reason: result.error.reason };
         if (decision === 'running') return { kind: 'running' };
         if (decision !== 'relaunching')
-          return { kind: 'failed', reason: 'the ordinary resume did not confirm its start' };
-        acted(ferret, 'restart', 'done');
+          return { kind: 'unknown', reason: 'the ordinary resume did not confirm its start' };
         return { kind: 'started' };
       } catch (error) {
-        acted(ferret, 'restart', 'failed');
-        return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) };
+        return {
+          kind: error instanceof WardenResumeRefused || nothingStarted(error) ? 'refused' : 'unknown',
+          reason: error instanceof Error ? error.message : String(error),
+        };
       }
     },
     stopIf: async (ferret, launch, reason, confirm) => {
       try {
-        let confirmed = false;
         await ferrets.stop(ferret as FerretId, 'polite', reason, {
           launch,
-          confirm: async () => (confirmed = await confirm()),
+          confirm,
         });
-        // An already-ended ferret returns OK without confirming: it was no Warden act.
-        if (confirmed) acted(ferret, 'stop', 'done');
         return 'stopped';
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
@@ -280,7 +276,6 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
           if (code === STOP_LAUNCH_MOVED) return 'moved';
           if (code === STOP_DECLINED) return 'declined';
         }
-        acted(ferret, 'stop', 'failed');
         throw error;
       }
     },

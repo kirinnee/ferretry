@@ -25,11 +25,12 @@ function world() {
     checks: 0,
     refuseAt: 0,
     preflight: undefined as string | undefined,
-    startFails: false,
+    startRefused: false,
     startThrows: false,
     stopThrows: false,
   };
   const ports: StuckLadderPorts = {
+    monotonicMs: () => w.now,
     remedies: {
       interrupt: async () => ({ pressed: true }),
       nudgeReceipt: async () => ({ delivered: true }),
@@ -39,7 +40,7 @@ function world() {
     },
     gate: async (_id, _act, episode) => (episode?.launch === w.launch ? undefined : 'moved'),
     launch: async () => w.launch,
-    ended: async () => (w.live ? 'live' : 'ended'),
+
     present: async () => true,
     stop: async (_id, _reason, _episode, act) => {
       w.during.push(w.state.recoveryEpisodes!.f!.phase);
@@ -59,7 +60,7 @@ function world() {
       w.during.push(w.state.recoveryEpisodes!.f!.phase);
       w.calls.push('resume');
       if (w.startThrows) throw Error('start uncertain');
-      if (w.startFails) return { kind: 'failed', reason: 'login refused after stop' };
+      if (w.startRefused) return { kind: 'refused', reason: 'login refused after stop' };
       w.live = true;
       w.launch = '%new';
       return { kind: 'started' };
@@ -161,7 +162,7 @@ test.each(['refused', 'throw'] as const)(
   'an ordinary resume %s leaves stopped and tells one reason, never another attempt',
   async kind => {
     const { w, run } = world();
-    w.startFails = kind === 'refused';
+    w.startRefused = kind === 'refused';
     w.startThrows = kind === 'throw';
     await run();
     w.now += 600000;
@@ -172,8 +173,9 @@ test.each(['refused', 'throw'] as const)(
       {
         kind: 'unanswered',
         stopped: false,
-        restart: 'stopped',
-        restartWhy: kind === 'refused' ? 'login refused after stop' : 'start uncertain',
+        restart: kind === 'refused' ? 'stopped' : 'unknown',
+        restartWhy:
+          kind === 'refused' ? 'Resume refused: login refused after stop' : 'Resume result unknown: start uncertain',
       },
     ]);
     expect(w.state.recoveryRestarts!.f).toHaveLength(1);
@@ -264,11 +266,14 @@ test.each(['live', 'unknown'] as const)(
   async state => {
     const { w, ports, run } = world();
     w.startThrows = true;
-    ports.ended = async () => state;
+    const stopped = ports.stopped;
+    ports.stopped = async (id, row) => (w.calls.includes('resume') ? { state } : await stopped(id, row));
     await run();
     await run();
     expect(w.calls).toEqual(['stop', 'resume']);
     expect(w.state.recoveryRestarts?.f).toHaveLength(1);
-    expect(w.told).toEqual([{ kind: 'unanswered', stopped: false, restart: 'unknown', restartWhy: 'start uncertain' }]);
+    expect(w.told).toEqual([
+      { kind: 'unanswered', stopped: false, restart: 'unknown', restartWhy: 'Resume result unknown: start uncertain' },
+    ]);
   },
 );
