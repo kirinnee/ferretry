@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { FRESH_FRAMES, foldFrame } from '../../../tail/lib/frames.ts';
+import { freshFrames, foldFrame } from '../../../tail/lib/frames.ts';
 import { AT, checked, eventsOf, fixtureFrames, foldAll } from './support.ts';
 
 const summary = (name: string) => eventsOf(name).map(event => [event.t, 'text' in event ? event.text : undefined]);
+
+const FRESH = freshFrames('run-1');
 
 describe('agy frames folded into events', () => {
   it('merges the chunks of one message and says it ended with the prompt', () => {
@@ -14,10 +16,10 @@ describe('agy frames folded into events', () => {
       ['prompt-ended', undefined],
     ]);
     const events = checked(eventsOf('plain-turn'));
-    expect<unknown>(events.at(-2)).toMatchObject({ t: 'message', messageId: 'step-1', done: true });
+    expect<unknown>(events.at(-2)).toMatchObject({ t: 'message', messageId: 'run-1:3:step-1', done: true });
     expect<unknown>(events.at(-1)).toMatchObject({
       t: 'prompt-ended',
-      requestId: '3',
+      requestId: 'run-1:3',
       stopReason: 'end_turn',
       usage: { inputTokens: 812, outputTokens: 2 },
     });
@@ -41,11 +43,16 @@ describe('agy frames folded into events', () => {
   it('ends a message when a tool starts, names the tool and bounds nothing it does not have to', () => {
     const [, working, done, call, result] = eventsOf('tool-turn');
     expect<unknown>([working, done]).toMatchObject([
-      { t: 'message', messageId: 'step-1', text: 'Let me look.', done: false },
-      { t: 'message', messageId: 'step-1', text: 'Let me look.', done: true },
+      { t: 'message', messageId: 'run-1:7:step-1', text: 'Let me look.', done: false },
+      { t: 'message', messageId: 'run-1:7:step-1', text: 'Let me look.', done: true },
     ]);
-    expect<unknown>(call).toMatchObject({ t: 'tool', toolId: 'call-1', phase: 'call', name: 'ls', text: 'ls' });
-    expect<unknown>(result).toMatchObject({ t: 'tool', toolId: 'call-1', phase: 'result', text: 'a.txt\nb.txt' });
+    expect<unknown>(call).toMatchObject({ t: 'tool', toolId: 'run-1:7:call-1', phase: 'call', name: 'ls', text: 'ls' });
+    expect<unknown>(result).toMatchObject({
+      t: 'tool',
+      toolId: 'run-1:7:call-1',
+      phase: 'result',
+      text: 'a.txt\nb.txt',
+    });
     expect<unknown>(result).not.toHaveProperty('failed');
   });
 
@@ -85,8 +92,8 @@ describe('agy frames folded into events', () => {
     ]);
     const [, , , asked, , , failed] = eventsOf('permission-turn');
     expect<unknown>(asked).toMatchObject({
-      askId: '0',
-      toolId: 'call-2',
+      askId: 'run-1:ask:0',
+      toolId: 'run-1:9:call-2',
       title: 'Create notes.md',
       options: ['allow_once', 'allow_always', 'reject_once'],
     });
@@ -111,9 +118,9 @@ describe('agy frames folded into events', () => {
       ]),
     ).toEqual([
       ['prompt-sent', undefined, 'Count to a million'],
-      ['message', 'anonymous-1', '1, 2, '],
-      ['message', 'anonymous-1', '1, 2, 3'],
-      ['message', 'anonymous-1', '1, 2, 3'],
+      ['message', 'run-1:11:anonymous-1', '1, 2, '],
+      ['message', 'run-1:11:anonymous-1', '1, 2, 3'],
+      ['message', 'run-1:11:anonymous-1', '1, 2, 3'],
       ['prompt-ended', undefined, undefined],
     ]);
     expect<unknown>(events.at(-1)).toMatchObject({ stopReason: 'cancelled' });
@@ -132,9 +139,9 @@ describe('agy frames folded into events', () => {
     expect<unknown>(
       events.map(event => ('messageId' in event ? [event.messageId, event.text, event.done] : [])),
     ).toEqual([
-      ['a', 'one', false],
-      ['a', 'one', true],
-      ['b', 'two', false],
+      ['run-1:a', 'one', false],
+      ['run-1:a', 'one', true],
+      ['run-1:b', 'two', false],
     ]);
   });
 
@@ -145,7 +152,7 @@ describe('agy frames folded into events', () => {
       { id: 3, result: { nonsense: true } },
     ]) {
       const folded = foldAll([{ dir: 'in', at: AT, message }], sent.state);
-      expect<unknown>(folded.events).toMatchObject([{ t: 'prompt-ended', requestId: '3', stopReason: 'error' }]);
+      expect<unknown>(folded.events).toMatchObject([{ t: 'prompt-ended', requestId: 'run-1:3', stopReason: 'error' }]);
       expect(folded.events[0]).not.toHaveProperty('usage');
     }
   });
@@ -171,14 +178,14 @@ describe('agy frames folded into events', () => {
     ];
     for (const dir of ['in', 'out'] as const) {
       for (const message of odd)
-        expect(foldFrame(FRESH_FRAMES, { dir, message, at: AT })).toEqual({ state: FRESH_FRAMES, events: [] });
+        expect(foldFrame(FRESH, { dir, message, at: AT })).toEqual({ state: FRESH, events: [] });
     }
     // Our reply to a request agy never made is nothing either.
-    expect(foldFrame(FRESH_FRAMES, { dir: 'out', message: { id: 5, result: {} }, at: AT }).events).toEqual([]);
+    expect(foldFrame(FRESH, { dir: 'out', message: { id: 5, result: {} }, at: AT }).events).toEqual([]);
   });
 
   it('reads an unknown permission kind as a rejection and a prompt of several text blocks as one text', () => {
-    const asked = foldFrame(FRESH_FRAMES, {
+    const asked = foldFrame(FRESH, {
       dir: 'in',
       at: AT,
       message: {
@@ -187,9 +194,9 @@ describe('agy frames folded into events', () => {
         params: { toolCall: { toolCallId: 't' }, options: [{ kind: 'something_new' }] },
       },
     });
-    expect<unknown>(asked.events).toMatchObject([{ t: 'asked', askId: '6', options: ['reject_once'] }]);
+    expect<unknown>(asked.events).toMatchObject([{ t: 'asked', askId: 'run-1:ask:6', options: ['reject_once'] }]);
     expect(asked.events[0]).not.toHaveProperty('title');
-    const sent = foldFrame(FRESH_FRAMES, {
+    const sent = foldFrame(FRESH, {
       dir: 'out',
       at: AT,
       message: {
@@ -198,7 +205,7 @@ describe('agy frames folded into events', () => {
         params: { prompt: [{ type: 'text', text: 'a' }, { type: 'image' }, { type: 'text', text: 'b' }] },
       },
     });
-    expect<unknown>(sent.events).toMatchObject([{ t: 'prompt-sent', requestId: 'p1', text: 'a\nb' }]);
+    expect<unknown>(sent.events).toMatchObject([{ t: 'prompt-sent', requestId: 'run-1:p1', text: 'a\nb' }]);
   });
 });
 
@@ -236,12 +243,12 @@ describe('agy tool names', () => {
     ).toEqual(['ls', 'cat -n']);
     expect(folded.state.tools).toEqual([]);
     expect(foldAll([done('never-seen')]).events[0]).not.toHaveProperty('name');
-    expect(foldAll([call('untitled')]).state.tools).toEqual([]);
+    expect(foldAll([call('untitled')]).state.tools).toEqual([{ id: 'untitled', scope: 'run-1' }]);
   });
 
   it('remembers at most 64 running tools, the newest', () => {
     const folded = foldAll(Array.from({ length: 70 }, (_, index) => call(`t${index}`, `tool ${index}`)));
     expect(folded.state.tools).toHaveLength(64);
-    expect(folded.state.tools[0]).toEqual(['t6', 'tool 6']);
+    expect(folded.state.tools[0]).toEqual({ id: 't6', scope: 'run-1', name: 'tool 6' });
   });
 });

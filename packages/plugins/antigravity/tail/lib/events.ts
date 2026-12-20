@@ -6,9 +6,10 @@ import { z } from 'zod';
  * agy's JSON-RPC frames (`frames.ts`). Unknown fields are tolerated and unknown kinds never reach here. The time of
  * every event is when the follower SAW it: ACP frames carry no clock of their own.
  *
- * Ids are bounded tokens so an id can sit in a cursor, a record id or a proof key without carrying prose.
+ * Ids are bounded tokens so an id can sit in a cursor, a record id or a proof key without carrying prose. Every id is built from
+ * the run it belongs to (`frames.ts`), because the agent numbers its requests and messages afresh for each agent run.
  */
-const Id = z.string().min(1).max(200);
+const Id = z.string().min(1).max(400);
 const At = InstantSchema;
 
 /** The four one-time answers an ACP agent may offer for a permission request. */
@@ -38,8 +39,8 @@ export const AgyEventSchema = z.discriminatedUnion('t', [
     options: z.array(z.enum(OFFERED)).max(16),
     at: At,
   }),
-  /** The request was answered (selected or cancelled). */
-  z.looseObject({ t: z.literal('answered'), askId: Id, at: At }),
+  /** The request was answered (selected or cancelled); `open` is how many requests still wait on a person after it. */
+  z.looseObject({ t: z.literal('answered'), askId: Id, open: z.number().int().nonnegative(), at: At }),
   /** The prompt's result arrived: the turn is over. */
   z.looseObject({
     t: z.literal('prompt-ended'),

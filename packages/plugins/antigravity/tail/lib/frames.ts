@@ -11,21 +11,61 @@ import type { AgyEvent } from './events.ts';
  * (`agent_message_chunk`, `tool_call`, `tool_call_update`; thoughts, `user_message_chunk` (a load's replay), `usage_update`
  * and `session_info_update` say nothing the conversation shows); its `session/request_permission` request and our answer;
  * and the prompt's result. Anything else is nothing, never an error. The state is JSON-safe so a follower can keep it.
+ *
+ * EVERY ID CARRIES ITS RUN. An agent process numbers its JSON-RPC requests from 1 and agy names its messages `step-N`, so
+ * the same raw id comes round again in the next process; the tail log keeps one row per record id and drops a repeat in
+ * silence. The follower therefore gives each fold a `run` token (one per agent child, the same when the same output is read
+ * again after a Tail host restart), and every id an event carries is built from it: the prompt key is {@link promptKey}, a
+ * message or a tool is named inside the prompt it belongs to, a permission request inside the run.
  */
 export interface FrameState {
-  /** The prompt request ids still waiting for a result, oldest first. */
+  /** The run these frames belong to: a bounded token ({@link RunSchema}). */
+  readonly run: string;
+  /** The prompt request ids (as agy numbered them) still waiting for a result, oldest first. */
   readonly prompts: readonly string[];
   /** The permission request ids not yet answered. */
   readonly asks: readonly string[];
   /** The agent message being written: chunks are merged here and the whole text is what an event carries. */
-  readonly open?: { readonly id: string; readonly text: string };
+  readonly open?: { readonly id: string; readonly scope: string; readonly text: string };
   /** How many messages came without an id of their own: the next one's name. */
   readonly anonymous: number;
-  /** The names of tool calls still running, so their result (which agy sends without a title) is named like the call. */
-  readonly tools: readonly (readonly [id: string, name: string])[];
+  /** The tool calls still running: the scope each began in, and its name, so a result (which agy sends without a title) is named like the call. */
+  readonly tools: readonly { readonly id: string; readonly scope: string; readonly name?: string }[];
 }
 
-export const FRESH_FRAMES: FrameState = { prompts: [], asks: [], anonymous: 0, tools: [] };
+/** A run: a bounded token the follower chooses, one per agent child. Never carries harness text. */
+export const RunSchema = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/u);
+
+/** The state a fold starts from for one run. Throws a sentence for a run that is not a bounded token. */
+export function freshFrames(run: string): FrameState {
+  return { run: RunSchema.parse(run), prompts: [], asks: [], anonymous: 0, tools: [] };
+}
+
+/** The most characters of a raw agent id that go into one of ours. */
+const MAX_RAW_ID = 100;
+
+const bounded = (raw: string): string => (raw.length <= MAX_RAW_ID ? raw : raw.slice(0, MAX_RAW_ID));
+
+/**
+ * The key of one prompt: the run and the request id we sent it under. It is the turn id, the send proof's key and the stem of
+ * the prompt's records. The channel that sends the prompt builds the SAME key from its own request id and answers it as the
+ * send's proof.
+ */
+export const promptKey = (run: string, requestId: string | number): string => `${run}:${bounded(String(requestId))}`;
+
+/** The id of a permission request: agy numbers its requests per process, so it is named inside the run. */
+const askKey = (run: string, raw: string): string => `${run}:ask:${bounded(raw)}`;
+
+/** What a message or a tool belongs to: the newest prompt still waiting, else the run itself. */
+const scopeOf = (state: FrameState): string => {
+  const newest = state.prompts.at(-1);
+  return newest === undefined ? state.run : promptKey(state.run, newest);
+};
+
+/** Cuts a title to what an event holds, marking the cut. */
+const MAX_TITLE = 2000;
+const clip = (text: string | undefined): string | undefined =>
+  text === undefined || text.length <= MAX_TITLE ? text : `${text.slice(0, MAX_TITLE - 1)}…`;
 
 /** The most running tools whose names are remembered: a call that never ends cannot grow the state without bound. */
 const MAX_TOOLS = 64;
@@ -58,12 +98,12 @@ const UpdateParams = z.looseObject({ update: Update });
 const Chunk = z.looseObject({ messageId: z.string().min(1).max(200).optional(), content: Text });
 const Tool = z.looseObject({
   toolCallId: z.string().min(1).max(200),
-  title: z.string().max(2000).optional(),
+  title: z.string().optional(),
   status: z.string().optional(),
   rawOutput: z.unknown().optional(),
 });
 const Permission = z.looseObject({
-  toolCall: z.looseObject({ toolCallId: z.string().min(1).max(200), title: z.string().max(2000).optional() }),
+  toolCall: z.looseObject({ toolCallId: z.string().min(1).max(200), title: z.string().optional() }),
   options: z.array(
     z.looseObject({
       kind: z.enum(['allow_once', 'allow_always', 'reject_once', 'reject_always']).catch('reject_once'),
@@ -91,7 +131,12 @@ function payload(value: unknown): string | undefined {
 function closed(state: FrameState, at: Instant): Folded {
   if (state.open === undefined) return { state, events: [] };
   const { open: _open, ...rest } = state;
-  return { state: rest, events: [{ t: 'message', messageId: state.open.id, text: state.open.text, done: true, at }] };
+  return {
+    state: rest,
+    events: [
+      { t: 'message', messageId: `${state.open.scope}:${state.open.id}`, text: state.open.text, done: true, at },
+    ],
+  };
 }
 
 function chunk(state: FrameState, update: unknown, at: Instant): Folded {
@@ -103,49 +148,52 @@ function chunk(state: FrameState, update: unknown, at: Instant): Folded {
   const ended = state.open !== undefined && !continuing ? closed(state, at) : { state, events: [] };
   const anonymous = named === undefined && !continuing ? state.anonymous + 1 : state.anonymous;
   const id = continuing && state.open !== undefined ? state.open.id : (named ?? `anonymous-${anonymous}`);
+  const scope = continuing && state.open !== undefined ? state.open.scope : scopeOf(ended.state);
   const text = `${continuing && state.open !== undefined ? state.open.text : ''}${parsed.data.content.text ?? ''}`;
   return {
-    state: { ...ended.state, open: { id, text }, anonymous },
-    events: [...ended.events, { t: 'message', messageId: id, text, done: false, at }],
+    state: { ...ended.state, open: { id, scope, text }, anonymous },
+    events: [...ended.events, { t: 'message', messageId: `${scope}:${id}`, text, done: false, at }],
   };
 }
 
 function tool(state: FrameState, kind: string, update: unknown, at: Instant): Folded {
   const parsed = Tool.safeParse(update);
   if (!parsed.success) return { state, events: [] };
-  const { toolCallId, title, status, rawOutput } = parsed.data;
+  const { toolCallId, status, rawOutput } = parsed.data;
+  const title = clip(parsed.data.title);
   const ended = closed(state, at);
-  if (kind === 'tool_call')
+  if (kind === 'tool_call') {
+    const scope = scopeOf(ended.state);
+    const entry = { id: toolCallId, scope, ...(title === undefined ? {} : { name: title }) };
     return {
       state: {
         ...ended.state,
-        tools:
-          title === undefined
-            ? ended.state.tools
-            : [...ended.state.tools, [toolCallId, title] as const].slice(-MAX_TOOLS),
+        tools: [...ended.state.tools.filter(one => one.id !== toolCallId), entry].slice(-MAX_TOOLS),
       },
       events: [
         ...ended.events,
         {
           t: 'tool',
-          toolId: toolCallId,
+          toolId: `${scope}:${toolCallId}`,
           phase: 'call',
           ...(title === undefined ? {} : { name: title, text: title }),
           at,
         },
       ],
     };
+  }
   if (status !== 'completed' && status !== 'failed') return { state, events: [] };
   const body = payload(rawOutput);
-  const name = title ?? ended.state.tools.find(([id]) => id === toolCallId)?.[1];
+  const known = ended.state.tools.find(one => one.id === toolCallId);
+  const name = title ?? known?.name;
   const named = name === undefined ? {} : { name };
   return {
-    state: { ...ended.state, tools: ended.state.tools.filter(([id]) => id !== toolCallId) },
+    state: { ...ended.state, tools: ended.state.tools.filter(one => one.id !== toolCallId) },
     events: [
       ...ended.events,
       {
         t: 'tool',
-        toolId: toolCallId,
+        toolId: `${known?.scope ?? scopeOf(ended.state)}:${toolCallId}`,
         phase: 'result',
         ...named,
         ...(body === undefined ? {} : { text: body }),
@@ -169,7 +217,10 @@ function endPrompt(state: FrameState, key: string, result: unknown, failed: bool
   const parsed = PromptResult.safeParse(result);
   const finished = closed(state, at);
   // Whatever was still waiting on a person is over with the turn.
-  const answered = finished.state.asks.map((askId): AgyEvent => ({ t: 'answered', askId, at }));
+  const waiting = finished.state.asks;
+  const answered = waiting.map(
+    (raw, index): AgyEvent => ({ t: 'answered', askId: askKey(state.run, raw), open: waiting.length - 1 - index, at }),
+  );
   const usage = parsed.success ? parsed.data.usage : undefined;
   return {
     state: { ...finished.state, asks: [], prompts: finished.state.prompts.filter(one => one !== key) },
@@ -178,7 +229,7 @@ function endPrompt(state: FrameState, key: string, result: unknown, failed: bool
       ...answered,
       {
         t: 'prompt-ended',
-        requestId: key,
+        requestId: promptKey(state.run, key),
         stopReason: parsed.success && !failed ? parsed.data.stopReason : 'error',
         ...(usage === undefined ? {} : { usage }),
         at,
@@ -202,15 +253,17 @@ export function foldFrame(state: FrameState, frame: Frame): Folded {
         .join('\n');
       return {
         state: { ...state, prompts: [...state.prompts, key] },
-        events: [{ t: 'prompt-sent', requestId: key, text, at }],
+        events: [{ t: 'prompt-sent', requestId: promptKey(state.run, key), text, at }],
       };
     }
     // Our reply to one of agy's requests: an answer to the one it asked.
-    if (method === undefined && key !== undefined && state.asks.includes(key))
+    if (method === undefined && key !== undefined && state.asks.includes(key)) {
+      const asks = state.asks.filter(one => one !== key);
       return {
-        state: { ...state, asks: state.asks.filter(one => one !== key) },
-        events: [{ t: 'answered', askId: key, at }],
+        state: { ...state, asks },
+        events: [{ t: 'answered', askId: askKey(state.run, key), open: asks.length, at }],
       };
+    }
     return { state, events: [] };
   }
   if (method === 'session/update') return update(state, params, at);
@@ -218,6 +271,7 @@ export function foldFrame(state: FrameState, frame: Frame): Folded {
     const asked = Permission.safeParse(params);
     if (!asked.success) return { state, events: [] };
     const { toolCall, options } = asked.data;
+    const title = clip(toolCall.title);
     const ended = closed(state, at);
     return {
       state: { ...ended.state, asks: [...ended.state.asks, key] },
@@ -225,9 +279,9 @@ export function foldFrame(state: FrameState, frame: Frame): Folded {
         ...ended.events,
         {
           t: 'asked',
-          askId: key,
-          toolId: toolCall.toolCallId,
-          ...(toolCall.title === undefined ? {} : { title: toolCall.title }),
+          askId: askKey(state.run, key),
+          toolId: `${scopeOf(ended.state)}:${toolCall.toolCallId}`,
+          ...(title === undefined ? {} : { title }),
           options: options.map(option => option.kind),
           at,
         },

@@ -3,10 +3,12 @@ import { join } from 'node:path';
 import type { TranslatorOutput } from '@ferretry/core-ferrets/contract';
 import { InstantSchema, type Instant } from '@ferretry/std';
 import { AgyEventSchema, type AgyEvent } from '../../../tail/lib/events.ts';
-import { FRESH_FRAMES, foldFrame, type Folded, type Frame, type FrameState } from '../../../tail/lib/frames.ts';
+import { freshFrames, foldFrame, type Folded, type Frame, type FrameState } from '../../../tail/lib/frames.ts';
 import { createAntigravityTranslator } from '../../../tail/lib/translator.ts';
 
 const FIXTURES = join(import.meta.dir, '../../fixtures/tail/agy-1.5.32');
+
+export const RUN = 'run-1';
 
 export const AT = InstantSchema.parse('2026-12-20T09:00:00.000Z');
 
@@ -24,7 +26,7 @@ export function fixtureFrames(name: string): readonly Frame[] {
 }
 
 /** Folds frames one by one, as a follower would, keeping the state between them. */
-export function foldAll(frames: readonly Frame[], from: FrameState = FRESH_FRAMES): Folded {
+export function foldAll(frames: readonly Frame[], from: FrameState = freshFrames(RUN)): Folded {
   let state = from;
   const events: AgyEvent[] = [];
   for (const frame of frames) {

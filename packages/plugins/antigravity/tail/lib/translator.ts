@@ -8,12 +8,17 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import { decodeCursor, encodeCursor } from './cursor.ts';
 import type { AgyEvent } from './events.ts';
-import { paneRegisters } from './pane.ts';
+import { paneAsking, paneRegisters } from './pane.ts';
 
 const ANTIGRAVITY_HARNESS = 'antigravity';
 
-/** What a pane look leaves as its cursor: a look is whole, so there is no position to keep. */
+/**
+ * What a pane look leaves as its cursor: a look is whole, so there is no position to keep, only whether the last look found
+ * agy parked on a question. A typed agy has no transcript to say the turn went on, so the first look without a question after
+ * one says it.
+ */
 const PANE_CURSOR = 'pane';
+const PANE_ASKING = 'pane:asking';
 
 /** What a person can answer an offer with, by the one-time and always kinds agy offers. */
 const ANSWER: Readonly<Record<string, ApprovalOption>> = {
@@ -93,10 +98,10 @@ function read(event: AgyEvent, out: Read): void {
       return;
     }
     case 'answered':
-      out.registers.push(
-        { register: 'approvals', remove: event.askId },
-        { register: 'turn', value: { state: 'working', ...inTurn(out.turn), since: event.at } },
-      );
+      out.registers.push({ register: 'approvals', remove: event.askId });
+      // Working again only when nobody is left to ask: another request may still be waiting on a person.
+      if (event.open === 0)
+        out.registers.push({ register: 'turn', value: { state: 'working', ...inTurn(out.turn), since: event.at } });
       return;
     case 'prompt-ended': {
       const stopped = event.stopReason === 'cancelled';
@@ -158,7 +163,8 @@ function fromProtocol(events: readonly AgyEvent[], cursor: string | undefined): 
  *   the person's prompt as a user record and the send's proof (keyed by our own request id), agent messages (a `partial`
  *   register while one is written, a record when it ends), tool calls and results, permission requests as approvals, the
  *   turn's state and its usage. agy's thoughts are not conversation and never become a record.
- * - `pane`: a masked look at an agy in a terminal (`channel: typed`): only a question panel it is parked on.
+ * - `pane`: a masked look at an agy in a terminal (`channel: typed`): a question panel it is parked on, and the first look
+ *   after one that no longer shows it (the turn went on).
  *
  * It reads NO transcript: agy's own conversation store is SQLite holding protobuf, undocumented, so it is not parsed
  * (spike S6). A typed agy therefore has no records; the proof of its sends is the Tail's own.
@@ -174,13 +180,15 @@ export function createAntigravityTranslator(): Translator<AgyEvent> {
         case 'protocol':
           return fromProtocol(input.events, cursor);
         case 'pane': {
-          const registers = paneRegisters(input.look, input.at);
+          const was = cursor === PANE_ASKING;
+          const asking = paneAsking(input.look);
+          const registers = paneRegisters(asking, was, input.at);
           return {
             records: [],
             registers,
             proofs: [],
             gaps: [],
-            cursor: cursor ?? PANE_CURSOR,
+            cursor: asking ? PANE_ASKING : was ? PANE_CURSOR : (cursor ?? PANE_CURSOR),
             consumed: registers.length === 0 ? 0 : 1,
           };
         }

@@ -13,20 +13,38 @@ describe('the Antigravity translator, protocol source', () => {
   it('turns a plain turn into a turn start, the person, the reply, a turn end, one proof and the usage', () => {
     const out = protocol(checked(eventsOf('plain-turn')));
     expect<unknown>(out.records).toEqual([
-      { recordId: 'agy:turn:3:start', kind: 'turn', text: 'start', turnId: '3', at: '2026-12-20T09:00:04.000Z' },
       {
-        recordId: 'agy:prompt:3',
-        kind: 'user',
-        text: 'Reply with exactly: ok',
-        turnId: '3',
+        recordId: 'agy:turn:run-1:3:start',
+        kind: 'turn',
+        text: 'start',
+        turnId: 'run-1:3',
         at: '2026-12-20T09:00:04.000Z',
       },
-      { recordId: 'agy:msg:step-1', kind: 'assistant-text', text: 'ok', turnId: '3', at: '2026-12-20T09:00:09.000Z' },
-      { recordId: 'agy:turn:3:end', kind: 'turn', text: 'end', turnId: '3', at: '2026-12-20T09:00:09.000Z' },
+      {
+        recordId: 'agy:prompt:run-1:3',
+        kind: 'user',
+        text: 'Reply with exactly: ok',
+        turnId: 'run-1:3',
+        at: '2026-12-20T09:00:04.000Z',
+      },
+      {
+        recordId: 'agy:msg:run-1:3:step-1',
+        kind: 'assistant-text',
+        text: 'ok',
+        turnId: 'run-1:3',
+        at: '2026-12-20T09:00:09.000Z',
+      },
+      {
+        recordId: 'agy:turn:run-1:3:end',
+        kind: 'turn',
+        text: 'end',
+        turnId: 'run-1:3',
+        at: '2026-12-20T09:00:09.000Z',
+      },
     ]);
-    expect<unknown>(out.proofs).toEqual([{ key: '3', recordId: 'agy:prompt:3', via: 'protocol-echo' }]);
+    expect<unknown>(out.proofs).toEqual([{ key: 'run-1:3', recordId: 'agy:prompt:run-1:3', via: 'protocol-echo' }]);
     expect<unknown>(out.registers).toEqual([
-      { register: 'turn', value: { state: 'idle', turnId: '3', since: '2026-12-20T09:00:09.000Z' } },
+      { register: 'turn', value: { state: 'idle', turnId: 'run-1:3', since: '2026-12-20T09:00:09.000Z' } },
       { register: 'partial', value: null },
       { register: 'usage', value: { inputTokens: 812, outputTokens: 2, at: '2026-12-20T09:00:09.000Z' } },
     ]);
@@ -38,10 +56,10 @@ describe('the Antigravity translator, protocol source', () => {
     const out = protocol(events);
     expect<unknown>(out.records.map(record => record.kind)).toEqual(['turn', 'user']);
     expect<unknown>(ops(out, 'partial')).toEqual([
-      { register: 'partial', value: { recordId: 'agy:msg:step-1', text: 'ok' } },
+      { register: 'partial', value: { recordId: 'agy:msg:run-1:3:step-1', text: 'ok' } },
     ]);
     expect(turnState(out)).toBe('working');
-    expect<unknown>(decodeCursor(out.cursor)).toEqual({ turn: '3' });
+    expect<unknown>(decodeCursor(out.cursor)).toEqual({ turn: 'run-1:3' });
   });
 
   it('attributes later events to the turn the cursor names, so a batch may begin mid-turn', () => {
@@ -49,14 +67,17 @@ describe('the Antigravity translator, protocol source', () => {
     const first = protocol(events.slice(0, 1));
     const rest = protocol(events.slice(1), first.cursor);
     expect<unknown>(rest.records.map(record => [record.recordId, record.kind, record.turnId])).toEqual([
-      ['agy:msg:step-1', 'assistant-text', '7'],
-      ['agy:tool:call-1', 'tool-call', '7'],
-      ['agy:tool:call-1:result', 'tool-result', '7'],
-      ['agy:msg:step-2', 'assistant-text', '7'],
-      ['agy:turn:7:end', 'turn', '7'],
+      ['agy:msg:run-1:7:step-1', 'assistant-text', 'run-1:7'],
+      ['agy:tool:run-1:7:call-1', 'tool-call', 'run-1:7'],
+      ['agy:tool:run-1:7:call-1:result', 'tool-result', 'run-1:7'],
+      ['agy:msg:run-1:7:step-2', 'assistant-text', 'run-1:7'],
+      ['agy:turn:run-1:7:end', 'turn', 'run-1:7'],
     ]);
-    expect<unknown>(rest.records[1]).toMatchObject({ tool: { name: 'ls', id: 'call-1' }, text: 'ls' });
-    expect<unknown>(rest.records[2]).toMatchObject({ tool: { name: 'ls', id: 'call-1' }, text: 'a.txt\nb.txt' });
+    expect<unknown>(rest.records[1]).toMatchObject({ tool: { name: 'ls', id: 'run-1:7:call-1' }, text: 'ls' });
+    expect<unknown>(rest.records[2]).toMatchObject({
+      tool: { name: 'ls', id: 'run-1:7:call-1' },
+      text: 'a.txt\nb.txt',
+    });
     expect(rest.proofs).toEqual([]);
     expect(ops(rest, 'usage')).toEqual([]);
     expect(rest.consumed).toBe(events.length - 1);
@@ -80,7 +101,7 @@ describe('the Antigravity translator, protocol source', () => {
       {
         register: 'approvals',
         upsert: {
-          id: '0',
+          id: 'run-1:ask:0',
           kind: 'permission',
           summary: 'Create notes.md',
           options: ['accept', 'accept-session', 'decline'],
@@ -88,10 +109,10 @@ describe('the Antigravity translator, protocol source', () => {
       },
     ]);
     expect<unknown>(ops(asked, 'turn')).toEqual([
-      { register: 'turn', value: { state: 'waiting_approval', turnId: '9', since: '2026-12-20T09:00:02.000Z' } },
+      { register: 'turn', value: { state: 'waiting_approval', turnId: 'run-1:9', since: '2026-12-20T09:00:02.000Z' } },
     ]);
     const answered = protocol(events.slice(4), asked.cursor);
-    expect<unknown>(ops(answered, 'approvals')).toEqual([{ register: 'approvals', remove: '0' }]);
+    expect<unknown>(ops(answered, 'approvals')).toEqual([{ register: 'approvals', remove: 'run-1:ask:0' }]);
     expect(turnState(answered)).toBe('idle');
     expect<unknown>(answered.records.find(record => record.kind === 'tool-result')).toMatchObject({
       text: '{"error":"disk full"}',
@@ -101,7 +122,7 @@ describe('the Antigravity translator, protocol source', () => {
   it('says working again after an answer, and gives an unnamed request a summary', () => {
     const out = protocol([
       { t: 'asked', askId: 'a', toolId: 't', options: ['reject_once', 'reject_always'], at: AT },
-      { t: 'answered', askId: 'a', at: AT },
+      { t: 'answered', askId: 'a', open: 0, at: AT },
     ]);
     expect<unknown>(out.registers).toEqual([
       {
@@ -116,7 +137,7 @@ describe('the Antigravity translator, protocol source', () => {
   it('reports a cancelled turn as stopped and aborted, and a usage-less end with no usage register', () => {
     const out = protocol(checked(eventsOf('cancelled-turn')));
     expect(turnState(out)).toBe('stopped');
-    expect<unknown>(out.records.at(-1)).toMatchObject({ recordId: 'agy:turn:11:end', text: 'aborted' });
+    expect<unknown>(out.records.at(-1)).toMatchObject({ recordId: 'agy:turn:run-1:11:end', text: 'aborted' });
     expect(ops(out, 'usage')).toEqual([]);
   });
 
@@ -128,7 +149,7 @@ describe('the Antigravity translator, protocol source', () => {
   });
 
   it('takes nothing for an empty batch and keeps the cursor it was given', () => {
-    const cursor = encodeCursor({ turn: '3' });
+    const cursor = encodeCursor({ turn: 'run-1:3' });
     expect<unknown>(protocol([], cursor)).toEqual({
       records: [],
       registers: [],
@@ -161,7 +182,7 @@ describe('the Antigravity translator, pane and transcript sources', () => {
       expect<unknown>([out.registers, out.consumed, out.cursor]).toEqual([
         [{ register: 'turn', value: { state: 'waiting_approval', since: AT } }],
         1,
-        'pane',
+        'pane:asking',
       ]);
       expect<unknown>([out.records, out.proofs, out.gaps]).toEqual([[], [], []]);
     }
