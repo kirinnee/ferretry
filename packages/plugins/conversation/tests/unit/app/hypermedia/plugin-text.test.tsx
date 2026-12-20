@@ -38,22 +38,22 @@ interface Bus {
   readonly version: () => number;
 }
 
-const busOf = (answer: (text: string) => Promise<unknown> | unknown): Bus => {
+const busOf = (answer: (text: string, plugin: string) => Promise<unknown> | unknown): Bus => {
   const asked: string[] = [];
   return {
     asked,
     available: () => true,
-    postProcess: async (_daemon, _plugin, _decl, text) => {
+    postProcess: async (_daemon, plugin, _decl, text) => {
       asked.push(text);
-      return await answer(text);
+      return await answer(text, plugin);
     },
     subscribe: () => () => undefined,
     version: () => 0,
   };
 };
 
-const pluginFor = (target: 'ferret-message' | 'agenda-text') => ({
-  entry: { id: 'notes', state: 'running', version: '1', origin: 'built-in' },
+const pluginFor = (target: 'ferret-message' | 'agenda-text', id = 'notes') => ({
+  entry: { id, state: 'running', version: '1', origin: 'built-in' },
   resolution: { kind: 'fetched', hash: 'h', code: 'x', from: 'daemon' },
   described: { title: 'notes', panels: [], hooks: { postProcessing: [{ id: 'tidy', on: target }] } },
 });
@@ -64,11 +64,16 @@ const draw = async (
   bus: Bus,
   props: { readonly arriving?: boolean; readonly plugins?: 'ferret-message' | 'agenda-text'; readonly text?: string },
   target: 'ferret-message' | 'agenda-text' = 'ferret-message',
+  ids: readonly string[] = ['notes'],
 ) => {
   const shell = {
     runtime: {
       hooks: bus,
-      loading: { subscribe: () => () => undefined, version: () => 0, plugins: () => [pluginFor(target)] },
+      loading: {
+        subscribe: () => () => undefined,
+        version: () => 0,
+        plugins: () => ids.map(id => pluginFor(target, id)),
+      },
       surfaces: [],
       appHook: () => undefined,
       linkProvision: () => undefined,
@@ -159,7 +164,14 @@ describe('a message offered to plugins', () => {
     current = await draw(bus, { plugins: 'ferret-message' });
     const root = current.container;
     expect(root.querySelector('[data-plugin-processed]')).not.toBeNull();
-    expect(root.querySelector('[data-plugin-mark]')?.textContent).toBe('(notes)');
+    // ONE line for the whole message, under the prose, never inside a sentence.
+    const marks = root.querySelectorAll('[data-plugin-mark]');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.textContent).toBe('Changed by notes');
+    expect(marks[0]?.closest('[data-plugin-processed]')).toBeNull();
+    expect(marks[0]?.parentElement?.lastElementChild).toBe(marks[0] as Element);
+    expect(root.querySelectorAll('[data-plugin-processed]').length).toBeGreaterThan(1);
+    expect(root.textContent).not.toContain('(notes)');
     expect(root.textContent).toContain('SOME PROSE WITH');
     // What a plugin was asked about is prose only.
     const everything = bus.asked.join('\n');
@@ -172,6 +184,43 @@ describe('a message offered to plugins', () => {
     expect(root.querySelector('pre')?.textContent).toContain('const secret = 1;');
     expect(root.querySelector('a[href="https://example.com/page"]')?.textContent).toBe('a link');
     expect(root.querySelector('h1')?.textContent).toContain('A heading');
+  });
+
+  it('names the plugins that changed it: two, three, and never one that changed nothing', async () => {
+    const lines: string[] = [];
+    for (const ids of [
+      ['emoji', 'notes'],
+      ['emoji', 'notes', 'third'],
+    ]) {
+      // Each plugin sees the one before it, so each makes its own change (a plugin that repeats a change is no change).
+      const bus = busOf((text, plugin) => [
+        { kind: 'text', text: `${text}${plugin === 'emoji' ? '!' : plugin === 'notes' ? '?' : '.'}` },
+      ]);
+      const mounted = await draw(
+        bus,
+        { plugins: 'ferret-message', text: 'A plain description.' },
+        'ferret-message',
+        ids,
+      );
+      lines.push(mounted.container.querySelector('[data-plugin-mark]')?.textContent ?? '');
+      await mounted.unmount();
+    }
+    expect(lines).toEqual(['Changed by emoji and notes', 'Changed by emoji and 2 more']);
+    // `emoji` hands the words back unchanged: only `notes` is named.
+    const bus = busOf((text, plugin) => (plugin === 'emoji' ? [{ kind: 'text', text }] : shout(text)));
+    current = await draw(bus, { plugins: 'ferret-message', text: 'A plain description.' }, 'ferret-message', [
+      'emoji',
+      'notes',
+    ]);
+    expect(current.container.querySelector('[data-plugin-mark]')?.textContent).toBe('Changed by notes');
+  });
+
+  it('draws no line, and reserves no room, when no plugin changed anything', async () => {
+    const bus = busOf((text: string) => [{ kind: 'text', text }]);
+    current = await draw(bus, { plugins: 'ferret-message' });
+    expect(bus.asked.length).toBeGreaterThan(0);
+    expect(current.container.querySelector('[data-plugin-mark]')).toBeNull();
+    expect(current.container.querySelector('[data-plugin-processed]')).toBeNull();
   });
 
   it('a message still arriving is never offered', async () => {

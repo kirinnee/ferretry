@@ -1,7 +1,7 @@
 /**
  * A PLUGIN'S CHANGE OF A MESSAGE, in real Chromium on the build a page is given: the REAL `Transcript` over eight messages, one
  * plugin registered for `ferret-message` (`../../perf/app/hypermedia/fixtures/plugin-text-scene.tsx`, `?rows=8`). Prose is drawn
- * as the plugin made it (here upper case) with the app's own "(notes)" mark; code and links are as written; no sideways scroll.
+ * as the plugin made it (here upper case) with the app's one "Changed by notes" line under it; code and links are as written; no sideways scroll.
  *
  * Set `FY_PLUGIN_TEXT_SHOTS_DIR` to keep `<viewport>-<theme>.jpg` (1280 and 390, light and dark).
  */
@@ -100,7 +100,7 @@ describe("an open notice whose description a plugin changed (the agenda's agenda
         prose: document.querySelector('[data-plugin-processed]')?.textContent ?? '',
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       }));
-      expect(state.mark).toBe('(notes)');
+      expect(state.mark).toBe('Changed by notes');
       expect(state.title).toBe('The build finished');
       expect(state.button).toBe('Got it');
       expect(state.prose).toContain('NIGHTLY');
@@ -135,7 +135,7 @@ describe('a message a plugin changed', () => {
         link: document.querySelector('.dh-doc a[href^="https://example.com"]')?.textContent ?? '',
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       }));
-      expect(state.mark).toBe('(notes)');
+      expect(state.mark).toBe('Changed by notes');
       expect(state.by).toBe('notes');
       expect(state.prose).toContain('MESSAGE');
       expect(state.code).toContain('const row =');

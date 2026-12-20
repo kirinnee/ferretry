@@ -28,6 +28,18 @@ export function processorsFor(plugins: readonly LoadedPlugin[], target: PostProc
     .map(({ plugin, decl }) => ({ plugin, decl }));
 }
 
+const sameSpans = (a: readonly DisplaySpan[], b: readonly DisplaySpan[]): boolean =>
+  a.length === b.length &&
+  a.every((span, index) => {
+    const other = b[index];
+    return (
+      other !== undefined &&
+      span.kind === other.kind &&
+      span.text === other.text &&
+      (span.kind !== 'link' || (other.kind === 'link' && span.href === other.href))
+    );
+  });
+
 export const plainTextOf = (spans: readonly DisplaySpan[]): string => spans.map(span => span.text).join('');
 
 /**
@@ -79,7 +91,8 @@ export async function postProcessBy(
         Math.min(left, HOOK_LIMIT_MS),
       )
       .catch(() => undefined);
-    if (made !== undefined) {
+    // A plugin is named only if it really changed what it was given (the same words back is no change at all).
+    if (made !== undefined && !sameSpans(spans ?? [{ kind: 'text', text }], made)) {
       spans = made;
       if (!by.includes(processor.plugin)) by.push(processor.plugin);
     }

@@ -99,7 +99,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
-  const { rich, box } = usePluginProse(read, plugins, arriving);
+  const { rich, box, line } = usePluginProse(read, plugins, arriving);
   return (
     <ReferenceProofProvider text={text}>
       <div
@@ -131,6 +131,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
             text={text}
           />
         )}
+        {line}
       </div>
     </ReferenceProofProvider>
   );

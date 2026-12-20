@@ -99,12 +99,18 @@ test('the whole batch shares one budget, and empty or very long text is never se
 });
 
 test('it says which plugins made the result, each once, and a plugin that said nothing is not named', async () => {
+  // `one` hands the same words back (no change: not named); `two` changes them.
   const { b } = bus((request, hub) => {
-    if (request.hook === 'post-process' && request.decl !== 'y')
-      hub.answer(request.id, [{ kind: 'text', text: request.text }]);
+    if (request.hook !== 'post-process') return;
+    hub.answer(request.id, [{ kind: 'text', text: request.decl === 'x' ? request.text : request.text.toUpperCase() }]);
   });
   const made = await postProcessBy(b, 'd', [one, two], 'raw');
-  expect(made?.by).toEqual([one.plugin]);
+  expect(made?.by).toEqual([two.plugin]);
+  // Nobody changed anything: the original stands, and nobody is named.
+  const same = bus((request, hub) => {
+    if (request.hook === 'post-process') hub.answer(request.id, [{ kind: 'text', text: request.text }]);
+  });
+  expect(await postProcessBy(same.b, 'd', [one, two], 'raw')).toBeUndefined();
   const silent = bus(() => undefined);
   expect(await postProcessBy(silent.b, 'd', [one, two], 'raw', Date.now, 20)).toBeUndefined();
 });

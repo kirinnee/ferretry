@@ -180,18 +180,31 @@ export function ProcessedText({
   target,
   text,
   approval = false,
+  onChanged,
   children,
 }: {
   readonly daemon: string | undefined;
   readonly target: PostProcessingTarget;
   readonly text: string;
   readonly approval?: boolean;
+  /**
+   * Which plugins changed this text now (`undefined`: none). When a surface gives this it draws the ONE mark for all its texts
+   * itself (a message holds many runs); without it the text carries its own mark beside it.
+   */
+  readonly onChanged?: (by: readonly string[] | undefined) => void;
   readonly children: ReactNode;
 }): ReactNode {
   const processed = usePostProcessedBy(daemon, target, text, approval);
   const box = useRef<HTMLSpanElement | null>(null);
+  const by = processed?.by;
+  const key = by?.join('\u0000');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` names `by`; the callback is the surface's own and need not be stable.
+  useEffect(() => {
+    onChanged?.(by);
+    return () => onChanged?.(undefined);
+  }, [key]);
   if (processed === undefined) return children;
-  const { spans, by } = processed;
+  const { spans } = processed;
   const copyOriginal = (event: ClipboardEvent<HTMLSpanElement>): void => {
     const selection = window.getSelection();
     const root = box.current;
@@ -207,16 +220,18 @@ export function ProcessedText({
     event.preventDefault();
   };
   return (
-    <span ref={box} data-plugin-processed={by.join(' ')} onCopy={copyOriginal}>
+    <span ref={box} data-plugin-processed={processed.by.join(' ')} onCopy={copyOriginal}>
       <Spans spans={spans} />
       {/* The app's own mark, never the plugin's words: a text a plugin changed says so, and which plugin did. */}
-      <span
-        className="ml-1 select-none text-meta text-muted"
-        data-plugin-mark=""
-        title={`Shown by plugin ${by.join(', ')}. The original is what is saved and copied.`}
-      >
-        {`(${by.join(', ')})`}
-      </span>
+      {onChanged === undefined ? (
+        <span
+          className="ml-1 select-none text-meta text-muted"
+          data-plugin-mark=""
+          title={`Shown by plugin ${processed.by.join(', ')}. The original is what is saved and copied.`}
+        >
+          {`(${processed.by.join(', ')})`}
+        </span>
+      ) : null}
     </span>
   );
 }
