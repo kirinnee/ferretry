@@ -304,3 +304,60 @@ describe('the command is the one the real pinned Codex shows on its approval scr
     ).toBeUndefined();
   });
 });
+
+describe('a compaction inside a turn keeps that turn (Codex 0.170/0.174 thread-settings checkpoint)', () => {
+  // Source-derived order: after a same-turn TurnContext, compaction checkpoints the thread settings (a record that names no
+  // turn) and keeps sampling in the same turn, so the next shell approval still belongs to it.
+  const line = (type: string, payload: object) => JSON.stringify({ type, payload });
+  const rollout = (...between: string[]) =>
+    [
+      line('event_msg', { type: 'task_started', turn_id: 'turn-before' }),
+      line('event_msg', { type: 'task_complete', turn_id: 'turn-before' }),
+      line('event_msg', { type: 'task_started', turn_id: 'T' }),
+      line('turn_context', { turn_id: 'T', model: 'fake-model' }),
+      ...between,
+      line('response_item', {
+        type: 'function_call',
+        call_id: 'pending',
+        name: 'exec_command',
+        arguments: JSON.stringify({ cmd: 'rm -rf build' }),
+      }),
+    ].join('\n') + '\n';
+  const checkpoint = line('event_msg', {
+    type: 'thread_settings_applied',
+    thread_settings: { model: 'fake-model', reasoning_effort: 'high' },
+  });
+  const eventsOf = async (text: string) => {
+    const parsed = new CodexTranscriptParser().parse({ text, source: 'rollout.jsonl', sessionId: 's1' });
+    expect(parsed.issues).toEqual([]);
+    const tail = await new TranscriptReadService(
+      { tail: async () => ({ kind: 'read', events: parsed.events }) },
+      { read: async () => ({ kind: 'unreadable' }) },
+      { tag: async (input: Uint8Array) => input, matches: async () => true },
+      {
+        redact: async (value: string) => value,
+        batch: async <T>(work: (scope: never) => Promise<T>) =>
+          await work({ text: async (value: string) => value, data: async (value: unknown) => value } as never),
+      } as never,
+    ).transcriptEvents('s1', undefined);
+    return tail.events;
+  };
+
+  test('a thread-settings checkpoint after the turn_context keeps the call in its turn: it is the pending command', async () => {
+    const compaction = line('compacted', { message: 'summary' });
+    expect(pendingToolUseIn(await eventsOf(rollout(compaction, checkpoint)))).toEqual({
+      toolUseId: 'pending',
+      tool: 'exec_command',
+      input: { command: 'rm -rf build' },
+    });
+  });
+
+  test('a checkpoint right after the turn_context, with no compaction record, keeps the turn too', async () => {
+    expect(pendingToolUseIn(await eventsOf(rollout(checkpoint)))).toMatchObject({ toolUseId: 'pending' });
+  });
+
+  test('a checkpoint still does not hide a real boundary: a later unproved turn_context refuses the call', async () => {
+    const unproved = line('turn_context', { model: 'm' });
+    expect(pendingToolUseIn(await eventsOf(rollout(checkpoint) + unproved + '\n'))).toBeUndefined();
+  });
+});
