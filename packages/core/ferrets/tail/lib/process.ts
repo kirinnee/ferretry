@@ -33,10 +33,15 @@ export interface TailProcessDeps {
 
 export function createTailProcess(deps: TailProcessDeps): TailHost {
   // A file that names its format is read by the half that declares it; a harness's own transcript by that harness's half.
-  const halfOf = (harness: string, format: string | undefined): FerretTailImplementation | undefined =>
-    deps.halves.find(half =>
+  const halfOf = (harness: string, format: string | undefined): FerretTailImplementation | undefined => {
+    const found = deps.halves.find(half =>
       format === undefined ? half.format === undefined && half.translator.harness === harness : half.format === format,
     );
+    // A format that is not this harness's to use is read as the one its half names instead: asked at every attach and restore.
+    return found?.onlyFor === undefined || found.onlyFor.harness(harness)
+      ? found
+      : halfOf(harness, found.onlyFor.otherwise);
+  };
   const writer = createTailLogWriter({ db: deps.db, clock: deps.clock });
   const host = createTailHost({
     boot: deps.boot,

@@ -1,4 +1,4 @@
-import type { FerretTailImplementation } from '@ferretry/core-ferrets/contract';
+import { type FerretTailImplementation, isFerretryHarness } from '@ferretry/core-ferrets/contract';
 import { ACP_RECORDS, FERRETRY_ACP_RECORDS } from '../contract/index.ts';
 import { createAcpTranslator } from './lib/translator.ts';
 
@@ -18,4 +18,6 @@ export const ferretryAcpTailImplementation: FerretTailImplementation = {
   format: FERRETRY_ACP_RECORDS,
   translator: createAcpTranslator({ own: true }),
   channels: ['acp'],
+  // Only Ferretry's own harness may name an app: any other harness asking for this format is read as the plain one.
+  onlyFor: { harness: isFerretryHarness, otherwise: ACP_RECORDS },
 };

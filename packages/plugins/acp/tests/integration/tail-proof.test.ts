@@ -77,7 +77,7 @@ const catchUp = async (clock: DrivenClock): Promise<void> => {
 };
 
 /** The real Tail host (the two ACP halves) over one log and one file, with `crash` for a process that dies with nothing saved. */
-function world(format: string) {
+function world(format: string, harness = 'kiro') {
   const db = sqliteDouble();
   const files = memoryFiles();
   const clock = fixedClock();
@@ -100,8 +100,9 @@ function world(format: string) {
     return made;
   };
   let host = start();
-  const attach = async () => {
-    await host.handlers['tails.attach']?.({ ferretId: 'F1', harness: 'kiro', file: FILE, format });
+  const old = { stop: () => host.stop().catch(() => undefined) };
+  const attach = async (as = harness) => {
+    await host.handlers['tails.attach']?.({ ferretId: 'F1', harness: as, file: FILE, format });
     await catchUp(clock);
   };
   return {
@@ -109,10 +110,12 @@ function world(format: string) {
     proofs,
     registers,
     attach,
-    crash: async () => {
+    crash: async (as = harness) => {
       files.watched.clear();
+      // The old process is gone: it must not read the file beside its successor.
+      old.stop();
       host = start();
-      await attach();
+      await attach(as);
     },
     rows: async (): Promise<readonly TailRecord[]> => {
       const read = await host.handlers['tails.read']?.({ ferretId: 'F1', epoch: 1, after: 0 });
@@ -134,18 +137,18 @@ const said = (rows: readonly TailRecord[]) =>
     );
 
 const READERS = [
-  ['kiro, copilot, OpenCode, antigravity and registry agents', 'acp-v1', acpTranscriptEntries],
-  ['dsh', 'acp-v1', dshEntries],
-  ['Ferretry’s own agent', 'ferretry-acp-v1', ferretryEntries],
+  ['kiro, copilot, OpenCode, antigravity and registry agents', 'acp-v1', acpTranscriptEntries, 'kiro'],
+  ['dsh', 'acp-v1', dshEntries, 'dsh'],
+  ['Ferretry’s own agent', 'ferretry-acp-v1', ferretryEntries, 'ferretry-free'],
 ] as const;
 
 describe('the ACP record file through the real Tail host', () => {
-  for (const [who, format, reader] of READERS) {
+  for (const [who, format, reader, harness] of READERS) {
     test(`${who}: the entries shown today, through a restart in the middle, none lost and none doubled`, async () => {
       const records = written(EVENTS);
       const half = Math.floor(records.length / 2);
       const text = lines(records.slice(0, half));
-      const w = world(format);
+      const w = world(format, harness);
       // The host dies while the runner's next line is only half written.
       const next = lines(records.slice(half));
       w.files.append(FILE, `${text}${next.slice(0, 15)}`);
@@ -187,5 +190,57 @@ describe('the ACP record file through the real Tail host', () => {
     const rows = await w.rows();
     expect(said(rows)).toEqual(['plant the oak', 'digging', 'Read soil', RESTART_CUT_OFF]);
     expect(w.registers.at(-1)).toContain('"exited"');
+  });
+});
+
+describe('the app-capable format is Ferretry’s own harness’s alone', () => {
+  const APP_ROW = { v: 1, at: AT, kind: 'app', id: 'c1', app: APP, seq: 1 } as const satisfies AcpRecord;
+  const CALL = {
+    v: 1,
+    at: AT,
+    kind: 'tool',
+    id: 'c1',
+    title: 'forecast',
+    status: 'pending',
+  } as const satisfies AcpRecord;
+  const COMPACTION = { v: 1, at: AT, kind: 'compaction', trigger: 'auto', seq: 2 } as const satisfies AcpRecord;
+  const text = lines([CALL, APP_ROW, COMPACTION]);
+  const apps = (rows: readonly TailRecord[]) => rows.filter(row => row.app !== undefined).length;
+  const notes = (rows: readonly TailRecord[]) => rows.filter(row => row.kind === 'note').length;
+
+  for (const harness of ['ferretry-free', 'ferretry-strict'])
+    test(`${harness} attached with the app format: the app row and the compaction note are there`, async () => {
+      const w = world('ferretry-acp-v1', harness);
+      w.files.append(FILE, text);
+      await w.attach();
+      const rows = await w.rows();
+      expect([apps(rows), notes(rows)]).toEqual([1, 1]);
+    });
+
+  for (const harness of ['kiro', 'copilot', 'opencode', 'dsh', 'antigravity', 'some-registry-agent'])
+    test(`${harness} attached with the app format is read as the plain format: no app rows, no compaction note`, async () => {
+      const w = world('ferretry-acp-v1', harness);
+      w.files.append(FILE, text);
+      await w.attach();
+      const rows = await w.rows();
+      expect([apps(rows), notes(rows)]).toEqual([0, 0]);
+      // What a plain reader shows of the same lines.
+      expect(said(rows)).toEqual(['forecast']);
+    });
+
+  test('a reader restored by name is held to the same rule: the harness that is asking decides, not the saved name', async () => {
+    const w = world('ferretry-acp-v1', 'ferretry-free');
+    w.files.append(FILE, lines([CALL]));
+    await w.attach();
+    // The host restarts, and the same file under the same saved name is now asked for by a harness that is not Ferretry's own.
+    await w.crash('kiro');
+    w.files.append(FILE, lines([APP_ROW]));
+    await w.attach('kiro');
+    expect(apps(await w.rows())).toBe(0);
+    // And the other way: its own harness asking again reads apps again.
+    await w.crash('ferretry-free');
+    w.files.append(FILE, lines([{ ...APP_ROW, id: 'c2', seq: 3 }]));
+    await w.attach('ferretry-free');
+    expect(apps(await w.rows())).toBe(1);
   });
 });

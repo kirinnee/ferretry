@@ -28,4 +28,9 @@ export type FerretTailImplementation = TailImplementation<Translator<unknown>> &
    * it is found by this name alone, never by a harness's.
    */
   readonly format?: string;
+  /**
+   * A format only some harnesses may use (a rule of the harness's code, never of the file's words): any other harness that names
+   * this format is read as `otherwise`, a format of its own half, at the attach and when a saved reader is restored alike.
+   */
+  readonly onlyFor?: { readonly harness: (harness: string) => boolean; readonly otherwise: string };
 };
