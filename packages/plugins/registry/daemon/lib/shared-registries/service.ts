@@ -255,6 +255,21 @@ export function publisherLabel(name: string): string {
   return bounded === '' ? 'This machine' : bounded;
 }
 
+export type PluginAuthorization = (id: string, digest: string) => void;
+
+const holdsPlugin = (item: SharedRegistryItem): boolean =>
+  (item.kind === 'plugin' || item.kind === 'tool') && item.package.parts.some(part => part.kind === 'plugin');
+
+function authorizePlugin(item: SharedRegistryItem, id: string, digest: string, authorize?: PluginAuthorization): void {
+  if (!holdsPlugin(item)) return;
+  if (authorize === undefined)
+    throw new RegistryRefusal(
+      'source_refused',
+      'Publishing or exporting a plugin requires a fresh passkey confirmation.',
+    );
+  authorize(id, digest);
+}
+
 export class SharedRegistryService {
   #queue: Promise<unknown> = Promise.resolve();
   readonly #ledger: UndoLedger;
@@ -571,8 +586,12 @@ export class SharedRegistryService {
 
   // ── Items ──────────────────────────────────────────────────────────────────────────────────────
 
-  addItem(registryId: string, request: AddRegistryItemRequest): Promise<PublishedRegistryItem> {
-    if ('itemId' in request) return this.#addExisting(registryId, request.itemId, request.version);
+  addItem(
+    registryId: string,
+    request: AddRegistryItemRequest,
+    authorize?: PluginAuthorization,
+  ): Promise<PublishedRegistryItem> {
+    if ('itemId' in request) return this.#addExisting(registryId, request.itemId, request.version, authorize);
     return this.#serially(async () => {
       const identity = await this.#identity();
       const document = await this.#writable();
@@ -580,10 +599,16 @@ export class SharedRegistryService {
       const prepared = await this.#prepare(sourcePreparation(document, registry, request));
       if (prepared.existing !== undefined) {
         const listed = this.#listed(document, registry, prepared.existing.itemId);
-        const next = await this.#publish(identity, document, listed, request.digest, prepared);
+        const next = await this.#publish(identity, document, listed, request.digest, prepared, authorize);
         return await this.#published(next, identity, findRegistry(next, registryId), prepared.existing.itemId);
       }
       await this.#bind(identity, prepared, request.digest);
+      authorizePlugin(
+        freezeItem(this.#input(identity, registry.id, prepared, NORMALISED_ITEM_ID, 1)),
+        prepared.name,
+        request.digest,
+        authorize,
+      );
       const itemId = randomId(this.deps.crypto, 'itm_');
       const version = await this.#version(identity, registry.id, prepared, itemId, 1, [registry.id]);
       const now = instant(this.deps.now());
@@ -604,12 +629,20 @@ export class SharedRegistryService {
     });
   }
 
-  #addExisting(registryId: string, itemId: string, version: number): Promise<PublishedRegistryItem> {
+  #addExisting(
+    registryId: string,
+    itemId: string,
+    version: number,
+    authorize?: PluginAuthorization,
+  ): Promise<PublishedRegistryItem> {
     return this.#serially(async () => {
       const identity = await this.#identity();
       const document = await this.#writable();
       const registry = findRegistry(document, registryId);
-      const next = await this.#listExisting(document, registry.id, findItem(document, itemId), version);
+      const item = findItem(document, itemId);
+      const stored = this.#versionOfItem(item, version);
+      authorizePlugin(await this.#sharedCopy(item, stored), itemId, stored.contentDigest, authorize);
+      const next = await this.#listExisting(document, registry.id, item, version);
       await this.#commit(next);
       return await this.#published(next, identity, findRegistry(next, registryId), itemId);
     });
@@ -870,12 +903,20 @@ export class SharedRegistryService {
     registryId: string,
     itemId: string,
     request: { readonly digest: string },
+    authorize?: PluginAuthorization,
   ): Promise<PublishedRegistryItem> {
     return this.#serially(async () => {
       const identity = await this.#identity();
       const document = await this.#writable();
       const registry = findRegistry(document, registryId);
-      const next = await this.#publish(identity, document, this.#listed(document, registry, itemId), request.digest);
+      const next = await this.#publish(
+        identity,
+        document,
+        this.#listed(document, registry, itemId),
+        request.digest,
+        undefined,
+        authorize,
+      );
       return await this.#published(next, identity, findRegistry(next, registryId), itemId);
     });
   }
@@ -884,11 +925,22 @@ export class SharedRegistryService {
    * A new version of a shared item, which every registry that lists it live serves from now on, each rising a
    * revision in the one write. Only if the source still hashes to `digest`.
    */
-  publishItemVersion(itemId: string, request: { readonly digest: string }): Promise<PublishedSharedItem> {
+  publishItemVersion(
+    itemId: string,
+    request: { readonly digest: string },
+    authorize?: PluginAuthorization,
+  ): Promise<PublishedSharedItem> {
     return this.#serially(async () => {
       const identity = await this.#identity();
       const document = await this.#writable();
-      const next = await this.#publish(identity, document, { item: findItem(document, itemId) }, request.digest);
+      const next = await this.#publish(
+        identity,
+        document,
+        { item: findItem(document, itemId) },
+        request.digest,
+        undefined,
+        authorize,
+      );
       const stored = itemOf(next, itemId);
       const current = currentVersion(stored);
       return {
@@ -912,10 +964,14 @@ export class SharedRegistryService {
   makeCurrent(
     itemId: string,
     request: { readonly version: number; readonly from: number },
+    authorize?: PluginAuthorization,
   ): Promise<PublishedSharedItem> {
     return this.#serially(async () => {
       const identity = await this.#identity();
       const document = await this.#writable();
+      const item = findItem(document, itemId);
+      const target = this.#versionOfItem(item, request.version);
+      authorizePlugin(await this.#sharedCopy(item, target), itemId, target.contentDigest, authorize);
       const next = withCurrentVersion(document, itemId, request.version, request.from, instant(this.deps.now()));
       await this.#commit(next);
       const stored = itemOf(next, itemId);
@@ -966,10 +1022,17 @@ export class SharedRegistryService {
     listed: { readonly item: StoredSharedItem; readonly entry?: RegistryEntry },
     digest: string,
     candidate?: Prepared,
+    authorize?: PluginAuthorization,
   ): Promise<RegistryDocument> {
     const { item } = listed;
     const prepared = candidate ?? (await this.#prepare(listed));
     await this.#bind(identity, prepared, digest);
+    authorizePlugin(
+      freezeItem(this.#input(identity, NORMALISED_REGISTRY_ID, prepared, item.itemId, prepared.version)),
+      item.itemId,
+      digest,
+      authorize,
+    );
     const version = await this.#version(
       identity,
       NORMALISED_REGISTRY_ID,
@@ -1019,11 +1082,19 @@ export class SharedRegistryService {
 
   // ── Export ─────────────────────────────────────────────────────────────────────────────────────
 
-  exportRegistry(registryId: string, request: ExportRegistryRequest): Promise<SharedRegistryFile> {
-    return this.#serially(() => this.#export(registryId, request));
+  exportRegistry(
+    registryId: string,
+    request: ExportRegistryRequest,
+    authorize?: PluginAuthorization,
+  ): Promise<SharedRegistryFile> {
+    return this.#serially(() => this.#export(registryId, request, authorize));
   }
 
-  async #export(registryId: string, request: ExportRegistryRequest): Promise<SharedRegistryFile> {
+  async #export(
+    registryId: string,
+    request: ExportRegistryRequest,
+    authorize?: PluginAuthorization,
+  ): Promise<SharedRegistryFile> {
     const identity = await this.#identity();
     const document = await this.#writable();
     const registry = findRegistry(document, registryId);
@@ -1047,6 +1118,20 @@ export class SharedRegistryService {
         const item = itemOf(document, entry.itemId);
         items.push(await this.#frozen(registry.id, item, currentVersion(item)));
       }
+    const plugins = items.filter(holdsPlugin);
+    if (plugins.length > 0) {
+      const preview = await canonicalOrRefuse(this.deps.crypto, {
+        registryId,
+        revision: registry.revision,
+        items: await Promise.all(
+          plugins.map(async item => ({
+            id: item.itemId,
+            digest: (await canonicalOrRefuse(this.deps.crypto, item)).digest,
+          })),
+        ),
+      });
+      authorizePlugin(plugins[0]!, registryId, preview.digest, authorize);
+    }
     const signed = await this.#signedManifest(document, identity, registry);
     const parsed = SharedRegistryFileSchema.safeParse({
       format: SHARED_REGISTRY_FILE_FORMAT,

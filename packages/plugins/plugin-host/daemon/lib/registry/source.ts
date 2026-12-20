@@ -1,11 +1,9 @@
-import {
-  holdsCredential,
-  type RegistryPartProvider,
-  type RegistryApprovedPart,
-} from '@ferretry/plugin-registry/contract';
+import { holdsCredential, type RegistryPartProvider } from '@ferretry/plugin-registry/contract';
 import { PluginHostIdSchema, type PluginPackage } from '../../../contract/index.ts';
 import { contentHash, utf8Text, CODE_INPUT } from '../files.ts';
+import { builtinModule } from '../build-check.ts';
 import type { SourceFolders, ApprovedCopies, ApprovalRecord } from '../ports.ts';
+import type { PluginOrigins } from './ports.ts';
 import {
   checkedPluginPackage,
   privatePluginPath,
@@ -18,7 +16,7 @@ interface ApprovedSourceDeps extends PackageChecks {
   readonly folders: SourceFolders;
   readonly copies: ApprovedCopies;
   readonly approvals: ApprovalRecord;
-  readonly installed: (id: string) => Promise<RegistryApprovedPart | undefined>;
+  readonly origins: PluginOrigins;
   readonly imports: (path: string, content: string) => readonly string[];
 }
 
@@ -44,11 +42,9 @@ export async function approvedPluginSource(
 ): ReturnType<NonNullable<RegistryPartProvider['source']>> {
   if (!PluginHostIdSchema.safeParse(id).success) return refusePlugin('Name a locally added plugin id.');
   if ((await deps.context(id)).inTreeIds.has(id)) return refusePlugin(`${id}: built-in plugins cannot be republished.`);
-  const installed = await deps.installed(id);
-  if (installed !== undefined)
-    return refusePlugin(
-      `${id}: this plugin came from ${installed.provenance.source === 'registry' ? installed.provenance.registryName : installed.provenance.namespace}. Share its original source instead.`,
-    );
+  const origin = (await deps.origins.all())[id];
+  if (origin !== undefined)
+    return refusePlugin(`This plugin came from ${origin.publisher}. You can only publish plugins you made.`);
   const approved = (await deps.approvals.all())[id];
   const editable = await deps.folders.read(id);
   if (
@@ -97,14 +93,14 @@ export async function approvedPluginSource(
   const names = new Set(files.map(file => file.path));
   for (const file of files) {
     await deps.pause();
-    if (file.encoding !== 'text' || !CODE_INPUT.test(file.path) || !/\.[cm]?[jt]sx?$/iu.test(file.path)) continue;
+    if (file.encoding !== 'text' || !CODE_INPUT.test(file.path)) continue;
     for (const specifier of deps.imports(file.path, file.content)) {
       if (
         file.path === 'manifest.ts' &&
         (specifier === '@ferretry/kernel/manifest' || specifier === '@ferretry/kernel')
       )
         continue;
-      if (specifier.startsWith('node:') || specifier === 'bun' || specifier.startsWith('bun:')) continue;
+      if (builtinModule(specifier)) continue;
       if (specifier.startsWith('.') && carriedImport(file.path, specifier, names)) continue;
       return refusePlugin(
         `${file.path}: import ${JSON.stringify(specifier)} is not carried by this plugin. Bundle it first.`,

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { approvedPluginSource } from '../../daemon/lib/registry/source.ts';
 import { sourceImports } from '../../daemon/adapters/source-imports.ts';
-import { registryRig, partOf, provenance, target } from './registry-support.ts';
+import { registryRig, provenance, target } from './registry-support.ts';
 import { files, manifestText } from './support.ts';
 
 async function local(extra: Record<string, string> = {}) {
@@ -16,6 +16,32 @@ async function local(extra: Record<string, string> = {}) {
   const read = () => approvedPluginSource('standup', { ...rig, folders: rig.source, imports: sourceImports });
   return { ...rig, read };
 }
+
+test('an install interrupted before its receipt commits remains foreign after approval and editing', async () => {
+  const rig = registryRig();
+  await rig.install(); // No approvedReader is wired: this models the missing ledger commit after the folder lands.
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  const read = () => approvedPluginSource('standup', { ...rig, folders: rig.source, imports: sourceImports });
+  await expect(read()).rejects.toThrow('This plugin came from Publisher. You can only publish plugins you made.');
+  rig.edit('note.txt', new TextEncoder().encode('my changes'));
+  await expect(read()).rejects.toThrow('This plugin came from Publisher. You can only publish plugins you made.');
+  await rig.host.stop();
+});
+
+test.each(['node:unknown-module', 'bun:unknown-module'])('refuses the nonexistent builtin %s', async specifier => {
+  const rig = await local({ 'daemon/index.ts': `import value from '${specifier}'; export default value;` });
+  await expect(rig.read()).rejects.toThrow('Bundle it first');
+  await rig.host.stop();
+});
+
+test.each(['json', 'toml'])('checks carried %s code inputs with the same import parser', async extension => {
+  const rig = await local({
+    'daemon/index.ts': `import value from './code.${extension}' with { type: 'ts' }; export default value;`,
+    [`daemon/code.${extension}`]: "import value from 'not-carried'; export default value;",
+  });
+  await expect(rig.read()).rejects.toThrow('Bundle it first');
+  await rig.host.stop();
+});
 
 test('publishes only the approved snapshot, names every omission, and warns beside files holding personal paths and suspect words', async () => {
   const rig = await local({
@@ -52,20 +78,15 @@ test('refuses unapproved, built-in, downloaded, missing and changed approved sou
       approvedPluginSource(id, { ...empty, folders: empty.source, imports: sourceImports }),
     ).rejects.toThrow();
   const rig = await local();
-  rig.provider.approvedReader!(async () => [
-    { installId: `cin_${'A'.repeat(22)}`, part: partOf(), target, provenance },
-  ]);
-  await expect(rig.read()).rejects.toThrow('original source');
-  rig.provider.approvedReader!(async () => [
-    {
-      installId: `cin_${'A'.repeat(22)}`,
-      part: partOf(),
-      target,
-      provenance: { ...provenance, source: 'public', namespace: 'Original source' } as never,
-    },
-  ]);
-  await expect(rig.read()).rejects.toThrow('Original source');
-  rig.provider.approvedReader!(async () => []);
+  await rig.origins.set({
+    id: 'standup',
+    publisher: 'Publisher',
+    item: provenance.itemId,
+    version: 1,
+    digest: provenance.digest,
+  });
+  await expect(rig.read()).rejects.toThrow('This plugin came from Publisher');
+  await rig.origins.delete('standup');
   const key = `standup/${rig.approvals.record.standup!.hash}`;
   rig.copies.copies.set(key, files({ 'manifest.ts': 'changed' }));
   await expect(rig.read()).rejects.toThrow('approved copy changed');

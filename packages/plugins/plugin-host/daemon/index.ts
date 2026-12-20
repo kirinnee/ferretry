@@ -125,6 +125,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         origins,
         source: async id =>
           await approvedPluginSource(id, {
+            origins,
             folders,
             copies,
             approvals,
@@ -137,7 +138,6 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
               reservedSegments: new Set(kernel.plugins.claimedSegments()),
               hasApprovedVersion: false,
             }),
-            installed: async name => await registry.installed(name),
           }),
         folders: installFolders,
         approvals,

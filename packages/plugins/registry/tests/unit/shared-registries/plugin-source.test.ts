@@ -37,6 +37,18 @@ function sourceProvider() {
   };
 }
 
+test('plugin publication refuses without a fresh owner authorization before writing', async () => {
+  const source = sourceProvider();
+  const subject = await rig({ parts: () => source.provider });
+  const registry = await subject.service.create({ name: 'Team' });
+  const request = { source: { kind: 'plugin' as const, plugin: 'standup' } };
+  const preview = await subject.service.previewItem(registry.id, request);
+  await expect(subject.service.addItem(registry.id, { ...request, digest: preview.digest })).rejects.toThrow(
+    'fresh passkey',
+  );
+  expect((await subject.service.list()).registries[0]?.items).toEqual([]);
+});
+
 test('an approved plugin publishes and exports through the existing signed registry, updates the same name, and freezes no mutable source', async () => {
   const source = sourceProvider();
   const subject = await rig({ parts: () => source.provider });
@@ -45,21 +57,28 @@ test('an approved plugin publishes and exports through the existing signed regis
   const first = await subject.service.previewItem(registry.id, request);
   expect(first.kind).toBe('plugin');
   expect(first.review.find(entry => entry.label === 'daemon/index.ts')?.text).toBe('export default {};\n');
-  const item = await subject.service.addItem(registry.id, { ...request, digest: first.digest });
-  const one = await subject.service.exportRegistry(registry.id, {});
+  const proof = (id: string, digest: string) => {
+    expect(id.length).toBeGreaterThan(0);
+    expect(digest).toMatch(/^sha256:/u);
+  };
+  const item = await subject.service.addItem(registry.id, { ...request, digest: first.digest }, proof);
+  await expect(subject.service.exportRegistry(registry.id, {})).rejects.toThrow('fresh passkey');
+  const one = await subject.service.exportRegistry(registry.id, {}, proof);
   expect(one.items[0]?.kind).toBe('plugin');
   if (one.items[0]?.kind !== 'plugin') throw new Error('expected plugin');
   expect(one.items[0].package.source).toMatchObject({ registryId: registry.id, itemId: item.itemId, version: 1 });
   const unchanged = await subject.service.previewItem(registry.id, request);
   expect(unchanged.sameAsCurrent).toBe(true);
-  expect((await subject.service.addItem(registry.id, { ...request, digest: unchanged.digest })).itemVersion).toBe(1);
+  expect(
+    (await subject.service.addItem(registry.id, { ...request, digest: unchanged.digest }, proof)).itemVersion,
+  ).toBe(1);
   source.edit();
   const next = await subject.service.previewItem(registry.id, request);
   expect(next.version).toBe(2);
   expect(next.updateNotice).toContain('version 2');
   expect(next.changes?.entries.length).toBeGreaterThan(0);
-  await subject.service.addItem(registry.id, { ...request, digest: next.digest });
-  const exported = await subject.service.exportRegistry(registry.id, {});
+  await subject.service.addItem(registry.id, { ...request, digest: next.digest }, proof);
+  const exported = await subject.service.exportRegistry(registry.id, {}, proof);
   expect(exported.items[0]?.itemVersion).toBe(2);
   expect(JSON.stringify(one)).not.toContain('changed: true');
   expect(JSON.stringify(await subject.service.list())).not.toContain('export default');
@@ -80,9 +99,9 @@ test('a new approval between review and publish invalidates the review, and a mi
     'changed since you previewed',
   );
   const current = await subject.service.previewItem(registry.id, request);
-  await subject.service.addItem(registry.id, { ...request, digest: current.digest });
+  await subject.service.addItem(registry.id, { ...request, digest: current.digest }, () => {});
   on = false;
-  await expect(subject.service.exportRegistry(registry.id, {})).rejects.toThrow('Plugin Host');
+  await expect(subject.service.exportRegistry(registry.id, {}, () => {})).rejects.toThrow('Plugin Host');
 });
 
 test('the owning provider’s named refusal crosses the publisher boundary as source_refused', async () => {

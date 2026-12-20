@@ -9,6 +9,7 @@ import { AdmissionPort, GatePort } from '@ferretry/core-gate/contract';
 import {
   FakeGate,
   ownerStandingWithPasskey,
+  ownerStanding,
   StandInAdmission,
   ferretStanding,
 } from '@ferretry/core-gate/contract/testing';
@@ -141,6 +142,9 @@ async function machine() {
     asFerret: (yes: boolean) => {
       standing = yes ? ferretStanding('F123' as never) : ownerStandingWithPasskey();
     },
+    withoutProof: () => {
+      standing = ownerStanding();
+    },
   };
 }
 
@@ -162,7 +166,15 @@ test('added → approved → published → exported → installed on a second ma
     }),
   ).rejects.toThrow('403');
   publisher.asFerret(false);
+  publisher.withoutProof();
+  await expect(publisher.run('registry add', ['Team'], { plugin: 'standup', yes: true, json: true })).rejects.toThrow();
+  publisher.asFerret(false);
   const first = JSON.parse(await publisher.run('registry add', ['Team'], { plugin: 'standup', yes: true, json: true }));
+  publisher.withoutProof();
+  await expect(
+    publisher.client.call('POST /v1/registries/:id/export', { params: { id: registry.id }, body: {} }),
+  ).rejects.toThrow('403');
+  publisher.asFerret(false);
   const file1 = join(publisher.folder, 'standup-v1.registry.json');
   await publisher.run('registry export', ['Team'], { yes: true, json: true, out: file1 });
   const frozenFirst = await readFile(file1, 'utf8');
@@ -190,7 +202,7 @@ test('added → approved → published → exported → installed on a second ma
       params: { id: JSON.parse(await recipient.run('registry create', ['Mine'], { json: true })).id },
       body: { source: { kind: 'plugin', plugin: 'standup' } },
     }),
-  ).rejects.toThrow('original source');
+  ).rejects.toThrow('You can only publish plugins you made');
   const folder = join(publisher.home, 'plugins/standup');
   const manifestText = await readFile(join(folder, 'manifest.ts'), 'utf8');
   await writeFile(join(folder, 'manifest.ts'), manifestText.replace("version: '0.1.0'", "version: '0.2.0'"));
