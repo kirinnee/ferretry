@@ -6,7 +6,7 @@ import { SerialQueue } from './serial-queue.ts';
  * `expired`: gone.
  */
 type OverruleState = 'refused' | 'masked' | 'allowed' | 'used' | 'pressed' | 'expired';
-export interface CommandRefusal {
+interface CommandRefusal {
   readonly ferret: string;
   readonly launch: string;
   readonly digest: string;
