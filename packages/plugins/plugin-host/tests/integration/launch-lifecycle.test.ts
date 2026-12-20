@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { chmodSync, writeFileSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildHandle, SpawnPort } from '@ferretry/kernel/contract';
@@ -106,6 +106,8 @@ export default { routes: { 'GET /v1/standup/hello': () => ({ text: ${JSON.string
   };
   return {
     folder,
+    root,
+    spawn,
     copies,
     approvals,
     bundler,
@@ -120,6 +122,54 @@ export default { routes: { 'GET /v1/standup/hello': () => ({ text: ${JSON.string
     },
   };
 }
+
+test('a writing child gets a fresh cwd on crash recovery and daemon restart, and old folders are reclaimed', async () => {
+  const f = await fixture();
+  const cwdLog = join(f.folder, 'cwds');
+  const bytes = new TextEncoder().encode(`import { appendFileSync, writeFileSync } from 'node:fs';
+writeFileSync('ordinary-plugin-output', 'written');
+appendFileSync(${JSON.stringify(cwdLog)}, process.cwd() + '\\n');
+export default {};`);
+  f.bundler.build = async () => ({ ok: true, bytes });
+  const hash = await f.approve();
+  const first = (await readFile(cwdLog, 'utf8')).trim();
+  expect(await readFile(join(first, 'ordinary-plugin-output'), 'utf8')).toBe('written');
+  f.children[0]!.kill('SIGKILL');
+  await until(() => f.children.length === 2 && f.processes.status('standup').running !== undefined);
+  const second = (await readFile(cwdLog, 'utf8')).trim().split('\n')[1]!;
+  expect(second).not.toBe(first);
+  await until(async () => (await stat(first).catch(() => undefined)) === undefined);
+  await f.host.stop();
+  await until(async () => (await stat(second).catch(() => undefined)) === undefined);
+
+  // Simulate a daemon crash leaving a dirty lease on disk, then construct the next daemon's runtime.
+  const abandoned = await new RuntimePrograms(f.root).paths();
+  await writeFile(join(abandoned.cwd, 'left-behind'), 'written');
+  const programs = new RuntimePrograms(f.root);
+  await programs.prepare();
+  expect(await stat(abandoned.cwd).catch(() => undefined)).toBeUndefined();
+  const restarted = new Supervisor({
+    launcher: new BunLauncher(f.spawn, programs, systemClock()),
+    clock: systemClock(),
+    log: quietLog,
+    changed: () => {},
+    parked: () => {},
+  });
+  cleanups.push(async () => await restarted.stopAll());
+  await restarted.activate({
+    id: 'standup',
+    version: '1.0.0',
+    hash,
+    cwd: abandoned.cwd,
+    entry: f.copies.builtPath('standup', hash, 'daemon'),
+    load: async () => bytes,
+  });
+  expect(restarted.status('standup').running?.hash).toBe(hash);
+  const third = (await readFile(cwdLog, 'utf8')).trim().split('\n')[2]!;
+  expect(new Set([first, second, third]).size).toBe(3);
+  await restarted.stopAll();
+  await until(async () => (await stat(third).catch(() => undefined)) === undefined);
+});
 
 test.each(['boot', 'swap', 'retry'] as const)(
   'the %s launch runs the checked snapshot even if the file changes before spawn',

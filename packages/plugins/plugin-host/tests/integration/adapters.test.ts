@@ -279,13 +279,17 @@ describe('the host programs', () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const programs = new RuntimePrograms(root);
     const [first, second] = [await programs.paths(), await programs.paths()];
-    expect(second).toBe(first);
+    expect(second.cwd).not.toBe(first.cwd);
     expect(Object.keys(first)).toEqual(['child', 'cwd']);
     expect(first.child).toContain("send({ t: 'ready' })");
-    expect(first.cwd.endsWith('runtime/empty')).toBe(true);
+    expect(first.cwd).toContain('/runtime/launches/');
     expect(await root.entries(first.cwd)).toEqual([]);
     await writeFile(join(first.cwd, 'planted'), 'unapproved');
-    await expect(programs.paths()).rejects.toThrow('working folder must be empty');
+    expect(await root.entries((await programs.paths()).cwd)).toEqual([]);
+    await programs.release(first.cwd);
+    expect(await stat(first.cwd).catch(() => undefined)).toBeUndefined();
+    await new RuntimePrograms(root).prepare();
+    expect(await stat(second.cwd).catch(() => undefined)).toBeUndefined();
   });
 });
 
@@ -418,6 +422,33 @@ describe('the process channel', () => {
 });
 
 describe('the launcher', () => {
+  test.each(['approval', 'spawn'] as const)('a failure at %s reclaims a folder with no child', async stage => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const spawn = {
+      start: () => {
+        throw new Error('spawn refused');
+      },
+    } as unknown as SpawnPort;
+    const load = async () => {
+      if (stage === 'approval') throw new Error('approval refused');
+      return new Uint8Array();
+    };
+    await expect(
+      new BunLauncher(spawn, new RuntimePrograms(root), new TestClock()).start(
+        {
+          id: 'standup',
+          version: '1',
+          hash: 'a',
+          entry: '/approved/entry.js',
+          cwd: '/approved' as FencedPath,
+          load,
+        },
+        load,
+      ),
+    ).rejects.toThrow(`${stage} refused`);
+    expect(await root.entries(fenced(root, 'runtime/launches'))).toEqual([]);
+  });
+
   test('a failed snapshot handoff ends the owned group and refuses the launch', async () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const child = fakeChild();
@@ -476,7 +507,7 @@ describe('the launcher', () => {
         '--eval',
         expect.stringContaining("send({ t: 'ready' })"),
       ],
-      options: { cwd: expect.stringContaining('/runtime/empty'), sealed: true, ownGroup: true },
+      options: { cwd: expect.stringContaining('/runtime/launches/'), sealed: true, ownGroup: true },
     });
     expect(started[0]!.args.some(arg => /^(?:--preload|--env-file=|--require|--import)/u.test(arg))).toBe(false);
     expect(channel).toBeInstanceOf(StdioChannel);

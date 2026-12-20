@@ -1,4 +1,5 @@
 import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
+import { randomUUID } from 'node:crypto';
 import { CHILD_PROGRAM } from '../programs/child-main.ts';
 import { fenced } from './roots.ts';
 
@@ -13,20 +14,29 @@ export interface ProgramPaths {
  * daemon; explicit null runtime configs also prevent files in that folder or any ancestor from influencing startup.
  */
 export class RuntimePrograms {
-  #written: Promise<ProgramPaths> | undefined;
+  #prepared: Promise<void> | undefined;
   constructor(private readonly root: RootHandle) {}
 
-  async paths(): Promise<ProgramPaths> {
-    this.#written ??= this.#write();
-    const program = await this.#written;
-    if ((await this.root.entries(program.cwd, { strict: true })).length !== 0)
-      throw new Error('the plugin host working folder must be empty');
-    return program;
+  prepare(): Promise<void> {
+    this.#prepared ??= this.#sweep();
+    return this.#prepared;
   }
 
-  async #write(): Promise<ProgramPaths> {
-    const cwd = fenced(this.root, 'runtime/empty');
+  async #sweep(): Promise<void> {
+    const base = fenced(this.root, 'runtime/launches');
+    await this.root.makeDirectory(base);
+    for (const entry of await this.root.entries(base, { strict: true }))
+      await this.root.remove(fenced(this.root, `runtime/launches/${entry.name}`));
+  }
+
+  async paths(): Promise<ProgramPaths> {
+    await this.prepare();
+    const cwd = fenced(this.root, `runtime/launches/${randomUUID()}`);
     await this.root.makeDirectory(cwd);
     return { child: CHILD_PROGRAM, cwd };
+  }
+
+  async release(cwd: FencedPath): Promise<void> {
+    await this.root.remove(cwd);
   }
 }

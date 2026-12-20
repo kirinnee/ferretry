@@ -23,6 +23,7 @@ export class StdioChannel implements PluginChannel {
   constructor(
     private readonly handle: ChildHandle,
     clock: Pick<Clock, 'after'>,
+    onEnded?: () => Promise<void>,
   ) {
     const out = this.#read(handle.stdout, line => {
       const message = parseChildLine(line);
@@ -42,6 +43,8 @@ export class StdioChannel implements PluginChannel {
       this.#closed = true;
       // Cancellation may itself wait for a pipe; it cannot delay the lifecycle notification.
       for (const reader of this.#readers) void reader.cancel().catch(() => undefined);
+      // The leader has exited and close() has ended its owned group before its private cwd is reclaimed.
+      void onEnded?.().catch(() => undefined);
       this.#listener?.closed(
         code === null ? 'the process was stopped' : `the process exited with code ${String(code)}`,
       );
