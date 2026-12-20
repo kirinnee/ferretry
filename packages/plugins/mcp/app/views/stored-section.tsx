@@ -3,7 +3,7 @@
  * it would run, in full, and who should get it; nothing is turned on until the button under both. A link
  * (`?stored=<name>`) scrolls to its row and opens nothing.
  */
-import { Button } from '@ferretry/app/ui';
+import { Button, revealHidden } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { McpStoredList, McpStoredServer } from '../../contract/stored.ts';
 import { type McpClient, setStoredMcpServer } from '../lib/client.ts';
@@ -86,7 +86,7 @@ function StoredRow({
       <div className="fy-mcp-stored-head">
         <div className="min-w-0">
           <p className="fy-mcp-stored-name">{server.name}</p>
-          {server.origin === undefined ? null : <p className="fy-mcp-stored-quiet">{server.origin}</p>}
+          {server.origin === undefined ? null : <p className="fy-mcp-stored-quiet">{revealHidden(server.origin)}</p>}
         </div>
         {!canChange || open || server.blocked !== undefined ? null : (
           <Button size="sm" onClick={() => setOpen(true)} data-mcp-turn-on={server.name}>

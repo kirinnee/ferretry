@@ -3,6 +3,10 @@ import type { RegistryInstallTarget, RegistryProvenance, RegistryInstallWarning 
 import type { RegistryInstallRecord, RegistryInstallState } from './store.ts';
 import { RegistryInstallRefusalError } from './ports.ts';
 
+/** A signer being familiar never implies a registry pin for a download. */
+export const previewPublisher = (origin: RegistryProvenance, firstSeen: boolean) =>
+  origin.source === 'public' ? undefined : { daemonId: origin.publisher, name: origin.publisherName, firstSeen };
+
 const sameTarget = (left: RegistryInstallTarget, right: RegistryInstallTarget): boolean =>
   left.scope === 'machine'
     ? right.scope === 'machine'
@@ -25,6 +29,41 @@ export function judgeProvenance(
   readonly warnings: readonly RegistryInstallWarning[];
   readonly firstSeen: boolean;
 } {
+  if (provenance.source === 'link') {
+    const replaces = state.installs.find(
+      install =>
+        install.provenance.source === 'link' &&
+        install.provenance.publisher === provenance.publisher &&
+        install.provenance.itemId === provenance.itemId &&
+        sameTarget(install.target, target),
+    );
+    if (
+      replaces !== undefined &&
+      (replaces.provenance.kind !== provenance.kind || replaces.provenance.name !== provenance.name)
+    )
+      refuse(
+        'registry_install_conflict',
+        'An installed copy cannot change its kind or installed name; remove the earlier install first.',
+      );
+    const older = replaces?.provenance.source === 'link' && provenance.version < replaces.provenance.version;
+    if (older && !allowOlder)
+      refuse(
+        'registry_downgrade',
+        'A newer version is installed here. Review this older copy before choosing to replace it.',
+      );
+    return {
+      replaces,
+      warnings: older
+        ? [
+            {
+              code: 'older-version',
+              text: `This is version ${provenance.version}; a newer version is installed here now.`,
+            },
+          ]
+        : [],
+      firstSeen: state.publishers[provenance.publisher] === undefined,
+    };
+  }
   if (provenance.source === 'public') {
     const replaces = state.installs.find(
       install =>
@@ -95,7 +134,16 @@ export function rememberOrigin(
   revision: number,
   installedAt: string,
 ) {
-  return provenance.source === 'public'
+  if (provenance.source === 'link')
+    return {
+      publishers: {
+        ...state.publishers,
+        [provenance.publisher]: state.publishers[provenance.publisher] ?? installedAt,
+      },
+      pins: state.pins,
+      revisions: state.revisions,
+    };
+  return provenance.source !== 'registry'
     ? { publishers: state.publishers, pins: state.pins, revisions: state.revisions }
     : {
         publishers: {

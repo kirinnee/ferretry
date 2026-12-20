@@ -265,6 +265,7 @@ class FakeFleet {
   constructor(private readonly assets: FakeFolders) {}
 
   readonly api: RegistryInstallServiceDeps['fleet'] = {
+    mcpUse: async () => ({ everywhere: false, profiles: [] }),
     runtimes: async () =>
       ({
         format: 'version-2',

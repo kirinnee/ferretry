@@ -20,7 +20,8 @@
  */
 import { posix } from 'node:path';
 import type { RegistryPartInstalls } from './parts.ts';
-import { judgeProvenance, rememberOrigin } from './provenance.ts';
+import { judgeProvenance, rememberOrigin, previewPublisher } from './provenance.ts';
+import { reviewMcpUse, checkMcpUse, runtimeInstallNotes } from './mcp-use.ts';
 import { removalNotes } from './removal-notes.ts';
 import { runtimeInstallChange } from './runtime-change.ts';
 import { priorComponentOrigins } from './component-origin.ts';
@@ -103,6 +104,9 @@ import {
   withPref,
 } from './prefs.ts';
 import { RegistryPreviews, type HeldPreview } from './previews.ts';
+import { RegistryOpenedLinks } from './opened-links.ts';
+import type { RegistryLinkOpenRequest, RegistryLinkOpened, RegistryLinkInstallPreviewRequest } from '../boundary.ts';
+import { provenanceVersion } from '../../../contract/wire/provenance-words.ts';
 import {
   RegistryInstallRefusalError,
   type ProjectSkillFiles,
@@ -138,7 +142,7 @@ export interface RegistryInstallServiceDeps {
   readonly runtimeSkills: RuntimeSkillAssets;
   readonly fleet: Pick<
     ItemRuntime,
-    'runtimes' | 'profiles' | 'storedComponent' | 'propose' | 'apply' | 'installRegistryItem'
+    'runtimes' | 'profiles' | 'storedComponent' | 'propose' | 'apply' | 'installRegistryItem' | 'mcpUse'
   >;
   /** The NAMES of the secrets this machine holds. Never a value. */
   secretNames(): Promise<ReadonlySet<string>>;
@@ -223,6 +227,7 @@ const UNBOUND_NOTE = (placeholder: string): string =>
 
 export class RegistryInstallService {
   readonly #previews: RegistryPreviews;
+  readonly #openedLinks: RegistryOpenedLinks;
   /** Applies and removes take turns: each reads the state, writes files, and writes the state back. */
   #turn: Promise<unknown> = Promise.resolve();
 
@@ -231,6 +236,7 @@ export class RegistryInstallService {
     previews: RegistryPreviews = new RegistryPreviews(REGISTRY_INSTALL_PREVIEW_TTL_SECONDS * 1000),
   ) {
     this.#previews = previews;
+    this.#openedLinks = new RegistryOpenedLinks(deps);
   }
 
   /** The live committed source; reading it never exposes a provider's staged writes. */
@@ -392,6 +398,25 @@ export class RegistryInstallService {
     return await this.deps.publicReader.open(locator);
   }
 
+  openLink(request: RegistryLinkOpenRequest, caller: RegistryCaller): Promise<RegistryLinkOpened> {
+    return this.#openedLinks.open(request, caller.id);
+  }
+
+  async resumeLink(openedId: string, caller: RegistryCaller): Promise<RegistryLinkOpened> {
+    return this.#openedLinks.get(openedId, caller.id).view;
+  }
+
+  async previewLink(
+    scope: RegistryInstallScope,
+    request: RegistryLinkInstallPreviewRequest,
+    caller: RegistryCaller,
+  ): Promise<RegistryInstallPreview> {
+    const held = this.#openedLinks.get(request.openedId, caller.id);
+    return await this.#preparePreview(scope, request, caller, held.bundle.item, held.provenance, 0, {
+      expiresAt: held.expiresAt,
+    });
+  }
+
   async #preparePreview(
     scope: RegistryInstallScope,
     request: Pick<RegistryInstallPreviewRequest, 'target' | 'replaceEdited' | 'allowOlder'>,
@@ -403,6 +428,7 @@ export class RegistryInstallService {
       readonly fetchedFrom?: string;
       readonly review?: readonly RegistryReviewEntry[];
       readonly queryOmitted?: true;
+      readonly expiresAt?: number;
     },
   ): Promise<RegistryInstallPreview> {
     const fetched = publicDoor?.fetchedFrom === undefined ? undefined : sourceAddress(publicDoor.fetchedFrom);
@@ -436,6 +462,8 @@ export class RegistryInstallService {
         `Edited on this machine since it was installed: ${editedWords(editedNow)}. Nothing was replaced. Look at what changes, then replace your edits or keep them.`,
       );
     const changes = replaces === undefined ? undefined : await this.#changes(replaces, item, resolved, reading);
+    const mcpUse = await reviewMcpUse(this.deps.fleet, item, target, replaces !== undefined, publicDoor !== undefined);
+    const publisher = previewPublisher(provenance, judged.firstSeen);
     const parts =
       item.kind === 'tool' || item.kind === 'plugin'
         ? await this.#parts().preview(item.package.parts, target, replaces?.parts)
@@ -456,7 +484,8 @@ export class RegistryInstallService {
     const held = caller.mayListSecrets ? await this.deps.secretNames() : undefined;
     const now = this.deps.now();
     const previewId = this.deps.mint('cip') as HeldPreview['previewId'];
-    const expiresAt = now + REGISTRY_INSTALL_PREVIEW_TTL_SECONDS * 1000;
+    const expiresAt = Math.min(now + REGISTRY_INSTALL_PREVIEW_TTL_SECONDS * 1000, publicDoor?.expiresAt ?? Infinity);
+    if (expiresAt <= now) return refuse('registry_preview_expired', 'The review ended. Ask for a new link.');
     this.#previews.put(
       {
         previewId,
@@ -467,6 +496,7 @@ export class RegistryInstallService {
         provenance,
         revision,
         ...(publicDoor === undefined ? {} : { publicDoor: true }),
+        ...(mcpUse === undefined ? {} : { mcpUse }),
         target,
         allowOlder,
         placeholders,
@@ -480,9 +510,8 @@ export class RegistryInstallService {
       previewId,
       expiresAt: new Date(expiresAt).toISOString(),
       provenance,
-      ...(provenance.source === 'registry'
-        ? { publisher: { daemonId: provenance.publisher, name: provenance.publisherName, firstSeen: judged.firstSeen } }
-        : {}),
+      ...(publisher === undefined ? {} : { publisher }),
+      ...(mcpUse === undefined ? {} : { mcpUse }),
       target,
       destination: resolved.destination.words,
       review: [
@@ -515,8 +544,7 @@ export class RegistryInstallService {
         : {
             replaces: {
               installId: replaces.installId,
-              version:
-                replaces.provenance.source === 'registry' ? replaces.provenance.version : replaces.provenance.revision,
+              version: provenanceVersion(replaces.provenance),
             },
           }),
       ...(changes === undefined ? {} : { changes }),
@@ -964,7 +992,7 @@ export class RegistryInstallService {
     if (holder !== undefined && holder !== replaces)
       refuse(
         'registry_install_conflict',
-        `${resolved.destination.words} already holds ${holder.provenance.name} from ${holder.provenance.source === 'registry' ? `${holder.provenance.publisherName}'s ${holder.provenance.registryName}` : new URL(holder.provenance.url).hostname}. Remove that first (install ${holder.installId}).`,
+        `${resolved.destination.words} already holds ${holder.provenance.name} from ${holder.provenance.source === 'registry' ? `${holder.provenance.publisherName}'s ${holder.provenance.registryName}` : holder.provenance.source === 'link' ? 'a signed download link' : new URL(holder.provenance.url).hostname}. Remove that first (install ${holder.installId}).`,
       );
     if (item.kind === 'tool' || item.kind === 'plugin') return { replaces, reading: undefined, edited: NO_EDITS };
     const root = resolved.root as string;
@@ -1340,7 +1368,11 @@ export class RegistryInstallService {
       replace: replaces !== undefined,
     };
     const change = runtimeInstallChange(base, component, target);
-    const { component: stored } = await this.deps.fleet.installRegistryItem(change, governance);
+    await checkMcpUse(this.deps.fleet, item.name, held.mcpUse, replaces !== undefined);
+    const { component: stored } = await this.deps.fleet.installRegistryItem(
+      { ...change, ...(held.mcpUse === undefined ? {} : { reviewedMcpUse: held.mcpUse }) },
+      governance,
+    );
     if (item.kind === 'skill') {
       const next = new Set(item.skill.files.map(file => file.path));
       const reading = verified as SkillFolderReading;
@@ -1361,16 +1393,7 @@ export class RegistryInstallService {
     return {
       componentSha256: await this.#componentHash(stored),
       files: recorded,
-      notes: [
-        ...notes,
-        ...(target.scope === 'runtime'
-          ? [`It is a layer of profile ${target.profile}, so ${target.runtime} gets it the next time it starts.`]
-          : [
-              replaces === undefined
-                ? 'Installed, switched off. Turn it on for a runtime in Settings › MCP.'
-                : 'Updated. Your runtime choices for this server are unchanged.',
-            ]),
-      ],
+      notes: [...notes, ...runtimeInstallNotes(target, held.mcpUse, replaces !== undefined)],
     };
   }
 

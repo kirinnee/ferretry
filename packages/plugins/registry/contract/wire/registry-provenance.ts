@@ -1,6 +1,7 @@
 /** Facts the installer verified. A public origin never claims a publisher identity or a signature. */
 import { z } from 'zod';
 import { DaemonIdSchema } from './foreign.ts';
+import { RegistryLinkIdSchema } from '../wire.ts';
 import {
   RegistryDigestSchema,
   RegistryItemKindSchema,
@@ -56,6 +57,19 @@ const publicOrigin = z.strictObject({
     .optional(),
 });
 
+export const RegistryLinkProvenanceSchema = z.strictObject({
+  source: z.literal('link'),
+  publisher: DaemonIdSchema,
+  publisherName: RegistryLabelSchema,
+  /** Signed owner-side id; the store fetches by bundleId, which is deliberately absent here. */
+  linkId: RegistryLinkIdSchema,
+  itemId: SharedRegistryItemIdSchema,
+  kind: z.enum(['skill', 'mcp']),
+  name: RegistryItemNameSchema,
+  version: z.number().int().min(1),
+  digest: RegistryDigestSchema,
+});
+
 /** Old stored setups omitted this tag; their existing publisher fields still identify a registry origin. */
 export const RegistryProvenanceSchema = z.preprocess(
   value => {
@@ -63,9 +77,10 @@ export const RegistryProvenanceSchema = z.preprocess(
       return { ...value, source: 'registry' };
     return value;
   },
-  z.discriminatedUnion('source', [signed, publicOrigin]),
+  z.discriminatedUnion('source', [signed, publicOrigin, RegistryLinkProvenanceSchema]),
 );
 
 export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
 export type RegistrySignedProvenance = Extract<RegistryProvenance, { source: 'registry' }>;
 export type RegistryPublicProvenance = Extract<RegistryProvenance, { source: 'public' }>;
+export type RegistryLinkProvenance = Extract<RegistryProvenance, { source: 'link' }>;
