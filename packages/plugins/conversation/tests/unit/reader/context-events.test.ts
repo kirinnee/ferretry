@@ -414,3 +414,12 @@ test('the projection warns when a parser note replaced an exact request identity
   expect(page.events[0]).toMatchObject({ requestIdentityUnavailable: true });
   expect(page.events[1]).not.toHaveProperty('requestIdentityUnavailable');
 });
+
+test('an argv command is scrubbed as a whole before exposing its executable', async () => {
+  const { page } = await projecting([
+    at({ kind: 'tool-call', call: { id: 'argv', name: 'Bash', input: { command: ['bun', '--token', SECRET] } } }),
+  ]);
+  expect(page.events[0]).toMatchObject({ tool: 'Bash', target: 'bun' });
+  expect(JSON.stringify(page)).not.toContain(SECRET);
+  expect(JSON.stringify(page)).not.toContain('--token');
+});

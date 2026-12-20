@@ -148,6 +148,15 @@ test('boot repairs a home above the cap in removal batches of 32', async () => {
   expect(w.bursts).toEqual([32, 32, 1]);
 });
 
+test('boot quota repair continues past a refused eviction and preserves the refused file', async () => {
+  const w = world(CONTEXT_FOLD_LIMIT + 2);
+  w.failed.add(name(0));
+  await w.retention.sweep();
+  expect(w.files.size).toBe(CONTEXT_FOLD_LIMIT);
+  expect(w.files.has(name(0))).toBe(true);
+  expect(w.removed).toEqual([name(1), name(2)]);
+});
+
 test('active readers are pinned, and a read arriving during eviction waits then rebuilds', async () => {
   const w = world(CONTEXT_FOLD_LIMIT);
   const pinned = Promise.withResolvers<void>();

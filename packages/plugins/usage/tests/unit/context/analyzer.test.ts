@@ -86,6 +86,28 @@ const turnOf = (seconds: number, messageId: string): ContextEvent[] => [
 const analyze = (analyzer: ContextAnalyzer, root = 'lead', scope: 'pack' | 'self' = 'pack', fresh = false) =>
   analyzer.analyze(id(root), scope, { fresh, mayRead: () => true });
 
+test('an exact-accounting refusal rejects the analysis and releases its working set', async () => {
+  const h = new Harness();
+  h.ferrets = [summary('lead')];
+  h.transcripts.set('lead', {
+    file: 'invented',
+    pages: [[usage(1, { requestIdentityUnavailable: true })]],
+  });
+  let released = false;
+  h.deps.pin = members => {
+    expect(members).toEqual(['lead']);
+    return () => {
+      released = true;
+    };
+  };
+  await expect(analyze(new ContextAnalyzer(h.deps))).rejects.toMatchObject({
+    status: 503,
+    code: 'context_unavailable',
+  });
+  expect(released).toBe(true);
+  expect(h.writes).toEqual([]);
+});
+
 describe('reading a ferret’s transcript into its numbers', () => {
   test('reads page after page to the end, yields between them and keeps the fold for the next time', async () => {
     const h = new Harness();

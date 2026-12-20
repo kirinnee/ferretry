@@ -20,6 +20,18 @@ const run = (events: readonly ContextEvent[], fold: FerretFold = emptyFold()): F
   return fold;
 };
 
+test('a copied compaction resets inherited context without charging a new compaction or turn', () => {
+  const fold = emptyFold();
+  fold.spendFromOffset = 5_000;
+  run([message(1, 'user', 40), compaction(2, { tokensAfter: 100 })], fold);
+  expect(fold.buckets.messages).toBe(100);
+  expect(fold.compactionBetween).toBe(true);
+  run([usage(6, { messageId: 'owned' })], fold);
+  expect(fold.compactions).toEqual([]);
+  expect(fold.totals).toMatchObject({ calls: 1, turns: 1 });
+  expect(fold.sources.messages).toBeGreaterThan(0);
+});
+
 describe('folding a Claude-shaped conversation into turns', () => {
   const fold = run([
     message(0, 'user', 400),
