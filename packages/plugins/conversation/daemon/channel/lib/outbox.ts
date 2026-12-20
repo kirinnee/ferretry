@@ -55,8 +55,12 @@ interface Lane {
   proven: boolean;
 }
 
-/** What {@link ChannelOutbox.withdraw} found. */
-export type Withdrawal = 'withdrawn' | 'claimed';
+/**
+ * What {@link ChannelOutbox.withdraw} found: `withdrawn` (it held the message and took it back, so it was never written),
+ * `claimed` (the server was granted the right to write it) or `not-held` (it holds no such message: the lane is gone, or the
+ * id is in neither waiting, offered nor claimed, so a receipt or a forgotten ferret may have ended its claim: nothing is known).
+ */
+export type Withdrawal = 'withdrawn' | 'claimed' | 'not-held';
 
 export class ChannelOutbox {
   private readonly lanes = new Map<string, Lane>();
@@ -170,15 +174,18 @@ export class ChannelOutbox {
   /**
    * Takes a message back, unless it was claimed: a claimed message may already be on its way to Claude and is resolved
    * only by {@link received} or {@link markBroken}. Unclaimed, it can never be pushed afterwards (the claim is refused).
-   * A send the outbox never held (a daemon that restarted) is `withdrawn`: its claim, when it comes, is refused.
+   * A send the outbox does not hold (a daemon that restarted, a receipt that ended the claim, a ferret that was forgotten) is
+   * `not-held`: it proves nothing about whether the message was written, so a caller that must not send twice reads it as
+   * unknown. Its claim, when it comes, is refused all the same.
    */
   withdraw(ferret: string, sendId: string): Withdrawal {
     const lane = this.lanes.get(ferret);
-    if (lane === undefined) return 'withdrawn';
+    if (lane === undefined) return 'not-held';
     if (lane.claimed.has(sendId)) return 'claimed';
-    lane.pending = lane.pending.filter(held => held.sendId !== sendId);
+    const held = lane.offered.has(sendId) || lane.pending.some(message => message.sendId === sendId);
+    lane.pending = lane.pending.filter(message => message.sendId !== sendId);
     lane.offered.delete(sendId);
-    return 'withdrawn';
+    return held ? 'withdrawn' : 'not-held';
   }
 
   /** The transcript showed Claude received this send: the channel works for this ferret. */

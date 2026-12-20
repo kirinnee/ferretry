@@ -2,6 +2,8 @@ import type {
   BrowserIdentityAnswer,
   BrowserSeenStep,
   BrowserIdentityGuide,
+  BrowserStopAsk,
+  BrowserStopRaised,
   BrowserLoginFacts,
   BrowserRecoveryAct,
   BrowserSignInLease,
@@ -70,6 +72,8 @@ export interface RecoveryDeps {
    * Files a PROPOSAL for the owner: the steps a recovery read (W1-16) as the order of this sign-in's recipe. Names and kinds
    * only; nothing it files is applied until the owner approves it. Absent: the order seen is not kept.
    */
+  /** Raises the ONE request for a stopped sign-in, with the machine's picture (W1-17). Absent, or nothing back: the stop is only told to the ferret. */
+  readonly stopped?: (ask: BrowserStopAsk) => Promise<BrowserStopRaised | undefined>;
   readonly proposeSteps?: (ask: {
     readonly ferret: string;
     readonly signIn: SignInId;
@@ -237,6 +241,11 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if (entry === undefined) return NONE;
     await this.pressed({ ferret, identity, from, facts }, 'account-chooser', provider.id);
     return { do: 'click', selector: entry.selector, origins: [originOf(facts.url) as string], provider: false };
+  }
+
+  /** The machine's own window stopped (W1-17): ONE request for the owner, with the picture. Nothing back: it could not be raised. */
+  async stopped(ask: BrowserStopAsk): Promise<BrowserStopRaised | undefined> {
+    return await this.deps.stopped?.({ ...ask, host: lower(ask.host) }).catch(() => undefined);
   }
 
   /**

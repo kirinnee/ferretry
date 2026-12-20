@@ -104,7 +104,9 @@ const makeEnvironment = () => {
   };
 };
 
-afterEach(() => document.querySelector('input')?.remove());
+afterEach(() => {
+  for (const input of document.querySelectorAll('input')) input.remove();
+});
 
 describe('installAppViewport', () => {
   it('publishes the visual geometry, detects a focused phone keyboard, restores document scroll, and cleans up', () => {
@@ -200,6 +202,53 @@ describe('installAppViewport', () => {
       if (previous) Object.defineProperty(window, 'visualViewport', previous);
       else Reflect.deleteProperty(window, 'visualViewport');
     }
+  });
+});
+
+describe('installAppViewport on a resizes-content window', () => {
+  /** Both boxes shrink together: nothing is covered, the browser resized the page itself. */
+  const resize = (fixture: ReturnType<typeof makeEnvironment>, width: number, height: number) => {
+    fixture.set({ width, innerHeight: height, visualHeight: height });
+    fixture.viewportEvents.emit('resize');
+    fixture.flush();
+  };
+  const isOpen = (fixture: ReturnType<typeof makeEnvironment>) =>
+    fixture.root.getAttribute(KEYBOARD_ATTRIBUTE) === 'open';
+  const focused = () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    return input;
+  };
+  /** A phone at rest in portrait, a field focused and the keyboard up over it (the page shrank to 500). */
+  it('does not read a shorter window with a fine pointer as a keyboard', () => {
+    const fixture = makeEnvironment();
+    fixture.set({ coarse: false });
+    resize(fixture, 720, 900);
+    installAppViewport(fixture.env);
+    focused();
+    resize(fixture, 720, 750);
+    expect(isOpen(fixture)).toBe(false);
+    expect(fixture.root.style.getPropertyValue('--app-h')).toBe('');
+    // The same shortening on a touch screen IS the keyboard, and what a keyboard covers counts on any pointer.
+    fixture.set({ coarse: true });
+    resize(fixture, 720, 740);
+    expect(isOpen(fixture)).toBe(true);
+    fixture.set({ coarse: false, innerHeight: 900, visualHeight: 740 });
+    fixture.viewportEvents.emit('resize');
+    fixture.flush();
+    expect(isOpen(fixture)).toBe(true);
+    expect(fixture.root.style.getPropertyValue('--kb-h')).toBe('160px');
+  });
+
+  it('does not invent a keyboard when it was closed before the rotation', () => {
+    const fixture = makeEnvironment();
+    resize(fixture, 390, 844);
+    installAppViewport(fixture.env);
+    focused();
+    expect(isOpen(fixture)).toBe(false);
+    resize(fixture, 844, 390);
+    expect(isOpen(fixture)).toBe(false);
   });
 });
 

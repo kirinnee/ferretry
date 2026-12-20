@@ -184,7 +184,10 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
           pipe,
         ),
       now: Date.now,
-      onLinked: daemonName => console.log(`Connected to ${daemonName}.`),
+      onLinked: (daemonName, notes) => {
+        console.log(`Connected to ${daemonName}.`);
+        for (const note of notes) console.log(note);
+      },
     }),
   });
   console.log(ended.sentence);

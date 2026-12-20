@@ -253,6 +253,43 @@ export interface BrowserIdentityGuide {
     readonly from: string;
     readonly steps: readonly BrowserSeenStep[];
   }): Promise<void>;
+  /**
+   * The machine's own window stopped (W1-17): Accounts raises ONE request for the owner (with the picture) and answers with its
+   * id and the owner's choice. Optional: absent, or `undefined` back (it could not raise one), the stop is what it was: the page
+   * is handed over and the ferret is told.
+   */
+  stopped?(ask: BrowserStopAsk): Promise<BrowserStopRaised | undefined>;
+}
+
+/**
+ * THE MACHINE STOPPED (W1-17): its own sign-in window reached a step it will not take (a screen it cannot read, a host the recipe
+ * is not bound to, a consent screen asking for more). Browsers tells Accounts WHERE and WHY, with the machine's own picture of the
+ * window (taken through the ordinary picture act, so the boxes holding a secret are painted over), and Accounts raises ONE request.
+ * Names and a fixed sentence only: never page text, never a value. The picture is a base64 PNG, held in Accounts' memory until the
+ * request settles.
+ */
+export interface BrowserStopAsk {
+  readonly ferret: string;
+  /** The browser profile the window is in. */
+  readonly identity: string;
+  /** The page's host at the stop. */
+  readonly host: string;
+  /** The step kind it stopped at, or `unknown` / `host`. */
+  readonly step: string;
+  /** The machine's own sentence for why it stopped. */
+  readonly why: string;
+  readonly picture?: string;
+  /** The sign-in the machine was running, by id. */
+  readonly signIn?: string;
+}
+
+/** The owner's answer: `finish` (they take the window, the machine re-checks), `stop` (close it), or `gone` (no answer will come). */
+export type BrowserStopChoice = 'finish' | 'stop' | 'gone';
+
+/** The one request raised for a stop: its ask id, and what the owner chose. `choice` never rejects. */
+export interface BrowserStopRaised {
+  readonly request: string;
+  readonly choice: Promise<BrowserStopChoice>;
 }
 
 /** A step a recovery read: its kind (never `unknown`), the exact origin it was on, and a consent screen's lines. */

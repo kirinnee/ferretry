@@ -197,7 +197,7 @@ So a process writes through ONE host method: `state.mutate`.
 
 The host API a process may call is a fixed list of **host methods** (`HOST_METHODS`):
 `fetch`, `spawn`, `secret.use`, `config.read`, `events.emit`, `events.subscribe`, `jobs.schedule`, `jobs.cancel`,
-`state.read` and `state.mutate`.
+`state.read`, `state.mutate` and `redaction.mask`.
 
 - `welcome` lists the ones **this** process may call (`hostMethods`), from its owner's manifest. There is no default of "all".
 - Each call is checked against the manifest: `fetch` only to declared hosts, `spawn` only declared programs,
@@ -208,6 +208,13 @@ The host API a process may call is a fixed list of **host methods** (`HOST_METHO
 - Every method that changes something outside the process is `ledgered`: `fetch`, `spawn`, `secret.use`,
   `events.emit`, `jobs.*` and `state.mutate`. `config.read`, `events.subscribe` and `state.read` are `none`.
   CORE-30 may narrow which ones it ledgers. The contract starts strict.
+- `redaction.mask` (`none`) is how a process that must never hold a secret in the clear (the Tail host, before it writes the
+  tail log) gets text masked: `{ ferret, texts }` (at most 256 texts and 512 KiB, `REDACTION_MASK_LIMITS`) answers `{ masked, partial }`, the
+  texts with every known secret replaced, and the same texts with the last characters that could still begin a longer secret
+  held back. The daemon keeps no copy of the texts. It masks with the daemon's whole redaction set, not the named ferret's own
+  (**declared GAP**: the vault scope seam, #3793, is not on this base, so the ferret is carried and checked but does not
+  narrow; a wider set masks more, never less). Any refusal or failure is an answer that says no, never a reply with an unmasked
+  text, and the caller then logs nothing (the Tail host's masks-unavailable state).
 
 ### 3. Principal
 
@@ -285,8 +292,14 @@ A transport carries length-prefixed frames as bytes and nothing else; it holds n
 
 ## What hosting does
 
-`fyd tails` and `fyd work` are the daemon's own program run as a hosted process. Nothing runs inside them yet: a hosted process
-says hello, beats, and drains when asked. The code is `host/hosted/`; the supervisor is not started at boot yet.
+`fyd tails` and `fyd work` are the daemon's own program run as a hosted process. A hosted process says hello, beats, drains when
+asked, and runs the **program** its word names: a package that owns a word writes `<package>/tail/hosted.ts` (a
+`HostedProgramFactory`), the generator lists it in `kernel/src/generated/hosted.ts` and the kernel names no package. The
+program gets `HostedProgramContext` (the clock, `host` to call the daemon, `announce` to emit an event, every plugin's tail
+half and the environment the daemon wrote for it) and supplies the bus engine's methods, handlers, streams and lanes. The code is
+`host/hosted/`. At boot the kernel starts the one program a manifest owns (`tail.hosts`; two owners start nothing) and hands
+that plugin alone the read-only `kernel.hosted` port (`peer(kind)`, `onState(kind, listener)`); `FYD_HOSTED_STATE` names its
+state folder (`0700`).
 
 - **Launch.** On Linux the process starts as `systemd-run --user --scope` in `<product>_<kind>.slice` with `MemoryHigh`, `MemoryMax`,
   `TasksMax` and `CPUWeight`. The exact scope is run around `true` first; if the user's manager refuses it, the process runs
@@ -329,6 +342,71 @@ says hello, beats, and drains when asked. The code is `host/hosted/`; the superv
 compare. `status().buildCheck` explicitly declares that gap; hashing the Bun interpreter would not prove the script's build.
 The hello build field still has to match `FYD_HOSTED`. A compiled daemon never takes this development exception for a
 candidate interpreter/script launch: it refuses it.
+
+## What the Tail host does (FT-7b)
+
+The Tail host is the process `fyd tails` runs. Every ferret's tail lives in it: its translator, its runtime (FT-7a), a tap that reads its
+transcript file, and its log (FT-6). The code is `packages/core/ferrets/tail/`; the daemon is the bus's host end and the Tail host the process end.
+
+| Method (daemon asks) | Does                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `tails.attach`       | Tail this ferret's transcript file. Repeating it is harmless; another file is followed from its first byte.   |
+| `tails.detach`       | Stop; save what waits.                                                                                        |
+| `tails.resume`       | Say what the host holds: its boot, and per ferret the newest **committed** version and its registers.         |
+| `tails.read`         | One page (up to 50 rows, fewer when the answer would be too big) of a ferret's committed log after a version. |
+
+ONE stream, `tails.live`, carries every ferret's newly committed rows (a caller may hold 128 streams; one host serves 300 tails). Its version is the
+host's own running count, so it is a doorbell with the record in it, not the log: a follower that misses items (a drop, a restart, falling behind
+the host's small ring) is told `lost` or `reset` and reads the log by version. Event `tails.registers` says a ferret's registers changed. All bodies are parsed with
+zod where the host receives them; an unreadable one is refused as a value.
+
+- **Resume by version.** When a link comes up again the daemon's mirror opens `tails.live`, asks `tails.resume`, and pages `tails.read` for each ferret
+  FROM THE VERSION IT HOLDS up to the head it was told of (a short page is not the end; a read that fails is tried again, with a pause, at most
+  8 calls at a time). Every record is pushed through the window, so a subscriber hears each once, in order, however long the drop. A drop of 30 s costs
+  the records written meanwhile and nothing else: none lost, none twice (H17). `link` is true only when every tail is caught up.
+- **Committed only.** A window takes rows only after the log has answered for them, so a replay can never run ahead of what a crash keeps (S4's first
+  bug: "head" must mean committed).
+- **Lazy.** Attaching loads nothing and the host keeps no window at all (the mirror keeps the daemon's, filled by page from the log). A host that crashed serves again from each ferret's newest row (its
+  source offset) and its view (cursors, registers): S4 measured 300 tails serving again in 0.10 s this way, against 2.6 s with every window loaded (M).
+- **The numbers chosen, from S4:** window 200 records or 256 KiB per ferret (S4's own "e.g. 200 records or 256 KiB"; ~54 MB at 300 busy tails (C), against
+  631 MB); the log keeps its batching of 64 records, 1 MiB or 100 ms with the view and receipt coalesced per ferret per batch; one pass per tap with at
+  most one more waiting (a burst of file events is one re-read), reading 256 KiB at a time and growing to 16 MiB for one long line; the 1 s sweep behind the
+  file watches (S4: inotify missed 26 events in one run while the loop stalled ~100 ms); register changes told once per change; a slow feed subscriber is
+  given a `reset` past 1,024 waiting events, never a longer queue; the live ring keeps 4,096 rows or 4 MiB; the saved checkpoint is held to 60 KiB by dropping the oldest
+  transcript files, so one fat cursor can never leave the next file with "checkpoint is unsafe".
+- **Restart.** The supervisor (FT-3) waits for the old host to EXIT before the new one starts, so the new one never meets a locked database (S4, 6).
+  The daemon's mirror is memory only: after a daemon restart its first `tails.resume` and the pages of `tails.read` rebuild every window. A crash needs no flush:
+  the offset it had not saved is read again and the repeated records are stored once. A tap reads the file by the offset saved FOR THAT FILE, so a host that
+  restarts onto another transcript file starts it at 0; a read in flight when the tap moves to another file is thrown away; a path that names another object
+  is read from its start; and the transcript is opened through the kernel's descriptor walk over the harness homes (a link at any level is refused).
+- **Declared gaps.** The send lane of a tail has no channel yet (a send is refused: provably nothing left, S-3); the pane and protocol taps and the
+  attempt ledger come with FT-13 and the harness channels; transcript paths are fenced by the host's own guard, which the composition supplies.
+
+## A Tail host on another machine (FT-7b, part 3)
+
+A host that ran `fyd tails link <code> --url <daemon address> --fingerprint <daemon id>` on its own machine reaches the daemon over a host link
+(docs/relay-protocol.md §18), and the daemon runs the SAME bus over it. The kernel builds it (`host/link/lib/link-bus.ts`); Gate decides who may
+(`HostLinkPort`, bound by Gate: the kernel cannot import Gate's contract).
+
+- **One host-side engine per link.** Two hosts share no id space, no caps and no credit window, a stalled link overflows only its own bus, and a refused
+  hello closes only its own. The shared-outer forwarder (`host/link/lib/forward.ts`) stays in the library and is not used here: one engine for every
+  link would hold each host's requests apart only by a name rewrite. It is for the day something must share ONE bus across links.
+- **What a linked host may ask: `tails.link`, and no more.** The welcome says `hostMethods: ['redaction.mask']` and every grant empty. The engine answers
+  every other host method `not-granted` (its handler never runs) and any other name `unknown-method`.
+- **Who it is.** Gate's verdict names the principal `{ kind: 'host', hostId }` from the host KEY. The kernel refuses a verdict that names anything else, a
+  hello of another kind or owner, and a build that is not this daemon's (`host-build-mismatch`: "update that machine").
+- **A peer per host, one for the daemon's life.** Each linked host is registered in the hosted registry as `tails@<hostId>`, under the owner of the local
+  `tails`, the first time it is admitted, and stays. A plugin keeps ONE peer for it: while the host is away, or not yet welcomed, every call is refused
+  `closed` at once and never queued; the link's streams end with it and the caller opens them again when it hears `up`; event listeners move to the
+  next link by themselves. A peer is always stamped with that host principal. `up` is said after the welcome is sent; a link that ends, a revoke (Gate's
+  `watch.revoked()`) and a daemon stop say `stopped`. A host that links again replaces its own earlier link. GAP: a plugin can subscribe only once a host
+  has linked at least once since the daemon started.
+- **Declared GAP.** The ferrets mirror follows the LOCAL `tails` only. No ferret is placed on a linked host until FT-24, so a linked host's tails are
+  reachable through its peer and read by nobody yet.
+- **The host's end.** `fyd tails link` makes the host key (a `0600` file in a `0700` folder under `$FY_HOME/state/tails-link`), redeems the code, keeps the id
+  and the daemon's address, and runs the Tail host program under `$FY_HOME/state/tails-link/tails` (never `state/tails`, which the machine's own daemon's Tail host holds) with its bus on the link. It builds the program once; each connection
+  gets a fresh process end that says the same hello (same identity, same epoch). A drop does not end it: the link walks again with a backoff, which starts over only after a welcome, so a refused hello (another build, say) climbs to 30 s; the host says the refusal once and Gate records an equal one once. With no code, a
+  host that paired before links again from what it kept. It reads transcripts only from the harness homes of its own machine (`~/.claude`, `~/.codex`, `$FY_HOME/fleet/homes`): the daemon names none for it. `fy pair --host` prints that command whole when another machine could dial the daemon; today none can (GAP, [pairing](pairing.md#pairing-a-host): no relay dial). GAP: it takes the two flags, not a pairing link (the grammar is Access's).
 
 ## What CORE-30 builds
 

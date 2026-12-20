@@ -64,7 +64,7 @@ const PARTITIONS = 8;
 const MU = 0.8;
 /** The reference is read this far before the estimated delay's peak. */
 const PRE_ROLL = Math.round(0.032 * ECHO_RATE);
-/** A delay that moves more than this resets the filter. */
+/** A delay the SEARCH moves the read point by more than this (16 ms) resets the filter, as before the follows (a follow keeps it). */
 const LAG_RESET = Math.round(0.016 * ECHO_RATE);
 const DECIMATION = 8;
 const MAX_LAG = Math.round(0.5 * ECHO_RATE);
@@ -136,8 +136,34 @@ const FINE_SCORE = 0.2;
 const DEADBAND = 0.15;
 /** How much of the error is taken out in one interval. */
 const SLEW_GAIN = 0.5;
-/** A measurement further than this (3 ms) is the coarse search's to judge, not the tracker's. */
-const FINE_REACH = 48;
+/**
+ * THE DELAY STEPS (measured, c60): what is heard goes context → MediaStream → `<audio>`, and that hop moves the delay in 10 ms steps
+ * (one stream chunk) at a line's start, at a resume and mid-line, and by 30–45 ms when the read point re-anchors after a resume
+ * (steps of up to 32 ms seen). A filter that held the path before a step is still the room's path after it, only later or
+ * earlier: so a learned filter that loses trust is FOLLOWED, not thrown away. After {@link FOLLOW_WAIT} sounding blocks without
+ * trust (192 ms) the delay is measured at full rate over the last {@link FOLLOW_WINDOW} samples (all after the step by then), within
+ * {@link FINE_REACH} (40 ms) of where it was believed to be, and a delay that moved more than {@link JUMP} samples is jumped to:
+ * the reference is read at the new delay and the filter kept (shifted with it). The long search window still mostly holds the old
+ * delay for a second after a step, so it is not the one that follows. The measurement is of a snapshot and ends some 128 ms
+ * later, and the person talking (a pitched voice over a pitched reply correlates a pitch period away) can be all the snapshot
+ * heard: so a jump is made only where the audio heard SINCE the snapshot agrees AND the delay believed is gone from it (a step moves
+ * the echo; where the old delay is still plain the echo has not moved and the person is talking over it), and a follow is dropped
+ * once trust is back.
+ */
+const FINE_REACH = 640;
+const FOLLOW_WINDOW = 3072;
+/** A follow waits until its whole window is after the step (a window half before it still finds the old delay); one that found no step waits a quarter second more. */
+const FOLLOW_WAIT = FOLLOW_WINDOW / BLOCK;
+const FOLLOW_RETRY = 16;
+const FOLLOW_STRIDE = 4;
+/** Candidate delays a follow scores per block: a whole one (1,281) takes 9 blocks, about the search's work a block. */
+const FOLLOW_LAGS_PER_BLOCK = 160;
+/** A follow must find the reply this plainly: a short window over 80 ms of lags matches the person by chance more easily. */
+const FOLLOW_SCORE = 0.5;
+/** The newest samples (64 ms) a jump must also agree with: a sound that ended since the snapshot is not where the echo is now. */
+const CONFIRM_NEWEST = 1024;
+/** A measured move larger than this (32 samples) is a step: jumped to, never slewed. */
+const JUMP = 32;
 /** Measurements kept for the slope (6 s of them), and how far apart (1 s) they must reach before a slope is believed. */
 const POINTS = 12;
 const SLOPE_SPAN = ECHO_RATE;
@@ -368,6 +394,15 @@ export function createEchoCanceller(): EchoCanceller {
   /** The delay believed now (samples, fractional): found, then carried along by the drift. */
   let lag = 0;
   let lagKnown = false;
+  /**
+   * ANCHORED. A seed fits the filter to the path AS IT IS, against the read point where it is (the search's 8-sample grain away from
+   * `lag`, or a few ms when the delay stepped), so the filter, not `lag`, says where the echo is. The first measurement after a
+   * seed therefore moves `lag` to what it measured and leaves the read point where the filter was fitted (`anchor`: samples the
+   * read point is before `lag - PRE_ROLL`); slewing it there instead dragged a right filter off its path (c60: trust lost for good
+   * a few blocks after a seed, the path unchanged). Only later moves of the delay move the read point.
+   */
+  let anchor = 0;
+  let anchored = true;
   /** Samples of delay gained per sample played: the two clocks' difference. */
   let driftRate = 0;
   /** A correction still being spread over the next half second (samples of delay per sample played), and for how many samples more. */
@@ -379,8 +414,11 @@ export function createEchoCanceller(): EchoCanceller {
   let points = 0;
   /** The delay has held still over the last few measurements: it is measured less often. */
   let steady = false;
-  const fineScores = new Float64Array(2 * FINE_SPAN + 1);
+  const fineScores = new Float64Array(2 * FINE_REACH + 1);
   let measuring = false;
+  /** The running measurement is a follow (wide and short, {@link FINE_REACH}), not the drift tracker's; and blocks lost since trust. */
+  let following = false;
+  let lostBlocks = 0;
   let fineEnd = 0;
   let fineCentre = 0;
   let fineEnergy = 0;
@@ -450,6 +488,8 @@ export function createEchoCanceller(): EchoCanceller {
     shift = 0;
     lag = 0;
     lagKnown = false;
+    anchor = 0;
+    anchored = true;
     driftRate = 0;
     slew = 0;
     slewLeft = 0;
@@ -457,6 +497,7 @@ export function createEchoCanceller(): EchoCanceller {
     points = 0;
     steady = false;
     measuring = false;
+    lostBlocks = 0;
     soundSinceEstimate = 0;
     searchWait = FIRST_ESTIMATE_BLOCKS;
     unproven = 0;
@@ -470,7 +511,7 @@ export function createEchoCanceller(): EchoCanceller {
 
   const setLag = (next: number): void => {
     lag = next;
-    shift = Math.max(driftRate === 0 ? 0 : MIN_SHIFT, lag - PRE_ROLL);
+    shift = Math.max(driftRate === 0 ? 0 : MIN_SHIFT, lag - PRE_ROLL - anchor);
   };
   /** How fast the delay is moving now: the drift, and a correction on its way. */
   const rate = (): number => driftRate + (slewLeft > 0 ? slew : 0);
@@ -521,13 +562,20 @@ export function createEchoCanceller(): EchoCanceller {
     }
   };
 
-  /** Starts a measurement of the delay at full rate around where it is believed to be; false where there is not enough sound yet. */
-  const startMeasure = (): boolean => {
+  /**
+   * Starts a measurement of the delay at full rate around where it is believed to be (`follow`: wide and on the last moments only,
+   * {@link FINE_REACH}); false where there is not enough sound yet.
+   */
+  const startMeasure = (follow = false): boolean => {
+    const span = follow ? FINE_REACH : FINE_SPAN;
+    const window = follow ? FOLLOW_WINDOW : FINE_WINDOW;
+    const stride = follow ? FOLLOW_STRIDE : FINE_STRIDE;
     fineCentre = Math.round(lag);
     fineEnd = written;
-    if (fineEnd < FINE_WINDOW + fineCentre + FINE_SPAN + 8) return false;
+    if (fineEnd < window + fineCentre + span + 8) return false;
+    following = follow;
     fineEnergy = 0;
-    for (let index = fineEnd - FINE_WINDOW; index < fineEnd; index += FINE_STRIDE) {
+    for (let index = fineEnd - window; index < fineEnd; index += stride) {
       const m = micRing[index & (RING - 1)] as number;
       fineEnergy += m * m;
     }
@@ -537,12 +585,22 @@ export function createEchoCanceller(): EchoCanceller {
   };
   /** Scores the next {@link FINE_LAGS_PER_BLOCK} delays: `'busy'` until the last, then the delay (samples, fractional) or `undefined`. */
   const measureStep = (): number | undefined | 'busy' => {
-    const last = Math.min(fineScores.length - 1, fineNext + FINE_LAGS_PER_BLOCK - 1);
+    const span = following ? FINE_REACH : FINE_SPAN;
+    const window = following ? FOLLOW_WINDOW : FINE_WINDOW;
+    const stride = following ? FOLLOW_STRIDE : FINE_STRIDE;
+    const scored = 2 * span + 1;
+    const last = Math.min(scored - 1, fineNext + (following ? FOLLOW_LAGS_PER_BLOCK : FINE_LAGS_PER_BLOCK) - 1);
     for (let candidate = fineNext; candidate <= last; candidate += 1) {
-      const delay = fineCentre - FINE_SPAN + candidate;
+      const delay = fineCentre - span + candidate;
+      // A follow reaches under 0 when the delay is short, where `index - delay` is past the end of what is written (the ring
+      // hands back sound from 2 s ago there); and no echo is heard before it is played, which the search never scores either.
+      if (following && delay < 0) {
+        fineScores[candidate] = 0;
+        continue;
+      }
       let dot = 0;
       let refEnergy = 0;
-      for (let index = fineEnd - FINE_WINDOW; index < fineEnd; index += FINE_STRIDE) {
+      for (let index = fineEnd - window; index < fineEnd; index += stride) {
         const r = ring[(index - delay) & (RING - 1)] as number;
         dot += (micRing[index & (RING - 1)] as number) * r;
         refEnergy += r * r;
@@ -550,24 +608,54 @@ export function createEchoCanceller(): EchoCanceller {
       fineScores[candidate] = Math.abs(dot) / Math.sqrt(refEnergy * fineEnergy + 1e-12);
     }
     fineNext = last + 1;
-    if (fineNext < fineScores.length) return 'busy';
+    if (fineNext < scored) return 'busy';
     measuring = false;
     let best = 0;
-    for (let candidate = 1; candidate < fineScores.length; candidate += 1)
+    for (let candidate = 1; candidate < scored; candidate += 1)
       if ((fineScores[candidate] as number) > (fineScores[best] as number)) best = candidate;
     const peak = fineScores[best] as number;
-    if (peak < FINE_SCORE || best === 0 || best === fineScores.length - 1) return undefined;
+    if (peak < (following ? FOLLOW_SCORE : FINE_SCORE) || best === 0 || best === scored - 1) return undefined;
     const before = fineScores[best - 1] as number;
     const after = fineScores[best + 1] as number;
     const bend = before - 2 * peak + after;
-    return fineCentre - FINE_SPAN + best + (bend < 0 ? (0.5 * (before - after)) / bend : 0);
+    return fineCentre - span + best + (bend < 0 ? (0.5 * (before - after)) / bend : 0);
+  };
+
+  /**
+   * Does the audio heard SINCE the follow's snapshot (which the measurement never saw, some 128 ms) agree with its jump? The
+   * new delay must correlate as plainly as a follow demands, and better than the delay believed now, both over all of it and
+   * over the newest {@link CONFIRM_NEWEST} samples.
+   */
+  const confirmed = (next: number): boolean => {
+    const score = (delay: number, start: number): number => {
+      let dot = 0;
+      let heard = 0;
+      let played = 0;
+      for (let index = start; index < written; index += FOLLOW_STRIDE) {
+        const m = micRing[index & (RING - 1)] as number;
+        const r = ring[(index - delay) & (RING - 1)] as number;
+        dot += m * r;
+        heard += m * m;
+        played += r * r;
+      }
+      return Math.abs(dot) / Math.sqrt(heard * played + 1e-12);
+    };
+    const agrees = (start: number): boolean => {
+      const there = score(Math.round(next), start);
+      // The delay believed now must be GONE from what was heard (a step moves the echo, it does not leave a copy behind): where it
+      // is still as plain as a follow demands, the person is talking over an echo that has not moved, and what the follow found is
+      // their voice matched by chance.
+      const here = score(Math.round(lag), start);
+      return there >= FOLLOW_SCORE && there > here && here < FOLLOW_SCORE;
+    };
+    return agrees(fineEnd) && agrees(written - CONFIRM_NEWEST);
   };
 
   /** One more measurement of the delay (as of the measurement's start): follow it, and from its slope over seconds learn the drift. */
   const track = (found: number): void => {
-    if (Math.abs(found - lag) > FINE_REACH) return;
-    // A delay that has moved since it was last still starts a fresh line, so the slope is of the move and not of the stillness before.
-    if (steady && Math.abs(found - lag) > FINE_STILL) points = 0;
+    // A delay that has moved since it was last still starts a fresh line, so the slope is of the move and not of the stillness before;
+    // so does a re-fitted path a step away: a line across a step is a drift that is not there.
+    if ((steady && Math.abs(found - lag) > FINE_STILL) || (!anchored && Math.abs(found - lag) > JUMP)) points = 0;
     if (points === POINTS) {
       pointAt.copyWithin(0, 1);
       pointLag.copyWithin(0, 1);
@@ -607,10 +695,44 @@ export function createEchoCanceller(): EchoCanceller {
         setLag(lag);
       }
     }
+    if (!anchored) {
+      // The first measurement since a seed: the filter is where it was fitted, so only the name of the delay moves ({@link anchor}).
+      anchor += target - lag;
+      lag = target;
+      anchored = true;
+      slewLeft = 0;
+      return;
+    }
     // What is left of the error is spread over the next measurement's interval, so the path never jumps under the filter.
     const error = SLEW_GAIN * (target - lag);
     slewLeft = Math.abs(error) > DEADBAND ? FINE_BLOCKS * BLOCK : 0;
     slew = slewLeft > 0 ? error / slewLeft : 0;
+  };
+
+  /**
+   * The delay is `next` from now on: the reference is read there, the block in hand included, and the filter's history read
+   * again at it, so the filter itself is kept (it is the room's path, now later or earlier). Called in `block` after `written`
+   * counts the block in hand. A first delay has no history to read. `keepFilter` false (a search's large move) throws the path away.
+   */
+  const jumpTo = (next: number, keepFilter = true): void => {
+    const first = !lagKnown;
+    setLag(next);
+    // With no drift followed the read point stays on a whole sample (the filter takes the fraction): read between samples, the
+    // reference loses its top band and the filter's estimate is never found there.
+    if (driftRate === 0) {
+      shift = Math.round(shift);
+      anchor = lag - PRE_ROLL - shift;
+    }
+    points = 0;
+    steady = false;
+    slewLeft = 0;
+    sinceFine = 0;
+    measuring = false;
+    lostBlocks = 0;
+    readReference(written - BLOCK);
+    if (first) return;
+    if (keepFilter) rehistory();
+    else clearFilter();
   };
 
   /** Starts a search for the lag over the last 1.5 s (at least 256 ms of it); false when there is not enough of it yet. */
@@ -660,6 +782,31 @@ export function createEchoCanceller(): EchoCanceller {
     if (searchNext <= searchLags) return 'busy';
     searching = false;
     return searchScore >= (searchShort ? SHORT_FOUND_SCORE : FOUND_SCORE) ? searchBest * DECIMATION : undefined;
+  };
+
+  /**
+   * The reference history the filter multiplies, read again at the read point `shift` (a seed, or a FOLLOWED step: the filter is
+   * kept and only what it is applied to moves). Called in `block` once the block in hand is counted in `written`.
+   */
+  const rehistory = (): void => {
+    const moving = rate();
+    // The frame of the block `ago` blocks back is [its previous block | it].
+    smoothedPower.fill(0);
+    for (let ago = 1; ago <= PARTITIONS; ago += 1) {
+      const start = written - BLOCK - ago * BLOCK - shift;
+      for (let index = 0; index < FRAME; index += 1)
+        aRe[index] = playedAt(start - BLOCK + index + moving * (ago * BLOCK + 2 * BLOCK - index));
+      aIm.fill(0);
+      fft(aRe, aIm, false);
+      const base = ((head + ago - 1) % PARTITIONS) * BINS;
+      xRe.set(aRe.subarray(0, BINS), base);
+      xIm.set(aIm.subarray(0, BINS), base);
+      for (let bin = 0; bin < BINS; bin += 1)
+        smoothedPower[bin] =
+          (smoothedPower[bin] as number) + ((aRe[bin] as number) ** 2 + (aIm[bin] as number) ** 2) / PARTITIONS;
+    }
+    for (let index = 0; index < BLOCK; index += 1)
+      previousX[index] = playedAt(written - 2 * BLOCK + index - shift + moving * (2 * BLOCK - index));
   };
 
   /**
@@ -722,6 +869,7 @@ export function createEchoCanceller(): EchoCanceller {
     trusted = false;
     foundRun = 0;
     seeds += 1;
+    anchored = false;
     // The taps into the partitions they fall in (a partition is BLOCK taps, the first half of its frame).
     wRe.fill(0);
     wIm.fill(0);
@@ -734,23 +882,7 @@ export function createEchoCanceller(): EchoCanceller {
       wRe.set(aRe.subarray(0, BINS), partition * BINS);
       wIm.set(aIm.subarray(0, BINS), partition * BINS);
     }
-    // The history at the read point: the frame of the block `ago` blocks back is [its previous block | it].
-    smoothedPower.fill(0);
-    for (let ago = 1; ago <= PARTITIONS; ago += 1) {
-      const start = written - BLOCK - ago * BLOCK - shift;
-      for (let index = 0; index < FRAME; index += 1)
-        aRe[index] = playedAt(start - BLOCK + index + moving * (ago * BLOCK + 2 * BLOCK - index));
-      aIm.fill(0);
-      fft(aRe, aIm, false);
-      const base = ((head + ago - 1) % PARTITIONS) * BINS;
-      xRe.set(aRe.subarray(0, BINS), base);
-      xIm.set(aIm.subarray(0, BINS), base);
-      for (let bin = 0; bin < BINS; bin += 1)
-        smoothedPower[bin] =
-          (smoothedPower[bin] as number) + ((aRe[bin] as number) ** 2 + (aIm[bin] as number) ** 2) / PARTITIONS;
-    }
-    for (let index = 0; index < BLOCK; index += 1)
-      previousX[index] = playedAt(written - 2 * BLOCK + index - shift + moving * (2 * BLOCK - index));
+    rehistory();
   };
 
   /**
@@ -889,36 +1021,47 @@ export function createEchoCanceller(): EchoCanceller {
         searchWait = Math.min(RECHECK_BLOCKS, searchWait === FIRST_ESTIMATE_BLOCKS ? RETRY_BLOCKS : 2 * searchWait);
       } else if (result !== 'busy') {
         soundSinceEstimate = 0;
-        // Only a move of where the reference is READ resets the filter: a lag the filter already reaches (under 32 ms) needs none.
-        const next = Math.max(0, result - PRE_ROLL);
-        const moved = Math.abs(next - shift) > LAG_RESET;
-        // A delay already followed stays as followed; a first one, or one that has jumped, is the search's reading.
-        if (moved || !lagKnown) {
-          setLag(result);
-          points = 0;
-          steady = false;
-          slewLeft = 0;
-          sinceFine = 0;
-          measuring = false;
+        // A delay already followed stays as followed, and a trusted filter is the evidence that it is right. A first delay, or an
+        // untrusted one the search finds stepped elsewhere ({@link JUMP}), is the search's reading; the filter moves WITH the read
+        // point (the room's path is the same, only later or earlier). A move of the read point past {@link LAG_RESET} is still the
+        // search's old reset: a search that finds a far delay (while someone talks over the reply) is not evidence that the path
+        // is the same, and a filter kept across it is discarded again later, which is slower than clearing it now.
+        const moved = !lagKnown || (!trusted && Math.abs(result - lag) > JUMP);
+        if (moved) {
+          const reset = lagKnown && Math.abs(Math.max(0, result - PRE_ROLL) - shift) > LAG_RESET;
+          // The seed below fits the filter at the new read point: nothing of an old anchor carries over.
+          anchor = 0;
+          jumpTo(result, !reset);
         }
         lagKnown = true;
-        if (moved) {
-          clearFilter();
-          // The block in hand is read at the new shift.
-          readReference(written - BLOCK);
-        }
         // Not trusted (a fresh filter, one that never earned it, or a reply whose delay moved): it starts from the path found now.
         if (!trusted) seed(result);
       }
     }
     if (lagKnown && sounds) {
       sinceFine += 1;
+      // A filter that held the path and lost it: the delay probably stepped, so it is FOLLOWED (see {@link FINE_REACH}).
+      lostBlocks = learned && !trusted ? lostBlocks + 1 : 0;
+      // The drift tracker's own measurement comes first, so a filter still learning a drift is never starved of it.
       if (!measuring && !searching && sinceFine >= FINE_BLOCKS * (steady ? FINE_RARE : 1) && startMeasure())
         sinceFine = 0;
+      else if (!measuring && lostBlocks >= FOLLOW_WAIT && startMeasure(true)) lostBlocks = FOLLOW_WAIT - FOLLOW_RETRY;
     }
     if (measuring) {
       const found = measureStep();
-      if (found !== 'busy' && found !== undefined) track(found);
+      if (found !== 'busy' && found !== undefined) {
+        // A follow that found a step (more than any drift could move it): jumped to, the filter kept. Anything under a step is the
+        // drift tracker's, from its own long measurements: a short window's reading would bend the drift line.
+        if (!following) track(found);
+        else if (Math.abs(found - lag) > JUMP && confirmed(found)) {
+          jumpTo(found);
+          if (!trusted) seed(found);
+          // What the search had heard is of the old delay: it starts from the step, and any search under way is dropped.
+          searching = false;
+          searchFrom = decimated;
+          soundSinceEstimate = 0;
+        }
+      }
     }
     if (!lagKnown) {
       // No echo found (yet, or since a path was thrown away): nothing could be trusted, so nothing is filtered or learned and only
@@ -993,6 +1136,8 @@ export function createEchoCanceller(): EchoCanceller {
     if (found === 'missing') trusted = false;
     foundRun = found === 'found' && lagKnown ? foundRun + 1 : 0;
     if (foundRun >= TRUST_EARN) trusted = true;
+    // The path the filter holds is back: a follow still being scored measured what was heard while it was not.
+    if (trusted && following) measuring = false;
     if (trusted && !learned) {
       // A real path: the back-off is over.
       learned = true;
@@ -1021,6 +1166,8 @@ export function createEchoCanceller(): EchoCanceller {
       clearFilter();
       lag = 0;
       shift = 0;
+      anchor = 0;
+      anchored = true;
       lagKnown = false;
       points = 0;
       steady = false;
@@ -1188,6 +1335,7 @@ export function createEchoCanceller(): EchoCanceller {
         previousE.fill(0);
         previousY.fill(0);
         lastEcho = 0;
+        points = 0;
         return { out, echo: 0 };
       }
       const idle =
@@ -1208,6 +1356,7 @@ export function createEchoCanceller(): EchoCanceller {
         written += pending + length;
         carry(pending + length);
         measuring = false;
+        points = 0;
         pending = 0;
         ahead = 0;
         decimated = 0;

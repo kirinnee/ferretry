@@ -138,7 +138,7 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     if (!resumed.ok) {
       // Ferrets said `relaunching` only once the record was `starting`: a no AFTER that (the launch, or the pointer to
       // its turn, did not land) is not "nothing started", so it is a plain error the auto-revive counts as a revive
-      // (cooldown, `crash_repeat`, the breaker), as today counted a relaunch whose pointer failed. Only a no before
+      // (the backoff, the hourly cap, the breaker), as today counted a relaunch whose pointer failed. Only a no before
       // the relaunch was committed is Ferrets' refusal.
       if (relaunched === true) throw new Error(`${what} relaunched the ferret, then failed: ${resumed.error.reason}`);
       throw new ResumeRefused(`${what} refused: ${resumed.error.reason}`);
@@ -226,8 +226,13 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     remedies,
     stopIf: async (ferret, launch, reason, confirm) => {
       try {
-        await ferrets.stop(ferret as FerretId, 'polite', reason, { launch, confirm });
-        acted(ferret, 'stop', 'done');
+        let confirmed = false;
+        await ferrets.stop(ferret as FerretId, 'polite', reason, {
+          launch,
+          confirm: async () => (confirmed = await confirm()),
+        });
+        // An already-ended ferret returns OK without confirming: it was no Warden act.
+        if (confirmed) acted(ferret, 'stop', 'done');
         return 'stopped';
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
@@ -242,7 +247,7 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     // Total, as the auto-revive wants it: a refusal is `{ ok: false }`, never a throw.
     resume: async (ferret, message, origin) => {
       // Fail closed: once Ferrets was asked to start the ferret, anything but its own refusal counts as a revive, so
-      // the cooldown, `crash_repeat` and the breaker apply to it. Only the guard (before the call) or a refusal
+      // the backoff, the hourly cap and the breaker apply to it. Only the guard (before the call) or a refusal
       // Ferrets answered before it committed a relaunch leaves nothing started.
       let asked = false;
       try {

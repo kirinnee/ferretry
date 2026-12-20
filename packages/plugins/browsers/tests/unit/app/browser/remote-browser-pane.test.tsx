@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type {
   BrowserAction,
   BrowserActionResult,
@@ -20,6 +20,7 @@ import { daemonConnection, grantOf } from '../../../support/app/client.ts';
 import type { BrowserSessionScope as DaemonSessionScope } from '../../../../app/lib/scope.ts';
 import { daemonSessionScope } from '../../../support/app/scope.ts';
 import { render, run, runAsync } from '@ferretry/app/testing';
+import { installAppViewport, type AppViewportEnvironment } from '@ferretry/app/ui';
 import { withDocument } from '../../../support/app/dom.ts';
 
 await withDocument();
@@ -296,7 +297,7 @@ describe('RemoteBrowserPane composition', () => {
     expect(transport.reads).toEqual([scopeA]);
   });
 
-  it('hosted by a workspace tab, drops the standalone chrome and keeps the text field in its own row', async () => {
+  it('hosted by a workspace tab, drops the standalone chrome and keeps the text field, unseen, out of the bar', async () => {
     const transport = new FakeTransport(runningStatus());
     const renderer = await mountPane(
       <RemoteBrowserPane daemon={daemonA} scope={scopeA} transport={transport} schedule={pollSeam().schedule} hosted />,
@@ -305,6 +306,10 @@ describe('RemoteBrowserPane composition', () => {
 
     expect(markup).toContain('data-browser-type-row');
     expect(markup).toContain('Type into remote browser');
+    // One bar holds everything: the field takes no row of its own (one pixel, unseen, still focusable).
+    expect(renderer.root.findByProps({ 'aria-label': 'Type into remote browser' }).props.className).toContain(
+      'opacity-0',
+    );
     expect(markup).not.toContain('Chrome pages');
     expect(markup).not.toContain('10m idle stop');
   });
@@ -593,6 +598,227 @@ describe('RemoteBrowserPane viewport', () => {
     run(() => observer.resize({ width: 900, height: 700 }));
     expect(debounce.live()).toHaveLength(0);
     expect(transport.dispatched()).toHaveLength(1);
+  });
+
+  /** The app's one keyboard signal, written the way `useAppViewport` writes it; the hook observes the attribute. */
+  const setKeyboard = async (open: boolean): Promise<void> => {
+    const root = document.documentElement;
+    if (open) root.setAttribute('data-keyboard', 'open');
+    else root.removeAttribute('data-keyboard');
+    await runAsync(async () => new Promise<void>(resolve => setTimeout(resolve, 0)));
+  };
+  const sendBox = async (
+    { observer, debounce }: Awaited<ReturnType<typeof mountResizable>>,
+    size: RemoteContainerSize,
+  ): Promise<void> => {
+    run(() => observer.resize(size));
+    if (debounce.live().length > 0) await runAsync(async () => debounce.fire());
+  };
+
+  describe('with the phone keyboard', () => {
+    afterEach(async () => {
+      await setKeyboard(false);
+    });
+
+    it('keeps the page at its size while the keyboard is up, and does not re-lay it out when it goes down', async () => {
+      const pane = await mountResizable();
+      await sendBox(pane, { width: 390, height: 700 });
+      expect(pane.transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 700 }]);
+
+      await setKeyboard(true);
+      await sendBox(pane, { width: 390, height: 300 });
+      expect(pane.transport.dispatched()).toHaveLength(1);
+
+      // It goes down: the box is the size the page already has, so nothing is asked of the daemon.
+      await setKeyboard(false);
+      run(() => pane.observer.resize({ width: 390, height: 700 }));
+      expect(pane.debounce.live()).toHaveLength(0);
+      expect(pane.transport.dispatched()).toHaveLength(1);
+    });
+
+    it('sends the LATEST box when the hold ends, not the one it dropped', async () => {
+      const pane = await mountResizable();
+      await sendBox(pane, { width: 390, height: 700 });
+      await setKeyboard(true);
+      await sendBox(pane, { width: 390, height: 300 });
+      await sendBox(pane, { width: 390, height: 320 });
+      // The box the person is left with is a different one from the page's, and no further box arrives.
+      await setKeyboard(false);
+      expect(pane.debounce.live()).toHaveLength(1);
+      await runAsync(async () => pane.debounce.fire());
+      expect(pane.transport.dispatched().at(-1)).toEqual({ action: 'resize', width: 390, height: 320 });
+    });
+
+    it('does not send the shrunken box of a pane mounted with the keyboard already open', async () => {
+      await setKeyboard(true);
+      const pane = await mountResizable();
+      await sendBox(pane, { width: 390, height: 300 });
+      expect(pane.transport.dispatched()).toEqual([]);
+      await setKeyboard(false);
+      expect(pane.debounce.live()).toHaveLength(1);
+      await runAsync(async () => pane.debounce.fire());
+      expect(pane.transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 300 }]);
+    });
+
+    it('holds a rotation that happens while the keyboard stays open', async () => {
+      const pane = await mountResizable();
+      await sendBox(pane, { width: 390, height: 700 });
+      await setKeyboard(true);
+      await sendBox(pane, { width: 844, height: 160 });
+      expect(pane.transport.dispatched()).toHaveLength(1);
+      await setKeyboard(false);
+      run(() => pane.observer.resize({ width: 844, height: 360 }));
+      await runAsync(async () => pane.debounce.fire());
+      expect(pane.transport.dispatched().at(-1)).toEqual({ action: 'resize', width: 844, height: 360 });
+    });
+
+    it('holds across a tab switch, and sends the latest box once the hold ended while the pane was away', async () => {
+      const transport = new FakeTransport(runningStatus());
+      const poll = pollSeam();
+      const observer = sizeObserver();
+      const debounce = delaySeam();
+      const props = {
+        daemon: daemonA,
+        scope: scopeA,
+        transport,
+        schedule: poll.schedule,
+        observeSize: observer.observeSize,
+        delay: debounce.delay,
+      };
+      const renderer = await mountPane(<RemoteBrowserPane {...props} />, nodeMock);
+      await setKeyboard(true);
+      run(() => observer.resize({ width: 390, height: 300 }));
+      await runAsync(async () => debounce.fire());
+      expect(transport.dispatched()).toEqual([]);
+
+      await runAsync(async () => renderer.update(<RemoteBrowserPane {...props} isActive={false} />));
+      await runAsync(async () => renderer.update(<RemoteBrowserPane {...props} />));
+      // Back on the tab, the keyboard still up: the same box is still held.
+      expect(debounce.live().length).toBeGreaterThan(0);
+      await runAsync(async () => debounce.fire());
+      expect(transport.dispatched()).toEqual([]);
+
+      await runAsync(async () => renderer.update(<RemoteBrowserPane {...props} isActive={false} />));
+      await setKeyboard(false);
+      await runAsync(async () => renderer.update(<RemoteBrowserPane {...props} />));
+      await runAsync(async () => debounce.fire());
+      expect(transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 300 }]);
+    });
+
+    /**
+     * The app's REAL keyboard producer, fed window metrics through its own port, writes the signal the pane reads:
+     * what the pane holds on is what a real window or phone would make it hold on.
+     */
+    const realProducer = () => {
+      let metrics = { width: 390, height: 844, coarse: true };
+      let frame: (() => void) | null = null;
+      const listeners = new Set<() => void>();
+      const env: AppViewportEnvironment = {
+        root: document.documentElement,
+        document,
+        innerWidth: () => metrics.width,
+        innerHeight: () => metrics.height,
+        scroll: () => ({ x: 0, y: 0 }),
+        scrollTo: () => undefined,
+        visualViewport: null,
+        coarsePointer: () => metrics.coarse,
+        requestFrame: callback => {
+          frame = callback;
+          return 1;
+        },
+        cancelFrame: () => {
+          frame = null;
+        },
+        addWindowListener: (_type, listener) => void listeners.add(listener),
+        removeWindowListener: (_type, listener) => void listeners.delete(listener),
+        reveal: () => undefined,
+      };
+      const stop = installAppViewport(env);
+      const input = document.createElement('textarea');
+      document.body.appendChild(input);
+      return {
+        focus: () => input.focus(),
+        blur: () => input.blur(),
+        /** The window (or the page a resizes-content browser resized) is now this big. */
+        resize: async (next: Partial<typeof metrics>): Promise<void> => {
+          metrics = { ...metrics, ...next };
+          for (const listener of listeners) listener();
+          frame?.();
+          await runAsync(async () => new Promise<void>(resolve => setTimeout(resolve, 0)));
+        },
+        close: () => {
+          stop();
+          input.remove();
+          const root = document.documentElement;
+          root.removeAttribute('data-keyboard');
+          for (const name of ['--app-h', '--app-top', '--kb-h']) root.style.removeProperty(name);
+        },
+      };
+    };
+
+    it('sends the resize of a 720 px desktop window made shorter while a field is focused', async () => {
+      const producer = realProducer();
+      try {
+        await producer.resize({ width: 720, height: 900, coarse: false });
+        const pane = await mountResizable();
+        await sendBox(pane, { width: 720, height: 700 });
+        producer.focus();
+        // 150 px shorter, a fine pointer, nothing covered: a resize, not a keyboard.
+        await producer.resize({ height: 750 });
+        await sendBox(pane, { width: 720, height: 550 });
+        expect(pane.transport.dispatched()).toEqual([
+          { action: 'resize', width: 720, height: 700 },
+          { action: 'resize', width: 720, height: 550 },
+        ]);
+      } finally {
+        producer.close();
+      }
+    });
+
+    it('ends a rotation made while typing on the full box, whatever the keyboard was read as meanwhile', async () => {
+      const producer = realProducer();
+      try {
+        await producer.resize({ width: 390, height: 844 });
+        const pane = await mountResizable();
+        await sendBox(pane, { width: 390, height: 700 });
+        producer.focus();
+        // The keyboard resizes the page itself (resizes-content): the page is shorter, nothing is covered.
+        await producer.resize({ height: 500 });
+        await sendBox(pane, { width: 390, height: 360 });
+        expect(pane.transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 700 }]);
+        // Rotated with the keyboard still up. A new width is a new page layout anyway, and at a width never seen without a
+        // keyboard nothing can tell the two apart: the page may be laid out once for the short box. It must not STAY there.
+        await producer.resize({ width: 844, height: 200 });
+        await sendBox(pane, { width: 844, height: 260 });
+        await producer.resize({ height: 390 });
+        run(() => pane.observer.resize({ width: 844, height: 360 }));
+        await runAsync(async () => pane.debounce.fire());
+        expect(pane.transport.dispatched().at(-1)).toEqual({ action: 'resize', width: 844, height: 360 });
+        expect(pane.transport.dispatched().length).toBeLessThanOrEqual(3);
+      } finally {
+        producer.close();
+      }
+    });
+
+    it('resizes the page for a shorter desktop window, with or without a visual viewport', async () => {
+      const host = window as unknown as { visualViewport: unknown };
+      const original = host.visualViewport;
+      try {
+        for (const visual of [undefined, Object.assign(new EventTarget(), { width: 1280, height: 900 })]) {
+          host.visualViewport = visual;
+          const pane = await mountResizable();
+          await sendBox(pane, { width: 1280, height: 700 });
+          // The window is 150 px shorter at the same width: no keyboard signal, so it is a resize.
+          await sendBox(pane, { width: 1280, height: 550 });
+          expect(pane.transport.dispatched()).toEqual([
+            { action: 'resize', width: 1280, height: 700 },
+            { action: 'resize', width: 1280, height: 550 },
+          ]);
+        }
+      } finally {
+        host.visualViewport = original;
+      }
+    });
   });
 
   it('never asks the daemon for a viewport it would reject', async () => {

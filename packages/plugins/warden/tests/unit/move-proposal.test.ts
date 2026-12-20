@@ -51,7 +51,7 @@ describe('the key of a move proposal', () => {
 describe('the words of a move proposal', () => {
   it('should give the actual investigation approval rule without claiming the logins are unmarked', () => {
     const words = proposalWords({ ...proposal, trigger: 'verdict' }, 'Planner', 'investigation');
-    should(words.why).containEql('Investigation moves always need your approval');
+    should(words.why).containEql('This proposed move needs your approval');
     should(words.why).not.containEql('not both marked');
   });
   it('should lead with the question, say the Warden did not move it itself, and name the way to refuse', () => {

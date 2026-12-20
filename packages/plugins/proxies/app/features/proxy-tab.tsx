@@ -73,7 +73,9 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
   return (
     <div className="flex min-w-0 flex-col gap-5" data-proxy-tab="">
       <SetupNote tone={route.tone} name="proxy-status" title="Status">
-        <span data-proxy-status="">{route.words}</span>
+        <span data-proxy-status="" className={route.tone === 'warn' ? 'font-semibold text-warn' : undefined}>
+          {route.words}
+        </span>
       </SetupNote>
       {authority?.kind === 'refused' ? (
         <p role="status" className="m-0 text-cell leading-base text-warn" data-proxy-grant-refused="">

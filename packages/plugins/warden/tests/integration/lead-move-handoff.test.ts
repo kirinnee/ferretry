@@ -18,6 +18,7 @@ it('hands a sticky refused move to the next lead once without attempting the mov
       mode: 'auto' as const,
       agent: 'claude-a-wrapper',
       harness: 'claude' as const,
+      model: 'exact-model',
     },
   };
   let fleet = [
@@ -61,6 +62,7 @@ it('hands a sticky refused move to the next lead once without attempting the mov
       throw new Error('the move preflight refused');
     },
     resume: async () => undefined,
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async () => 'claude-a-wrapper',
     propose: async () => 'raised',
     approvals: async () => ({ open: 0, rejected: false }),
