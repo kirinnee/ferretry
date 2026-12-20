@@ -35,6 +35,8 @@ export function MarketplaceSites({
   const locked = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  /** The address the daemon refused: Add stays grey until the address changes. */
+  const [refused, setRefused] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const clock = useClock(now, secondTicker, read.kind === 'ready' && read.sites.length > 0);
   useEffect(() => {
@@ -78,6 +80,7 @@ export function MarketplaceSites({
       refresh();
     } catch (error) {
       setFailure(siteFailure(error));
+      if (id === undefined) setRefused(address);
     } finally {
       locked.current = false;
       setBusy(null);
@@ -97,7 +100,7 @@ export function MarketplaceSites({
           Marketplace site
         </label>
         <p id={helpId} className="m-0 text-meta text-muted">
-          Add a public list to Find. You choose what to install.
+          Add a public list to Find: the address of a site, or of a GitHub repository. You choose what to install.
         </p>
         <div className="flex min-w-0 items-center gap-xs">
           <input
@@ -110,7 +113,7 @@ export function MarketplaceSites({
             autoCapitalize="off"
             spellCheck={false}
             maxLength={REGISTRY_SITE_ADDRESS_MAX}
-            placeholder="https://… address of a site or a GitHub repository"
+            placeholder="https://… or github.com/owner/repo"
             aria-describedby={helpId}
             value={address}
             disabled={busy !== null}
@@ -125,7 +128,7 @@ export function MarketplaceSites({
             variant="primary"
             busy={busy === 'add'}
             busyLabel="Adding…"
-            disabled={busy !== null || address.trim() === ''}
+            disabled={busy !== null || address.trim() === '' || address === refused}
             data-site-add=""
           >
             Add

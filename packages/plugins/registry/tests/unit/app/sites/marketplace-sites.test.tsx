@@ -54,7 +54,9 @@ describe('Marketplace sites', () => {
     await settle();
     expect(q('form [role="alert"]')?.textContent).toContain('Use a public HTTPS address.');
     expect((q('[data-site-address]') as HTMLInputElement).value).toBe('https://market.example.org');
+    expect((q('[data-site-add]') as HTMLButtonElement).disabled).toBe(true);
     await typeInto(q('[data-site-address]'), 'https://market.example.org/list');
+    expect((q('[data-site-add]') as HTMLButtonElement).disabled).toBe(false);
     expect(q('[role="alert"]')).toBeNull();
     await view.unmount();
   });

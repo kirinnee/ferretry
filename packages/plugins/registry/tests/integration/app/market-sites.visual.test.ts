@@ -107,6 +107,7 @@ describe('marketplace site app', () => {
           await tab.locator('[data-site-address]').fill('https://refused.example.org');
           await tab.locator('[data-site-add]').click();
           await tab.getByRole('alert').waitFor();
+          expect(await tab.locator('[data-site-add]').isDisabled()).toBe(true);
           await capture(tab, `${name}-add-refused`);
           await tab.locator('[data-site-address]').fill('https://new.example.org');
           await tab.locator('[data-site-add]').click();
@@ -144,6 +145,8 @@ describe('marketplace site app', () => {
           });
           await tab.locator('[data-site-save]').click();
           await tab.getByText('Saved 4 files in market-site', { exact: true }).waitFor();
+          expect(await tab.locator('[data-site-done]').textContent()).toBe('Done');
+          expect(await tab.locator('[data-site-save]').textContent()).toBe('Save again…');
           expect(
             await tab.evaluate(() => (window as unknown as { __folderWrites: unknown[] }).__folderWrites.length),
           ).toBe(4);
@@ -174,6 +177,7 @@ describe('marketplace site app', () => {
           await capture(tab, `${name}-copy-command`);
           await tab.goto(`${origin}/?mode=${mode}&screen=find`);
           await tab.getByText('Weather from a public marketplace site.', { exact: true }).waitFor();
+          await tab.waitForFunction(() => document.querySelector('.opacity-60') === null);
           expect(await tab.locator('body').textContent()).toContain('market.example.org');
           await capture(tab, `${name}-find`);
           await tab.goto(`${origin}/?mode=${mode}&screen=public`);

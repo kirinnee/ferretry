@@ -145,7 +145,11 @@ describe('Make a site sheet', () => {
   it('keeps the reviewed bytes through the picker, saves on this device and never calls preview twice', async () => {
     const folder = memoryFolder();
     let options: unknown;
+    let closed = false;
     const { view, preview, fake } = await open({
+      onClose: () => {
+        closed = true;
+      },
       pickDirectory: async value => {
         options = value;
         return folder.handle;
@@ -163,6 +167,13 @@ describe('Make a site sheet', () => {
     expect(text()).toContain('Saved 4 files in market-site');
     expect(text()).toContain('five hosting steps');
     expect(text()).toContain('Registry guide (docs/registry.md)');
+    expect(q('[data-site-done]')?.textContent).toBe('Done');
+    expect(q('[data-site-save]')?.textContent).toBe('Save again…');
+    await click(q('[data-site-save]'));
+    await settleSaved();
+    expect(folder.writes.length).toBeGreaterThan(4);
+    await click(q('[data-site-done]'));
+    expect(closed).toBe(true);
     await view.unmount();
   });
   it('shows the refusal and every conflicting name while leaving the directory alone', async () => {

@@ -53,6 +53,7 @@ export function MakeSiteSheet({
   const [failure, setFailure] = useState<string | null>(null);
   const [names, setNames] = useState<readonly string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
 
   const review = async (): Promise<void> => {
     if (lock.current) return;
@@ -85,6 +86,7 @@ export function MakeSiteSheet({
     setFailure(null);
     setNames([]);
     setNotice(null);
+    setSaved(false);
     let chosen = false;
     try {
       const directory = await picker({ mode: 'readwrite' });
@@ -93,7 +95,10 @@ export function MakeSiteSheet({
       if (!result.ok) {
         setFailure(result.sentence);
         setNames(result.names);
-      } else setNotice(`Saved ${result.files.length} files in ${directory.name}`);
+      } else {
+        setNotice(`Saved ${result.files.length} files in ${directory.name}`);
+        setSaved(true);
+      }
     } catch (error) {
       if (!chosen && error instanceof Error && error.name === 'AbortError') setNotice('No folder chosen.');
       else
@@ -168,17 +173,36 @@ export function MakeSiteSheet({
           <div className="flex flex-col gap-xs">
             {feedback}
             <p className="m-0 text-cell font-semibold text-fg">Saves on this device</p>
-            <Button
-              type="button"
-              variant="primary"
-              busy={busy}
-              busyLabel="Saving…"
-              disabled={busy}
-              onClick={() => void save()}
-              data-site-save=""
-            >
-              Choose folder and save
-            </Button>
+            {saved ? (
+              <>
+                <Button type="button" variant="primary" onClick={onClose} data-site-done="">
+                  Done
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  busy={busy}
+                  busyLabel="Saving…"
+                  disabled={busy}
+                  onClick={() => void save()}
+                  data-site-save=""
+                >
+                  Save again…
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant="primary"
+                busy={busy}
+                busyLabel="Saving…"
+                disabled={busy}
+                onClick={() => void save()}
+                data-site-save=""
+              >
+                Choose folder and save
+              </Button>
+            )}
             <p className="m-0 text-meta text-muted">This browser cannot detect symlinks.</p>
           </div>
         )
