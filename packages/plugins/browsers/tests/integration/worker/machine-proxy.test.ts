@@ -222,3 +222,74 @@ for (const selection of ['own', 'inherited'] as const)
       await host.stop();
     }
   });
+
+test('an enabled provider that recovers after boot still retires inherited worker browsers on withdrawal', async () => {
+  // Arrange: beforeListen sees an unavailable provider; the first successful launch sees it recover.
+  const { implementDaemon } = await import('@ferretry/kernel/manifest');
+  const { buildBrowsers } = await import('../../../daemon/index.ts');
+  const { fakeProxies, fakeProxy } = await import('@ferretry/plugin-proxies/contract/testing');
+  let available: import('@ferretry/plugin-proxies/contract').ProxiesApi | undefined;
+  let changed: (() => void) | undefined;
+  const children: import('@ferretry/kernel/contract').ChildHandle[] = [];
+  let closes = 0;
+  const far = processWorkers(new URL('./fixtures/fake-worker.mjs', import.meta.url));
+  const half = implementDaemon(daemon.manifest, {
+    build: ctx =>
+      buildBrowsers({ ...ctx, uses: { ...ctx.uses, proxies: { enabled: () => true, current: () => available } } }),
+  });
+  const host = await testHost({
+    plugins: [half],
+    fakes: { gate: new FakeGate(), vault: new FakeVault() },
+    config: { 'browsers.yaml': { identities: { agent: { machine: 'worker' } } } },
+    uses: {
+      ferrets: { get: async () => ({ name: 'fixture' }) },
+      remotes: {
+        state: () => 'online',
+        open: async (_machine: string, _kind: string, _launch: string, options?: RemoteOpenOptions) => {
+          const child = far.start(['ready'], { PATH: process.env.PATH ?? '' });
+          children.push(child);
+          const remote: RemoteProcess = {
+            output: child.stdout,
+            write: text => child.write(text),
+            close: () => {
+              closes++;
+              child.kill('SIGTERM');
+            },
+            ended: child.exited.then(code => ({ code, sentence: 'exited' })),
+          };
+          options?.started?.(remote);
+          return { ok: true, process: remote };
+        },
+      },
+    },
+  });
+  try {
+    const refused = await host.request('POST', '/v1/ferrets/f1/browser', { body: { action: 'start' }, as: owner() });
+    expect(refused.body).toContain('will not go direct');
+    const proxy = fakeProxy('home', 'http://proxy.test:8080');
+    available = {
+      ...fakeProxies([proxy], { via: 'home' }),
+      workerProxy: async () => ({ proxy, onDown: 'stop', valid: () => true }),
+      onWorkerProxyChange: listener => {
+        changed = listener;
+        return () => {
+          changed = undefined;
+        };
+      },
+    };
+    // Act: recover, launch, then withdraw on the recovered provider's real subscription.
+    const opened = await host.request('POST', '/v1/ferrets/f1/browser', { body: { action: 'start' }, as: owner() });
+    expect(opened.status).toBe(200);
+    expect(changed).toBeDefined();
+    changed?.();
+    await children[0]?.exited;
+    // Assert
+    expect(closes).toBeGreaterThan(0);
+  } finally {
+    await host.stop();
+    for (const child of children) {
+      child.kill('SIGTERM');
+      await child.exited;
+    }
+  }
+}, 30_000);

@@ -259,6 +259,8 @@ export function buildBrowsers(
             throw new Error(
               'The worker proxy choice cannot be checked. Check Settings › Proxies before launching this browser.',
             );
+          // A provider can recover after beforeListen; its first inherited launch must also watch withdrawals.
+          stopProxyWatch ??= proxies.onWorkerProxyChange?.(() => remoteLaunches.changed());
           const choice = await proxies.workerProxy(machine);
           const proxy = choice.proxy;
           return {
