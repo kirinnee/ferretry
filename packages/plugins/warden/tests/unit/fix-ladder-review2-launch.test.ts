@@ -24,6 +24,8 @@ function world() {
     holdAtCompaction: 0,
     stopIfCalls: 0,
     skipCause: false,
+    looks: 0,
+    moveOnLook: 0,
   };
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f'), mode: 'auto', state: 'working', runtime: 'rt' });
@@ -61,7 +63,14 @@ function world() {
       },
       freshLife: () => undefined,
     },
-    takeSample: async () => ({}),
+    takeSample: async () => {
+      w.looks++;
+      if (w.looks === w.moveOnLook) {
+        await Promise.resolve();
+        w.generation++;
+      }
+      return {};
+    },
     facts: {
       facts: async () => ({
         now: iso(w.now),
@@ -135,7 +144,7 @@ function world() {
   const write = async (state: WardenRuntimeState) => {
     w.state = state;
   };
-  return { w, root, late, write, stop, ferrets };
+  return { w, root, late, write, stop, ferrets, conversation };
 }
 test('A: a report judged for %0 cannot stop a newly announced launch that reuses %0', async () => {
   const { w, root, late, write } = world();
@@ -333,3 +342,20 @@ test.each(['unavailable', 'damaged'] as const)(
     expect(w.calls.filter(call => call === 'stop' || call === 'resume')).toEqual([]);
   },
 );
+
+test('R3 key: a relaunch during the final evidence await receives no Escape', async () => {
+  const { w, root, late, write, conversation } = world();
+  conversation.interrupt = async () => {
+    w.calls.push('Escape');
+    return { ok: true, value: { pressed: true } };
+  };
+  const judged = await root.remedies.handle!('f');
+  w.moveOnLook = 2;
+  await late.stuckLadder!.run(
+    [{ sessionId: 'f', kind: 'interrupt', launch: judged }],
+    DEFAULT_WARDEN_CONFIG,
+    w.state,
+    write,
+  );
+  expect(w.calls.filter(call => call === 'Escape')).toEqual([]);
+});
