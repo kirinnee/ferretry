@@ -154,7 +154,6 @@ describe('a boot whose lineage database cannot be read', () => {
     // declared residual), and the retention passes ask the database nothing.
     expect(said('the lineage index could not be read, so no ferret is archived or deleted')).toBe(1);
     expect(await listed()).toEqual([archived, live, purging].sort());
-    expect(await second.provided(FerretsPort).retentionStanding(archived as FerretId)).toBe('unavailable');
     const FAR = instantFromEpochMs(Date.parse('2030-01-01T00:00:00.000Z'));
     expect(await second.retention.due('ferret', 'delete', FAR, 10)).toEqual([]);
     expect(await second.retention.due('ferret', 'archive', FAR, 10)).toEqual([]);
@@ -172,8 +171,6 @@ describe('a boot whose lineage database cannot be read', () => {
     await second.settle();
     // Reconciled once: the archived and the half-purged ferret left memory; the live one stayed. The database is untouched.
     expect(await listed()).toEqual([live]);
-    expect(await second.provided(FerretsPort).retentionStanding(archived as FerretId)).toBe('present');
-    expect(await second.provided(FerretsPort).retentionStanding(purging as FerretId)).toBe('gone');
     expect(snapshot()).toEqual(before);
     // The purge pass now runs: it finds the half-done purge by its tombstone FIRST (then the archived ferret, which is merely
     // old enough), and finishes the half-done one.

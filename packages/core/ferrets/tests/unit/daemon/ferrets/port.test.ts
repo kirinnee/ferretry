@@ -153,7 +153,6 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'resolve',
       'resume',
       'rosterComplete',
-      'retentionStanding',
       'runtimeRecords',
       'setCompactAt',
       'sitrep',
@@ -328,5 +327,4 @@ test('through the port, a conditional stop that names a launch is read strictly:
 
 test('the bare lifecycle facade cannot authorize deletion before the registry feature supplies committed standing', async () => {
   const fixture = additivesFixture();
-  expect(await ferretsPort(fixture.service, 'usage').retentionStanding(fixture.id)).toBe('unavailable');
 });

@@ -10,9 +10,8 @@ import conversation from '@ferretry/plugin-conversation/daemon';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { CONTEXT_FOLD_STATE, type ContextAnalysis, UsagePort } from '../../contract/index.ts';
+import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
-import { emptyFold } from '../../daemon/lib/context/fold-state.ts';
 
 // Invented records with the keys observed in local rollouts. No real text, paths or identifiers are fixtures.
 // Prices are deliberately invented too: they make every token category independently checkable.
@@ -250,16 +249,9 @@ describe('real transcript records through Conversation and both Usage views', ()
           expect.objectContaining({ tool: 'tool' }),
         ]),
       );
-      // A cache made by the pre-privacy early head must also be discarded, even at offset zero.
-      const legacy = emptyFold();
-      legacy.tools[secret] = { calls: 1, errors: 0, bytes: 0 };
-      legacy.pending.older = { tool: secret, label: secret };
-      h.state('usage').plant(CONTEXT_FOLD_STATE, JSON.stringify({ format: 1, v: 2, fold: legacy }), id);
       const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
       expect(response.status).toBe(200);
-      const stored = h.state('usage').raw(CONTEXT_FOLD_STATE, id);
-      expect(stored).toBeDefined();
-      for (const value of [projected.value, response.json(), stored]) {
+      for (const value of [projected.value, response.json()]) {
         const serialized = JSON.stringify(value);
         for (const privateText of [
           secret,

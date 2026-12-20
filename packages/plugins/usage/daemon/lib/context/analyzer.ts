@@ -23,7 +23,6 @@ export const CONTEXT_LIMITS = {
 } as const;
 
 export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
-  readonly pin?: (ferrets: readonly string[]) => () => void;
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly list: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
@@ -101,8 +100,7 @@ export class ContextAnalyzer {
     const members = (scope === 'self' ? [summary] : packOf(summary, await this.deps.list())).filter(member =>
       options.mayRead(member.id),
     );
-    const release = this.deps.pin?.(members.map(member => member.id));
-    try {
+    {
       const catalog = await this.deps.rates();
       const budget: Budget = {
         bytes: CONTEXT_LIMITS.readBytes,
@@ -164,8 +162,6 @@ export class ContextAnalyzer {
                 ofFerrets: members.length,
               },
       });
-    } finally {
-      release?.();
     }
   }
 }

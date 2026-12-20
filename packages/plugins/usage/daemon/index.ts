@@ -467,16 +467,6 @@ export default implementDaemon(manifest, {
       conversation: needs.conversation,
       rates: effectiveRates,
     });
-    kernel.jobs.add({
-      id: 'usage-context-sweep-boot',
-      schedule: { onceAfterStart: true },
-      run: async signal => await context.sweep(signal),
-    });
-    kernel.jobs.add({
-      id: 'usage-context-sweep',
-      schedule: { every: milliseconds(15 * 60_000) },
-      run: async signal => await context.sweep(signal),
-    });
 
     const publicFeed = (): boolean => kernel.config.file(USAGE_CONFIG)?.publicFeed === true;
     const unrouted = (method: string, path: string): ApiResponse =>

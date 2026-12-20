@@ -1,7 +1,7 @@
 /**
  * The Context analysis over the REAL Usage daemon half: the route, the analyzer and the kernel's own state folder that keeps a
  * ferret's fold between requests. Conversation is a fake whose transcript is one invented page of events; what the test
- * asks is that the second answer RESUMES from where the first stopped (the fold came back from disk) and that nothing in
+ * asks is that the second answer RESUMES from where the first stopped (the fold was kept in memory) and that nothing in
  * the answer is a transcript's text.
  */
 import { describe, expect, test } from 'bun:test';

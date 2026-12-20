@@ -13,7 +13,6 @@
  * and a limit that cut the work short is `partial` with its sentence, never a silent short answer.
  */
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { InstantSchema } from './common.ts';
 
@@ -251,26 +250,3 @@ export const CONTEXT_ESTIMATED_FIELDS: readonly string[] = [
   'tools[].returned',
   'inputSources[].tokens',
 ];
-
-/** The file one ferret's folded analysis is kept in: a cache, dropped and re-read from the transcript on any mismatch. */
-export const CONTEXT_FOLD_VERSION = 3;
-
-/**
- * One ferret's folded context numbers, kept so the next read starts at the byte it stopped at (`daemon/lib/context`).
- * A cache: the fold inside is opaque to the contract, checked when it is read back, and dropped when it does not hold.
- * Bounded by `maxBytes`: the fold itself is bounded by construction and the writer cuts its oldest turns before it passes.
- */
-export const ContextFoldFileSchema = z.strictObject({
-  v: z.literal(CONTEXT_FOLD_VERSION),
-  fold: z.record(z.string(), z.unknown()),
-});
-export const CONTEXT_FOLD_MAX_BYTES = 1024 * 1024;
-export const CONTEXT_FOLD_STATE = defineState({
-  name: 'context-folds',
-  path: 'context/*.json',
-  store: 'json',
-  format: 1,
-  schema: ContextFoldFileSchema,
-  maxBytes: CONTEXT_FOLD_MAX_BYTES,
-  onDamaged: { narrower: 'reads as no cached fold, so the transcript is read again' },
-});

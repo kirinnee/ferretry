@@ -26,7 +26,6 @@ export const SPEND_LIMITS = {
 } as const;
 
 export interface SessionSpendDeps {
-  readonly pin?: (sessions: readonly string[]) => () => void;
   readonly reads: FoldReads;
   readonly list: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
@@ -49,14 +48,12 @@ interface Entry {
 export class SessionSpendReader {
   readonly #entries = new Map<string, Entry>();
   readonly #queue = new Set<string>();
-  readonly #continuations = new Map<string, () => void>();
   #draining = false;
   #reading: { readonly session: string; cancelled: boolean } | undefined;
 
   constructor(private readonly deps: SessionSpendDeps) {}
 
   forget(session: string): void {
-    this.#releaseContinuation(session);
     if (this.#reading?.session === session) this.#reading.cancelled = true;
     this.#entries.delete(session);
     this.#queue.delete(session);
@@ -107,7 +104,6 @@ export class SessionSpendReader {
     // The first thing the reader does is give way, so the call that woke it has returned before it reads anything.
     void this.#drain().then(ended => {
       this.#draining = false;
-      if (!ended) for (const session of this.#continuations.keys()) this.#releaseContinuation(session);
       // A drain that failed does not start itself again (a loop that cannot give way would spin): the next call does.
       if (ended && this.#queue.size > 0) this.#kick();
     });
@@ -128,15 +124,12 @@ export class SessionSpendReader {
             Number(states.get(b) === undefined || states.get(b) === 'stopped'),
         );
         const catalog = await this.deps.rates().catch(() => undefined);
-        const release = this.deps.pin?.(ordered);
-        try {
+        {
           for (const session of ordered) {
             const running = states.get(session) !== undefined && states.get(session) !== 'stopped';
             await this.#one(session, catalog, running);
             await this.deps.yieldToLoop();
           }
-        } finally {
-          release?.();
         }
       }
       return true;
@@ -147,7 +140,6 @@ export class SessionSpendReader {
   }
 
   async #one(session: string, catalog: readonly AnalyticsPricingRate[] | undefined, running: boolean): Promise<void> {
-    this.#releaseContinuation(session);
     const checkedAt = this.deps.nowMs();
     let recheckMs = running ? SPEND_LIMITS.recheckRunningMs : SPEND_LIMITS.recheckStoppedMs;
     if (catalog === undefined) {
@@ -197,14 +189,7 @@ export class SessionSpendReader {
       recheckMs,
     });
     // A bite that stopped short continues behind everything else asked for.
-    if (!whole && read.limited && !read.stalled && this.#enqueue(session) && this.deps.pin !== undefined)
-      this.#continuations.set(session, this.deps.pin([session]));
-  }
-
-  #releaseContinuation(session: string): void {
-    const release = this.#continuations.get(session);
-    this.#continuations.delete(session);
-    release?.();
+    if (!whole && read.limited && !read.stalled) this.#enqueue(session);
   }
 
   #remember(session: string, entry: Entry): void {
