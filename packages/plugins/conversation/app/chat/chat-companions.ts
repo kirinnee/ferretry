@@ -3,7 +3,7 @@ import type { ChatSession } from './chat-session.ts';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { isGrantRefusal } from '@ferretry/kernel/manifest';
 
-export interface HeldCompanions {
+interface HeldCompanions {
   readonly savedAt: number;
   readonly sends?: readonly unknown[];
   readonly queue?: readonly QueuedMessage[];

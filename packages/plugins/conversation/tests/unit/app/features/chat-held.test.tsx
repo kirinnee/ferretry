@@ -79,6 +79,7 @@ const machine = (state: { failure?: () => Error; log: string }, held: HeldStore)
     id: 'conversation:shared',
     generation: 0,
     status: 'loading',
+    value: undefined,
     asOf: 0,
     more: false,
     gaps: [],

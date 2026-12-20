@@ -113,7 +113,6 @@ type ReadingApi = Pick<
   | 'transcriptStamp'
   | 'pendingToolUse'
   | 'transcriptLog'
-  | 'logPage'
   | 'logSearch'
   | 'addAttachment'
   | 'attachment'

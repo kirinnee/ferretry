@@ -344,10 +344,7 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     expect(logs.body).toContain('tool-result');
     expect(logs.body).toContain('fy-image');
     expect(logs.body).toContain('*'.repeat(SECRET.length));
-    const log = page.json<{ log: string; file: string }>();
-    expect(log.log).toContain('tool-call');
-    expect(log.log).toContain('assistant/reasoning');
-    expect(log.log).toContain('fy-image');
+    expect(logs.body).toContain('tool-call');
     expect(search.body).toContain('deploy');
     expect(messages.json<{ messages: { text: string }[] }>().messages.map(m => m.text)).toContain(
       `please deploy, the token is ${'*'.repeat(SECRET.length)}`,
