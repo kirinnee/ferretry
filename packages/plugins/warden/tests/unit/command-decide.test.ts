@@ -42,8 +42,27 @@ describe('what leaves the machine: only words of a fixed local vocabulary', () =
     expect(commandForm('cargo --release=hunter2')).toBe('cargo --release=<value>');
     expect(commandForm('TOKEN=abc123 cargo test')).toBe('<assign> cargo test');
     expect(commandForm('cat abc/def ~/x ./y ..\\z')).toBe('cat <path> <path> <path> <path>');
-    expect(commandForm('head -n 5 pin1234')).toBe('head -n <number> <value>');
+    expect(commandForm('head -n 5 pin1234')).toBe('head <flag> <number> <value>');
     expect(commandForm('acme_prod_9f3k')).toBe('<value>');
+  });
+
+  test('a word that spells a vocabulary word is still a placeholder after a flag that may take a value, and as an operand', () => {
+    // The outbound request, not just the form: a credential that spells a known word, as the value of a credential flag.
+    const outbound = commandRequest({ command: 'cargo --password status' });
+    expect(outbound.text).toBe('Command: cargo <flag> <value>');
+    expect(outbound.text).not.toContain('status');
+    expect(commandForm('cargo --token build')).toBe('cargo <flag> <value>');
+    expect(commandForm('cargo --key=test')).toBe('cargo <flag>=<value>');
+    expect(commandForm('cat status')).toBe('cat <value>');
+    expect(commandForm('git log status')).toBe('git log <value>');
+    expect(commandForm('head -n 5 pin1234')).toBe('head <flag> <number> <value>');
+    expect(commandForm('git -C status log')).toBe('git <flag> <value> <value>');
+  });
+
+  test('a subcommand is sent only right after the program, with only boolean flags between', () => {
+    expect(commandForm('cargo --release test')).toBe('cargo --release test');
+    expect(commandForm('cargo test run')).toBe('cargo test <value>');
+    expect(commandForm('status cargo')).toBe('<value> <value>');
   });
 
   test('a word that merely contains a vocabulary word is not one', () => {

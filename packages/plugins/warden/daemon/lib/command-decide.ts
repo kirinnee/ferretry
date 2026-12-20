@@ -35,28 +35,38 @@ export interface CommandDecidePorts {
 const WORD_CAP = 24;
 
 /**
- * THE FIXED LOCAL VOCABULARY: the only words that ever leave the machine. Program names, their well-known subcommands and well-known
- * flags, written here and nowhere else. A word is sent only if it is spelled exactly like one of these; every other word is replaced by a
- * placeholder for its KIND, whatever it looks like, so a short credential in any position (a positional, an option value, an assignment)
- * cannot pass for a name: the test is membership, never shape.
+ * THE FIXED LOCAL VOCABULARY: the only words that ever leave the machine, each in ONE position only.
+ *
+ * - the PROGRAM (word 0) is sent when it is a known program name;
+ * - a SUBCOMMAND is sent only as the first word after a program that has subcommands, with nothing but known boolean flags between;
+ * - a known BOOLEAN FLAG (one that takes no value) is sent wherever it stands.
+ *
+ * Every other word is replaced by a placeholder for its KIND, whatever it looks like or spells: whatever follows a flag that may take a
+ * value (any flag not in the boolean list), and every operand, is a placeholder even when it spells a known word. So a short credential
+ * in any position (a positional, an option value, an assignment) cannot pass for a name: the test is position and membership, never shape.
  */
 const PROGRAMS = new Set(
   'ls cat head tail wc grep rg find sort uniq diff echo printf test env which tsc biome eslint prettier knip task just make cmake git cargo go npm pnpm yarn bun deno node python pytest jq docker kubectl terraform gradle mvn dotnet'.split(
     ' ',
   ),
 );
+/** The programs that take a subcommand: only after one of these is a subcommand word ever sent. */
+const WITH_SUBCOMMANDS = new Set(
+  'task just make cmake git cargo go npm pnpm yarn bun deno docker kubectl terraform gradle mvn dotnet'.split(' '),
+);
 const SUBCOMMANDS = new Set(
   'build test run check lint fmt format clippy status diff log show install add remove start stop list ls get describe apply plan init fetch pull push clone checkout branch commit merge rebase tag stash version help config'.split(
     ' ',
   ),
 );
-const FLAGS = new Set(
-  '-h --help -v --version -q --quiet --verbose -a --all -l -r -R -n -p -f --force -d --dry-run --release --debug --watch --frozen-lockfile --no-color --color --json --short --stat --oneline --cached --staged --check --fix --write --noEmit --offline --workspace'.split(
+/** Flags that take NO value. A flag not in this list may take one, so the word after it is never sent as a name. */
+const BOOLEAN_FLAGS = new Set(
+  '-h --help -v --version -q --quiet --verbose -a --all -l -r -R --force --dry-run --release --debug --watch --frozen-lockfile --no-color --json --short --stat --oneline --cached --staged --check --fix --write --noEmit --offline --workspace'.split(
     ' ',
   ),
 );
 
-/** The placeholder a word that is not in the vocabulary becomes, by KIND. Total. */
+/** The placeholder a word that is not in its position's vocabulary becomes, by KIND. Total. */
 function placeholder(word: string): string {
   if (word.startsWith('-')) return '<flag>';
   if (/^\+?\d+$/u.test(word)) return '<number>';
@@ -64,20 +74,49 @@ function placeholder(word: string): string {
   return '<value>';
 }
 
-/** One word: itself when it is in the fixed vocabulary, else its kind's placeholder. An assignment keeps nothing. */
-const word = (token: string): string => {
-  const at = token.indexOf('=');
-  if (at > 0 && !token.startsWith('-')) return '<assign>';
-  if (at > 0) return `${FLAGS.has(token.slice(0, at)) ? token.slice(0, at) : '<flag>'}=<value>`;
-  return PROGRAMS.has(token) || SUBCOMMANDS.has(token) || FLAGS.has(token) ? token : placeholder(token);
-};
-
 /**
- * The bounded form of a command that is shown to a decider: its words, each from the fixed vocabulary or replaced by a placeholder of
- * its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`), joined by a single space. Built locally and total.
+ * The bounded form of a command that is shown to a decider: its words, each from the fixed vocabulary IN ITS POSITION or replaced by a
+ * placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`), joined by a single space. Built locally and total.
  */
 export function commandForm(command: string): string {
-  return command.trim().split(/\s+/u).slice(0, WORD_CAP).map(word).join(' ');
+  const words = command.trim().split(/\s+/u).slice(0, WORD_CAP);
+  // 'program': the next word may be a program; 'sub': a subcommand may come; 'rest': only boolean flags are sent from here on.
+  let at: 'program' | 'sub' | 'rest' = 'program';
+  let program = '';
+  return words
+    .map((token): string => {
+      const eq = token.indexOf('=');
+      if (token.startsWith('-')) {
+        if (eq > 0) {
+          at = 'rest';
+          return `${BOOLEAN_FLAGS.has(token.slice(0, eq)) ? token.slice(0, eq) : '<flag>'}=<value>`;
+        }
+        if (BOOLEAN_FLAGS.has(token)) return token;
+        at = 'rest';
+        return '<flag>';
+      }
+      if (eq > 0) {
+        // A leading assignment (`NAME=value cargo test`) keeps nothing, and the program may still come after it.
+        if (at !== 'program') at = 'rest';
+        return '<assign>';
+      }
+      if (at === 'program') {
+        if (PROGRAMS.has(token)) {
+          program = token;
+          at = WITH_SUBCOMMANDS.has(token) ? 'sub' : 'rest';
+          return token;
+        }
+        at = 'rest';
+        return placeholder(token);
+      }
+      if (at === 'sub' && WITH_SUBCOMMANDS.has(program) && SUBCOMMANDS.has(token)) {
+        at = 'rest';
+        return token;
+      }
+      at = 'rest';
+      return placeholder(token);
+    })
+    .join(' ');
 }
 
 /** The one question every ask carries. "Yes" (wake) means NOT safe. */

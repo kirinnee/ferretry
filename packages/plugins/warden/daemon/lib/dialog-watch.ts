@@ -159,10 +159,10 @@ const dialogsToTell = (dialogs: readonly WatchedDialog[]): readonly WatchedDialo
 
 /** The third memory field of an episode that stands without a notice. */
 const NO_CARD = 'no-card';
-/** The fifth: the ferret's lead was told of this standing prompt. */
+/** The sixth: the ferret's lead report for this standing prompt was QUEUED in the lead-only outbox (which then retries its delivery). */
 const LEAD_TOLD = 'lead-told';
 
-/** How many looks in a row a held prompt may stand before its lead is told (about as long as Claude's own timer: it is not answering). */
+/** How many looks in a row a held prompt may stand before a report for its lead is queued (three 10-second looks: it is not being answered). */
 export const PROMPT_STANDING_LOOKS = 3;
 
 /**
@@ -287,8 +287,10 @@ export interface DialogWatchPorts {
     ): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
   };
   /**
-   * Tells the ferret's LEAD (never an owner card) that a prompt of an autonomous ferret has stood unanswered and Warden cannot
-   * answer it. `false`: it could not be told (tried again next look). Absent: nobody is told (the log still says so).
+   * QUEUES a report for the ferret's LEAD (never an owner card) that a prompt of an autonomous ferret has stood unanswered and Warden
+   * cannot answer it. `true` means only that the lead-only outbox accepted it: delivery is the outbox's, tried again at a bounded pace
+   * and recorded as unheard when it never lands. `false`: it was not queued (tried again next look). Absent: nobody is told (the log
+   * still says so).
    */
   readonly lead?: (watched: WatchedDialog, episode: string) => Promise<boolean>;
   /** Mints the token of a new held episode (the clock's instant). Absent: the dialog id stands in. */

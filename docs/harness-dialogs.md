@@ -280,8 +280,9 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   itself be command text) is never approved, and neither is one with no record of the cursor on row 1 as a plain allow. A decision
   API plugs in through `CommandPromptPorts.later`, asked only where the rules refuse as "other", and it can only REFUSE: its "safe" is
   no opinion, so **no model ever presses Yes**. What it is shown is a bounded form built locally (`command-decide.ts`): only words of a
-  fixed local vocabulary (known programs, subcommands and flags, tested by membership, never by shape), every other word a placeholder
-  of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`); the ferret's own task text is never sent.
+  fixed local vocabulary, each word in ONE position only (a known program as word 0, a subcommand right after a program that has them, a known
+  boolean flag anywhere), every other word a placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`) even when it spells a
+  vocabulary word (the value of `--password`, an operand); the ferret's own task text is never sent.
 - **Provenance: Yes only on a transcript command.** The command carries where it came from (`pane` or `transcript`). A Yes is pressed
   only for `transcript`: the exact input of Claude's own `tool_use`. A command read off the pane can forge itself, so even one that
   passes the allowlist is declined with a fixed, blame-free hint ("Warden can't approve this one yet. Ask again later, or use a plain read
@@ -306,9 +307,10 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   and the frame above the question must hold exactly ONE rule line and exactly ONE `Bash command` title, the rule first (a command can print
   its own rule and title to fake the header of a dialog that is only its last line; the parsers in Ferrets and the runner read such a
   dialog top-down from the first rule, so the record keeps every line), and the body must be exactly ONE line (a record can lag the pane, so a two-line prompt never matches a one-line record), and among the option rows AFTER the question there must be exactly one cursor row, on the exact row `1. Yes` (never "Yes, and
-  don't ask again"), with Ferrets' recorded `selected === 1` and option 1 an allow; the record is read again right before the key
-  and must be the same prompt; then the hold is asked once more of EVERY ferret, the autonomous ones included (accounts, side terminals, the
-  ferret's own pane, browser pages, typing; a read that cannot be proved is a hold), then Enter, guarded in the write path by a fresh read of the pane.
+  don't ask again"), with Ferrets' recorded `selected === 1` and option 1 an allow; then the hold is asked once more of EVERY ferret, the
+  autonomous ones included (accounts, side terminals, the ferret's own pane, browser pages, typing; a read that cannot be proved is a hold);
+  then the record is read again as close to the key as it can be and must be the same prompt (id, episode, tool call, command, description);
+  then Enter, guarded in the write path by a fresh read of the pane.
   A prompt held for a few looks is handed to the watch, which tells the ferret's lead; nothing is pressed.
 - **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
   a second line is told by the kind of its command: a delete the safe delete, a script to split it, and a command that would pass the allowlist to send the same command again with no description, since the description is optional; a command nobody could read: send it again in plain commands).
@@ -322,7 +324,11 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   while it stands (the kernel journals it). Prompts of an autonomous ferret raise no owner ask and leave nothing on the owner's list: a key that did not take is
   tried again (at most 3 times while the same prompt stands), an unreadable pane, a tool or harness Warden does not handle and a hold that
   lasts are handed to the dialog watch, which tells the ferret's LEAD once (`prompt_stuck`; lead only, never an owner item, tried again at a
-  bounded pace, then recorded as unheard). A key written whose result could not be read is **unconfirmed**: counted, never a success.
+  bounded pace, then recorded as unheard). A key written whose result could not be read is **unconfirmed**: counted, never a success. The saved
+  count of keys is kept when a prompt list could not be read for a ferret, and a readable "no prompt" is believed only on the second look in a row
+  (Ferrets answers a failed stored-state read as no prompt, which cannot be told apart without a change in `core/ferrets`: a declared GAP). The
+  lead notice's identity is the transcript's tool-use id where the read has one (the pane's digest only repeats a screen's words), and the outbox
+  writes each attempt's number and time before it sends, so a restart keeps the pace and the cap.
 - **A ferret the owner drives**: a Yes on a safe command only while it sits idle and the screen is provably not held; never an Esc or a hint on its prompts, and
   one try only. What Warden may not answer there is the existing one notice.
 - **Every Yes and refusal** is in Warden Activity (`approve_command` / `refuse_command` actions) and the journal.

@@ -351,9 +351,7 @@ describe('what a lead is told about a ferret that did not answer', () => {
 describe('what a lead is told about a prompt the Warden cannot answer', () => {
   it('should say what stands and offer the terminal or a stop, with no pane text', () => {
     const report = buildLeadReport(WREN, { kind: 'prompt_stuck', why: { code: 'standing' } });
-    should(report.happened).equal(
-      'wren has sat on a permission prompt for several minutes, and the Warden cannot answer it.',
-    );
+    should(report.happened).equal('wren has sat on a permission prompt for a while, and the Warden cannot answer it.');
     should(report.why).containEql('Nothing was put on the list');
     should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
   });

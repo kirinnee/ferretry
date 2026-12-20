@@ -427,8 +427,8 @@ function promptStuckReport(ferret: LeadFerret): LeadReport {
   return {
     kind: 'prompt_stuck',
     ferret,
-    happened: `${ferret.name} has sat on a permission prompt for several minutes, and the Warden cannot answer it.`,
-    why: 'The Warden says Yes to a plain read-only shell command and declines the rest. This prompt is one it cannot answer: a tool it does not handle, a screen it could not read, or a key that did not land after three tries. Nothing was put on the list of the person who owns the work.',
+    happened: `${ferret.name} has sat on a permission prompt for a while, and the Warden cannot answer it.`,
+    why: 'The Warden says Yes to a plain read-only shell command and declines the rest. This prompt is one it cannot answer: a tool it does not handle, a screen it could not read, a hold on its screen that lasts (someone has it open), or a key that did not land after three tries. Nothing was put on the list of the person who owns the work.',
     options: [
       { label: 'Open its terminal and answer the prompt, or tell it to send a plain command instead', commands: [] },
       { label: 'Stop it if it is stuck for good', commands: [stop(ferret)] },
