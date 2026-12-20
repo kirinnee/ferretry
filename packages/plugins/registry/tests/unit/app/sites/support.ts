@@ -17,7 +17,10 @@ export const site = (overrides: Partial<RegistrySite> = {}): RegistrySite => ({
 
 export async function sitePreview(): Promise<MakeSitePreview> {
   const files: SiteFile[] = [
-    { path: 'v0.1/servers', text: '{"servers":[],"metadata":{"count":0}}\n' },
+    {
+      path: 'v0.1/servers',
+      text: `${JSON.stringify({ servers: ['weather', 'calendar'].map(name => ({ server: { name: `io.github.kirin/${name}`, description: `${name} tools`, version: '2.3.4', remotes: [{ type: 'streamable-http', url: `https://${name}.example.org/mcp` }] } })), metadata: { count: 2 } }, null, 2)}\n`,
+    },
     { path: 'ferretry-registry.json', text: '{"fake":"signed export fixture"}\n' },
     {
       path: 'README.md',

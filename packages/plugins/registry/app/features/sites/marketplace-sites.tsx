@@ -148,51 +148,51 @@ export function MarketplaceSites({
       ) : (
         <ul className="kt-groupcard m-0 list-none p-0" aria-label="Added sites">
           {read.sites.map(site => (
-            <li
-              key={site.id}
-              className="kt-grouprow flex min-w-0 flex-col items-stretch gap-xs"
-              data-site-row={site.id}
-            >
-              <div className="flex min-w-0 flex-wrap items-center gap-xs">
-                <strong className="min-w-0 flex-1 break-all text-cell text-fg">{site.name}</strong>
-                <Badge tone={site.state === 'on' ? 'ok' : site.state === 'failed' ? 'err' : 'pend'}>{site.state}</Badge>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy !== null}
-                  aria-label={`Remove ${site.name}`}
-                  onClick={() => setRemoving(site.id)}
-                  data-site-remove=""
-                >
-                  Remove
-                </Button>
-              </div>
-              <p className="m-0 text-meta text-muted">
-                {site.rows} servers ·{' '}
-                {site.readAt === undefined ? 'Not read yet' : `read ${relativeWords(site.readAt, clock.getTime())}`}
-              </p>
-              {site.note === undefined ? null : <p className="m-0 break-words text-meta text-warn">{site.note}</p>}
-              {removing !== site.id ? null : (
-                <div className="flex flex-col gap-xs" role="alertdialog" aria-label={`Remove ${site.name}`}>
-                  <p className="m-0 text-cell text-fg">Remove this site from Find? Copies already installed stay.</p>
-                  <div className="flex flex-wrap gap-xs">
-                    <Button
-                      type="button"
-                      variant="danger"
-                      busy={busy === site.id}
-                      busyLabel="Removing…"
-                      disabled={busy !== null}
-                      onClick={() => void act(site.id)}
-                      data-site-remove-confirm=""
-                    >
-                      Remove site
-                    </Button>
-                    <Button type="button" disabled={busy !== null} onClick={() => setRemoving(null)}>
-                      Keep site
-                    </Button>
-                  </div>
+            <li key={site.id} className="kt-grouprow min-w-0" data-site-row={site.id}>
+              <div className="flex w-full min-w-0 flex-col gap-xs">
+                <div className="flex min-w-0 flex-wrap items-center gap-xs">
+                  <strong className="min-w-0 flex-1 break-all text-cell text-fg">{site.name}</strong>
+                  <Badge tone={site.state === 'on' ? 'ok' : site.state === 'failed' ? 'err' : 'pend'}>
+                    {site.state}
+                  </Badge>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy !== null}
+                    aria-label={`Remove ${site.name}`}
+                    onClick={() => setRemoving(site.id)}
+                    data-site-remove=""
+                  >
+                    Remove
+                  </Button>
                 </div>
-              )}
+                <p className="m-0 text-meta text-muted">
+                  {site.rows} servers ·{' '}
+                  {site.readAt === undefined ? 'Not read yet' : `read ${relativeWords(site.readAt, clock.getTime())}`}
+                </p>
+                {site.note === undefined ? null : <p className="m-0 break-words text-meta text-warn">{site.note}</p>}
+                {removing !== site.id ? null : (
+                  <div className="flex flex-col gap-xs" role="alertdialog" aria-label={`Remove ${site.name}`}>
+                    <p className="m-0 text-cell text-fg">Remove this site from Find? Copies already installed stay.</p>
+                    <div className="flex flex-wrap gap-xs">
+                      <Button
+                        type="button"
+                        variant="danger"
+                        busy={busy === site.id}
+                        busyLabel="Removing…"
+                        disabled={busy !== null}
+                        onClick={() => void act(site.id)}
+                        data-site-remove-confirm=""
+                      >
+                        Remove site
+                      </Button>
+                      <Button type="button" disabled={busy !== null} onClick={() => setRemoving(null)}>
+                        Keep site
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </li>
           ))}
         </ul>

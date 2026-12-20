@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
-import { mount, settleUntil } from '@ferretry/app/testing';
+import { interact, mount, settleUntil } from '@ferretry/app/testing';
 import {
   MakeSiteButton,
   MakeSiteSheet,
@@ -14,6 +14,17 @@ import { deferred } from '../support/shared-screens.ts';
 import { memoryFolder, sitePreview } from './support.ts';
 
 beforeEach(() => document.body.replaceChildren());
+const clipboardBefore = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+const pickerBefore = Object.getOwnPropertyDescriptor(window, 'showDirectoryPicker');
+afterEach(() => {
+  for (const [target, name, previous] of [
+    [navigator, 'clipboard', clipboardBefore],
+    [window, 'showDirectoryPicker', pickerBefore],
+  ] as const) {
+    if (previous === undefined) Reflect.deleteProperty(target, name);
+    else Object.defineProperty(target, name, previous);
+  }
+});
 const connection = daemonConnection({ daemonId: 'alpha' });
 const q = (selector: string): HTMLElement | null => document.querySelector(selector);
 const text = (): string => document.body.textContent ?? '';
@@ -37,9 +48,52 @@ async function review() {
   await click(q('[data-site-review]'));
   await settle();
 }
-const settleSaved = async () => await settleUntil(() => text().includes('Saved 4 files'), 'folder saved');
+const settleSaved = async () => await settleUntil(() => text().includes('Saved 4 files'), 'folder saved', interact);
 
 describe('Make a site sheet', () => {
+  it('uses the detected browser picker and the ordinary clipboard without injected overrides', async () => {
+    const preview = { ...(await sitePreview()), carriedOnlyBySignedFile: 0, leftOut: [] };
+    const fake = fakeClient({ 'POST /v1/registry-site/preview': () => preview });
+    const folder = memoryFolder();
+    const copied: string[] = [];
+    Object.defineProperty(window, 'showDirectoryPicker', { configurable: true, value: async () => folder.handle });
+    let view = await mount(
+      <MakeSiteSheet
+        connection={connection}
+        registry={ownedRegistry()}
+        createClient={fake.factory}
+        onClose={() => {}}
+      />,
+    );
+    await review();
+    expect(text()).toContain('0 items carried only by the signed file.');
+    await click(q('[data-site-save]'));
+    await settleSaved();
+    expect(folder.writes).toEqual(preview.files);
+    await view.unmount();
+    Reflect.deleteProperty(window, 'showDirectoryPicker');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (command: string) => {
+          copied.push(command);
+        },
+      },
+    });
+    view = await mount(
+      <MakeSiteSheet
+        connection={connection}
+        registry={ownedRegistry()}
+        createClient={fake.factory}
+        onClose={() => {}}
+      />,
+    );
+    await review();
+    await click(q('[data-site-copy]'));
+    expect(copied).toHaveLength(1);
+    expect(text()).toContain('Command copied.');
+    await view.unmount();
+  });
   it('opens from the registry button and closes through the existing sheet control', async () => {
     const view = await mount(
       <MakeSiteButton connection={connection} registry={ownedRegistry()} pickDirectory={false} />,
@@ -99,7 +153,7 @@ describe('Make a site sheet', () => {
     });
     await review();
     expect(text()).toContain('Saves on this device');
-    expect(text()).toContain('cannot identify symlinks');
+    expect(text()).toContain('cannot detect symlinks');
     expect(folder.writes).toEqual([]);
     await click(q('[data-site-save]'));
     await settleSaved();

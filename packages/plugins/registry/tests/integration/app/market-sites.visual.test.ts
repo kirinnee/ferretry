@@ -160,6 +160,9 @@ describe('marketplace site app', () => {
           expect(await tab.locator('[data-site-save]').count()).toBe(0);
           expect(await tab.locator('a[download]').count()).toBe(0);
           await tab.locator('[data-site-copy]').click();
+          await tab
+            .getByText('Command copied. Replace <folder> with an empty folder’s path.', { exact: true })
+            .waitFor();
           expect(await tab.evaluate(() => (window as unknown as { __copied: string[] }).__copied[0])).toContain(
             'fy registry site',
           );
@@ -170,7 +173,7 @@ describe('marketplace site app', () => {
           await capture(tab, `${name}-find`);
           await tab.goto(`${origin}/?mode=${mode}&screen=public`);
           await tab.getByText('market.example.org', { exact: false }).first().waitFor();
-          expect(await tab.getByRole('dialog').textContent()).toContain('not signed');
+          expect(await tab.getByRole('dialog').textContent()).toContain('Nobody signed this.');
           await capture(tab, `${name}-public-review`);
         } finally {
           await context.close();

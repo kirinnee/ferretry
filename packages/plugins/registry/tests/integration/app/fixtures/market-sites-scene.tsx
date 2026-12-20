@@ -120,7 +120,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
   params.get('screen') === 'find' ? (
     <AddressedFind
       client={find.client}
-      members={fakeMembers({ list: async () => [] })}
+      members={fakeMembers({ list: async () => [] }).members}
       machines={[]}
       onAddRegistry={() => {}}
     />

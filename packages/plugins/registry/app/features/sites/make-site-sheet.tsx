@@ -121,10 +121,7 @@ export function MakeSiteSheet({
     <>
       {failure === null ? null : <FailureLine sentence={failure} />}
       {names.length === 0 ? null : (
-        <ul
-          className="m-0 max-h-24 overflow-auto break-all pl-panel font-mono text-meta text-err"
-          aria-label="Files in the way"
-        >
+        <ul className="m-0 break-all pl-panel font-mono text-meta text-err" aria-label="Files in the way">
           {names.map(name => (
             <li key={name}>{name}</li>
           ))}
@@ -179,7 +176,7 @@ export function MakeSiteSheet({
             >
               Choose folder and save
             </Button>
-            <p className="m-0 text-meta text-muted">This browser cannot identify symlinks in the chosen folder.</p>
+            <p className="m-0 text-meta text-muted">This browser cannot detect symlinks.</p>
           </div>
         )
       }
@@ -242,7 +239,7 @@ export function MakeSiteSheet({
             >
               <h4 className="m-0 break-all font-mono text-cell font-semibold text-fg">{file.path}</h4>
               <pre
-                className="kt-code-block m-0 max-h-64 overflow-auto rounded-control border border-border-soft bg-surface-2 p-panel font-mono text-meta text-fg"
+                className="kt-code-block m-0 max-h-64 overflow-auto rounded-panel border border-border-soft bg-surface-2 p-panel font-mono text-meta text-fg"
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to scroll every file in full.
                 tabIndex={0}
               >
@@ -268,11 +265,12 @@ export function MakeSiteSheet({
           {picker !== undefined ? null : (
             <section className="flex min-w-0 flex-col gap-xs" data-site-command="">
               <p className="m-0 text-cell font-semibold text-fg">Saves on this device</p>
+              {feedback}
               <p className="m-0 text-cell text-muted">This browser cannot save into a folder.</p>
               <p className="m-0 text-meta text-muted">
                 Run this on the device where you want the files. Replace &lt;folder&gt; with an empty folder’s path.
               </p>
-              <pre className="kt-code-block m-0 whitespace-pre-wrap break-all rounded-control bg-surface-2 p-panel font-mono text-meta text-fg">
+              <pre className="kt-code-block m-0 whitespace-pre-wrap break-all rounded-panel bg-surface-2 p-panel font-mono text-meta text-fg">
                 <code>{siteCommand(registry.name, preview.namespace)}</code>
               </pre>
               <div>
@@ -284,7 +282,7 @@ export function MakeSiteSheet({
           )}
         </div>
       )}
-      {preview !== null && picker !== undefined ? null : feedback}
+      {preview === null ? feedback : null}
     </RegistrySheet>
   );
 }

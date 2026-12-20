@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
-import { mount } from '@ferretry/app/testing';
+import { interact, mount } from '@ferretry/app/testing';
 import { MarketplaceSites } from '../../../../app/features/sites/marketplace-sites.tsx';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { fakeClient } from '../support/registry-client.ts';
@@ -28,6 +28,7 @@ describe('Marketplace sites', () => {
     expect((q('[data-site-add]') as HTMLButtonElement).disabled).toBe(true);
     await typeInto(q('[data-site-address]'), 'https://market.example.org');
     await click(q('[data-site-add]'));
+    await interact(() => q('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(text()).toContain('Reading site…');
     expect(fake.calls[1]?.body).toEqual({ address: 'https://market.example.org' });
     added = true;
@@ -133,5 +134,14 @@ describe('Marketplace sites', () => {
     answer.resolve({ sites: [site()] });
     await settle();
     expect(q('[data-site-row]')).toBeNull();
+  });
+  it('ignores a failed read after unmount', async () => {
+    const answer = deferred<{ sites: ReturnType<typeof site>[] }>();
+    const fake = fakeClient({ 'GET /v1/registry-sites': () => answer.promise });
+    const view = await mount(<MarketplaceSites connection={connection} createClient={fake.factory} />);
+    await view.unmount();
+    answer.reject(new Error('late fixture failure'));
+    await settle();
+    expect(q('[role="alert"]')).toBeNull();
   });
 });
