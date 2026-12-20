@@ -1,4 +1,5 @@
 import { isStopWordOnly } from '../../../contract/index.ts';
+import { VouchedTurns } from './vouched-turns.ts';
 import { WorkInterrupts } from './work-interrupts.ts';
 
 /** What a send answers: the ferret has it, or a code (never a sentence). */
@@ -19,17 +20,17 @@ export type SendMessage = (
 /** WHEN A SEND IS A SEND-NOW, kept out of the deliverer: the turn whose stop word the lock vouches for, and which turns the page interrupted first. */
 export class SendNow {
   readonly interrupts = new WorkInterrupts();
-  /** The turn whose stop word a speaker reading vouches for while the lock is locked (`SpeakerGate.vouchesStop`): the only turn whose send may be a send-now. */
-  private vouchedTurn: number | undefined;
+  /** The turns whose stop word a speaker reading vouches for while the lock is locked (`SpeakerGate.vouchesStop`), each its own: only such a turn's send may be a send-now. */
+  readonly vouched = new VouchedTurns();
 
   /** Whether a speaker reading vouches for turn `turn`'s stop while the lock is locked (asked once, when the turn ends, before the lock judges it). */
   vouch(turn: number, vouched: boolean): void {
-    this.vouchedTurn = vouched ? turn : undefined;
+    this.vouched.set(turn, vouched);
   }
 
   /** Whether turn `turn`'s stop is vouched: `vouched` says so, or it is the turn the lock vouched for at its end. */
   held(turn: number, vouched = false): boolean {
-    return vouched || this.vouchedTurn === turn;
+    return vouched || this.vouched.has(turn);
   }
 
   /**

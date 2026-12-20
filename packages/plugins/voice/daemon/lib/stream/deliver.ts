@@ -3,6 +3,7 @@ import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversati
 import { milliseconds } from '@ferretry/std';
 import { isStopWordOnly, type KeptWords, noteText, type TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
+import { keepTurn } from './keep-turn.ts';
 import type { ReplyOut } from './reply-out.ts';
 import { StopAlone } from './stop-alone.ts';
 import { StopNote } from './stop-note.ts';
@@ -69,11 +70,12 @@ export class Deliverer {
   private readonly sentTurns = new Set<number>();
   readonly sendNow = new SendNow();
   private readonly stop: StopNote;
-  private readonly alone: StopAlone;
+  /** The machine's own stop: owed after a bound ({@link StopAlone.arm}), or at once when the caller's vouched stop was seen mid-turn (`now`). */
+  readonly alone: StopAlone;
 
   constructor(private readonly host: DeliverHost) {
     this.stop = new StopNote(host.out, host.idle, this.sendNow.interrupts);
-    this.alone = new StopAlone(host, this.stop);
+    this.alone = new StopAlone(host, this.stop, () => this.noteSoon(0, 0, true));
   }
 
   async deliver(text: string, turn: number, marks?: TurnMarks): Promise<void> {
@@ -122,14 +124,21 @@ export class Deliverer {
       ? formatCutOnlyTurn(sending.note?.text ?? noteText([]))
       : formatSpokenTurn(text, sending.note?.text, announce);
     let result: SendResult;
+    const sendNow = this.sendNow.forTurn(text, turn);
+    const owed = sendNow === undefined ? this.stop.owedNow(turn) : undefined; // its own owed stop, taken NOW: the timer must not send a second
+    const options = sendNow ?? owed;
     const sendStartMs = parts.clock.nowMs();
     try {
-      result = await parts.send(ferretId, message, sendId, this.sendNow.forTurn(text, turn));
+      result = await parts.send(ferretId, message, sendId, options);
     } catch {
       result = { ok: false, code: 'send_refused' };
     }
     const sendMs = lap(sendStartMs, parts.clock.nowMs());
     if (!result.ok) {
+      if (owed !== undefined) {
+        this.stop.giveBack(); // the stop it carried is owed again: the bound sends it through the same one-turn claim
+        this.alone.arm(turn);
+      }
       host.out.said.failed(sending);
       if (announce) host.announcer.release();
       settle({ turn, outcome: 'failed', code: result.code });
@@ -152,22 +161,9 @@ export class Deliverer {
     return true;
   }
 
-  /**
-   * The phone stopped answering at send time, so the turn was cancelled: its words are KEPT (10 minutes, this device, this
-   * ferret) and offered back with Send / Drop; NEVER sent from here. A turn over the 4 KiB cap is not kept (half a message
-   * offered for Send would be worse than a lost one) and the phone's "not sent" sentence says so as before.
-   */
+  /** The phone stopped answering at send time: the turn's words are kept for Send / Drop, never sent from here ({@link keepTurn}). */
   keep(text: string, turn: number): void {
-    const { host } = this;
-    const ferretId = host.ferretId();
-    if (host.ended() || ferretId === undefined || host.parts.kept === undefined) return;
-    const kept = host.parts.kept.keep(ferretId, {
-      streamId: host.parts.streamId,
-      turn,
-      words: text,
-      session: host.announcer.sessionId(),
-    });
-    host.parts.log.info('voice.stream.kept', { stream: host.parts.streamId, turn, kept });
+    keepTurn(this.host, text, turn);
   }
 
   /** The turn is over (sent, dropped, cancelled or failed): a hush in it never makes a LATER turn's bare stop a stop. A held turn is not over. */
@@ -177,6 +173,7 @@ export class Deliverer {
 
   /** Turn `turn` was a bare stop over the reply (or `idle`: nothing playing): any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
   bareStopped(turn: number, callers: boolean, idle = false, vouched = false): void {
+    if (this.alone.acted(turn)) return; // its stop went when it was seen (`StopAlone.now`)
     this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle, this.sendNow.held(turn, vouched));
     if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
   }
@@ -184,7 +181,7 @@ export class Deliverer {
   /** The person cut the reply and a note waits: `voiced` is the spoken turn whose words cut it (none for a tap or a mute). */
   cut(ms: number, voiced: number | undefined): void {
     this.stop.cut(voiced);
-    this.noteSoon(ms);
+    this.noteSoon(ms, 0, voiced !== undefined && this.alone.acted(voiced)); // a cut naming a stop already seen carries it at once
   }
 
   /** A turn ended unsent: a dropped one says why (a code, never a word, so a lost "Stop." is diagnosable); a waiting note may go. */
@@ -202,14 +199,14 @@ export class Deliverer {
    * Once nobody is speaking (at once after a turn with no words: the pause has passed), a waiting note goes to the ferret on its own, under one send id for this cut-in. A refusal is tried
    * again under the SAME id, later each time, while the stream is open.
    */
-  noteSoon(ms: number, attempt = 0): void {
+  noteSoon(ms: number, attempt = 0, early = false): void {
     const { host } = this;
     if (host.out.said.note() === undefined) return;
     host.parts.clock.after(milliseconds(ms), () => {
       const { parts } = host;
       const ferretId = host.ferretId();
-      if (host.ended() || !host.idle() || ferretId === undefined || parts.send === undefined || !parts.mayChat())
-        return;
+      const open = early || host.idle(); // `early`: the caller's stop was seen mid-turn, so the note (the stop-and-wait) need not wait for the turn's end
+      if (host.ended() || !open || ferretId === undefined || parts.send === undefined || !parts.mayChat()) return;
       const sending = host.out.said.alone();
       if (sending === undefined) return;
       const { text, n } = sending.note;
@@ -224,7 +221,7 @@ export class Deliverer {
             parts.recordSent(ferretId);
           } else {
             host.out.said.failed(sending);
-            this.noteSoon(Math.min(NOTE_RETRY_MS * 2 ** attempt, NOTE_RETRY_MAX_MS), attempt + 1);
+            this.noteSoon(Math.min(NOTE_RETRY_MS * 2 ** attempt, NOTE_RETRY_MAX_MS), attempt + 1, early);
           }
         });
     });
