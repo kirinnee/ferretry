@@ -19,7 +19,8 @@ interface Budget {
 }
 const rawUrl = (repository: string, commit: string, path: string) =>
   `https://raw.githubusercontent.com/${repository}/${commit}/${path.split('/').map(encodeURIComponent).join('/')}`;
-const apiUrl = (repository: string, path: string) => `https://api.github.com/repos/${repository}/${path}`;
+const apiUrl = (repository: string, path: string) =>
+  `https://api.github.com/repos/${repository}${path === '' ? '' : `/${path}`}`;
 const unsigned = {
   code: 'unsigned-public-source' as const,
   text: 'Not signed by a person. From a public GitHub repository.',

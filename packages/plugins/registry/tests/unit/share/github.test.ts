@@ -25,7 +25,7 @@ function fixture(tree: GitHubTree = [regular('skills/helper/SKILL.md')]) {
   let now = 0;
   const seen: string[] = [];
   const documents = new Map<string, string>([
-    [`${api}/`, JSON.stringify({ default_branch: 'main' })],
+    [`${api}`, JSON.stringify({ default_branch: 'main' })],
     [`${api}/git/ref/heads/main`, JSON.stringify({ ref: 'refs/heads/main', object: { type: 'commit', sha: COMMIT } })],
     [
       `${api}/commits/${COMMIT}`,

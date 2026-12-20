@@ -9,7 +9,7 @@ describe('GitHub intake through the declared daemon routes', () => {
     const fx = await registriesFixture({
       fetch: url => {
         seen.push(url.href);
-        if (url.pathname === '/repos/friend/skills/') return Response.json({ default_branch: 'main' });
+        if (url.pathname === '/repos/friend/skills') return Response.json({ default_branch: 'main' });
         if (url.pathname.includes('/git/ref/heads/'))
           return Response.json({ ref: 'refs/heads/main', object: { type: 'commit', sha: COMMIT } });
         if (url.pathname.endsWith(`/commits/${COMMIT}`))
@@ -84,7 +84,7 @@ describe('GitHub intake through the declared daemon routes', () => {
   test('invalid skill content becomes a safe item refusal', async () => {
     const fx = await registriesFixture({
       fetch: url => {
-        if (url.pathname === '/repos/friend/skills/') return Response.json({ default_branch: 'main' });
+        if (url.pathname === '/repos/friend/skills') return Response.json({ default_branch: 'main' });
         if (url.pathname.includes('/compare/')) return Response.json({ status: 'behind' });
         return url.hostname === 'api.github.com'
           ? Response.json({
@@ -107,7 +107,7 @@ test('the daemon refuses an unconfirmed fork object before returning bytes under
   const fx = await registriesFixture({
     fetch: url => {
       seen.push(url.href);
-      if (url.pathname === '/repos/friend/skills/') return Response.json({ default_branch: 'main' });
+      if (url.pathname === '/repos/friend/skills') return Response.json({ default_branch: 'main' });
       if (url.pathname.includes('/compare/')) return Response.json({ status: 'ahead' });
       if (url.pathname.endsWith('/tags')) return Response.json([]);
       return new Response('must not reach a file');
