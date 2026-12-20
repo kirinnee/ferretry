@@ -596,6 +596,44 @@ for (const size of [5, 32 * 1024])
     }
   });
 
+it('a proxy connection failure preserves the first delivery of a large plain HTTP POST', async () => {
+  const payload = 'x'.repeat(128 * 1024);
+  let requests = 0;
+  let received = '';
+  const destination = await listen(
+    createServer(socket => {
+      requests += 1;
+      socket.on('data', data => {
+        received += String(data);
+        const end = received.indexOf('\r\n\r\n');
+        if (end >= 0 && received.length - end - 4 === payload.length)
+          socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+      });
+    }),
+  );
+  const unavailable = createServer();
+  const proxy = await listen(unavailable);
+  await new Promise<void>(resolve => unavailable.close(() => resolve()));
+  const running = await ProxySignInRelay.start(
+    { scheme: 'http', host: '127.0.0.1', port: proxy },
+    { username: 'user', password: 'pass' },
+    undefined,
+    { holder: noHolder, generation: 16, onDown: 'direct' },
+  );
+  relays.push(running);
+  should(
+    await exchange(
+      running.port,
+      `POST http://127.0.0.1:${destination}/upload HTTP/1.1\r\nHost: local\r\nContent-Length: ${payload.length}\r\n\r\n${payload}`,
+      undefined,
+    ),
+  ).endWith('ok');
+  should(requests).equal(1);
+  should(received).startWith('POST /upload HTTP/1.1\r\n');
+  should(received.slice(received.indexOf('\r\n\r\n') + 4)).equal(payload);
+  should(received.toLowerCase()).not.containEql('proxy-authorization');
+});
+
 it('an ambiguous plain HTTP POST failure never repeats an application request directly', async () => {
   let direct = 0;
   const destination = await listen(

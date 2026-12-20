@@ -256,7 +256,7 @@ export class ProxySignInRelay {
           'The proxy connection ended after this request was sent. Check whether it completed before retrying; it was not repeated directly.',
         ),
       );
-    if (replay === undefined)
+    if (written && replay === undefined)
       return this.refuse(
         client,
         gatewayFailure(
@@ -266,7 +266,7 @@ export class ProxySignInRelay {
     const opened = await this.direct(plain.destination);
     if (typeof opened === 'string') return this.refuse(client, gatewayFailure(opened));
     opened.socket.write(forwardedHead(head, plain.path));
-    for (const chunk of replay) opened.socket.write(chunk);
+    for (const chunk of replay ?? [early]) opened.socket.write(chunk);
     replay = undefined;
     this.splice(client, reader, opened);
   }
