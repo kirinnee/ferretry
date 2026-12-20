@@ -17,3 +17,4 @@ route	POST /v1/registry-installs/machine/preview	added	RG-0b: read-only bounded 
 route	POST /v1/registry-installs/machine	added	RG-0b: person-only package transaction under fleet.configure; code plugins require a fresh passkey even locally.
 route	DELETE /v1/registry-installs/machine/:installId	added	RG-0b: person-only whole-machine package removal under fleet.configure, with per-part rollback.
 route	PATCH /v1/registry-installs/machine/:installId	added	RG-0b: person-only stay/skip preferences for a whole-machine package, under fleet.use.
+route	GET /v1/registry-find	added	RG-1b: a read-only search over the machine's own index, under fleet.use; own registries are answered only to a caller who also holds sharing.use.

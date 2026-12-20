@@ -1,0 +1,5 @@
+{
+  "seam": "hook:registry.find-sources",
+  "card": "&F11976",
+  "why": "No public list (MCP Registry first) is searched yet: Find answers only your own registries and what you downloaded."
+}

@@ -11,7 +11,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
-import { REGISTRY_FIND_MAX_LISTS } from '../../../contract/find.ts';
+import { REGISTRY_FIND_MAX_LISTS, REGISTRY_FIND_NAME_MAX_LENGTH } from '../../../contract/find.ts';
 import type {
   FindHit,
   FindIndexRow,
@@ -56,7 +56,8 @@ export class FindIndexDamaged extends Error {
 }
 
 /** The part of a name after its last `/`: `com.mobbin/mobbin` is looked up as `mobbin`. */
-const shortName = (folded: string): string => folded.slice(folded.lastIndexOf('/') + 1) || folded;
+const shortName = (folded: string): string =>
+  (folded.slice(folded.lastIndexOf('/') + 1) || folded).slice(0, REGISTRY_FIND_NAME_MAX_LENGTH);
 
 const itemId = (list: string, key: string): string =>
   `fit_${createHash('sha256').update(`${list}\0${key}`).digest('base64url').slice(0, 22)}`;
@@ -108,16 +109,22 @@ export function openFindStore(db: SqliteHandle): FindStore {
   const epoch = meta('epoch') as string;
 
   /** What narrows every tier: the filters and, past the first page, the keyset. */
-  const narrowed = (search: FindSearch, after: FindPosition | undefined): Where => {
+  const narrowed = (search: FindSearch, after: FindPosition | undefined, byName: boolean): Where => {
+    // An exact name is reached through the name indexes; `+` keeps a filter from luring the planner to walk a whole list.
+    const hold = byName ? '+' : '';
     const where: Where = { sql: ['l.gone = 0'], params: [] };
     const add = (sql: string, ...params: unknown[]): void => {
       where.sql.push(sql);
       where.params.push(...params);
     };
     if (!search.includeYours) add("l.type <> 'yours'");
-    if (search.kind !== undefined) add('i.kind = ?', search.kind);
+    if (search.kind !== undefined) add(`${hold}i.kind = ?`, search.kind);
     if (search.list !== undefined)
-      add('i.list_id = ? AND i.generation = (SELECT live FROM lists WHERE id = ?)', search.list, search.list);
+      add(
+        `${hold}i.list_id = ? AND ${hold}i.generation = (SELECT live FROM lists WHERE id = ?)`,
+        search.list,
+        search.list,
+      );
     if (after !== undefined) add('(i.sort, i.item_id) > (?, ?)', after.sort, after.id);
     return where;
   };
@@ -129,8 +136,8 @@ export function openFindStore(db: SqliteHandle): FindStore {
     after: FindPosition | undefined,
     limit: number,
   ): readonly ItemRecord[] => {
-    const where = narrowed(search, after);
     const { q } = search;
+    const where = narrowed(search, after, q !== '' && tier === TIERS.exact);
     const add = (sql: string, ...params: unknown[]): void => {
       where.sql.push(sql);
       where.params.push(...params);

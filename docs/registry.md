@@ -65,6 +65,29 @@ The wire contract is `packages/plugins/registry/contract/wire/shared-registry.ts
 checking are `packages/core/kernel/host/session/wire/registry-signature.ts`, beside the identity they use (the app and the
 relay worker carry their own copies under `packages/plugins/registry/app/lib/` and `packages/plugins/registry/worker/src/lib/`). Published items use `SharedRegistry*` in code.
 
+## Find (RG-1a / RG-1b / RG-7)
+
+One search over many lists, one page at a time: `GET /v1/registry-find` (`q`, `kind`, `list`, `installed=true`,
+`limit` 50 by default and 200 at most, `cursor`). The shapes are `contract/find.ts`. Rows are ranked exact name,
+then starts-with, then text matches, with what is downloaded first. The answer names every list with its state:
+`ready`, `late` (the read is old or still running) or `failed`.
+
+- **A search reads the index and nothing else.** The index is one SQLite cache (`find-index.sqlite`) on its own
+  worker. A list is read in the background, each on its own, under limits of time, pages and rows, and replaces its
+  old rows only once the whole read arrived. A file that cannot be opened or fails SQLite's check is removed and built
+  again, never read.
+- **Lists.** Each registry this machine publishes is a list of yours; each registry you downloaded from is a list of
+  what you downloaded from it; a public list is its own plugin on the `registry.find-sources` hook, and its rows go
+  when that plugin is off. Lists are read at boot and hourly; yours are read again after a change.
+- **A list's text is outside text**: cut to a bound, with control, invisible and text-direction characters taken out,
+  and shown as text.
+- **Guard.** It is a read under `fleet.use`. Your own registries are in the answer only for a caller who may also read
+  them (`sharing.use`).
+
+**Declared gaps.** No public list is built in yet (the MCP Registry one is RG-4). Registries joined with a code live on
+the phone, which merges them itself. A search for a rare word reads every row: about 75 ms at 150,000 items on a test
+server, over the design's 50 ms target.
+
 ## The one rule
 
 **Installing an item is a trust step.** A skill is instructions a ferret follows, scripts included, and

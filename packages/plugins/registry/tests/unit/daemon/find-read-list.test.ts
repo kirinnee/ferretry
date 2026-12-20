@@ -1,0 +1,168 @@
+import { describe, expect, test } from 'bun:test';
+import type { RegistryFindSourcePage } from '../../../contract/find.ts';
+import { FIND_READ_LIMITS, type FindListSource, findRow, readFindList } from '../../../daemon/lib/find/read-list.ts';
+import { handTimers, memoryIndex } from '../../support/find-index.ts';
+
+const NOW = Date.parse('2026-12-19T20:00:00Z');
+const PUBLIC = { id: 'mcp-registry', name: 'MCP Registry', type: 'public' } as const;
+const entry = (key: string) => ({ key, kind: 'mcp' as const, name: key });
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+
+const listOf = (page: FindListSource['page'], name: string = PUBLIC.name): FindListSource => ({
+  id: PUBLIC.id,
+  name,
+  type: 'public',
+  page,
+});
+
+const rig = () => {
+  const { index, store } = memoryIndex();
+  const timers = handTimers();
+  const ports = { index, now: () => NOW, after: timers.after };
+  const seen = () => {
+    const answer = store.search({ q: '', installedOnly: false, includeYours: true, limit: 200 });
+    if (answer.stale) throw new Error('stale');
+    return { names: answer.hits.map(hit => hit.name), list: answer.lists[0] };
+  };
+  return { ports, timers, seen };
+};
+
+describe('one entry from a list', () => {
+  test('is bounded and cleaned before it is kept', () => {
+    expect(
+      findRow(
+        { key: 'k', kind: 'mcp', name: ' a\u202E\nb ', summary: 'x'.repeat(400), version: '1.0', screens: true },
+        PUBLIC,
+      ),
+    ).toEqual({
+      key: 'k',
+      kind: 'mcp',
+      name: 'a b',
+      summary: 'x'.repeat(280),
+      version: '1.0',
+      screens: true,
+      match: 'public:k',
+    });
+    expect(findRow({ key: 'k', kind: 'skill', name: 'n', screens: 'yes' }, { ...PUBLIC, type: 'joined' })).toEqual({
+      key: 'k',
+      kind: 'skill',
+      name: 'n',
+      screens: false,
+      match: 'registry:mcp-registry/k',
+    });
+  });
+
+  test('is left out when it has no usable key, kind or name', () => {
+    for (const bad of [
+      null,
+      'mcp',
+      { kind: 'mcp', name: 'n' },
+      { key: '', kind: 'mcp', name: 'n' },
+      { key: 'k'.repeat(513), kind: 'mcp', name: 'n' },
+      { key: 'k', kind: 'artifact', name: 'n' },
+      { key: 'k', kind: 'mcp', name: '\u200B' },
+    ])
+      expect(findRow(bad, PUBLIC)).toBeUndefined();
+  });
+});
+
+describe('reading a list', () => {
+  test('takes every page and shows them together at the end', async () => {
+    const { ports, seen, timers } = rig();
+    const pages: Record<string, RegistryFindSourcePage> = {
+      first: { entries: [entry('a'), entry('b')], next: '2' },
+      '2': { entries: [entry('c'), { ...entry('d'), name: '' }] },
+    };
+    await readFindList(
+      listOf(async cursor => pages[cursor ?? 'first'] as RegistryFindSourcePage),
+      ports,
+    );
+    expect(seen()).toEqual({
+      names: ['a', 'b', 'c'],
+      list: { ...PUBLIC, state: 'ready', readAt: '2026-12-19T20:00:00.000Z' },
+    });
+    expect(timers.pending()).toBe(0);
+  });
+
+  test('names a list with no readable name by its id', async () => {
+    const { ports, seen } = rig();
+    await readFindList(
+      listOf(async () => ({ entries: [] }), '\u200B'),
+      ports,
+    );
+    expect(seen().list?.name).toBe(PUBLIC.id);
+  });
+
+  test('stops at the most rows, or pages, and says so', async () => {
+    const rows = rig();
+    await readFindList(
+      listOf(async () => ({ entries: [entry('a'), entry('b'), entry('c')] })),
+      rows.ports,
+      { ...FIND_READ_LIMITS, rows: 2, batch: 1 },
+    );
+    expect(rows.seen().names).toEqual(['a', 'b']);
+    expect(rows.seen().list?.note).toBe('Only the first 2 items are searched.');
+
+    const pages = rig();
+    let at = 0;
+    await readFindList(
+      listOf(async () => {
+        at += 1;
+        return { entries: [entry(`n${at}`)], next: String(at) };
+      }),
+      pages.ports,
+      { ...FIND_READ_LIMITS, pages: 3 },
+    );
+    expect(pages.seen().names).toEqual(['n1', 'n2', 'n3']);
+    expect(pages.seen().list?.note).toBe('Only the first 3 items are searched.');
+  });
+
+  test('keeps the older rows when a read fails, in this machine’s own words', async () => {
+    const { ports, seen } = rig();
+    await readFindList(
+      listOf(async () => ({ entries: [entry('old')] })),
+      ports,
+    );
+    await readFindList(
+      listOf(async () => {
+        throw new Error('<img src=x> the list said this');
+      }),
+      ports,
+    );
+    expect(seen().names).toEqual(['old']);
+    expect(seen().list).toMatchObject({ state: 'failed', note: 'The list could not be read.' });
+  });
+
+  test('leaves a list that never answers, whether or not it heeds its signal', async () => {
+    const { ports, seen, timers } = rig();
+    let signalled: AbortSignal | undefined;
+    const read = readFindList(
+      listOf((_cursor, signal) => {
+        signalled = signal;
+        return new Promise(() => undefined);
+      }),
+      ports,
+    );
+    await settled();
+    timers.fire();
+    await read;
+    expect(signalled?.aborted).toBe(true);
+    expect(seen().list).toMatchObject({ state: 'failed', note: 'The list took too long to answer.' });
+    expect(timers.pending()).toBe(0);
+  });
+
+  test('does not ask a list for a page once its whole read has run out of time', async () => {
+    const { ports, seen, timers } = rig();
+    let asked = 0;
+    await readFindList(
+      listOf(async () => {
+        asked += 1;
+        timers.fire();
+        return { entries: [entry('a')], next: 'more' };
+      }),
+      ports,
+    );
+    expect(asked).toBe(1);
+    expect(seen().list).toMatchObject({ state: 'failed', note: 'The list took too long to answer.' });
+  });
+});

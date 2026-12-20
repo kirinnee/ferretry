@@ -19,6 +19,7 @@ import {
   ShareWindowPort,
   RegistryItems,
   RegistryParts,
+  RegistryFindSources,
   CONFIGURE,
   GUARD_NONE,
   NARROW,
@@ -121,6 +122,14 @@ export default definePlugin({
         capability: USE.fleet,
         noStore: true,
         audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/registry-find', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
       route('GET /v1/registry-installs', {
@@ -865,7 +874,7 @@ export default definePlugin({
   },
 
   hooks: {
-    offers: [{ hook: RegistryItems }, { hook: RegistryParts }],
+    offers: [{ hook: RegistryItems }, { hook: RegistryParts }, { hook: RegistryFindSources }],
     takes: [
       { hook: Credentials, key: 'member' },
       { hook: SessionModes, key: 'member' },
