@@ -3,17 +3,20 @@ import type { Log } from '@ferretry/kernel/contract';
 import type { RemoteOpen, RemoteProcess, RemotesApi } from '@ferretry/plugin-remotes/contract';
 import {
   type MachineSwitch,
+  type PoolEntry,
   type ProxyResolution,
   WORKER_SWITCH_SCOPES,
   WORKER_SWITCH_SENT,
   WORKER_SWITCH_VERSION,
   type WorkerSwitch,
   WorkerSwitchSentDetailSchema,
+  workerApprovalMatches,
 } from '../../contract/index.ts';
 
 export interface WorkerSwitchPorts {
   readonly remotes: () => Pick<RemotesApi, 'linked' | 'open'> | undefined;
   readonly machine: () => MachineSwitch;
+  readonly entry: (name: string) => PoolEntry | undefined;
   readonly resolve: (name: string) => Promise<ProxyResolution | undefined>;
   /** Gate's audit, when there is one: a sign-in is never sent to another machine without it. */
   readonly audit: () => ((draft: AuditDraft) => Promise<void>) | undefined;
@@ -65,13 +68,11 @@ export class WorkerSwitchPusher {
     const turn = (this.#turn.get(worker.id) ?? 0) + 1;
     this.#turn.set(worker.id, turn);
     const generation = this.#generation;
-    const machine = JSON.stringify(this.ports.machine());
+    const snapshot = () => JSON.stringify([this.ports.machine(), this.ports.entry(this.ports.machine().via)]);
+    const machine = snapshot();
     const current = () =>
-      !this.#closed &&
-      generation === this.#generation &&
-      this.#turn.get(worker.id) === turn &&
-      JSON.stringify(this.ports.machine()) === machine;
-    if (!(this.ports.machine().approvedWorkers ?? []).includes(worker.id)) this.#drop(worker.id);
+      !this.#closed && generation === this.#generation && this.#turn.get(worker.id) === turn && snapshot() === machine;
+    if (!this.#approved(worker.id)) this.#drop(worker.id);
     try {
       const wanted = await this.#switch(worker, turn);
       if (this.#turn.get(worker.id) !== turn) return;
@@ -88,16 +89,14 @@ export class WorkerSwitchPusher {
         ...(signsIn && audit !== undefined
           ? {
               before: async (id: string) => {
-                if (!current() || !(this.ports.machine().approvedWorkers ?? []).includes(id))
-                  throw new Error('approval changed');
+                if (!current() || !this.#approved(id)) throw new Error('approval changed');
                 await audit({
                   event: WORKER_SWITCH_SENT,
                   actor: { kind: 'host' },
                   outcome: 'succeeded',
                   detail: WorkerSwitchSentDetailSchema.parse({ worker: id, proxy: this.ports.machine().via }),
                 });
-                if (!current() || !(this.ports.machine().approvedWorkers ?? []).includes(id))
-                  throw new Error('approval changed');
+                if (!current() || !this.#approved(id)) throw new Error('approval changed');
               },
             }
           : {}),
@@ -141,6 +140,13 @@ export class WorkerSwitchPusher {
     held?.channel.close();
   }
 
+  #approved(worker: string): boolean {
+    const { via, workerApprovals } = this.ports.machine();
+    return (workerApprovals ?? []).some(approval =>
+      workerApprovalMatches(approval, worker, via, this.ports.entry(via)),
+    );
+  }
+
   /** Every link receives an explicit policy. Resolution and audit problems never imply direct traffic. */
   async #switch(
     worker: {
@@ -156,7 +162,7 @@ export class WorkerSwitchPusher {
     >;
     if (machine.via === 'off')
       return { signsIn: false, text: JSON.stringify({ ...common, state: 'off' } satisfies WorkerSwitch) };
-    if (!(machine.approvedWorkers ?? []).includes(worker.id))
+    if (!this.#approved(worker.id))
       return {
         signsIn: false,
         text: JSON.stringify({
@@ -164,7 +170,7 @@ export class WorkerSwitchPusher {
           state: 'not-approved',
           name: machine.via,
           scope,
-          blocked: `${worker.name ?? worker.id} is not approved to use the machine proxy. Approve this worker in Settings › Proxies, then confirm with your passkey.`,
+          blocked: `${worker.name ?? worker.id} is not approved to use the sign-in of ${machine.via}. Choose that proxy for this worker in Settings › Proxies, then confirm with your passkey.`,
         } satisfies WorkerSwitch),
       };
     const unavailable = (sentence: string) => ({

@@ -25,6 +25,7 @@ export default implementDaemon(manifest, {
     const workers = new WorkerSwitchPusher({
       remotes: () => uses.remotes.current(),
       machine: () => proxies.machine(),
+      entry: name => file().pool[name],
       resolve: name => proxies.resolve(name),
       audit: () => {
         const gate = uses.gate.current();

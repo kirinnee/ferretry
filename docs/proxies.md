@@ -182,8 +182,8 @@ ignores the variables still exits through the proxy.
 
 A worker (a home machine that dialled in, [remotes.md](remotes.md)) that **offers `proxy`** (`fyw run --offer browser,proxy`) receives an explicit
 policy on its current link. It covers browser profiles only, on Linux and Mac alike: **no network-level rule is installed there**.
-The machine switch alone sends a sign-in to **nobody**. `machine.approvedWorkers` in `proxies.yaml` is an explicit list of worker **device ids**;
-an absent or empty list approves nobody, and a worker registered later is never approved automatically.
+The machine switch alone sends a sign-in to **nobody**. `machine.workerApprovals` in `proxies.yaml` lists explicit pairs: a worker **device id** and a proxy name, address and exact sign-in references;
+an absent or empty list approves nobody, and a worker registered later is never approved automatically. The held edit and passkey confirmation say “Let <worker> use the sign-in of <proxy>”. Choose the proxy even while the switch is off. Selecting another proxy or changing its address or sign-in references stops the old grant immediately and requires approval of the new pair. The unreleased device-only shape is refused; there is no converter.
 
 **Settings › Proxies › Machine proxy › Approved workers** lists workers by name and device id. Approving one permits a copy of the machine proxy's
 sign-in in that worker's memory for its browsers. Adding an id is a loosening, held for the owner's existing config-confirmation passkey act, exactly

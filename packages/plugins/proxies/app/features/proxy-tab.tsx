@@ -91,7 +91,7 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
         save={machine => save({ machine })}
       >
         <ProxyWorkerApprovals
-          key={(document.status.machine.approvedWorkers ?? []).join(':')}
+          key={JSON.stringify(document.status.machine.workerApprovals ?? [])}
           document={document}
           mayChange={mayChange(authority)}
           save={save}

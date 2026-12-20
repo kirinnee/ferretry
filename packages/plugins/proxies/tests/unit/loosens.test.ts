@@ -14,9 +14,14 @@ const held = (after: typeof base, before: typeof base | undefined = base) => pro
 describe('proxies.yaml loosens', () => {
   test('a device approval is held even while the machine switch is off; removing one tightens immediately', () => {
     const worker = `fy_device_id_${'w'.repeat(22)}`;
-    const approved = withPool({}, { via: 'off', approvedWorkers: [worker] });
+    const approved = withPool(
+      {},
+      { via: 'off', workerApprovals: [{ worker, workerName: 'Mac mini', proxy: 'us1', signIn: base.pool.us1! }] },
+    );
     const off = withPool({}, { via: 'off' });
-    expect(held(approved, off)).toEqual([`the machine proxy may now copy its sign-in to worker ${worker}`]);
+    expect(held(approved, off)).toEqual([
+      `Let Mac mini (${worker}) use the sign-in of us1 at http://proxy.example:8080`,
+    ]);
     expect(held(off, approved)).toEqual([]);
     expect(held(approved, approved)).toEqual([]);
   });

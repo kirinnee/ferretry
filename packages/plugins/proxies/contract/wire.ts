@@ -59,14 +59,35 @@ export const PoolEntrySchema = z
   });
 export type PoolEntry = z.infer<typeof PoolEntrySchema>;
 export const ApprovedWorkerIdSchema = z.string().regex(/^fy_device_id_[A-Za-z0-9_-]{22}$/u);
+/** Consent names a device AND the exact pool sign-in; these are secret references, never their values. */
+export const WorkerApprovalSchema = z.strictObject({
+  worker: ApprovedWorkerIdSchema,
+  workerName: z.string().min(1).max(64),
+  proxy: z.string().regex(PROXY_NAME),
+  signIn: PoolEntrySchema,
+});
+export type WorkerApproval = z.infer<typeof WorkerApprovalSchema>;
+
+export const workerApprovalMatches = (
+  approval: WorkerApproval,
+  worker: string,
+  proxy: string,
+  signIn: PoolEntry | undefined,
+): boolean =>
+  signIn !== undefined &&
+  approval.worker === worker &&
+  approval.proxy === proxy &&
+  approval.signIn.url === signIn.url &&
+  approval.signIn.username === signIn.username &&
+  approval.signIn.password === signIn.password;
 
 /** The machine switch. `via` is `off` or a pool name; `onDown` is what happens to traffic when that proxy is down. */
 export const MachineSwitchSchema = z.strictObject({
   via: z.string().default('off'),
   onDown: z.enum(['stop', 'direct']).default('stop'),
   scope: z.array(z.enum(MACHINE_SCOPES)).min(1).max(MACHINE_SCOPES.length).default(['ferrets']),
-  /** Empty unless each device was explicitly approved with the held-edit passkey act. Names never grant consent. */
-  approvedWorkers: z.array(ApprovedWorkerIdSchema).max(256).optional(),
+  /** The earlier device-only shape was never released and is deliberately not accepted. */
+  workerApprovals: z.array(WorkerApprovalSchema).max(256).optional(),
 });
 export type MachineSwitch = z.infer<typeof MachineSwitchSchema>;
 

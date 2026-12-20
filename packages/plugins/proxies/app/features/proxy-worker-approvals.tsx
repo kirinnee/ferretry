@@ -1,5 +1,7 @@
-import { ActionRow, Button, SetupNote } from '@ferretry/app/ui';
+import { ActionRow, Button, RadioChoices, SetupNote } from '@ferretry/app/ui';
+import { readConfigText } from '@ferretry/std/yaml';
 import { useState } from 'react';
+import { ProxiesFileSchema, workerApprovalMatches } from '../../contract/index.ts';
 import type { ProxiesChange, ProxiesDocument } from '../lib/proxies-config.ts';
 import { reasonOf } from '../lib/proxies-config.ts';
 import { OutcomeNotes, type Outcome } from './outcome.tsx';
@@ -17,11 +19,17 @@ export function ProxyWorkerApprovals({
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const machine = document.status.machine;
-  const approved = machine.approvedWorkers ?? [];
+  const approved = machine.workerApprovals ?? [];
+  const [proxy, setProxy] = useState(machine.via === 'off' ? '' : machine.via);
+  const read = readConfigText(document.text);
+  const file = ProxiesFileSchema.safeParse(read.ok ? read.read.value : undefined);
+  const signIn = file.success ? file.data.pool[proxy] : undefined;
   const workers = document.status.workers ?? [];
   const choices = [
     ...workers,
-    ...approved.filter(id => !workers.some(worker => worker.id === id)).map(id => ({ id, name: 'Removed worker' })),
+    ...[...new Set(approved.map(one => one.worker))]
+      .filter(id => !workers.some(worker => worker.id === id))
+      .map(id => ({ id, name: 'Removed worker' })),
   ];
   const change = async (id: string, remove: boolean): Promise<void> => {
     setBusy(true);
@@ -34,7 +42,10 @@ export function ProxyWorkerApprovals({
                 machine: {
                   via: machine.via,
                   onDown: machine.onDown,
-                  approvedWorkers: [...new Set([...approved, id])],
+                  workerApprovals: [
+                    ...approved.filter(one => !(one.worker === id && one.proxy === proxy)),
+                    { worker: id, workerName: choices.find(one => one.id === id)!.name, proxy, signIn: signIn! },
+                  ],
                 },
               },
         ),
@@ -49,9 +60,16 @@ export function ProxyWorkerApprovals({
     <div className="flex min-w-0 flex-col gap-3" data-proxy-workers="">
       <h3 className="m-0 text-ui font-semibold text-fg">Approved workers</h3>
       <p className="m-0 max-w-xl text-meta leading-base text-muted">
-        Approving a worker lets it hold a copy of the machine proxy’s sign-in in memory for its browsers after you
-        confirm with your passkey.
+        Choose a proxy, then let a worker hold that sign-in in memory for its browsers. Confirm each worker and sign-in
+        pair with your passkey. Changing the proxy address or sign-in references requires a new approval.
       </p>
+      <RadioChoices
+        legend="Sign-in to share"
+        name="worker-proxy-sign-in"
+        value={proxy}
+        onChoose={setProxy}
+        options={document.status.pool.map(one => ({ id: one.name, title: one.name, detail: one.url }))}
+      />
       {choices.length === 0 ? (
         <p className="m-0 text-meta text-muted">
           No workers are registered. New workers always start without approval.
@@ -59,7 +77,8 @@ export function ProxyWorkerApprovals({
       ) : (
         <ul className="m-0 flex list-none flex-col gap-3 p-0">
           {choices.map(worker => {
-            const allowed = approved.includes(worker.id);
+            const allowed = approved.some(one => workerApprovalMatches(one, worker.id, proxy, signIn));
+            const hasApproval = approved.some(one => one.worker === worker.id);
             return (
               <li
                 key={worker.id}
@@ -69,22 +88,45 @@ export function ProxyWorkerApprovals({
                 <div className="flex min-w-0 flex-col gap-1">
                   <strong className="text-cell text-fg">{worker.name}</strong>
                   <span className="break-all text-meta text-muted">{worker.id}</span>
-                  <span className="text-meta text-muted">{allowed ? 'Approved' : 'Not approved'}</span>
+                  <span className="text-meta text-muted">
+                    {allowed
+                      ? `Approved for ${proxy}`
+                      : proxy === ''
+                        ? 'Choose a proxy to approve'
+                        : `Not approved for ${proxy}`}
+                  </span>
                 </div>
                 <ActionRow
+                  secondary={
+                    !allowed && hasApproval ? (
+                      <Button
+                        variant="destructive-quiet"
+                        disabled={!mayChange || busy}
+                        onClick={() => void change(worker.id, true)}
+                      >
+                        Remove approvals
+                      </Button>
+                    ) : null
+                  }
                   primary={
                     <Button
                       variant={allowed ? 'destructive-quiet' : 'secondary'}
-                      disabled={!mayChange || busy || (!allowed && document.waiting.length > 0)}
+                      disabled={
+                        !mayChange || busy || (!allowed && (signIn === undefined || document.waiting.length > 0))
+                      }
                       reason={
                         !allowed && document.waiting.length > 0
                           ? 'Confirm or discard the pending proxy edit in Config first.'
                           : undefined
                       }
                       onClick={() => void change(worker.id, allowed)}
-                      aria-label={`${allowed ? 'Remove approval for' : 'Approve'} ${worker.name}`}
+                      aria-label={
+                        allowed
+                          ? `Remove approval for ${worker.name}`
+                          : `Let ${worker.name} use the sign-in of ${proxy || 'a chosen proxy'}`
+                      }
                     >
-                      {allowed ? 'Remove approval' : 'Approve worker'}
+                      {allowed ? 'Remove approval' : `Let ${worker.name} use ${proxy || 'a chosen proxy'}`}
                     </Button>
                   }
                 />

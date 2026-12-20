@@ -7,7 +7,7 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
 import { z } from 'zod';
-import { type ProxiesStatus, ProxiesStatusSchema } from '../../contract/index.ts';
+import { type ProxiesStatus, ProxiesStatusSchema, type WorkerApproval } from '../../contract/index.ts';
 
 export type CallClient = Pick<PluginClient, 'call'>;
 const FILE = 'proxies.yaml';
@@ -49,7 +49,7 @@ export type ProxiesChange =
       readonly machine: {
         readonly via: string;
         readonly onDown: 'stop' | 'direct';
-        readonly approvedWorkers?: readonly string[];
+        readonly workerApprovals?: readonly WorkerApproval[];
       };
     };
 

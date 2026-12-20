@@ -5,13 +5,19 @@ import { editedProxiesText, type ProxiesChange, type ProxiesDocument } from '../
 import { settle, click } from './support.tsx';
 
 const ID = `fy_device_id_${'m'.repeat(22)}`;
-const document = (approvedWorkers: string[] = []): ProxiesDocument => ({
+const grant = { worker: ID, workerName: 'Mac mini', proxy: 'us1', signIn: { url: 'http://proxy.example:8080' } };
+const document = (workers: string[] = []): ProxiesDocument => ({
   status: {
-    pool: [],
+    pool: [{ name: 'us1', url: grant.signIn.url, scheme: 'http', signsIn: false, usable: true }],
     workers: [{ id: ID, name: 'Mac mini' }],
-    machine: { via: 'off', onDown: 'stop', scope: ['ferrets'], approvedWorkers },
+    machine: {
+      via: 'off',
+      onDown: 'stop',
+      scope: ['ferrets'],
+      workerApprovals: workers.map(worker => ({ ...grant, worker })),
+    },
   },
-  text: 'machine:\n  via: off\n',
+  text: 'pool:\n  us1:\n    url: http://proxy.example:8080\nmachine:\n  via: off\n',
   etag: 'one',
   waiting: [],
 });
@@ -30,8 +36,9 @@ test('approval names one device in a held file edit, stays unapproved until conf
   await settle();
   expect(view.container.textContent).toContain('Mac mini');
   expect(view.container.textContent).not.toContain('Phone');
+  await click(view.container.querySelector('input[value="us1"]'), 'Choose the us1 sign-in');
   await click(view.container.querySelector('button'), 'Approve worker');
-  expect(change).toEqual({ machine: { via: 'off', onDown: 'stop', approvedWorkers: [ID] } });
+  expect(change).toEqual({ machine: { via: 'off', onDown: 'stop', workerApprovals: [grant] } });
   expect(view.container.textContent).toContain('still not approved');
   expect(
     editedProxiesText(document().text, change as Exclude<ProxiesChange, { readonly removeWorker: string }>),

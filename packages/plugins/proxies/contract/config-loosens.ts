@@ -1,5 +1,5 @@
 import type { Loosens } from '@ferretry/kernel/contract';
-import type { PoolEntry, ProxiesFile } from './wire.ts';
+import { workerApprovalMatches, type PoolEntry, type ProxiesFile } from './wire.ts';
 
 const credentials = (entry: PoolEntry | undefined): string => `${entry?.username ?? ''}|${entry?.password ?? ''}`;
 
@@ -34,8 +34,14 @@ export const proxiesLoosens: Loosens<ProxiesFile> = (before, after) => {
     sentences.push('when the proxy is down, traffic now goes out directly instead of stopping');
   const had = new Set(before?.machine.scope ?? ['ferrets']);
   if (after.machine.scope.some(scope => !had.has(scope))) sentences.push('the machine switch now covers more traffic');
-  const approved = new Set(before?.machine.approvedWorkers ?? []);
-  for (const worker of after.machine.approvedWorkers ?? [])
-    if (!approved.has(worker)) sentences.push(`the machine proxy may now copy its sign-in to worker ${worker}`);
+  for (const approval of after.machine.workerApprovals ?? [])
+    if (
+      !(before?.machine.workerApprovals ?? []).some(was =>
+        workerApprovalMatches(was, approval.worker, approval.proxy, approval.signIn),
+      )
+    )
+      sentences.push(
+        `Let ${approval.workerName} (${approval.worker}) use the sign-in of ${approval.proxy} at ${approval.signIn.url}`,
+      );
   return sentences;
 };

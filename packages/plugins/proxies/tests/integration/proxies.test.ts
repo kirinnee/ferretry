@@ -54,25 +54,42 @@ async function files(initial?: string) {
 describe('proxies.yaml on the real config service', () => {
   test('worker consent is held separately from the machine switch; confirmation grants only that device and removal applies immediately', async () => {
     const worker = `fy_device_id_${'w'.repeat(22)}`;
-    const { service } = await files('machine:\n  via: off\n');
-    const approval = `machine:\n  via: off\n  approvedWorkers: [${worker}]\n`;
+    const { service } = await files('pool:\n  us1:\n    url: http://proxy.example:8080\nmachine:\n  via: off\n');
+    const grant = { worker, workerName: 'Mac mini', proxy: 'us1', signIn: { url: 'http://proxy.example:8080' } };
+    const approval = JSON.stringify({ pool: { us1: grant.signIn }, machine: { via: 'off', workerApprovals: [grant] } });
     await service.write('proxies', PROXIES_CONFIG, undefined, approval);
-    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.approvedWorkers ?? []).toEqual([]);
+    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.workerApprovals ?? []).toEqual([]);
     expect(service.held()).toHaveLength(1);
     expect(service.held()[0]?.sentences.join(' ')).toContain(worker);
+    expect(service.held()[0]?.sentences.join(' ')).toContain('Let Mac mini');
+    expect(service.held()[0]?.sentences.join(' ')).toContain('sign-in of us1');
     expect(await service.confirm(service.held()[0]!.id)).toBe(true);
-    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.approvedWorkers).toEqual([worker]);
-    await service.write('proxies', PROXIES_CONFIG, undefined, approval + '  onDown: direct\n');
+    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.workerApprovals).toEqual([grant]);
+    await service.write(
+      'proxies',
+      PROXIES_CONFIG,
+      undefined,
+      JSON.stringify({
+        pool: { us1: grant.signIn },
+        machine: { via: 'off', onDown: 'direct', workerApprovals: [grant] },
+      }),
+    );
     expect(service.held()).toHaveLength(1);
     const routes = workerApprovalRoutes(service.port('proxies'));
     await routes['DELETE /v1/proxies/workers/:worker']({ params: new Map([['worker', worker]]) } as never);
-    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.approvedWorkers).toEqual([]);
+    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.workerApprovals).toEqual([]);
     expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.onDown).toBe('stop');
     expect(service.held()).toHaveLength(1);
   });
   test('a good file is valid', async () => {
     const { service } = await files(GOOD);
     expect(service.port('proxies').fileState(PROXIES_CONFIG).state).not.toBe('invalid');
+  });
+
+  test('the unreleased device-only approval shape is refused, without conversion', async () => {
+    const { service } = await files(`machine:\n  via: off\n  approvedWorkers: [fy_device_id_${'w'.repeat(22)}]\n`);
+    expect(service.port('proxies').fileState(PROXIES_CONFIG).state).toBe('invalid');
+    expect(service.port('proxies').file(PROXIES_CONFIG)).toBeUndefined();
   });
 
   test('a file naming a secret outside PROXY_, or going via a proxy that is not there, is invalid and says so', async () => {

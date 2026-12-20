@@ -6,6 +6,12 @@ import type { MachineSwitch, ProxyResolution } from '../../../contract/index.ts'
 import { WorkerSwitchPusher } from '../../../daemon/lib/worker-switch.ts';
 
 const WORKER = `fy_device_id_${'m'.repeat(22)}`;
+const ENTRY = {
+  url: 'http://proxy.example:8080',
+  username: '${secret:PROXY_US1_USER}',
+  password: '${secret:PROXY_US1_PASS}',
+};
+const approval = { worker: WORKER, workerName: 'Mac mini', proxy: 'us1', signIn: ENTRY };
 const quiet: Log = {
   debug: () => undefined,
   info: () => undefined,
@@ -42,11 +48,12 @@ function rig(
   } = {},
 ) {
   const state = {
+    entry: { ...ENTRY },
     machine: options.machine ?? {
       via: 'us1',
       onDown: 'stop' as const,
       scope: ['ferrets' as const],
-      approvedWorkers: [WORKER],
+      workerApprovals: [approval],
     },
     resolution: 'resolution' in options ? options.resolution : usable(),
   };
@@ -85,6 +92,7 @@ function rig(
         return { ok: true, process: entry.process };
       },
     }),
+    entry: () => state.entry,
     machine: () => state.machine,
     resolve: async () => state.resolution,
     audit: () =>
@@ -102,10 +110,30 @@ function rig(
 const sent = (text: string | undefined) => JSON.parse(text ?? 'null') as Record<string, unknown>;
 
 describe('the worker proxy switch, daemon side', () => {
+  test('consent identifies this sign-in: another proxy, address or either secret reference is unapproved immediately', async () => {
+    const r = rig();
+    await r.pusher.syncAll();
+    for (const change of [
+      { url: 'http://other.example:8080' },
+      { username: '${secret:PROXY_OTHER_USER}' },
+      { password: '${secret:PROXY_OTHER_PASS}' },
+    ]) {
+      r.state.entry = { ...ENTRY, ...change };
+      await r.pusher.syncAll();
+      expect(sent(r.opened.at(-1)?.text).state).toBe('not-approved');
+      expect(r.opened[0]?.closed).toBe(true);
+      expect(r.opened.at(-1)?.text).not.toContain('hunter2');
+    }
+    r.state.entry = ENTRY;
+    r.state.machine = { ...r.state.machine, via: 'us2' };
+    await r.pusher.syncAll();
+    expect(sent(r.opened.at(-1)?.text).state).toBe('not-approved');
+    expect(r.audits).toHaveLength(1);
+  });
   test('approval removed while the remote open waits is rejected before any audit or send', async () => {
     const r = rig({
       beforeAudit: machine => {
-        machine.approvedWorkers = [];
+        machine.workerApprovals = [];
       },
     });
     await r.pusher.syncAll();
@@ -127,7 +155,7 @@ describe('the worker proxy switch, daemon side', () => {
   test('revocation during the audit never sends the sign-in, and a later removal closes its old channel', async () => {
     const r = rig({
       duringAudit: machine => {
-        machine.approvedWorkers = [];
+        machine.workerApprovals = [];
       },
     });
     await r.pusher.syncAll();
@@ -135,7 +163,7 @@ describe('the worker proxy switch, daemon side', () => {
     expect(r.audits[0]?.detail).toEqual({ worker: WORKER, proxy: 'us1' });
     const later = rig();
     await later.pusher.syncAll();
-    later.state.machine = { ...later.state.machine, approvedWorkers: [] };
+    later.state.machine = { ...later.state.machine, workerApprovals: [] };
     await later.pusher.syncAll();
     expect(later.opened[0]?.closed).toBe(true);
     expect(later.opened.at(-1)?.text).not.toContain('hunter2');
@@ -179,12 +207,12 @@ describe('the worker proxy switch, daemon side', () => {
   test('a changed switch is opened before the old channel is closed; off closes it', async () => {
     const r = rig();
     await r.pusher.syncAll();
-    r.state.machine = { via: 'us1', onDown: 'direct', scope: ['ferrets'], approvedWorkers: [WORKER] };
+    r.state.machine = { via: 'us1', onDown: 'direct', scope: ['ferrets'], workerApprovals: [approval] };
     await r.pusher.syncAll();
     expect(r.opened).toHaveLength(2);
     expect(r.opened[0]?.closed).toBe(true);
     expect(r.opened[1]?.closed).toBe(false);
-    r.state.machine = { via: 'off', onDown: 'stop', scope: ['ferrets'], approvedWorkers: [WORKER] };
+    r.state.machine = { via: 'off', onDown: 'stop', scope: ['ferrets'], workerApprovals: [approval] };
     await r.pusher.syncAll();
     expect(r.opened[1]?.closed).toBe(true);
     expect(r.opened).toHaveLength(3);
@@ -212,7 +240,7 @@ describe('the worker proxy switch, daemon side', () => {
 
   test('with onDown direct, an unresolved proxy still blocks: a failed credential delivery never authorizes direct', async () => {
     const r = rig({
-      machine: { via: 'us1', onDown: 'direct', scope: ['ferrets'], approvedWorkers: [WORKER] },
+      machine: { via: 'us1', onDown: 'direct', scope: ['ferrets'], workerApprovals: [approval] },
       resolution: undefined,
     });
     await r.pusher.syncAll();
@@ -249,7 +277,8 @@ describe('the worker proxy switch, daemon side', () => {
     expect(r.opened.every(entry => entry.closed)).toBe(true);
     const none = new WorkerSwitchPusher({
       remotes: () => undefined,
-      machine: () => ({ via: 'us1', onDown: 'stop', scope: ['ferrets'], approvedWorkers: [WORKER] }),
+      entry: () => ENTRY,
+      machine: () => ({ via: 'us1', onDown: 'stop', scope: ['ferrets'], workerApprovals: [approval] }),
       resolve: async () => usable(),
       audit: () => undefined,
       log: quiet,
@@ -265,7 +294,7 @@ describe('the worker proxy switch, daemon side', () => {
       release = resolve;
     });
     let calls = 0;
-    let machine: MachineSwitch = { via: 'us1', onDown: 'stop', scope: ['ferrets'], approvedWorkers: [WORKER] };
+    let machine: MachineSwitch = { via: 'us1', onDown: 'stop', scope: ['ferrets'], workerApprovals: [approval] };
     const pusher = new WorkerSwitchPusher({
       remotes: () => ({
         linked: () => [],
@@ -283,6 +312,7 @@ describe('the worker proxy switch, daemon side', () => {
           };
         },
       }),
+      entry: () => ENTRY,
       machine: () => machine,
       resolve: async () => usable(false),
       audit: () => undefined,
@@ -290,7 +320,7 @@ describe('the worker proxy switch, daemon side', () => {
     });
     const first = pusher.sync({ id: WORKER, capabilities: ['proxy'] });
     await new Promise(resolve => setTimeout(resolve, 0));
-    machine = { via: 'us1', onDown: 'direct', scope: ['ferrets'], approvedWorkers: [WORKER] };
+    machine = { via: 'us1', onDown: 'direct', scope: ['ferrets'], workerApprovals: [approval] };
     const second = pusher.sync({ id: WORKER, capabilities: ['proxy'] });
     await second;
     release();
@@ -303,7 +333,8 @@ describe('the worker proxy switch, daemon side', () => {
     const warnings: string[] = [];
     const pusher = new WorkerSwitchPusher({
       remotes: () => undefined,
-      machine: () => ({ via: 'us1', onDown: 'stop', scope: ['ferrets'], approvedWorkers: [WORKER] }),
+      entry: () => ENTRY,
+      machine: () => ({ via: 'us1', onDown: 'stop', scope: ['ferrets'], workerApprovals: [approval] }),
       resolve: async () => {
         throw new TypeError('hunter2-value');
       },

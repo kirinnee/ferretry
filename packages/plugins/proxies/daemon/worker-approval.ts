@@ -9,9 +9,9 @@ export function workerApprovalRoutes(config: Pick<ConfigPort, 'file' | 'writeAsO
       if (!parsed.success)
         throw new ApiError(400, 'Choose the worker’s device id from Settings › Proxies.', 'invalid_worker');
       const machine = config.file(PROXIES_CONFIG)?.machine;
-      const approvedWorkers = (machine?.approvedWorkers ?? []).filter(id => id !== parsed.data);
+      const workerApprovals = (machine?.workerApprovals ?? []).filter(approval => approval.worker !== parsed.data);
       const outcome = await config.writeAsOwner(PROXIES_CONFIG, undefined, {
-        patch: { machine: { approvedWorkers } },
+        patch: { machine: { workerApprovals } },
         within: ['machine'],
       });
       if (outcome.kind !== 'written')

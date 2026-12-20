@@ -1815,7 +1815,7 @@ runs there and Chrome never holds it. So this is a **copy of a secret to another
    so a same-user process there could read it, as with "In every terminal". The worker machine is inside this trust.
 
 The machine proxy switch (docs/proxies.md, "Worker machines") sends the same kind of copy only to a device explicitly named in
-`machine.approvedWorkers`. Adding an approval is held for the owner's config-confirmation passkey act; the machine switch alone and later
+`machine.workerApprovals`, bound to its device id and the proxy name, address and exact sign-in references. Changing any of those invalidates that pair. Adding an approval is held for the owner's config-confirmation passkey act; the machine switch alone and later
 registration grant no approval. `proxies.worker-switch.sent` records the proxy name and worker device id before sending, with approval and switch
 revision rechecked after the audit and immediately before the send. The sign-in is memory only; retiring its generation, losing approval or losing
 the link cancels dependent launches and closes browser channels and relays, clearing the held value. The same-user memory residual above applies.
