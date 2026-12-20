@@ -9,6 +9,7 @@ import type {
   StagedRelease,
   StandaloneRefusal,
   StandalonePendingState,
+  StandaloneDaemonState,
 } from '../../lib/update/ports.ts';
 import {
   checksumFor,
@@ -117,6 +118,10 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     await this.#underLock(directory, () => this.transaction.completeRecovery(directory));
   }
 
+  async recoveryDaemon(directory: string): Promise<StandaloneDaemonState | undefined> {
+    return await this.transaction.recoveryDaemon(directory);
+  }
+
   async commit(directory: string): Promise<void> {
     await this.#underLock(directory, () => this.transaction.commit(directory));
   }
@@ -166,8 +171,8 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     return await this.#unpack(bytes, directory);
   }
 
-  async swap(staged: StagedRelease): Promise<void> {
-    await this.#underLock(staged.directory, () => this.transaction.swap(staged));
+  async swap(staged: StagedRelease, daemon?: StandaloneDaemonState): Promise<void> {
+    await this.#underLock(staged.directory, () => this.transaction.swap(staged, daemon));
   }
 
   async rollback(directory: string): Promise<void> {

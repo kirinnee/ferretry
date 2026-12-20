@@ -158,6 +158,10 @@ export function buildUpdateMachine(
   const packages = new CommandPackageManagers((argv, onLine) => processes.runStreaming(argv, onLine));
   return {
     deps: {
+      home: inputs.home,
+      lifecycleForHome: home =>
+        buildUpdateMachine({ ...inputs, home, environment: { ...environment, FY_HOME: home } }, updateView).deps
+          .lifecycle,
       facts,
       latest: new GitHubLatestRelease(product),
       packages,

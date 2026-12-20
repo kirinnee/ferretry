@@ -49,13 +49,14 @@ const adapter = (move = rename) =>
 const whole = (real: StandaloneRelease, host?: FakeHost, delivered = '1.3.0'): IStandaloneReleasePort => ({
   lock: dir => real.lock(dir),
   recover: dir => real.recover(dir),
+  recoveryDaemon: dir => real.recoveryDaemon(dir),
   completeRecovery: dir => real.completeRecovery(dir),
   pending: dir => real.pending(dir),
   pendingState: dir => real.pendingState(dir),
   commit: dir => real.commit(dir),
   stage: async (_version, directory) => ({ directory, names }),
-  swap: async staged => {
-    await real.swap(staged);
+  swap: async (staged, daemon) => {
+    await real.swap(staged, daemon);
     host?.versions.set(join(staged.directory, 'fyd'), delivered);
   },
   rollback: dir => real.rollback(dir),
@@ -65,7 +66,7 @@ async function command(
   directory: string,
   standalone: IStandaloneReleasePort | ((host: FakeHost) => IStandaloneReleasePort),
   options: DaemonUpdateOptions = { yes: true },
-  state?: { host: FakeHost; lifecycle: FakeLifecycle; latest: ILatestReleasePort },
+  state?: { host: FakeHost; lifecycle: FakeLifecycle; latest: ILatestReleasePort; homes?: string[] },
 ) {
   const daemonPath = join(directory, 'fyd');
   const host = state?.host ?? new FakeHost(daemonPath, '1.2.3', true);
@@ -83,6 +84,11 @@ async function command(
     daemonName: 'fyd',
   };
   const updater = new DaemonUpdater({
+    home: USER_HOME,
+    lifecycleForHome: home => {
+      state?.homes?.push(home);
+      return lifecycle;
+    },
     ...common,
     latest: state?.latest ?? new FakeLatest(),
     standalone: typeof standalone === 'function' ? standalone(host) : standalone,
@@ -664,4 +670,116 @@ test('only a restored journal may be cleared, and a staged release cannot bypass
     refused: expect.stringContaining('daemon recovery is pending'),
   });
   expect(await real.pendingState(directory)).toBe('restored');
+});
+
+/** Kill a real updater around its real transaction; only release delivery and the daemon process are deterministic doubles. */
+async function interruptedUpdate(directory: string, point: 'shutdown' | 'swapped', running: boolean) {
+  const fixtures = new URL('../../unit/update/fixtures.ts', import.meta.url).href;
+  const support = new URL('../../unit/update/support.ts', import.meta.url).href;
+  const updater = new URL('../../../src/lib/update/updater.ts', import.meta.url).href;
+  const switcher = new URL('../../../src/lib/update/profile-switch.ts', import.meta.url).href;
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      '--eval',
+      `
+    import { readFile, writeFile } from 'node:fs/promises';
+    import { StandaloneRelease } from ${JSON.stringify(source)};
+    import { DaemonUpdater } from ${JSON.stringify(updater)};
+    import { NixProfileSwitch } from ${JSON.stringify(switcher)};
+    import { FakeHost, FakeLifecycle, FakeFacts, FakePackages, FakeLatest, FakeReports, FakeUpdateView } from ${JSON.stringify(fixtures)};
+    import { CapturedOutput, SteppingClock } from ${JSON.stringify(support)};
+    const directory = ${JSON.stringify(directory)}, names = ${JSON.stringify(names)}, path = directory + '/fyd';
+    const host = new FakeHost(path, '1.2.3', ${running});
+    const lifecycle = new FakeLifecycle(host, path);
+    lifecycle.restart = async () => {
+      const journal = JSON.parse(await readFile(directory + '/.update-transaction.json', 'utf8'));
+      if (journal.daemon?.running !== ${running} || journal.daemon?.home !== directory + '/owner') throw new Error('missing durable daemon state');
+      await writeFile(directory + '/down', 'shutdown completed');
+      process.kill(process.pid, 'SIGKILL');
+    };
+    const real = new StandaloneRelease({ clientName: 'fy', platform: 'linux', arch: 'x64', binaries: names, keys: [], run: async () => ({ code: 0, stdout: '', stderr: '' }) });
+    real.stage = async () => ({ directory, names });
+    const swap = real.swap.bind(real);
+    real.swap = async (staged, daemon) => {
+      await swap(staged, daemon);
+      host.versions.set(path, '1.3.0');
+      if (${JSON.stringify(point)} === 'swapped') process.kill(process.pid, 'SIGKILL');
+    };
+    const common = { home: directory + '/owner', lifecycleForHome: () => lifecycle,
+      facts: new FakeFacts('standalone'), packages: new FakePackages(host, path), lifecycle,
+      out: new CapturedOutput(), prompt: { ask: async () => 'n' }, interactive: () => false,
+      product: 'ferretry', clientName: 'fy', daemonName: 'fyd' };
+    await new DaemonUpdater({ ...common, latest: new FakeLatest(), standalone: real,
+      switcher: new NixProfileSwitch({ ...common, homeDirectory: directory }), reports: new FakeReports(),
+      updateView: new FakeUpdateView([0]), clock: new SteppingClock() }).update({ yes: true });
+    process.exit(24);
+  `,
+    ],
+    { cwd: directory, stdout: 'ignore', stderr: 'pipe' },
+  );
+  expect(await child.exited).toBe(137);
+}
+
+for (const [point, running] of [
+  ['shutdown', true],
+  ['swapped', true],
+  ['swapped', false],
+] as const) {
+  test(`killed after ${point}, originally running=${running}: reconcile before a failed lookup, then retry`, async () => {
+    // Arrange
+    const directory = await fixture();
+    await interruptedUpdate(directory, point, running);
+    await live(directory, fresh);
+    expect(await adapter().recoveryDaemon(directory)).toEqual({ running, home: join(directory, 'owner') });
+    // A deliberate owner stop after a swap is indistinguishable from updater shutdown: original intent wins.
+    const state = { ...recoveryHost(directory, false), homes: [] as string[] };
+    // Act: release lookup fails, so recovery has to bring service back on its own.
+    const first = await command(directory, adapter(), { yes: true }, state);
+    // Assert
+    expect(first.out.text).toContain('release source unavailable');
+    expect(state.homes).toEqual([join(directory, 'owner')]);
+    expect(state.host.running).toBe(running ? '1.2.3' : undefined);
+    expect(state.host.trail).toEqual(running ? ['restart'] : []);
+    expect(await adapter().pending(directory)).toBe(false);
+    await live(directory, old);
+    // A good retry starts from restored bytes and preserves the same original running/stopped choice.
+    const latest = new FakeLatest();
+    const real = adapter();
+    const retry = await command(
+      directory,
+      h => ({
+        ...whole(real, h),
+        stage: async () => {
+          for (const name of names) await writeFile(join(directory, `${name}.new`), fresh(name));
+          return { directory, names };
+        },
+      }),
+      { yes: true },
+      { ...state, latest },
+    );
+    expect(retry.out.exitCode).toBeUndefined();
+    expect(latest.currents).toEqual(['1.2.3']);
+    expect(state.host.running).toBe(running ? '1.3.0' : undefined);
+    expect(await real.pending(directory)).toBe(false);
+    await live(directory, fresh);
+  });
+}
+
+test('failure after a successful swap retains original daemon intent until a later recovery succeeds', async () => {
+  const directory = await fixture();
+  const state = { ...recoveryHost(directory), latest: new FakeLatest() };
+  state.host.running = '1.2.3';
+  state.lifecycle.restart = async () => {
+    state.host.running = undefined;
+    throw new Error('start refused');
+  };
+  const failed = await command(directory, h => whole(adapter(), h), { yes: true }, state);
+  expect(failed.out.exitCode).toBe(1);
+  expect(await adapter().pendingState(directory)).toBe('restored');
+  expect(await adapter().recoveryDaemon(directory)).toEqual({ running: true, home: USER_HOME });
+  const recovered = recoveryHost(directory, false);
+  await command(directory, adapter(), { yes: true }, recovered);
+  expect(recovered.host.running).toBe('1.2.3');
+  expect(await adapter().pending(directory)).toBe(false);
 });

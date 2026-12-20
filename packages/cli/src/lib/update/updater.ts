@@ -56,6 +56,9 @@ export interface DaemonUpdateOptions {
 }
 
 export interface DaemonUpdaterDeps {
+  readonly home: string;
+  /** Recovery follows the journal's home even when this invocation names a different one. */
+  readonly lifecycleForHome: (home: string) => IUpdateLifecyclePort;
   readonly facts: IInstallFactsPort;
   readonly latest: ILatestReleasePort;
   readonly packages: IPackageManagerPort;
@@ -168,22 +171,40 @@ export class DaemonUpdater {
       let plan = planUpdate(method, this.deps);
       let health = await this.deps.lifecycle.probe();
       if (restored && method.kind === 'standalone') {
+        const original = await this.deps.standalone.recoveryDaemon?.(method.directory);
+        const lifecycle = original === undefined ? this.deps.lifecycle : this.deps.lifecycleForHome(original.home);
         const version = daemon.version;
         if (version === undefined)
           throw new Error('Previous binaries restored, but their version cannot be read; recovery is pending.');
-        if (health !== undefined) {
-          await this.deps.lifecycle.restart();
-          if (!(await this.#serves(version)))
+        if (original?.running ?? health !== undefined) {
+          if (original !== undefined)
+            this.deps.out.warn(
+              `Recovery restores the previously running daemon at ${original.home}, even if you stopped it after the crash, because the update journal records its original running state.`,
+            );
+          await lifecycle.restart();
+          if (!(await this.#serves(version, lifecycle)))
             throw new Error(
               `Previous binaries restored, but the daemon did not report ${version}; recovery is pending.`,
             );
-          health = await this.deps.lifecycle.probe();
         }
         await this.deps.standalone.completeRecovery?.(method.directory);
+        health = await this.deps.lifecycle.probe();
       }
       // After an old set was put back, what runs may be the unverified build; the installed files are what an update replaces.
       const current = method.kind === 'standalone' ? daemon.version : (health?.version ?? daemon.version);
       if (current === undefined) {
+        if (options.check === true && unfinished !== undefined) {
+          this.#reportCheck(
+            daemon,
+            method,
+            plan,
+            undefined,
+            { failure: `cannot tell which version ${daemon.path} is; it did not answer --version` },
+            options.json === true,
+            unfinished,
+          );
+          return;
+        }
         throw new DaemonUpdateRefusedError(`cannot tell which version ${daemon.path} is; it did not answer --version`);
       }
       from = current;
@@ -296,19 +317,19 @@ export class DaemonUpdater {
     daemon: InstalledDaemonBinary,
     method: InstallMethod,
     plan: UpdatePlan,
-    current: string,
+    current: string | undefined,
     latest: { readonly release: LatestRelease } | { readonly failure: string },
     json: boolean,
     unfinished: StandalonePendingState | undefined,
   ): void {
     const release = 'release' in latest ? latest.release : undefined;
-    const available = isUpdateAvailable(current, release);
+    const available = current !== undefined && isUpdateAvailable(current, release);
     if (json) {
       this.deps.out.success(
         JSON.stringify(
           {
             daemon: daemon.path,
-            current,
+            current: current ?? null,
             method,
             plan,
             latest: release ?? null,
@@ -322,9 +343,9 @@ export class DaemonUpdater {
       );
       return;
     }
-    const lines = [`${this.deps.daemonName} ${current}, installed via ${describeInstallMethod(method)}`];
+    const lines = [`${this.deps.daemonName} ${current ?? 'unknown'}, installed via ${describeInstallMethod(method)}`];
     if (release === undefined) lines.push(`latest: unknown (${'failure' in latest ? latest.failure : ''})`);
-    else if (isNewerMajorVersion(current, release.version))
+    else if (current !== undefined && isNewerMajorVersion(current, release.version))
       lines.push(this.#majorUpdateMessage(current, release.version));
     else if (available) lines.push(`update available: ${current} → ${release.version} (${release.url})`);
     else lines.push(`up to date (latest is ${release.version})`);
@@ -544,7 +565,7 @@ export class DaemonUpdater {
         if ('refused' in staged) return { kind: 'failed', message: staged.refused };
         this.progress.start('Swapping in the new binaries');
         // A swap owns its attempt's undo; a refused preflight must never undo an earlier successful install.
-        await this.deps.standalone.swap(staged);
+        await this.deps.standalone.swap(staged, { running: intent.running, home: this.deps.home });
         return {
           kind: 'applied',
           daemonPath: daemon.path,
@@ -695,12 +716,12 @@ export class DaemonUpdater {
   }
 
   /** Poll `/healthz` until it reports `version`, or the health deadline passes. */
-  async #serves(version: string): Promise<boolean> {
+  async #serves(version: string, lifecycle = this.deps.lifecycle): Promise<boolean> {
     const deadline = this.deps.clock.now() + this.healthTimeoutMs;
-    if ((await this.deps.lifecycle.probe())?.version === version) return true;
+    if ((await lifecycle.probe())?.version === version) return true;
     this.progress.start(`Waiting for ${this.deps.daemonName} to report ${version}`);
     while (true) {
-      if ((await this.deps.lifecycle.probe())?.version === version) {
+      if ((await lifecycle.probe())?.version === version) {
         this.progress.succeed();
         return true;
       }

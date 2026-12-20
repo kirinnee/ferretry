@@ -78,6 +78,12 @@ export interface StandaloneRefusal {
 /** The unfinished journal's waiting state; unreadable is never treated as a clean installation. */
 export type StandalonePendingState = 'swapping' | 'activated' | 'restored' | 'unreadable';
 
+/** Owner's daemon state before an activation can interrupt it. No credentials belong in the journal. */
+export interface StandaloneDaemonState {
+  readonly running: boolean;
+  readonly home: string;
+}
+
 /**
  * Replacing a standalone install's binaries with a verified release.
  *
@@ -93,6 +99,7 @@ export interface IStandaloneReleasePort {
    * whether it put an old set back (the installed binaries then differ from what a still-running daemon was started from).
    */
   recover?(directory: string): Promise<boolean>;
+  recoveryDaemon?(directory: string): Promise<StandaloneDaemonState | undefined>;
   /** Clear a restored journal only after reconciling the daemon (or proving it was stopped). */
   completeRecovery?(directory: string): Promise<void>;
   pendingState?(directory: string): Promise<StandalonePendingState | undefined>;
@@ -102,7 +109,7 @@ export interface IStandaloneReleasePort {
   commit?(directory: string): Promise<void>;
   stage(version: string, directory: string, observer?: UpdateObserver): Promise<StagedRelease | StandaloneRefusal>;
   /** Owns any partial activation and repairs its own changes before throwing; a refused preflight has no undo. */
-  swap(staged: StagedRelease): Promise<void>;
+  swap(staged: StagedRelease, daemon?: StandaloneDaemonState): Promise<void>;
   rollback(directory: string): Promise<void>;
 }
 

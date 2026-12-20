@@ -72,6 +72,7 @@ function harness(
   const facts = new FakeFacts(kind);
   const latest = options.latest ?? new FakeLatest();
   const interactive = () => options.interactive ?? false;
+  const recoveryHomes: string[] = [];
   const switcher = new NixProfileSwitch({
     facts,
     packages,
@@ -85,6 +86,11 @@ function harness(
     homeDirectory: USER_HOME,
   });
   const updater = new DaemonUpdater({
+    home: USER_HOME,
+    lifecycleForHome: home => {
+      recoveryHomes.push(home);
+      return lifecycle;
+    },
     facts,
     latest,
     packages: options.managers ?? packages,
@@ -114,7 +120,22 @@ function harness(
     if (!decoded.ok) throw new Error(decoded.error.sentence);
     return decoded.value;
   };
-  return { facts, host, packages, standalone, lifecycle, out, prompt, reports, view, clock, latest, run, report };
+  return {
+    facts,
+    host,
+    packages,
+    standalone,
+    lifecycle,
+    out,
+    prompt,
+    reports,
+    view,
+    clock,
+    latest,
+    run,
+    report,
+    recoveryHomes,
+  };
 }
 
 const BREW_REFRESH = 'brew-refresh:kirinnee/ferretry:https://github.com/kirinnee/ferretry';
@@ -1502,4 +1523,45 @@ describe('DaemonUpdater — progress', () => {
       ].join('\n'),
     );
   });
+});
+
+describe('DaemonUpdater — recorded daemon state survives interruption', () => {
+  for (const running of [true, false]) {
+    it(`uses the journal home and original running=${running} before even a failed lookup`, async () => {
+      // Arrange: the disk has already been restored, but no daemon currently answers.
+      const h = harness('standalone');
+      await h.run();
+      h.host.running = undefined;
+      h.standalone.recovers = true;
+      h.latest.latest = async () => ({ kind: 'failed', reason: 'offline' });
+      Object.assign(h.standalone, { recoveryDaemon: async () => ({ running, home: '/recorded/home' }) });
+      // Act
+      await h.run();
+      // Assert
+      should(h.recoveryHomes).deepEqual(['/recorded/home']);
+      should(h.host.running).equal(running ? '1.2.3' : undefined);
+      should(h.standalone.recovers).equal(false);
+      should(h.out.text).containEql('offline');
+      if (running) should(h.out.text).containEql('even if you stopped it after the crash');
+    });
+  }
+  for (const json of [true, false]) {
+    it(`shows waiting recovery with an unreadable executable (json=${json})`, async () => {
+      // Arrange
+      const h = harness('standalone', { version: undefined });
+      Object.assign(h.standalone, { pendingState: async () => 'activated' });
+      // Act
+      await h.run({ check: true, json });
+      // Assert
+      should(h.standalone.calls).deepEqual([]);
+      should(h.latest.calls).equal(0);
+      if (json)
+        should(JSON.parse(h.out.text.replace(/^ok: /u, ''))).match({
+          current: null,
+          unfinishedUpdateState: 'activated',
+        });
+      else should(h.out.text).containEql('an unfinished update waits');
+      should(h.out.text).containEql('did not answer --version');
+    });
+  }
 });

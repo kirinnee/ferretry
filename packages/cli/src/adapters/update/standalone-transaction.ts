@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { link, open, readFile, rename, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import type { StagedRelease, StandalonePendingState } from '../../lib/update/ports.ts';
+import type { StagedRelease, StandalonePendingState, StandaloneDaemonState } from '../../lib/update/ports.ts';
 
 const JOURNAL = '.update-transaction.json';
 const Journal = z.strictObject({
   attempt: z.string().uuid(),
   phase: z.enum(['swapping', 'activated', 'committed', 'restored']),
+  daemon: z.strictObject({ running: z.boolean(), home: z.string().refine(isAbsolute) }).optional(),
   targets: z
     .array(z.strictObject({ name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u), existed: z.boolean() }))
     .min(1),
@@ -41,6 +42,10 @@ export class StandaloneTransaction {
     this.#attempt.delete(directory);
   }
 
+  async recoveryDaemon(directory: string): Promise<StandaloneDaemonState | undefined> {
+    return (await this.#read(directory))?.daemon;
+  }
+
   /** Whether `recover` has work. Read-only; a record that cannot be read counts as work waiting, because it cannot be ruled out. */
   async pending(directory: string): Promise<boolean> {
     return (await this.pendingState(directory)) !== undefined;
@@ -68,7 +73,7 @@ export class StandaloneTransaction {
     this.#attempt.delete(directory);
   }
 
-  async swap(staged: StagedRelease): Promise<void> {
+  async swap(staged: StagedRelease, daemon?: StandaloneDaemonState): Promise<void> {
     const { directory, names } = staged;
     this.#attempt.delete(directory);
     if (await this.recover(directory))
@@ -81,7 +86,7 @@ export class StandaloneTransaction {
     const targets = await Promise.all(
       names.map(async name => ({ name, existed: await present(join(directory, name)) })),
     );
-    const journal = Journal.parse({ attempt: randomUUID(), phase: 'swapping', targets });
+    const journal = Journal.parse({ attempt: randomUUID(), phase: 'swapping', targets, daemon });
     // `recover` left only a COMMITTED generation (or none): it is no longer an undo plan for this attempt. Retire its
     // journal BEFORE cleaning backups: even a failed cleanup must never roll back only part of that earlier generation.
     await rm(join(directory, JOURNAL), { force: true });

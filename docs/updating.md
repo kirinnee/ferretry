@@ -317,8 +317,13 @@ health check passed. Anything short of `committed` — a crash during activation
 verified: the next updater invocation, under the lock and before version planning, puts the whole old set back (even if the next build cannot verify a
 new download), and the backups of an uncommitted activation are never discarded. When that restores files while the unverified build still runs,
 the journal becomes **restored**: the old files are back, but the running daemon may still be the new one. Under the same lock, recovery
-restarts a running daemon through the normal lifecycle and checks it reports the restored version before clearing the journal or looking
-up a release. A failure leaves `restored` for the next invocation; a stopped daemon stays stopped. Standalone version planning always
+uses the original daemon's running state and state-home path, durably recorded before activation can stop anything. If it was running,
+recovery starts or restarts that home's daemon through the normal lifecycle and checks it reports the restored version before clearing
+the journal or looking up a release. If it was stopped, recovery leaves it stopped. A failure leaves `restored` for the next invocation.
+Recovery restores a previously running daemon even if the owner deliberately stopped it after the crash: the journal preserves the
+state before the interrupted update, and cannot distinguish a later owner stop from that interruption; the command says so before starting it.
+Journals from earlier builds of this change without that field retain the health-probe behavior: restart only if a daemon answers now.
+Standalone version planning always
 uses the version installed on disk, including later invocations after a failed lookup.
 
 **A healthy set is never undone because recording failed.** The final commit write or sync is retried once. If it still fails, the new
@@ -328,6 +333,7 @@ Every undo first records `swapping` durably, regardless of the journal phase it 
 `fy update --check` is read-only: it takes no lock, creates no lock file, repairs nothing and works on a read-only install. It names the
 waiting state: `swapping` or `activated` needs file restoration and daemon reconciliation; `restored` still needs daemon reconciliation;
 an unreadable journal needs investigation. JSON keeps `unfinishedUpdate: true` and adds `unfinishedUpdateState` with that state.
+The waiting state is still shown if the installed daemon cannot answer `--version` (JSON uses `current: null` and names that failure).
 
 **First upgrade from a build without this journal:** that first update runs the older updater, so it has none of the transaction or recovery guarantees above. Stop the daemon and worker, install one complete matching release with the installer, then restart them. Later updates run this journal-aware updater and have the guarantee described here.
 
