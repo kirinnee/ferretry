@@ -255,8 +255,28 @@ export const STATE_HOME_ENV = 'FY_HOME';
 export const STATUSLINE_SUBCOMMAND = 'statusline';
 export const STATUSLINE_THEN_OPTION = '--then';
 
-/** How often, per credential, `fy statusline` really runs: the usage reading only has to be this fresh. */
-export const STATUSLINE_RECORD_INTERVAL_SECONDS = 60;
+/**
+ * How often, per credential, `fy statusline` really runs, from the fleet's `usage.interval` (seconds).
+ *
+ * The daemon makes its own active read of a credential once the passive reading is a whole usage interval
+ * old, so a passive record has to land well inside that: the throttle is HALF the interval, so one missed
+ * turn still leaves the record in time. Never below {@link STATUSLINE_RECORD_MIN_SECONDS} (a 1 s interval
+ * must not make every turn start `fy`) and never above {@link STATUSLINE_RECORD_MAX_SECONDS} (a long
+ * interval still gets a reading about once a minute). No declared interval means the schema's 60 s default.
+ */
+export const STATUSLINE_RECORD_MIN_SECONDS = 10;
+export const STATUSLINE_RECORD_MAX_SECONDS = 60;
+const USAGE_INTERVAL_DEFAULT_SECONDS = 60;
+/** A claim older than this was abandoned: the critical section it guards takes milliseconds. */
+const STATUSLINE_CLAIM_STALE_SECONDS = 10;
+
+export function statuslineRecordSeconds(usageIntervalSeconds?: number): number {
+  const interval =
+    usageIntervalSeconds !== undefined && Number.isFinite(usageIntervalSeconds) && usageIntervalSeconds > 0
+      ? usageIntervalSeconds
+      : USAGE_INTERVAL_DEFAULT_SECONDS;
+  return Math.min(STATUSLINE_RECORD_MAX_SECONDS, Math.max(STATUSLINE_RECORD_MIN_SECONDS, Math.floor(interval / 2)));
+}
 
 /**
  * The `statusLine.command` every Claude runtime is materialised with (a plumbing key, §8.3).
@@ -268,23 +288,39 @@ export const STATUSLINE_RECORD_INTERVAL_SECONDS = 60;
  *
  * Claude runs this after every turn, and starting the `fy` binary costs ~0.7 CPU-seconds, so the
  * command is a tiny POSIX `sh` wrapper: it starts `fy statusline` at most once per
- * {@link STATUSLINE_RECORD_INTERVAL_SECONDS} per credential (a stamp file `<FY_HOME>/state/statusline-<credential>.stamp`,
- * touched before the start so concurrent updates skip too) and otherwise runs only the person's own
- * command, `sh -c` as `fy` would, with the same stdin. With no `FY_HOME` or `FY_CREDENTIAL` there is no
- * stamp to keep, so `fy` runs every time, as before. A missing or unwritable stamp does the same.
+ * {@link statuslineRecordSeconds}(`usageIntervalSeconds`) per credential and otherwise runs only the
+ * person's own command, `sh -c` as `fy` would, with the same stdin.
+ *
+ * THE CLAIM IS ATOMIC. State is `<FY_HOME>/state/statusline-<credential>.stamp` (the epoch second of the
+ * last start) guarded by `statusline-<credential>.lock`, a directory made with `mkdir`: one creator wins.
+ * The winner re-reads the stamp, writes it (by rename, so never torn) and only then releases, so two
+ * sessions that both saw an expired stamp cannot both start `fy`; the loser, and anyone who finds the lock
+ * held, just runs the own command. A lock older than {@link STATUSLINE_CLAIM_STALE_SECONDS} was abandoned
+ * by a killed session: the first caller to find it removes it, and the next one claims. GAP: if several
+ * callers meet the same abandoned lock in the same instant, one extra start can follow — bounded, and only
+ * after a crash. With no `FY_HOME`, `FY_CREDENTIAL` or `date`, or a state directory that cannot be
+ * written, there is nothing to claim and `fy` runs every time, as before.
  *
  * `binary` is the derived binary name (the `bin` key of the CLI package), never a literal here.
  */
-export function claudeStatuslineCommand(binary: string, ownCommand?: string): string {
+export function claudeStatuslineCommand(binary: string, ownCommand?: string, usageIntervalSeconds?: number): string {
   const own = ownCommand?.trim() ?? '';
   const record = `${shellQuote(binary)} ${STATUSLINE_SUBCOMMAND}`;
   const chained = own.length === 0 ? record : `${record} ${STATUSLINE_THEN_OPTION} ${shellQuote(own)}`;
-  const skip = own.length === 0 ? 'exit 0' : `exec sh -c ${shellQuote(own)}`;
-  const minutes = Math.max(1, Math.round(STATUSLINE_RECORD_INTERVAL_SECONDS / 60));
+  const skip = own.length === 0 ? '{ cat >/dev/null; exit 0; }' : `exec sh -c ${shellQuote(own)}`;
+  const seconds = statuslineRecordSeconds(usageIntervalSeconds);
+  const home = `$${STATE_HOME_ENV}`;
+  const credential = `$${CREDENTIAL_ENV}`;
   return [
-    `s=; [ -n "$${STATE_HOME_ENV}" ] && [ -n "$${CREDENTIAL_ENV}" ] && s="$${STATE_HOME_ENV}/state/statusline-$${CREDENTIAL_ENV}.stamp"`,
-    `[ -n "$s" ] && [ -n "$(find "$s" -mmin -${minutes} 2>/dev/null)" ] && ${skip}`,
-    `[ -n "$s" ] && touch "$s" 2>/dev/null`,
+    `s=; [ -n "${home}" ] && [ -n "${credential}" ] && s="${home}/state/statusline-${credential}"`,
+    `n=$(date +%s 2>/dev/null); case "$n" in ""|*[!0-9]*) s=;; esac`,
+    // Is the last start younger than the window? A stamp from the future is not: the clock moved back.
+    `w() { t=$(cat "$s.stamp" 2>/dev/null); case "$t" in ""|*[!0-9]*) return 1;; esac; [ "$n" -ge "$t" ] && [ $((n-t)) -lt ${seconds} ]; }`,
+    `u() { rm -f "$s.lock/t"; rmdir "$s.lock" 2>/dev/null; }`,
+    `if [ -n "$s" ]; then w && ${skip}`,
+    `if mkdir "$s.lock" 2>/dev/null; then echo "$n" > "$s.lock/t" 2>/dev/null; w && { u; ${skip}; }; echo "$n" > "$s.stamp.$$" 2>/dev/null && mv -f "$s.stamp.$$" "$s.stamp" 2>/dev/null; u; rm -f "$s.stamp.$$"`,
+    `elif [ -d "$s.lock" ]; then l=$(cat "$s.lock/t" 2>/dev/null); case "$l" in ""|*[!0-9]*) [ -e "$s.lock/t" ] || echo "$n" > "$s.lock/t" 2>/dev/null;; *) [ "$n" -ge "$l" ] && [ $((n-l)) -ge ${STATUSLINE_CLAIM_STALE_SECONDS} ] && u;; esac; ${skip}`,
+    `fi; fi`,
     `exec ${chained}`,
   ].join('; ');
 }

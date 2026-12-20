@@ -1,14 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'bun:test';
@@ -20,6 +11,9 @@ import {
   normalizeResetAt,
   PassiveUsageRecordSchema,
   ProviderResponseFingerprintSchema,
+  STATUSLINE_RECORD_MAX_SECONDS,
+  STATUSLINE_RECORD_MIN_SECONDS,
+  statuslineRecordSeconds,
 } from '../../src/lib/usage.ts';
 
 describe('fleet usage normalization', () => {
@@ -88,44 +82,73 @@ describe('fleet usage normalization', () => {
   });
 });
 
+describe('statuslineRecordSeconds', () => {
+  it('should be half the usage interval, never below 10 s nor above 60 s', () => {
+    should(statuslineRecordSeconds(30)).equal(15);
+    should(statuslineRecordSeconds(60)).equal(30);
+    should(statuslineRecordSeconds(1)).equal(STATUSLINE_RECORD_MIN_SECONDS);
+    should(statuslineRecordSeconds(300)).equal(STATUSLINE_RECORD_MAX_SECONDS);
+  });
+
+  it('should use the schema default interval when none is declared or it is unusable', () => {
+    should(statuslineRecordSeconds(undefined)).equal(30);
+    should(statuslineRecordSeconds(0)).equal(30);
+    should(statuslineRecordSeconds(Number.NaN)).equal(30);
+  });
+});
+
 describe('claudeStatuslineCommand', () => {
   it('should spell the plain command from the derived binary name', () => {
     const command = claudeStatuslineCommand('fy');
     should(command.endsWith("; exec 'fy' statusline")).be.true();
-    should(command).containEql('&& exit 0');
+    should(command).containEql('exit 0');
     should(claudeStatuslineCommand('fy', '   ')).equal(command);
   });
 
   it("should chain the person's own command as one inert word, never replace it", () => {
     const command = claudeStatuslineCommand('fy', " echo 'hi' $(whoami) ");
     const own = "'echo '\\''hi'\\'' $(whoami)'";
-    should(command).containEql(`&& exec sh -c ${own}`);
+    should(command).containEql(`exec sh -c ${own}`);
     should(command.endsWith(`; exec 'fy' statusline --then ${own}`)).be.true();
   });
 
   describe('as a shell script', () => {
     let directory: string;
-    const log = (): string =>
-      existsSync(join(directory, 'fy.log')) ? readFileSync(join(directory, 'fy.log'), 'utf8') : '';
-    const run = (command: string, environment: Record<string, string>) =>
-      spawnSync('sh', ['-c', command], {
-        input: '{"rate_limits":{}}',
-        encoding: 'utf8',
-        env: { PATH: `${join(directory, 'bin')}:/usr/bin:/bin`, ...environment },
-      });
+    const now = (): number => Math.floor(Date.now() / 1000);
+    const stamp = (): string => join(directory, 'state', 'statusline-work.stamp');
+    const lock = (): string => join(directory, 'state', 'statusline-work.lock');
+    const starts = (): string[] =>
+      (existsSync(join(directory, 'fy.log')) ? readFileSync(join(directory, 'fy.log'), 'utf8') : '')
+        .split('\n')
+        .filter(Boolean);
+    const environment = (extra: Record<string, string>): Record<string, string> => ({
+      PATH: `${join(directory, 'bin')}:/usr/bin:/bin`,
+      ...extra,
+    });
+    const run = (command: string, extra: Record<string, string>) =>
+      spawnSync('sh', ['-c', command], { input: '{"rate_limits":{}}', encoding: 'utf8', env: environment(extra) });
+    const runAsync = async (command: string, extra: Record<string, string>): Promise<void> => {
+      const child = spawn('sh', ['-c', command], { env: environment(extra), stdio: ['pipe', 'ignore', 'ignore'] });
+      child.stdin.on('error', () => undefined);
+      child.stdin.end('{"rate_limits":{}}');
+      await new Promise<void>(resolve => child.on('close', () => resolve()));
+    };
     const known = (): Record<string, string> => ({ FY_HOME: directory, FY_CREDENTIAL: 'work' });
+    /** A stamp as if the last start was `ageSeconds` ago. */
+    const stampedAgo = (ageSeconds: number): void => writeFileSync(stamp(), `${now() - ageSeconds}\n`);
 
     beforeEach(() => {
       directory = mkdtempSync(join(tmpdir(), 'statusline-'));
       mkdirSync(join(directory, 'bin'));
       mkdirSync(join(directory, 'state'));
       const fake = join(directory, 'bin', 'fy');
-      writeFileSync(fake, `#!/bin/sh\ncat >/dev/null\necho "ran $*" >> '${join(directory, 'fy.log')}'\n`);
+      // A real start is slow; the pause keeps a racing second start inside the first one's window.
+      writeFileSync(fake, `#!/bin/sh\ncat >/dev/null\nsleep 0.2\necho "ran $*" >> '${join(directory, 'fy.log')}'\n`);
       chmodSync(fake, 0o755);
     });
     afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-    it('should start fy once, then only the own command within the minute, with the same stdin and exit code', () => {
+    it('should start fy once, then only the own command within the window, with the same stdin and exit code', () => {
       // Arrange
       const command = claudeStatuslineCommand('fy', 'wc -c; exit 7');
 
@@ -134,26 +157,120 @@ describe('claudeStatuslineCommand', () => {
       const second = run(command, known());
 
       // Assert
-      should(log()).equal('ran statusline --then wc -c; exit 7\n');
+      should(starts()).deepEqual(['ran statusline --then wc -c; exit 7']);
       should(first.status).equal(0);
       should(second.stdout.trim()).equal('18');
       should(second.status).equal(7);
+      should(existsSync(lock())).be.false();
     });
 
-    it('should start fy again once the stamp is a minute old, and for another credential', () => {
+    it('should start fy again once the stamp is a window old, and for another credential', () => {
       // Arrange
       const command = claudeStatuslineCommand('fy');
       run(command, known());
-      const stamp = join(directory, 'state', 'statusline-work.stamp');
-      const old = new Date(Date.now() - 61_000);
-      utimesSync(stamp, old, old);
+      stampedAgo(31);
 
       // Act
       run(command, known());
       run(command, { ...known(), FY_CREDENTIAL: 'play' });
 
       // Assert
-      should(log().split('\n').filter(Boolean)).have.length(3);
+      should(starts()).have.length(3);
+    });
+
+    it.each([
+      { interval: 60, window: 30 },
+      { interval: 30, window: 15 },
+    ])('should keep a $window s window for a $interval s usage interval', ({ interval, window }) => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy', undefined, interval);
+
+      // Act
+      stampedAgo(window - 3);
+      run(command, known());
+      const inside = starts().length;
+      stampedAgo(window + 1);
+      run(command, known());
+
+      // Assert
+      should(inside).equal(0);
+      should(starts()).have.length(1);
+    });
+
+    it('should start fy again when the stamp is from the future or unreadable', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+      writeFileSync(stamp(), `${now() + 3600}\n`);
+      run(command, known());
+      writeFileSync(stamp(), 'garbage\n');
+
+      // Act
+      run(command, known());
+
+      // Assert
+      should(starts()).have.length(2);
+    });
+
+    it('should start fy exactly once when many sessions see an expired stamp at the same moment', async () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy', 'true');
+
+      for (const round of [1, 2, 3]) {
+        // Act
+        stampedAgo(120);
+        await Promise.all(Array.from({ length: 12 }, () => runAsync(command, known())));
+
+        // Assert
+        should(starts()).have.length(round);
+        should(existsSync(lock())).be.false();
+      }
+    });
+
+    it('should start fy exactly once when many sessions race with no stamp at all', async () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+
+      // Act
+      await Promise.all(Array.from({ length: 12 }, () => runAsync(command, known())));
+
+      // Assert
+      should(starts()).have.length(1);
+    });
+
+    it('should leave a fresh claim alone, and recover one abandoned by a killed session', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+      mkdirSync(lock());
+      writeFileSync(join(lock(), 't'), `${now()}\n`);
+
+      // Act
+      run(command, known());
+      const whileHeld = starts().length;
+      writeFileSync(join(lock(), 't'), `${now() - 30}\n`);
+      run(command, known());
+      const recovering = starts().length;
+      run(command, known());
+
+      // Assert
+      should(whileHeld).equal(0);
+      should(recovering).equal(0);
+      should(existsSync(lock())).be.false();
+      should(starts()).have.length(1);
+    });
+
+    it('should recover a claim whose holder died before writing its time', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+      mkdirSync(lock());
+
+      // Act
+      run(command, known());
+      writeFileSync(join(lock(), 't'), `${now() - 30}\n`);
+      run(command, known());
+      run(command, known());
+
+      // Assert
+      should(starts()).have.length(1);
     });
 
     it('should start fy every time when it cannot tell the credential or the state home', () => {
@@ -165,7 +282,20 @@ describe('claudeStatuslineCommand', () => {
       run(command, { FY_HOME: directory });
 
       // Assert
-      should(log().split('\n').filter(Boolean)).have.length(2);
+      should(starts()).have.length(2);
+    });
+
+    it('should start fy every time when the state directory cannot be written', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+      rmSync(join(directory, 'state'), { recursive: true });
+
+      // Act
+      run(command, known());
+      run(command, known());
+
+      // Assert
+      should(starts()).have.length(2);
     });
   });
 });

@@ -67,10 +67,10 @@ import type { Components, LayerReferenceText, McpComponent } from './schema.ts';
 
 /**
  * Claude's statusLine command for this runtime, given the person's own command when their settings
- * name one. The caller binds it to `claudeStatuslineCommand(binary, ownCommand)` (`../usage.ts`), so
+ * name one, and the fleet's `usage.interval`. The caller binds it to `claudeStatuslineCommand(binary, ownCommand, interval)` (`../usage.ts`), so
  * the usage tee is spelled in exactly one place.
  */
-export type ClaudeStatuslineCommand = (ownCommand?: string) => string;
+export type ClaudeStatuslineCommand = (ownCommand?: string, usageIntervalSeconds?: number) => string;
 
 /** The plumbing facts only the caller knows, per harness. */
 export type AdaptPlumbing =
