@@ -15,6 +15,56 @@ import { CODEX_LAUNCH_SETTINGS } from '../../../contract/index.ts';
 import { stopProtocol } from './stop.ts';
 
 const deletedProof = z.object({ deleted: z.literal(true) });
+const queueProof = z.object({ data: z.array(z.object({ id: z.string() })), nextCursor: z.null() });
+const historyProof = z.object({
+  thread: z.object({
+    id: z.string(),
+    turns: z.array(
+      z.object({
+        id: z.string().min(1),
+        items: z.array(
+          z
+            .object({ type: z.string(), clientId: z.string().nullable().optional() })
+            .refine(item => item.type !== 'userMessage' || item.clientId !== undefined),
+        ),
+      }),
+    ),
+  }),
+});
+
+/** Read the server after an ambiguous mutation; absence in the queue alone never proves non-delivery. */
+async function resolveSubmission(
+  thread: CodexProtocolThread<CodexEvent, CodexView>,
+  submissionId: string,
+  clientUserMessageId: string,
+): Promise<CodexProtocolSendResult> {
+  const uncertain = { kind: 'unavailable', reason: 'unconfirmed' } as const;
+  const listed = await thread.link.request(
+    'thread/queue/list',
+    { threadId: thread.threadId },
+    { timeoutMs: INJECT_TIMEOUT },
+  );
+  if (!listed.ok) return uncertain;
+  const queue = queueProof.safeParse(listed.result);
+  if (!queue.success) return uncertain;
+  // Keep a surviving submission for the TUI to drain, even if the start/delete reply was lost. Never re-add it.
+  if (queue.data.data.some(item => item.id === submissionId)) return { kind: 'queued', submissionId };
+  // Queue first, history second: a TUI draining the item between reads must appear in the later history.
+  const read = await thread.link.request(
+    'thread/read',
+    { threadId: thread.threadId, includeTurns: true },
+    { timeoutMs: INJECT_TIMEOUT },
+  );
+  if (!read.ok) return uncertain;
+  const history = historyProof.safeParse(read.result);
+  if (!history.success || history.data.thread.id !== thread.threadId) return uncertain;
+  const delivered = history.data.thread.turns.find(turn =>
+    turn.items.some(item => item.type === 'userMessage' && item.clientId === clientUserMessageId),
+  );
+  return delivered === undefined
+    ? { kind: 'unavailable', reason: 'queue-not-started' }
+    : { kind: 'started', turnId: delivered.id };
+}
 
 /** Both operations share the same thread owner and read its view afresh on each call. */
 export function protocolTurns(thread: CodexProtocolThread<CodexEvent, CodexView>): CodexProtocolTurns {
@@ -28,7 +78,8 @@ export function protocolTurns(thread: CodexProtocolThread<CodexEvent, CodexView>
  * Queue, then start that exact item (D5/M15). Either view can be stale: turn/start would merge into another
  * client's turn, and queue/add alone would strand an item if the server is already idle. Queue/start refuses
  * an active/pending turn atomically on 0.170; that server proof means the item will run after it, never steer it.
- * An acknowledgement lost after dispatch is unconfirmed: the harness must not type the message a second time.
+ * Lost acknowledgements are resolved from the exact queue item and its client message id in turn history.
+ * Only proved absence from both permits typed fallback; failed reads stay unconfirmed without deleting anything.
  */
 export async function sendProtocol(
   thread: CodexProtocolThread<CodexEvent, CodexView>,
@@ -58,18 +109,18 @@ export async function sendProtocol(
     const turn = parseTurnStartReply(started.result);
     return turn.type === 'turn-accepted' && turn.turnId.length > 0
       ? { kind: 'started', turnId: turn.turnId }
-      : { kind: 'unavailable', reason: 'unconfirmed' };
+      : resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId);
   }
-  if (started.reason !== 'refused') return { kind: 'unavailable', reason: 'unconfirmed' };
+  if (started.reason !== 'refused') return resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId);
   // Only the pinned server's specific busy refusal proves a turn is pending; our local view proves nothing here.
   if (started.code === -32600 && started.message === 'thread already has an active or pending turn')
     return { kind: 'queued', submissionId: proof.submissionId };
-  // An unsupported/refused start must not leave an idle item stranded. Only positive deletion permits a typed retry;
-  // a missing item may already have started, so an absent/lost deletion acknowledgement is uncertain.
+  // An unsupported/refused start must not leave an idle item stranded. A lost delete reply can mean it committed:
+  // read queue + history before deciding between leaving it to run, already delivered, or a safe typed fallback.
   const removed = await thread.link.request('thread/queue/delete', queued, { timeoutMs: INJECT_TIMEOUT });
   return removed.ok && deletedProof.safeParse(removed.result).success
     ? { kind: 'unavailable', reason: 'queue-not-started' }
-    : { kind: 'unavailable', reason: 'unconfirmed' };
+    : resolveSubmission(thread, proof.submissionId, proof.clientUserMessageId);
 }
 
 /** How long one `codex queue` hand-over may take: the spike measured under a second; this is the ceiling. */

@@ -76,14 +76,14 @@ test('shared protocol: server busy proof keeps sends queued; other refusals requ
     expect(server.received.at(-1)?.params).toEqual({ threadId: 'thread-main', turnId: 'turn-1' });
     expect(server.handshakes[0]).toMatchObject({ capabilities: { experimentalApi: true } });
     server.refusing.set('thread/queue/start', { code: -32601, message: 'start not supported' });
-    // This older fake does not implement delete; lack of positive proof must suppress a typed retry.
+    // This older fake implements neither deletion nor readback; an unproved reply must suppress a typed retry.
     expect(await sendProtocol(thread, { text: 'typed fallback' })).toEqual({
       kind: 'unavailable',
       reason: 'unconfirmed',
     });
     expect(server.received.at(-1)).toMatchObject({
-      method: 'thread/queue/delete',
-      params: { threadId: 'thread-main', queuedSubmissionId: 'queued-1' },
+      method: 'thread/queue/list',
+      params: { threadId: 'thread-main' },
     });
   } finally {
     await link.stop();

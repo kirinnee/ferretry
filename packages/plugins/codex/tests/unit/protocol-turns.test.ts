@@ -155,21 +155,115 @@ describe('Codex protocol turns', () => {
     w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
     w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/delete' });
     expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+    expect(w.calls.map(call => call.method)).toContain('thread/queue/list');
   });
+
+  test('a committed deletion with a lost reply reads absence before allowing typed fallback', async () => {
+    const w = world();
+    w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/delete' });
+    w.answer({ ok: true, result: { data: [], nextCursor: null } }, 'thread/queue/list');
+    w.answer({ ok: true, result: { thread: { id: 'thread-main', turns: [] } } }, 'thread/read');
+    expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({
+      kind: 'unavailable',
+      reason: 'queue-not-started',
+    });
+    expect(w.calls.slice(3)).toEqual([
+      { method: 'thread/queue/list', params: { threadId: 'thread-main' } },
+      { method: 'thread/read', params: { threadId: 'thread-main', includeTurns: true } },
+    ]);
+  });
+
+  for (const operation of ['start', 'delete']) {
+    test(`a lost ${operation} reply leaves the exact still-queued item to run without another send`, async () => {
+      const w = world();
+      w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
+      w.answer({ ok: false, reason: 'timeout', method: `thread/queue/${operation}` });
+      w.answer({ ok: true, result: { data: [{ id: 'queued-1' }], nextCursor: null } }, 'thread/queue/list');
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'queued', submissionId: 'queued-1' });
+      expect(w.calls.filter(call => call.method === 'thread/queue/add')).toHaveLength(1);
+      expect(w.calls.at(-1)?.method).toBe('thread/queue/list');
+    });
+
+    test(`a lost ${operation} reply finds the exact client message in its delivered turn`, async () => {
+      const w = world();
+      w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
+      w.answer({ ok: false, reason: 'timeout', method: `thread/queue/${operation}` });
+      w.answer({ ok: true, result: { data: [], nextCursor: null } }, 'thread/queue/list');
+      w.answer(
+        {
+          ok: true,
+          result: {
+            thread: {
+              id: 'thread-main',
+              turns: [
+                { id: 'other-turn', items: [{ type: 'userMessage', id: 'other-item', clientId: 'other-message' }] },
+                {
+                  id: 'delivered-turn',
+                  items: [
+                    { type: 'agentMessage', id: 'agent-item' },
+                    { type: 'userMessage', id: 'server-item', clientId: 'user-msg-1' },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        'thread/read',
+      );
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'started', turnId: 'delivered-turn' });
+      expect(w.calls.at(-1)?.method).toBe('thread/read');
+    });
+  }
+
+  for (const result of [
+    { thread: { id: 'wrong-thread', turns: [] } },
+    { thread: { id: 'thread-main' } },
+    { thread: { id: 'thread-main', turns: [{ id: 'turn', items: null }] } },
+    { thread: { id: 'thread-main', turns: [{ id: 'turn', items: [{ type: 'userMessage' }] }] } },
+    {},
+  ])
+    test(`an incomplete thread read never proves absence: ${JSON.stringify(result)}`, async () => {
+      const w = world();
+      w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
+      w.answer({ ok: true, result: { data: [], nextCursor: null } }, 'thread/queue/list');
+      w.answer({ ok: true, result }, 'thread/read');
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+      expect(w.calls.at(-1)?.method).toBe('thread/read');
+    });
+
+  test('failed thread read after an empty queue suppresses fallback', async () => {
+    const w = world();
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
+    w.answer({ ok: true, result: { data: [], nextCursor: null } }, 'thread/queue/list');
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/read' });
+    expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+    expect(w.calls.at(-1)?.method).toBe('thread/read');
+    expect(w.calls.some(call => call.method === 'thread/queue/delete')).toBe(false);
+  });
+
+  for (const result of [{}, { data: [], nextCursor: 'more' }, { data: [{ id: 1 }], nextCursor: null }])
+    test(`unproved or paginated queue absence never permits another send: ${JSON.stringify(result)}`, async () => {
+      const w = world();
+      w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
+      w.answer({ ok: true, result }, 'thread/queue/list');
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+      expect(w.calls.at(-1)?.method).toBe('thread/queue/list');
+    });
 
   for (const result of [{}, { turn: { id: '', status: 'inProgress' } }])
     test(`an unproved queue start is uncertain: ${JSON.stringify(result)}`, async () => {
       const w = world();
       w.answer({ ok: true, result }, 'thread/queue/start');
       expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
-      expect(w.calls).toHaveLength(2);
+      expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'thread/queue/start', 'thread/queue/list']);
     });
 
   test('a lost queue start acknowledgement is uncertain, since its item may already have started', async () => {
     const w = world();
     w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
     expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
-    expect(w.calls).toHaveLength(2);
+    expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'thread/queue/start', 'thread/queue/list']);
   });
 
   test('busy queues for the next turn, never turn/start or steer', async () => {

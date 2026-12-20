@@ -17,6 +17,8 @@ import { sendProtocol } from '../../daemon/harness/parts/inject.ts';
 import { stopProtocol } from '../../daemon/harness/parts/stop.ts';
 import { emptyView, isIdle, reduce, threadView } from '../../daemon/lib/app-server/view.ts';
 import { parseQueueAddReply } from '../../daemon/lib/app-server/events.ts';
+import type { CodexLink } from '../../contract/link.ts';
+import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
 
 const binary = process.env.CODEX_SIT_BINARY;
@@ -33,7 +35,7 @@ test.skipIf(binary === undefined)(
     const sock = join(home, 'fy', 'app.sock');
     const work = process.cwd();
     mkdirSync(join(home, 'fy'), { recursive: true, mode: 0o700 });
-    const gates = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+    const gates = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
     const prompts: string[] = [];
     const model = Bun.serve({
       hostname: '127.0.0.1',
@@ -45,13 +47,15 @@ test.skipIf(binary === undefined)(
         prompts.push(prompt);
         // Joining the live thread with thread/resume can reissue its model request before queue/add runs.
         // Gate the semantic turn, including every attempt, rather than assuming one HTTP request per turn.
-        const gate = prompt.includes('IDLE_P7_SYNTHETIC')
-          ? gates[2]!
-          : prompt.includes('QUEUED_P7_SYNTHETIC')
-            ? gates[1]!
-            : prompt.includes('FIRST_P7_SYNTHETIC')
-              ? gates[0]!
-              : undefined;
+        const gate = prompt.includes('RECOVERY_GATE_P7_SYNTHETIC')
+          ? gates[3]!
+          : prompt.includes('IDLE_P7_SYNTHETIC')
+            ? gates[2]!
+            : prompt.includes('QUEUED_P7_SYNTHETIC')
+              ? gates[1]!
+              : prompt.includes('FIRST_P7_SYNTHETIC')
+                ? gates[0]!
+                : undefined;
         const id = `msg-${n}`;
         const item = {
           type: 'message',
@@ -357,6 +361,101 @@ trust_level = "trusted"
       expect(idleTurns[0]?.turnId).not.toBe(started.turnId);
       if (idle.kind === 'started') expect(idleTurns[0]?.turnId).toBe(idle.turnId);
       expect(prompts.filter(prompt => prompt.includes('PLAIN_IDLE_P7_SYNTHETIC'))).toHaveLength(1);
+
+      // A successful start can lose its reply too. Resolve the exact client id from real turn history.
+      const lostStart: CodexLink<CodexEvent> = {
+        state: link.state,
+        events: () => link!.events(),
+        stop: async () => {},
+        request: async (method, params, options) => {
+          const actual = await link!.request(method, params, options);
+          return method === 'thread/queue/start' ? { ok: false, reason: 'timeout', method } : actual;
+        },
+      };
+      const recoveredStart = await sendProtocol({ ...thread, link: lostStart }, { text: 'LOST_START_P7_SYNTHETIC' });
+      expect(['started', 'queued']).toContain(recoveredStart.kind);
+      await until(
+        'recovered start delivered once',
+        () =>
+          prompts.some(prompt => prompt.includes('LOST_START_P7_SYNTHETIC')) &&
+          threadView(view, threadId)?.status === 'idle',
+      );
+      expect(prompts.filter(prompt => prompt.includes('LOST_START_P7_SYNTHETIC'))).toHaveLength(1);
+
+      expect(
+        await writer.request('turn/start', {
+          threadId,
+          input: [{ type: 'text', text: 'RECOVERY_GATE_P7_SYNTHETIC', text_elements: [] }],
+        }),
+      ).toMatchObject({ ok: true });
+      await until('recovery gate active', () => prompts.some(prompt => prompt.includes('RECOVERY_GATE_P7_SYNTHETIC')));
+      const recovering: CodexLink<CodexEvent> = {
+        ...lostStart,
+        request: async (method, params, options) => {
+          if (method === 'thread/queue/start')
+            return { ok: false, reason: 'refused', method, code: -32601, message: 'injected start refusal' };
+          const actual = await link!.request(method, params, options);
+          if (method === 'thread/queue/delete') {
+            expect(actual).toEqual({ ok: true, result: { deleted: true } });
+            return { ok: false, reason: 'timeout', method };
+          }
+          return actual;
+        },
+      };
+      // Reviewer's reproduction: deletion COMMITTED, but its real successful reply is dropped.
+      const recoveredDelete = await sendProtocol({ ...thread, link: recovering }, { text: 'LOST_DELETE_P7_SYNTHETIC' });
+      expect(recoveredDelete).toEqual({ kind: 'unavailable', reason: 'queue-not-started' });
+      expect(await link.request('thread/queue/list', { threadId })).toEqual({
+        ok: true,
+        result: { data: [], nextCursor: null },
+      });
+      // The harness permits exactly one typed fallback only after that proof of absence.
+      tmux('send-keys', '-t', 'p7:tui', '-l', 'LOST_DELETE_P7_SYNTHETIC');
+      tmux('send-keys', '-t', 'p7:tui', 'Enter');
+
+      let retainedId: string | undefined;
+      const unreadable: CodexLink<CodexEvent> = {
+        ...lostStart,
+        request: async (method, params, options) => {
+          if (method === 'thread/queue/start' || method === 'thread/queue/list')
+            return { ok: false, reason: 'timeout', method };
+          expect(method).not.toBe('thread/queue/delete');
+          const actual = await link!.request(method, params, options);
+          if (method === 'thread/queue/add' && actual.ok) {
+            const queued = parseQueueAddReply(actual.result);
+            if (queued.type === 'queued') retainedId = queued.submissionId;
+          }
+          return actual;
+        },
+      };
+      expect(await sendProtocol({ ...thread, link: unreadable }, { text: 'READ_FAILURE_P7_SYNTHETIC' })).toEqual({
+        kind: 'unavailable',
+        reason: 'unconfirmed',
+      });
+      const retained = await link.request('thread/queue/list', { threadId });
+      expect(retained).toMatchObject({
+        ok: true,
+        result: {
+          data: expect.arrayContaining([
+            {
+              id: retainedId,
+              input: expect.any(Array),
+              clientUserMessageId: expect.any(String),
+              responsesapiClientMetadata: null,
+            },
+          ]),
+        },
+      });
+      gates[3]!.resolve();
+      await until(
+        'typed fallback and retained item delivered',
+        () =>
+          prompts.some(prompt => prompt.includes('LOST_DELETE_P7_SYNTHETIC')) &&
+          prompts.some(prompt => prompt.includes('READ_FAILURE_P7_SYNTHETIC')) &&
+          threadView(view, threadId)?.status === 'idle',
+      );
+      expect(prompts.filter(prompt => prompt.includes('LOST_DELETE_P7_SYNTHETIC'))).toHaveLength(1);
+      expect(prompts.filter(prompt => prompt.includes('READ_FAILURE_P7_SYNTHETIC'))).toHaveLength(1);
       console.log(
         'M15',
         JSON.stringify({
@@ -370,6 +469,8 @@ trust_level = "trusted"
           staleBusyStatusAtSend: threadView(staleBusy, threadId)?.status,
           staleBusy: started,
           idle,
+          recoveredStart,
+          recoveredDelete,
           preQueueModelRequests,
           modelRequests: prompts.length,
           turnStarts: events.filter(event => event.type === 'turn-started').length,
