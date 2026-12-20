@@ -261,6 +261,11 @@ describe('a ferret’s MCP panel (the inventory of one ferret on these harnesses
     if (stated === undefined || conditional === undefined) throw new Error('Kiro must declare both sentences');
     expect(stated.message).toContain('this ferret’s launch trusts the folder');
     expect(conditional.message).toContain('if this folder was trusted in an interactive Kiro session');
+    // Both routes pass the required repository-files launch gate, so neither sentence may say a repository server starts unapproved.
+    for (const gap of [stated, conditional]) {
+      expect(gap.message).toContain('only after you approve the repository files');
+      expect(gap.message).not.toContain('without being approved');
+    }
     expect(await problems('acp')).toEqual([stated]);
     expect(await problems('acp', false)).toEqual([stated]);
     expect(await problems('tmux', true)).toEqual([stated]);

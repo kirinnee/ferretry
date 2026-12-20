@@ -803,6 +803,49 @@ What 5.0 does about it, and what it does not:
   kernel's rename roots with an overwrite-safe swap of `auth.json` (a harness may write it by temp file and rename, which replaces
   a link). That is a kernel change, not made here.
 
+## The refresher: agent logins renewed ahead (W1-20 part A)
+
+Design: <https://ferretry-secrets.pages.dev/refresher/>. **One loop**, the Logins health job (`logins.health`, every 60 seconds,
+45 s per pass, on the housekeeping lane), reads each Ferretry-kept login's own record and renews a login **before** it lapses. It grew
+out of the 15-minute "read and mark ended" job; there is no second loop. Code: `daemon/lib/health/{health,renewal,index}.ts`.
+
+- **The rule** (`renewalDueAt`): renew at **80 % of the access token's life or 10 minutes before it expires, whichever comes first**.
+  Codex's issue time is its `last_refresh` and its expiry the token's own `exp` (no readable `exp`: Codex's own 8-day rule stands in).
+  Claude's file carries an expiry and no issue time, so the instant a _new_ expiry is first seen stands for it; right after a restart,
+  before one change has been seen, only the 10-minute half applies. A login whose expiry cannot be read is not renewed ahead.
+- **Only the harness's own refresh** (`renewAhead`, the same refresh and the same per-credential lock as Check now and a start, with no
+  usage read after it): the harness reads and writes its own token file. It answers one closed word (`advanced`, `unchanged`, `refused`,
+  `unavailable`) and the refresher records that, never the harness's words. The daemon never holds a token or a password (the 8 Dec call). Codex has such a refresh (`app-server`);
+  **Claude has none that runs without a person**, so a due Claude login is marked **renewal needs you** (`renewal.last.result:
+needs_you`) and nothing is tried — part C is what asks. It is marked only when no live ferret is on it (a running Claude renews
+  its own login), **once for each expiry**: a new sign-in brings a new expiry, which clears the old mark and lets the next due time
+  mark it once more. Nothing is faked.
+- **Safe to run**: `store: ferretry` only; the login is alive; no live ferret on it (a roster that cannot be read counts as "maybe");
+  no start under way (the launch lease); at most two renewals machine-wide. **A renewal never runs twice at once for one login**:
+  the per-login single flight, the refresh lease and the running set each refuse a second.
+- **A failed or fruitless renewal backs off** (`renewalBackoffMs`): 5 minutes, doubled for each one in a row, never more than an hour,
+  cleared by a success. The result and the back-off are recorded before the login is released, so a pass already reading it can never
+  start a second child (a per-login generation counter, taken when a read begins and compared before a renewal is admitted: not a clock,
+  so a renewal that ends in the same millisecond is still told apart). The view the renewal returns is decided from the facts its own
+  refresh just read: no extra read of the file. A person’s Check now that arrives during an automatic renewal shares that refresh and then
+  makes its own authorized usage read once. A renewal that is refused or cannot be run is warned about **by login name only** — no token, no harness output, no error text.
+- **Credentials from a token file or an environment variable** have nothing to renew and are never read here: the surface says where
+  they come from (the existing rule), as before.
+- **Order of groups**: agent logins first, then **tools** (part B), then **MCP servers** (later, behind the Warden gateway). The
+  groups run in that order in the same pass (`LoginHealthOptions.groups`, `RenewalGroup`); only agent logins exist today, and the slot is
+  there so the others join this loop. One group failing stops no other.
+- **Status surface**: a login row carries `renewal: { nextAt?, last?: { at, result } }` (`renewed`, `no_change`, `failed`, `needs_you`; the
+  schema is `contract/renewal-wire.ts`). The Sign-ins tab (card and login page) and `fy login ls` show it in one sentence
+  (`contract/renewal-words.ts`): the next renewal, the last result, and for a due Claude login "Needs you to sign in again".
+  `nextAt` is when the next renewal is due (after any back-off). The result is held in memory: a restart forgets the last result, not
+  the schedule, which is derived from the file every pass.
+- **Declared GAPs**: the refresher adds no read of a credential; it reuses what the existing health pass already read (expiry instant and
+  status only), but that existing pass itself reads the whole sign-in file and parses a Codex access token for its `exp`, and the
+  harness refresh it starts re-reads the file before and after — both are inherited from before the refresher and are not changed here;
+  Claude's issue time is inferred (above); a Codex renewal that "ran" but moved nothing is `no_change` and backs off
+  (Codex renews only when it judges itself due: whether its app-server forces a refresh before that was not measured here); asking
+  early (W1-21) and the Registry's tool login field (part B) are not built.
+
 ## Appendix A: what this document does not propose
 
 - **No change to the credential store.** No new reader, no getter, no cache. `material` stays

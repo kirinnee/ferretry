@@ -20,9 +20,9 @@ async function planOf(ctx: ShellContext) {
   return simpleModePlan(
     ctx.world.registry.plugins.map(entry => ({
       id: entry.id,
-      title: entry.manifest.title,
-      core: entry.manifest.core,
-      ...(entry.manifest.chatSet === true ? { chatSet: true } : {}),
+      title: entry.facts.title,
+      core: entry.facts.core,
+      ...(entry.facts.chatSet === true ? { chatSet: true } : {}),
       on: inventory.plugins.find(held => held.id === entry.id)?.on === true,
     })),
   );

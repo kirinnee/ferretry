@@ -22,6 +22,8 @@ export interface LiveWarden {
 }
 
 export interface WardenGateInput {
+  /** Machine pressure holds every start, including an explicitly requested investigation. Queue order survives. */
+  readonly startsHeld?: boolean;
   /** Fleet-wide cap on concurrently live wardens. Clamped to at least one — a
    *  zero cap would wedge supervision entirely. */
   readonly maxConcurrent: number;
@@ -96,6 +98,6 @@ export function decideAssignedWardens(input: WardenGateInput): WardenGateDecisio
     eligible.push(id);
   }
 
-  const slots = wardenSlotsFree(input.maxConcurrent, input.live.length);
+  const slots = input.startsHeld === true ? 0 : wardenSlotsFree(input.maxConcurrent, input.live.length);
   return { spawn: eligible.slice(0, slots), queue: eligible.slice(slots), dropped };
 }
