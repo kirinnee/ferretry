@@ -43,7 +43,7 @@ test('the one guarded restart returns its recorded new launch and stops the old 
     return true;
   });
   const launch = await f.service.handle(f.id);
-  expect(result).toEqual({ ok: true, value: { ferret: f.id, launch } });
+  expect(result).toEqual({ ok: true, value: { ferret: f.id, launch: launch! } });
   expect(launch).not.toBe(f.launch);
   expect(await f.runner.alive(f.launch)).toBe(false);
   expect(f.runner.starts).toBe(2);
@@ -199,7 +199,7 @@ test('a history error after a recorded new launch still answers that exact launc
     throw new Error('history failed');
   };
   const result = await f.call();
-  expect(result).toEqual({ ok: true, value: { ferret: f.id, launch: await f.service.handle(f.id) } });
+  expect(result).toEqual({ ok: true, value: { ferret: f.id, launch: (await f.service.handle(f.id))! } });
   expect(f.runner.starts).toBe(2);
 });
 
