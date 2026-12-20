@@ -714,7 +714,6 @@ describe('a login that is signed in again', () => {
     const journal: { kind: string; data: unknown }[] = [];
     const r = rig(world({ dead: { ended: undefined } }), onDead(['f0']), {
       ledger: parkedLedger(ENDED.signIn, ['f0']),
-      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async () => {
         throw new Error('the session store is busy');
       },
@@ -744,7 +743,6 @@ describe('a login that is signed in again', () => {
     };
     const r = rig(world({ dead: { ended: undefined } }), onDead(['f0']), {
       ledger: { sessions: {}, ends: { [key]: intent } },
-      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async () => {
         throw new Error('unreadable');
       },

@@ -983,7 +983,7 @@ describe('a move to a login with no fresh reading', () => {
     const target = await service.failover(
       {
         sessionId: 's1',
-        source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        source: { agent: 'claude-a-wrapper', harness: 'claude' },
         named: 'claude-b-wrapper',
       },
       config(),
@@ -1007,7 +1007,7 @@ describe('a move to a login with no fresh reading', () => {
     const target = await service.failover(
       {
         sessionId: 's1',
-        source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        source: { agent: 'claude-a-wrapper', harness: 'claude' },
         named: 'claude-a-wrapper',
       },
       config(),
@@ -1035,7 +1035,7 @@ describe('WardenAutoMoveService.failover', () => {
       .failover(
         {
           sessionId: 's1',
-          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b-wrapper',
         },
         config(),
@@ -1056,7 +1056,7 @@ describe('WardenAutoMoveService.failover', () => {
     const target = await service.failover(
       {
         sessionId: 's1',
-        source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        source: { agent: 'claude-a-wrapper', harness: 'claude' },
         named: 'claude-b-wrapper',
       },
       config(),
@@ -1146,7 +1146,7 @@ describe('WardenAutoMoveService.failover', () => {
       .failover(
         {
           sessionId: 's1',
-          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b-wrapper',
         },
         config(),
@@ -1167,7 +1167,7 @@ describe('WardenAutoMoveService.failover', () => {
       .failover(
         {
           sessionId: 's1',
-          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b-wrapper',
         },
         config(),
@@ -1190,7 +1190,7 @@ describe('WardenAutoMoveService.failover', () => {
       .failover(
         {
           sessionId: 's1',
-          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b-wrapper',
         },
         config(),
@@ -1977,7 +1977,7 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
       it_.service.failover(
         {
           sessionId: 's1',
-          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b-wrapper',
         },
         config(),
@@ -2232,7 +2232,7 @@ describe('keeping the exact model when moving logins', () => {
     facts({
       ...fleetFacts,
       runtimes: [runtime('claude-a'), runtime('claude-b', only(bModels)), runtime('claude-c', only(cModels))],
-      credentials: fleetFacts.credentials.map(row => ({ ...row, allowAutoMove: allow })),
+      credentials: fleetFacts.credentials.map(row => ({ ...row, ...(allow ? { allowAutoMove: true as const } : {}) })),
     });
   const modeled = () => limited();
   const run = (it_: ReturnType<typeof subject>) =>
@@ -2343,7 +2343,7 @@ describe('keeping the exact model when moving logins', () => {
     await it_.service.failover(
       {
         sessionId: 's1',
-        source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        source: { agent: 'claude-a-wrapper', harness: 'claude' },
         named: 'claude-b',
       },
       config(),
@@ -2356,7 +2356,7 @@ describe('keeping the exact model when moving logins', () => {
       .failover(
         {
           sessionId: 's1',
-          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b',
         },
         config(),
