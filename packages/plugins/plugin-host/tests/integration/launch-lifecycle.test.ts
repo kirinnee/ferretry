@@ -173,6 +173,30 @@ test.each(['changed', 'withdrawn'] as const)(
   },
 );
 
+test('the real host recovers the proven child when it dies during a replacement that then fails readiness', async () => {
+  const f = await fixture();
+  const proven = await f.approve();
+  const waiting = join(f.folder, 'replacement-waiting');
+  f.bundler.build = async () => ({
+    ok: true,
+    bytes: new TextEncoder().encode(`import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(waiting)}, 'waiting');
+setInterval(() => {}, 1000);
+await new Promise(() => {});
+export default {};`),
+  });
+  const replacing = f.approve('2.0.0');
+  await until(async () => (await readFile(waiting, 'utf8').catch(() => undefined)) === 'waiting');
+  f.children[0]!.kill('SIGKILL');
+  await until(() => f.processes.status('standup').running === undefined);
+  f.children[1]!.kill('SIGKILL');
+  await replacing;
+  await until(() => f.processes.status('standup').running?.hash === proven);
+  expect(await readFile(f.marker, 'utf8')).toBe('1.0.0\n1.0.0\n');
+  expect(f.children).toHaveLength(3);
+  expect((await f.host.list()).entries[0]).toMatchObject({ version: '1.0.0', state: 'running' });
+});
+
 test.each([
   ['shutdown', true],
   ['shutdown', false],

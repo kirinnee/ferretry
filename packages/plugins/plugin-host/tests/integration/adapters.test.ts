@@ -275,14 +275,17 @@ describe('the approval record', () => {
 });
 
 describe('the host programs', () => {
-  test('are written once into the plugin’s own folder and named to Bun', async () => {
+  test('keep embedded source in memory and prepare an empty daemon-owned working folder', async () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const programs = new RuntimePrograms(root);
     const [first, second] = [await programs.paths(), await programs.paths()];
     expect(second).toBe(first);
-    expect(Object.keys(first)).toEqual(['child']);
-    expect(first.child.endsWith('runtime/child-main.mjs')).toBe(true);
-    expect(await Bun.file(first.child).text()).toContain("send({ t: 'ready' })");
+    expect(Object.keys(first)).toEqual(['child', 'cwd']);
+    expect(first.child).toContain("send({ t: 'ready' })");
+    expect(first.cwd.endsWith('runtime/empty')).toBe(true);
+    expect(await root.entries(first.cwd)).toEqual([]);
+    await writeFile(join(first.cwd, 'planted'), 'unapproved');
+    await expect(programs.paths()).rejects.toThrow('working folder must be empty');
   });
 });
 
@@ -441,7 +444,7 @@ describe('the launcher', () => {
     child.end(0);
   });
 
-  test('starts bun on the host program and the BUILT daemon file, inside the approved copy, with no .env, no macro, in its own group and sealed environment', async () => {
+  test('starts embedded Bun code in an empty host folder with explicit null configs, no dotenv or macros, own group and sealed environment', async () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const child = fakeChild();
     const started: { program: string; args: readonly string[]; options: unknown }[] = [];
@@ -466,16 +469,16 @@ describe('the launcher', () => {
       program: 'bun',
       args: [
         '--no-install',
-        'run',
+        '--config=/dev/null',
+        '--tsconfig-override=/dev/null',
         '--no-env-file',
         '--no-macros',
-        expect.stringContaining('child-main.mjs'),
-        '/approved/standup/x.daemon.js',
+        '--eval',
+        expect.stringContaining("send({ t: 'ready' })"),
       ],
-      options: { cwd: '/approved/standup/x', sealed: true, ownGroup: true },
+      options: { cwd: expect.stringContaining('/runtime/empty'), sealed: true, ownGroup: true },
     });
-    // No --preload, no --config, no --env-file: nothing names another file for Bun to run or read.
-    expect(started[0]!.args.some(arg => /preload|config|env-file=|--require|--import/u.test(arg))).toBe(false);
+    expect(started[0]!.args.some(arg => /^(?:--preload|--env-file=|--require|--import)/u.test(arg))).toBe(false);
     expect(channel).toBeInstanceOf(StdioChannel);
     child.end(0);
   });

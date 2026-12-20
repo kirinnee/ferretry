@@ -1,17 +1,16 @@
 /**
- * The program that hosts an added plugin's DAEMON HALF in its own process (`bun run child-main.mjs <entry>`), started only
- * on a copy the owner approved. It loads the entry's default export, `{ routes: { 'GET /v1/<id>/x': handler } }`, says
+ * The embedded program that hosts an added plugin's DAEMON HALF in its own process (`bun --eval <program>`). It loads
+ * only the checked snapshot sent by the daemon. The entry's default export is `{ routes: { 'GET /v1/<id>/x': handler } }`; it says
  * `ready`, then answers one JSON line per request on stdin with one JSON line on stdout (`lib/channel.ts` is the contract).
  * A handler gets `{ method, path, query, params, headers, body, json() }` and answers `{ status?, headers?, json? | text? }`.
- * Its console goes to the plugin's log. No backtick and no `${` here: it is a string the daemon writes to disk.
+ * Its console goes to the plugin's log. No backtick and no `${` here: it is a string embedded in the daemon.
  * Its one load is spelled `import (…)`: this text is never a module of the product, but the repo's module-graph guards read
- * template text as code, and the entry it loads is the approved built file named on the command line, nothing else.
+ * template text as code. A data URL identifies the exact snapshot; no failed resolution may reopen an entry from disk.
  */
 import { CHILD_HOOKS } from './child-hooks.ts';
 
 export const CHILD_PROGRAM =
   String.raw`
-import { pathToFileURL } from 'node:url';
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const text = value => (typeof value === 'string' ? value : (() => { try { return JSON.stringify(value); } catch { return String(value); } })());
 const log = line => send({ t: 'log', line: String(line).slice(0, 2000) });
@@ -37,7 +36,6 @@ function match(route, path) {
   return got.length === route.parts.length ? params : undefined;
 }
 
-const entry = process.argv[2];
 // One reader owns stdin across startup and requests, so a coalesced first request is never discarded.
 const input = Bun.stdin.stream().getReader();
 let held = '';
@@ -53,12 +51,10 @@ async function line() {
 const startup = await line();
 if (startup === undefined) process.exit(1);
 const snapshot = Buffer.from(JSON.parse(startup).source, 'base64');
-// Keep the original module identity (import.meta paths included), but never reopen its mutable bytes.
-Bun.plugin({ name: 'approved-entry', setup(build) {
-  build.onLoad({ filter: /.*/, namespace: 'file' }, args => args.path === entry ? { contents: snapshot, loader: 'js' } : undefined);
-} });
+// This identity contains the checked bytes themselves. It has no filesystem resolution or fallback, even for links.
+const entry = 'data:text/javascript;base64,' + snapshot.toString('base64');
 let half;
-try { half = (await import (pathToFileURL(entry).href)).default; } catch (error) { log('could not load the daemon half: ' + (error && error.stack ? error.stack : error)); process.exit(1); }
+try { half = (await import (entry)).default; } catch (error) { log('could not load the daemon half: ' + (error && error.stack ? error.stack : error)); process.exit(1); }
 ` +
   CHILD_HOOKS +
   String.raw`
