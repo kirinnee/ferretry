@@ -11,13 +11,13 @@ const idle = (): DriverChild => ({
   kill: () => undefined,
 });
 
-function rig(proxy?: ProxySwitchPort) {
+function rig(proxy?: ProxySwitchPort, spawn?: () => DriverChild) {
   const [daemonEnd, workerEnd] = pipePair();
   const written: string[] = [];
   const stop = serveBrowserChannels(
     {
       command: () => ['/bin/fyd-browser-worker', '--host'],
-      spawn: () => ({ ...idle(), write: text => void written.push(text) }),
+      spawn: spawn ?? (() => ({ ...idle(), write: text => void written.push(text) })),
       after: () => () => undefined,
       say: () => undefined,
       ...(proxy === undefined ? {} : { proxy }),
@@ -48,6 +48,32 @@ function fakeSwitch() {
 }
 
 describe('the worker driver’s proxy channel', () => {
+  test('a browser program that cannot start is refused in one sentence, and one whose pipe breaks still ends its channel', async () => {
+    const broken = rig(undefined, () => {
+      throw new Error('spawn failed');
+    });
+    broken.host.send(openBrowser(1));
+    await tick();
+    expect(broken.heard).toEqual([
+      { t: 'refused', ch: 1, sentence: 'This machine could not start its browser program.' },
+    ]);
+
+    const torn = rig(undefined, () => ({
+      ...idle(),
+      output: (async function* () {
+        yield 'last words\n';
+        throw new Error('pipe closed');
+      })(),
+      exited: Promise.resolve(1),
+    }));
+    torn.host.send(openBrowser(1));
+    await tick();
+    expect(torn.heard.slice(-2)).toEqual([
+      { t: 'data', ch: 1, text: 'last words\n' },
+      { t: 'ended', ch: 1, code: 1 },
+    ]);
+  });
+
   test('holds the switch while the channel is open and lets it go when the daemon closes it', async () => {
     const s = fakeSwitch();
     const r = rig(s.port);

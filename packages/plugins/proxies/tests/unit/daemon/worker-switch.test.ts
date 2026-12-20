@@ -199,6 +199,47 @@ describe('the worker proxy switch, daemon side', () => {
     await none.sync({ id: WORKER, capabilities: ['proxy'] });
   });
 
+  test('a push overtaken while its worker was still answering closes what it opened and keeps the newer one', async () => {
+    const closed: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let calls = 0;
+    let machine: MachineSwitch = { via: 'us1', onDown: 'stop', scope: ['ferrets'] };
+    const pusher = new WorkerSwitchPusher({
+      remotes: () => ({
+        linked: () => [],
+        open: async (_machine, _kind, text): Promise<RemoteOpen> => {
+          calls += 1;
+          if (calls === 1) await gate;
+          return {
+            ok: true,
+            process: {
+              output: new ReadableStream<Uint8Array>(),
+              write: () => undefined,
+              close: () => void closed.push(text),
+              ended: new Promise(() => undefined),
+            },
+          };
+        },
+      }),
+      machine: () => machine,
+      resolve: async () => usable(false),
+      audit: () => undefined,
+      log: quiet,
+    });
+    const first = pusher.sync({ id: WORKER, capabilities: ['proxy'] });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    machine = { via: 'us1', onDown: 'direct', scope: ['ferrets'] };
+    const second = pusher.sync({ id: WORKER, capabilities: ['proxy'] });
+    await second;
+    release();
+    await first;
+    expect(closed).toHaveLength(1);
+    expect(sent(closed[0]).onDown).toBe('stop');
+  });
+
   test('a push that throws is logged by its kind, never by its message', async () => {
     const warnings: string[] = [];
     const pusher = new WorkerSwitchPusher({
