@@ -98,7 +98,7 @@ describe('the hand-over message of a unit’s next step (E6h item 7)', () => {
     expect(await send.send(FERRET, 'm', KEY)).toBe('failed');
     const restored = conversation();
     api = restored.api;
-    expect(await send.retry(FERRET, KEY, { message: 'm', beforeEffect: async () => true })).toBe('pending');
+    expect(await send.retry(FERRET, KEY, { message: 'm', act: async effect => await effect() })).toBe('pending');
     expect(restored.calls.sends.map(each => each.request)).toEqual([{ message: 'm', sendId: KEY }]);
   });
 

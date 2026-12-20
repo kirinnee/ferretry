@@ -73,7 +73,8 @@ export class ActGate {
     let why: string | undefined;
     const current = snapshot.tasks.find(each => each.id === task.id);
     if (!this.ports.enabled()) why = 'dispatch off';
-    else if (snapshot.eligible === undefined) why = 'the complete W2 snapshot could not be read';
+    else if (snapshot.eligible === undefined || snapshot.live === undefined || snapshot.roles === undefined)
+      why = 'the complete W2 snapshot could not be read';
     else if (this.revision !== undefined && snapshot.revision !== this.revision)
       why = 'the board changed since the plan';
     else if (!sameDispatchTask(current, task)) why = 'the task changed before the effect';

@@ -100,7 +100,7 @@ export interface HandOverDelivery {
     key: string,
     intent?: {
       readonly message: string;
-      readonly beforeEffect: () => Promise<boolean>;
+      readonly act: <T>(effect: () => Promise<T>) => Promise<T | undefined>;
     },
   ) => Promise<DeliveryFate>;
 }
@@ -267,6 +267,10 @@ export class WorkDispatcher {
         tally.held = startable.held;
         return tally.report();
       }
+      if (report[ACT_REVISION] === undefined) {
+        tally.held = 'the plan has no guarded revision: it is planned again next tick';
+        return tally.report();
+      }
       const made = startable.plan;
       // A unit's next step goes to the unit's own idle agent first: it adds no ferret, so it never waits on a place.
       for (const each of report.continues ?? []) {
@@ -299,7 +303,7 @@ export class WorkDispatcher {
   private async stopFailed(id: TaskId, live: ReadonlySet<string>, tally: Tally): Promise<void> {
     try {
       const task = await this.ports.task(id);
-      if (task === undefined || !isWorkTask(task)) return;
+      if (task === undefined || !isWorkTask(task) || task.work.stage !== 'failed') return;
       const ref = formatTaskRef({ id });
       if (isOrderedKind(task.work.kind)) {
         if (await this.stopOrder(task, `${ref} failed: its deadline passed`, tally)) tally.freed = true;
@@ -442,7 +446,7 @@ export class WorkDispatcher {
         delivery.retry(intent.ferret, intent.key, {
           message: intent.message,
           // retry() awaits Mailbox's record; the SAME gate runs immediately before its actual retrySend/send.
-          beforeEffect: async () => (await tally.gate.act(next, async () => true)) === true,
+          act: async effect => await tally.gate.act(next, effect),
         }),
       );
       if (result === 'gone') await this.releaseDelivery(next, tally);
@@ -614,7 +618,7 @@ export class WorkDispatcher {
   }
 
   private async handToLead(task: WorkTask, why: HandBack, tally: Tally): Promise<void> {
-    const words = handBackWords(why, task.assignee, task.work.starts ?? 0);
+    const words = handBackWords(why, task.assignee, task.work.launches ?? task.work.starts ?? 0);
     const now = this.ports.now();
     let refused: string | undefined;
     const handed = await this.write(

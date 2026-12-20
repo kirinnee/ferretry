@@ -67,8 +67,8 @@ export class HandOverSender implements HandOverDelivery {
     const sendId = sendIdOf(key);
     const record = await api.sendRecord(id.data, sendId).catch(() => undefined);
     if (record === undefined) {
-      if (intent === undefined || !(await intent.beforeEffect())) return 'failed';
-      return await this.send(ferret, intent.message, key);
+      if (intent === undefined) return 'failed';
+      return (await intent.act(() => this.send(ferret, intent.message, key))) ?? 'failed';
     }
     if (record.fate === 'delivered') return 'delivered';
     if (!FAILED.has(record.fate)) return 'pending';
@@ -76,8 +76,8 @@ export class HandOverSender implements HandOverDelivery {
     if (attempt >= MAX_ATTEMPTS) return 'gone';
     const last = Date.parse(record.attemptAt ?? record.fateAt ?? record.acceptedAt);
     if (this.now() < last + backoffMs(attempt)) return 'failed';
-    if (intent !== undefined && !(await intent.beforeEffect())) return 'failed';
-    const again = await api.retrySend(id.data, sendId).catch(() => undefined);
+    const effect = () => api.retrySend(id.data, sendId).catch(() => undefined);
+    const again = intent === undefined ? await effect() : await intent.act(effect);
     if (again === undefined || !again.ok) return again?.error.code === 'not_found' ? 'gone' : 'failed';
     return again.value.fate === 'delivered' ? 'delivered' : FAILED.has(again.value.fate) ? 'failed' : 'pending';
   }

@@ -7,6 +7,7 @@ import { LATER } from './work-plan-rig.ts';
 import { workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
 import { BoardIndex } from '../../daemon/lib/board/index.ts';
+import { ACT_REVISION } from '../../daemon/lib/work/act-gate.ts';
 
 export const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
   ...workTask({ kind: 'find-out', triage: triage(), discovery: { outcome: null, assumptions: [] }, ...work }, over),
@@ -22,6 +23,7 @@ export const planOf = (over: Partial<Plan> = {}): Plan => ({
 });
 
 export const readable = (over: Partial<Dispatchable> = {}): Dispatchable => ({
+  [ACT_REVISION]: 1,
   plan: planOf(),
   kept: [],
   closed: [],

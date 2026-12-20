@@ -665,7 +665,7 @@ test('nothing continues while the plan is not one to act on (a problem, spend un
 });
 
 test('a step that moved between the plan and the hand-over is refused and left as it is, and a failed focus or write is said and never stops the pass', async () => {
-  const raced = dispatchRig([unitNamed('F2')]);
+  const raced = dispatchRig([unitNamed('F1', { stage: 'built' }, { assignee: 'h1' }), unitNamed('F2')]);
   raced.live.add('h1');
   raced.set.write = () => {
     raced.set.write = undefined;
@@ -676,10 +676,10 @@ test('a step that moved between the plan and the hand-over is refused and left a
   };
   const racedOut = await raced.dispatcher.run(continues('F2', 'h1'), []);
   expect(racedOut.continued).toEqual([]);
-  expect(racedOut.refused).toEqual([{ task: 'F2', why: expect.stringContaining('changed before') }]);
+  expect(racedOut.refused.some(each => each.task === 'F2' && each.why.includes('changed before'))).toBe(true);
   expect(raced.tasks.get('F2')?.assignee).toBeNull();
 
-  const unfocused = dispatchRig([unitNamed('F2')]);
+  const unfocused = dispatchRig([unitNamed('F1', { stage: 'built' }, { assignee: 'h1' }), unitNamed('F2')]);
   unfocused.live.add('h1');
   unfocused.set.focus = () => {
     throw new Error('no focus');
@@ -688,7 +688,7 @@ test('a step that moved between the plan and the hand-over is refused and left a
   expect(unfocusedOut.continued).toEqual([{ task: 'F2', ferret: 'h1' }]);
   expect(unfocused.warnings.join(' ')).toContain('could not focus h1');
 
-  const broken = dispatchRig([unitNamed('F2')]);
+  const broken = dispatchRig([unitNamed('F1', { stage: 'built' }, { assignee: 'h1' }), unitNamed('F2')]);
   broken.live.add('h1');
   broken.set.write = () => {
     broken.set.write = undefined;

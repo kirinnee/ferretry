@@ -42,7 +42,6 @@ describe('E6h round one regressions', () => {
     const assigned = r.tasks.get('F2')!;
     expect(assigned.assignee).toBe('helper-1');
     expect(assigned.work?.starts).toBe(1);
-    expect(assigned.work?.delivery?.key).toBe('work-next:work:F2:0');
     api = {
       sendRecord: async () => undefined,
       send: async (_id: string, _caller: unknown, request: { sendId: string }) => {
@@ -56,6 +55,7 @@ describe('E6h round one regressions', () => {
     after.live.add('helper-1');
     await after.dispatcher.run(held(), []);
     expect(sends).toEqual(['work-next:work:F2:0']);
+    expect(assigned.work?.delivery?.key).toBe('work-next:work:F2:0');
   });
 
   test('GPT 2: a switch turned off during fateOf prevents the retry', async () => {
@@ -131,11 +131,12 @@ describe('E6h round one regressions', () => {
     const r = dispatchRig([step('F2', { starts: 3 }, { assignee: 'crashed' })]);
     r.set.start = () => err('the launch never ran: use a new request id');
     await r.dispatcher.run(assignments(), []);
-    expect(r.tasks.get('F2')?.work?.starts).toBe(3);
+    const retiredStarts = r.tasks.get('F2')?.work?.starts;
     r.set.start = () => ok('new-helper');
     const result = await r.dispatcher.run(assignments(), []);
     expect(r.starts.map(job => job.key)).toEqual(['work:F2:3', 'work:F2:4']);
     expect(result.started).toEqual([{ task: 'F2', ferret: 'new-helper' }]);
+    expect(retiredStarts).toBe(3);
     expect(r.tasks.get('F2')?.work?.launches).toBe(4);
   });
 

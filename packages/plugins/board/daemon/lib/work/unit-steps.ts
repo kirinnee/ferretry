@@ -62,7 +62,9 @@ export function unitStepsOf(
   const byId = new Map(work.map(task => [task.id, task]));
   const parents = parentsOf(context.all ?? eligible);
   // A ferret that works a step at `work` anywhere is busy: it can take no other.
-  const all = (context.all ?? eligible).filter(isWorkTask);
+  const all = [...new Map([...eligible, ...(context.all ?? [])].map(task => [task.id, task])).values()].filter(
+    isWorkTask,
+  );
   const busy = new Set([
     ...all
       .filter(

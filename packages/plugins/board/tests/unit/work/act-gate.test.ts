@@ -5,6 +5,8 @@ import { named } from '../../support/dispatch-rig.ts';
 
 const task = () => named('F2', {}, { files: ['a.ts'] });
 const snapshot = (): WorkSnapshot => ({
+  live: new Set(),
+  roles: [],
   tasks: [task()],
   eligible: [task()],
   index: new BoardIndex([task()], task().machineId),
@@ -94,4 +96,19 @@ test('a new start is refused when a holder revives or another live worker takes 
   };
   const unitGate = new ActGate({ enabled: () => true, snapshot: async () => occupied }, 1, () => undefined);
   expect(await unitGate.act(task(), async () => true, undefined, true)).toBeUndefined();
+});
+
+test('a plan without its revision holds new starts; a task no longer failed is never stopped', async () => {
+  const { dispatchRig, planOf } = await import('../../support/dispatch-rig.ts');
+  const r = dispatchRig([task()]);
+  const out = await r.dispatcher.run(
+    { plan: planOf({ assign: [{ card: 'F2', to: 'helper' }] }), kept: [], closed: [] },
+    [],
+  );
+  expect(out.held).toContain('no guarded revision');
+  expect(r.starts).toEqual([]);
+  r.live.add('helper-1');
+  r.tasks.set('F2', { ...task(), assignee: 'helper-1' });
+  await r.dispatcher.run({ plan: null, kept: [], closed: [] }, ['F2']);
+  expect(r.stops).toEqual([]);
 });
