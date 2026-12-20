@@ -164,7 +164,7 @@ export default definePlugin({
         caller: 'person',
         capability: cap('secrets', 'configure'),
         noStore: true,
-        audit: { skip: 'the route records secrets.changed itself, by the secret name and its scope' },
+        audit: audit('secrets.changed'),
         guard: { none: 'answers a name and a literal true; nothing is opened' },
       }),
       route('POST /v1/secrets/imports', {

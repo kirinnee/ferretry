@@ -232,16 +232,16 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
                   </button>
                 )}
                 {secret.scope === 'ferret' && secret.kept !== true && (
-                  <button
-                    type="button"
-                    className="kt-btn min-h-[44px]"
+                  <ActionButton
+                    className="min-h-[44px]"
+                    busyLabel="Keeping…"
                     disabled={busy !== null}
-                    onClick={() => void onKeep(rowKey(secret))}
+                    onAction={async () => await onKeep(rowKey(secret))}
                     aria-label={`Keep ${secret.name} after the ferret ends`}
                     title="A ferret's secret ends with the ferret unless you keep it"
                   >
                     Keep
-                  </button>
+                  </ActionButton>
                 )}
                 <button
                   type="button"
