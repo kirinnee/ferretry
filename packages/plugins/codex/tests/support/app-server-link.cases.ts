@@ -1090,14 +1090,12 @@ describe('the app-server link: a proxy that fails in ways a pipe can', () => {
     should(w.log.find(entry => entry.event === 'lost')?.why).equal('the proxy closed its output');
   });
 
-  it('should carry on when the proxy error stream cannot be released', async () => {
+  it('should carry on when reading the proxy error stream fails', async () => {
     // Arrange / Act
     const w = await faulty(child => ({
       ...child,
       stderr: new ReadableStream<Uint8Array>({
-        cancel: () => {
-          throw new Error('already closed');
-        },
+        start: controller => controller.error(new Error('the error pipe broke')),
       }),
     }));
 
