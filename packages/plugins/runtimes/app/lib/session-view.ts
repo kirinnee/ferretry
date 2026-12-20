@@ -76,9 +76,7 @@ const SELECTOR = /\[[^\]]*\]$/u;
  * request and the observation, never a guess at either. Absent when either is unknown or they agree (a harness
  * strips the selector it was asked for, so `model[1m]` and `model` are one model).
  */
-export const servedMismatch = (
-  view: RuntimeSessionView,
-): { readonly asked: string; readonly served: string } | undefined => {
+const servedMismatch = (view: RuntimeSessionView): { readonly asked: string; readonly served: string } | undefined => {
   const served = present(view.state.observedModel);
   const asked = launchedModel(view.config);
   if (served === undefined || asked === undefined) return undefined;
