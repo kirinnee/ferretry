@@ -40,10 +40,17 @@ function fakeState(options: {
       expect(tail.maxBytes).toBeGreaterThanOrEqual(CAUSES_MAX_BYTES);
       return { records: options.lines ?? [record], unreadable: options.unreadable ?? 1 };
     },
-    version: async (file: unknown, name: unknown) => {
+    checkedRecords: async (file: unknown, optionsRead: { maxBytes: number; name: string }) => {
       expect(file).toBe(FerretCauseFiles);
-      expect(name).toBe('fern');
-      return options.absent === true ? undefined : { size: 10, etag: 'e' };
+      expect(optionsRead.name).toBe('fern');
+      expect(optionsRead.maxBytes).toBeGreaterThanOrEqual(CAUSES_MAX_BYTES);
+      return {
+        ok: true,
+        value:
+          options.absent === true
+            ? undefined
+            : { records: options.lines ?? [record], unreadable: options.unreadable ?? 1 },
+      };
     },
     read: async (file: unknown, name: unknown) => {
       expect(file).toBe(FerretOwnerStopFiles);
