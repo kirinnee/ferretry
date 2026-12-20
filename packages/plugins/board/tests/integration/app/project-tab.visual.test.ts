@@ -3,7 +3,7 @@
  * light and dark. It reads the tasks of the project, the page never scrolls sideways, and no control is under 44 px on a phone.
  * Set `FY_BOARD_TAB_SHOTS_DIR` to keep `<viewport>-<scheme>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
