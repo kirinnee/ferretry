@@ -130,6 +130,22 @@ describe('the project page', () => {
               expect(m.strip).toContain('2 asks');
               expect(m.strip).toContain('1 red check');
             }
+            if (name === 'more') {
+              // The links to screens that exist, each a 44 px target inside the screen.
+              const links = await tab.evaluate(() =>
+                [...document.querySelectorAll<HTMLElement>('[data-project-more-link]')].map(node => ({
+                  id: node.dataset.projectMoreLink,
+                  height: node.getBoundingClientRect().height,
+                  right: node.getBoundingClientRect().right,
+                })),
+              );
+              expect(links.map(link => link.id)).toEqual(['releases', 'issues', 'limits']);
+              for (const link of links) {
+                expect(link.height).toBeGreaterThanOrEqual(43.5);
+                expect(link.right).toBeLessThanOrEqual(viewport.width);
+              }
+            }
+            if (name === 'failed-strip') expect(m.strip).toContain('Couldn’t check PRs');
             if (name === 'quiet') expect(m.strip).toBeNull();
             if (name === 'own-plugins-only') expect(m.tabs).toEqual(['Ferrets', 'Files', 'More']);
             console.info(
@@ -137,6 +153,14 @@ describe('the project page', () => {
             );
             if (shotsDir !== '')
               await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${name}.png`), fullPage: true });
+            if (shotsDir !== '' && name === 'more') {
+              // The page scrolls inside its own box: shoot it scrolled to the "Elsewhere" links.
+              await tab.evaluate(() =>
+                document.querySelector('[data-project-more-links]')?.scrollIntoView({ block: 'center' }),
+              );
+              await tab.waitForTimeout(150);
+              await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${name}-bottom.png`) });
+            }
           } finally {
             await context.close();
           }

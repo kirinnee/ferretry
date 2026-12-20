@@ -93,7 +93,7 @@ export function MoreTab({
             {links.map(link => (
               <li className="flex min-w-0" key={link.id}>
                 <RouteLink
-                  className="kt-btn flex min-h-[44px] min-w-0 flex-1 flex-col items-start justify-center gap-0 text-left no-underline"
+                  className="flex min-h-[44px] min-w-0 flex-1 flex-col items-start justify-center gap-0 rounded-panel border border-border-strong bg-surface-2 px-panel py-xs text-left no-underline"
                   data-project-more-link={link.id}
                   onNavigate={onNavigate}
                   to={link.to}
