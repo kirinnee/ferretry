@@ -95,6 +95,21 @@ describe('answering the "Switch model?" confirm, through the same guarded bindin
     expect(world.guards[0]?.[4]).toContain('#{C:❯ 1. Yes}');
   });
 
+  it('sends no key when another dialog replaces it between the frame that recognised it and the write', async () => {
+    const world = subject();
+    world.server.modalReplacesComposer = true;
+    world.server.modal = await dialog('claude-2.1.353-model-switch.txt');
+    const folderTrust = await dialog('claude-2.1.281-folder-trust.txt');
+    world.beforeGuard(() => {
+      world.server.modal = folderTrust;
+    });
+
+    expect(await world.runner.answerModelSwitch(world.handle, 'claude-sonnet-5-5')).toBe('absent');
+
+    expect(enters(world)).toBe(0);
+    expect(world.server.modal).toBe(folderTrust);
+  });
+
   it('presses nothing for another model', async () => {
     const world = subject();
     world.server.modalReplacesComposer = true;
