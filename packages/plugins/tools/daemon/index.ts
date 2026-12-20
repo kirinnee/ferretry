@@ -3,10 +3,13 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { ToolsApi } from '../contract/index.ts';
 import manifest from '../manifest.ts';
+import { AsksNeeds } from './adapters/asks-needs.ts';
 import { ConfigInstallFiles } from './adapters/config-install-files.ts';
 import { NixPrograms } from './adapters/nix-programs.ts';
 import { RootShimFolders } from './adapters/root-shims.ts';
 import { StatePackageFiles } from './adapters/state-package-files.ts';
+import { NeedApply } from './lib/need-apply.ts';
+import { ToolNeedService } from './lib/need-service.ts';
 import { buildAhead } from './lib/build-ahead.ts';
 import { toolLaunchSource } from './lib/launch-parts.ts';
 import { ProgramReach } from './lib/program-reach.ts';
@@ -70,10 +73,11 @@ export default implementDaemon(manifest, {
       runCommand,
     };
     const shims = new RootShimFolders(kernel.roots);
+    const workFolder = async (ferret: string) => (await needs.ferrets.workFolder(ferret as FerretId))?.folder;
     const runs = new ToolRunService({
       projects,
       packages,
-      workFolder: async ferret => (await needs.ferrets.workFolder(ferret as FerretId))?.folder,
+      workFolder,
       fence: (ferret, folder, cwd) => {
         const at = kernel.roots
           .root('work', { ferret: ferret as FerretId })
@@ -82,8 +86,18 @@ export default implementDaemon(manifest, {
       },
       run: runCommand,
     });
+    const needService = new ToolNeedService({
+      projects,
+      packages,
+      installs,
+      workFolder,
+      asks: new AsksNeeds(needs.asks),
+    });
+    // The owner's answer to a tool request reaches this plugin BEFORE Asks marks it answered; a refusal leaves the ask open.
+    const applying = new NeedApply({ packages, installs, add: async request => await service.add(request) });
+    needs.asks.registerSource({ apply: async answer => await applying.apply(answer) });
     return {
-      routes: toolRoutes(service, runs),
+      routes: toolRoutes(service, runs, needService),
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },
       hooks: {

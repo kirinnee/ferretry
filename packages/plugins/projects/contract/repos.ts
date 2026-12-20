@@ -43,6 +43,15 @@ const RepoPathSchema = z
     },
   );
 
+/** The one sentence for a path that is not absolute: a relative one would resolve against the daemon's own folder. */
+export const ExtraRepoMustBeAbsoluteMessage = 'a repository from elsewhere is named by its absolute folder';
+
+const absoluteFolder = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(path => path.startsWith('/'), { message: ExtraRepoMustBeAbsoluteMessage });
+
 /** The most checkout folders one repository row remembers (the owner has a project of about 95). */
 export const MAX_CHECKOUT_PATHS = 200;
 
@@ -75,6 +84,13 @@ export const ProjectRepoSchema = z.strictObject({
    * clone is known as this repository's. Written only with `checkouts`, sorted, and cut at {@link MAX_CHECKOUT_PATHS}.
    */
   checkoutPaths: z.array(RepoPathSchema).min(2).max(MAX_CHECKOUT_PATHS).optional(),
+  /**
+   * Every Git common directory the row's checkouts really have (absolute, as the scan read them: a clone's own `.git`, or the
+   * main checkout's `.git` a linked work tree points at, which may sit outside the project folder). Written with the row, sorted
+   * and cut at {@link MAX_CHECKOUT_PATHS}. A row written before this existed has none: its directories are then assumed to be each
+   * checkout's own `.git`.
+   */
+  commonDirectories: z.array(absoluteFolder).min(1).max(MAX_CHECKOUT_PATHS).optional(),
   /** The account this repository uses instead of the project's first one. Kept across scans, by path. */
   account: ProjectAccountIdSchema.optional(),
 });
@@ -82,15 +98,6 @@ export type ProjectRepo = z.infer<typeof ProjectRepoSchema>;
 
 /** The most repositories from elsewhere one project keeps. */
 export const MAX_EXTRA_REPOS = 50;
-
-/** The one sentence for a path that is not absolute: a relative one would resolve against the daemon's own folder. */
-export const ExtraRepoMustBeAbsoluteMessage = 'a repository from elsewhere is named by its absolute folder';
-
-const absoluteFolder = z
-  .string()
-  .min(1)
-  .max(4096)
-  .refine(path => path.startsWith('/'), { message: ExtraRepoMustBeAbsoluteMessage });
 
 /**
  * One repository from elsewhere (owner Q1: "one home folder, plus adding repos from elsewhere"): a git repository that
