@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { RuntimesHarnessKit } from '../../contract/index.ts';
+import type { HostMcpTable, RuntimesHarnessKit } from '../../contract/index.ts';
 import { readHostMcpTables } from '../../daemon/adapters/host-mcp.ts';
 import { nodeHostFiles } from './support/node-host.ts';
 
@@ -72,7 +72,7 @@ describe('the host’s own MCP server tables', () => {
     ]);
   });
 
-  const UNREAD = [
+  const UNREAD: readonly HostMcpTable[] = [
     { harness: 'claude', file: '~/.claude.json', format: 'json', problem: '~/.claude.json could not be read.' },
     {
       harness: 'codex',
