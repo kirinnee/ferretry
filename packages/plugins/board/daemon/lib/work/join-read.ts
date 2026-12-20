@@ -5,17 +5,18 @@ import { isTerminalStage, phaseContextOf } from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
 import { joinIntent, type JoinTask, type JoinTrains } from './join.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
+import type { TrainBoard } from './trains-read.ts';
 
 interface WorkJoinPorts {
-  readonly tasks: (intent: TaskId) => Promise<readonly Task[]>;
+  readonly board: (intent: TaskId) => Promise<TrainBoard>;
   readonly running: () => Promise<ReadonlySet<string>>;
   readonly now: () => string;
-  readonly trains: (tasks: readonly Task[]) => JoinTrains;
+  readonly trains: (board: TrainBoard) => JoinTrains;
 }
 
 /** The stored triage/discovery record decides shaping; a stage typed by hand cannot bypass discovery. */
 export const joinTasksOf = (tasks: readonly Task[], running: ReadonlySet<string>): readonly JoinTask[] => {
-  const units = new Map(unitTasksOf(tasks).map(unit => [unit.id, unit]));
+  const units = new Map(unitTasksOf(tasks.filter(task => task.dropped === null)).map(unit => [unit.id, unit]));
   return tasks.map((task): JoinTask => {
     const unit = units.get(task.id);
     if (unit === undefined)
@@ -76,7 +77,8 @@ export class WorkJoinRead {
     replaces: readonly TaskId[] = [],
     reason = 'This intent replaces the overlapping goal',
   ): Promise<WorkJoinReport> {
-    const tasks = await this.ports.tasks(intent);
+    const board = await this.ports.board(intent);
+    const tasks = board.index.cards;
     const running = await this.ports.running();
     const impact = joinIntent(
       {
@@ -85,7 +87,7 @@ export class WorkJoinRead {
         tasks: joinTasksOf(tasks, running),
         replaces: replaces.map(task => ({ task, by: intent, source: 'spec', reason })),
       },
-      this.ports.trains(tasks),
+      this.ports.trains(board),
     );
     const ignored = replaces.filter(task => !impact.invalidations.some(item => item.task === task));
     if (impact.refused.length === 0 && ignored.length > 0)

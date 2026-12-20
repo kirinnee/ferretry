@@ -10,7 +10,7 @@ describe('the work join contract', () => {
     invalidations: [{ unit: 'unit-F1', task: 'F1', by: 'F3', reason: 'new goal', source: 'spec', running: true }],
     waits: [{ task: 'F3', on: 'F1', reason: 'file' }],
     clashes: [{ task: 'F3', on: 'F1', ours: 'src', theirs: 'src/a.ts' }],
-    trains: [{ unit: 'unit-F1', before: 'train-1', after: null }],
+    trains: [{ group: 'merge-F1', before: 'train-1', after: null }],
     approval: 'owner',
   };
   test('accepts the preview without granting an apply', () => {
@@ -18,6 +18,14 @@ describe('the work join contract', () => {
     // Assert
     expect(WorkJoinReportSchema.parse(report)).toEqual(report);
     expect(WorkJoinReportSchema.safeParse({ ...report, apply: true }).success).toBe(false);
+    expect(
+      WorkJoinReportSchema.safeParse({ ...report, trains: [{ unit: 'unit-F1', before: 'train-1', after: null }] })
+        .success,
+    ).toBe(false);
+    expect(
+      WorkJoinReportSchema.safeParse({ ...report, trains: [{ group: 'unit-F1', before: 'train-1', after: null }] })
+        .success,
+    ).toBe(false);
   });
   test('refuses unknown sources, empty reasons, bad task ids and bad instants', () => {
     // Arrange + Act

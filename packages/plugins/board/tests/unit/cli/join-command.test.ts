@@ -32,8 +32,8 @@ describe('fy board join', () => {
         waits: [{ task: 'F3', on: 'F1', reason: 'file' }],
         clashes: [{ task: 'F3', on: 'F1', ours: 'a', theirs: 'a' }],
         trains: [
-          { unit: 'unit-F1', before: 'train-1', after: null },
-          { unit: 'unit-F3', before: null, after: 'train-2' },
+          { group: 'merge-F1', before: 'train-1', after: null },
+          { group: 'merge-F3', before: null, after: 'train-2' },
         ],
         approval: 'owner',
       }),

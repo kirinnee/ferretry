@@ -23,7 +23,7 @@ export function joinLines(report: WorkJoinReport): readonly string[] {
     ),
     ...report.waits.map(wait => `  ${ref(wait.task)} waits on ${ref(wait.on)} (${wait.reason})`),
     ...report.clashes.map(clash => `  clash: ${ref(clash.task)} ${clash.ours} / ${ref(clash.on)} ${clash.theirs}`),
-    ...report.trains.map(move => `  train ${move.unit}: ${move.before ?? 'none'} -> ${move.after ?? 'none'}`),
+    ...report.trains.map(move => `  train ${move.group}: ${move.before ?? 'none'} -> ${move.after ?? 'none'}`),
   ];
 }
 

@@ -10,6 +10,7 @@ import { WorkTrainSchema } from './work-trains.ts';
 
 const WorkUnitIdSchema = WorkUnitSchema.shape.id;
 const WorkTrainIdSchema = WorkTrainSchema.shape.id;
+const WorkMergeIdSchema = WorkTrainSchema.shape.groups.element.shape.group;
 
 const WorkJoinWaitSchema = z.strictObject({
   task: CardIdSchema,
@@ -46,7 +47,7 @@ const WorkJoinReplacementSchema = z.strictObject({
 export type WorkJoinReplacement = z.infer<typeof WorkJoinReplacementSchema>;
 
 const WorkJoinTrainMoveSchema = z.strictObject({
-  unit: WorkUnitIdSchema,
+  group: WorkMergeIdSchema,
   /** null means no train (new, blocked, unready or removed). */
   before: WorkTrainIdSchema.nullable(),
   after: WorkTrainIdSchema.nullable(),

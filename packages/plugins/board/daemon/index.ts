@@ -179,6 +179,8 @@ export default implementDaemon(manifest, {
     });
     const join = workJoinRead({
       store: world.store,
+      lanes: world.lanes,
+      machineId: () => machineIdOf(kernel),
       running: async () => new Set((await ctx.needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
       now: () => kernel.clock.now() as string,
     });

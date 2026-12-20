@@ -5,7 +5,8 @@ import { DEFAULT_TRAIN_CAP } from '../../../contract/work-trains.ts';
 import type { JoinTask, JoinTrains } from './join.ts';
 import { BoardIndex } from '../board/graph.ts';
 import { composeTrains } from './trains.ts';
-import { trainUnitsOf } from './trains-read.ts';
+import { trainGroupsOf, type TrainBoard } from './trains-read.ts';
+import { deriveUnits, unitTasksOf } from './units.ts';
 
 /** Preserve an existing dependency's kind when a replacement redirects it; a new file wait uses the clash queue's shipped hold. */
 const dependencyOf = (
@@ -24,18 +25,36 @@ const dependencyOf = (
     : { ...original, task: { ...original.task, id: on } };
 };
 
-export const joinTrainsOf = (source: readonly Task[]): JoinTrains => ({
-  positions: (graph, units, replaces) => {
-    const index = new BoardIndex(source, source[0]?.machineId ?? '');
+export const joinTrainsOf = (board: TrainBoard): JoinTrains => ({
+  positions: (graph, replaces) => {
+    const { index } = board;
+    const source = index.cards;
+    const eligible = new Set(
+      deriveUnits(unitTasksOf(source.filter(task => task.dropped === null))).flatMap(unit => unit.tasks),
+    );
     const byId = new Map<TaskId, JoinTask>(graph.map(task => [task.id, task]));
-    // W2 has already grouped every stored wait. W3 receives only active edges in this preview, with original kinds preserved.
-    const projected = source.map(task => {
+    // Keep stored waits and their waivers: W3 owns live status and W2's planning-size calculation.
+    // Non-unit rows remain as blocker facts; incoming/invalidated unit members absent from this graph do not ride.
+    const projected = source.flatMap(task => {
       const member = byId.get(task.id);
       return member === undefined
-        ? task
-        : { ...task, dependsOn: member.orderedBy.map(on => dependencyOf(task, on, replaces, index)) };
+        ? eligible.has(task.id)
+          ? []
+          : [task]
+        : [
+            {
+              ...task,
+              dependsOn: [
+                ...member.waitsOn.map(on => dependencyOf(task, on, replaces, index)),
+                ...task.dependsOn.filter(dependency => !index.isLocal(dependency.task)),
+              ],
+            },
+          ];
     });
-    const plan = composeTrains(trainUnitsOf(units, projected, source[0]?.machineId ?? ''), DEFAULT_TRAIN_CAP);
-    return new Map(plan.trains.flatMap(train => train.units.map(unit => [unit.unit, train.id] as const)));
+    const plan = composeTrains(
+      trainGroupsOf({ ...board, index: new BoardIndex(projected, index.machineId) }),
+      DEFAULT_TRAIN_CAP,
+    );
+    return new Map(plan.trains.flatMap(train => train.groups.map(group => [group.group, train.id] as const)));
   },
 });

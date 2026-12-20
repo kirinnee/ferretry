@@ -8,7 +8,7 @@ The report lists:
 - Explicit replacement proposals and the units they invalidate. File overlap alone never means a goal was replaced.
 - Dependencies across the intent boundary in both directions, and waits proposed for clashing claims. Dependents of replaced tasks wait for their replacements; they are never silently released. Waived or freed waits are not reopened from a file claim. Existing dependency order wins over a proposed file wait. Cycles stay visible in the unit report.
 - File clashes with open work, including tasks whose PRs are still open. Folder claims overlap their contained files, using the board's existing clash rule.
-- Train positions before and after the proposed change, composed by W3.
+- Merge-group train positions before and after the proposed change, composed by W3. These moves use `group: merge-F…`; the new-unit list keeps W2's planning units. One planning unit can contain several merge groups, and W3 counts pull requests toward its train cap.
 
 For an overlapping goal that this intent would replace:
 

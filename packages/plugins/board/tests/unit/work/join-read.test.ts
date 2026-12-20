@@ -3,6 +3,7 @@ import { workSpecOf, type Task, type WorkBlock } from '../../../contract/index.t
 import { joinTasksOf, WorkJoinRead } from '../../../daemon/lib/work/join-read.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
+import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
 
 const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
   workTask(
@@ -16,7 +17,11 @@ const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = 
 const trains = { positions: () => new Map<string, string>() };
 const reader = (tasks: Task[], running: string[] = []) =>
   new WorkJoinRead({
-    tasks: async () => tasks,
+    board: async () => ({
+      index: new BoardIndex(tasks, tasks[0]?.machineId ?? ''),
+      laneSets: new Map(),
+      unreadable: [],
+    }),
     running: async () => new Set(running),
     now: () => '2026-12-20T10:00:00.000Z',
     trains: () => trains,
@@ -59,7 +64,14 @@ describe('the join read from stored work facts', () => {
     const legacy = named('F5');
     delete legacy.work;
     const mapped = joinTasksOf(
-      [noTriage, noSpec, named('F3', { stage: 'spec' }), named('F4', {}, { assignee: 'gone' }), legacy],
+      [
+        noTriage,
+        noSpec,
+        named('F3', { stage: 'spec' }),
+        named('F4', {}, { assignee: 'gone' }),
+        legacy,
+        named('F6', {}, { dropped: { reason: 'no', at: '2026-12-20T10:00:00.000Z' } }),
+      ],
       new Set(),
     );
     // Assert
@@ -69,6 +81,7 @@ describe('the join read from stored work facts', () => {
       ['F3', false, false],
       ['F4', true, false],
       ['F5', false, false],
+      ['F6', false, false],
     ]);
   });
   test('should include unfinished local descendants, traverse done ancestors and terminate parent cycles', async () => {

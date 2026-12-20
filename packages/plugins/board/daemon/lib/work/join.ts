@@ -7,7 +7,6 @@ import type {
   WorkJoinTrainMove,
   WorkJoinWait,
 } from '../../../contract/work-join.ts';
-import type { WorkUnit } from '../../../contract/work-units.ts';
 import { claimsClash } from '../board/clash-queue.ts';
 import { deriveUnits, type UnitTask } from './units.ts';
 import { wouldCycleOver } from './graph.ts';
@@ -23,11 +22,7 @@ type JoinReplacement = WorkJoinReplacement;
 
 /** W3 owns train composition. The caller supplies its pure projection over each graph snapshot. */
 export interface JoinTrains {
-  positions(
-    tasks: readonly JoinTask[],
-    units: readonly WorkUnit[],
-    replaces: readonly WorkJoinInvalidation[],
-  ): ReadonlyMap<string, string>;
+  positions(tasks: readonly JoinTask[], replaces: readonly WorkJoinInvalidation[]): ReadonlyMap<string, string>;
 }
 
 export interface JoinInput {
@@ -50,10 +45,10 @@ const emptyImpact = (intent: TaskId): WorkJoinImpact => ({
 });
 
 const trainMoves = (before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): WorkJoinTrainMove[] =>
-  [...new Set([...before.keys(), ...after.keys()])].sort().flatMap(unit => {
-    const from = before.get(unit) ?? null;
-    const to = after.get(unit) ?? null;
-    return from === to ? [] : [{ unit, before: from, after: to }];
+  [...new Set([...before.keys(), ...after.keys()])].sort().flatMap(group => {
+    const from = before.get(group) ?? null;
+    const to = after.get(group) ?? null;
+    return from === to ? [] : [{ group, before: from, after: to }];
   });
 
 export function joinIntent(input: JoinInput, trains: JoinTrains): WorkJoinImpact {
@@ -166,10 +161,9 @@ export function joinIntent(input: JoinInput, trains: JoinTrains): WorkJoinImpact
     trains: trainMoves(
       trains.positions(
         old.filter(task => open.has(task.id)),
-        beforeUnits,
         [],
       ),
-      trains.positions(projected, afterUnits, invalidations),
+      trains.positions(projected, invalidations),
     ),
     approval: invalidations.some(item => item.running) ? 'owner' : 'lead',
   };

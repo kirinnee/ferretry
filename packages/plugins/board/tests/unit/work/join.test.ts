@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { joinIntent, type JoinInput, type JoinTask, type JoinTrains } from '../../../daemon/lib/work/join.ts';
+import { deriveUnits } from '../../../daemon/lib/work/units.ts';
+import { workMergeIdOf } from '../../../contract/work-trains.ts';
 import { PROJECT, OTHER_PROJECT } from '../../support/board.ts';
 
 const task = (id: string, files: string[] = [], over: Partial<JoinTask> = {}): JoinTask => ({
@@ -14,7 +16,8 @@ const task = (id: string, files: string[] = [], over: Partial<JoinTask> = {}): J
   ...over,
 });
 const trains: JoinTrains = {
-  positions: (_tasks, units) => new Map(units.map(unit => [unit.id, `train-${unit.tasks.length}`])),
+  positions: tasks =>
+    new Map(deriveUnits(tasks).map(unit => [workMergeIdOf(unit.tasks[0] as string), `train-${unit.tasks.length}`])),
 };
 const input = (tasks: JoinTask[], over: Partial<JoinInput> = {}): JoinInput => ({
   intent: 'F3',
@@ -84,7 +87,7 @@ describe('a shaped intent joining the graph', () => {
     expect(report.clashes).toEqual([{ task: 'F3', on: 'F1', ours: 'src', theirs: 'src/a.ts' }]);
     expect(report.waits).toEqual([{ task: 'F3', on: 'F1', reason: 'file' }]);
     expect(report.units[0]?.tasks).toEqual(['F1', 'F3']);
-    expect(report.trains).toEqual([{ unit: 'unit-F1', before: 'train-1', after: 'train-2' }]);
+    expect(report.trains).toEqual([{ group: 'merge-F1', before: 'train-1', after: 'train-2' }]);
     expect(ask).toEqual(before);
   });
   test('should retain existing eligible work even when its shaping record is incomplete', () => {
@@ -104,7 +107,7 @@ describe('a shaped intent joining the graph', () => {
     expect(report.units.map(unit => unit.id)).toEqual(['unit-F3']);
     expect(report.clashes).toEqual([]);
     expect(report.waits).toEqual([]);
-    expect(report.trains).toEqual([{ unit: 'unit-F3', before: null, after: 'train-1' }]);
+    expect(report.trains).toEqual([{ group: 'merge-F3', before: null, after: 'train-1' }]);
   });
   test('should refuse the entire intent before deriving anything when a member is missing or unshaped', () => {
     // Arrange + Act
@@ -138,8 +141,8 @@ describe('a shaped intent joining the graph', () => {
     expect(report.waits).toEqual([]);
     expect(report.clashes).toHaveLength(1);
     expect(report.trains).toEqual([
-      { unit: 'unit-F1', before: 'train-1', after: null },
-      { unit: 'unit-F3', before: null, after: 'train-1' },
+      { group: 'merge-F1', before: 'train-1', after: null },
+      { group: 'merge-F3', before: null, after: 'train-1' },
     ]);
   });
   test('should accept a lead or owner mark without overlap, ignore invalid marks and deduplicate a victim', () => {
