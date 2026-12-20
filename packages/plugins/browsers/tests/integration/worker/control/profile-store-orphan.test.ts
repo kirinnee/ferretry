@@ -132,6 +132,45 @@ describe('BrowserProfileStore orphaned Chrome', () => {
     should(alive(orphan)).be.true();
   });
 
+  it('should stop it at boot, before anybody opens the identity, and free the lease', async () => {
+    let running = true;
+    const at: { profile?: string } = {};
+    const table = simulatedTable(
+      () =>
+        running && at.profile !== undefined
+          ? { startedAt: 'boot:100', args: ['chrome', `--user-data-dir=${at.profile}`] }
+          : undefined,
+      () => {
+        running = false;
+      },
+    );
+    const subject = await store(table.orphans);
+    should(await subject.clearDeadOwners()).deepEqual([]);
+    at.profile = subject.paths('agent').profile;
+    await leftBehindByFerretry(subject, idleProcess('--anything'));
+
+    should(await subject.clearDeadOwners()).deepEqual([]);
+
+    should(table.signals).deepEqual(['SIGTERM']);
+    should(await Bun.file(subject.paths('agent').leaseFile).exists()).be.false();
+  });
+
+  it('should leave a live daemon’s browser alone at boot, and say why for one it cannot prove is ours', async () => {
+    const table = simulatedTable(() => ({ startedAt: 'boot:1', args: [] }));
+    const subject = await store(table.orphans);
+    const held = await subject.acquire('work', { sessionId: 'live' });
+    await held.updateChromePid(process.pid);
+    const unproven = idleProcess();
+    await leftBehind(subject, unproven);
+
+    should(await subject.clearDeadOwners()).deepEqual([
+      `browser profile "agent" has a live orphaned Chrome pid ${unproven}`,
+    ]);
+
+    should(table.signals).deepEqual([]);
+    should(await Bun.file(subject.paths('work').leaseFile).exists()).be.true();
+  });
+
   it('should record the start time of the process seen at the spawn, before any awaited file work', async () => {
     // Arrange: the pid answers as the launched Chrome on the first read and as a replacement on every later one.
     let reads = 0;

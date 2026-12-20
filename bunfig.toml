@@ -1,0 +1,4 @@
+[test]
+# A `bun test` that names no tier's config still leaves nothing running when it is killed (scripts/test/leak-watch.ts).
+# Every tier has its own file (`bunfig.<tier>.toml`), which replaces this one.
+preload = ["./scripts/test/run-guard.ts"]

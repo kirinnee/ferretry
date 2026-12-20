@@ -389,6 +389,27 @@ identities:
   to there, your agents can use. Use an incognito page (its own throwaway cookies) for anything they
   should not.
 
+## When a browser ends
+
+No browser outlives what it was started for:
+
+| What ends                          | What happens                                                                                                                        |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| A ferret stops, or is archived     | Every page it holds is closed. Chrome itself is shared, so it goes when idle (15 minutes) or when the daemon stops.                 |
+| The daemon stops                   | It closes every Chrome, the private screens and the sign-in window.                                                                 |
+| The daemon is **killed**           | A watcher beside each of them sees within 2 seconds that the daemon is gone, asks the program to end, and kills it 5 seconds later. |
+| The daemon **and** the watcher are | The next daemon start ends a Chrome that the profile's lease proves is ours (its pid, start time and profile folder).               |
+
+The watcher works the same on Linux and macOS (`packages/plugins/browsers/daemon/worker/tied-command.ts`). A browser a ferret
+starts itself, in its own shell, is ended by Terminals with the rest of that ferret's processes.
+
+**Not covered:**
+
+- On **macOS** the next start cannot prove whose a leftover Chrome is (there is no `/proc`), so it leaves it running and the
+  daemon's log says so.
+- A private screen (Xvfb) or VNC left by a kill that also took its watcher is not found by the next start. The VNC ends by itself
+  when its sign-in time runs out.
+
 ## Loopback ports
 
 The agent browser's DevTools port, the proxy sign-in relay and the sign-in window's screen share are

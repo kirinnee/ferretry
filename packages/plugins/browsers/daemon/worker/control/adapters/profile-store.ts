@@ -1,5 +1,5 @@
 import { constants, readFileSync } from 'node:fs';
-import { chmod, link, lstat, mkdir, open, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -285,30 +285,56 @@ export class BrowserProfileStore implements BrowserProfilePort {
           `browser profile "${paths.identity}" is leased by session ${current.sessionId}`,
         );
       }
-      // The owning daemon is gone. A Chrome it named is only ever stopped when the lease's own launch record (pid AND
-      // start time) proves Ferretry started that very process; a recycled pid is cleared without a signal, and
-      // anything unproven or unreadable is refused.
-      let chromeCleared: number | undefined;
-      if (current.chromePid && this.isProcessAlive(current.chromePid)) {
-        const outcome = await clearRecordedChrome(
-          this.orphans,
-          {
-            pid: current.chromePid,
-            ...(current.chromeStartedAt === undefined ? {} : { startedAt: current.chromeStartedAt }),
-          },
-          paths.profile,
-        );
-        if (outcome === 'refused') {
-          throw new BrowserProfileBusyError(
-            'chrome',
-            `browser profile "${paths.identity}" has a live orphaned Chrome pid ${current.chromePid}`,
-          );
-        }
-        chromeCleared = current.chromePid;
-      }
-      await this.reclaimDeadLease(paths, current, chromeCleared);
+      await this.clearDeadOwner(paths, current);
       recoveredDeadOwner = true;
     }
+  }
+
+  /**
+   * Boot: ends the Chrome of every lease whose daemon is gone and frees that lease, so a browser an earlier daemon left
+   * behind does not run until somebody next opens its identity. Says why for each one it had to leave.
+   */
+  async clearDeadOwners(): Promise<readonly string[]> {
+    const left: string[] = [];
+    for (const name of await readdir(this.browserDirectory).catch(() => [])) {
+      const stem = /^profile(?:\.(.+))?\.lock$/u.exec(name);
+      if (stem === null) continue;
+      try {
+        const paths = this.paths(stem[1] ?? DEFAULT_BROWSER_IDENTITY);
+        const current = await this.readLease(paths);
+        if (current !== undefined && !this.isProcessAlive(current.daemonPid)) await this.clearDeadOwner(paths, current);
+      } catch (error) {
+        left.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    return left;
+  }
+
+  /**
+   * The owning daemon is gone. A Chrome it named is only ever stopped when the lease's own launch record (pid AND
+   * start time) proves Ferretry started that very process; a recycled pid is cleared without a signal, and
+   * anything unproven or unreadable is refused.
+   */
+  private async clearDeadOwner(paths: IdentityPaths, current: BrowserProfileLeaseRecord): Promise<void> {
+    let chromeCleared: number | undefined;
+    if (current.chromePid && this.isProcessAlive(current.chromePid)) {
+      const outcome = await clearRecordedChrome(
+        this.orphans,
+        {
+          pid: current.chromePid,
+          ...(current.chromeStartedAt === undefined ? {} : { startedAt: current.chromeStartedAt }),
+        },
+        paths.profile,
+      );
+      if (outcome === 'refused') {
+        throw new BrowserProfileBusyError(
+          'chrome',
+          `browser profile "${paths.identity}" has a live orphaned Chrome pid ${current.chromePid}`,
+        );
+      }
+      chromeCleared = current.chromePid;
+    }
+    await this.reclaimDeadLease(paths, current, chromeCleared);
   }
 
   /** When this identity's profile folder last changed (Chrome adds and removes its lock files at launch and at exit), `undefined` when it has no folder yet. */

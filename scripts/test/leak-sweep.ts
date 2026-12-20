@@ -16,10 +16,15 @@
  * process is reported only if it is still running after {@link GRACE_MS}; then it is sent SIGTERM, and
  * SIGKILL if it outlives that too.
  *
- * Usage: `leak-sweep.ts [--fail-on-leak] [--exit-status <status>] <root>` — prints one line per process
+ * AFTER A KILL (`--owner-gone`, only `leak-watch.ts` passes it) nothing is still being torn down and nobody reads a
+ * verdict, so two weaker marks count too: a browser whose profile lies under the root (a daemon gives its Chrome an
+ * environment of its own), and, where there is no `/proc`, a browser, tmux, Bun, Node or daemon whose command line names a file under it.
+ *
+ * Usage: `leak-sweep.ts [--fail-on-leak] [--owner-gone] [--exit-status <status>] <root>` — prints one line per process
  * it kills, exits 1 with `--fail-on-leak` when it killed any and the command itself had passed.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { deathSignal } from './tmux-sweep.ts';
 
 /** How long a straggler may take to end on its own before it counts as leaked. */
@@ -56,6 +61,51 @@ export function processesUnder(root: string, ancestors: ReadonlySet<number>, rea
     found.push({ pid, args: args === '' ? '(no command line)' : args });
   }
   return found;
+}
+
+/** A process as the weaker marks read it: its program's name, and its arguments. */
+export interface CommandLine {
+  readonly pid: number;
+  readonly program: string;
+  readonly words: readonly string[];
+}
+
+/** What a run leaves behind where there is no `/proc`: never a shell, an editor or an agent that only mentions a path. */
+const LEFT_BEHIND = /chrom|^tmux|^bun$|^node$|^fyd/iu;
+
+/**
+ * Whether a command line belongs to the run at `root`. `exact` words are the real argument list (Linux), where a browser
+ * is known by the one argument that IS its profile: a shell whose script merely quotes such a path has it inside a
+ * longer argument and is left alone. Elsewhere the words are a split line, so the program must be one a run starts.
+ */
+export function namesRoot(line: CommandLine, root: string, exact: boolean): boolean {
+  // By the root's own name: macOS writes `/tmp` as `/private/tmp` in some of them.
+  const name = `/${basename(root)}/`;
+  return exact
+    ? line.words.some(word => word.startsWith('--user-data-dir=/') && !/\s/u.test(word) && word.includes(name))
+    : LEFT_BEHIND.test(line.program) && line.words.some(word => word.includes(name));
+}
+
+function commandLines(procfs: boolean): readonly CommandLine[] {
+  if (procfs)
+    return readdirSync('/proc')
+      .filter(entry => /^\d+$/u.test(entry))
+      .map(entry => {
+        const words = (read(`/proc/${entry}/cmdline`) ?? '').split('\0');
+        return { pid: Number(entry), program: basename(words[0] ?? ''), words };
+      });
+  const ps = (...args: string[]) =>
+    Bun.spawnSync(['/bin/ps', ...args], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
+  // The names first, one per line; an argument may hold a line break, so each command line is asked for on its own.
+  return ps('-A', '-o', 'pid=,comm=')
+    .split('\n')
+    .flatMap(row => {
+      const [, pid, program] = /^\s*(\d+)\s+(.*)$/u.exec(row) ?? [];
+      if (pid === undefined || program === undefined || !LEFT_BEHIND.test(basename(program))) return [];
+      return [
+        { pid: Number(pid), program: basename(program), words: ps('-ww', '-o', 'args=', '-p', pid).split(/\s+/u) },
+      ];
+    });
 }
 
 /** This process and every ancestor: the sweep, `swept.sh` and whatever started it. */
@@ -99,12 +149,17 @@ async function main(args: readonly string[]): Promise<number> {
   const failOnLeak = args.includes('--fail-on-leak');
   const statusAt = args.indexOf('--exit-status');
   const exitStatus = statusAt === -1 ? undefined : Number(args[statusAt + 1]);
+  const ownerGone = args.includes('--owner-gone');
   const roots = args.filter(
-    (arg, index) => arg !== '--fail-on-leak' && index !== statusAt && (statusAt === -1 || index !== statusAt + 1),
+    (arg, index) =>
+      arg !== '--fail-on-leak' &&
+      arg !== '--owner-gone' &&
+      index !== statusAt &&
+      (statusAt === -1 || index !== statusAt + 1),
   );
   const root = roots[0];
   if (roots.length !== 1 || root === undefined) {
-    console.error('usage: leak-sweep.ts [--fail-on-leak] [--exit-status <status>] <root>');
+    console.error('usage: leak-sweep.ts [--fail-on-leak] [--owner-gone] [--exit-status <status>] <root>');
     return 2;
   }
   // Only ever a run root swept.sh made: a marker that matched a shared TMPDIR could name a sibling's work.
@@ -112,11 +167,19 @@ async function main(args: readonly string[]): Promise<number> {
     console.error(`❌ ${root} is not a run root made by swept.sh — nothing was killed`);
     return 2;
   }
-  if (!existsSync('/proc/self/environ')) {
+  const procfs = existsSync('/proc/self/environ');
+  if (!procfs && !ownerGone) {
     console.error(`⏭️  process leak sweep skipped: no /proc on ${process.platform} (tmux-sweep.ts still ran)`);
     return 0;
   }
-  let leaked = processesUnder(root, ancestorsOfSelf());
+  const ancestors = ancestorsOfSelf();
+  const marked = procfs ? processesUnder(root, ancestors) : [];
+  const named = ownerGone
+    ? commandLines(procfs)
+        .filter(line => !ancestors.has(line.pid) && namesRoot(line, root, procfs))
+        .map(line => ({ pid: line.pid, args: line.words.join(' ') }))
+    : [];
+  let leaked = [...marked, ...named.filter(row => !marked.some(each => each.pid === row.pid))];
   if (leaked.length === 0) return 0;
   await settle(
     leaked.map(row => row.pid),

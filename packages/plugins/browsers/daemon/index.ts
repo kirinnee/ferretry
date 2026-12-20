@@ -72,6 +72,8 @@ import type { StartWorker } from './worker/client.ts';
 import { machineRefusal, NodeSessionBrowserLauncher, type MachineState } from './worker/launcher.ts';
 import { engineFor } from './worker/engine.ts';
 import { workerCommand } from './worker/program.ts';
+import { tiedSpawn } from './worker/tied-command.ts';
+import { keepsNoPages } from './pages/ended.ts';
 
 /** Whether `browsers.yaml` holds this identity among its OWN entries: a name every object inherits (`constructor`, `toString`) is none. */
 function isConfiguredIdentity(config: BrowsersConfig | undefined, identity: string): boolean {
@@ -129,9 +131,11 @@ export function buildBrowsers(
   const config = (): BrowsersConfig | undefined =>
     kernel.config.file(manifest.data.config[0] as ConfigFileDef<BrowsersConfig>);
   const which = (name: string) => () => host.which(name);
+  // Every long-lived child (Chrome, the private display, the VNC, the worker) ends with this daemon, however it dies.
+  const spawn = tiedSpawn(kernel.spawn, host.pid);
   // The sign-in window's and the private display's processes and time: kernel.spawn and the kernel clock.
   const processes = {
-    spawn: kernel.spawn,
+    spawn,
     clock: kernel.clock,
     platform: host.platform,
     environment: host.environment,
@@ -156,7 +160,7 @@ export function buildBrowsers(
   const command = workerCommand(host.workerProgram(), host.which('node'));
   const startWorker: StartWorker = (args, env) => {
     if ('refused' in command) throw new Error(command.refused);
-    return kernel.spawn.start(command.program, [...command.args, ...args], { env });
+    return spawn.start(command.program, [...command.args, ...args], { env });
   };
   // Who holds a loopback port, proved from the kernel's `/proc` reads (`kernel.hostFacts`).
   // Only closures over the five reads the prover makes, so the object it holds cannot be cast back to the whole port.
@@ -187,7 +191,7 @@ export function buildBrowsers(
     new NodeSessionBrowserLauncher(
       profile,
       startWorker,
-      { clock: kernel.clock, spawn: kernel.spawn, fetch: kernel.fetch, host },
+      { clock: kernel.clock, spawn, fetch: kernel.fetch, host },
       host.environment,
       undefined,
       {
@@ -517,6 +521,15 @@ export function buildBrowsers(
       }),
   });
 
+  // A Chrome the last daemon left behind is ended now, not when somebody next opens that identity.
+  if (seams.launcher === undefined)
+    void profile.clearDeadOwners().then(
+      left => {
+        for (const reason of left) kernel.log.warn('a browser left by an earlier daemon was not cleared', { reason });
+      },
+      () => kernel.log.warn('the browsers left by an earlier daemon could not be read'),
+    );
+
   kernel.lifecycle.onStop(async () => {
     cancelStealthAudit();
     await pages.closeAll().catch(() => undefined);
@@ -598,6 +611,9 @@ export function buildBrowsers(
       'input.targets:page': target.adapter,
       'reference.catalog:%browser': new BrowsersReferenceMenu(pages, kernel.redaction),
       // What a launch says about stealth: FY_BROWSER_STEALTH is 1 only while the machine switch is on in effect.
+      'ferret.changed': async payload => {
+        if (keepsNoPages(payload)) await pages.releaseSession(payload.ferret);
+      },
       'launch.parts': () => [{ id: 'browsers', item: browserLaunchPart(config) }],
     },
   };

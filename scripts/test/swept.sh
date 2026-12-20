@@ -14,6 +14,9 @@ set -euo pipefail
 # on 2026-10-19 the dev box held 92 of them and three ran the owner's real Claude Code. A sweep that
 # only cleaned up would hide the fixture that leaked, so a leak is a red run that names the socket.
 #
+# A RUN THAT IS KILLED IS SWEPT TOO. The trap below cannot run on SIGKILL, so `scripts/test/leak-watch.ts` leaves a
+# watcher outside this run that sweeps and deletes the root once this process is gone.
+#
 # SEALED. Nothing about the machine or the session that started the run reaches it. An agent's pane
 # carries the live daemon's FY_HOME, a TMUX naming the server every agent runs under, and the rest of
 # its session's FY_* switches; a developer's shell carries their own FY_URL or FY_CLAUDE_BIN; and HOME
@@ -81,6 +84,8 @@ for path in "${FY_HOME:-}" "${tmux_socket%%,*}" "${HOME:-}/.${product}"; do
   if [[ ${path} == /* ]]; then protected="${protected:+${protected}:}${path}"; fi
 done
 export FY_TEST_PROTECTED_PATHS="${protected}"
+# Before TMPDIR names the root: the watcher is not one of the run's own processes.
+bun "${root_dir}/scripts/test/leak-watch.ts" "$$" "${run_tmp}"
 
 # The FY_* a test run may inherit: the offline switches scripts/ci/test.sh sets, and the knobs this
 # repository's own CI and test scripts pass down. Anything else is somebody's session or machine.

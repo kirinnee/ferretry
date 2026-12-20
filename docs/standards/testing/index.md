@@ -805,6 +805,15 @@ by name against the host `PATH`. Three rules now hold, and each has a mechanism 
   control client detaches a moment AFTER it, so the fixture also waits until no client of the socket is
   left before `kill-server` (a client still there after 10 s is killed and named)
   (`packages/cli/tests/integration/support/supervised-daemon-teardown.ts` owns that order).
+- **A killed run is swept too.** `SIGKILL` runs no teardown, so a test process that is killed used to leave its Chrome,
+  tmux servers and daemons running for days. `scripts/test/leak-watch.ts` keeps a watcher outside each run: once the run's
+  owner is gone it ends every process that has the run root as its `TMPDIR` (or a browser profile or tmux socket under it).
+  `swept.sh` starts one for its root, and `scripts/test/run-guard.ts`, preloaded by every `bunfig*.toml`, gives a bare
+  `bun test` a root and a watcher of its own. If the watcher was killed as well, the next run on that machine sweeps the root.
+  So a fixture needs nothing extra to be safe from a kill; it still ends what it starts in `afterAll`/`finally`.
+  Two gaps. In a **bare** `bun test`, a child from `Bun.spawn` with no `env` gets the environment Bun started with, not the
+  run's root: pass `env: { ...process.env }`. On **macOS** only browsers, tmux, Bun, Node and daemons whose command line names
+  the root are found.
 - **A silent run is killed and described.** `scripts/ci/test.sh` runs the unit and integration
   `bun test` under `scripts/test/stall-watch.ts`. If the run prints nothing for
   `FY_TEST_STALL_SECONDS` (default 300), a test is wedged or the finished run is not exiting. A test
