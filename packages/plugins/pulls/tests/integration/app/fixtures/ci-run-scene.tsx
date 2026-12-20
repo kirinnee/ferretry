@@ -31,6 +31,7 @@ const longRun = (): CiRun => ({
   name: LONG('R'),
   jobs: FAILED_RUN.jobs.map(job => ({
     ...job,
+    url: `https://github.com/octo/hello/actions/runs/9001/job/${String(job.id)}`,
     name: job.status === 'failed' ? LONG('J') : job.name,
     steps: job.steps.map(step => (step.status === 'failed' ? { ...step, name: LONG('S') } : step)),
   })),
