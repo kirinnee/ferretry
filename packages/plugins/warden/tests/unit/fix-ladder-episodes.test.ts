@@ -251,9 +251,10 @@ test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'ga
   async kind => {
     const { w, ports } = world();
     w.state = { interrupted: { f: { ...pressed } }, ladderRestarts: { f: [AT, AT, AT] } };
-    if (kind === 'restart-launch') w.state.interrupted = { f: { ...pressed, phase: 'restart-requested' } };
-    if (kind === 'stop-ended') w.state.interrupted = { f: { ...pressed, phase: 'stop-requested' } };
-    if (kind === 'lead') w.state.interrupted = { f: { ...pressed, phase: 'stopped' } };
+    if (kind === 'restart-launch')
+      w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'restart-requested' } } };
+    if (kind === 'stop-ended') w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'stop-requested' } } };
+    if (kind === 'lead') w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'stopped' } } };
     if (kind === 'first-launch') w.state = {};
     if (kind.endsWith('launch'))
       ports.launch = async () => {
