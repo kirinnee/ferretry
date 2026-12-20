@@ -27,6 +27,18 @@ const program = 'export default { word: "tails", build: async () => ({ refused: 
 const half = 'export const x = { half: "tail", plugin: "alpha", translator: {} };\n';
 
 describe('hosted registry', () => {
+  test('two packages that name one program word are refused, naming both', async () => {
+    const f = ws({ 'tail/hosted.ts': program }, { 'tail/hosted.ts': program });
+    const model = await buildModel(f.root, false);
+    expect(() => hostedRegistry(model)).toThrow(/"tails".*alpha.*beta|"tails".*beta.*alpha/su);
+  });
+
+  test('different words are each listed', async () => {
+    const f = ws({ 'tail/hosted.ts': program }, { 'tail/hosted.ts': program.replace('tails', 'work') });
+    const text = hostedRegistry(await buildModel(f.root, false));
+    expect(text.match(/hosted\.ts'/g)).toHaveLength(2);
+  });
+
   test('lists a hosted program and a tail half by the file that holds them, and nothing else in the folder', async () => {
     const f = ws({ 'tail/hosted.ts': program, 'tail/index.ts': half, 'tail/lib/other.ts': 'export {};\n' }, {});
     const text = hostedRegistry(await buildModel(f.root, false));

@@ -864,11 +864,22 @@ export function hostedRegistry(model: Model): string {
   const out = join(model.ws.root, GENERATED.hosted);
   const programs: { readonly name: string; readonly line: string }[] = [];
   const halves: { readonly name: string; readonly line: string }[] = [];
+  const words = new Map<string, string>();
   for (const id of startOrder(model)) {
     const pkg = model.ws.byId(id);
     if (pkg === undefined) continue;
     const program = join(pkg.dir, 'tail', 'hosted.ts');
     if (existsSync(program)) {
+      // The word is the program's name on the command line (`fyd tails`): two programs with one word could not both be started.
+      const word = /\bword:\s*(['"`])([^'"`]+)\1/u.exec(readFileSync(program, 'utf8'))?.[2];
+      if (word !== undefined) {
+        const taken = words.get(word);
+        if (taken !== undefined)
+          throw new Error(
+            `two packages name the hosted program word "${word}": ${taken} and ${id}; a word names one program`,
+          );
+        words.set(word, id);
+      }
       const name = ident('hosted', id);
       programs.push({ name, line: `import ${name} from '${importPath(out, program)}';` });
     }
