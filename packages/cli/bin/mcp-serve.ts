@@ -27,6 +27,7 @@ import { toolSurfaces } from '../src/lib/entry/tool-door.ts';
 import { EXIT, reportFailure, ShellError } from '../src/lib/errors.ts';
 import { resolveHome } from '../src/lib/home.ts';
 import { lazyClient } from '../src/lib/lazy-client.ts';
+import { withToolAnswers } from '../src/lib/tool-answers.ts';
 
 /** The plugin whose half this is: the id the guard checks first, with the tool's own owner. */
 const SERVE_PLUGIN = 'mcp';
@@ -92,7 +93,7 @@ export async function execute(argv: readonly string[]): Promise<number> {
     const serveTools = await serveHalf.load();
     const liveness = new RunRecordDaemonHealth(addressing.baseUrl);
     const code = await serveTools({
-      client: lazyClient(deps, SERVE_PLUGIN, surfaces, paned),
+      client: withToolAnswers(lazyClient(deps, SERVE_PLUGIN, surfaces, paned)),
       io,
       stdin: () => Bun.stdin.stream(),
       version: serveHalf.version,
