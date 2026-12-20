@@ -38,7 +38,7 @@ describe('reads of the same file, in a fold', () => {
       ['k-one', 2, 4_000],
       ['k-two', 1, 2_000],
     ]);
-    expect(rows[0]?.turns).toEqual([1, 1]);
+    expect(rows[0]?.reads.map(read => read.turn)).toEqual([1, 1]);
   });
 
   test('a read after a compaction starts over: the earlier result is gone from the context', () => {
@@ -71,7 +71,7 @@ describe('reads of the same file, in a fold', () => {
     expect(forked.big).toEqual([]);
   });
 
-  test('a shell command, a search or a fetch is never a repeated read, and a call with no key names no file', () => {
+  test('a shell command or a fetch the reader did not prove a read, and a call with no key, is never a repeated read', () => {
     const fold = foldOf([
       call(1, 'a', 'Bash', 'git', 80, 'k1'),
       result(2, 'a', BYTES),
@@ -108,7 +108,129 @@ describe('reads of the same file, in a fold', () => {
       result(n * 2 + 1, `c${String(n)}`, 400),
     ]).flat();
     foldEvents(fold, events, CATALOG);
-    expect(Object.values(fold.reads)[0]?.turns).toHaveLength(KEPT_READ_TURNS);
+    expect(Object.values(fold.reads)[0]?.reads).toHaveLength(KEPT_READ_TURNS);
+  });
+});
+
+describe('what counts as a repeated read', () => {
+  const reads = (events: Parameters<typeof foldOf>[0]) => Object.values(foldOf(events).reads);
+
+  test('two sections of one file are two reads; the same section twice is a repeat', () => {
+    const split = foldOf([
+      call(1, 'a', 'Read', 'big.ts', 80, 'k-0-200', { file: 'big' }),
+      result(2, 'a', BYTES),
+      call(3, 'b', 'Read', 'big.ts', 80, 'k-200-400', { file: 'big' }),
+      result(4, 'b', BYTES),
+    ]);
+    expect(Object.values(split.reads).map(row => row.count)).toEqual([1, 1]);
+    expect(repeatsOf([{ id: id('lead'), fold: split }])).toMatchObject({ repeats: [], repeatsTotal: 0, avoidable: 0 });
+    const same = foldOf([
+      call(1, 'a', 'Read', 'big.ts', 80, 'k-0-200', { file: 'big' }),
+      result(2, 'a', BYTES),
+      call(3, 'b', 'Read', 'big.ts', 80, 'k-0-200', { file: 'big' }),
+      result(4, 'b', BYTES),
+    ]);
+    expect(repeatsOf([{ id: id('lead'), fold: same }])).toMatchObject({
+      repeatsTotal: 1,
+      avoidable: 2_000,
+      repeats: [expect.objectContaining({ kind: 'file', times: 2 })],
+    });
+  });
+
+  test('a read of another part of a file still touches the large result of the file', () => {
+    const fold = foldOf([
+      call(1, 'a', 'Read', 'big.ts', 80, 'k-0-200', { file: 'big' }),
+      result(2, 'a', BYTES),
+      call(3, 'b', 'Read', 'big.ts', 80, 'k-200-400', { file: 'big' }),
+    ]);
+    expect(fold.big.map(big => [big.key, big.file, big.touched])).toEqual([['k-0-200', 'big', true]]);
+  });
+
+  test('a failed read is no read: a retry after it is not a repeat, and the failure is never avoidable', () => {
+    expect(
+      reads([
+        call(1, 'a', 'Read', 'f.ts', 80, 'k'),
+        result(2, 'a', 200, true),
+        call(3, 'b', 'Read', 'f.ts', 80, 'k'),
+        result(4, 'b', BYTES),
+      ]).map(row => row.count),
+    ).toEqual([1]);
+    const retried = foldOf([
+      call(1, 'a', 'Read', 'f.ts', 80, 'k'),
+      result(2, 'a', BYTES, true),
+      call(3, 'b', 'Read', 'f.ts', 80, 'k'),
+      result(4, 'b', BYTES, true),
+      call(5, 'c', 'Read', 'f.ts', 80, 'k'),
+      result(6, 'c', BYTES),
+      call(7, 'd', 'Read', 'f.ts', 80, 'k'),
+      result(8, 'd', BYTES),
+    ]);
+    // Two failures and two successes: the one repeat is of a read that worked.
+    expect(repeatsOf([{ id: id('lead'), fold: retried }])).toMatchObject({
+      repeatsTotal: 1,
+      avoidable: 2_000,
+      earnedTotal: 1,
+    });
+    expect(Object.values(retried.reads)[0]).toMatchObject({ count: 2, tokens: 4_000 });
+    expect(foldOf([call(1, 'a', 'Read', 'f.ts', 80, 'k'), result(2, 'a', BYTES, true)]).big).toEqual([]);
+  });
+
+  test('a URL fetch or a command the reader proved read-only repeats; a command it did not prove never does', () => {
+    const fold = foldOf([
+      call(1, 'a', 'WebFetch', undefined, 80, 'ku', { access: 'url' }),
+      result(2, 'a', BYTES),
+      call(3, 'b', 'WebFetch', undefined, 80, 'ku', { access: 'url' }),
+      result(4, 'b', BYTES),
+      call(5, 'c', 'Bash', 'rg', 80, 'kc', { access: 'command' }),
+      result(6, 'c', BYTES),
+      call(7, 'd', 'Bash', 'rg', 80, 'kc', { access: 'command' }),
+      result(8, 'd', BYTES),
+      call(9, 'e', 'Bash', 'rm', 80, 'kd'),
+      result(10, 'e', BYTES),
+      call(11, 'f', 'Bash', 'rm', 80, 'kd'),
+      result(12, 'f', BYTES),
+    ]);
+    expect(Object.values(fold.reads).map(row => [row.kind, row.count])).toEqual([
+      ['url', 2],
+      ['command', 2],
+    ]);
+    const answer = repeatsOf([{ id: id('lead'), fold }]);
+    expect(answer.repeats.map(repeat => [repeat.kind, repeat.label])).toEqual([
+      ['command', 'Bash rg'],
+      ['url', 'WebFetch'],
+    ]);
+    expect(answer.avoidable).toBe(4_000);
+    // Neither is a file, so neither is a "large file read nothing touched".
+    expect(fold.big).toEqual([]);
+  });
+
+  test('the evidence is the reads that earned the estimate, largest repeat first; other ferrets and compactions earn nothing', () => {
+    const twice = (key: string, bytes: number, from: number) => [
+      call(from, `${key}a`, 'Read', key, 80, key),
+      result(from + 1, `${key}a`, bytes),
+      call(from + 2, `${key}b`, 'Read', key, 80, key),
+      result(from + 3, `${key}b`, bytes),
+    ];
+    const lead = foldOf([...twice('small.ts', 4_000, 1), ...twice('large.ts', 40_000, 10)]);
+    const other = foldOf([
+      call(1, 'x', 'Read', 'large.ts', 80, 'large.ts'),
+      result(2, 'x', 40_000),
+      compaction(3, { trigger: 'auto', tokensBefore: 90_000, tokensAfter: 5_000 }),
+      call(4, 'y', 'Read', 'large.ts', 80, 'large.ts'),
+      result(5, 'y', 40_000),
+    ]);
+    const answer = repeatsOf([
+      { id: id('lead'), fold: lead },
+      { id: id('helper'), fold: other },
+    ]);
+    // The large file is the dearest repeat by "extra" (it was read by two ferrets) but its avoidable part is the lead's alone.
+    expect(answer.earnedTotal).toBe(2);
+    expect(answer.earned.map(item => [String(item.ferret), item.tokens?.tokens])).toEqual([
+      ['lead', 10_000],
+      ['lead', 1_000],
+    ]);
+    expect(answer.earned[0]?.detail).toContain('Read large.ts read again');
+    expect(answer.earned.every(item => item.ferret === 'lead')).toBe(true);
   });
 });
 

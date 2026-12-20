@@ -44,6 +44,7 @@ const assemble = (members: readonly Folded[], partial: Parameters<typeof assembl
       ferret: id('lead'),
       harness: 'claude-code',
       fold: undefined,
+      status: 'read',
       launch: undefined,
       why: 'No launch record',
     }),

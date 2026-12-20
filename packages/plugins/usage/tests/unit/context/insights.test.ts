@@ -21,14 +21,23 @@ const turn = (n: number, missReason: NonNullable<ContextTurn['miss']>['reason'] 
     n,
     miss: missReason === null ? null : { reason: missReason, detail: 'd', calls: 1, tokens },
   }) as unknown as ContextTurn;
-const NO_REPEATS: RepeatsAnswer = { repeats: [], repeatsTotal: 0, avoidable: 0, partial: false, unreferenced: [] };
-const fixed = (names: readonly [string, 'mcp' | 'skill'][]) => {
+const NO_REPEATS: RepeatsAnswer = {
+  repeats: [],
+  repeatsTotal: 0,
+  avoidable: 0,
+  partial: false,
+  unreferenced: [],
+  earned: [],
+  earnedTotal: 0,
+};
+const fixed = (names: readonly [string, 'mcp' | 'skill'][], status: 'read' | 'partial' | 'unreadable' = 'read') => {
   const fold = emptyFold();
   fold.firstContext = 1_000;
   return fixedLoadOf({
     ferret: id('lead'),
     harness: 'claude-code',
     fold,
+    status,
     launch: {
       at: instantFromEpochMs(0),
       entries: names.map(([name, kind]) => ({ kind, name, bytes: 100 })),
@@ -51,8 +60,18 @@ describe('insights', () => {
         ...NO_REPEATS,
         avoidable: 25_000,
         repeatsTotal: 2,
+        earned: [
+          {
+            ferret: id('lead'),
+            turn: 2,
+            detail: 'Read a.ts read again; first read at turn 1 and still in the context.',
+            tokens: { tokens: 12_000, estimated: true },
+          },
+        ],
+        earnedTotal: 17,
         repeats: [
           {
+            kind: 'file',
             label: 'Read a.ts',
             times: 3,
             ferrets: 1,
@@ -79,15 +98,72 @@ describe('insights', () => {
       savings: { tokens: 100_000, estimated: false },
       evidenceTotal: 2,
       evidence: [
-        { ferret: 'lead', turn: 1 },
-        { ferret: 'lead', turn: 2 },
+        { ferret: 'lead', turn: 1, detail: 'd', tokens: { tokens: 60_000, estimated: false } },
+        { ferret: 'lead', turn: 2, detail: 'd', tokens: { tokens: 40_000, estimated: false } },
       ],
     });
-    expect(answer[1]).toMatchObject({ savings: { tokens: 25_000, estimated: true }, evidence: [{ turn: 2 }] });
+    expect(answer[1]).toMatchObject({
+      savings: { tokens: 25_000, estimated: true },
+      evidence: [{ turn: 2, tokens: { tokens: 12_000, estimated: true } }],
+      evidenceTotal: 17,
+    });
     expect(answer[3]).toMatchObject({ savings: null, evidence: [] });
     expect(answer[3]?.detail).toContain('idle-a, idle-b');
     for (const insight of answer) expect(insight.rule.length).toBeGreaterThan(20);
   });
+
+  test('a repeat insight cites the reads that earned it, not the rows with the most extra tokens', () => {
+    const [one] = insightsOf({
+      turns: [],
+      turnsTotal: 0,
+      repeats: {
+        ...NO_REPEATS,
+        avoidable: 5_000,
+        repeatsTotal: 1,
+        earnedTotal: 1,
+        earned: [
+          {
+            ferret: id('lead'),
+            turn: 44,
+            detail: 'd',
+            tokens: { tokens: 5_000, estimated: true },
+          },
+        ],
+        repeats: [
+          {
+            kind: 'file',
+            label: 'Read other.ts',
+            times: 9,
+            ferrets: 4,
+            extra: { tokens: 90_000, estimated: true },
+            avoidable: { tokens: 0, estimated: true },
+            turns: [{ ferret: id('other'), turn: 3 }],
+          },
+        ],
+      },
+      fixedLoad: fixed([]),
+    });
+    expect(one?.evidence.map(item => `${item.ferret}#${String(item.turn)}`)).toEqual(['lead#44']);
+  });
+
+  test.each(['partial', 'unreadable'] as const)(
+    'no unused-tool suggestion rests on a transcript that was read %s',
+    status => {
+      const answer = insightsOf({
+        turns: [],
+        turnsTotal: 0,
+        repeats: NO_REPEATS,
+        fixedLoad: fixed(
+          [
+            ['idle-a', 'mcp'],
+            ['idle-skill', 'skill'],
+          ],
+          status,
+        ),
+      });
+      expect(answer).toEqual([]);
+    },
+  );
 
   test('a first call, a compaction and small savings start nothing; a cut turn list says so', () => {
     expect(
@@ -195,7 +271,11 @@ describe('the median of ended packs', () => {
     expect(ok.metrics.map(metric => metric.key)).toEqual(['inPerTurn', 'cacheHitPercent']);
     const none = Array.from(
       { length: 5 },
-      (): PackFigures => ({ inPerTurn: null, cacheHitPercent: null, costPerTurnUsdMicros: null }),
+      (): PackFigures => ({
+        inPerTurn: null,
+        cacheHitPercent: null,
+        costPerTurnUsdMicros: null,
+      }),
     );
     expect(compareOf(none, none[0] as PackFigures)).toMatchObject({ status: 'not-enough', packs: 5 });
   });

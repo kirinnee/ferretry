@@ -60,9 +60,13 @@ interface ContextToolCallEvent extends ContextEventPlace {
   /**
    * A keyed hash of what the call acted on, whole (a file path, a URL or a command line, masked first): two calls with
    * the same key acted on the same thing, within one ferret or across a pack. Opaque: it names no text and cannot be
-   * reversed. Absent when the call names nothing.
+   * reversed. For a read it includes the RANGE asked for (two sections of one file are two keys). Absent when the call names nothing.
    */
   readonly key?: string;
+  /** The same hash of the place alone, set only when the call named a range: every read of the same file shares it. */
+  readonly file?: string;
+  /** Set when running this call again is a repeated READ: a URL fetch, or a shell command that provably only reads. */
+  readonly access?: 'url' | 'command';
 }
 
 interface ContextToolResultEvent extends ContextEventPlace {

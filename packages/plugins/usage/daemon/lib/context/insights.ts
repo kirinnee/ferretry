@@ -1,4 +1,4 @@
-import type { ContextInsight, ContextRepeat, ContextTurn } from '../../../contract/index.ts';
+import type { ContextInsight, ContextTurn } from '../../../contract/index.ts';
 import type { RepeatsAnswer } from './repeats.ts';
 import type { ContextFixedLoad } from '../../../contract/index.ts';
 
@@ -34,20 +34,20 @@ const list = (names: readonly string[]): string =>
 
 function repeatInsight(answer: RepeatsAnswer): ContextInsight[] {
   if (answer.avoidable < MIN_REPEAT_SAVINGS) return [];
-  const evidence = answer.repeats.flatMap((repeat: ContextRepeat) => repeat.turns).slice(0, EVIDENCE_SHOWN);
   return [
     {
       id: 'repeat-read',
       kind: 'repeat-read',
-      title: `${String(answer.repeatsTotal)} ${answer.repeatsTotal === 1 ? 'file was' : 'files were'} read again in the same context`,
-      detail: `A read that repeats while the earlier one is still in the context adds the same file twice. ${answer.repeats
+      title: `${String(answer.repeatsTotal)} ${answer.repeatsTotal === 1 ? 'read was' : 'reads were'} repeated in the same context`,
+      detail: `A read that repeats while the earlier one is still in the context adds the same result twice. ${answer.repeats
         .slice(0, 3)
         .map(repeat => `${repeat.label} ×${String(repeat.times)}`)
         .join(', ')}.`,
       savings: { tokens: answer.avoidable, estimated: true },
-      evidence,
-      evidenceTotal: answer.repeats.reduce((sum, repeat) => sum + repeat.turns.length, 0),
-      rule: 'Read a file once per task and keep what you need from it; do not read the same file again unless it changed.',
+      // The reads that earned the figure, not the rows that merely added the most.
+      evidence: answer.earned.slice(0, EVIDENCE_SHOWN),
+      evidenceTotal: answer.earnedTotal,
+      rule: 'Read a file, a URL or a command output once per task and keep what you need from it; do not read it again unless it changed.',
     },
   ];
 }
@@ -55,7 +55,9 @@ function repeatInsight(answer: RepeatsAnswer): ContextInsight[] {
 function missInsights(turns: readonly ContextTurn[], total: number): ContextInsight[] {
   const out: ContextInsight[] = [];
   for (const reason of AVOIDABLE_MISSES) {
-    const hit = turns.filter(turn => turn.miss?.reason === reason);
+    const hit = turns
+      .filter(turn => turn.miss?.reason === reason)
+      .sort((a, b) => (b.miss?.tokens ?? 0) - (a.miss?.tokens ?? 0) || a.n - b.n);
     const tokens = hit.reduce((sum, turn) => sum + (turn.miss?.tokens ?? 0), 0);
     if (tokens < MIN_MISS_SAVINGS) continue;
     out.push({
@@ -66,7 +68,12 @@ function missInsights(turns: readonly ContextTurn[], total: number): ContextInsi
         total > turns.length ? `, counting only the newest ${String(turns.length)} of ${String(total)} turns` : ''
       }.`,
       savings: { tokens, estimated: false },
-      evidence: hit.slice(0, EVIDENCE_SHOWN).map(turn => ({ ferret: turn.ferret, turn: turn.n })),
+      evidence: hit.slice(0, EVIDENCE_SHOWN).map(turn => ({
+        ferret: turn.ferret,
+        turn: turn.n,
+        detail: (turn.miss?.detail ?? MISS_REASON_WORDS[reason]).slice(0, 300),
+        tokens: { tokens: turn.miss?.tokens ?? 0, estimated: false },
+      })),
       evidenceTotal: hit.length,
       rule: RULES[reason],
     });

@@ -526,3 +526,48 @@ describe('what a call acted on, as a key', () => {
     expect(page.events[1]).not.toHaveProperty('target');
   });
 });
+
+describe('which part of a place a call read, and whether a repeat is a repeated read', () => {
+  test('two sections of one file are two keys sharing one file hash; a whole-file read has no file hash', async () => {
+    const { page } = await projecting([
+      at({
+        kind: 'tool-call',
+        call: { id: 'a', name: 'Read', input: { file_path: '/p/big.ts', offset: 0, limit: 200 } },
+      }),
+      at({
+        kind: 'tool-call',
+        call: { id: 'b', name: 'Read', input: { file_path: '/p/big.ts', offset: 200, limit: 200 } },
+      }),
+      at({
+        kind: 'tool-call',
+        call: { id: 'c', name: 'Read', input: { file_path: '/p/big.ts', offset: 0, limit: 200 } },
+      }),
+      at({ kind: 'tool-call', call: { id: 'd', name: 'Read', input: { file_path: '/p/big.ts' } } }),
+      at({ kind: 'tool-call', call: { id: 'e', name: 'View', input: { path: '/p/big.ts', view_range: [1, 40] } } }),
+      at({ kind: 'tool-call', call: { id: 'f', name: 'View', input: { path: '/p/big.ts', range: 'a-b' } } }),
+    ]);
+    const calls = page.events as readonly { key?: string; file?: string }[];
+    expect(calls[0]?.key).not.toBe(calls[1]?.key);
+    expect(calls[2]?.key).toBe(calls[0]?.key);
+    expect(calls[0]?.file).toBe(calls[1]?.file);
+    expect(calls[3]?.file).toBeUndefined();
+    expect(calls[0]?.file).toBe(calls[3]?.key);
+    expect(calls[4]?.key).not.toBe(calls[3]?.key);
+    expect(calls[5]?.key).not.toBe(calls[4]?.key);
+    expect(JSON.stringify(page)).not.toContain('/p/big.ts');
+  });
+
+  test('a URL fetch and a provably read-only command are repeatable reads; a state-changing or doubtful command is not', async () => {
+    const { page } = await projecting([
+      at({ kind: 'tool-call', call: { id: 'a', name: 'WebFetch', input: { url: 'https://example.test/x' } } }),
+      at({ kind: 'tool-call', call: { id: 'b', name: 'Bash', input: { command: 'rg needle src' } } }),
+      at({ kind: 'tool-call', call: { id: 'c', name: 'Bash', input: { command: 'rm -rf build' } } }),
+      at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
+      at({ kind: 'tool-call', call: { id: 'e', name: 'exec_command', input: { cmd: ['bash', '-lc', 'git status'] } } }),
+      at({ kind: 'tool-call', call: { id: 'f', name: 'Read', input: { file_path: '/p/a.ts' } } }),
+      at({ kind: 'tool-call', call: { id: 'g', name: 'mcp__srv__run', input: { command: 'cat a.txt' } } }),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual(['url', 'command', undefined, undefined, 'command', undefined, undefined]);
+  });
+});

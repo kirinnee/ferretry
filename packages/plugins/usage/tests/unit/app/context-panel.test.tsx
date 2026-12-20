@@ -394,11 +394,43 @@ describe('usage#0 Context panel · fixed load', () => {
         'used · 41',
         'not recorded',
         '~21.2k',
+        'Codex',
       ])
         expect(fixed).toContain(part);
       expect(fixed).toContain('First request, measured');
       expect(fixed).toContain('31.0k');
       expect(fixed).toContain('16% of window');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says "unknown" where the evidence is partial and "not tracked" for a harness whose calls name no server', async () => {
+    const base = contextAnalysis();
+    const answer = contextAnalysis('pack', {
+      fixedLoad: {
+        ...base.fixedLoad,
+        rows: [
+          { kind: 'mcp', name: 'mobbin', size: null, use: 'unknown', calls: 0 },
+          { kind: 'mcp', name: 'ferretry', size: null, use: 'used', calls: null },
+          { kind: 'skill', name: 'cli-authoring', size: null, use: 'not-tracked', calls: 0 },
+          { kind: 'brief', name: 'Assigned task', size: null, use: 'not-tracked', calls: 0 },
+        ],
+      },
+    });
+    const { view } = await open(() => answer);
+    try {
+      const rows = [...view.container.querySelectorAll('[data-context-fixed] tbody tr')].map(row =>
+        text(row as HTMLElement),
+      );
+      expect(rows[0]).toContain('unknown');
+      expect(rows[0]).not.toContain('never used');
+      expect(rows[1]).toMatch(/used$/u);
+      expect(rows[2]).toContain('not tracked');
+      expect(rows[3]).not.toContain('not tracked');
+      expect(text(view.container.querySelector('[data-context-fixed]') as HTMLElement)).toContain(
+        'Codex’s calls do not name an MCP server or a skill',
+      );
     } finally {
       view.unmount();
     }
@@ -454,7 +486,7 @@ describe('usage#0 Context panel · repeats, large results and sub-ferrets', () =
     );
     try {
       expect(text(view.container.querySelector('[data-context-repeats]') as HTMLElement)).toContain(
-        'No file was read more than once among the reads tracked',
+        'Nothing was read more than once among the reads tracked',
       );
       const helpers = text(view.container.querySelector('[data-context-subferrets]') as HTMLElement);
       for (const part of ['tobi', '~9.1k', '~3.4k', '$1.16', 'unpriced', 'none yet', 'not stated'])
@@ -488,7 +520,7 @@ describe('usage#0 Context panel · insights and comparison', () => {
     try {
       const shown = text(view.container.querySelector('[data-context-insights]') as HTMLElement);
       for (const part of [
-        '1 file was read again in the same context',
+        '1 read was repeated in the same context',
         '~14.8k tokens',
         'mara #3',
         'Cache missed 1 time',
@@ -497,6 +529,37 @@ describe('usage#0 Context panel · insights and comparison', () => {
         'Suggestions only',
       ])
         expect(shown).toContain(part);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('opens a citation to the evidence it carries, even for a turn the table does not hold', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const insights = view.container.querySelector('[data-context-insights]') as HTMLElement;
+      const cites = [...insights.querySelectorAll<HTMLButtonElement>('[data-context-citation]')];
+      expect(cites.map(cite => [text(cite), cite.getAttribute('aria-expanded')])).toEqual([
+        ['mara #3', 'false'],
+        ['tobi #1', 'false'],
+        ['tobi #1', 'false'],
+      ]);
+      expect(insights.querySelector('[data-context-evidence]')).toBeNull();
+      await interact(() => cites[0]?.click());
+      const body = insights.querySelector('[data-context-evidence]') as HTMLElement;
+      expect(text(body)).toContain('mara turn 3');
+      expect(text(body)).toContain('read again; first read at turn 1 and still in the context.');
+      expect(text(body)).toContain('~12.4k tokens');
+      expect(cites[0]?.getAttribute('aria-expanded')).toBe('true');
+      // Another citation replaces it; a measured size carries no "~".
+      await interact(() => cites[2]?.click());
+      expect(insights.querySelectorAll('[data-context-evidence]')).toHaveLength(1);
+      expect(text(insights.querySelector('[data-context-evidence]') as HTMLElement)).toContain(
+        'Idle for 12 minutes, longer than the cache lives. 80.0k tokens.',
+      );
+      await interact(() => cites[2]?.click());
+      expect(insights.querySelector('[data-context-evidence]')).toBeNull();
+      expect(text(insights)).toContain('+3 more');
     } finally {
       view.unmount();
     }

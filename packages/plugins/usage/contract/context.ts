@@ -205,8 +205,11 @@ export const ContextPartialSchema = z.strictObject({
   ofFerrets: Count,
 });
 
-/** A file read more than once across the scope: how often, by how many ferrets, and what the extra reads added. */
+/** A file range, URL or read-only command read more than once across the scope: how often, by how many ferrets, and what the extra reads added. */
+export const REPEAT_KINDS = ['file', 'url', 'command'] as const;
 export const ContextRepeatSchema = z.strictObject({
+  /** What was read again: a file (by whole path and range), a URL, or a command that only reads. A command that changes anything never appears. */
+  kind: z.enum(REPEAT_KINDS),
   /** The tool and the short masked name of the file ("Read handlers.ts"); the same file means the same whole path, never the same name. */
   label: z.string(),
   times: Count,
@@ -215,7 +218,7 @@ export const ContextRepeatSchema = z.strictObject({
   extra: EstimatedTokensSchema,
   /** The part of `extra` that came within one stretch of one ferret's context, where the earlier read was still there. */
   avoidable: EstimatedTokensSchema,
-  /** The turns it was read in (at most 8). */
+  /** The turns it was read in (at most 8), the first read included. */
   turns: z.array(z.strictObject({ ferret: FerretIdSchema, turn: Count })).readonly(),
 });
 export type ContextRepeat = z.infer<typeof ContextRepeatSchema>;
@@ -242,6 +245,19 @@ export const ContextSubFerretSchema = z.strictObject({
 });
 export type ContextSubFerret = z.infer<typeof ContextSubFerretSchema>;
 
+/**
+ * One turn that EARNED an insight's figure (a read that repeated one still in the context; a request whose cache was
+ * rewritten), with the sentence that says what it did. The sentence and size travel with the citation, so a citation opens its
+ * evidence even when the turn is older than the turns the table keeps. `tokens` is estimated for a repeated read and measured for a miss.
+ */
+export const ContextEvidenceSchema = z.strictObject({
+  ferret: FerretIdSchema,
+  turn: Count,
+  detail: z.string().max(300),
+  tokens: z.strictObject({ tokens: Count, estimated: z.boolean() }).nullable(),
+});
+export type ContextEvidence = z.infer<typeof ContextEvidenceSchema>;
+
 export const INSIGHT_KINDS = ['repeat-read', 'cache-miss', 'unused-mcp', 'unused-skill'] as const;
 
 /**
@@ -256,7 +272,7 @@ export const ContextInsightSchema = z.strictObject({
   title: z.string(),
   detail: z.string(),
   savings: z.strictObject({ tokens: Count, estimated: z.boolean() }).nullable(),
-  evidence: z.array(z.strictObject({ ferret: FerretIdSchema, turn: Count })).readonly(),
+  evidence: z.array(ContextEvidenceSchema).readonly(),
   evidenceTotal: Count,
   rule: z.string().min(1).max(500),
 });
@@ -289,8 +305,12 @@ export const ContextCompareSchema = z.discriminatedUnion('status', [
 export type ContextCompare = z.infer<typeof ContextCompareSchema>;
 
 export const FIXED_LOAD_KINDS = ['instruction', 'mcp', 'skill', 'instruction-file', 'brief'] as const;
-/** `used`/`never-used`: the ferret's own calls say so. `not-tracked`: nothing in a transcript can say (an instruction, a file, the brief; or a harness whose calls name no server or skill). */
-export const FIXED_USES = ['used', 'never-used', 'not-tracked'] as const;
+/**
+ * `used`/`never-used`: the ferret's own calls SINCE THIS LAUNCH say so. `not-tracked`: nothing in a transcript can say (an
+ * instruction, a file, the brief; or a harness whose calls name no server or skill: Codex's MCP and skill use). `unknown`: the
+ * calls could say, but the evidence for this launch is partial, unreadable, or its table was full, so absence proves nothing.
+ */
+export const FIXED_USES = ['used', 'never-used', 'not-tracked', 'unknown'] as const;
 
 /** One part a launch loaded: what every request of the ferret carries. */
 export const FixedLoadRowSchema = z.strictObject({
@@ -301,8 +321,8 @@ export const FixedLoadRowSchema = z.strictObject({
   /** Its size counted from the bytes the launch recorded; `null` when the launch recorded none (a skill, an unstated size). */
   size: EstimatedTokensSchema.nullable(),
   use: z.enum(FIXED_USES),
-  /** Calls the ferret made to it: an MCP server's tools, a skill's loads. */
-  calls: Count,
+  /** Calls the ferret made to it since this launch: an MCP server's tools, a skill's loads. `null` where it is used but the count is not known (a resumed ferret whose earlier calls cannot be told apart). */
+  calls: Count.nullable(),
 });
 export type FixedLoadRow = z.infer<typeof FixedLoadRowSchema>;
 

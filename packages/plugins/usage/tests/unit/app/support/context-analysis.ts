@@ -165,6 +165,7 @@ export const contextAnalysis = (
     },
     repeats: [
       {
+        kind: 'file',
         label: 'Read handlers.ts',
         times: 6,
         ferrets: 3,
@@ -206,14 +207,25 @@ export const contextAnalysis = (
       {
         id: 'repeat-read',
         kind: 'repeat-read',
-        title: '1 file was read again in the same context',
+        title: '1 read was repeated in the same context',
         detail: 'Read handlers.ts ×6.',
         savings: { tokens: 14_800, estimated: true },
         evidence: [
-          { ferret: IDS.mara, turn: 3 },
-          { ferret: IDS.tobi, turn: 1 },
+          {
+            ferret: IDS.mara,
+            turn: 3,
+            detail: 'Read handlers.ts read again; first read at turn 1 and still in the context.',
+            tokens: { tokens: 12_400, estimated: true },
+          },
+          {
+            // A turn older than any row the table keeps: the citation carries its own evidence.
+            ferret: IDS.tobi,
+            turn: 1,
+            detail: 'Read handlers.ts read again; first read at turn 1 and still in the context.',
+            tokens: { tokens: 2_400, estimated: true },
+          },
         ],
-        evidenceTotal: 2,
+        evidenceTotal: 5,
         rule: 'Read a file once per task and keep what you need from it.',
       },
       {
@@ -222,7 +234,14 @@ export const contextAnalysis = (
         title: 'Cache missed 1 time: a pause longer than the cache lives',
         detail: '80000 tokens of input were written to the cache again instead of read from it.',
         savings: { tokens: 80_000, estimated: false },
-        evidence: [{ ferret: IDS.tobi, turn: 1 }],
+        evidence: [
+          {
+            ferret: IDS.tobi,
+            turn: 1,
+            detail: 'Idle for 12 minutes, longer than the cache lives.',
+            tokens: { tokens: 80_000, estimated: false },
+          },
+        ],
         evidenceTotal: 1,
         rule: 'Keep a long task moving: avoid pausing more than 5 minutes between model requests.',
       },

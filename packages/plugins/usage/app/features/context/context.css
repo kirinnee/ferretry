@@ -605,10 +605,27 @@
   padding-left: 16px;
   font-size: var(--text-xs);
 }
-.ctx-ev code {
-  padding: 0 4px;
+.ctx-cite {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--gap-md);
   border: 1px solid var(--divider-color);
   border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font-size: var(--text-xs);
+}
+.ctx-cite[aria-expanded='true'] {
+  border-color: var(--accent, var(--fg-soft));
+  background: var(--surface);
+}
+.ctx-evbody {
+  flex: 1 0 100%;
+  margin: 0;
+  padding: var(--gap-sm) var(--gap-md);
+  border-left: 2px solid var(--divider-color);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .ctx-ins-side {
   display: flex;

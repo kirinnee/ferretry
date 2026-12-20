@@ -23,6 +23,8 @@ import {
   type LastCall,
   type PendingCall,
   OTHER_TOOLS,
+  type ReadRow,
+  type UseRow,
   type ToolTotals,
   type TurnDraft,
 } from './fold-state.ts';
@@ -400,10 +402,22 @@ const toolKey = (fold: FerretFold, tool: string): string =>
     : OTHER_TOOLS;
 
 /** Counts `name` in a bounded table; a full table leaves a name out and says so. */
-function bump(fold: FerretFold, table: Record<string, number>, name: string): void {
-  if (Object.hasOwn(table, name)) table[name] = (table[name] as number) + 1;
-  else if (Object.keys(table).length < KEPT_USES && !inherited(name)) table[name] = 1;
-  else fold.usesFull = true;
+function bump(fold: FerretFold, table: Record<string, UseRow>, name: string, at: number | undefined): void {
+  let row = Object.hasOwn(table, name) ? table[name] : undefined;
+  if (row === undefined) {
+    if (Object.keys(table).length >= KEPT_USES || inherited(name)) {
+      fold.usesFull = true;
+      return;
+    }
+    row = { calls: 0, firstAt: null, lastAt: null, untimed: false };
+    table[name] = row;
+  }
+  row.calls += 1;
+  if (at === undefined) row.untimed = true;
+  else {
+    row.firstAt = row.firstAt === null ? at : Math.min(row.firstAt, at);
+    row.lastAt = row.lastAt === null ? at : Math.max(row.lastAt, at);
+  }
 }
 
 /**
@@ -415,21 +429,29 @@ function trackUse(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-c
   fold.seenCalls.push(event.callId);
   if (fold.seenCalls.length > KEPT_SEEN_CALLS) fold.seenCalls.shift();
   const server = serverOf(event.tool);
-  if (server !== null) bump(fold, fold.servers, serverKey(server));
-  else if (isSkillTool(event.tool) && event.target !== undefined) bump(fold, fold.skills, serverKey(event.target));
-  // A later call on the same thing (an edit, a second read) means the earlier large result was acted on.
-  if (event.key !== undefined) for (const big of fold.big) if (big.key === event.key) big.touched = true;
+  const when = atMs(event.at);
+  if (server !== null) bump(fold, fold.servers, serverKey(server), when);
+  else if (isSkillTool(event.tool) && event.target !== undefined)
+    bump(fold, fold.skills, serverKey(event.target), when);
+  // A later call on the same file (an edit, a read of another part) means the earlier large result was acted on.
+  const place = event.file ?? event.key;
+  if (place !== undefined) for (const big of fold.big) if (big.file === place) big.touched = true;
   return true;
 }
 
 /** Counts one more read of `key` in this stretch of context; a full table drops its smallest row, never a larger one. */
-function noteRead(fold: FerretFold, call: PendingCall & { readonly key: string }, tokens: number): void {
+function noteRead(
+  fold: FerretFold,
+  call: PendingCall & { readonly key: string },
+  tokens: number,
+  kind: ReadRow['kind'],
+): void {
   const at = `${String(fold.epoch)}|${call.key}`;
   const row = Object.hasOwn(fold.reads, at) ? fold.reads[at] : undefined;
   if (row !== undefined) {
     row.count += 1;
     row.tokens += tokens;
-    if (row.turns.length < KEPT_READ_TURNS) row.turns.push(call.turn);
+    if (row.reads.length < KEPT_READ_TURNS) row.reads.push({ turn: call.turn, tokens });
     return;
   }
   const rows = Object.entries(fold.reads);
@@ -438,7 +460,15 @@ function noteRead(fold: FerretFold, call: PendingCall & { readonly key: string }
     if (smallest !== undefined) delete fold.reads[smallest[0]];
     fold.readsDropped += 1;
   }
-  fold.reads[at] = { key: call.key, label: call.label, epoch: fold.epoch, count: 1, tokens, turns: [call.turn] };
+  fold.reads[at] = {
+    key: call.key,
+    label: call.label,
+    kind,
+    epoch: fold.epoch,
+    count: 1,
+    tokens,
+    reads: [{ turn: call.turn, tokens }],
+  };
 }
 
 /** Remembers a large file read until a later call touches the same file; the table keeps the largest. */
@@ -446,7 +476,14 @@ function noteBig(fold: FerretFold, call: PendingCall & { readonly key: string },
   if (tokens < BIG_RESULT_TOKENS) return;
   const found = fold.big.findIndex(big => big.key === call.key);
   if (found >= 0) fold.big.splice(found, 1);
-  fold.big.push({ key: call.key, label: call.label, tokens, turn: call.turn, touched: false });
+  fold.big.push({
+    key: call.key,
+    file: call.file ?? call.key,
+    label: call.label,
+    tokens,
+    turn: call.turn,
+    touched: false,
+  });
   if (fold.big.length > KEPT_BIG_RESULTS) {
     fold.big.sort((a, b) => b.tokens - a.tokens);
     fold.big.length = KEPT_BIG_RESULTS;
@@ -471,6 +508,8 @@ function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool
       tool: event.tool,
       label,
       ...(fresh && event.key !== undefined ? { key: event.key } : {}),
+      ...(fresh && event.file !== undefined ? { file: event.file } : {}),
+      ...(fresh && event.access !== undefined ? { access: event.access } : {}),
       turn: turn?.n ?? 0,
     };
     const ids = Object.keys(fold.pending);
@@ -490,9 +529,11 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
   if (event.isError) row.errors += 1;
   const tokens = estimatedTokens(event.bytes);
   const read = call !== undefined && isFileRead(call.tool);
-  if (read && !history && call.key !== undefined) {
-    noteRead(fold, call as PendingCall & { readonly key: string }, tokens);
-    noteBig(fold, call as PendingCall & { readonly key: string }, tokens);
+  // A failed read returned an error, not the content: a retry after it is not a repeat, and nothing of it is avoidable.
+  if (call?.key !== undefined && !history && !event.isError && (read || call.access !== undefined)) {
+    const keyed = call as PendingCall & { readonly key: string };
+    noteRead(fold, keyed, tokens, read ? 'file' : (call.access as 'url' | 'command'));
+    if (read) noteBig(fold, keyed, tokens);
   }
   if (read) fold.buckets.fileReads += tokens;
   else fold.buckets.toolResults += tokens;

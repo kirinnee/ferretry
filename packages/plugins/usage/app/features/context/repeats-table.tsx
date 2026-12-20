@@ -1,17 +1,20 @@
-import type { ContextAnalysis } from '../../../contract/index.ts';
+import type { ContextAnalysis, ContextRepeat } from '../../../contract/index.ts';
 import { estimate } from './format.ts';
 
 /**
- * THE SAME FILE READ AGAIN (by whole path, never by name), and large file reads nothing touched again. `~` = estimated.
+ * THE SAME READ AGAIN (a file range by whole path, a URL, or a command that only reads; never by name), and large file reads
+ * nothing touched again. `~` = estimated.
  * The second list is informational: a read nobody followed up may still have been what the ferret needed.
  */
+const KIND_WORDS: Record<ContextRepeat['kind'], string> = { file: 'file', url: 'URL', command: 'command' };
+
 export function RepeatsTable({ analysis }: { readonly analysis: ContextAnalysis }) {
   const { repeats, repeatsTotal, repeatsPartial, unreferenced, members } = analysis;
   const name = (id: string): string => members.find(member => member.id === id)?.name ?? id;
   return (
     <div data-context-repeats="">
       {repeats.length === 0 ? (
-        <p className="ctx-cap">No file was read more than once{repeatsPartial ? ' among the reads tracked' : ''}.</p>
+        <p className="ctx-cap">Nothing was read more than once{repeatsPartial ? ' among the reads tracked' : ''}.</p>
       ) : (
         <table className="ctx-t ctx-narrow">
           <thead>
@@ -26,8 +29,13 @@ export function RepeatsTable({ analysis }: { readonly analysis: ContextAnalysis 
           </thead>
           <tbody>
             {repeats.map(repeat => (
-              <tr key={repeat.label}>
-                <td className="ctx-wrap">{repeat.label}</td>
+              <tr
+                key={`${repeat.kind}:${repeat.label}:${repeat.turns[0]?.ferret ?? ''}#${String(repeat.turns[0]?.turn ?? 0)}`}
+              >
+                <td className="ctx-wrap">
+                  {repeat.label}
+                  {repeat.kind === 'file' ? null : <span className="ctx-mut"> · {KIND_WORDS[repeat.kind]}</span>}
+                </td>
                 <td className="r">{repeat.times}×</td>
                 <td className="r ctx-wide">
                   {repeat.ferrets === 1 ? '1 ferret' : `${String(repeat.ferrets)} ferrets`}
@@ -47,7 +55,7 @@ export function RepeatsTable({ analysis }: { readonly analysis: ContextAnalysis 
       )}
       <p className="ctx-cap">
         {repeatsTotal > repeats.length
-          ? `${String(repeatsTotal - repeats.length)} more repeated files are left out. `
+          ? `${String(repeatsTotal - repeats.length)} more repeated reads are left out. `
           : ''}
         {repeatsPartial ? 'The tracking table filled up, so smaller repeats may be missing. ' : ''}
         Extra is what every read after the first added; avoidable is the part that came within one ferret's context,

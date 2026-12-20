@@ -13,6 +13,7 @@ const USE_WORDS: Record<FixedLoadRow['use'], string> = {
   used: 'used',
   'never-used': 'never used',
   'not-tracked': '—',
+  unknown: 'unknown',
 };
 
 /**
@@ -58,8 +59,10 @@ export function FixedLoadTable({ analysis }: { readonly analysis: ContextAnalysi
                 {row.size === null ? <span className="ctx-mut">not recorded</span> : estimate(row.size.tokens)}
               </td>
               <td className={`r${row.use === 'never-used' ? ' ctx-warn' : ''}`}>
-                {USE_WORDS[row.use]}
-                {row.use === 'used' && row.calls > 0 ? ` · ${String(row.calls)}` : ''}
+                {row.use === 'not-tracked' && (row.kind === 'mcp' || row.kind === 'skill')
+                  ? 'not tracked'
+                  : USE_WORDS[row.use]}
+                {row.use === 'used' && row.calls !== null && row.calls > 0 ? ` · ${String(row.calls)}` : ''}
               </td>
             </tr>
           ))}
@@ -90,7 +93,9 @@ export function FixedLoadTable({ analysis }: { readonly analysis: ContextAnalysi
       <p className="ctx-cap">
         Sizes are counted from the bytes the launch recorded (~). An MCP server's size is its configuration; its tool
         definitions sit in the harness's own part of the first request, which no launch records. “Never used” counts the
-        ferret's own calls, for a harness that names the server or skill in its calls.
+        ferret's own calls since this launch, and only where the whole transcript was read; where it was read in part or
+        not at all, the row says “unknown”. Codex’s calls do not name an MCP server or a skill, so their use is not
+        tracked for a Codex ferret, and a resumed ferret's earlier launches are not counted.
       </p>
     </div>
   );

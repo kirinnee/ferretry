@@ -13,6 +13,7 @@ import {
   type ContextEventPage,
   type ContextEventsOptions,
 } from '../../../contract/index.ts';
+import { isReadOnlyCommand } from './read-only-command.ts';
 import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
 import type { TranscriptReadRedactor, TranscriptReadScrub } from './reads.ts';
@@ -107,12 +108,35 @@ export function targetOf(input: TranscriptJsonValue): string | undefined {
 interface ToolLabel {
   readonly name: string;
   readonly target?: string;
-  /** The call's whole masked input (path, URL, command line): kept inside the reader, only ever hashed into `key`. */
+  /** The call's whole masked input (path and range, URL, command line): kept inside the reader, only ever hashed into `key`. */
   readonly identity?: string;
+  /** The same without the range, set only when the call named one: hashed into `file`. */
+  readonly place?: string;
+  /** A repeated call of this kind is a repeated read: a URL fetch, or a command that provably only reads. */
+  readonly access?: 'url' | 'command';
 }
 
 /** The fields whose values, whole, say what a call acted on (a path, a URL, a command line). */
 const IDENTITY_KEYS = [...PLACE_KEYS, 'url', 'uri', 'command', 'cmd'] as const;
+/** The fields that say WHICH PART of a place a call read: two reads of one file with different ranges are different reads. */
+const RANGE_KEYS = [
+  'offset',
+  'limit',
+  'start_line',
+  'end_line',
+  'startLine',
+  'endLine',
+  'line_start',
+  'line_end',
+  'line',
+  'lines',
+  'view_range',
+  'range',
+  'pages',
+] as const;
+/** The tools that fetch a URL, and the tools that run a shell command. */
+const URL_TOOLS = new Set(['webfetch', 'web_fetch', 'fetch', 'fetch_url']);
+const SHELL_TOOLS = new Set(['bash', 'shell', 'exec_command', 'local_shell', 'run_shell_command', 'execute_bash']);
 /** The tool that loads a skill by name, and the characters a skill's name may hold. */
 const SKILL_TOOL = 'skill';
 const SKILL_NAME = /^[A-Za-z0-9_.:-]{1,80}$/u;
@@ -135,8 +159,30 @@ async function labelOf(
   const skill =
     name.toLowerCase() === SKILL_TOOL && typeof source.skill === 'string' ? await scrub.text(source.skill) : undefined;
   const target = skill !== undefined && SKILL_NAME.test(skill) ? skill : targetOf(safe);
-  const identity = IDENTITY_KEYS.flatMap(key => (typeof safe[key] === 'string' ? [safe[key]] : [])).join('\u0000');
-  return { name, ...(target === undefined ? {} : { target }), ...(identity === '' ? {} : { identity }) };
+  const place = IDENTITY_KEYS.flatMap(key => (typeof safe[key] === 'string' ? [safe[key]] : [])).join('\u0000');
+  const range: string[] = [];
+  for (const key of RANGE_KEYS) {
+    const value = source[key];
+    if (typeof value === 'number') range.push(`${key}=${String(value)}`);
+    else if (typeof value === 'string') range.push(`${key}=${await scrub.text(value)}`);
+    else if (Array.isArray(value) && value.every(part => typeof part === 'number' || typeof part === 'string'))
+      range.push(`${key}=${await scrub.text(value.join(','))}`);
+  }
+  const lower = name.toLowerCase();
+  const command = typeof safe.command === 'string' ? safe.command : typeof safe.cmd === 'string' ? safe.cmd : undefined;
+  const access =
+    URL_TOOLS.has(lower) && (typeof safe.url === 'string' || typeof safe.uri === 'string')
+      ? ('url' as const)
+      : SHELL_TOOLS.has(lower) && command !== undefined && isReadOnlyCommand(command)
+        ? ('command' as const)
+        : undefined;
+  return {
+    name,
+    ...(target === undefined ? {} : { target }),
+    ...(place === '' ? {} : { identity: range.length === 0 ? place : `${place}\u0001${range.join('\u0000')}` }),
+    ...(place === '' || range.length === 0 ? {} : { place }),
+    ...(access === undefined || place === '' ? {} : { access }),
+  };
 }
 
 const bytesOf = (value: string): number => new TextEncoder().encode(value).byteLength;
@@ -327,11 +373,18 @@ export class ContextEventReads {
         let kept = projected(item, label);
         if (kept === undefined) continue;
         // What the call acted on, whole, as a keyed hash: equal inputs share it across every ferret of this daemon.
-        if (kept.event.kind === 'tool-call' && label?.identity !== undefined)
+        if (kept.event.kind === 'tool-call' && label?.identity !== undefined) {
+          const hashed = (text: string): string => this.correlate(JSON.stringify(['input', text])).slice(-20);
           kept = {
             ...kept,
-            event: { ...kept.event, key: this.correlate(JSON.stringify(['input', label.identity])).slice(-20) },
+            event: {
+              ...kept.event,
+              key: hashed(label.identity),
+              ...(label.place === undefined ? {} : { file: hashed(label.place) }),
+              ...(label.access === undefined ? {} : { access: label.access }),
+            },
           };
+        }
         if (kept.target === undefined || kept.event.kind !== 'tool-call') {
           out.push(
             raw.kind === 'usage' &&

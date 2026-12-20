@@ -170,6 +170,7 @@ export class ContextAnalyzer {
       const launch = await this.deps.launchRecord?.(root).catch(() => undefined);
       const own = folded.find(entry => entry.member.id === root);
       const fixedLoad = fixedLoadOf({
+        status: own?.member.status ?? 'unreadable',
         ferret: root,
         harness: summary.harness,
         fold: own?.fold,

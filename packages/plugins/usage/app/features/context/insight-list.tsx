@@ -1,8 +1,13 @@
 import { useState } from 'react';
-import type { ContextAnalysis, ContextInsight } from '../../../contract/index.ts';
+import type { ContextAnalysis, ContextEvidence, ContextInsight } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
 import { estimate, tokensText } from './format.ts';
 import { SuggestLesson } from './suggest-lesson.tsx';
+
+const citationText = (item: ContextEvidence): string =>
+  item.tokens === null
+    ? item.detail
+    : `${item.detail} ${item.tokens.estimated ? estimate(item.tokens.tokens) : tokensText(item.tokens.tokens)} tokens.`;
 
 const savingsText = (insight: ContextInsight): string =>
   insight.savings === null
@@ -22,6 +27,8 @@ export function InsightList({
   readonly client: UsageClient;
 }) {
   const [asked, setAsked] = useState<ContextInsight | undefined>(undefined);
+  // The citation that is open: `insight id` then the cited ferret and turn.
+  const [cited, setCited] = useState<string | undefined>(undefined);
   const { insights, members } = analysis;
   if (insights.length === 0)
     return (
@@ -41,14 +48,34 @@ export function InsightList({
               <span className="ctx-mut">{insight.detail}</span>
               {insight.evidence.length === 0 ? null : (
                 <span className="ctx-ev">
-                  {insight.evidence.map(item => (
-                    <code key={`${item.ferret}#${String(item.turn)}`} className="ctx-mono">
-                      {name(item.ferret)} #{item.turn}
-                    </code>
-                  ))}
+                  {insight.evidence.map(item => {
+                    const id = `${insight.id}|${item.ferret}#${String(item.turn)}`;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className="ctx-cite ctx-mono"
+                        data-context-citation=""
+                        aria-expanded={cited === id}
+                        onClick={() => setCited(cited === id ? undefined : id)}
+                      >
+                        {name(item.ferret)} #{item.turn}
+                      </button>
+                    );
+                  })}
                   {insight.evidenceTotal > insight.evidence.length ? (
                     <span className="ctx-mut">+{insight.evidenceTotal - insight.evidence.length} more</span>
                   ) : null}
+                  {insight.evidence.map(item =>
+                    cited === `${insight.id}|${item.ferret}#${String(item.turn)}` ? (
+                      <p key={`ev-${item.ferret}#${String(item.turn)}`} className="ctx-evbody" data-context-evidence="">
+                        <b>
+                          {name(item.ferret)} turn {item.turn}:
+                        </b>{' '}
+                        {citationText(item)}
+                      </p>
+                    ) : null,
+                  )}
                 </span>
               )}
             </div>
