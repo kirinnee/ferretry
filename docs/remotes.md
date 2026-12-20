@@ -247,7 +247,19 @@ offered); **one plugin reads the lane** (Devices today).
   stream (the app tab is its own piece) or answers the worker's side (the Android and Apple drivers are theirs): the contract and a fake worker
   over a real link are what is proved.
 
-## Key rotation (the worker's half)
+## Key rotation
+
+### The route (Access's half)
+
+`POST /v1/workers/key` is the one route a worker can replace its key on (a browser rotates inside a passkey ceremony, which a worker holds none of). **Access owns it**; **Gate's own admission decides who may call it**: the route declares `principal: 'worker'`, so a registered worker is admitted with no unlock, and a browser device (however granted or unlocked), the admin token and a ferret are refused before Access runs (`worker_only`, `owner_only`); a worker is refused on every other route (`worker_not_admitted`). Access asks the worker rule a second time (`not-a-worker`) because a wrong answer on a key swap is a stolen machine.
+
+- **Proof of the current key.** The request is carried by a session the CURRENT key opened, so a caller without it has no session to send on. The NEW key signs `deviceRotateMessage(transcriptHash, deviceId, newKey)` over that same session, so the proof names one session, one worker and one key.
+- **Refusals, in order, with nothing changed:** `not-a-worker` 403, `no-session` 400, `gone` 404, `bad-proof` 403, `same-key` 409 (`worker_key_<reason>`). A proof replayed in another session or for another worker is `bad-proof`; the same proof sent again in its own session is `same-key`.
+- **The old key is dead at once.** The new key is written first and adopted once written; the old key opens no session from then on and every OTHER session the worker holds lapses and reopens on the new key. The carrying session is spared so the answer reaches the worker; its next lease renewal is checked against the new key.
+- **Audit: ids only.** The `device.key-rotated` lines name the worker's id; no key, proof or transcript is written anywhere, and the answer carries only the instant.
+- The contract is `packages/plugins/access/contract/worker-rotation.ts`.
+
+### The worker's half
 
 A key a daemon wants replaced is replaced without a moment where the worker has no key or two. The replacement is **kept beside** the
 identity (`identity.pending.json`, `0600`, written under a temporary name and renamed) until the daemon's answer settles it:
@@ -302,10 +314,6 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
 
 ## Declared gaps
 
-- **Nothing asks a worker to rotate yet.** Rotation rides a passkey ceremony (`POST /v1/unlock`, `/v1/step-up`) and Gate refuses a worker
-  on every route but its link, so there is no route a worker could carry a rotation on. The worker's half above is built and tested
-  (`agent/rotate.ts`); the worker-principal route that accepts a rotation (an Access change) is its own security-reviewed piece. Until
-  then the daemon never forces a worker to rotate, so a worker's key lives until it is removed.
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
 - **`fyw run` reads the `processes` lane only.** The worker's browser driver serves the `processes` lane; the `phones` lane's bytes are dropped by the worker until its android and Apple drivers read them (a lane nobody listens on drops its bytes, which is not a fault). When FT-4 puts the bus on the link, a lane becomes one of its methods rather than a second reader of the same bytes.
