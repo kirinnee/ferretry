@@ -42,19 +42,37 @@ export const lengthRange = (style: GeneratorStyle): { readonly min: number; read
   GENERATOR_LIMITS[style];
 
 /** The request the sheet sends: only what the owner changed from the style's defaults. */
-export function generatorBody(style: GeneratorStyle, length: number, separator: string): GeneratePasswordRequest {
+export function generatorBody(
+  style: GeneratorStyle,
+  length: number,
+  separator: string,
+  site: { readonly maxlength?: string; readonly rules?: string } = {},
+): GeneratePasswordRequest {
   const range = lengthRange(style);
   const bounded = Math.min(range.max, Math.max(range.min, Math.trunc(length)));
+  const maxlength = siteMaxlength(site.maxlength);
+  const rules = site.rules?.trim() ?? '';
   return {
     style,
     ...(bounded === lengthDefault(style) ? {} : { length: bounded }),
     ...(style === 'words' && separator !== '-' ? { separator: separator as '.' | '_' | ' ' | '' } : {}),
+    ...(maxlength === undefined ? {} : { maxlength }),
+    ...(rules === '' ? {} : { rules: rules.slice(0, SITE_RULES_MAX) }),
   };
 }
 
+/** What the site's own field says (its `maxlength` and `passwordrules`), as the owner can type or paste it from the page. */
+export const SITE_RULES_MAX = 500;
+const siteMaxlength = (text: string | undefined): number | undefined => {
+  const trimmed = text?.trim() ?? '';
+  return /^\d{1,4}$/u.test(trimmed) ? Math.min(1024, Math.max(4, Number(trimmed))) : undefined;
+};
+
 /** "New password made and saved (24 characters)": the length is all the owner is told. */
 export function madeWords(made: GeneratedPassword): string {
-  const unit = made.length === 1 ? LENGTH_UNIT[made.style].replace(/s$/u, '') : LENGTH_UNIT[made.style];
+  // The daemon answers the length in characters (a passphrase's too), so the unit is characters, or digits for a PIN.
+  const unit =
+    made.style === 'pin' ? (made.length === 1 ? 'digit' : 'digits') : made.length === 1 ? 'character' : 'characters';
   return `New password made and saved (${String(made.length)} ${unit}).`;
 }
 

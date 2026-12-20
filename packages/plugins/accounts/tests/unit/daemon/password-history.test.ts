@@ -2,8 +2,9 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { MAX_PASSWORD_HISTORY, MAX_USES, type Place } from '../../../contract/routes/index.ts';
 import type { Rng } from '../../../daemon/lib/generator.ts';
-import { maskRoleOf } from '../../../daemon/lib/accounts.ts';
-import { CountingSealed, daemonOver, MemoryLoginIndex } from './support.ts';
+import { maskRoleOf } from '../../../daemon/lib/account-vault.ts';
+import { AccountDirectory } from '../../../daemon/lib/accounts.ts';
+import { CLOCK, CountingSealed, daemonOver, FakeSecretCipher, MemoryLoginIndex } from './support.ts';
 
 /**
  * W4-1a: a replaced password goes to history (sealed, the last 10), a generated one is made in the daemon and never
@@ -91,10 +92,14 @@ describe('history', () => {
     await w.directory.putAccount('GITHUB', { password: 'a-2' });
     const account = w.index.accounts.accounts.GITHUB;
     if (account === undefined) throw new Error('no account');
-    should(maskRoleOf(account, account.history?.[0]?.seal as string)).equal('history:0');
+    should(maskRoleOf(account, account.history?.[0]?.seal as string)).equal('history');
     should(maskRoleOf(account, account.seals.password as string)).equal('password');
     const masked = await w.vault.values();
-    should(masked.get(`login:GITHUB:history:0`)).equal('a-1');
+    // GENERIC: no account handle and no position in the name an agent can read through the marker.
+    const names = [...masked.keys()].filter(name => masked.get(name) === 'a-1');
+    should(names).have.length(1);
+    should(names[0]).match(/^login:history:[0-9a-f]{12}$/u);
+    should(names[0]).not.match(/GITHUB|:0$/u);
     should(masked.get(`login:GITHUB:password`)).equal('a-2');
   });
 
@@ -180,20 +185,20 @@ describe('generate', () => {
     await w.directory.putAccount('GITHUB', GITHUB);
     const answer = await w.directory.generatePassword('GITHUB', { style: 'pin' });
     should(answer.keptOld).be.false();
-    should(answer.length).equal(6);
+    should(answer.length).equal(8);
     should(w.index.accounts.accounts.GITHUB?.history).be.undefined();
   });
 
   it('should draw from the injected RNG and turn a site rule that cannot be met into a refusal', async () => {
     const w = world(zero);
     await w.directory.putAccount('GITHUB', GITHUB);
-    await w.directory.generatePassword('GITHUB', { style: 'pin', length: 4 });
-    should(await w.vault.fill('GITHUB', 'password', 0)).equal('0000');
+    await w.directory.generatePassword('GITHUB', { style: 'pin', length: 8 });
+    should(await w.vault.fill('GITHUB', 'password', 0)).equal('00000000');
     const refused = (await w.directory
       .generatePassword('GITHUB', { style: 'pin', rules: 'allowed: lower' })
       .catch((error: unknown) => error)) as { refusal?: string };
     should(refused.refusal).equal('invalid_change');
-    should(await w.vault.fill('GITHUB', 'password', 0)).equal('0000');
+    should(await w.vault.fill('GITHUB', 'password', 0)).equal('00000000');
   });
 
   it('should refuse an account that is not there, changing nothing', async () => {
@@ -214,5 +219,137 @@ describe('generate', () => {
     should(
       ((await w.directory.generatePassword('GITHUB', { style: 'random' }).catch((e: unknown) => e)) as Error).message,
     ).equal('rng broke');
+  });
+});
+
+describe('merge keeps the source history', () => {
+  async function two() {
+    const w = world();
+    await w.directory.putAccount('KEEP', { label: 'Keep', password: 'keep-pw-0001' });
+    await w.directory.putAccount('FROM', { label: 'From', password: 'from-pw-0001' });
+    return w;
+  }
+  const same = 'same-pw-value';
+
+  it('should carry the source history under the destination key, newest within the cap, and open to the old values', async () => {
+    const w = await two();
+    // Both end on the SAME current password (a merge needs that); each has its own older ones.
+    for (const id of ['KEEP', 'FROM'])
+      for (const value of [`${id}-old-pw-1`, `${id}-old-pw-2`, same])
+        await w.directory.putAccount(id, { password: value });
+    const fromHistory = w.index.accounts.accounts.FROM?.history ?? [];
+    should(fromHistory.length).be.above(0);
+    await w.directory.merge('KEEP', 'FROM');
+    const keep = w.index.accounts.accounts.KEEP;
+    const kept = keep?.history ?? [];
+    should(kept.length).equal(6);
+    for (const entry of kept) should(entry.seal.startsWith(keep?.key as string)).be.true();
+    const opened = [...(await w.vault.values()).values()];
+    for (const value of [
+      'from-pw-0001',
+      'FROM-old-pw-1',
+      'FROM-old-pw-2',
+      'keep-pw-0001',
+      'KEEP-old-pw-1',
+      'KEEP-old-pw-2',
+    ])
+      should(opened).containEql(value);
+    // Nothing of the source is left behind.
+    const keepKey = keep?.key as string;
+    should((await w.entries()).every(name => name.startsWith(keepKey))).be.true();
+  });
+
+  it('should keep only the newest 10 when both histories together are longer, sweeping what is dropped', async () => {
+    const w = await two();
+    for (const id of ['KEEP', 'FROM'])
+      for (let n = 0; n < 8; n += 1)
+        await w.directory.putAccount(id, { password: `${id}-old-${String(n).padStart(2, '0')}-pw` });
+    for (const id of ['KEEP', 'FROM']) await w.directory.putAccount(id, { password: same });
+    const total =
+      (w.index.accounts.accounts.KEEP?.history?.length ?? 0) + (w.index.accounts.accounts.FROM?.history?.length ?? 0);
+    should(total).be.above(MAX_PASSWORD_HISTORY);
+    await w.directory.merge('KEEP', 'FROM');
+    const keep = w.index.accounts.accounts.KEEP;
+    should(keep?.history).have.length(MAX_PASSWORD_HISTORY);
+    // current + 10 history, no orphan.
+    should(await w.entries()).have.length(MAX_PASSWORD_HISTORY + 1);
+  });
+
+  it('should merge the uses of both accounts, oldest first and the newest 200 kept', async () => {
+    const w = await two();
+    for (const id of ['KEEP', 'FROM']) await w.directory.putAccount(id, { password: same });
+    const stamp = (id: string, n: number, by: string) => ({
+      by,
+      where: `${id.toLowerCase()}.example`,
+      at: `2026-10-${String(10 + n).padStart(2, '0')}T09:00:00.000Z`,
+    });
+    const keep = w.index.accounts.accounts.KEEP;
+    const from = w.index.accounts.accounts.FROM;
+    if (keep === undefined || from === undefined) throw new Error('no accounts');
+    w.index.accounts.accounts.KEEP = { ...keep, uses: [stamp('KEEP', 1, 'a'), stamp('KEEP', 3, 'c')] };
+    w.index.accounts.accounts.FROM = { ...from, uses: [stamp('FROM', 2, 'b')] };
+    await w.directory.merge('KEEP', 'FROM');
+    should((await w.directory.historyOf('KEEP')).uses.map(use => use.by)).eql(['c', 'b', 'a']);
+  });
+
+  it('should refuse the merge with a sentence, changing nothing, when this daemon cannot move sealed values', async () => {
+    const index = new MemoryLoginIndex();
+    const sealed = new CountingSealed();
+    const bare = daemonOver(index, sealed, {});
+    const directory = new AccountDirectory(index, sealed, new FakeSecretCipher(), CLOCK, {
+      hostName: 'kirin-box.local',
+    });
+    await bare.directory.putAccount('KEEP', { label: 'Keep', password: same });
+    await bare.directory.putAccount('FROM', { label: 'From', password: same });
+    await bare.directory.putAccount('FROM', { password: 'from-old-pw-1' });
+    await bare.directory.putAccount('FROM', { password: same });
+    const before = JSON.stringify(index.document);
+    const refused = (await directory.merge('KEEP', 'FROM').catch((error: unknown) => error)) as {
+      refusal?: string;
+      message?: string;
+    };
+    should(refused.refusal).equal('merge_refused');
+    should(refused.message).match(/cannot (compare|move) sealed values/u);
+    should(JSON.stringify(index.document)).equal(before);
+  });
+});
+
+describe('a PIN is held to the same floor as any saved password', () => {
+  it('should make an 8 digit PIN, keep it as the old one when replaced, and mask both the current and the historical one', async () => {
+    const w = world();
+    await w.directory.putAccount('BANK', { label: 'Bank', password: 'first-pw-value' });
+    await w.directory.generatePassword('BANK', { style: 'pin' });
+    const first = await w.vault.fill('BANK', 'password', 0);
+    should(first).match(/^\d{8}$/u);
+    await w.directory.generatePassword('BANK', { style: 'pin' });
+    const masked = [...(await w.vault.values()).values()];
+    should(masked).containEql(first);
+    should(masked.filter(value => /^\d+$/u.test(value)).every(value => value.length >= 8)).be.true();
+  });
+
+  it('should refuse a site whose field is too short for a masked value, before anything is replaced', async () => {
+    const w = world();
+    await w.directory.putAccount('BANK', { label: 'Bank', password: 'first-pw-value' });
+    const refused = (await w.directory
+      .generatePassword('BANK', { style: 'pin', maxlength: 6 })
+      .catch((error: unknown) => error)) as { refusal?: string; message?: string };
+    should(refused.refusal).equal('invalid_change');
+    should(refused.message).match(/fewer than 8/u);
+    should(await w.vault.fill('BANK', 'password', 0)).equal('first-pw-value');
+    should(w.index.accounts.accounts.BANK?.history).be.undefined();
+  });
+});
+
+describe('a password typed by hand at a place with no sign-in', () => {
+  it('should record one use by account and place, names only, and keep updatedAt', async () => {
+    const w = world();
+    await w.directory.putAccount('GITHUB', { ...GITHUB, password: 'pw-value-123' });
+    const before = w.index.accounts.accounts.GITHUB?.updatedAt;
+    await w.directory.usedPassword('GITHUB', { by: 'you', where: 'other.example' });
+    await w.directory.usedPassword('NOPE', { by: 'you', where: 'other.example' });
+    should((await w.directory.historyOf('GITHUB')).uses).eql([
+      { by: 'you', where: 'other.example', at: '2026-10-31T09:00:00.000Z' },
+    ]);
+    should(w.index.accounts.accounts.GITHUB?.updatedAt).equal(before);
   });
 });

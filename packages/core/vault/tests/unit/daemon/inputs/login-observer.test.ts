@@ -68,8 +68,12 @@ function world(script: {
   let now = DELIVERED;
   const start = now;
   const seen: { id: string; observation: LoginObservation }[] = [];
+  const used: { account: string; by: string; where: string }[] = [];
   const observer = new LoginObserver({
-    sink: { observeSignIn: async (id, observation) => void seen.push({ id, observation }) },
+    sink: {
+      observeSignIn: async (id, observation) => void seen.push({ id, observation }),
+      usedPassword: async (account, use) => void used.push({ account, ...use }),
+    },
     probe: {
       shows: async () => (typeof script.shows === 'function' ? script.shows(now - start) : script.shows),
       where: async () => script.where?.(now - start),
@@ -79,7 +83,7 @@ function world(script: {
       now += ms;
     },
   });
-  return { observer, seen, advance: (ms: number) => (now += ms) };
+  return { observer, seen, used, advance: (ms: number) => (now += ms) };
 }
 
 const delivery = (extra: Partial<LoginDelivery> = {}): LoginDelivery => ({
@@ -233,10 +237,39 @@ describe('what is seen after a submit', () => {
     should(none.seen).deepEqual([]);
   });
 
-  it('should keep nothing for an account picked by hand where it has no sign-in', async () => {
+  it('should keep no sign-in fact for an account picked by hand where it has no sign-in, but record the use', async () => {
     const w = world({ shows: false, where: () => ({ navigationId: 'doc-2', host: 'vercel.com' }) });
-    await w.observer.delivered(delivery({ signIn: undefined }));
+    await w.observer.delivered(delivery({ signIn: undefined, by: 'device' }));
     should(w.seen).deepEqual([]);
+    // One use: who (the owner) and where (the observed destination), never a value; no after-submit looks were made.
+    should(w.used).deepEqual([{ account: 'GOOGLE', by: 'you', where: 'accounts.google.com' }]);
+  });
+
+  it("should name the ferret session for a hand-picked use that is not the owner's, and nothing for a code or no account", async () => {
+    const ferret = world({ shows: false });
+    await ferret.observer.delivered(delivery({ signIn: undefined }));
+    should(ferret.used.map(use => use.by)).eql(['s1']);
+    const code = world({ shows: false });
+    await code.observer.delivered(delivery({ signIn: undefined, fields: [field('code')], submitted: false }));
+    should(code.used).eql([]);
+    const none = world({ shows: false });
+    await none.observer.delivered(delivery({ login: undefined, signIn: undefined }));
+    should(none.used).eql([]);
+  });
+
+  it('should drop a use the sink cannot keep, never the delivery', async () => {
+    const observer = new LoginObserver({
+      sink: {
+        observeSignIn: async () => undefined,
+        usedPassword: async () => {
+          throw new Error('Accounts is off');
+        },
+      },
+      probe: { shows: async () => false, where: async () => undefined },
+      now: () => DELIVERED,
+      sleep: async () => undefined,
+    } as never);
+    await observer.delivered(delivery({ signIn: undefined }));
   });
 });
 

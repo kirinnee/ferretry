@@ -165,6 +165,14 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
       ),
     ).not.be.undefined();
     await w.hook.checkedByUse('GITHUB', 'tf_0123456789ab', true);
+    // A hand-picked use: names are clipped to what a use may hold, never refused as a whole.
+    await w.hook.usedPassword('GITHUB', { by: 'you', where: 'other.example' });
+    await w.hook.usedPassword('GITHUB', { by: 'b'.repeat(80), where: 'w'.repeat(300) });
+    const uses = (await w.logins.accounts.historyOf('GITHUB')).uses;
+    should(uses.slice(0, 2).map(use => [use.by.length, use.where.length])).eql([
+      [64, 253],
+      [3, 13],
+    ]);
 
     const after = await w.hook.listing();
     should(after.signIns[0]?.observed?.map(each => each.at)).eql(['github.com']);
@@ -206,9 +214,22 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
     );
     const badAccount = await refusal(w.hook.checkedByUse('not an id!', 'tf_0123456789ab', true));
     const badKey = await refusal(w.hook.checkedByUse('GITHUB', 'nope', true));
+    const badUse = await refusal(w.hook.usedPassword('not an id!', { by: 'you', where: 'x.example' }));
 
     should(noVault.message).equal('Accounts keeps no values, so nothing was typed.');
-    for (const error of [noVault, badId, badRole, badFactor, extra, badMode, badSeen, badSignIn, badAccount, badKey]) {
+    for (const error of [
+      noVault,
+      badId,
+      badRole,
+      badFactor,
+      extra,
+      badMode,
+      badSeen,
+      badSignIn,
+      badAccount,
+      badKey,
+      badUse,
+    ]) {
       should(error).be.an.Error();
       should(error.message).not.containEql(PASSWORD);
     }

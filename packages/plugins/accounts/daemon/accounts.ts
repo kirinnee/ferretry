@@ -34,7 +34,8 @@ import {
 import { MemoryCipher, vaultSealedStore } from './adapters/vault-sealed.ts';
 import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
 import { AccountDefaults } from './lib/account-defaults.ts';
-import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
+import { AccountVault, narrowAccountVault } from './lib/account-vault.ts';
+import { LoginStoreLock } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';

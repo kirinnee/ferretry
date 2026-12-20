@@ -35,6 +35,7 @@ describe('the words', () => {
     expect(generatorBody('random', 24, '-')).toEqual({ style: 'random' });
     expect(generatorBody('random', 3, '-')).toEqual({ style: 'random', length: 8 });
     expect(generatorBody('words', 5, '.')).toEqual({ style: 'words', length: 5, separator: '.' });
+    expect(generatorBody('pin', 8, '.')).toEqual({ style: 'pin' });
     expect(generatorBody('pin', 6, '.')).toEqual({ style: 'pin' });
     expect(generatorBody('pin', 99, '-')).toEqual({ style: 'pin', length: 12 });
   });
@@ -42,8 +43,21 @@ describe('the words', () => {
   it('says the length and the unit, singular for one', () => {
     const base = { account: 'GITHUB', ruleApplied: false, keptOld: false } as const;
     expect(madeWords({ ...base, style: 'random', length: 24 })).toBe('New password made and saved (24 characters).');
-    expect(madeWords({ ...base, style: 'pin', length: 6 })).toBe('New password made and saved (6 digits).');
+    expect(madeWords({ ...base, style: 'pin', length: 8 })).toBe('New password made and saved (8 digits).');
+    expect(madeWords({ ...base, style: 'words', length: 31 })).toBe('New password made and saved (31 characters).');
     expect(madeWords({ ...base, style: 'random', length: 1 })).toBe('New password made and saved (1 character).');
+  });
+
+  it('sends what the site said: its maxlength and its rules, trimmed and bounded, never an unreadable bound', () => {
+    expect(generatorBody('random', 24, '-', { maxlength: ' 20 ', rules: ' required: digit ' })).toEqual({
+      style: 'random',
+      maxlength: 20,
+      rules: 'required: digit',
+    });
+    expect(generatorBody('random', 24, '-', { maxlength: 'lots', rules: '   ' })).toEqual({ style: 'random' });
+    expect(generatorBody('random', 24, '-', { maxlength: '99999' })).toEqual({ style: 'random' });
+    expect(generatorBody('random', 24, '-', { maxlength: '1' })).toEqual({ style: 'random', maxlength: 4 });
+    expect(generatorBody('random', 24, '-', { rules: 'x'.repeat(900) }).rules).toHaveLength(500);
   });
 
   it('says how many are kept, when, and each use', () => {
@@ -113,6 +127,20 @@ describe('the generator sheet', () => {
     await settle();
     expect(q(shown.view.container, '[data-accounts-generator-replace]')).toBeNull();
     expect(shown.fake.calls[0]?.body).toEqual({ style: 'words', length: 5 });
+  });
+
+  it('sends the site limit and rules the owner typed to the generate call', async () => {
+    const shown = await draw({ fields: { password: false } });
+    await click(q(shown.view.container, '[data-accounts-generator-open]'));
+    await typeInto(q(shown.view.container, '[data-accounts-generator-maxlength]'), '16');
+    await typeInto(q(shown.view.container, '[data-accounts-generator-rules]'), 'required: upper, digit; minlength: 10');
+    await click(q(shown.view.container, '[data-accounts-generator-make]'));
+    await settle();
+    expect(shown.fake.calls[0]?.body).toEqual({
+      style: 'random',
+      maxlength: 16,
+      rules: 'required: upper, digit; minlength: 10',
+    });
   });
 
   it('says why when the daemon refuses, and keeps nothing', async () => {

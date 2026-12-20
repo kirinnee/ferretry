@@ -40,6 +40,10 @@ export function AccountPassword({ account, client, busy, onSaved }: AccountPassw
   const [length, setLength] = useState(lengthDefault('random'));
   const [separator, setSeparator] = useState<string>('-');
   const [asking, setAsking] = useState(false);
+  const [maxlength, setMaxlength] = useState('');
+  const [rules, setRules] = useState('');
+  const maxlengthId = useId();
+  const rulesId = useId();
   const [made, setMade] = useState<GeneratedPassword | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lengthId = useId();
@@ -54,7 +58,11 @@ export function AccountPassword({ account, client, busy, onSaved }: AccountPassw
   const make = async (): Promise<void> => {
     setError(null);
     try {
-      const answer = await generatePassword(client, account.id, generatorBody(style, length, separator));
+      const answer = await generatePassword(
+        client,
+        account.id,
+        generatorBody(style, length, separator, { maxlength, rules }),
+      );
       setMade(answer);
       setAsking(false);
       onSaved();
@@ -104,6 +112,35 @@ export function AccountPassword({ account, client, busy, onSaved }: AccountPassw
               value={separator}
             />
           ) : null}
+          <label className="flex min-w-0 flex-col gap-1 text-cell font-medium text-fg" htmlFor={maxlengthId}>
+            Site limit on length (optional)
+            <input
+              className={INPUT}
+              data-accounts-generator-maxlength=""
+              disabled={busy}
+              id={maxlengthId}
+              inputMode="numeric"
+              onChange={event => setMaxlength(event.target.value)}
+              placeholder="The most characters the site takes"
+              value={maxlength}
+            />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1 text-cell font-medium text-fg" htmlFor={rulesId}>
+            Site password rules (optional)
+            <input
+              className={INPUT}
+              data-accounts-generator-rules=""
+              disabled={busy}
+              id={rulesId}
+              onChange={event => setRules(event.target.value)}
+              placeholder="required: upper; required: digit; maxlength: 20"
+              spellCheck={false}
+              value={rules}
+            />
+            <span className="text-meta font-normal text-muted">
+              Copy them from the site if it shows rules. Nothing shorter than 8 characters is ever made.
+            </span>
+          </label>
           {asking ? (
             <p className="m-0 text-ui text-warn" data-accounts-generator-replace="" role="status">
               {REPLACE_WORDS}

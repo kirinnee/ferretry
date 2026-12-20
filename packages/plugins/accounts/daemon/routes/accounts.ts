@@ -82,7 +82,8 @@ import {
   AccountDefaultsFileBroken,
   AccountSwitchUnknown,
 } from '../lib/account-defaults.ts';
-import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
+import type { AccountVault } from '../lib/account-vault.ts';
+import { type AccountDirectory, type AccountListing, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
 import { resolveIdentity, signInTrees } from '../lib/identity-graph.ts';
 import { IdentityLinkError, identityLinkRows } from '../lib/identity-links.ts';

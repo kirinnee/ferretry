@@ -17,7 +17,7 @@ import {
   SignInIdSchema,
   TwoFactorIdSchema,
 } from '../../contract/routes/index.ts';
-import type { AccountVault } from './accounts.ts';
+import type { AccountVault } from './account-vault.ts';
 import type { LoginDirectory } from './logins.ts';
 import type { SignInGrantSource } from './sign-in-grants/plans.ts';
 import type { SignInChoicePort } from './sign-in-context.ts';
@@ -156,6 +156,13 @@ export class AccountsSavedLogins implements SavedLoginsProvider {
   /** What Browsers reported of a page (`VaultApi.pageNoticed`): parsed by the observer, which keeps keys, hosts and times. */
   async noticed(report: unknown): Promise<void> {
     await this.deps.identities?.noticed(report);
+  }
+
+  async usedPassword(account: string, use: { readonly by: string; readonly where: string }): Promise<void> {
+    await this.deps.logins.accounts.usedPassword(AccountIdSchema.parse(account), {
+      by: use.by.slice(0, 64),
+      where: use.where.slice(0, 253),
+    });
   }
 
   async checkedByUse(account: string, factor: string, worked: boolean): Promise<void> {

@@ -29,6 +29,7 @@ import {
   AccountsPort,
   AUDIT,
   CONFIGURE,
+  CONFIGURE_PROMPTS_AS_USE,
   GUARD_NONE,
   NARROW,
   NARROW_CONFIGURE,
@@ -207,7 +208,7 @@ export default definePlugin({
       route('POST /v1/accounts/:id/password/generate', {
         minimum: 'operator',
         caller: 'person',
-        capability: CONFIGURE.secrets,
+        capability: CONFIGURE_PROMPTS_AS_USE.secrets,
         noStore: true,
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
@@ -1050,7 +1051,7 @@ export default definePlugin({
         args: [{ name: 'id', help: 'the account' }],
         options: [
           { flag: '--words', help: 'four words with a separator instead of 24 characters' },
-          { flag: '--pin', help: '6 digits' },
+          { flag: '--pin', help: '8 digits' },
           { flag: '--length <n>', help: 'characters, words or digits' },
           { flag: '--separator <s>', help: 'between words: - . _ a space, or empty' },
           { flag: '--maxlength <n>', help: 'the field limit of the site' },

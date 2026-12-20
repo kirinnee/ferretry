@@ -57,9 +57,9 @@ describe('the three styles', () => {
     should(generatePassword({ style: 'words', separator: '' }).value).match(/^[a-z-]+$/u);
   });
 
-  it('should make a 6 digit PIN, and 4 to 12 when asked', () => {
-    should(generatePassword({ style: 'pin' }).value).match(/^\d{6}$/u);
-    should(generatePassword({ style: 'pin', length: 2 }).value).match(/^\d{4}$/u);
+  it('should make an 8 digit PIN, and 8 to 12 when asked: never one the masking cannot hide', () => {
+    should(generatePassword({ style: 'pin' }).value).match(/^\d{8}$/u);
+    should(generatePassword({ style: 'pin', length: 2 }).value).match(/^\d{8}$/u);
     should(generatePassword({ style: 'pin', length: 99 }).value).match(/^\d{12}$/u);
     should(generatePassword({ style: 'random', length: 2 }).length).equal(8);
     should(generatePassword({ style: 'random', length: 500 }).length).equal(64);
@@ -108,9 +108,37 @@ describe('passwordrules', () => {
     should(rules?.required[3]).equal('-().&@?\'#,/"+');
   });
 
-  it('should read several classes on one required line as one requirement each', () => {
-    const rules = parsePasswordRules('required: upper, digit');
-    should(rules?.required).have.length(2);
+  it('should read the comma-separated classes of ONE required clause as one set of alternatives', () => {
+    const one = parsePasswordRules('required: upper, digit');
+    should(one?.required).have.length(1);
+    should(meetsRules('abcdefgh', one)).be.false();
+    should(meetsRules('abcdefgH', one)).be.true();
+    should(meetsRules('abcdefg1', one)).be.true();
+    const two = parsePasswordRules('required: upper; required: digit');
+    should(two?.required).have.length(2);
+    should(meetsRules('abcdefgH', two)).be.false();
+    should(meetsRules('abcdefH1', two)).be.true();
+  });
+
+  it('should make a password that meets a clause of alternatives (any one class will do)', () => {
+    for (let round = 0; round < 40; round += 1) {
+      const made = generatePassword({ style: 'random', rules: 'required: upper, digit; allowed: lower, upper, digit' });
+      should(/[A-Z0-9]/u.test(made.value)).be.true();
+    }
+  });
+
+  it('should never make a value shorter than the saved-password floor of 8, however the site limits it', () => {
+    for (const style of ['random', 'words', 'pin'] as const) {
+      const made = generatePassword({ style, rules: 'minlength: 2; maxlength: 9' });
+      should(made.length).be.within(8, 9);
+    }
+    should(generatePassword({ style: 'pin', maxlength: 8 }).value).match(/^\d{8}$/u);
+  });
+
+  it('should refuse a site whose field takes fewer than 8 characters, before anything is made', () => {
+    for (const style of ['random', 'words', 'pin'] as const)
+      should(() => generatePassword({ style, maxlength: 7 })).throw(GeneratorRefused);
+    should(() => generatePassword({ style: 'random', rules: 'maxlength: 4' })).throw(/fewer than 8/u);
   });
 
   it('should skip what it cannot read and say nothing when nothing constrains', () => {
@@ -148,7 +176,7 @@ describe('passwordrules', () => {
     const needsDigit = generatePassword({ style: 'words', rules: 'required: digit' });
     should(needsDigit.style).equal('random');
     should(/\d/u.test(needsDigit.value)).be.true();
-    should(generatePassword({ style: 'words', maxlength: 5 }).style).equal('random');
+    should(() => generatePassword({ style: 'words', maxlength: 5 })).throw(GeneratorRefused);
   });
 
   it('should refuse a rule set that cannot be met, saying nothing of a value', () => {
@@ -162,8 +190,10 @@ describe('passwordrules', () => {
       return '';
     };
     should(
-      refused(() => generatePassword({ style: 'random', rules: 'required: upper, lower, digit; maxlength: 2' })),
-    ).match(/fewer characters/u);
+      refused(() =>
+        generatePassword({ style: 'random', rules: 'required: upper; required: lower; required: digit; maxlength: 2' }),
+      ),
+    ).match(/fewer than 8/u);
     should(refused(() => generatePassword({ style: 'pin', rules: 'allowed: lower' }))).match(/no digits/u);
     should(
       refused(() => generatePassword({ style: 'random', rules: 'allowed: [a]; max-consecutive: 1; minlength: 3' })),

@@ -127,13 +127,14 @@ describe('the --open redirect page', () => {
 });
 
 describe('the start doors', () => {
-  test('promptsAsUse sits on exactly the doors that start a ferret, always on the fleet.configure grant', async () => {
+  test('promptsAsUse sits on exactly the doors that start a ferret (fleet.configure) and the one door that makes a password (secrets.configure)', async () => {
     const { declaredRoutes } = await import('../support.ts');
     const marked = [...(await declaredRoutes())]
       .filter(([, route]) => (route.capability as { promptsAsUse?: true } | undefined)?.promptsAsUse === true)
       .map(([key, route]) => ({ key, capability: route.capability?.capability, axis: route.capability?.axis }));
     // The board task Start is also served under its former path: one door, one descriptor.
     expect(marked.map(row => row.key).sort()).toEqual([
+      'POST /v1/accounts/:id/password/generate',
       'POST /v1/board/cards/:cardId/start',
       'POST /v1/board/tasks/:taskId/start',
       'POST /v1/ferrets',
@@ -143,7 +144,7 @@ describe('the start doors', () => {
     ]);
     for (const row of marked)
       expect({ capability: String(row.capability), axis: row.axis }).toEqual({
-        capability: 'fleet',
+        capability: row.key === 'POST /v1/accounts/:id/password/generate' ? 'secrets' : 'fleet',
         axis: 'configure',
       });
   });

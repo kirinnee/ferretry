@@ -23,7 +23,8 @@ export interface CapabilityDemand {
   /**
    * Asked as a `configure` grant, but a PASSKEY only where a plain `use` would be: with the per-act confirmation off the
    * grant (daemon-wide and the device's own) still has to hold and nothing else is asked. Only the doors that START a
-   * ferret say so; it never takes the grant away.
+   * ferret say so, and the one door that makes a password the owner has just confirmed (accounts: make a password); it
+   * never takes the grant away.
    */
   readonly promptsAsUse?: true;
   /**

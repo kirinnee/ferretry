@@ -59,11 +59,12 @@ export function historySummaryOf(
 // ── The generator ─────────────────────────────────────────────────────────────────────────────
 
 export const PASSWORD_STYLES = ['random', 'words', 'pin'] as const;
-export const GENERATOR_DEFAULTS = { random: 24, words: 4, pin: 6 } as const;
+// A PIN is 8 digits, not 6: a saved value under 8 characters cannot be masked out of output (LOGIN_PASSWORD_MIN_LENGTH).
+export const GENERATOR_DEFAULTS = { random: 24, words: 4, pin: 8 } as const;
 export const GENERATOR_LIMITS = {
   random: { min: 8, max: 64 },
   words: { min: 3, max: 8 },
-  pin: { min: 4, max: 12 },
+  pin: { min: 8, max: 12 },
 } as const;
 export const GENERATOR_SEPARATORS = ['-', '.', '_', ' ', ''] as const;
 

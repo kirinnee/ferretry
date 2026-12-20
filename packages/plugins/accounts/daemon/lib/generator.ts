@@ -3,13 +3,14 @@
  * Pure: the only source of chance is the injected {@link Rng}, so a test can drive it and a reader can see that nothing
  * else decides a character. It runs INSIDE the daemon and its value goes straight into a seal; no route returns it.
  *
- * - Three styles: `random` (24 letters, digits and symbols), `words` (four words and a separator) and `pin` (6 digits).
+ * - Three styles: `random` (24 letters, digits and symbols), `words` (four words and a separator) and `pin` (8 digits).
  * - A site's constraints: a field's `maxlength` and a `passwordrules` attribute (Apple's grammar, which the WHATWG
  *   proposal shares): `required:` and `allowed:` character classes, `minlength`, `maxlength`, `max-consecutive`.
  * - NO MODULO BIAS: a character is always `rng.below(alphabet.length)` and the index IS the answer. The default RNG is
  *   `node:crypto` `randomInt`, which rejection-samples; nothing here ever takes a remainder of a random number.
  */
 import { randomInt } from 'node:crypto';
+import { LOGIN_PASSWORD_MIN_LENGTH } from '../../contract/routes/login-entries.ts';
 import {
   GENERATOR_DEFAULTS,
   GENERATOR_LIMITS,
@@ -111,13 +112,14 @@ export function parsePasswordRules(text: string): PasswordRules | undefined {
     if (name === 'minlength') minlength = whole(value) ?? minlength;
     else if (name === 'maxlength') maxlength = whole(value) ?? maxlength;
     else if (name === 'max-consecutive') maxConsecutive = whole(value) ?? maxConsecutive;
-    else if (name === 'required' || name === 'allowed')
-      for (const token of classTokens(value)) {
-        const set = classOf(token);
-        if (set === undefined) continue;
-        if (name === 'required') required.push(set);
-        else allowedSets.push(set);
-      }
+    else if (name === 'required' || name === 'allowed') {
+      const sets = classTokens(value).flatMap(token => classOf(token) ?? []);
+      if (sets.length === 0) continue;
+      // The comma-separated classes of ONE `required` clause are alternatives: one character of any of them meets it
+      // (Apple's grammar). Separate clauses are separate requirements.
+      if (name === 'required') required.push([...new Set(sets.join(''))].join(''));
+      else allowedSets.push(...sets);
+    }
   }
   const allowed = allowedSets.length === 0 ? undefined : [...new Set(allowedSets.join(''))].join('');
   const rules: PasswordRules = {
@@ -212,6 +214,20 @@ function effectiveRules(request: GenerateRequest): PasswordRules | undefined {
   return { required: [], ...parsed, maxlength };
 }
 
+/**
+ * THE FLOOR: a value shorter than `LOGIN_PASSWORD_MIN_LENGTH` (8) cannot be masked out of output safely, and a saved
+ * password may not be one (the schema every other write goes through). A generated value is held to it the same way: it
+ * is never made shorter, and a site whose field allows fewer characters is refused before anything is replaced.
+ */
+function withFloor(rules: PasswordRules | undefined): PasswordRules {
+  const floored = { required: [], ...rules, minlength: Math.max(rules?.minlength ?? 0, LOGIN_PASSWORD_MIN_LENGTH) };
+  if (floored.maxlength !== undefined && floored.maxlength < floored.minlength)
+    throw new GeneratorRefused(
+      `the site allows fewer than ${String(LOGIN_PASSWORD_MIN_LENGTH)} characters, too few to keep a password safely`,
+    );
+  return floored;
+}
+
 /** With no word from the site about what is needed, a random password has one of every kind. */
 const DEFAULT_REQUIRED: readonly CharSet[] = [LOWER, UPPER, DIGITS, SYMBOLS];
 
@@ -262,8 +278,9 @@ const wordAt = (rng: Rng): string => WORDS[rng.below(WORDS.length)] as string;
 
 /** Makes one password. `rng` defaults to the CSPRNG; a test drives it. */
 export function generatePassword(request: GenerateRequest, rng: Rng = cryptoRng): Generated {
-  const rules = effectiveRules(request);
-  const ruleApplied = rules !== undefined;
+  const site = effectiveRules(request);
+  const ruleApplied = site !== undefined;
+  const rules = withFloor(site);
   const made = (value: string, style: PasswordStyle): Generated => ({
     value,
     style,

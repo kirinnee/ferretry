@@ -56,6 +56,11 @@ export interface LoginFactSink {
    * gone, is another account's or holds no seed is ignored. Absent: nothing is kept.
    */
   checkedByUse?(account: AccountId, factor: TwoFactorId, worked: boolean): Promise<void>;
+  /**
+   * A saved password was typed for this account at a place that is none of its sign-ins (the owner picked it by hand):
+   * one use, by whom and where, never a value. Absent: nothing is kept.
+   */
+  usedPassword?(account: LoginEntryId, use: { readonly by: string; readonly where: string }): Promise<void>;
 }
 
 /** The daemon's own looks at a target after a submit. Each answers `undefined` when it cannot tell. */
@@ -283,6 +288,10 @@ export function maskedAt(facts: InputTargetFacts, fields: readonly InputRequestF
   return typed.length > 0 && typed.every(field => field.field.tag === 'input' && field.field.type === 'password');
 }
 
+/** Who typed it: `you` for the owner (their tap, or the machine's admin token), else the ferret session's id. */
+const usedBy = (delivery: LoginDelivery): string =>
+  delivery.by === 'device' || delivery.by === 'host' ? 'you' : delivery.sessionId;
+
 export class LoginObserver {
   /** The last time the ferret drove a terminal or a page, per session. */
   private readonly drove = new Map<string, number>();
@@ -453,7 +462,15 @@ export class LoginObserver {
     const passwordField = delivery.fields.some(field => field.sensitivity === 'secret');
     if (codeField) this.codeSeen(delivery, place);
     const signIn = delivery.signIn;
-    if (signIn === undefined) return;
+    if (signIn === undefined) {
+      // An account picked by hand at a place with no matching sign-in: no sign-in fact is kept (no steering, no echo
+      // looks), but the password typed is still one use of the account, by whom and at the observed destination.
+      if (passwordField && delivery.login !== undefined)
+        await this.ports.sink
+          .usedPassword?.(delivery.login, { by: usedBy(delivery), where: place })
+          .catch(() => undefined);
+      return;
+    }
     const masked = maskedAt(delivery.facts, delivery.fields);
     const tapped = this.terminalTap(delivery, masked, passwordField);
     await this.record(signIn, {
@@ -461,7 +478,7 @@ export class LoginObserver {
       ...(masked === undefined ? {} : { masked }),
       ...(tapped === undefined ? {} : { tapped }),
       // A password was typed: that is one use of the account, by the owner (their tap, or the machine's admin token) or by the ferret session.
-      ...(passwordField ? { by: delivery.by === 'device' || delivery.by === 'host' ? 'you' : delivery.sessionId } : {}),
+      ...(passwordField ? { by: usedBy(delivery) } : {}),
     });
     if (!delivery.submitted || !passwordField) return;
     const waiting: Awaiting = { delivery, place, at: delivery.deliveredAt, settled: false };
