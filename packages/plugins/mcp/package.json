@@ -24,7 +24,7 @@
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/core-vault": "workspace:*",
     "@ferretry/kernel": "workspace:*",
-    "@ferretry/plugin-catalogs": "workspace:*",
+    "@ferretry/plugin-registry": "workspace:*",
     "@ferretry/plugin-claude-code": "workspace:*",
     "@ferretry/plugin-conversation": "workspace:*",
     "@ferretry/plugin-kiro": "workspace:*",

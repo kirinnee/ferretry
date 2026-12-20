@@ -1,0 +1,205 @@
+import { MovePreflightRefusal } from '../lib/move-retry.ts';
+import { isOwner } from '@ferretry/core-asks/contract/v2';
+import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import { proposalOfKey, proposalWords } from '../lib/move-proposal.ts';
+import { StateMachineMembers, StateAutoMoveLedger } from '../adapters/index.ts';
+import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
+import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { AUTO_MOVE_FAILED_REF, AutoMoveFailures } from '../lib/auto-move-failures.ts';
+import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
+import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
+import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import { parseStoredWardenConfig } from '../lib/config.ts';
+import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
+import type { WardenFeature } from './types.ts';
+
+function register({
+  host,
+  kernel,
+  ferrets,
+  asks,
+  nowMs,
+  agenda,
+  machineNotices,
+  nowIso,
+  configStore,
+  remedies,
+  ladderHeld,
+  late,
+}: Pick<
+  WardenContext,
+  | 'host'
+  | 'kernel'
+  | 'ferrets'
+  | 'asks'
+  | 'nowMs'
+  | 'agenda'
+  | 'machineNotices'
+  | 'nowIso'
+  | 'configStore'
+  | 'remedies'
+  | 'ladderHeld'
+> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller'> }) {
+  // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
+  // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
+  // Ferrets' own move (same session, same conversation), under its own safety check and NEVER forced; the Warden only
+  // chooses the login, and only for a ferret nothing of the owner's is open on.
+  const facts = new WardenFleetFacts(
+    () => host.runtimes?.(),
+    () => host.logins?.(),
+    () => host.usage(),
+    async () => (await ferrets.paneLimits?.()) ?? [],
+    () => kernel.clock.now() as string,
+    async () => parseStoredWardenConfig(await configStore.read()).config.staleAfterMs,
+  );
+  const moveLedger = new StateAutoMoveLedger(kernel.state, late.leadMemory);
+  /** The ferrets the mover remembers waiting for a limit to reset: read again once Ferrets stops showing the limit. */
+  const waitingForReset = async (): Promise<readonly string[]> => {
+    try {
+      return waitingFerrets(parseAutoMoveMemory(await moveLedger.read()) ?? EMPTY_AUTO_MOVE_MEMORY);
+    } catch {
+      return [];
+    }
+  };
+
+  // The ferrets the mover could not move, as ONE machine item (`auto-move-failures.ts`), beside the stuck-input list below.
+  // It lists a ferret where the failure is recorded, and drops it once the ferret is moved, stopped or gone.
+  let autoMoveService: WardenAutoMoveService | undefined;
+  const autoMoveFailures = new AutoMoveFailures(
+    new StateMachineMembers(kernel.state, AUTO_MOVE_FAILED_REF),
+    machineNotices,
+    {
+      // A stopped or gone ferret needs no move: `undefined`.
+      current: async sessionId => {
+        const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
+        if (ferret === undefined || ferret.state === 'stopped') return undefined;
+        return {
+          agent: ferret.runtime ?? ferret.harness,
+          name: ferret.name,
+          midTurn: ferret.state === 'working',
+        };
+      },
+      // The login the mover's own ranking would pick for it now (the first ready one), or none.
+      candidate: async sessionId => {
+        const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
+        const harness = ferret === undefined ? undefined : recordedFamilyOfKey(ferret.harness);
+        if (ferret === undefined || harness === undefined || autoMoveService === undefined) return undefined;
+        const config = parseStoredWardenConfig(await configStore.read()).config;
+        const [candidates] = await autoMoveService.moveCandidates(
+          [
+            {
+              config: {
+                id: ferret.id,
+                mode: ferret.mode ?? 'interactive',
+                agent: ferret.runtime ?? ferret.harness,
+                harness,
+              },
+            },
+          ],
+          config,
+        );
+        return candidates?.candidates[0];
+      },
+    },
+    nowIso,
+  );
+  const autoMove = new WardenAutoMoveService({
+    mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
+    failed: async (sessionId, detail, quiet) =>
+      await autoMoveFailures.note(
+        sessionId,
+        await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(detail)),
+        quiet,
+      ),
+    settled: async () => await autoMoveFailures.reconcile(),
+    proposed: async sessionId => await autoMoveFailures.forget(sessionId),
+    lead: async request => await late.leadTeller.tell(request),
+    approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
+    facts: async () => await facts.facts(),
+    // The full ladderHeld, failing closed. A Browsers port that is undefined means the plugin is off (no page to hold); a read that fails is held.
+    ownerHold: async sessionId => await ladderHeld(sessionId),
+    // Ferrets reads no background job and its move refuses one in flight (never forced), so the mover sees none: a
+    // ferret with jobs is refused by the move's own check and the owner is told, as a failed move. The ask-to-stop and
+    // force-stop paths need a Ferrets read of the jobs that 5.0 does not publish yet (GAP).
+    blockingJobs: async () => [],
+    stopJobs: async () => ({ stopped: [], survivors: [] }),
+    move: async (sessionId, request) => {
+      if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
+      const moved = await ferrets.move(sessionId as FerretId, request.agent, {
+        origin: WARDEN_SWEEP_ORIGIN,
+        actor: 'warden',
+        movedBy: 'warden',
+        note: request.note,
+        expectedAgent: request.from,
+        // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
+        model: request.keep.model,
+        keep: request.keep,
+      });
+      if (!moved.ok) throw new MovePreflightRefusal(moved.error);
+    },
+    // The same guarded resume every Warden act makes (`remedies.resume`: it refuses where today's authorizeResume does).
+    resume: async (sessionId, message) => {
+      await remedies.resume(sessionId, message, WARDEN_SWEEP_ORIGIN);
+    },
+    agentOf: async sessionId => {
+      const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
+      return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
+    },
+    launchOf: async sessionId => {
+      return await ferrets.launchFacts(sessionId as FerretId).catch(() => undefined);
+    },
+    ledger: moveLedger,
+    propose: async (proposal, because, reading) => {
+      try {
+        const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
+        await agenda.proposeMove(
+          proposal,
+          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading),
+        );
+        return 'raised';
+      } catch (error) {
+        return { refused: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    notifyOwner: async notice => {
+      await agenda.notice(notice.sessionId, {
+        sourceRef: 'warden-auto-move',
+        subject: `${notice.title}: ${notice.subject}`,
+        why: notice.why,
+        context:
+          notice.trigger === 'login_ended'
+            ? 'A ferret whose login ended waits until that login is signed in again, or until you approve moving it to another login.'
+            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden moves it by itself only between two logins you marked "Allow automatic moves".',
+        howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
+      });
+    },
+    emit: async (sessionId, type, data) => kernel.log.info(type, { ferret: sessionId, ...scalars(data) }),
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+  });
+  autoMoveService = autoMove;
+  // The owner's answer to a proposed move ("Move X to Y?") makes the move, here, before the ask counts as answered: a move that
+  // cannot be made is the sentence they read, and the approval stays open. Any other ask of the Warden's has nothing to apply.
+  asks.registerSource({
+    apply: async answer => {
+      const proposal = proposalOfKey(answer.raiseKey);
+      if (proposal === undefined) return 'applied';
+      if (!isOwner(answer.by)) return { refused: 'Only you can approve moving a ferret to another login.' };
+      // No commits immediately. Its report is recovered from the durable answer feed by the separate drain.
+      if (answer.answer.effect !== 'approve') return 'applied';
+      const config = parseStoredWardenConfig(await configStore.read()).config;
+      const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask);
+      return moved === 'moved' ? 'applied' : moved;
+    },
+  });
+
+  return { bindings: { facts, waitingForReset, autoMove } };
+}
+
+export default {
+  id: 'moves',
+  register: context => {
+    const { bindings, ...served } = register(context);
+    Object.assign(context.late, bindings);
+    return served;
+  },
+} satisfies WardenFeature;

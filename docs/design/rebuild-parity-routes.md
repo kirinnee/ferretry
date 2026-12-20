@@ -75,7 +75,7 @@ Open route rows: 368. Descriptor proven: 350. Not proven: 18 (loosened 2, unpair
 | R-0333 | `POST /v1/sessions/:sessionId/agenda` | descriptor proven | maybe: packages/core/asks/daemon/lib/routes/agenda.ts:581; the file carries pending/GAP markers at 152 |
 | R-0334 | `POST /v1/sessions/:sessionId/agenda/replies` | descriptor proven | maybe: packages/core/asks/daemon/lib/routes/agenda.ts:609; the file carries pending/GAP markers at 152 |
 | R-0422 | `PUT /v1/sessions/:sessionId/agenda/:id/seen` | descriptor proven | maybe: packages/core/asks/daemon/lib/routes/agenda.ts:608; the file carries pending/GAP markers at 152 |
-| R-0012 | `DELETE /v1/catalog-shares/:shareId/new-passkey` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0012 | `DELETE /v1/registry-shares/:shareId/new-passkey` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
 | R-0020 | `DELETE /v1/pair/code/:pairingId` | descriptor proven | maybe: packages/plugins/access/daemon/index.ts:49; the file carries pending/GAP markers at 41 |
 | R-0021 | `DELETE /v1/pair/devices/:deviceId` | descriptor proven | maybe: packages/plugins/access/daemon/index.ts:52; the file carries pending/GAP markers at 41 |
 | R-0022 | `DELETE /v1/push/subscriptions/:pushId` | descriptor proven | maybe: packages/plugins/access/daemon/index.ts:61; the file carries pending/GAP markers at 41 |
@@ -103,7 +103,7 @@ Open route rows: 368. Descriptor proven: 350. Not proven: 18 (loosened 2, unpair
 | R-0399 | `POST /v1/step-up/options` | descriptor proven | maybe: packages/plugins/access/daemon/index.ts:64; the file carries pending/GAP markers at 41 |
 | R-0404 | `POST /v1/unlock` | descriptor proven | maybe: packages/plugins/access/daemon/index.ts:65; the file carries pending/GAP markers at 41 |
 | R-0405 | `POST /v1/unlock/options` | descriptor proven | maybe: packages/plugins/access/daemon/index.ts:66; the file carries pending/GAP markers at 41 |
-| R-0418 | `PUT /v1/catalog-shares/:shareId/new-passkey` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0418 | `PUT /v1/registry-shares/:shareId/new-passkey` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
 | R-0059 | `GET /v1/carriers` | descriptor proven | maybe: packages/plugins/connections/daemon/index.ts:467; the file carries pending/GAP markers at 82, 83, 342, 419, 432, 471 |
 | R-0203 | `GET /v1/tunnel` | descriptor proven | no-marker: packages/plugins/connections/daemon/connection-b.ts:88 |
 | R-0409 | `POST /v1/webrtc/offer` | descriptor proven | maybe: packages/plugins/connections/daemon/compose-b.ts:175; the file carries pending/GAP markers at 65 |
@@ -323,59 +323,59 @@ Open route rows: 368. Descriptor proven: 350. Not proven: 18 (loosened 2, unpair
 | R-0199 | `GET /v1/speedups` | descriptor proven | no-marker: packages/plugins/voice/daemon/routes.ts:68 |
 | R-0397 | `POST /v1/speedups/:provider/test` | descriptor proven | no-marker: packages/plugins/voice/daemon/routes.ts:69 |
 | R-0400 | `POST /v1/stt/enhance` | descriptor proven | no-marker: packages/plugins/voice/daemon/routes.ts:67 |
-| R-0005 | `DELETE /v1/catalog-installs/project/:installId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0006 | `DELETE /v1/catalog-installs/runtime/:installId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0007 | `DELETE /v1/catalog-links/:linkId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0008 | `DELETE /v1/catalog-members/:memberId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0009 | `DELETE /v1/catalog-members/:memberId/catalogs/:catalogId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0010 | `DELETE /v1/catalog-members/:memberId/keys/:keyId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0011 | `DELETE /v1/catalog-shares/:shareId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0013 | `DELETE /v1/catalogs/:id` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0014 | `DELETE /v1/catalogs/:id/items/:itemId` | descriptor proven | maybe: packages/plugins/catalogs/daemon/adapters/items.ts:18; "items" sits beside a pending/GAP marker (key not a literal) |
+| R-0005 | `DELETE /v1/registry-installs/project/:installId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0006 | `DELETE /v1/registry-installs/runtime/:installId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0007 | `DELETE /v1/registry-links/:linkId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0008 | `DELETE /v1/registry-members/:memberId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0009 | `DELETE /v1/registry-members/:memberId/registries/:registryId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0010 | `DELETE /v1/registry-members/:memberId/keys/:keyId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0011 | `DELETE /v1/registry-shares/:shareId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0013 | `DELETE /v1/registries/:id` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0014 | `DELETE /v1/registries/:id/items/:itemId` | descriptor proven | maybe: packages/plugins/registry/daemon/adapters/items.ts:18; "items" sits beside a pending/GAP marker (key not a literal) |
 | R-0030 | `DELETE /v1/shared/me/keys/self` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
-| R-0060 | `GET /v1/catalog-installs` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0061 | `GET /v1/catalog-items` | descriptor proven | maybe: packages/plugins/catalogs/daemon/adapters/items.ts:18; "catalogitems" sits beside a pending/GAP marker (key not a literal) |
-| R-0062 | `GET /v1/catalog-items/:itemId` | descriptor proven | maybe: packages/plugins/catalogs/daemon/adapters/items.ts:18; "catalogitems" sits beside a pending/GAP marker (key not a literal) |
-| R-0063 | `GET /v1/catalog-items/:itemId/changes` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0064 | `GET /v1/catalog-items/:itemId/versions/:version` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0065 | `GET /v1/catalog-links` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0066 | `GET /v1/catalog-links/:linkId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0067 | `GET /v1/catalog-links/store` | descriptor proven | maybe: packages/plugins/catalogs/daemon/adapters/link-store-locator.ts:29; "store" sits beside a pending/GAP marker (key not a literal) |
-| R-0068 | `GET /v1/catalog-members` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0069 | `GET /v1/catalog-shares` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0070 | `GET /v1/catalogs` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0188 | `GET /v1/shared/catalogs/:catalogId/items/:itemId/:version` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
-| R-0189 | `GET /v1/shared/catalogs/:catalogId/items/:itemId/versions` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
-| R-0190 | `GET /v1/shared/catalogs/:catalogId/manifest` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
+| R-0060 | `GET /v1/registry-installs` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0061 | `GET /v1/registry-items` | descriptor proven | maybe: packages/plugins/registry/daemon/adapters/items.ts:18; "catalogitems" sits beside a pending/GAP marker (key not a literal) |
+| R-0062 | `GET /v1/registry-items/:itemId` | descriptor proven | maybe: packages/plugins/registry/daemon/adapters/items.ts:18; "catalogitems" sits beside a pending/GAP marker (key not a literal) |
+| R-0063 | `GET /v1/registry-items/:itemId/changes` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0064 | `GET /v1/registry-items/:itemId/versions/:version` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0065 | `GET /v1/registry-links` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0066 | `GET /v1/registry-links/:linkId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0067 | `GET /v1/registry-links/store` | descriptor proven | maybe: packages/plugins/registry/daemon/adapters/link-store-locator.ts:29; "store" sits beside a pending/GAP marker (key not a literal) |
+| R-0068 | `GET /v1/registry-members` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0069 | `GET /v1/registry-shares` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0070 | `GET /v1/registries` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0188 | `GET /v1/shared/registries/:registryId/items/:itemId/:version` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
+| R-0189 | `GET /v1/shared/registries/:registryId/items/:itemId/versions` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
+| R-0190 | `GET /v1/shared/registries/:registryId/manifest` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
 | R-0191 | `GET /v1/shared/me` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
-| R-0214 | `PATCH /v1/catalog-installs/project/:installId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0215 | `PATCH /v1/catalog-installs/runtime/:installId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0216 | `PATCH /v1/catalog-items/:itemId/versions/:version` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0217 | `PATCH /v1/catalog-links/:linkId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0218 | `PATCH /v1/catalog-members/:memberId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0219 | `PATCH /v1/catalogs/:id` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0257 | `POST /v1/catalog-installs/project` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0258 | `POST /v1/catalog-installs/project/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0259 | `POST /v1/catalog-installs/runtime` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0260 | `POST /v1/catalog-installs/runtime/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0261 | `POST /v1/catalog-items/:itemId/versions` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0262 | `POST /v1/catalog-items/:itemId/versions/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0263 | `POST /v1/catalog-items/quick-add` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0264 | `POST /v1/catalog-items/quick-add/undo` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0265 | `POST /v1/catalog-links` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0266 | `POST /v1/catalog-links/:linkId/copy` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0267 | `POST /v1/catalog-links/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0268 | `POST /v1/catalog-shares` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0269 | `POST /v1/catalogs` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0270 | `POST /v1/catalogs/:id/export` | descriptor proven | maybe: packages/plugins/catalogs/daemon/lib/catalog-links/ports.ts:29; "export" sits beside a pending/GAP marker (key not a literal) |
-| R-0271 | `POST /v1/catalogs/:id/items` | descriptor proven | maybe: packages/plugins/catalogs/daemon/adapters/items.ts:18; "items" sits beside a pending/GAP marker (key not a literal) |
-| R-0272 | `POST /v1/catalogs/:id/items/:itemId/versions` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
-| R-0273 | `POST /v1/catalogs/:id/items/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0214 | `PATCH /v1/registry-installs/project/:installId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0215 | `PATCH /v1/registry-installs/runtime/:installId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0216 | `PATCH /v1/registry-items/:itemId/versions/:version` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0217 | `PATCH /v1/registry-links/:linkId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0218 | `PATCH /v1/registry-members/:memberId` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0219 | `PATCH /v1/registries/:id` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0257 | `POST /v1/registry-installs/project` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0258 | `POST /v1/registry-installs/project/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0259 | `POST /v1/registry-installs/runtime` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0260 | `POST /v1/registry-installs/runtime/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0261 | `POST /v1/registry-items/:itemId/versions` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0262 | `POST /v1/registry-items/:itemId/versions/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0263 | `POST /v1/registry-items/quick-add` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0264 | `POST /v1/registry-items/quick-add/undo` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0265 | `POST /v1/registry-links` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0266 | `POST /v1/registry-links/:linkId/copy` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0267 | `POST /v1/registry-links/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0268 | `POST /v1/registry-shares` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0269 | `POST /v1/registries` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0270 | `POST /v1/registries/:id/export` | descriptor proven | maybe: packages/plugins/registry/daemon/lib/registry-links/ports.ts:29; "export" sits beside a pending/GAP marker (key not a literal) |
+| R-0271 | `POST /v1/registries/:id/items` | descriptor proven | maybe: packages/plugins/registry/daemon/adapters/items.ts:18; "items" sits beside a pending/GAP marker (key not a literal) |
+| R-0272 | `POST /v1/registries/:id/items/:itemId/versions` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0273 | `POST /v1/registries/:id/items/preview` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
 | R-0385 | `POST /v1/shared/redeem` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
 | R-0386 | `POST /v1/shared/unlock` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
 | R-0387 | `POST /v1/shared/unlock/options` | descriptor proven | no-route: no single 5.0 route derivable, so no handler to scan |
-| R-0416 | `PUT /v1/catalog-items/:itemId/current` | descriptor proven | maybe: packages/plugins/catalogs/daemon/lib/catalog-links/service.ts:889; "current" sits beside a pending/GAP marker (key not a literal) |
-| R-0417 | `PUT /v1/catalog-links/:linkId/version` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
+| R-0416 | `PUT /v1/registry-items/:itemId/current` | descriptor proven | maybe: packages/plugins/registry/daemon/lib/registry-links/service.ts:889; "current" sits beside a pending/GAP marker (key not a literal) |
+| R-0417 | `PUT /v1/registry-links/:linkId/version` | descriptor proven | not-found: no handler literal for the key in daemon source (built by a helper); check by hand |
 | R-0306 | `POST /v1/mcp/check` | descriptor proven | no-marker: packages/plugins/mcp/daemon/routes.ts:95 |
 | R-0092 | `GET /v1/fleet/setup/scan` | descriptor proven | no-marker: packages/plugins/runtimes/daemon/routes/fleet-setup.ts:66 |
 | R-0093 | `GET /v1/gc` | descriptor proven | maybe: packages/plugins/tidy/daemon/lib/routes.ts:97; the file carries pending/GAP markers at 123 |

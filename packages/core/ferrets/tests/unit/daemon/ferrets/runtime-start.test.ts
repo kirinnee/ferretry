@@ -787,6 +787,27 @@ describe('a relaunch that replaces a live pane judges the login BEFORE it stops 
 });
 
 describe('startable: whether a running ferret could start again now, touching nothing', () => {
+  test('a removed harness names the unavailable agent and leaves its existing record intact', async () => {
+    const f = fixture();
+    const id = startedId(await f.service.start({ folder: '/work', runtime: 'rt', by: 'owner' }, PERSON_ORIGIN));
+    const before = f.registry.get(id);
+    const unavailable = new FerretsService(f.registry, new FerretTokenDirectory(), {
+      ...f.ports,
+      harness: () => undefined,
+    });
+    expect(f.registry.get(id)).toEqual(before);
+    const refused = await unavailable.startable(id);
+    expect(refused).toEqual({
+      ok: false,
+      error: {
+        code: 'harness_unavailable',
+        reason: 'Agent claude-code is no longer available, so this ferret cannot restart.',
+      },
+    });
+    expect(f.registry.get(id)).toEqual(before);
+    expect(f.harness.launched).toHaveLength(1);
+  });
+
   test('a runtime whose login needs sign-in, or a login whose credential cannot be used, is not startable', async () => {
     let signedIn = true;
     const f = fixture(async runtime =>

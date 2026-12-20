@@ -24,6 +24,19 @@ async function sweepWith(runtimes: (() => RuntimesApi | undefined) | undefined):
     stateAt: instantFromEpochMs(Date.parse('2026-11-07T11:59:00.000Z')),
     cause: { kind: 'terminal_gone' },
   });
+  // This ordinary crash has a checked launch in the current boot; an empty history no longer authorizes recovery.
+  ferrets.setBootId('current-boot');
+  ferrets.setCauses(ferretId('dead'), {
+    kind: 'read',
+    causes: [
+      {
+        at: instantFromEpochMs(Date.parse('2026-11-07T11:58:00.000Z')),
+        act: 'start',
+        actor: { kind: 'owner' },
+        bootId: 'current-boot',
+      },
+    ],
+  });
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     ferrets,

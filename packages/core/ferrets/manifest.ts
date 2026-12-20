@@ -18,6 +18,7 @@ import {
   FerretsPort,
   FERRETS_STATE,
   Harnesses,
+  AcpHarnesses,
   LaunchParts,
   LaunchRoots,
   OpeningAttachments,
@@ -110,6 +111,7 @@ export default definePlugin({
   hooks: {
     offers: [
       { hook: Harnesses },
+      { hook: AcpHarnesses },
       { hook: Runners },
       { hook: Logins },
       { hook: MachineCredentials },

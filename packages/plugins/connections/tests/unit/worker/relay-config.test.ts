@@ -108,7 +108,7 @@ const SCRIPT_INPUTS = [
   'scripts/local/setup.sh',
   'packages/plugins/connections/worker',
   'packages/plugins/connections/contract',
-  'packages/plugins/catalogs/worker',
+  'packages/plugins/registry/worker',
 ];
 
 function fixtureTree(): string {
@@ -139,7 +139,7 @@ function runScript(root: string): { code: number; out: string } {
 }
 
 describe('R137 relay-config.sh refuses link-store Worker name drift', () => {
-  const storeConfig = 'packages/plugins/catalogs/worker/wrangler.link-store.hosted.json';
+  const storeConfig = 'packages/plugins/registry/worker/wrangler.link-store.hosted.json';
   const hostedConfig = 'packages/plugins/connections/worker/wrangler.hosted.json';
 
   function withTree(mutate: (root: string) => void): { code: number; out: string } {
@@ -193,7 +193,7 @@ describe('R137 relay-config.sh refuses link-store Worker name drift', () => {
 });
 
 describe('E11 relay-config.sh holds the repository configurations to the hand-off allow-list', () => {
-  const storeConfig = 'packages/plugins/catalogs/worker/wrangler.link-store.hosted.json';
+  const storeConfig = 'packages/plugins/registry/worker/wrangler.link-store.hosted.json';
   const hostedConfig = 'packages/plugins/connections/worker/wrangler.hosted.json';
   const byoConfig = 'packages/plugins/connections/worker/wrangler.jsonc';
 
@@ -295,7 +295,7 @@ describe('R227 the relay deploy does not touch the link store', () => {
   it('R227 the deploy runs on changes to the relay package only, so a store change cannot trigger it', () => {
     const paths = parsed().on.push.paths;
     expect(paths).toContain('packages/plugins/connections/**');
-    expect(paths.filter(path => path.includes('catalogs') || /link/iu.test(path))).toEqual([]);
+    expect(paths.filter(path => path.includes('registry') || /link/iu.test(path))).toEqual([]);
   });
 
   it('R227 the store has its own workflow, started only by an operator, which the relay deploy never calls', () => {

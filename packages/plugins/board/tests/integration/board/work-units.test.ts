@@ -85,6 +85,7 @@ describe('the work units read on board.sqlite', () => {
   it('puts a proven task in its unit however it is found: by its file alone, or because a wait names it', async () => {
     const proven = task('F2', 'proven', { files: ['a.ts'] });
     const rig = await world([task('F1', 'work', { files: ['a.ts'] }), proven]);
+    // A wait on a proven task is satisfied (a build-after is freed once built): it groups the two but no longer orders them (W3 first step).
     // The reason this once differed: a proven task is stored in the closed lane, which the open scan leaves out.
     should((await rig.rig.store.read('open')).cards.map(each => each.id)).eql(['F1']);
     should((await rig.read()).units.map(unit => unit.tasks)).eql([['F1', 'F2']]);
@@ -93,13 +94,13 @@ describe('the work units read on board.sqlite', () => {
         task('F1', 'work', { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] }),
         task('F2', 'proven'),
       ]),
-    ).eql([['F2', 'F1']]);
+    ).eql([['F1', 'F2']]);
     should(
       await shape([
         task('F1', 'work', { files: ['a.ts'], dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] }),
         proven,
       ]),
-    ).eql([['F2', 'F1']]);
+    ).eql([['F1', 'F2']]);
   });
 
   it('leaves out a dropped or finished task and answers no stages with no tasks', async () => {

@@ -33,6 +33,8 @@ import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
 import { WorkUnitsRead } from './lib/work/units-read.ts';
+import { workTrainsRoutes } from './routes/work-trains.ts';
+import { WorkTrainsRead } from './lib/work/trains-read.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
 import { HandOverSender } from './adapters/hand-over-send.ts';
 import { ConversationMessages } from './adapters/messages.ts';
@@ -201,6 +203,13 @@ export default implementDaemon(manifest, {
       store: world.store,
       now: () => kernel.clock.now() as string,
     });
+    // ── the merge trains: which ready units merge together (W3: a reading) ───────────────────────────────────
+    const trains = new WorkTrainsRead({
+      store: world.store,
+      lanes: world.lanes,
+      machineId: () => machineIdOf(kernel),
+      now: () => kernel.clock.now() as string,
+    });
 
     // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────
     kernel.jobs.add({
@@ -280,6 +289,7 @@ export default implementDaemon(manifest, {
         ...lanes,
         ...workPlanRoutes(planner),
         ...workUnitsRoutes(units),
+        ...workTrainsRoutes(trains),
       },
       tools: {
         task_progress: writeProgress,
