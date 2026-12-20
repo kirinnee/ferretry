@@ -22,9 +22,12 @@ import {
   ToolNeedRequestSchema,
   ToolRunAnswerSchema,
   ToolRunRequestSchema,
+  ToolSearchAnswerSchema,
+  ToolSearchQuerySchema,
   ToolUseRequestSchema,
 } from '../contract/index.ts';
 import { ToolsRefused } from './lib/ports.ts';
+import type { PackageSearch } from './lib/package-search.ts';
 import type { ToolNeedService } from './lib/need-service.ts';
 import type { ToolRunService } from './lib/run-service.ts';
 import type { ToolsService } from './lib/service.ts';
@@ -78,9 +81,23 @@ export function toolRoutes(
   service: ToolsService,
   runs: Pick<ToolRunService, 'run'>,
   needs: Pick<ToolNeedService, 'need'>,
+  search: Pick<PackageSearch, 'search'>,
 ) {
   return {
     'GET /v1/tools': async (call: CallContext) => await answer(async () => await service.list(projectQuery(call))),
+    /** `?q=words&limit=n&system=…`: the Nix channel's package list, searched here. A query that does not check is a 400. */
+    'GET /v1/tools/search': async (call: CallContext) => {
+      const limit = queryValue(call.request, 'limit');
+      const system = queryValue(call.request, 'system');
+      const parsed = ToolSearchQuerySchema.safeParse({
+        q: queryValue(call.request, 'q') ?? '',
+        ...(limit === undefined || limit === '' ? {} : { limit: Number(limit) }),
+        ...(system === undefined || system === '' ? {} : { system }),
+      });
+      if (!parsed.success)
+        throw new ApiError(400, 'the search is not usable: give q (words), and limit as a number up to 50', 'invalid');
+      return jsonResponse(ToolSearchAnswerSchema.parse(await search.search(parsed.data)));
+    },
     'GET /v1/tools/sign-ins': async () => await answer(async () => ({ rows: await service.signInRows() })),
     'GET /v1/tools/:tool': async (call: CallContext) =>
       await answer(async () => await service.show(named(call, 'tool', ToolNameSchema), projectQuery(call))),

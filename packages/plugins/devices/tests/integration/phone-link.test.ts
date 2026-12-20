@@ -40,7 +40,9 @@ describe('a phone over a real worker link', () => {
   test('the list shows the worker’s phones; open starts a screen; a picture streams newest-first; a tap reaches the worker; close ends it', async () => {
     const m = await machine();
     const list = PhonesAnswerSchema.parse((await m.host.request('GET', '/v1/devices', { as: SEER })).json()).phones;
-    expect(list).toEqual([{ ...PIXEL, worker: WORKER, workerName: 'android vm', open: false, holder: 'free' }]);
+    expect(list).toEqual([
+      { ...PIXEL, worker: WORKER, workerName: 'android vm', open: false, holder: 'free', heldByYou: false },
+    ]);
 
     const opened = await openPhone(m);
     expect(opened.status).toBe(200);
@@ -92,7 +94,9 @@ describe('a phone over a real worker link', () => {
     const taken = await m.host.request('POST', `${base}/control`, { as: SEER, body: { act: 'take-over' } });
     expect(taken.json()).toEqual({ holder: 'person' });
     const listed = PhonesAnswerSchema.parse((await m.host.request('GET', '/v1/devices', { as: SEER })).json()).phones;
-    expect(listed[0]?.holder).toBe('person');
+    expect(listed[0]).toMatchObject({ holder: 'person', heldByYou: true });
+    // (Which of two devices holds it is decided from the admitted credential: the route and viewer unit tests give two real ones;
+    // this host's admission stand-in carries no per-device credential.)
     expect((await m.host.request('POST', `${base}/control`, { as: SEER, body: { act: 'hand-back' } })).json()).toEqual({
       holder: 'free',
     });

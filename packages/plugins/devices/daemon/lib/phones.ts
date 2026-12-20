@@ -15,6 +15,13 @@ import { WorkerChannel } from './worker-channel.ts';
 /** Who is acting: a person (the owner's app, `fy`, a paired device), or an agent (a ferret, through its tools: a later piece). */
 export type Driver = 'person' | 'agent';
 
+/**
+ * Which screen is acting, as admission proved it (`device:<id>`, `host`, `anonymous`): the daemon decides who holds a
+ * phone from this, never from anything a viewer says. Two tabs of one paired device are one viewer.
+ */
+export type ViewerId = string;
+export const HOST_VIEWER: ViewerId = 'host';
+
 /** One screen watching a phone. `ended` tells it the phone is over, with one sentence. */
 export interface ViewerHandle {
   detach(): void;
@@ -26,6 +33,8 @@ export interface ViewerEnds {
 
 interface OpenPhone {
   holder: PhoneHolder;
+  /** Who took it over; set exactly while `holder` is `person`. */
+  controller: ViewerId | undefined;
   /** The newest picture, kept so a screen that attaches late has something to draw at once. At most one, at most 1 MiB. */
   latest: PhonePicture | undefined;
   readonly viewers: Set<{ readonly feed: NewestPicture; readonly ends: ViewerEnds }>;
@@ -43,8 +52,8 @@ interface Linked {
  * its phones, its open screens and its viewers with it (the viewers are told), and a restart starts empty (workers redial).
  *
  * WHAT A WORKER MAY SAY IS BOUNDED BY WHAT IT OFFERED: a phone of a kind the worker did not offer in its hello is not listed.
- * WHO MAY DRIVE: a person always; an agent only while nobody has taken the phone over. The grant check is the route's (Gate);
- * this class owns only the take-over rule.
+ * WHO MAY DRIVE: a person while nobody holds the phone, or the very screen that holds it; an agent only while nobody has
+ * taken it over. The grant check is the route's (Gate); this class owns only the take-over rule.
  */
 export class PhoneService {
   readonly #linked = new Map<string, Linked>();
@@ -65,14 +74,15 @@ export class PhoneService {
     };
   }
 
-  list(): readonly PhoneView[] {
+  /** Every phone, as `by` sees it: only the screen that took a phone over is told `heldByYou`. */
+  list(by: ViewerId = HOST_VIEWER): readonly PhoneView[] {
     return [...this.#linked.values()].flatMap(linked =>
-      [...linked.phones.values()].map(phone => this.#view(linked, phone)),
+      [...linked.phones.values()].map(phone => this.#view(linked, phone, by)),
     );
   }
 
   /** Starts a screen of a phone on its worker. Idempotent: an open phone stays as it is. */
-  async open(workerId: string, phoneId: string): Promise<PhoneView> {
+  async open(workerId: string, phoneId: string, by: ViewerId = HOST_VIEWER): Promise<PhoneView> {
     const { linked, phone } = this.#phone(workerId, phoneId);
     if (!linked.open.has(phoneId)) {
       if (this.#openCount() >= MAX_OPEN_PHONES) throw new PhoneRefused(PHONE_REFUSALS.full);
@@ -81,9 +91,9 @@ export class PhoneService {
       if (this.#linked.get(workerId) !== linked || !linked.phones.has(phoneId))
         throw new PhoneRefused(PHONE_REFUSALS.gone);
       if (!linked.open.has(phoneId))
-        linked.open.set(phoneId, { holder: 'free', latest: undefined, viewers: new Set() });
+        linked.open.set(phoneId, { holder: 'free', controller: undefined, latest: undefined, viewers: new Set() });
     }
-    return this.#view(linked, phone);
+    return this.#view(linked, phone, by);
   }
 
   /** Stops a phone's screen: its viewers are told, and the worker is asked to stop capturing. */
@@ -94,10 +104,15 @@ export class PhoneService {
     await this.#worker(linked, req => ({ t: 'close', req, phone: phoneId }));
   }
 
-  /** Take over or hand back. A person may do either; it changes only who an AGENT may not drive past. */
-  control(workerId: string, phoneId: string, act: 'take-over' | 'hand-back'): PhoneHolder {
+  /**
+   * Take over or hand back. Only the screen that holds the phone may hand it back, and nobody may take it from the screen
+   * that holds it: a second screen is told so in a sentence. Taking over again, as the holder, changes nothing.
+   */
+  control(workerId: string, phoneId: string, act: 'take-over' | 'hand-back', by: ViewerId = HOST_VIEWER): PhoneHolder {
     const open = this.#opened(workerId, phoneId).open;
+    if (open.holder === 'person' && open.controller !== by) throw new PhoneRefused(PHONE_REFUSALS.heldByOther);
     open.holder = act === 'take-over' ? 'person' : 'free';
+    open.controller = act === 'take-over' ? by : undefined;
     return open.holder;
   }
 
@@ -109,9 +124,11 @@ export class PhoneService {
   }
 
   /** Touch, keys or text from a screen. Fire and forget: the worker's `ended` is how a bad phone is learned. */
-  input(workerId: string, phoneId: string, by: Driver, input: ViewerInput): void {
+  input(workerId: string, phoneId: string, by: Driver, input: ViewerInput, viewer: ViewerId = HOST_VIEWER): void {
     const { linked, open } = this.#opened(workerId, phoneId);
     this.#mayDrive(open, by);
+    if (by === 'person' && open.holder === 'person' && open.controller !== viewer)
+      throw new PhoneRefused(PHONE_REFUSALS.heldByOther);
     const { t: kind, ...rest } = input;
     linked.channel.send({ t: kind, phone: phoneId, ...rest } as never);
   }
@@ -212,13 +229,15 @@ export class PhoneService {
     return count;
   }
 
-  #view(linked: Linked, phone: Phone): PhoneView {
+  #view(linked: Linked, phone: Phone, by: ViewerId): PhoneView {
+    const open = linked.open.get(phone.id);
     return {
       ...phone,
       worker: linked.worker.id,
       workerName: linked.worker.name,
       open: linked.open.has(phone.id),
-      holder: linked.open.get(phone.id)?.holder ?? 'free',
+      holder: open?.holder ?? 'free',
+      heldByYou: open?.holder === 'person' && open.controller === by,
     };
   }
 }

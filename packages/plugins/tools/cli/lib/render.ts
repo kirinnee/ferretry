@@ -7,6 +7,7 @@ import {
   type ToolNeedAnswer,
   type ToolPackageSummary,
   type ToolRemoveAnswer,
+  type ToolSearchAnswer,
   type ToolShowAnswer,
   type ToolUseAnswer,
 } from '../../contract/index.ts';
@@ -89,4 +90,18 @@ export function renderNeed(answer: Exclude<ToolNeedAnswer, { readonly refused: s
   if ('installed' in answer)
     return `${answer.tool} is already installed in ${answer.project.name}: use it with \`fy tool run ${answer.tool} -- …\`.\n`;
   return `${answer.repeat ? `The owner is already asked (^${answer.ask})` : `Asked the owner (^${answer.ask})`}. Nothing is installed until they allow it. When they do, use it at once with \`fy tool run <tool> -- …\`; it is on your path from your next start.\n`;
+}
+
+/** What the search found, one entry per line: the name to use, its version and licence, then what it is for. */
+export function renderSearch(answer: Extract<ToolSearchAnswer, { readonly pin: string }>): string {
+  const list = `Nix list ${answer.pin.slice(0, 7)}, ${answer.from === 'fetched' ? 'just read' : 'kept on this machine'}`;
+  if (answer.results.length === 0) return `Nothing in the Nix package list matches that (${list}).\n`;
+  const shown = answer.total > answer.results.length ? `, the best ${String(answer.results.length)} shown` : '';
+  const lines = [`${String(answer.total)} match${answer.total === 1 ? '' : 'es'}${shown} (${list})`];
+  for (const entry of answer.results)
+    lines.push(
+      `  ${entry.attr}${entry.version === undefined ? '' : `  ${entry.version}`}${entry.license === undefined ? '' : `  [${entry.license}]`}`,
+      ...(entry.description === undefined ? [] : [`      ${entry.description}`]),
+    );
+  return `${lines.join('\n')}\n`;
 }
