@@ -214,8 +214,26 @@ describe('a state listener that throws at its first call', () => {
     registry.portFor(OWNER).onState('tails', () => {
       calls += 1;
       throw new Error('bad listener');
-    });
+    })();
     registry.notify(KIND, 'up');
     expect(calls).toBe(1);
+  });
+
+  test('one listener that throws does not stop the others, and cancelling twice is harmless', () => {
+    const registry = new HostedRegistry();
+    const fake = restartable();
+    registry.register(KIND, OWNER, fake.subject);
+    const peer = registry.portFor(OWNER).peer('tails') as BusPeer<never>;
+    const onEvent = peer.onEvent as unknown as (topic: string, listener: (body: unknown) => void) => () => void;
+    const heard: unknown[] = [];
+    const bad = onEvent('t', () => {
+      throw new Error('listener bug');
+    });
+    onEvent('t', body => heard.push(body));
+    fake.up(registry);
+    fake.peers[0]?.events.get('t')?.(1);
+    expect(heard).toEqual([1]);
+    bad();
+    bad();
   });
 });

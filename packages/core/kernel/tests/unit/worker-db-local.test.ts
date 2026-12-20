@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -169,5 +170,41 @@ describe('where the file may live and who may have it (review round 1)', () => {
     mkdirSync(dir, { mode: 0o777 });
     chmodSync(dir, 0o770);
     expect(refusal(openLocalWorkerDb({ file: join(dir, 'x.sqlite'), schema: SCHEMA, clock }))).toContain('private');
+  });
+
+  test('a name swapped between the claim and the open is refused, for the store and for its lease', () => {
+    const swap = (which: string) => (file: string) => {
+      if (!file.endsWith(which)) return;
+      // The new file is made while the old one still exists, so it cannot be given the old inode number.
+      writeFileSync(`${file}.new`, '');
+      chmodSync(`${file}.new`, 0o600);
+      renameSync(`${file}.new`, file);
+    };
+    const dir = folder();
+    expect(
+      refusal(
+        openLocalWorkerDb({
+          file: join(dir, 'a.sqlite'),
+          schema: SCHEMA,
+          clock,
+          betweenClaimAndOpen: swap('a.sqlite'),
+        }),
+      ),
+    ).toContain('changed while');
+    const other = folder();
+    expect(
+      refusal(
+        openLocalWorkerDb({ file: join(other, 'b.sqlite'), schema: SCHEMA, clock, betweenClaimAndOpen: swap('.lock') }),
+      ),
+    ).toContain('changed while');
+  });
+
+  test('something that is not a plain file at the path is refused', () => {
+    const dir = folder();
+    const made = Bun.spawnSync(['mkfifo', join(dir, 'pipe.sqlite')]);
+    expect(made.exitCode).toBe(0);
+    expect(refusal(openLocalWorkerDb({ file: join(dir, 'pipe.sqlite'), schema: SCHEMA, clock }))).toContain(
+      'not a plain file',
+    );
   });
 });

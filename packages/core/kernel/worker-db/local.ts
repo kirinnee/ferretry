@@ -29,6 +29,8 @@ export interface OpenLocalWorkerDbOptions {
   readonly schema: readonly string[];
   readonly clock: Pick<Clock, 'nowMs'>;
   readonly deadlineMs?: number;
+  /** A seam for a test: runs for each file between its claim and SQLite's open of it (to swap the name, as an attacker would). */
+  readonly betweenClaimAndOpen?: (file: string) => void;
 }
 
 const failure = (message: string): DbFailure => ({ kind: 'failed', message });
@@ -84,9 +86,10 @@ function requireSame(file: string, claimed: { readonly device: number; readonly 
  * lifetime exclusive transaction, as the home lock is), so a process that dies lets go of it by itself and there is no pid file
  * to go stale. WAL serialises writers but names no owner; this does.
  */
-function takeLease(file: string): Database {
+function takeLease(file: string, between: (file: string) => void): Database {
   const lockFile = `${file}.lock`;
   const claimed = claimPrivateFile(lockFile);
+  between(lockFile);
   const lock = new Database(lockFile, { create: true, strict: true });
   try {
     requireSame(lockFile, claimed);
@@ -122,8 +125,10 @@ export function openLocalWorkerDb(options: OpenLocalWorkerDbOptions): DbResult<L
   let handle: SqliteHandle;
   try {
     requirePrivateFolder(dirname(options.file));
-    lease = takeLease(options.file);
+    const between = options.betweenClaimAndOpen ?? (() => undefined);
+    lease = takeLease(options.file, between);
     const claimed = claimPrivateFile(options.file);
+    between(options.file);
     raw = new Database(options.file, { create: true });
     const database = raw;
     requireSame(options.file, claimed);
@@ -140,11 +145,7 @@ export function openLocalWorkerDb(options: OpenLocalWorkerDbOptions): DbResult<L
     installSchema(handle, options.schema, options.file);
   } catch (error) {
     // A setup that fails lets go of everything it took: the handle and the lease.
-    try {
-      raw?.close();
-    } catch {
-      // the open failure is what is reported
-    }
+    raw?.close();
     lease?.close();
     return { ok: false, error: failure(error instanceof Error ? error.message : String(error)) };
   }
@@ -173,7 +174,7 @@ export function openLocalWorkerDb(options: OpenLocalWorkerDbOptions): DbResult<L
       page: async (sql, params = [], call) => ask({ op: 'read', sql, params, shape: 'page' }, call),
       mutate: async (mutation, call) => ask({ op: 'mutate', mutation }, call),
       close: () => {
-        database.close();
+        handle.close();
         held.close();
       },
     },

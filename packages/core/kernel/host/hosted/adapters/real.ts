@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import type { BuildHash } from '../../../contract/bus/index.ts';
@@ -18,7 +18,7 @@ async function makePrivateFolder(path: string): Promise<void> {
   const uid = process.getuid?.();
   const parentPath = dirname(path);
   await mkdir(parentPath, { recursive: true, mode: 0o700 });
-  const disk = nodeFs(() => 'x');
+  const disk = nodeFs(randomUUID);
   const parent = await disk.openDirectory(parentPath);
   try {
     const private0700 = (identity: { readonly owner: number; readonly mode: number }): boolean =>

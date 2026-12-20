@@ -64,15 +64,17 @@ export function hostedAtBoot(
     });
   let booted = false;
   let running = false;
+  const failed = (error: unknown): void =>
+    options.warn(`the Tail host could not start or stop cleanly: ${String(error)}`);
   const reconcile = (): void => {
     if (mounted === undefined || owner === undefined || !booted) return;
     const should = serving(owner.id);
     if (should && !running) {
       running = true;
-      void mounted.start().catch(error => options.warn(`the Tail host could not start: ${String(error)}`));
+      void mounted.start().catch(failed);
     } else if (!should && running) {
       running = false;
-      void mounted.stop().catch(() => undefined);
+      void mounted.stop().catch(failed);
     }
   };
   return {
