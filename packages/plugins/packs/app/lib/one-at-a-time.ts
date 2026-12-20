@@ -6,7 +6,7 @@
  * `ask` waits for whatever was last started, then — unless `abandoned()` says the run that asked has since been stopped — starts
  * `run` and records it. It never rejects: a request that fails settles as `{ ok: false }`.
  */
-export type Settled<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: unknown };
+type Settled<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: unknown };
 
 export type OneAtATime = <T>(run: () => Promise<T>, abandoned: () => boolean) => Promise<Settled<T> | undefined>;
 
