@@ -89,6 +89,24 @@ describe('the loops-owned rounds panel', () => {
     expect(root.querySelector('.fy-work-tag')).toBeNull();
   });
 
+  test('the step back is ONE row beside the rounds: the sentence the owner reads, and why', async () => {
+    const none = projectRoundDetail(detailFacts());
+    mounted = await mount(<RoundDetailSections detail={none} now={10} />);
+    expect(mounted.container.querySelector('[data-step-back]')).toBeNull();
+    await mounted.unmount();
+    const stepped = projectRoundDetail(
+      detailFacts({
+        stepBack: { round: 3, decision: 'redesign', invariant: 'one owner per row', why: 'three rounds, three doors' },
+      }),
+    );
+    mounted = await mount(<RoundDetailSections detail={stepped} now={10} />);
+    const row = mounted.container.querySelector('[data-step-back]');
+    expect(row?.getAttribute('data-step-back')).toBe('redesign');
+    expect(row?.textContent).toContain('Stepped back after round 3: redesign, invariant: one owner per row');
+    expect(row?.textContent).toContain('three rounds, three doors');
+    expect(mounted.container.querySelectorAll('[data-step-back]')).toHaveLength(1);
+  });
+
   test('the breaker link opens the Inbox decision on THIS machine through the router, and is a real tap target', async () => {
     const detail = projectRoundDetail(
       detailFacts({

@@ -141,10 +141,6 @@ export function registrySummary(registry: OwnedRegistry): string {
   return `${plural(live(registry).length, 'item')} · revision ${registry.revision}`;
 }
 
-export function latestVersion(item: OwnedRegistryItem): number {
-  return item.versions.at(-1)?.version ?? 1;
-}
-
 export interface ItemState {
   readonly label: string;
   readonly detail: string | null;

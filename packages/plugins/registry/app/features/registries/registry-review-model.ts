@@ -143,10 +143,10 @@ export function reviewRows(entries: readonly RegistryReviewEntry[]): readonly Re
     const text = revealHidden(entry.text);
     const label = revealHidden(entry.label);
     const marked = holdsMarker(text);
-    if (entry.document && label.startsWith(SKILL_FILE_PREFIX))
+    if (entry.document)
       return {
         kind: 'file',
-        path: label.slice(SKILL_FILE_PREFIX.length),
+        path: label.startsWith(SKILL_FILE_PREFIX) ? label.slice(SKILL_FILE_PREFIX.length) : label,
         text,
         lines: lineCount(text),
         marked,

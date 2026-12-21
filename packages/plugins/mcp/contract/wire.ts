@@ -3,14 +3,13 @@
  * and `@ferretry/fleet` (`McpComponentSchema`). Strict objects throughout.
  *
  * Copied: every schema and constant of the three protocol files. Stripped (port work, `daemon/lib`): the pure helpers
- * `sha256Hex`, `mcpOAuthServerKey`, `mcpOAuthSecretNames`, `isSignInSecretName`, `mcpOAuthRedirectPath`,
+ * `sha256Hex`, `mcpOAuthSecretNames`, `isSignInSecretName`, `mcpOAuthRedirectPath`,
  * `mcpProjectSubject`, `parseMcpProjectSubject`, `mcpEnvRefusal`, `mcpServerRefusal` (the one rule both ends run:
  * the port copies it back next to the schemas it guards, G180).
  *
  * Inlined foreign pieces (so no contract imports another plugin's): `SecretNameSchema` (Vault), the harness key
  * (`claude` → `claude-code`, the plugin id), the env grammar and the secure-URL rule of the fleet's component schema.
  */
-import { installOrigin } from '@ferretry/std';
 import { z } from 'zod';
 import { HarnessKeySchema, RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
@@ -541,8 +540,8 @@ export const McpItemSchema = z
     /** On for EVERY runtime of this machine at launch, whatever its profile stack names (a profile cannot subtract it). */
     everywhere: z.literal(true).optional(),
     /**
-     * PINNED: this server's tools are always loaded into the harness's context, never left behind its tool search (Claude's
-     * own `alwaysLoad`). A harness with no tool search reads nothing of it.
+     * PINNED: this server's tools are always loaded into the harness's context, never left behind its tool search (the
+     * harness's own key: `MCP_PIN_SETTING`). A harness with no such key reads nothing of it.
      */
     pinned: z.literal(true).optional(),
     oauth: McpOAuthClientSchema.optional(),
@@ -550,7 +549,7 @@ export const McpItemSchema = z
     clonedFrom: NonEmptyString.optional(),
     clonedFromDaemon: NonEmptyString.optional(),
     clonedFromKey: NonEmptyString.optional(),
-    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
+    installedFrom: InstalledFromSchema.optional(),
   })
   .check(ctx => {
     const server = ctx.value;

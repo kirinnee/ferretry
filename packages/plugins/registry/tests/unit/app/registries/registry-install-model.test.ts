@@ -272,6 +272,23 @@ describe('installRefusal', () => {
     should(refuse('registry_install_conflict', '  ').sentence).not.match(/ {2}$/u);
     should(refuse('registry_signature_invalid', 'detail').sentence).not.match(/detail/u);
   });
+  it('says what to do when a READ cannot reach the machine, or a call is proved never to have left, and offers nothing else', () => {
+    const lost = new DaemonCallError(0, 'carrier', 'closed', undefined, true);
+    const unsent = new DaemonCallError(0, 'carrier', 'closed', undefined, true, undefined, 'unsent');
+    for (const offline of [installRefusal(lost, true), installRefusal(unsent)]) {
+      should(offline.sentence).equal('Your machine is offline. Connect it, then install.');
+      should([offline.previewAgain, offline.olderOffered, offline.editedOffered]).eql([false, false, false]);
+    }
+  });
+  it('never says to install again after a connection dropped DURING the install: it may have landed', () => {
+    const lost = new DaemonCallError(0, 'carrier', 'closed', undefined, true);
+    const unknown = new DaemonCallError(0, 'carrier', 'closed', undefined, true, undefined, 'unknown');
+    for (const refusal of [installRefusal(lost), installRefusal(unknown)]) {
+      should(refusal.sentence).match(/may already be installed/u);
+      should(refusal.sentence).not.match(/Connect it, then install/u);
+      should([refusal.previewAgain, refusal.olderOffered, refusal.editedOffered]).eql([false, false, false]);
+    }
+  });
   it('words every refusal the installer can answer', () => {
     for (const code of [
       'registry_signature_invalid',

@@ -4,11 +4,15 @@
  *
  * With the Agenda plugin on, Agenda draws the ferret's asks (its line above the composer and its tab), so this view draws
  * nothing: the owner never sees two copies. It draws nothing too while there is nothing to answer.
+ *
+ * It leaves out the ask a ferret's wait on a permission prompt or a harness dialog raised: the chat has that card already
+ * (the harness's own), and a second one saying the same is noise. The Inbox keeps it.
  */
 import { useAppHook } from '@ferretry/app';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { readBoard, type AsksClient } from './asks-api.ts';
 import { AsksList } from './asks-list.tsx';
+import { isHarnessPromptAsk } from './asks-model.ts';
 import { useAsks } from './use-asks.ts';
 
 export interface FerretAsksPanelProps {
@@ -27,7 +31,8 @@ function Waiting({ client, ferret }: { readonly client: AsksClient; readonly fer
   const view = useAsks(client, async quiet => {
     const read = await readBoard(client, { id: ferret, name: ferret }, { quiet });
     return {
-      asks: read.asks,
+      // A ferret parked on a permission prompt or a harness dialog has that card in its chat already; its ask stays in the Inbox.
+      asks: read.asks.filter(ask => !isHarnessPromptAsk(ask.item)),
       unread: read.unreadable === 0 ? [] : [`${String(read.unreadable)} items this app cannot read`],
     };
   });

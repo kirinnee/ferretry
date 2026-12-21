@@ -3,6 +3,7 @@
  * removed with the project, kept in a waiting list when GitHub will not delete it, and handed to a launch by the PROJECT
  * (including a work tree outside the project folder). The private half is never in an environment, an argument or a file.
  */
+import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -22,11 +23,10 @@ import {
 } from '../../contract/index.ts';
 import { ProjectAccountsChanged, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
-import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { titleFor } from '../../daemon/features/project-keys/service.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
 import { ghHost } from './gh-host.ts';
-import { tmpRunFolder } from './run-folder.ts';
+import { lentAgents, tmpRunFolder } from './run-folder.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 
 const folders: Array<ReturnType<typeof tmpRunFolder>> = [];
@@ -138,6 +138,8 @@ interface Project {
   [key: string]: unknown;
 }
 
+const lent = lentAgents;
+
 async function boot(github: KeyGithub, initial: Project[]) {
   const rec = recorder();
   const sealed = new SpySealed();
@@ -169,6 +171,7 @@ async function boot(github: KeyGithub, initial: Project[]) {
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { sealed, gate },
     uses: {
+      sshAgents: lent,
       projects: {
         list: async () => {
           if (projects.down) throw new Error('projects is not answering');

@@ -57,8 +57,9 @@ import { SpeechInstallNotice } from './speech-install-offer.tsx';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
-import type { LinkClass, ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
+import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
+import { useClassSwitch } from '../hooks/use-class-switch.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
@@ -85,8 +86,8 @@ import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
 import {
   backlogWatch,
   type ClassSwitchSource,
-  createLinkSwitch,
   PAGE_CLASS_SWITCH,
+  SLOW_LINK_NOTE,
   SWITCH_WAIT_MS,
 } from '../lib/voice-mode/link-switch.ts';
 import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/device-live-lines.ts';
@@ -295,19 +296,9 @@ function VoiceModeSession({
   const micRef = useRef<MicSource | null>(null);
   /** "Mic back", for a moment after a paused microphone was reopened. */
   const [micNote, setMicNote] = useState<string | null>(null);
-  /** The class this machine stream is in: from the link when it opens, and changed only on the 10 s boundary (`link-switch.ts`). */
-  const [streamClass, setStreamClass] = useState<LinkClass>(classSwitch.start);
-  /** A class change the boundary decided on, waiting for the units already sent to be looked at (the same drain as the hand-off). */
-  const [pendingClass, setPendingClass] = useState<{ readonly to: LinkClass; readonly owed: number } | null>(null);
-  /** Counts the switches that gave up waiting, so the switcher forgets them and asks again at the next boundary. */
-  const [switchEpoch, setSwitchEpoch] = useState(0);
-  const classNow = useRef({ inFlight: false, backlogged: false });
   /** The open stream, for the panel's slots (a ref cannot say it changed). */
   const [stream, setStream] = useState<VoiceStreamHandle | null>(null);
   const applied = useRef(false);
-  /** What the stream effect last ran for: its cleanup tells a class switch (same session, new class) from the person leaving. */
-  const place = useRef({ session, streamClass });
-  place.current = { session, streamClass };
 
   const reader = useReadAloudController();
   // "Mute reply voice": nothing is spoken by anyone (the reply text still arrives in the chat), and a reading under way stops.
@@ -397,42 +388,20 @@ function VoiceModeSession({
     barge: bargeRef,
   });
 
-  // The class changes only on a fixed timer boundary, and a turn in flight at it is settled first (the next boundary asks again).
-  // The boundary only DECIDES: the stream is closed and reopened once the machine has looked at every unit sent by then and no
-  // line of its voice is playing, because ending a stream drops audio the machine has not reached and cuts a line mid-word. That
-  // wait is bounded by `switchWaitMs`; past it the switch is given up (never the audio) and the next boundary asks again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `switchEpoch` only restarts the switcher, so it forgets a switch that was given up.
-  useEffect(() => {
-    const switcher = createLinkSwitch(streamClass);
-    const timer = setInterval(() => {
-      const decision = switcher.boundary(Date.now(), {
-        reading: classSwitch.place(),
-        turnInFlight: classNow.current.inFlight,
-        backlogged: classNow.current.backlogged,
-      });
-      if (decision.kind === 'switch') setPendingClass({ to: decision.to, owed: handle.current?.unitsSent() ?? 0 });
-    }, classSwitch.everyMs);
-    return () => clearInterval(timer);
-  }, [streamClass, switchEpoch, classSwitch]);
-  const switchDrained =
-    pendingClass !== null &&
-    (pendingClass.owed === 0 || (scanned !== undefined && scanned >= pendingClass.owed)) &&
-    !machineVoice &&
-    !inFlight;
-  useEffect(() => {
-    if (pendingClass === null || !switchDrained) return;
-    setStreamClass(pendingClass.to);
-    setPendingClass(null);
-  }, [pendingClass, switchDrained]);
-  const waitingToSwitch = pendingClass !== null;
-  useEffect(() => {
-    if (!waitingToSwitch) return undefined;
-    const timer = setTimeout(() => {
-      setPendingClass(null);
-      setSwitchEpoch(epoch => epoch + 1);
-    }, switchWaitMs);
-    return () => clearTimeout(timer);
-  }, [waitingToSwitch, switchWaitMs]);
+  // The stream opens in its class and stays; only a sustained failure of a ready, idle stream steps it down, once (`use-class-switch.ts`).
+  const { streamClass, steppedDown, classNow } = useClassSwitch({
+    classSwitch,
+    switchWaitMs,
+    unitsSent: () => handle.current?.unitsSent() ?? 0,
+    scanned,
+    machineVoice,
+    inFlight,
+    ready: !reconnecting && scanned !== undefined && state !== 'loading',
+    ferretWorking: turn?.live === true && turn.state === 'working',
+  });
+  /** What the stream effect last ran for: its cleanup tells a class switch (same session, new class) from the person leaving. */
+  const place = useRef({ session, streamClass });
+  place.current = { session, streamClass };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reopens` only re-runs the effect, to open the next stream after a lost one.
   useEffect(() => {
@@ -768,7 +737,7 @@ function VoiceModeSession({
       ? ` This device cannot play ${machine}'s voice, so its own voice reads the replies.`
       : '';
   const catchingNote = catchingUp && !reconnecting ? ' Catching up…' : '';
-  const sentence = `${status}${catchingNote}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${playerNote}${goneSentence}`;
+  const sentence = `${status}${catchingNote}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${steppedDown ? ` ${SLOW_LINK_NOTE}` : ''}${playerNote}${goneSentence}`;
   const voice = speaking ? (machineVoice ? 'machine' : 'device') : 'none';
   const shownState: StreamState = working ? 'working' : shown;
 

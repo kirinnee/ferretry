@@ -89,12 +89,7 @@ export const DevicesChanged = defineEvent(
 );
 
 /** The staged acts whose passkey challenge is stamped with a subject the staging plugin owns (G83). */
-export const STAGED_STEP_UP_ACTS = [
-  'add-2fa-key',
-  'approve-task-plan',
-  'approve-sign-in-rule',
-  'approve-paste-rule',
-] as const;
+export const STAGED_STEP_UP_ACTS = ['add-2fa-key', 'approve-sign-in-rule', 'approve-paste-rule'] as const;
 export const StagedStepUpActSchema = z.enum(STAGED_STEP_UP_ACTS);
 export type StagedStepUpAct = z.infer<typeof StagedStepUpActSchema>;
 
@@ -106,7 +101,6 @@ export type StagedStepUpAct = z.infer<typeof StagedStepUpActSchema>;
  * - `add-2fa-key` (Accounts, S90): `subjectOf(stage)` is `sha256("ferretry.add-2fa-key.v1\\0" + accountKey + "\\0" + stage)`,
  *   never the stage id; Access stamps the challenge with exactly that digest and the save takes only a proof stamped
  *   with its own account and stage.
- * - `approve-task-plan` (Accounts, `bindings.plans`): `subjectOf(stage)`.
  * - `approve-paste-rule` (Accounts): `subjectOf(stage, deviceId, kind)`.
  * - `approve-sign-in-rule` (Accounts): `challengeOf(stage, deviceId)`, the challenge derived from the rule's body.
  */

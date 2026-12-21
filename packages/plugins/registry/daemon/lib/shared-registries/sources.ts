@@ -12,7 +12,8 @@ import {
 import type { RelayCrypto } from '../relay-wire/index.ts';
 import { canonicalCopy, skillOf, skillSummary, type FrozenBody } from './freeze.ts';
 import { describeMcpServer, lookupMcpServer, mcpSetupOf } from './mcp-source.ts';
-import type { McpDirectory, RegistryBlobStore, SkillDirectory } from './ports.ts';
+import type { McpDirectory, RegistryBlobStore, SkillDirectory, RegistryIdentitySource } from './ports.ts';
+import { readPluginSource } from './plugin-source.ts';
 import { RegistryRefusal } from './refusal.ts';
 import { readSkillFolder, type SkillTreePort } from './skill-source.ts';
 import { checkToolSource } from './tool-source.ts';
@@ -44,10 +45,10 @@ export function sourcePreparation(
   registry: StoredRegistry,
   request: { readonly source: RegistryItemSource; readonly summary?: string | undefined },
 ): SourcePreparation {
-  if (request.source.kind !== 'tool') return request;
-  const name = request.source.name;
+  if (request.source.kind !== 'tool' && request.source.kind !== 'plugin') return request;
+  const name = request.source.kind === 'plugin' ? request.source.plugin : request.source.name;
   const matches = registry.entries.filter(entry => itemOf(document, entry.itemId).name === name);
-  const clash = matches.map(entry => itemOf(document, entry.itemId)).find(item => item.kind !== 'tool');
+  const clash = matches.map(entry => itemOf(document, entry.itemId)).find(item => item.kind !== request.source.kind);
   if (clash !== undefined)
     throw new RegistryRefusal(
       'name_taken',
@@ -64,7 +65,12 @@ export function toolUpdateNotice(
   item: StoredSharedItem | undefined,
   preview: SharedItemPreview,
 ): { readonly updateNotice?: string; readonly sameAsCurrent?: true } {
-  if (!('source' in request) || request.source.kind !== 'tool' || item === undefined) return {};
+  if (
+    !('source' in request) ||
+    (request.source.kind !== 'tool' && request.source.kind !== 'plugin') ||
+    item === undefined
+  )
+    return {};
   const same = preview.sameAsVersion === currentVersion(item).version;
   const action = same ? 'Nothing changed.' : `This publishes version ${preview.version}.`;
   return {
@@ -74,6 +80,7 @@ export function toolUpdateNotice(
 }
 
 interface SourceDeps {
+  readonly identity: RegistryIdentitySource;
   readonly skills: SkillDirectory;
   readonly mcp: McpDirectory;
   readonly skillTree: SkillTreePort;
@@ -87,6 +94,7 @@ export const storedSource = (source: ResolvedSource, digest: string): RegistrySo
   source.kind === 'tool' ? { kind: 'tool', name: source.name, digest } : source;
 
 export async function resolveSource(deps: SourceDeps, source: RegistryItemSource): Promise<ResolvedSource> {
+  if (source.kind === 'plugin') return { kind: 'plugin', name: source.plugin };
   if (source.kind === 'tool') return source;
   if (source.kind === 'skill') {
     const skills = await deps.skills.list();
@@ -142,6 +150,7 @@ async function toolPackage(deps: SourceDeps, source: Extract<ResolvedSource, { k
 }
 
 export async function readSource(deps: SourceDeps, reference: ResolvedSource) {
+  if (reference.kind === 'plugin') return await readPluginSource(deps, reference.name);
   if (reference.kind === 'tool') {
     const pkg = await toolPackage(deps, reference);
     await checkToolSource(pkg, deps.parts);

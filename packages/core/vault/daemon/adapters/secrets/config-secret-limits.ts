@@ -3,7 +3,9 @@ import {
   type PutSecretLimitsBody,
   type SecretLimits,
   type SecretLimitsView,
-  type SecretName,
+  limitsFileName,
+  rowOfKey,
+  secretLabel,
   suggestedHosts,
   UNLIMITED,
   VaultLimitsFile,
@@ -28,63 +30,70 @@ export type LimitsConfig = Pick<ConfigPort, 'collection' | 'fileState' | 'write'
 export class ConfigSecretLimits implements SecretLimitsSource, SecretLimitsAdmin {
   constructor(private readonly config: LimitsConfig) {}
 
-  of(name: SecretName): LimitsAnswer {
+  of(key: string): LimitsAnswer {
     try {
-      const state = this.config.fileState(VaultLimitsFile, name);
+      const file = limitsFileName(key);
+      const state = this.config.fileState(VaultLimitsFile, file);
       if (state.state === 'invalid' && !state.inEffect) return { kind: 'unreadable' };
-      return { kind: 'limits', limits: this.config.collection(VaultLimitsFile).get(name) ?? UNLIMITED };
+      return { kind: 'limits', limits: this.config.collection(VaultLimitsFile).get(file) ?? UNLIMITED };
     } catch {
       return { kind: 'unreadable' };
     }
   }
 
-  view(names: readonly SecretName[]): readonly SecretLimitsView[] {
-    return names.map(name => {
-      const answer = this.of(name);
+  view(keys: readonly string[]): readonly SecretLimitsView[] {
+    return keys.map(key => {
+      const row = rowOfKey(key);
+      const answer = this.of(key);
       const limits = answer.kind === 'limits' ? answer.limits : UNLIMITED;
       const state = (() => {
         try {
-          return this.config.fileState(VaultLimitsFile, name);
+          return this.config.fileState(VaultLimitsFile, limitsFileName(key));
         } catch {
           return undefined;
         }
       })();
       return {
-        name,
+        ...row,
         hosts: [...limits.hosts],
         programs: [...limits.programs],
-        suggestedHosts: limits.hosts.length === 0 ? [...suggestedHosts(name)] : [],
+        suggestedHosts: limits.hosts.length === 0 ? [...suggestedHosts(row.name)] : [],
         ...(state?.state === 'held' && state.sentences.length > 0 ? { held: [...state.sentences] } : {}),
         ...(answer.kind === 'unreadable' ? { unreadable: true as const } : {}),
       };
     });
   }
 
-  async set(name: SecretName, body: PutSecretLimitsBody): Promise<SetLimitsOutcome> {
-    const answer = this.of(name);
+  async set(key: string, body: PutSecretLimitsBody): Promise<SetLimitsOutcome> {
+    const file = limitsFileName(key);
+    const label = secretLabel(key);
+    const answer = this.of(key);
     if (answer.kind === 'unreadable')
-      return { kind: 'refused', message: `config/vault-limits/${name}.yaml does not check; fix or remove it first` };
+      return { kind: 'refused', message: `config/vault-limits/${file}.yaml does not check; fix or remove it first` };
     const next: SecretLimits = {
       hosts: body.hosts ?? answer.limits.hosts,
       programs: body.programs ?? answer.limits.programs,
     };
     // An absent file is written whole (a patch edits keys that are already there); a present one by the keys that changed.
-    const absent = this.config.fileState(VaultLimitsFile, name).state === 'absent';
+    const absent = this.config.fileState(VaultLimitsFile, file).state === 'absent';
     const outcome = await this.config.write(
       VaultLimitsFile,
-      name,
+      file,
       absent
         ? `hosts: ${JSON.stringify(next.hosts)}\nprograms: ${JSON.stringify(next.programs)}\n`
         : { patch: { hosts: [...next.hosts], programs: [...next.programs] } },
     );
     if (outcome.kind === 'written' || outcome.kind === 'held') {
       const held = outcome.kind === 'held' ? outcome.sentences : (outcome.stillHeld?.sentences ?? []);
-      const now = this.of(name);
+      const now = this.of(key);
       const shown = now.kind === 'limits' ? now.limits : UNLIMITED;
-      return { kind: 'set', result: { name, hosts: [...shown.hosts], programs: [...shown.programs], held: [...held] } };
+      return {
+        kind: 'set',
+        result: { ...rowOfKey(key), hosts: [...shown.hosts], programs: [...shown.programs], held: [...held] },
+      };
     }
     if (outcome.kind === 'conflict')
-      return { kind: 'refused', message: `${name}'s limits changed while you were editing; read them again` };
+      return { kind: 'refused', message: `${label}'s limits changed while you were editing; read them again` };
     return {
       kind: 'refused',
       message: `the limits were not accepted: ${outcome.issues.map(issue => issue.message).join('; ') || outcome.reason}`,

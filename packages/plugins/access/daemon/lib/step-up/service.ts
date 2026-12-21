@@ -924,6 +924,8 @@ function challengeStampOf(
       : { ok: true, stamp: { kind: 'act', act, ...(bound === undefined ? {} : { bound }) } };
   }
   if (bound === undefined || bound === '') return { ok: false };
+  if (act === STEP_UP_ACTS.publishCode && !STEP_UP_SUBJECTS['publish-code'].safeParse(bound).success)
+    return { ok: false };
   if (!stepUpKeepsProof(act))
     return challenge === undefined ? { ok: true, stamp: { kind: 'bound', act, bound } } : { ok: false };
   const derived =
