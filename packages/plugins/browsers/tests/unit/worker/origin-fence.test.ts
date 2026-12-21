@@ -63,3 +63,42 @@ describe('the machine password window origin fence', () => {
     should(() => fence.check()).throw();
   });
 });
+
+it('refuses popups, subframes and worker destinations before they can bypass the page fence', async () => {
+  type Route = { request(): { frame(): unknown }; fallback(): Promise<void>; abort(): Promise<void> };
+  let route: (route: Route) => Promise<void> = async () => undefined;
+  const main = {};
+  const page = {
+    mainFrame: () => main,
+    context: () => ({
+      route: async (_pattern: string, handler: typeof route) => {
+        route = handler;
+      },
+    }),
+  };
+  const s = session();
+  const fence = new OriginFence('https://site.example');
+  await fence.install(s.port, page as never);
+  let continued = 0;
+  let refused = 0;
+  const request = (frame: () => unknown): Route => ({
+    request: () => ({ frame }),
+    fallback: async () => {
+      continued += 1;
+    },
+    abort: async () => {
+      refused += 1;
+    },
+  });
+  await route(request(() => main));
+  should(continued).equal(1);
+  for (const frame of [
+    () => ({}),
+    () => {
+      throw new Error('worker');
+    },
+  ])
+    await route(request(frame));
+  should(refused).equal(2);
+  should(() => fence.check()).throw();
+});

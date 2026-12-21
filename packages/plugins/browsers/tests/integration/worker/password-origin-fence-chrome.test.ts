@@ -1,16 +1,45 @@
 import { afterAll, beforeAll, describe, it } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type Browser } from 'playwright-core';
 import should from 'should';
 import { OriginFence, type FenceSession } from '../../../daemon/worker/origin-fence.ts';
 
 let browser: Browser;
 let trap: ReturnType<typeof Bun.serve>;
+let site: ReturnType<typeof Bun.serve>;
+let root = '';
 let received = 0;
 let offOrigin = '';
+let approved = '';
 
 beforeAll(async () => {
   const chrome = Bun.which('google-chrome') ?? Bun.which('chromium');
   if (chrome === null) throw new Error('this test needs real Chrome');
+  root = await mkdtemp(join(tmpdir(), 'password-origin-test-'));
+  const key = join(root, 'key.pem');
+  const cert = join(root, 'cert.pem');
+  const generated = Bun.spawn(
+    [
+      'openssl',
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-subj',
+      '/CN=localhost',
+      '-days',
+      '1',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+    ],
+    { stdout: 'ignore', stderr: 'ignore' },
+  );
+  if ((await generated.exited) !== 0) throw new Error('could not create the throwaway test TLS certificate');
   browser = await chromium.launch({
     executablePath: chrome,
     headless: true,
@@ -25,44 +54,56 @@ beforeAll(async () => {
     },
   });
   offOrigin = `http://127.0.0.1:${String(trap.port)}/outside`;
+  site = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    tls: { key: Bun.file(key), cert: Bun.file(cert) },
+    fetch: request => {
+      const path = new URL(request.url).pathname;
+      if (path === '/redirect' || path === '/hop') return Response.redirect(offOrigin, 302);
+      if (path === '/chain') return Response.redirect(`${approved}/hop`, 302);
+      return new Response(
+        `<form ${path === '/popup' ? 'target="_blank"' : ''} method="post" action="${offOrigin}"><input name="password" type="password"><button>Save</button></form>`,
+        { headers: { 'content-type': 'text/html' } },
+      );
+    },
+  });
+  approved = `https://127.0.0.1:${String(site.port)}`;
 });
 afterAll(async () => {
   await browser?.close();
   trap?.stop(true);
+  site?.stop(true);
+  if (root) await rm(root, { recursive: true, force: true });
 });
 
 describe('password origin fence in real Chrome', () => {
-  for (const journey of ['initial', 'redirect', 'redirect-chain', 'form'] as const)
+  for (const journey of ['initial', 'redirect', 'redirect-chain', 'form', 'popup'] as const)
     it(`blocks ${journey} before any off-origin request reaches the server`, async () => {
-      const context = await browser.newContext({ serviceWorkers: 'block' });
+      const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: true });
       try {
-        await context.route('https://password.example/**', async route => {
-          const path = new URL(route.request().url()).pathname;
-          if (path === '/redirect' || path === '/hop')
-            return await route.fulfill({ status: 302, headers: { location: offOrigin } });
-          if (path === '/chain')
-            return await route.fulfill({ status: 302, headers: { location: 'https://password.example/hop' } });
-          await route.fulfill({
-            contentType: 'text/html',
-            body: `<form method="post" action="${offOrigin}"><input name="password" type="password"><button>Save</button></form>`,
-          });
-        });
         const page = await context.newPage();
-        const fence = new OriginFence('https://password.example');
-        await fence.install((await context.newCDPSession(page)) as unknown as FenceSession);
+        const fence = new OriginFence(approved);
+        await fence.install((await context.newCDPSession(page)) as unknown as FenceSession, page);
         const before = received;
         const url =
-          journey === 'initial'
-            ? offOrigin
-            : `https://password.example/${journey === 'redirect-chain' ? 'chain' : journey}`;
+          journey === 'initial' ? offOrigin : `${approved}/${journey === 'redirect-chain' ? 'chain' : journey}`;
         await page.goto(url, { timeout: 10_000 }).catch(() => undefined);
-        if (journey === 'form') {
+        if (journey === 'form' || journey === 'popup') {
           fence.check();
           await page.locator('input').fill('throwaway-test-value');
           await page
             .locator('button')
             .click({ timeout: 10_000 })
             .catch(() => undefined);
+        }
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          try {
+            fence.check();
+          } catch {
+            break;
+          }
+          await Bun.sleep(10);
         }
         should(() => fence.check()).throw();
         should(received).equal(before);

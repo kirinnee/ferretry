@@ -558,3 +558,18 @@ describe('password change security regressions', () => {
     should(wrote).be.false();
   });
 });
+
+it('establishes the approved account with its current password in the fresh change context before changing it', async () => {
+  const w = site([[LOGIN, HOME, FORM]]);
+  should(await machineChange(w.ports, ask(values()))).eql({ status: 'submitted' });
+  should(w.opened[0]?.incognito).be.true();
+  should(w.typed.map(value => value.text)).eql(['octo', OLD, OLD, NEW, NEW]);
+});
+
+it('rejects missing account names and an authenticated landing for another account', async () => {
+  const missing = site([[LOGIN, HOME]]);
+  should((await machineVerify(missing.ports, verifyAsk({ username: undefined }))).status).equal('stopped');
+  should(missing.opened).eql([]);
+  const other = site([[LOGIN, { ...HOME, accounts: [1] }]]);
+  should((await machineVerify(other.ports, verifyAsk())).status).equal('stopped');
+});

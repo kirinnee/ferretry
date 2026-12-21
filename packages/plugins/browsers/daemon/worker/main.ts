@@ -1334,7 +1334,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
             throw new Error('A password window requires its own fresh context.');
           const fence = new OriginFence(params.boundOrigin);
           passwordFences.set(page, fence);
-          await fence.install((await pageSession(page)) as unknown as FenceSession);
+          await fence.install((await pageSession(page)) as unknown as FenceSession, page);
         }
         await applyViewport(page, DEFAULT_VIEWPORT);
         if (typeof params.url === 'string' && params.url)

@@ -22,6 +22,7 @@ export const account = (over: Record<string, unknown> = {}) => ({
   factors: [],
   signIns: ['si_0000000000000001'],
   key: 'L1',
+  username: 'octo',
   ...over,
 });
 export const listing = (
@@ -62,6 +63,7 @@ export function world(
     cap?: boolean;
     listThrows?: boolean;
     noBrowsers?: boolean;
+    profileOf?: () => Promise<string>;
     beginThrows?: boolean;
     now?: { ms: number };
   } = {},
@@ -109,7 +111,8 @@ export function world(
       },
       holdPending: async () => true,
       releasePending: () => undefined,
-      promotePending: async () => {
+      promotePending: async (_id, expected) => {
+        if (expected !== `seal${String(pending.length)}`) return false;
         if (state.pending === undefined) return false;
         state.current = state.pending;
         delete state.pending;
@@ -147,7 +150,7 @@ export function world(
                 : { status: 'stopped', step: 'password', why: 'wrong', typed: true };
             },
           },
-    profileOf: async () => 'work',
+    profileOf: async () => (over.profileOf === undefined ? 'work' : await over.profileOf()),
     stopped: async ask => {
       stops.push(ask);
       return { request: 'A77', choice: Promise.resolve('stop' as const) };

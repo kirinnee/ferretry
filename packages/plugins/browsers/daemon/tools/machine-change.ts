@@ -20,7 +20,7 @@ import type { RecoveryControl, RecoverySnapshot } from './recovery-page.ts';
  *   moved to another host stops the run before anything is typed there.
  * - USE, NEVER READ: values arrive as closures, are typed once into this window and are never returned, logged or put in a stop's
  *   sentence. A stop is a fixed sentence and the machine's own picture (the sensitive boxes painted over), never page text.
- * - ONE LOGIN AT A TIME PER PROFILE: the change window takes the profile's turn like any sign-in (`beginSignIn`), and releases it.
+ * - FRESH CONTEXTS: both windows own separate cookies and storage, including for secure ferrets; no existing account session is reused.
  * - UNCLEAR OR FAILED STOPS: nothing is retried, nothing is guessed; the caller keeps the old password current.
  */
 
@@ -130,7 +130,7 @@ const siteClear = (facts: BrowserLoginFacts, host: string): boolean =>
   !facts.passwordForm &&
   !facts.verify;
 
-/** Opens the machine's window, runs `work` in it, and always closes it and gives the profile's turn back. */
+/** Opens the machine's window, runs `work` in it, and always closes its fresh context. */
 async function inWindow<T extends { readonly status: string }>(
   ports: MachineChangePorts,
   ask: { readonly ferret: string; readonly profile: string; readonly host: string; readonly url: string },

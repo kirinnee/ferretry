@@ -1,3 +1,4 @@
+import type { Page } from 'playwright-core';
 /** The machine's password window sends requests only to its approved HTTPS origin, including every redirect hop. */
 export interface FenceSession {
   send(method: string, params?: Record<string, unknown>): Promise<unknown>;
@@ -16,7 +17,18 @@ export class OriginFence {
     if (this.#stopped) throw new Error('The password window attempted to leave its approved origin.');
   }
 
-  async install(session: FenceSession): Promise<void> {
+  async install(session: FenceSession, page?: Page): Promise<void> {
+    if (page !== undefined)
+      await page.context().route('**/*', async route => {
+        try {
+          // A form cannot escape the page fence by opening a popup or submitting into another frame.
+          if (route.request().frame() === page.mainFrame()) return await route.fallback();
+        } catch {
+          // Worker requests with no page frame are unverified destinations too.
+        }
+        this.#stopped = true;
+        await route.abort();
+      });
     session.on('Fetch.requestPaused', event => {
       let allowed = false;
       try {

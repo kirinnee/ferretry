@@ -440,3 +440,39 @@ it('does not reuse approval after the same handle is replaced by another account
   await settle(() => w.told.length > 0);
   should(w.calls.change).eql([]);
 });
+
+it('refuses stale approval if the saved account username changes before use', async () => {
+  const original = account();
+  const w = world({ list: listing([original]) });
+  await w.service.ask('f', 'GitHub work');
+  original.username = 'other-person';
+  await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
+  await settle(() => w.told.length > 0);
+  should(w.calls.change).eql([]);
+});
+
+it('rechecks approval after opening the profile, before starting any change window', async () => {
+  const options: NonNullable<Parameters<typeof world>[0]> = {
+    switchOf: 'ask-first',
+    profileOf: async () => {
+      options.switchOf = 'never';
+      return 'work';
+    },
+  };
+  const w = world(options);
+  await w.service.start('f', 'GitHub work');
+  await settle(() => w.audited.length > 0);
+  should(w.calls.change).eql([]);
+});
+
+it('refuses an old card when another attempt left an unresolved pending password', async () => {
+  const w = world({ verify: async () => ({ status: 'stopped', step: 'password', why: 'ambiguous', typed: true }) });
+  await w.service.ask('f', 'GitHub work');
+  const id = w.service.cards()[0]?.id as never;
+  await w.service.start('owner-session', 'GitHub work');
+  await settle(() => w.audited.length > 0);
+  await w.service.answer(id, 'yes');
+  await settle(() => w.told.length > 0);
+  should(w.calls.change).have.length(1);
+  should(w.pending).have.length(1);
+});
