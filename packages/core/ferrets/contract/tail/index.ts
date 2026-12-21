@@ -1,5 +1,6 @@
 import type { TailImplementation } from '@ferretry/kernel/contract';
 import type { ChannelKind } from './send.ts';
+import type { TailFile } from './tail-file.ts';
 import type { Translator } from './translator.ts';
 
 export * from './channel.ts';
@@ -11,6 +12,7 @@ export * from './record-fields.ts';
 export * from './registers.ts';
 export * from './send.ts';
 export * from './send-wire.ts';
+export * from './tail-file.ts';
 export * from './translator.ts';
 export * from './unified.ts';
 
@@ -21,4 +23,14 @@ export * from './unified.ts';
  */
 export type FerretTailImplementation = TailImplementation<Translator<unknown>> & {
   readonly channels?: readonly ChannelKind[];
+  /**
+   * Set by a half that reads a record file of this format instead of a harness's own transcript ({@link TailFile.format}):
+   * it is found by this name alone, never by a harness's.
+   */
+  readonly format?: string;
+  /**
+   * A format only some harnesses may use (a rule of the harness's code, never of the file's words): any other harness that names
+   * this format is read as `otherwise`, a format of its own half, at the attach and when a saved reader is restored alike.
+   */
+  readonly onlyFor?: { readonly harness: (harness: string) => boolean; readonly otherwise: string };
 };

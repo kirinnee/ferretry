@@ -13,8 +13,12 @@ import type { JsonValue } from '@ferretry/std';
  */
 export const ROW_MAX_BYTES = 16 * 1024;
 
-/** The tail's own mark for missing records: `gap:<reason>`, then `:<record id>` when something stands in for them. */
-const GAP = /^gap:(reconnect|too-large|source-rotated)(?::(.+))?$/su;
+/**
+ * The tail's own mark for missing records is the record's ID, made by the tail alone: `gap:<reason>:<digest>` on a `turn` record.
+ * The reason is read from it, never from the record's words (the words may be a sentence, e.g. "the end of the earlier transcript
+ * could not be read"). When something stands in for what is missing the words are `gap:<reason>:<record id>`, which says only that.
+ */
+const GAP_ID = /^gap:(reconnect|too-large|source-rotated):[^:]+$/su;
 
 export type ConversationRow = { readonly [key: string]: JsonValue };
 
@@ -23,11 +27,17 @@ const utf8Bytes = (text: string): number => new TextEncoder().encode(text).lengt
 export const jsonBytes = (value: JsonValue): number => utf8Bytes(JSON.stringify(value));
 
 function gapRow(record: TailRecord): ConversationRow | undefined {
-  if (record.kind !== 'turn' || !record.recordId.startsWith('gap:')) return undefined;
-  const found = GAP.exec(record.text ?? '');
-  if (found === null) return undefined;
-  const [, reason = '', filledBy] = found;
-  return { id: record.recordId, kind: 'gap', reason, ...(filledBy === undefined ? {} : { filledBy }) };
+  if (record.kind !== 'turn') return undefined;
+  const reason = GAP_ID.exec(record.recordId)?.[1];
+  if (reason === undefined) return undefined;
+  const filledBy =
+    record.text?.startsWith(`gap:${reason}:`) === true ? record.text.slice(`gap:${reason}:`.length) : undefined;
+  return {
+    id: record.recordId,
+    kind: 'gap',
+    reason,
+    ...(filledBy === undefined || filledBy === '' ? {} : { filledBy }),
+  };
 }
 
 /** A row over the bound keeps the start of its words and says it was `clipped`; the whole of it is read by a request. */

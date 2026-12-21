@@ -15,7 +15,7 @@ const half = (harness: string): FerretTailImplementation => ({
   },
 });
 
-const make = () => {
+const make = (halves = [half('claude-code'), half('codex')]) => {
   const db = sqliteDouble();
   const events: unknown[] = [];
   const process = createTailProcess({
@@ -23,7 +23,7 @@ const make = () => {
     clock: fixedClock(),
     boot: 'b1',
     files: memoryFiles(),
-    halves: [half('claude-code'), half('codex')],
+    halves,
     masker: literalMasker(),
     emit: event => events.push(event),
     send: { deliver: () => true, settled: () => undefined, proof: () => undefined },
@@ -49,4 +49,14 @@ describe('the Tail host process composition', () => {
     await process.stop();
     expect(db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 0 });
   });
+});
+
+test('a half that declares a format is found by that format alone, never by a harness name', async () => {
+  const { process } = make([half('codex'), { ...half('acp'), format: 'acp-v1' }]);
+  const attach = process.handlers['tails.attach'];
+  const byFormat = await attach?.({ ferretId: 'oak', harness: 'kiro', file: '/h/a.jsonl', format: 'acp-v1' });
+  expect(byFormat?.ok).toBe(true);
+  const byName = await attach?.({ ferretId: 'elm', harness: 'acp', file: '/h/b.jsonl' });
+  expect(byName?.ok).toBe(false);
+  await process.stop();
 });

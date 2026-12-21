@@ -62,5 +62,7 @@ export interface TranslatorOutput {
 export interface Translator<E = never> {
   /** The harness this translates (`claude-code`, `codex`, …), as its plugin names it. */
   readonly harness: string;
+  /** Only a trusted translator's code may declare that its producer already keyed tool ids before masking. Never a record field. */
+  readonly toolIds?: 'opaque';
   translate(input: TranslatorInput<E>): TranslatorOutput;
 }

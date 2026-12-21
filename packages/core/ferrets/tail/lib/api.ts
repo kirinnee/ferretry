@@ -2,7 +2,7 @@
  * What the daemon and a Tail host say to each other over the process bus (FT-7b). The daemon is the bus's HOST end and asks;
  * the Tail host is the PROCESS end and answers, serves one stream per ferret and announces register changes.
  *
- *   - `tails.attach` / `tails.detach`: which ferrets the host tails and which transcript file each one reads. A repeat is
+ *   - `tails.attach` / `tails.detach`: which ferrets the host tails, which transcript file each one reads and what it is. A repeat is
  *     harmless (`none`): the host keeps what it has.
  *   - `tails.resume`: what the host holds NOW: its boot and the newest committed version of every ferret it tails. The daemon's
  *     mirror asks for nothing older than what it already has (resume by version). A ferret whose log did not answer is
@@ -63,6 +63,10 @@ export const AttachSchema = z.object({
   ferretId: FerretNameSchema,
   harness: z.string().min(1).max(64),
   file: z.string().min(1).max(4096),
+  /** What the file is, when it is not the harness's own transcript: it chooses the translator. */
+  format: z.string().min(1).max(64).optional(),
+  /** The file the ferret leaves was not said to be written to its end in time: the switch writes a gap for what may be missing. */
+  unsettled: z.literal(true).optional(),
 });
 export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });
