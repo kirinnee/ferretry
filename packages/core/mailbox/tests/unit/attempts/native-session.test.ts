@@ -5,6 +5,8 @@ import { KeyedSerialExecutor } from '../../../contract/index.ts';
 import { NativeSession } from '../../../daemon/lib/attempts/native-session.ts';
 import { isFinished, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 import { wordKey } from '../../../daemon/lib/attempts/words.ts';
+import { idleFacts } from '../../../daemon/lib/attempts/idle-probe.ts';
+import { ok } from '@ferretry/std';
 import { MemoryStore, rig, flush } from './support.ts';
 
 class Store extends MemoryStore {
@@ -76,7 +78,22 @@ function world(store = new Store(), typed = false) {
                 const text = payload ?? entry.text ?? '';
                 return { text, matchWords: wordKey(text) };
               },
-              idleBeforeHand: async () => [],
+              idleBeforeHand: async (current: string, candidates: readonly SendEntry[]) =>
+                empty
+                  ? await idleFacts(
+                      {
+                        processIdentity: async () => identity,
+                        observe: async () => ok({ alive: true, dead: false, promptReady: true, activeWork: false }),
+                        heldAt: async () => ok(undefined),
+                      },
+                      current,
+                      candidates.map(entry => ({
+                        sendId: entry.sendId,
+                        text: entry.attempts.at(-1)?.typedText ?? entry.text,
+                      })),
+                      () => clock.now(),
+                    )
+                  : [],
               emptyIdle: async () =>
                 empty && identity !== undefined
                   ? { processIdentity: identity, at: clock.now(), queueEmpty: true as const }
@@ -119,7 +136,7 @@ function world(store = new Store(), typed = false) {
       for (const listener of drained) listener(file);
     },
     drainListeners: () => drained.size,
-    user: (text: string): string => {
+    user: (text: string, sourceIdentity = '0123456789abcdef'): string => {
       const recordId = `invented-user-${rows.length + 1}`;
       push({
         recordId,
@@ -129,7 +146,7 @@ function world(store = new Store(), typed = false) {
         at: clock.now(),
         source: {
           via: 'transcript',
-          identity: '0123456789abcdef',
+          identity: sourceIdentity,
           offset: (rows.length + 1) * 100,
           length: Buffer.byteLength(text),
         },
@@ -418,3 +435,56 @@ for (const finish of ['new-send', 'dispose'] as const)
       w.session.dispose();
     }
   });
+
+test('a proved later Claude typed message closes the old same-source claim without an invented record runner identity', async () => {
+  const w = world(undefined, true);
+  try {
+    w.user('Invented prior history.');
+    await flush();
+    await w.session.send({ sendId: 'invented-lost-old', text: 'Invented continue.', channel: 'typed' });
+    w.upstream.port.settle(w.upstream.port.requests[0]!, { result: 'acked' });
+    await flush();
+    await w.clock.advance(1001);
+    await flush();
+    await w.session.send({ sendId: 'invented-boundary', text: 'Invented unique boundary.', channel: 'typed' });
+    w.upstream.port.settle(w.upstream.port.requests[1]!, { result: 'acked' });
+    w.user('Invented unique boundary.');
+    await flush();
+    expect((await w.store.get('invented-lost-old'))?.attempts[0]?.sourceClosedAfter).toBeDefined();
+    await w.session.send({ sendId: 'invented-new-continue', text: 'Invented continue.', channel: 'typed' });
+    w.upstream.port.settle(w.upstream.port.requests[2]!, { result: 'acked' });
+    w.user('Invented continue.');
+    await flush();
+    expect((await w.store.get('invented-new-continue'))?.attempts[0]?.phase).toBe('proven');
+    expect((await w.store.get('invented-lost-old'))?.attempts[0]?.phase).toBe('unconfirmed');
+  } finally {
+    w.session.dispose();
+  }
+});
+
+test('the real positive own-words probe before a new process hand separates its later sourced USER without a guessed runner field', async () => {
+  const w = world(undefined, true);
+  try {
+    w.user('Invented old-process history.');
+    await flush();
+    await w.session.send({ sendId: 'invented-before-process', text: 'Invented continue.', channel: 'typed' });
+    w.upstream.port.settle(w.upstream.port.requests[0]!, { result: 'acked' });
+    await flush();
+    await w.clock.advance(1001);
+    await flush();
+    w.identity('invented-new-process');
+    w.empty(true);
+    await w.session.send({ sendId: 'invented-after-process', text: 'Invented continue.', channel: 'typed' });
+    expect((await w.store.get('invented-before-process'))?.attempts[0]?.idleFences).toEqual([
+      { processIdentity: 'invented-new-process', at: w.clock.now() },
+    ]);
+    w.upstream.port.settle(w.upstream.port.requests[1]!, { result: 'acked' });
+    await w.clock.advance(1);
+    w.user('Invented continue.', 'fedcba9876543210');
+    await flush();
+    expect((await w.store.get('invented-after-process'))?.attempts[0]?.phase).toBe('proven');
+    expect((await w.store.get('invented-before-process'))?.attempts[0]?.phase).toBe('unconfirmed');
+  } finally {
+    w.session.dispose();
+  }
+});
