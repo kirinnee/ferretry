@@ -4,7 +4,13 @@ import manifest from '../manifest.ts';
 import { lazyComponent } from './lazy.ts';
 import type { PacksClient } from './lib/client.ts';
 
-type ViewName = 'pack-settings' | 'helpers-panel' | 'pack-call-panel' | 'pack-mode-panel';
+type ViewName =
+  | 'pack-settings'
+  | 'helpers-panel'
+  | 'pack-call-panel'
+  | 'pack-mode-panel'
+  | 'pack-panel'
+  | 'pack-row-panel';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`), which
@@ -33,6 +39,12 @@ export default implementApp(manifest, {
       panels: {
         helpers: lazyComponent<PanelProps>(async () =>
           ((await loadView('helpers-panel')).createPanel as (client: PacksClient) => AppComponent<PanelProps>)(packs),
+        ),
+        pack: lazyComponent<PanelProps>(async () =>
+          ((await loadView('pack-panel')).createPanel as (client: PacksClient) => AppComponent<PanelProps>)(packs),
+        ),
+        'pack-row': lazyComponent<PanelProps>(async () =>
+          ((await loadView('pack-row-panel')).createPanel as (client: PacksClient) => AppComponent<PanelProps>)(packs),
         ),
         'pack-mode': lazyComponent<PanelProps>(async () =>
           ((await loadView('pack-mode-panel')).createPanel as (client: PacksClient) => AppComponent<PanelProps>)(packs),

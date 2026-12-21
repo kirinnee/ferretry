@@ -106,7 +106,6 @@ const open = async (viewport: Viewport, mode: 'light' | 'dark') => {
 const reachProcesses = async (tab: Page, viewport: Viewport): Promise<void> => {
   if (!viewport.phone) await tab.getByRole('button', { name: 'Show side panels' }).click();
   await tab.locator('[data-phone-new-tab]').click();
-  await tab.getByRole('menuitem', { name: 'More panels…', exact: true }).click();
   await tab.getByRole('menuitem', { name: 'Processes', exact: true }).click();
   await tab.waitForSelector(FIRST_ROW);
 };

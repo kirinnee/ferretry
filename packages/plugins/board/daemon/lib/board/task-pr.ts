@@ -1,4 +1,5 @@
 import type { SitrepPr } from '@ferretry/core-ferrets/contract';
+import type { Instant } from '@ferretry/std';
 import type { PrLink } from '../../../contract/index.ts';
 
 /**
@@ -10,5 +11,14 @@ export function prOf(prs: readonly PrLink[]): SitrepPr | undefined {
   const pick = live.at(-1) ?? prs.at(-1);
   return pick === undefined
     ? undefined
-    : { number: pick.number, url: pick.url, state: pick.state, draft: pick.draft, checks: pick.checks };
+    : {
+        number: pick.number,
+        url: pick.url,
+        state: pick.state,
+        draft: pick.draft,
+        checks: pick.checks,
+        // The times GitHub gave, so a reader can date a PR's own events (opened, merged) and never guess from another clock.
+        ...(pick.createdAt === null || pick.createdAt === undefined ? {} : { openedAt: pick.createdAt as Instant }),
+        ...(pick.mergedAt === null ? {} : { mergedAt: pick.mergedAt as Instant }),
+      };
 }

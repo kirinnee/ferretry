@@ -94,7 +94,7 @@ body {
      `--surface-mesh` is a LIST of glows (a palette draws four), so it is several layers, not one: every list below is written out for
      pattern + wash + up to six glows. A shorter list would REPEAT from its start and tile the second glow in the pattern's
      32px squares (a pink checkerboard over the page); a list longer than the layers is harmless. */
-  background-image: var(--bg-pattern), var(--body-wash), var(--surface-mesh);
+  background-image: none, var(--body-wash), var(--surface-mesh);
   background-size:
     var(--bg-pattern-size) var(--bg-pattern-size),
     auto,
@@ -118,6 +118,29 @@ body {
    Fixed and inert, and deliberately BELOW the app's modal/drawer layers
    (FolderSidebar drawer z-30, WardenVerdicts z-50) so it can never sit on top
    of a dialog's own scrim. */
+/* BACKGROUND TEXTURE (owner, 2026-12-20: "grid background kinda annoying"). No style draws its pattern behind a reading surface: the body's
+   first layer above is `none` in every style. The pattern is Settings › Appearance › Background texture, default OFF, and when ON it is
+   this one fixed layer UNDER the page (z-index -1: above the canvas colour, below every box that paints a background), at half the style's
+   own ink, so it shows only where nothing paints over it — the page edges and empty states. The chat surface paints the page colour over it,
+   so the conversation and the composer stay flat. */
+html::before {
+  background-image: var(--bg-pattern);
+  background-size: var(--bg-pattern-size) var(--bg-pattern-size);
+  content: '';
+  display: none;
+  inset: 0;
+  opacity: 0.5;
+  pointer-events: none;
+  position: fixed;
+  z-index: -1;
+}
+:root[data-texture='on']::before {
+  display: block;
+}
+:root[data-texture='on'] .kt-chat-surface {
+  background-color: var(--chat-ground, var(--bg));
+}
+
 body::before {
   content: '';
   position: fixed;
@@ -147,7 +170,12 @@ body::after {
   body::after {
     display: none;
   }
-  /* The pattern is the other see-through layer: it goes too, and the wash and the mesh keep their own two entries. */
+  /* The pattern is the other see-through layer: it goes too (the texture layer under the page, and the body's own first entry),
+     and the wash and the mesh keep their own entries. */
+  html::before,
+  :root[data-texture='on']::before {
+    display: none;
+  }
   body {
     background-image: none, var(--body-wash), var(--surface-mesh);
   }

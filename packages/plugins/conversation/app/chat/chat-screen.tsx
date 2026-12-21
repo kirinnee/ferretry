@@ -42,6 +42,7 @@ import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
 import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
+import { browserChatCompanionEnvironment } from './browser-refresh-environment.ts';
 import { chatCompanionApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
 import { useLiveFerretStream } from './live-ferret-stream.ts';
@@ -50,7 +51,6 @@ import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from '
 import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-send-actions.ts';
-import type { ChatCompanionEnvironment } from './chat-companions.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
@@ -60,21 +60,6 @@ import { startChatCompanions, type ChatCompanionControl } from './chat-companion
 import { useConversationLog } from './use-conversation-log.ts';
 import { ConversationBodyContext } from './conversation-rest.tsx';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
-
-/** The browser's clock, timers and visibility, for the refresh (today's `browserWorkspaceRefreshEnvironment`). */
-const browserChatCompanionEnvironment: ChatCompanionEnvironment = {
-  visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
-  setInterval: (callback, milliseconds) => globalThis.setInterval(callback, milliseconds),
-  clearInterval: handle => globalThis.clearInterval(handle as ReturnType<typeof globalThis.setInterval>),
-  onVisibility: callback => {
-    if (typeof document === 'undefined') return () => undefined;
-    document.addEventListener('visibilitychange', callback);
-    return () => document.removeEventListener('visibilitychange', callback);
-  },
-  now: () => Date.now(),
-  setTimeout: (callback, milliseconds) => globalThis.setTimeout(callback, milliseconds),
-  clearTimeout: handle => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
-};
 
 type ChatState = 'opening' | 'connected' | 'failed';
 

@@ -88,6 +88,7 @@ const open = async (
   viewport: (typeof VIEWPORTS)[number],
   mode: 'light' | 'dark',
   style: string,
+  texture: 'on' | 'off' = 'off',
 ): Promise<{ tab: Page; close: () => Promise<void> }> => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: 2_400 },
@@ -103,13 +104,14 @@ const open = async (
   await tab.goto(`${origin}/`);
   await tab.waitForSelector('[role="menu"] [role="menuitem"]');
   await tab.evaluate(
-    ([s, m]) => {
+    ([s, m, t]) => {
       const root = document.documentElement;
       root.setAttribute('data-style', s as string);
       root.setAttribute('data-palette', 'neo');
       root.setAttribute('data-mode', m as string);
+      if (t === 'on') root.setAttribute('data-texture', 'on');
     },
-    [style, mode] as const,
+    [style, mode, texture] as const,
   );
   await tab.evaluate(async () => {
     await document.fonts.ready;
@@ -146,6 +148,8 @@ const READ = `(() => {
     navSelBg: resolve('--nav-sel-bg'),
     accentSoft: resolve('--accent-soft'),
     layers: body.backgroundImage.split(/,(?![^()]*\\))/).map((layer) => layer.trim()),
+    // THE STYLE'S PATTERN is drawn only by Settings > Appearance > Background texture, on the one fixed layer under the page.
+    pattern: { image: cs(document.documentElement, '::before').backgroundImage, size: cs(document.documentElement, '::before').backgroundSize, display: cs(document.documentElement, '::before').display },
     bgSize: body.backgroundSize,
     grain: { image: cs(document.body, '::after').backgroundImage, opacity: cs(document.body, '::after').opacity },
     panelTexture: cs(q('.kt-panel')).backgroundImage,
@@ -177,6 +181,7 @@ type Read = {
   navSelBg: string;
   accentSoft: string;
   layers: string[];
+  pattern: { image: string; size: string; display: string };
   bgSize: string;
   grain: { image: string; opacity: string };
   panelTexture: string;
@@ -198,10 +203,14 @@ for (const style of ['neo', 'raw'] as const)
     for (const mode of MODES)
       describe(`the ${style} kit at ${viewport.name} in ${mode}`, () => {
         it('fills every slot of the component style contract with its own idiom', async () => {
-          const { tab, close } = await open(viewport, mode, style);
+          // The texture is ON here: the style's pattern idiom is read on the layer that draws it (empty chrome, under the page).
+          const { tab, close } = await open(viewport, mode, style, 'on');
           try {
             const read = (await tab.evaluate(READ)) as Read;
             report[`${style}:${viewport.name}:${mode}`] = read;
+            // The body paints no pattern behind what is read, in any style; the style's tile is the texture layer's image (below).
+            expect(read.layers[0], 'the body paints no pattern behind what is read').toBe('none');
+            expect(read.pattern.display, 'texture on: the style pattern layer is drawn').toBe('block');
             // No gradient on any surface; no panel texture; no grain.
             expect(read.gradients, 'no gradient on a panel, button, field or badge').toBe(0);
             expect(read.panelTexture).toBe('none');
@@ -217,9 +226,9 @@ for (const style of ['neo', 'raw'] as const)
             expect(read.h1.rule.endsWith('solid')).toBe(true);
             if (style === 'neo') {
               // BACKGROUND: a halftone dot field (the contract tile), no wash under it.
-              expect(read.layers[0], 'the first layer is the dot tile').toMatch(/radial-gradient\(/u);
-              expect(read.layers.slice(1).filter(layer => /gradient\(/u.test(layer))).toEqual([]);
-              expect(read.bgSize.split(',')[0]).toBe('20px 20px');
+              expect(read.pattern.image, 'the texture is the dot tile').toMatch(/radial-gradient\(/u);
+              expect(read.layers.filter(layer => /gradient\(/u.test(layer))).toEqual([]);
+              expect(read.pattern.size).toBe('20px 20px');
               // MOTION: snappy and stepped; a hard 2px press; a big pick.
               expect(milliseconds(read.motion.base)).toBe(130);
               expect(milliseconds(read.motion.pop)).toBe(90);
@@ -251,8 +260,9 @@ for (const style of ['neo', 'raw'] as const)
               expect(read.navActive.bg).toBe(read.navSelBg);
               expect(read.navActive.shadow, 'ruled and casting the hard offset').toMatch(/\d+px \d+px 0px/u);
             } else {
-              // BACKGROUND: the plain page. No pattern, no wash, no grain.
+              // BACKGROUND: the plain page. No pattern (even with the texture on), no wash, no grain.
               expect(read.layers.filter(layer => layer !== 'none')).toEqual([]);
+              expect(read.pattern.image).toBe('none');
               // MOTION: nothing eases, nothing pops, nothing travels.
               expect(milliseconds(read.motion.base)).toBe(0);
               expect(milliseconds(read.motion.pop)).toBe(0);
@@ -301,7 +311,7 @@ describe('the field is painted as declared', () => {
   for (const style of ['neo', 'raw'] as const)
     for (const mode of MODES)
       it(`${style} in ${mode}`, async () => {
-        const { tab, close } = await open(VIEWPORTS[0], mode, style);
+        const { tab, close } = await open(VIEWPORTS[0], mode, style, 'on');
         try {
           await tab.addStyleTag({
             content:
@@ -811,4 +821,22 @@ describe.skipIf(shotsDirectory === '')('shots', () => {
             await close();
           }
         });
+});
+
+/**
+ * THE TEXTURE IS OFF BY DEFAULT (owner, 2026-12-20: "grid background kinda annoying"): with Settings > Appearance > Background texture
+ * untouched, no style draws a pattern: the body's first layer is `none` and the texture layer is not displayed.
+ */
+describe('the background texture is off by default', () => {
+  for (const style of ['neo', 'raw'] as const)
+    it(`${style} paints no pattern until the texture is turned on`, async () => {
+      const { tab, close } = await open(VIEWPORTS[0], 'light', style);
+      try {
+        const read = (await tab.evaluate(READ)) as Read;
+        expect(read.layers[0], 'no pattern layer on the body').toBe('none');
+        expect(read.pattern.display, 'the texture layer is not drawn').toBe('none');
+      } finally {
+        await close();
+      }
+    });
 });

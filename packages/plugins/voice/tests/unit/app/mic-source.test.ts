@@ -866,6 +866,9 @@ describe('local only: the page hears the microphone, the machine is sent silence
     expect(after.every(unit => !unit.samples.every(sample => sample === 0))).toBe(true);
     expect(after[15]?.samples[0]).toBe(16_384);
     expect(after.every(unit => unit.local === undefined)).toBe(true);
+    // The kept units are the surplus, and say so; the live one, and everything sent while local only, is real time.
+    expect(after.map(unit => unit.preRoll === true)).toEqual([...Array.from({ length: 15 }, () => true), false]);
+    expect(units.slice(0, before).some(unit => unit.preRoll === true)).toBe(false);
   });
 
   test('without a release nothing kept ever leaves: leaving local only drops it', async () => {

@@ -292,6 +292,7 @@ describe('the passkey step-up wire', () => {
       'approve-plugin',
       'approve-account-default',
       'publish-code',
+      'approve-worker-proxy',
     ]);
     // Every other act is one the machine itself is never asked to prove; these, every caller is.
     should(Object.values(stepUp.STEP_UP_ACTS).filter(act => !stepUp.stepUpSkippableAtMachine(act))).deepEqual([
@@ -302,6 +303,7 @@ describe('the passkey step-up wire', () => {
       'approve-paste-rule',
       'approve-plugin',
       'approve-account-default',
+      'approve-worker-proxy',
     ]);
     should(
       stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act: 'add-2fa-key', subject: stage }).success,
@@ -508,4 +510,15 @@ describe('the passkey step-up wire', () => {
     ]);
     should(stepUp.STEP_UP_REQUIRED_CODE).equal('grant_step_up_required');
   });
+});
+
+it('requires an exact worker-proxy subject for every caller, including the host', () => {
+  // Arrange
+  const request = { origin: 'https://app.example', act: stepUp.STEP_UP_ACTS.approveWorkerProxy };
+  const subject = `wp_${'a'.repeat(64)}:${JSON.stringify(['W'.repeat(64), 'home'])}`;
+  // Act + assert
+  should(stepUp.stepUpSkippableAtMachine(request.act)).be.false();
+  should(stepUp.StepUpOptionsRequestSchema.safeParse(request).success).be.false();
+  should(stepUp.StepUpOptionsRequestSchema.safeParse({ ...request, subject }).success).be.true();
+  should(stepUp.StepUpOptionsRequestSchema.safeParse({ ...request, subject: 'some-other-stage' }).success).be.false();
 });

@@ -316,3 +316,36 @@ describe('reading the audit back', () => {
     ]);
   });
 });
+
+test('a transfer gets its own append even when the ordinary record would fold', async () => {
+  // Arrange
+  const { audit, journal } = log();
+  await audit.record(refused);
+  await audit.record(refused);
+  expect(journal.lines).toHaveLength(1);
+  // Act
+  expect(await audit.recordNow(refused)).toBe(true);
+  expect(await audit.recordNow(refused)).toBe(true);
+  // Assert
+  expect(journal.lines).toHaveLength(3);
+  expect(journal.lines.slice(1).every(line => line.record.detail?.repeats === undefined)).toBe(true);
+});
+
+test('a transfer append failure or refusal is an error, while ordinary recording still only reports a gap', async () => {
+  // Arrange
+  for (const throws of [false, true]) {
+    const subject = new AuditLog({
+      journal: {
+        append: async () => {
+          if (throws) throw new Error('disk failed');
+          return false;
+        },
+        recent: async () => ({ records: [], kept: [], keptTotal: 0, unreadable: 0 }),
+      },
+      clock: { now: () => '2026-12-20T01:00:00Z', nowMs: () => 0 },
+      failures: () => {},
+    });
+    // Act + assert
+    await expect(subject.recordNow(refused)).rejects.toThrow(throws ? 'disk failed' : 'could not be appended');
+  }
+});
