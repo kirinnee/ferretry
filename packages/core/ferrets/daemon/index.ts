@@ -924,6 +924,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         forceInflight: options.forceInflight ?? false,
         ...(options.expectedAgent === undefined ? {} : { expectedAgent: options.expectedAgent }),
         ...(options.keep === undefined ? {} : { keep: options.keep }),
+        ...(options.require === undefined ? {} : { require: options.require }),
         ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.actor === undefined ? {} : { actor: options.actor }),
