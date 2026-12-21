@@ -2,7 +2,7 @@ import { originOfUrl } from './document-origin.ts';
 export { documentOrigin, originOfUrl } from './document-origin.ts';
 import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
 import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
-import { ask, objectOf, Refusal, IsolatedWorlds, proveAccount } from './input-worlds.ts';
+import { ask, objectOf, Refusal, IsolatedWorlds, proveAccount, type TrustedField } from './input-worlds.ts';
 import { codeBoxes } from './code-boxes.ts';
 import { boundedAction } from './form-action.ts';
 import {

@@ -27,7 +27,7 @@ function frameIdsOf(tree: unknown): string[] {
 }
 
 /** A field as an object of the trusted world, and the context of its session's root frame for the focus proof. */
-interface TrustedField {
+export interface TrustedField {
   readonly objectId: string;
   readonly rootContextId: number;
 }
