@@ -49,6 +49,7 @@ describe('an act is reversible only in the strict Undo form (the e2e review, blo
     ['an inline undo on the step line', '1. Publish it; undo: delete it.'],
     ['a placeholder Undo', '1. Publish it.\n   Undo: TBD'],
     ['an empty Undo', '1. Publish it.\n   Undo:'],
+    ['two Check lines', '1. Publish it.\n   Check: a.\n   Check: b.\n   Undo: delete it.'],
     ['two Undo lines', '1. Publish it.\n   Undo: delete it.\n   Undo: apologise.'],
     [
       'a step that says it cannot be undone beside its Undo line',
