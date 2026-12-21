@@ -3,7 +3,11 @@
  * and the real plan. A ferret's `ssh` reaches the server with the key; the key was in no file, no argument and no environment of
  * anything that ran; and a server that is not the one the owner pinned gets a host-key failure and never a signature.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
+import { owner, testHost } from '@ferretry/kernel/testing';
+import accounts from '../../../daemon/index.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -236,6 +240,61 @@ const exec = async (program: string, argv: readonly string[]) =>
   });
 
 describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it cannot read', () => {
+  test('renaming DEPLOY to NEW then archiving NEW retires the original grant agent', async () => {
+    const w = await world();
+    await w.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
+    const made = await w.keys.putKey('DEPLOY', { make: true });
+    const { port } = await sshServer(w.dir, made.ssh?.publicKey as string);
+    const user = userInfo().username;
+    const server = (await w.keys.addServer('DEPLOY', `${user}@127.0.0.1:${String(port)}`)).ssh?.servers[0]?.id as never;
+    const seen = await w.keys.lookAtHostKeys('DEPLOY', server);
+    await w.keys.pinHostKey(
+      'DEPLOY',
+      server,
+      (seen.seen.find(key => key.type === 'ssh-ed25519') as { fingerprint: string }).fingerprint,
+    );
+    const args = ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'before-rename'];
+    await w.approve('ferret-a', args);
+    const plan = await w.use.plan('ferret-a', args);
+    expect(plan.kind).toBe('run');
+    if (plan.kind !== 'run') return;
+    expect((await exec(plan.program, plan.argv)).status).toBe(0);
+
+    // Exercise the actual owner routes. Their agent-revocation port points at this real loaded agent.
+    const endAccount = GrantAgents.prototype.accountEnded;
+    const revoke = spyOn(GrantAgents.prototype, 'accountEnded').mockImplementation(async (account, reason) => {
+      await w.grants.accountEnded(account);
+      await endAccount.call(w.agents, account, reason);
+    });
+    cleanup.push(() => revoke.mockRestore());
+    const h = await testHost({
+      plugins: [accounts],
+      fakes: {
+        gate: { audit: async () => undefined },
+        vault: new FakeVault(),
+        asks: new StubAsksV2Store().view('accounts'),
+        sealed: new FakeSealedDocuments(),
+      },
+    });
+    expect(
+      (await h.request('PUT', '/v1/accounts/DEPLOY', { as: owner(), body: { label: 'Deploy', kind: 'ssh-key' } }))
+        .status,
+    ).toBe(200);
+    expect((await h.request('POST', '/v1/accounts/DEPLOY/rename', { as: owner(), body: { to: 'NEW' } })).status).toBe(
+      200,
+    );
+    expect((await h.request('POST', '/v1/accounts/NEW/archive', { as: owner() })).status).toBe(200);
+    expect((await exec(plan.program, plan.argv)).status).not.toBe(0);
+    expect(w.audits).toContainEqual({
+      kind: 'ended',
+      account: 'DEPLOY',
+      server,
+      ferret: 'ferret-a',
+      reason: 'renamed',
+      signatures: 1,
+    });
+  }, 60_000);
+
   test('works for the pinned server, offers the key nowhere else, and leaves the private key in no file or argument', async () => {
     const w = await world();
     await w.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
