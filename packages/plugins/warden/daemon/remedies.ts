@@ -208,6 +208,7 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
         if (form?.keyOnly === undefined) return { pressed: false };
         const pressed = await form.keyOnly('Escape', {
           launch: only.launch,
+          refuseOverPrompt: true,
           confirm: async () => {
             if (!(await only.confirm()) || (await hasOpenQuestion(asks, ferret as FerretId))) return false;
             // The runner's immediate refuseOverPrompt/question reading, AFTER the slower evidence checks.
