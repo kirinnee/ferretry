@@ -29,7 +29,7 @@
  * Every load and every write runs one at a time, so two of them can never each decide against a record the other is
  * about to replace.
  */
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { ConfigFileTurns } from './file-turn.ts';
 import { addedSecretReferenceSentences, secretReferencesIn } from '../secrets.ts';
 import { type Duration, milliseconds } from '@ferretry/std';
 import type {
@@ -389,14 +389,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   /** Said once per damaged record, not on every load. */
   let journalDamageSaid = false;
 
-  let queue: Promise<unknown> = Promise.resolve();
-  const readTurn = new AsyncLocalStorage<{ active: boolean }>();
-  const serial = <T>(work: () => Promise<T>): Promise<T> => {
-    if (readTurn.getStore()?.active === true) throw new Error('cannot re-enter a config read turn');
-    const run = queue.then(work, work);
-    queue = run.catch(() => undefined);
-    return run;
-  };
+  const turns = new ConfigFileTurns();
+  const serial = turns.serial;
 
   let settled = new Map<string, Settled>();
   let loaded = false;
@@ -768,26 +762,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         throw new Error(`${pluginId} did not declare that config file`);
     };
     return {
-      async withFile<Shape, T>(
-        def: ConfigFileDef<Shape>,
-        work: (snapshot: Shape | undefined, revision: string) => Promise<T>,
-      ): Promise<T> {
-        own(def);
-        return await serial(async () => {
-          const entry = settled.get(def.file)?.evaluated;
-          const scope = { active: true };
-          return await readTurn.run(scope, async () => {
-            try {
-              return await work(
-                structuredClone(entry?.value) as Shape | undefined,
-                entry?.inEffect?.etag ?? ABSENT_CONFIG_ETAG,
-              );
-            } finally {
-              scope.active = false;
-            }
-          });
-        });
-      },
+      withFile: turns.reader(own, () => settled),
       file<Shape>(def: ConfigFileDef<Shape>): Shape | undefined {
         own(def);
         // The settled value is authority (including secret references), never a plugin's mutable object.

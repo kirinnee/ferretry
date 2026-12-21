@@ -14,7 +14,7 @@ const refused = (status: 404 | 409 | 503, code: string, sentence: string): SignI
   sentence,
 });
 const nameOf = (reference: string | undefined): string | undefined =>
-  reference === undefined ? undefined : /^\$\{secret:(PROXY_[A-Z0-9_]+)\}$/u.exec(reference)?.[1];
+  reference === undefined ? undefined : /^\$\{secret:(PROXY_POOL_[A-Z0-9_]+)\}$/u.exec(reference)?.[1];
 const sameEntry = (left: PoolEntry, right: PoolEntry): boolean =>
   left.url === right.url && left.username === right.username && left.password === right.password;
 type Filing = Pick<VaultApi, 'putNew' | 'takeBackNew'>;
@@ -37,7 +37,9 @@ export class ProxySignIns {
       return refused(503, 'vault_cannot', 'This machine cannot safely file a proxy sign-in.');
     return await this.#exclusive(
       async () =>
-        await withFile(PROXIES_CONFIG, async (file, revision) => {
+        await withFile(PROXIES_CONFIG, async (file, revision, referencedElsewhere) => {
+          if (referencedElsewhere === undefined)
+            return refused(503, 'vault_cannot', 'This machine cannot safely file a proxy sign-in.');
           const entry = file !== undefined && Object.hasOwn(file.pool, name) ? file.pool[name] : undefined;
           if (entry === undefined)
             return refused(404, 'not_in_effect', 'This proxy is not in effect. Confirm it first.');
@@ -51,6 +53,7 @@ export class ProxySignIns {
           const undo = async (): Promise<void> => {
             const removed: string[] = [];
             for (const secret of mine) {
+              if (referencedElsewhere(secret)) continue;
               try {
                 if (await this.vault.takeBackNew!(secret as SecretName)) removed.push(secret);
               } catch {
@@ -112,13 +115,14 @@ export class ProxySignIns {
     if (withFile === undefined || this.vault.takeBackNew === undefined) return;
     await this.#exclusive(async () => {
       try {
-        await withFile(PROXIES_CONFIG, async file => {
+        await withFile(PROXIES_CONFIG, async (file, _revision, referencedElsewhere) => {
+          if (referencedElsewhere === undefined) return;
           const named = new Set(
             Object.values(file?.pool ?? {}).flatMap(entry => [nameOf(entry.username), nameOf(entry.password)]),
           );
           const forgotten: string[] = [];
           for (const secret of (await this.#record()).names) {
-            if (named.has(secret)) continue;
+            if (named.has(secret) || referencedElsewhere(secret)) continue;
             try {
               await this.vault.takeBackNew!(secret as SecretName);
               forgotten.push(secret);

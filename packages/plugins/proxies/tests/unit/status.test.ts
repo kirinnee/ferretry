@@ -41,7 +41,7 @@ describe('GET /v1/proxies', () => {
             name: 'us1',
             scheme: 'http' as const,
             url: 'http://p.example:1',
-            secret: 'PROXY_US1_PASS',
+            secret: 'PROXY_POOL_US1_PASS',
             why: 'unknown' as const,
           },
         },
@@ -49,7 +49,7 @@ describe('GET /v1/proxies', () => {
     };
     const [entry] = (await status(api)).pool;
     expect(entry).toMatchObject({ usable: false, url: 'http://p.example:1' });
-    expect(entry?.problem).toContain('PROXY_US1_PASS');
+    expect(entry?.problem).toContain('PROXY_POOL_US1_PASS');
   });
 });
 

@@ -62,10 +62,14 @@ describe('editedProxiesText', () => {
 
   test('adds a proxy with a sign-in as secret references, never values', () => {
     const text = editedProxiesText(YAML, {
-      add: { name: 'us1', url: 'http://us.example:8080', signIn: { user: 'PROXY_US1_USER', pass: 'PROXY_US1_PASS' } },
+      add: {
+        name: 'us1',
+        url: 'http://us.example:8080',
+        signIn: { user: 'PROXY_POOL_US1_USER', pass: 'PROXY_POOL_US1_PASS' },
+      },
     });
-    expect(text).toContain('${secret:PROXY_US1_USER}');
-    expect(text).toContain('${secret:PROXY_US1_PASS}');
+    expect(text).toContain('${secret:PROXY_POOL_US1_USER}');
+    expect(text).toContain('${secret:PROXY_POOL_US1_PASS}');
   });
 
   test('removes one proxy and leaves the rest', () => {
@@ -110,7 +114,10 @@ describe('secrets and small helpers', () => {
     expect(proxyEntry('pool:\n  us1:\n    url: bad\n', 'us1')).toBeUndefined();
   });
   test('secret names come from the pool name, upper-cased with dashes as underscores', () => {
-    expect(secretNamesFor('us-east-1')).toEqual({ user: 'PROXY_US_EAST_1_USER', pass: 'PROXY_US_EAST_1_PASS' });
+    expect(secretNamesFor('us-east-1')).toEqual({
+      user: 'PROXY_POOL_US_EAST_1_USER',
+      pass: 'PROXY_POOL_US_EAST_1_PASS',
+    });
   });
 
   test('a sign-in goes to the daemon by proxy name, in one body, and nowhere else', async () => {

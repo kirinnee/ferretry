@@ -26,7 +26,7 @@ const client = {
     if (route === 'GET /v1/proxies') return status;
     if (route === 'GET /v1/config/file')
       return {
-        text: 'pool:\n  home:\n    url: http://proxy.example:8080\n    username: ${secret:PROXY_HOME_USER}\n    password: ${secret:PROXY_HOME_PASS}\n',
+        text: 'pool:\n  home:\n    url: http://proxy.example:8080\n    username: ${secret:PROXY_POOL_HOME_USER}\n    password: ${secret:PROXY_POOL_HOME_PASS}\n',
         etag: 'fixture',
         state: 'ok',
       };

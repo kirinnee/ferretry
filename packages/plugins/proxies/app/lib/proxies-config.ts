@@ -1,7 +1,7 @@
 /**
  * What the Proxy tab asks of the daemon (docs/proxies.md): the pool and the switch as the owner sees them
  * (`GET /v1/proxies`), `proxies.yaml` through the kernel's config file service, and the daemon's sign-in route for a
- * proxy's sign-in. A value goes to the daemon's own sign-in route and nowhere else: the file only ever holds `${secret:PROXY_…}`.
+ * proxy's sign-in. A value goes to the daemon's own sign-in route and nowhere else: the file only ever holds `${secret:PROXY_POOL_…}`.
  */
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -115,9 +115,9 @@ export async function writeProxies(
   return { outcome: answer.outcome, etag: answer.etag };
 }
 
-/** `PROXY_US1_USER` for the pool name `us1`: the one place the secret names are made. */
+/** `PROXY_POOL_US1_USER` for the pool name `us1`: the one place the secret names are made. */
 export const secretNamesFor = (name: string): { readonly user: string; readonly pass: string } => {
-  const base = `PROXY_${name.toUpperCase().replaceAll('-', '_')}`;
+  const base = `PROXY_POOL_${name.toUpperCase().replaceAll('-', '_')}`;
   return { user: `${base}_USER`, pass: `${base}_PASS` };
 };
 

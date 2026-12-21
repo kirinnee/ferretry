@@ -9,8 +9,8 @@ owns the file and resolves it; other plugins read the pool through its port. Des
 pool:
   us1:
     url: socks5://proxy.example:1080 # http:// or socks5://, host and port only
-    username: ${secret:PROXY_US1_USER} # both or neither
-    password: ${secret:PROXY_US1_PASS}
+    username: ${secret:PROXY_POOL_US1_USER} # both or neither
+    password: ${secret:PROXY_POOL_US1_PASS}
   eu1:
     url: http://eu.example:3128 # no sign-in
 machine:
@@ -22,8 +22,8 @@ machine:
 ## Rules
 
 - **The address never carries a user name or password.** `fy config check` refuses `http://user:pass@host`.
-- **Credentials are `${secret:PROXY_…}` references**, as a pair. A reference to any other secret is refused by the file's
-  own check, not only at run time. Store the value with `fy secret set PROXY_US1_PASS`.
+- **Credentials are `${secret:PROXY_POOL_…}` references**, as a pair. A reference to any other secret is refused by the file's
+  own check, not only at run time. Store the value with `fy secret set PROXY_POOL_US1_PASS`.
 - **`via` must name a proxy of the pool, or `off`.** A typo is refused; it never silently means "off".
 - **`onDown: stop`** is the default: with the proxy down, nothing leaves the machine by its own address. `direct` lets it.
 - **`scope`** lists what the switch covers. v1 covers what ferrets start (`ferrets`) and accepts nothing else. The
@@ -143,7 +143,7 @@ A launch that needs the forwarder and cannot start it is **refused** ("required"
 
 ## A proxy's sign-in
 
-The Proxy tab never writes a secret itself. Adding a proxy writes `proxies.yaml` first (the entry names `${secret:PROXY_<NAME>_USER}` and
+The Proxy tab never writes a secret itself. Adding a proxy writes `proxies.yaml` first (the entry names `${secret:PROXY_POOL_<NAME>_USER}` and
 `…_PASS`), then hands the username and password to `POST /v1/proxies/:name/sign-in` (`secrets.configure`, a person's route, audited as
 `proxy.sign-in-filed` by proxy name only). The daemon files them with the Vault's **create-only** write, and only when:
 
@@ -158,7 +158,7 @@ The Proxy tab never writes a secret itself. Adding a proxy writes `proxies.yaml`
 **Removing a proxy takes its sign-in back.** Before creating credentials the daemon durably records their cleanup names in
 `state/proxies/filed.json`; successful filings also record bounded request receipts (ids and revisions, never values). A failed tracking
 write is never success. Partial rollback failures keep unresolved names for removal and retry, including after a restart.
-At every start and effective config change, a sweep takes back names no effective entry references. The kernel's config activation turn
+At every start and effective config change, a sweep takes back names no effective config references, including Browser proxy references. The kernel's config activation turn
 holds from that reference check through deletion, so a reference cannot become effective while a delete waits. The Vault checks the
 verified write identity inside its own write turn, preserving an owner's rotated replacement. A failed delete stays tracked for another sweep.
 Gate alone records the route's declared `proxy.sign-in-filed` audit; the handler adds no second row.
@@ -202,18 +202,23 @@ ignores the variables still exits through the proxy.
 
 ## Secret names: the prefix
 
-The manifest declares `permissions.secretPrefixes: ['PROXY_']` instead of a fixed list, because each proxy names its own
+The manifest declares `permissions.secretPrefixes: ['PROXY_POOL_']` instead of a fixed list, because each proxy names its own
 pair. This is a narrow kernel widening of `kernel.secrets.resolve` and `send` only
 (`packages/core/kernel/host/secrets.ts`, see [secrets.md](secrets.md)):
 
-- A name must be longer than the prefix, upper-case, and under it (`PROXY_US1_PASS` yes; `GITHUB_TOKEN`, `PROXY_` and
-  `XPROXY_A` no).
+- A name must be longer than the prefix, upper-case, and under it (`PROXY_POOL_US1_PASS` yes; `GITHUB_TOKEN`, `PROXY_` and
+  `XPROXY_POOL_A` no).
 - The plugin's own configuration in effect must still name the secret, and the owner must have confirmed that reference.
 - A malformed prefix (not `A-Z0-9_`, not ending in `_`, shorter than 3) widens nothing.
 - The Vault's reach for a plugin (`allowedSecretNames`) does not read it.
 
+The separate `permissions.createSecretPrefixes: ['PROXY_POOL_']` limits the Vault's create-only and take-back calls at their
+own boundary. A route cannot grant another name. Ownership is durably recorded before its value commits in the same Vault
+write turn. If that record fails, no value is committed; if only the value fails, sweep finishes the empty candidate and a
+fresh filing can retry.
+
 [browser-proxy.md](browser-proxy.md) keeps the fixed `PROXY_USER` / `PROXY_PASSWORD` of the one browser proxy; both
-sets of names start with `PROXY_`, so they never need the other's declaration.
+names are outside the pool's `PROXY_POOL_` namespace. Vault enforces that namespace on create and take-back, and cleanup also preserves any reference in another effective config.
 
 ## Worker browsers
 

@@ -5,8 +5,8 @@ import { click, recordingClient, settle, typeInto } from './support.tsx';
 
 const ENTRY = {
   url: 'http://proxy.example:8080',
-  username: '${secret:PROXY_US1_USER}',
-  password: '${secret:PROXY_US1_PASS}',
+  username: '${secret:PROXY_POOL_US1_USER}',
+  password: '${secret:PROXY_POOL_US1_PASS}',
 };
 const wait = async () => {
   await interact(async () => await new Promise(resolve => setTimeout(resolve, 30)));

@@ -16,11 +16,11 @@ import {
 /**
  * Proxies: the pool of proxies and the machine switch, in `proxies.yaml` (docs/proxies.md). It owns the facts and
  * resolves them; Browsers' pool (X3) and the machine forwarder (X4) read them through the port. Nothing it holds can be read out, because
- * a credential is only ever a `${secret:PROXY_…}` reference; its one write is `POST /v1/proxies/:name/sign-in`, which files a sign-in for a
+ * a credential is only ever a `${secret:PROXY_POOL_…}` reference; its one write is `POST /v1/proxies/:name/sign-in`, which files a sign-in for a
  * proxy that is in effect (create-only, so a secret already held is never replaced) and takes it back when the proxy is removed.
  *
- * `secretPrefixes: ['PROXY_']` is the one kernel widening it needs: each proxy of the pool names its own pair
- * (`PROXY_US1_USER`), which a fixed `secrets` list cannot say. Only `kernel.secrets.resolve` reads it, and only for a
+ * `secretPrefixes: ['PROXY_POOL_']` is the one kernel widening it needs: each proxy of the pool names its own pair
+ * (`PROXY_POOL_US1_USER`), which a fixed `secrets` list cannot say. Only `kernel.secrets.resolve` reads it, and only for a
  * name this plugin's OWN file names and the owner confirmed. `createSecrets` is the second: the sign-in is filed with the Vault's
  * create-only write and taken back by name only while the Vault's own ledger says this plugin filed it.
  */
@@ -92,5 +92,9 @@ export default definePlugin({
   },
   /** What a launch says about the machine proxy: the forwarder as every ferret's proxy while the switch routes `ferrets`. */
   hooks: { takes: [{ hook: LaunchParts }] },
-  permissions: { secretPrefixes: [PROXY_SECRET_PREFIX], createSecrets: true },
+  permissions: {
+    secretPrefixes: [PROXY_SECRET_PREFIX],
+    createSecrets: true,
+    createSecretPrefixes: [PROXY_SECRET_PREFIX],
+  },
 });

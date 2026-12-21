@@ -10,15 +10,15 @@ import { createMemoryHostFs } from '../../host/state/memory-fs.ts';
 import { daemonImplementations } from '../../src/generated/plugins.ts';
 import { PROXIES_CONFIG, PROXIES_FILED, type ProxySignInBinding } from '../../../../plugins/proxies/contract/index.ts';
 
-const USER = 'PROXY_US1_USER' as SecretName;
-const PASS = 'PROXY_US1_PASS' as SecretName;
+const USER = 'PROXY_POOL_US1_USER' as SecretName;
+const PASS = 'PROXY_POOL_US1_PASS' as SecretName;
 const ENTRY = {
   url: 'http://proxy.example:8080',
-  username: '${secret:PROXY_US1_USER}',
-  password: '${secret:PROXY_US1_PASS}',
+  username: '${secret:PROXY_POOL_US1_USER}',
+  password: '${secret:PROXY_POOL_US1_PASS}',
 };
 const TEXT =
-  'pool:\n  us1:\n    url: http://proxy.example:8080\n    username: ${secret:PROXY_US1_USER}\n    password: ${secret:PROXY_US1_PASS}\n';
+  'pool:\n  us1:\n    url: http://proxy.example:8080\n    username: ${secret:PROXY_POOL_US1_USER}\n    password: ${secret:PROXY_POOL_US1_PASS}\n';
 const quiet: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
 const hosts: TestHost[] = [];
 afterEach(async () => {
@@ -33,6 +33,10 @@ const registered = (id: string) => {
 /** Production halves through their generated composition registry; real Vault and real config service. */
 async function world() {
   let beforeMint: (() => Promise<void>) | undefined;
+  let failMintWrite = false;
+  const browserConfig = registered('browsers').manifest.data!.config!.find(
+    def => 'file' in def && def.file === 'browsers.yaml',
+  ) as ConfigFileDef<unknown>;
   const service = createConfigFiles({
     home: '/home/proxy-test',
     fs: createMemoryHostFs(),
@@ -42,7 +46,10 @@ async function world() {
     >,
     log: quiet,
     binary: 'fy',
-    defs: [{ plugin: 'proxies', def: PROXIES_CONFIG as ConfigFileDef<unknown> }],
+    defs: [
+      { plugin: 'proxies', def: PROXIES_CONFIG as ConfigFileDef<unknown> },
+      { plugin: 'browsers', def: browserConfig },
+    ],
   });
   await service.write('proxies', PROXIES_CONFIG, undefined, TEXT, { confirmedLoosening: true });
   const config = service.port('proxies');
@@ -55,6 +62,10 @@ async function world() {
           ...ctx.kernel,
           state: {
             ...ctx.kernel.state,
+            update: async (def, change, name) => {
+              if (def === MintsFile && failMintWrite) return { ok: false, error: { kind: 'damaged' } } as never;
+              return await ctx.kernel.state.update(def, change, name);
+            },
             read: async (def, name) => {
               const result = await ctx.kernel.state.read(def, name);
               if (def === MintsFile && beforeMint !== undefined) await beforeMint();
@@ -108,6 +119,17 @@ async function world() {
     binding,
     names,
     remove,
+    browserReferences: () =>
+      service.write(
+        'browsers',
+        browserConfig,
+        undefined,
+        `proxy:\n  url: http://browser.example:8080\n  username: ${ENTRY.username}\n  password: ${ENTRY.password}\n`,
+        { confirmedLoosening: true },
+      ),
+    failMintWrite: (fail: boolean) => {
+      failMintWrite = fail;
+    },
     pauseMint: (pause?: () => Promise<void>) => {
       beforeMint = pause;
     },
@@ -133,6 +155,29 @@ test('real Vault take-back preserves an owner rotation after the mint was verifi
   await taking;
   // Assert
   expect(await w.names()).toEqual([PASS]);
+});
+
+test('other effective browser-proxy references retain the pair through pool removal', async () => {
+  const w = await world();
+  expect((await w.file('owner-user', 'owner-pass')).status).toBe(200);
+  await w.browserReferences();
+  await w.remove();
+  await w.settle();
+  expect(await w.names()).toEqual([PASS, USER]);
+  const tracked = await w.state.read(PROXIES_FILED);
+  expect(tracked.ok && tracked.value?.names).toEqual([PASS, USER]);
+});
+
+test('a failed mint-record write cannot strand a committed create or block a fresh finish', async () => {
+  const w = await world();
+  w.failMintWrite(true);
+  expect((await w.file('owner-user', 'owner-pass')).status).toBe(503);
+  expect(await w.names()).toEqual([]);
+  w.failMintWrite(false);
+  expect((await w.file('fresh-user', 'fresh-pass')).status).toBe(200);
+  await w.remove();
+  await w.settle();
+  expect(await w.names()).toEqual([]);
 });
 
 test('real config activation cannot bring references back into effect while real Vault take-back is pending', async () => {

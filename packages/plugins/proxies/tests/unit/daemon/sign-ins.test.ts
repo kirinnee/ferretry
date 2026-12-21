@@ -11,9 +11,9 @@ import {
 import { ProxySignIns } from '../../../daemon/lib/sign-ins.ts';
 import { GOOD } from '../support.ts';
 
-const US1 = ['PROXY_US1_PASS', 'PROXY_US1_USER'] as SecretName[];
+const US1 = ['PROXY_POOL_US1_PASS', 'PROXY_POOL_US1_USER'] as SecretName[];
 
-function world(initial: object = GOOD) {
+function world(initial: object = GOOD, elsewhere: ReadonlySet<string> = new Set()) {
   let file: ProxiesFile = ProxiesFileSchema.parse(initial);
   const vault = new FakeVault();
   const folder = new MemoryStateFolder(() => 1_000);
@@ -27,7 +27,7 @@ function world(initial: object = GOOD) {
     request: '00000000-0000-4000-8000-' + String(++request).padStart(12, '0'),
   });
   const service = new ProxySignIns(
-    { withFile: async (_def, run) => await run(structuredClone(file) as never, revision) },
+    { withFile: async (_def, run) => await run(structuredClone(file) as never, revision, name => elsewhere.has(name)) },
     vault,
     state,
     { warn: line => void warned.push(line) },
@@ -62,6 +62,29 @@ const without = (name: string) => ({
 });
 
 describe('credential lifecycle security regressions', () => {
+  test('rollback keeps a newly created credential referenced by another effective config', async () => {
+    const w = world(GOOD, new Set(['PROXY_POOL_US1_USER']));
+    w.vault.plant('PROXY_POOL_US1_PASS' as SecretName, 'owner-value');
+    expect(await w.signIns.file('us1', 'a', 'b')).toMatchObject({ kind: 'refused' });
+    expect(await w.held()).toEqual(US1.map(String));
+    expect(await w.filed()).toContain('PROXY_POOL_US1_USER');
+  });
+
+  test('a tracked create without a committed value is finished by sweep and can file afresh', async () => {
+    const w = world();
+    const put = w.vault.putNew.bind(w.vault);
+    w.vault.putNew = async () => {
+      throw new Error('value did not commit');
+    };
+    expect(await w.signIns.file('us1', 'a', 'b')).toMatchObject({ status: 503 });
+    expect(await w.held()).toEqual([]);
+    w.set(without('us1'));
+    await w.signIns.sweep();
+    expect(await w.filed()).toEqual([]);
+    w.vault.putNew = put;
+    w.set(GOOD);
+    expect(await w.signIns.file('us1', 'fresh-a', 'fresh-b')).toEqual({ kind: 'filed' });
+  });
   test('a receipt belongs to one approved entry and revision, never just a caller-chosen request id', async () => {
     // Arrange
     const w = world();
@@ -118,7 +141,7 @@ describe('credential lifecycle security regressions', () => {
     const w = world();
     await w.signIns.file('us1', 'a', 'b');
     const absent = new ProxySignIns(
-      { withFile: async (_def, run) => await run(undefined, 'absent') },
+      { withFile: async (_def, run) => await run(undefined, 'absent', () => false) },
       w.vault,
       w.state,
       { warn: () => {} },
@@ -134,19 +157,19 @@ describe('credential lifecycle security regressions', () => {
   test('a failed rollback keeps the unresolved name for removal and retry', async () => {
     // Arrange
     const w = world();
-    w.vault.plant('PROXY_US1_PASS' as SecretName, 'owner-value');
+    w.vault.plant('PROXY_POOL_US1_PASS' as SecretName, 'owner-value');
     const take = w.vault.takeBackNew.bind(w.vault);
     w.vault.takeBackNew = async () => {
       throw new Error('temporarily unavailable');
     };
     // Act
     expect(await w.signIns.file('us1', 'carol', 'p1')).toMatchObject({ kind: 'refused' });
-    expect(await w.filed()).toContain('PROXY_US1_USER');
+    expect(await w.filed()).toContain('PROXY_POOL_US1_USER');
     w.set(without('us1'));
     w.vault.takeBackNew = take;
     await w.signIns.sweep();
     // Assert
-    expect(await w.held()).toEqual(['PROXY_US1_PASS']);
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_PASS']);
     expect(await w.filed()).toEqual([]);
   });
 
@@ -166,8 +189,8 @@ describe('credential lifecycle security regressions', () => {
     // Act
     expect(await w.signIns.file('us1', 'carol', 'p1')).toMatchObject({ code: 'secret_exists' });
     // Assert
-    expect(await w.held()).toEqual(['PROXY_US1_USER']);
-    expect(await w.filed()).toEqual(['PROXY_US1_USER']);
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_USER']);
+    expect(await w.filed()).toEqual(['PROXY_POOL_US1_USER']);
     w.vault.takeBackNew = take;
     w.set(without('us1'));
     await w.signIns.sweep();
@@ -223,26 +246,26 @@ describe('ProxySignIns: filing', () => {
 
   test('a secret the owner already holds is never replaced, and what this call filed is taken back, never the owner’s', async () => {
     const w = world();
-    w.vault.plant('PROXY_US1_PASS' as SecretName, 'owner-value');
+    w.vault.plant('PROXY_POOL_US1_PASS' as SecretName, 'owner-value');
     const outcome = await w.signIns.file('us1', 'carol', 'p1');
     expect(outcome).toMatchObject({ kind: 'refused', status: 409, code: 'secret_exists' });
-    expect(await w.held()).toEqual(['PROXY_US1_PASS']);
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_PASS']);
     expect(await w.filed()).toEqual([]);
     // The owner's secret also survives a sweep: it was never ours.
     await w.signIns.sweep();
-    expect(await w.held()).toEqual(['PROXY_US1_PASS']);
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_PASS']);
   });
 
   test('a store that fails half way takes back what it filed and says the failure', async () => {
     const w = world();
     const real = w.vault.putNew.bind(w.vault);
     w.vault.putNew = async (name, value) => {
-      if (String(name) === 'PROXY_US1_PASS') throw new Error('store full');
+      if (String(name) === 'PROXY_POOL_US1_PASS') throw new Error('store full');
       return await real(name, value);
     };
     expect(await w.signIns.file('us1', 'carol', 'p1')).toMatchObject({ kind: 'refused', status: 503 });
     expect(await w.held()).toEqual([]);
-    expect(await w.filed()).toEqual(['PROXY_US1_PASS']); // a throwing create may have written before it failed
+    expect(await w.filed()).toEqual(['PROXY_POOL_US1_PASS']); // a throwing create may have written before it failed
     w.set(without('us1'));
     await w.signIns.sweep();
     expect(await w.filed()).toEqual([]);
@@ -275,8 +298,8 @@ describe('ProxySignIns: taking back', () => {
         ...GOOD.pool,
         us2: {
           url: 'http://two.example:8080',
-          username: '${secret:PROXY_US1_USER}',
-          password: '${secret:PROXY_US1_PASS}',
+          username: '${secret:PROXY_POOL_US1_USER}',
+          password: '${secret:PROXY_POOL_US1_PASS}',
         },
       },
     });
@@ -287,8 +310,8 @@ describe('ProxySignIns: taking back', () => {
         ...without('us1').pool,
         us2: {
           url: 'http://two.example:8080',
-          username: '${secret:PROXY_US1_USER}',
-          password: '${secret:PROXY_US1_PASS}',
+          username: '${secret:PROXY_POOL_US1_USER}',
+          password: '${secret:PROXY_POOL_US1_PASS}',
         },
       },
       machine: { via: 'off', onDown: 'stop', scope: ['ferrets'] },

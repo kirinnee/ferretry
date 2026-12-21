@@ -103,7 +103,8 @@ export interface VaultApi {
    * that appears meanwhile is kept. The write is recorded in the mint ledger as the caller's. Additive, and handed only to a
    * core caller and to a non-core plugin whose manifest declares `permissions.createSecrets` (Runtimes' import of a
    * machine's own keys): such a plugin may add a name, never replace, remove or read one. A store that cannot be read or is
-   * full raises. The caller names the secret by NAME and the answer carries no value.
+   * full raises. `createSecretPrefixes`, when declared, restricts this authority to those valid name prefixes.
+   * Ownership is recorded before the value commits in the same write turn. The answer carries no value.
    */
   putNew?(name: SecretName, value: string): Promise<PutNewOutcome>;
   /**
@@ -119,7 +120,8 @@ export interface VaultApi {
    * Takes back what THIS caller's own {@link putNew} filed, by name: removes the entry only while its current write is
    * still this caller's, and answers whether it did. No value is read out, and it grants no read of the name. Handed
    * only with {@link putNew}. An unreadable store or mint ledger raises: a cleanup caller keeps its unresolved names
-   * for retry rather than treating failed ownership verification as a completed take-back.
+   * for retry rather than treating failed ownership verification as a completed take-back. A declared
+   * `createSecretPrefixes` restriction is enforced here as well, even for a matching older ownership record.
    */
   takeBackNew?(name: SecretName): Promise<boolean>;
   run(command: SecretUseCommand, ferret?: FerretId): Promise<Result<SecretUseResult, SecretUseRefusal>>;

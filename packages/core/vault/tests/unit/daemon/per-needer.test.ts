@@ -23,6 +23,7 @@ import {
   type SecretName,
   SecretUseRequestSchema,
   VaultPort,
+  MintsFile,
 } from '../../../contract/index.ts';
 import vault from '../../../daemon/index.ts';
 import { allowedSecretNames, isMintedSecret } from '../../../daemon/lib/secrets/reach.ts';
@@ -728,6 +729,33 @@ describe('secure copy’s reach through the Vault is by name', () => {
  * hold, never replace, remove or read one. A plugin that does not declare it is handed no `putNew`.
  */
 const IMPORTING: Permissions = { network: [], spawn: [], secrets: [], secretNamePicker: true, createSecrets: true };
+
+test('a create-only prefix is enforced at the Vault boundary, independently of routes', async () => {
+  const { core, of } = await world({ proxies: { ...IMPORTING, createSecretPrefixes: ['PROXY_POOL_'] } as Permissions });
+  for (const name of ['PROXY_USER', 'PROXY_PASSWORD', 'GITHUB_TOKEN', 'PROXY_POOL_']) {
+    await expect(of('proxies').putNew!(name as SecretName, 'synthetic-value')).rejects.toThrow(/may not write/u);
+    expect(await core.has(name as SecretName)).toBe(false);
+  }
+  expect(await of('proxies').putNew!('PROXY_POOL_US1_USER' as SecretName, 'synthetic-value')).toBe('stored');
+});
+
+test('take-back refuses a name outside its prefix even with a matching legacy ownership record', async () => {
+  const { host, core, of } = await world({
+    runtimes: IMPORTING,
+    proxies: { ...IMPORTING, createSecretPrefixes: ['PROXY_POOL_'] } as Permissions,
+  });
+  const name = 'PROXY_USER' as SecretName;
+  await of('runtimes').putNew!(name, 'synthetic-value');
+  await host
+    .state('vault')
+    .port([MintsFile])
+    .update(MintsFile, current => ({
+      ...current!,
+      entries: { ...current!.entries, [name]: { ...current!.entries[name]!, by: 'proxies' } },
+    }));
+  expect(await of('proxies').takeBackNew!(name)).toBe(false);
+  expect(await core.has(name)).toBe(true);
+});
 
 describe('a plugin that declares createSecrets may create a secret and never replace one', () => {
   test('creates a name the Vault does not hold, and the owner can see it listed', async () => {

@@ -26,7 +26,7 @@ export const PROXIES_FILED = defineState({
   store: 'json',
   format: 1,
   schema: z.strictObject({
-    names: z.array(z.string().regex(/^PROXY_[A-Z0-9_]{1,58}$/u)).max(256),
+    names: z.array(z.string().regex(/^PROXY_POOL_[A-Z0-9_]{1,53}$/u)).max(256),
     receipts: z
       .array(z.strictObject({ request: z.uuid(), revision: z.string().max(1024), proxy: z.string().max(32) }))
       .max(32)

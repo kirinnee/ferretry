@@ -18,7 +18,7 @@ const poolOf = (names: readonly string[], broken: readonly string[] = []) =>
     signsIn: broken.includes(name),
     usable: !broken.includes(name),
     ...(broken.includes(name)
-      ? { problem: `the secret PROXY_${name.toUpperCase()}_PASS is not stored (fy secret set)` }
+      ? { problem: `the secret PROXY_POOL_${name.toUpperCase()}_PASS is not stored (fy secret set)` }
       : {}),
   }));
 
@@ -121,7 +121,7 @@ describe('Settings › Proxy', () => {
       'socks5://eu1.example:1080 · no sign-in',
     );
     expect(q(view.container, '[data-proxy-row="us1"]')?.textContent).toContain('signs in');
-    expect(q(view.container, '[data-proxy-problem]')?.textContent).toContain('PROXY_US1_PASS is not stored');
+    expect(q(view.container, '[data-proxy-problem]')?.textContent).toContain('PROXY_POOL_US1_PASS is not stored');
     await view.unmount();
   });
 
@@ -221,7 +221,7 @@ describe('Settings › Proxy', () => {
     expect(filed[0]?.body).toMatchObject({ username: 'planted-user-name-value', password: PLANTED });
     expect(calls.some(call => call.route === 'POST /v1/secrets')).toBe(false);
     const text = lastPut(calls);
-    expect(text).toContain('password: ${secret:PROXY_US1_PASS}');
+    expect(text).toContain('password: ${secret:PROXY_POOL_US1_PASS}');
     expect(text).not.toContain(PLANTED);
     expect(view.container.innerHTML).not.toContain(PLANTED);
     expect(view.container.innerHTML).not.toContain('planted-user-name-value');
@@ -343,8 +343,8 @@ describe('Settings › Proxy', () => {
       browserText: [
         'proxy:',
         '  url: http://browser.example:3128',
-        `  username: ${ref('PROXY_USER')}`,
-        `  password: ${ref('PROXY_PASSWORD')}`,
+        `  username: ${ref('PROXY_POOL_USER')}`,
+        `  password: ${ref('PROXY_POOL_PASSWORD')}`,
         '',
       ].join('\n'),
     });
@@ -358,6 +358,6 @@ describe('Settings › Proxy', () => {
 
   it('writes a removal and never builds a secret name from anything but the pool name', () => {
     expect(editedProxiesText(YAML, { remove: 'eu1' })).not.toContain('eu1.example');
-    expect(secretNamesFor('us-1')).toEqual({ user: 'PROXY_US_1_USER', pass: 'PROXY_US_1_PASS' });
+    expect(secretNamesFor('us-1')).toEqual({ user: 'PROXY_POOL_US_1_USER', pass: 'PROXY_POOL_US_1_PASS' });
   });
 });

@@ -31,8 +31,8 @@ const FILE = `${HOME}/config/proxies.yaml`;
 const GOOD = `pool:
   us1:
     url: http://proxy.example:8080
-    username: \${secret:PROXY_US1_USER}
-    password: \${secret:PROXY_US1_PASS}
+    username: \${secret:PROXY_POOL_US1_USER}
+    password: \${secret:PROXY_POOL_US1_PASS}
 machine:
   via: us1
 `;
@@ -59,7 +59,7 @@ describe('proxies.yaml on the real config service', () => {
   });
 
   test('a file naming a secret outside PROXY_, or going via a proxy that is not there, is invalid and says so', async () => {
-    const { service } = await files(GOOD.replace('PROXY_US1_PASS', 'GITHUB_TOKEN'));
+    const { service } = await files(GOOD.replace('PROXY_POOL_US1_PASS', 'GITHUB_TOKEN'));
     const state = service.port('proxies').fileState(PROXIES_CONFIG);
     expect(state.state).toBe('invalid');
     expect(JSON.stringify(state)).toContain('PROXY_');
@@ -68,7 +68,7 @@ describe('proxies.yaml on the real config service', () => {
   });
 
   test('a raw password in the file is refused', async () => {
-    const { service } = await files(GOOD.replace('${secret:PROXY_US1_PASS}', 'hunter2hunter2'));
+    const { service } = await files(GOOD.replace('${secret:PROXY_POOL_US1_PASS}', 'hunter2hunter2'));
     expect(service.port('proxies').fileState(PROXIES_CONFIG).state).toBe('invalid');
   });
 });
@@ -76,10 +76,10 @@ describe('proxies.yaml on the real config service', () => {
 describe('the Proxies port', () => {
   const US1 = {
     url: 'http://proxy.example:8080',
-    username: '${secret:PROXY_US1_USER}',
-    password: '${secret:PROXY_US1_PASS}',
+    username: '${secret:PROXY_POOL_US1_USER}',
+    password: '${secret:PROXY_POOL_US1_PASS}',
   };
-  const VAULT = { PROXY_US1_USER: 'carol-the-user', PROXY_US1_PASS: 'proxy-pass-value-1' };
+  const VAULT = { PROXY_POOL_US1_USER: 'carol-the-user', PROXY_POOL_US1_PASS: 'proxy-pass-value-1' };
   async function world(config: object | undefined, vault: Record<string, string> = {}) {
     const host = await testHost({
       plugins: [daemon],
@@ -105,7 +105,7 @@ describe('the Proxies port', () => {
   test('a secret the Vault lacks makes that entry unusable, naming the secret and never a value; the others stay usable', async () => {
     const { host, api } = await world(
       { pool: { us1: US1, eu1: { url: 'socks5://eu.example:1080' } } },
-      { PROXY_US1_USER: 'carol-the-user' },
+      { PROXY_POOL_US1_USER: 'carol-the-user' },
     );
     const [eu1, us1] = await api.pool();
     expect(eu1?.ok).toBe(true);
@@ -115,7 +115,7 @@ describe('the Proxies port', () => {
         name: 'us1',
         scheme: 'http',
         url: 'http://proxy.example:8080',
-        secret: 'PROXY_US1_PASS',
+        secret: 'PROXY_POOL_US1_PASS',
         why: 'unknown',
       },
     });
@@ -179,8 +179,8 @@ test('turning Access off does not disable the existing host proxy forwarder', as
 describe('the sign-in of a proxy: filed once the proxy is in effect, taken back when it is removed', () => {
   const US1 = {
     url: 'http://proxy.example:8080',
-    username: '${secret:PROXY_US1_USER}',
-    password: '${secret:PROXY_US1_PASS}',
+    username: '${secret:PROXY_POOL_US1_USER}',
+    password: '${secret:PROXY_POOL_US1_PASS}',
   };
   async function world(config: object, planted: Record<string, string> = {}) {
     const vault = new FakeVault();
@@ -211,19 +211,19 @@ describe('the sign-in of a proxy: filed once the proxy is in effect, taken back 
     const answer = await w.post('us1', SIGN_IN);
     expect(answer.status).toBe(200);
     expect(answer.json()).toEqual({ filed: true });
-    expect(await w.held()).toEqual(['PROXY_US1_PASS', 'PROXY_US1_USER']);
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_PASS', 'PROXY_POOL_US1_USER']);
     expect(w.gate.audits).toEqual([]); // Gate's manifest audit is the only production path.
     expect(JSON.stringify(w.gate.audits)).not.toContain('proxy-pass-value-1');
     await w.host.stop();
   });
 
   test('a proxy that is not in effect files nothing (a held add), and a secret the owner holds is never replaced', async () => {
-    const w = await world({ pool: { us1: US1 } }, { PROXY_US1_PASS: 'owner-value' });
+    const w = await world({ pool: { us1: US1 } }, { PROXY_POOL_US1_PASS: 'owner-value' });
     expect((await w.post('us2', SIGN_IN)).status).toBe(404);
     expect((await w.post('Not A Name', SIGN_IN)).status).toBe(404);
     const taken = await w.post('us1', SIGN_IN);
     expect(taken.status).toBe(409);
-    expect(await w.held()).toEqual(['PROXY_US1_PASS']);
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_PASS']);
     expect(w.gate.audits).toEqual([]);
     await w.host.stop();
   });
@@ -231,12 +231,12 @@ describe('the sign-in of a proxy: filed once the proxy is in effect, taken back 
   test('removing the proxy from the file takes back exactly what was filed', async () => {
     const w = await world({ pool: { us1: US1 } });
     await w.post('us1', SIGN_IN);
-    w.vault.plant('PROXY_OTHER' as SecretName, 'owner-value');
+    w.vault.plant('PROXY_POOL_OTHER' as SecretName, 'owner-value');
     w.host.setConfig('proxies.yaml', { pool: {} });
     await w.host.settle();
     // The sweep runs behind the config change, on its own lane.
     for (let spin = 0; spin < 100 && (await w.held()).length > 1; spin += 1) await Bun.sleep(10);
-    expect(await w.held()).toEqual(['PROXY_OTHER']);
+    expect(await w.held()).toEqual(['PROXY_POOL_OTHER']);
     await w.host.stop();
   });
 });

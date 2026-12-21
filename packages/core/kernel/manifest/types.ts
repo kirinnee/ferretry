@@ -308,7 +308,7 @@ export interface Permissions extends PublicDoorPermission {
   /** Vault secret names it may use by name (never read). */
   readonly secrets?: readonly string[];
   /**
-   * Whole-name PREFIXES for secrets it may use by name through `kernel.secrets` ONLY (Proxies: `PROXY_`, so each proxy
+   * Whole-name PREFIXES for secrets it may use by name through `kernel.secrets` ONLY (Proxies: `PROXY_POOL_`, so each proxy
    * of a pool has its own pair). A prefix is `A-Z`, `0-9` and `_`, starts with a letter, ends in `_` and is at least
    * 3 characters; a name must be longer than it. It widens nothing but the NAME check: the plugin's own configuration
    * must still name the secret as `${secret:NAME}` and the owner must have confirmed that reference. The Vault's
@@ -327,6 +327,8 @@ export interface Permissions extends PublicDoorPermission {
   readonly secretNamePicker?: true;
   /** It may CREATE a secret under a name the Vault does not hold yet (`VaultApi.putNew`: Runtimes' import); never replace, remove or read one. */
   readonly createSecrets?: true;
+  /** Restricts create-only writes and take-back to valid whole-name prefixes; an empty or invalid list grants nothing. */
+  readonly createSecretPrefixes?: readonly string[];
   /** It may read back a secret IT MINTED, and only that (the Vault's `mintedValueOf` reader: MCP's and the ChatGPT sign-in's exceptions, docs/secrets.md); the kernel's boot refuses any other plugin that declares it. */
   readonly revealMinted?: true;
   /**

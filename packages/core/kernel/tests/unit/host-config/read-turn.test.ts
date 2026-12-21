@@ -1,5 +1,16 @@
 import { expect, test } from 'bun:test';
-import { configHarness, updatesDef } from './support.ts';
+import { configHarness, loginsDef, updatesDef } from './support.ts';
+
+test('a read turn checks all other effective config references without exposing their values', async () => {
+  const h = configHarness();
+  await h.files.write('updates', updatesDef, undefined, 'apiKey: ${secret:OWN_KEY}\n', { confirmedLoosening: true });
+  await h.files.write('logins', loginsDef, 'demo', 'model: ${secret:OTHER_KEY}\n', { confirmedLoosening: true });
+  await h.files.port('updates').withFile!(updatesDef, async (_snapshot, _revision, referencedElsewhere) => {
+    expect(referencedElsewhere!('OWN_KEY')).toBe(false);
+    expect(referencedElsewhere!('OTHER_KEY')).toBe(true);
+    expect(referencedElsewhere!('UNRELATED_KEY')).toBe(false);
+  });
+});
 
 test('a read turn pins the effective revision through its asynchronous work and queues activation', async () => {
   // Arrange

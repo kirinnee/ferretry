@@ -1197,7 +1197,11 @@ async function start(world: World): Promise<TestHost> {
       withFile: async (def, work) => {
         assertDeclared(def);
         const raw = world.config.get(def.file);
-        return await work(raw === undefined ? undefined : def.schema.parse(raw), etagOfValue(raw));
+        const elsewhere = new Set<string>();
+        for (const [path, value] of world.config) if (path !== def.file) secretReferencesIn(value, elsewhere);
+        return await work(raw === undefined ? undefined : def.schema.parse(raw), etagOfValue(raw), name =>
+          elsewhere.has(name),
+        );
       },
       file(def) {
         assertDeclared(def);
