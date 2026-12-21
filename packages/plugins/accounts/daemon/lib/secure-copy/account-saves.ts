@@ -89,7 +89,7 @@ const CLOSING_WORDS: Readonly<Record<Exclude<CopyState, 'pending'>, string>> = {
   changed: 'The account changed, so nothing was written.',
   gone: 'The copy did not last.',
 };
-const STALE_WORDS = 'that account changed since the card was drawn: look at it again, then Save.';
+const STALE_WORDS = 'that account changed since the request was drawn: look at it again, then Save.';
 const WAIT_MS = 15 * 60 * 1000;
 const MAX_VALUE = 1_024;
 const MAX_PENDING_PER_FERRET = 8;
@@ -472,7 +472,7 @@ export class CopyAccountSaves {
       if (choice.account !== target || choice.seen === undefined)
         throw new SecureCopyError(
           'bad_request',
-          'an account is saved onto only as the card showed it: name the account and the revision it showed.',
+          'an account is saved onto only as the request showed it: name the account and the revision it showed.',
         );
       const found = await this.eligible(target, listing.accounts, project);
       if (choice.seen !== found.updatedAt) throw new SecureCopyError('conflict', STALE_WORDS);

@@ -234,7 +234,9 @@ describe('a copy saved as a field on an existing account', () => {
     await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
     const [view] = await w.saves.list();
     await w.directory.putAccount('ACME', { username: 'moved' });
-    should(await refused(w.saves.save(view?.id as string, keep(view)))).containEql('changed since the card was drawn');
+    should(await refused(w.saves.save(view?.id as string, keep(view)))).containEql(
+      'changed since the request was drawn',
+    );
     // The ask stays open, so the card is redrawn from what the account is now and can be saved again.
     should((await w.saves.list())[0]?.state).equal('pending');
     should((await w.directory.list()).accounts[0]?.extras).equal(undefined);
@@ -396,7 +398,7 @@ describe('what the owner saw is what Save writes against', () => {
       extras: [{ label: 'API key', value: 'sk-new', sealed: true }],
     });
     should(await refused(w.saves.save(view?.id as string, keep(view, { seen })))).containEql(
-      'changed since the card was drawn',
+      'changed since the request was drawn',
     );
     should((await w.saves.list())[0]?.state).equal('pending');
     should([...(await w.vault.values()).values()]).not.containEql(VALUE);
@@ -461,7 +463,7 @@ describe('an existing destination is saved only as the card showed it', () => {
     const [view] = await w.saves.list();
     const id = view?.id as string;
     for (const choice of [{}, { account: 'ACME' }, { seen: keep(view).seen }, { field: 'Other' }] as SaveCopyRequest[])
-      should(await refused(w.saves.save(id, choice))).containEql('only as the card showed it');
+      should(await refused(w.saves.save(id, choice))).containEql('only as the request showed it');
     await none(w);
     await w.saves.save(id, keep(view));
     should([...(await w.vault.values()).values()]).containEql(VALUE);
@@ -481,7 +483,9 @@ describe('an existing destination is saved only as the card showed it', () => {
         ],
       });
     };
-    should(await refused(w.saves.save(view?.id as string, keep(view)))).containEql('changed since the card was drawn');
+    should(await refused(w.saves.save(view?.id as string, keep(view)))).containEql(
+      'changed since the request was drawn',
+    );
     await none(w);
     should([...(await w.vault.values()).values()]).containEql('sk-added');
     const [again] = await w.saves.list();
