@@ -51,6 +51,7 @@ export function createTailProcess(deps: TailProcessDeps): TailHost {
     retention: createTailLogRetention({ db: deps.db, clock: deps.clock }),
     files: deps.files,
     translators: (harness, format) => halfOf(harness, format)?.translator,
+    readerFormat: (harness, format) => halfOf(harness, format)?.format,
     channelsOf: (harness, format) => halfOf(harness, format)?.channels ?? [],
     masker: deps.masker,
     emit: deps.emit,

@@ -258,3 +258,68 @@ describe('an unsettled switch is said after a host restart too, and even when th
     expect(await w.texts()).toEqual([...read(FORMAT, 'f')]);
   });
 });
+
+describe('a format only some harnesses may use is read by the EFFECTIVE reader, live and after a restart (F4)', () => {
+  const FILE = '/h/oak.records.jsonl';
+  const mark = (name: string): Translator<never> => ({
+    harness: name,
+    translate: input => {
+      const out = lineTranslator.translate(input);
+      return { ...out, records: out.records.map(record => ({ ...record, text: `${name}: ${record.text}` })) };
+    },
+  });
+  const own = mark('own');
+  const plain = mark('plain');
+  /** `app-v1` is the own agent's alone: any other harness that names it is read as `plain-v1`. */
+  const rig = async () => {
+    const made = tailRig({
+      translators: (harness, format) => {
+        if (format === undefined) return harness === 'ferretry' || harness === 'kiro' ? lineTranslator : undefined;
+        if (format === 'app-v1') return harness === 'ferretry' ? own : plain;
+        return format === 'plain-v1' ? plain : undefined;
+      },
+      readerFormat: (harness, format) => (format === 'app-v1' && harness !== 'ferretry' ? 'plain-v1' : format),
+    });
+    made.host.start();
+    let peer: BusPeer<TailsApi> = (await made.connect()).peer;
+    const attach = async (harness: string, file: string, format: string) => {
+      const answer = await peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness, file, format });
+      await catchUp();
+      return answer;
+    };
+    const crash = async (): Promise<void> => {
+      peer = (await made.connect(made.crash('boot-2'))).peer;
+      made.host.start();
+    };
+    const texts = async (): Promise<(string | undefined)[]> => {
+      const page = await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 });
+      return page.ok ? page.value.records.map(record => record.text) : [];
+    };
+    return { made, attach, crash, texts };
+  };
+
+  test('the same file and format, another harness: what is written after is read by the plain reader, the rows before stay once', async () => {
+    const w = await rig();
+    w.made.files.append(FILE, lines('a'));
+    await w.attach('ferretry', FILE, 'app-v1');
+    w.made.files.append(FILE, lines('b'));
+    await w.attach('kiro', FILE, 'app-v1');
+    w.made.files.append(FILE, lines('c'));
+    await w.attach('kiro', FILE, 'app-v1');
+    expect(await w.texts()).toEqual(['own: text of a', 'own: text of b', 'plain: text of c']);
+    expect(w.made.host.retained().tails).toBe(1);
+  });
+
+  test('after a restart the saved reader is the effective one too', async () => {
+    const w = await rig();
+    w.made.files.append(FILE, lines('a'));
+    await w.attach('ferretry', FILE, 'app-v1');
+    await w.crash();
+    w.made.files.append(FILE, lines('b'));
+    await w.attach('kiro', FILE, 'app-v1');
+    w.made.files.append(FILE, lines('c'));
+    await w.attach('kiro', FILE, 'app-v1');
+    // The saved reader names no harness: it is asked of the one that is attached now, so `b` is read as a plain agent's.
+    expect(await w.texts()).toEqual(['own: text of a', 'plain: text of b', 'plain: text of c']);
+  });
+});

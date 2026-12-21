@@ -66,6 +66,11 @@ export interface TailHostDeps {
    * own transcript's.
    */
   readonly translators: (harness: string, format?: string) => Translator<never> | undefined;
+  /**
+   * The format that is REALLY read when `harness` names `format`: a format only some harnesses may use is read as another for the
+   * rest (the same file, a different reader). A tail is kept and restored by it, never by the name that was asked for.
+   */
+  readonly readerFormat?: (harness: string, format: string | undefined) => string | undefined;
   readonly masker: Masker;
   /** A ferret's registers changed. */
   readonly emit: (event: RegistersWire) => void;
@@ -179,12 +184,13 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     unsettled: boolean,
   ): Promise<BusResult<HeadWire | null>> => {
     outcomes.delete(ferret);
-    const asked = { harness, format };
+    // Who reads this file is the EFFECTIVE reader: a live reattach by another harness of a format that is not its own changes it.
+    const asked: Route = { harness, format: deps.readerFormat?.(harness, format) ?? format };
     let held = tails.get(ferret);
     // The file is now read by another translator (another harness, or another kind of file): the old one drains what it
     // still holds and is let go, so no byte is read by the wrong one. An unknown one leaves the old tail as it is.
     if (held !== undefined && held.reads !== readsOf(asked)) {
-      if (deps.translators(harness, format) === undefined) return refused('unknown-harness');
+      if (deps.translators(harness, asked.format) === undefined) return refused('unknown-harness');
       if (!(await letGo(ferret, held, unsettled))) return refused('transcript-unreadable');
       held = undefined;
     }
