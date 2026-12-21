@@ -514,6 +514,13 @@ describe('a page that breaks under the machine', () => {
 });
 
 describe('password change security regressions', () => {
+  it('does not accept account markup on a change form before this fresh context has submitted the current password', async () => {
+    const w = site([[FORM]]);
+    const v = values();
+    should((await machineChange(w.ports, ask(v))).status).equal('stopped');
+    should(w.typed).eql([]);
+    should(v.seen).eql([]);
+  });
   it('leaves a public or error landing pending after password submission', async () => {
     const w = site([[LOGIN, facts(HOST)]]);
     should((await machineVerify(w.ports, verifyAsk())).status).equal('stopped');
