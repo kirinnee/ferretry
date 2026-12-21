@@ -362,6 +362,32 @@ describe('the background look at a page’s icon', () => {
     expect(looks).toBe(3);
   });
 
+  it('after the first moments a page with no icon is looked at once a minute, not every few seconds', async () => {
+    const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
+    let now = 0;
+    let looks = 0;
+    const cache = new FaviconCache(
+      () => now,
+      async () => {
+        looks += 1;
+        return { faviconWhy: 'unavailable' };
+      },
+    );
+    cache.of('https://a.test/');
+    await settle();
+    now = FAVICON_EARLY_WINDOW_MS + 1;
+    cache.of('https://a.test/');
+    await settle();
+    const after = looks;
+    now += FAVICON_EARLY_RETRY_MS + 1;
+    cache.of('https://a.test/');
+    expect(looks).toBe(after);
+    now += FAVICON_RETRY_MS;
+    cache.of('https://a.test/');
+    await settle();
+    expect(looks).toBe(after + 1);
+  });
+
   const settle = async (): Promise<void> => {
     await Promise.resolve();
     await Promise.resolve();

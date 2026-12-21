@@ -59,10 +59,6 @@ let bare: ReturnType<typeof Bun.serve>;
 let browser: Browser;
 let context: BrowserContext;
 let origin = '';
-const hop: { server: ReturnType<typeof Bun.serve>; mode: 'cross' | 'same' } = {
-  server: undefined as never,
-  mode: 'cross',
-};
 
 const html = (head: string): Response =>
   new Response(`<!doctype html><html><head>${head}</head><body>page</body></html>`, {
