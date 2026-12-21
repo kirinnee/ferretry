@@ -65,6 +65,7 @@ export function world(
     noBrowsers?: boolean;
     profileOf?: () => Promise<string>;
     beginThrows?: boolean;
+    promote?: boolean;
     now?: { ms: number };
   } = {},
 ): World {
@@ -112,7 +113,7 @@ export function world(
       holdPending: async () => true,
       releasePending: () => undefined,
       promotePending: async (_id, expected) => {
-        if (expected !== `seal${String(pending.length)}`) return false;
+        if (over.promote === false || expected !== `seal${String(pending.length)}`) return false;
         if (state.pending === undefined) return false;
         state.current = state.pending;
         delete state.pending;

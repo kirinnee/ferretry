@@ -476,3 +476,51 @@ it('refuses an old card when another attempt left an unresolved pending password
   should(w.calls.change).have.length(1);
   should(w.pending).have.length(1);
 });
+
+it('consumes an approval once and refuses it while another change holds the account turn', async () => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const w = world({
+    change: async () => {
+      await held;
+      return { status: 'stopped', step: 'password', why: 'stopped', typed: false };
+    },
+  });
+  await w.service.ask('f', 'GitHub work');
+  const id = w.service.cards()[0]?.id as never;
+  await w.service.start('owner-session', 'GitHub work');
+  await settle(() => w.calls.change.length > 0);
+  await w.service.answer(id, 'yes');
+  should(w.told.join(' ')).match(/already running/u);
+  should(await w.service.answer(id, 'yes')).eql({ kind: 'no-request' });
+  should(w.calls.change).have.length(1);
+  release();
+  await settle(() => w.audited.length > 0);
+});
+
+it('keeps the old and pending passwords when the exact verified seal cannot become current', async () => {
+  const w = world({ promote: false });
+  await w.service.start('f', 'GitHub work');
+  await settle(() => w.audited.length > 0);
+  should(w.state.current).equal(OLD);
+  should(w.state.pending).equal(w.pending[0]?.value);
+  should(w.state.promoted).equal(0);
+  const ended = await w.service.ask('f', 'GitHub work');
+  should(ended.status).equal('stopped');
+});
+
+it('keeps a potentially working pending password after an unexpected verification failure', async () => {
+  const w = world({
+    verify: async () => {
+      throw new Error('browser disconnected after submission');
+    },
+  });
+  await w.service.start('f', 'GitHub work');
+  await settle(() => w.audited.length > 0);
+  should(w.state.current).equal(OLD);
+  should(w.state.pending).equal(w.pending[0]?.value);
+  should(w.state.promoted).equal(0);
+  should(w.audited).eql([{ account: GITHUB, host: 'github.com', outcome: 'stopped' }]);
+});
