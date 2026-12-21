@@ -338,7 +338,7 @@ function turn(w: ReturnType<typeof world>, why: (typeof TURNS)[number]): void {
 test.each(TURNS)('the authorization handed to Core for a move turns to no when %s during the verdict', async why => {
   const w = world();
   const answers: boolean[] = [];
-  w.act(async (path, authorized) => {
+  w.act(async (_path, authorized) => {
     answers.push(await authorized());
     turn(w, why);
     answers.push(await authorized());

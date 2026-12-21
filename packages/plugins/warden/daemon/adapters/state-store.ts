@@ -27,14 +27,14 @@ const LISTED_KEY = 'listedNotices';
  * valid blessings with the damaged one, and a cleanup that a blessing exists to stop would then run. The raw section stays
  * until a strict read succeeds (the owner repairs it); a new blessing is not recorded meanwhile.
  */
-function withDamagedBlessings(current: unknown, next: Record<string, unknown>): Record<string, unknown> {
+function withDamagedBlessings<T extends object>(current: unknown, next: T): T {
   const raw = (current as Record<string, unknown> | undefined)?.blessings;
   if (raw === undefined) return next;
   try {
     strictBlessings(current);
     return next;
   } catch {
-    return { ...next, blessings: raw };
+    return { ...next, blessings: raw } as T;
   }
 }
 
@@ -112,7 +112,7 @@ export class StateWardenStateStore implements WardenStateStore {
         ...(notices === undefined ? {} : { [NOTICE_KEY]: notices }),
         ...(listed === undefined ? {} : { [LISTED_KEY]: listed }),
         format: 1 as const,
-      }) as typeof next & { readonly format: 1 };
+      });
     });
     if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
   }
