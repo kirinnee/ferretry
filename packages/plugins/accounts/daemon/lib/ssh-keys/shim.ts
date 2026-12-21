@@ -30,7 +30,7 @@ exec "$@"
 `;
 
 /** `<shim folder>/shims`: the folder a pane's `PATH` starts with. */
-export const sshShimsFolder = (folder: RunFolder): string => `${folder.path}/${SHIM_FOLDER}`;
+const sshShimsFolder = (folder: RunFolder): string => `${folder.path}/${SHIM_FOLDER}`;
 
 /** Writes the shim and answers its folder; `undefined` when the folder is not private. Written again on every launch, so an edit is repaired. */
 export async function installSshShim(folder: RunFolder, client: BoundProgram): Promise<string | undefined> {

@@ -12,7 +12,7 @@ const FLAGS = new Set('46AaCfGgKkMNnqsTtVvXxYy');
 const WITH_WORD = new Set('BbcDEeFIiJLlmOoPpQRSWw');
 
 /** An option with the word it took, as written (`-o` then `StrictHostKeyChecking=no`). */
-export interface SshOption {
+interface SshOption {
   readonly flag: string;
   readonly word?: string;
 }

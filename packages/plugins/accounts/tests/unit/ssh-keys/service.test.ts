@@ -137,6 +137,17 @@ describe('servers and their host keys', () => {
     expect(kept?.pinnedAt).toBe('2026-12-21T09:00:00.000Z');
   });
 
+  test('a server removed while its host key is being confirmed pins nothing', async () => {
+    const hostKey = aHostKey();
+    let remove: (() => Promise<unknown>) | undefined;
+    const world = sshWorld({ servers: { 'box.example': [hostKey] }, onScan: async () => void (await remove?.()) });
+    await world.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
+    await world.keys.putKey('DEPLOY', { make: true });
+    const id = (await world.keys.addServer('DEPLOY', 'u@box.example')).ssh?.servers[0]?.id as never;
+    remove = async () => await world.keys.removeServer('DEPLOY', id);
+    expect(await refusal(world.keys.pinHostKey('DEPLOY', id, hostKey.fingerprint))).toBe('no_such_field');
+  });
+
   test('a server that now shows another key than the one confirmed pins nothing', async () => {
     const world = sshWorld({ servers: { 'box.example': [aHostKey()] } });
     await withKey(world);

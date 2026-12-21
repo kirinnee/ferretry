@@ -14,7 +14,7 @@ import { z } from 'zod';
 export const MAX_SSH_SERVERS = 16;
 export const MAX_SSH_HOST_KEYS = 4;
 /** The longest private key accepted: a 4096-bit RSA key is under 4 KiB; this bounds a paste. */
-export const SSH_PRIVATE_KEY_MAX_LENGTH = 16_384;
+const SSH_PRIVATE_KEY_MAX_LENGTH = 16_384;
 
 export const SshServerIdSchema = z.string().regex(/^ss_[0-9a-f]{8}$/u, 'an SSH server id is ss_ and 8 hex digits');
 export type SshServerId = z.infer<typeof SshServerIdSchema>;
@@ -41,7 +41,7 @@ export const HostKeySchema = z.strictObject({
 export type HostKey = z.infer<typeof HostKeySchema>;
 
 /** A server as it rests: where it is and the host keys the owner pinned (none until the owner confirms one). */
-export const SshServerRecordSchema = z.strictObject({
+const SshServerRecordSchema = z.strictObject({
   id: SshServerIdSchema,
   user: SshUserSchema,
   host: SshHostSchema,
@@ -62,7 +62,7 @@ export type SshKeyRecord = z.infer<typeof SshKeyRecordSchema>;
 
 // ── The owner's view: the public half, never the private one ─────────────────────────────────────
 
-export const SshServerSummarySchema = z.strictObject({
+const SshServerSummarySchema = z.strictObject({
   id: SshServerIdSchema,
   user: SshUserSchema,
   host: SshHostSchema,
@@ -118,7 +118,7 @@ export const PutSshKeyRequestSchema = z.union([
 export type PutSshKeyRequest = z.infer<typeof PutSshKeyRequestSchema>;
 
 /** The target as typed: `user@host` or `user@host:port`. */
-export const SshTargetSchema = z.string().trim().min(3).max(320);
+const SshTargetSchema = z.string().trim().min(3).max(320);
 
 /** `POST /v1/accounts/:id/ssh-servers`. */
 export const AddSshServerRequestSchema = z.strictObject({ target: SshTargetSchema });
@@ -176,7 +176,6 @@ export const knownHostsOf = (server: SshServerRecord): string =>
 export const SshPlanRequestSchema = z.strictObject({
   argv: z.array(z.string().max(8_192)).max(512),
 });
-export type SshPlanRequest = z.infer<typeof SshPlanRequestSchema>;
 
 /**
  * What the shim does next: `pass` runs the real ssh with the words as typed (no Ferretry identity); `run` runs `program` with `argv`
@@ -188,11 +187,10 @@ export const SshPlanAnswerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('run'), program: z.string().startsWith('/'), argv: z.array(z.string()).readonly() }),
   z.strictObject({ kind: z.literal('refused'), message: z.string().min(1).max(1_000) }),
 ]);
-export type SshPlanAnswer = z.infer<typeof SshPlanAnswerSchema>;
 
 // ── The owner's yes for a server (Ask first) ─────────────────────────────────────────────────────
 
-export const SshGrantCardSchema = z.strictObject({
+const SshGrantCardSchema = z.strictObject({
   ask: z.string().min(1),
   revision: z.number().int().min(0),
   raisedAt: z.string().min(1),

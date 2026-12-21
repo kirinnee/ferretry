@@ -16,7 +16,11 @@ export function aHostKey(): HostKey {
 }
 
 export function sshWorld(
-  options: { readonly servers?: Record<string, readonly HostKey[]>; readonly sameId?: boolean } = {},
+  options: {
+    readonly servers?: Record<string, readonly HostKey[]>;
+    readonly sameId?: boolean;
+    readonly onScan?: () => Promise<void>;
+  } = {},
 ) {
   const index = new MemoryLoginIndex();
   const sealed = new MemorySecretDocuments();
@@ -30,6 +34,7 @@ export function sshWorld(
     // The "ssh-keygen -y" of this world: a private key that reads `FAKE-PRIVATE <public key line>`.
     publicKeyOf: async privateKey => /^FAKE-PRIVATE (.+)\n/u.exec(privateKey)?.[1],
     scan: async host => {
+      await options.onScan?.();
       const keys = shown[host];
       if (keys === undefined) throw new Error(`${host} showed no host key`);
       return keys;
