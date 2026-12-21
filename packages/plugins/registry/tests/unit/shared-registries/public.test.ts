@@ -128,10 +128,12 @@ it('signs a public answer once for any number of guests, and again only after a 
   const preview = await r.service.previewItem(made.id, { source });
   const added = await r.service.addItem(made.id, { source, digest: preview.digest });
   await r.service.setVisibility(made.id, 'public');
-  const real = r.identity.signer.signRegistry;
+  const identity = r.identity;
+  if (identity === undefined) throw new Error('the rig has an identity');
+  const real = identity.signer.signRegistry;
   let signed = 0;
   r.identity = {
-    ...r.identity,
+    ...identity,
     signer: {
       signRegistry: async input => (signed++, real(input)),
     },

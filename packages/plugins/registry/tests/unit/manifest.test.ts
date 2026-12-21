@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { CONFIGURE, USE } from '../../contract/policy.ts';
 import manifest from '../../manifest.ts';
 
 const routes = manifest.actions.routes;
@@ -22,11 +23,11 @@ describe('registries manifest', () => {
   });
   test('making a registry public is sharing.configure and the kernel records who did it; copying its link is sharing.use', () => {
     const visibility = routes.find(entry => entry.key === 'PUT /v1/registries/:id/visibility');
-    expect(visibility?.capability).toEqual({ capability: 'sharing', axis: 'configure' });
+    expect(visibility?.capability).toEqual(CONFIGURE.sharing);
     expect(visibility?.caller).toBe('person');
     expect('record' in (visibility?.audit ?? {})).toBe(true);
     const link = routes.find(entry => entry.key === 'GET /v1/registries/:id/public-link');
-    expect(link?.capability).toEqual({ capability: 'sharing', axis: 'use' });
+    expect(link?.capability).toEqual(USE.sharing);
   });
   test("Projects' and Skills' routes, mounted from registries.ts today, are not declared here", () => {
     expect(routes.some(entry => /\/v1\/(projects|skills)\b/u.test(entry.key))).toBe(false);
