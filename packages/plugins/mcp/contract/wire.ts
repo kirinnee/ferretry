@@ -16,6 +16,8 @@ import { HarnessKeySchema, RecordedHarnessKeySchema } from '@ferretry/core-ferre
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
 import { McpApproveTrustSchema, McpTrustScopeSchema } from './trust-wire.ts';
 import { McpWrapperStatusSchema } from './wrapper.ts';
+import { InstalledFromSchema } from './installed-from.ts';
+export { InstalledFromSchema } from './installed-from.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -523,19 +525,6 @@ export const McpOAuthClientSchema = z.strictObject({
     )
     .optional(),
   callbackPort: z.number().int().min(1024).max(65535).optional(),
-});
-
-/** Where an item came from, as this machine VERIFIED it (a catalog install). Provenance only. */
-export const InstalledFromSchema = z.strictObject({
-  publisher: NonEmptyString,
-  publisherName: NonEmptyString,
-  registryId: NonEmptyString,
-  registryName: NonEmptyString,
-  itemId: NonEmptyString,
-  kind: z.enum(['skill', 'mcp']),
-  name: NonEmptyString,
-  version: z.number().int().min(1),
-  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
 });
 
 const isLoopbackHost = (host: string): boolean =>

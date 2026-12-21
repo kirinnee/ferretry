@@ -63,7 +63,7 @@ export const RegistryInstallRecordSchema = z
   .check(ctx => {
     const { provenance, parts, package: content } = ctx.value;
     const packaged = provenance.kind === 'tool' || provenance.kind === 'plugin';
-    if (!packaged && ctx.value.target.scope === 'machine')
+    if (!packaged && provenance.kind !== 'mcp' && ctx.value.target.scope === 'machine')
       ctx.issues.push({ code: 'custom', message: 'only packages have machine targets', input: ctx.value });
     if (packaged ? parts === undefined || content === undefined : parts !== undefined || content !== undefined)
       ctx.issues.push({

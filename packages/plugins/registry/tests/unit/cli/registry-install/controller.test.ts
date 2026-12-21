@@ -302,9 +302,11 @@ describe('fy registry installs / uninstall', () => {
   it('should remove with --yes using the install scope, or ask first', async () => {
     const yes = build();
     yes.gateway.installs = [installOf('runtime')];
+    yes.gateway.notes = ['The server was removed. Runtimes is off, so a profile may still name it.'];
     await yes.controller.uninstall(INSTALL_ID, { yes: true });
     should(yes.gateway.removes).eql([{ scope: 'runtime', installId: INSTALL_ID }]);
     should(yes.out.successes[0]).containEql('Removed pdf-tools');
+    should(yes.out.successes[0]).containEql(yes.gateway.notes[0]);
 
     const no = build({ interactive: true, answers: ['n'] });
     no.gateway.installs = [installOf('project')];

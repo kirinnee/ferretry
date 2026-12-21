@@ -38,5 +38,6 @@ export function inventoryEntry(
     on: status === 'serving' || status === 'skeleton' || status === 'damaged',
     ...(clientHash === undefined ? {} : { clientHash }),
     ...(consumes === undefined ? {} : { bridges: clientBridgesOf(manifest, consumes) }),
+    networkHosts: (manifest.permissions?.network ?? []).filter((entry): entry is string => typeof entry === 'string'),
   };
 }

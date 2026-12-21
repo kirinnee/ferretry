@@ -311,6 +311,10 @@ describe('an item of a registry this machine publishes', () => {
     await click(q('[data-find-download]'));
     await settle();
     expect(q('[data-registry-sheet]')).toBeNull();
+    // The real signature check can finish after a timer tick on a busy runner.
+    // Wait for the refusal the person sees, rather than treating a tick as completed verification.
+    const deadline = Date.now() + 1000;
+    while (q('[data-find-sentence]') === null && Date.now() < deadline) await wait(5);
     expect(q('[data-find-sentence]')).not.toBeNull();
   });
 });
