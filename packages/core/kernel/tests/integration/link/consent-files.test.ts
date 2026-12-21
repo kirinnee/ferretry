@@ -141,6 +141,8 @@ describe('where a folder may not be allowed', () => {
       '/home/box/.claude',
       '/home/box/.codex',
       '/home/box/.ferretry/fleet/homes',
+      '/home/box/.ferretry/state/copilot/agent-homes',
+      '/home/box/.ferretry/state/kiro/agent-homes',
       '/srv/claude',
     ]);
   });

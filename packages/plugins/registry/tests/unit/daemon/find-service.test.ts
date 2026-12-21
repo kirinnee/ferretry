@@ -73,7 +73,7 @@ describe('a search', () => {
   test('answers a schema-true page over your own lists and the public ones', async () => {
     const { service, world } = rig();
     world.lists = [list('mcp-registry', 'public', () => [entry('pdf', '1.1'), entry('sql')])];
-    world.installed = [{ match: 'public:pdf', version: '1.0' }];
+    world.installed = [{ match: 'public:mcp-registry/pdf', version: '1.0' }];
     await service.refresh();
     const answer = await service.search(ask(), true);
     expect(RegistryFindAnswerSchema.parse(answer)).toEqual(answer);
@@ -456,10 +456,10 @@ describe('review regressions', () => {
       timers.fire(FIND_OWN_WAIT_MS);
       return (await answer).items[0];
     };
-    world.installed = [{ match: 'public:pdf', version: '1' }];
+    world.installed = [{ match: 'public:public/pdf', version: '1' }];
     service.changed();
     expect(await facts()).toMatchObject({ installed: true, update: true });
-    world.installed = [{ match: 'public:pdf', version: '2' }];
+    world.installed = [{ match: 'public:public/pdf', version: '2' }];
     service.changed();
     expect(await facts()).toMatchObject({ installed: true, update: false });
     world.installed = [];

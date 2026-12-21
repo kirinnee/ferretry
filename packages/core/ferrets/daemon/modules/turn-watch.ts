@@ -25,14 +25,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import type { Log } from '@ferretry/kernel/contract';
-import type { FerretId, FerretRecord, Runner, RunnerExit, RunnerHandle } from '../../contract/index.ts';
+import type { FerretId, FerretRecord, Runner, RunnerExit, RunnerHandle, RunnerLook } from '../../contract/index.ts';
 import { turnPaneEvidenceOfLook } from '../adapters/session/observer/runner-look.ts';
 import { InlineObserverHost } from '../adapters/session/observer/inline-observer-host.ts';
 import { SessionObservationApplier } from '../adapters/session/observer/session-observation-applier.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
-import { SessionObserver } from '../lib/session/observer/observer.ts';
-import type { ObserverPatch } from '../lib/session/observer/observer.ts';
+import { type ObserverPatch, SessionObserver } from '../lib/session/observer/observer.ts';
 import type { QuestionStepPolicy } from '../lib/session/observer/question.ts';
 import { PacedTurnWatcher } from '../lib/session/observer/turn-watch.ts';
 import { SessionStateSchema, type SessionTurnState } from '../lib/protocol/session.ts';
@@ -60,6 +59,7 @@ export interface TurnWatchDeps {
   readonly runner: (ferret: FerretId) => Runner | undefined;
   /** The ferret's registry state follows a recorded turn (`FerretsService.turnObserved`). */
   readonly turnObserved: (ferret: FerretId, turn: SessionTurnState) => Promise<void>;
+  readonly tailLook?: (ferret: FerretId, look: RunnerLook) => void;
   /** A recorded `login-ended` dialog: asks Logins to read that ferret's login file soon (`FerretsService.hintLoginEnded`). A hint, never a status. */
   readonly loginEndedHint?: (ferret: FerretId) => void;
   /**
@@ -234,6 +234,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
       ?.look?.(record.handle as RunnerHandle, record.id)
       .catch(() => undefined);
     if (look === undefined) noticeGone(record);
+    if (look !== undefined) deps.tailLook?.(record.id, look);
     return look === undefined ? undefined : turnPaneEvidenceOfLook(look);
   };
   // A pane no look can read may be a pane that is not there: a tmux session killed by hand, or lost with its server, left

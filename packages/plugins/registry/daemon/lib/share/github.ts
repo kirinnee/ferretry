@@ -94,7 +94,7 @@ export class GitHubIntake {
       kind: request.kind,
       files,
       review: files.map(file => ({
-        label: `Skill file ${file.path}`,
+        label: `Skill file ${file.path}${selected.some(entry => entry.path === `${prefix}${file.path}` && entry.mode === '100755') ? ' (executable in source)' : ''}`,
         text: revealHidden(file.content),
         document: true,
       })),

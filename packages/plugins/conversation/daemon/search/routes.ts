@@ -92,6 +92,9 @@ export function searchWorkTool(search: WorkSearchSubsystem) {
     if (!asked.success)
       return { text: `search_work: ${asked.error.issues[0]?.message ?? 'not usable'}`, isError: true };
     const answer = await search.search(asked.data, { ferret: ferretOf(call) });
-    return { text: renderSearch(query, kind, answer), data: JSON.parse(JSON.stringify(answer)) as never };
+    return {
+      text: renderSearch(query, asked.data.askKind ?? asked.data.kind, answer),
+      data: JSON.parse(JSON.stringify(answer)) as never,
+    };
   };
 }

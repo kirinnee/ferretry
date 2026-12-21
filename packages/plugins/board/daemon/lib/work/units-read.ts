@@ -5,6 +5,7 @@
  * It asks the store for the ELIGIBLE set by stage ({@link UNIT_READ_STAGES}), the same way for every task: a `proven` task (stored
  * in the closed lane) is found like a `work` one, and a task a wait names that is not at those stages is simply not there.
  */
+import type { TaskId } from '../../../contract/index.ts';
 import type { WorkUnitsReport } from '../../../contract/work-units.ts';
 import type { BoardStore } from '../board/ports.ts';
 import { deriveUnits, UNIT_READ_STAGES, unitTasksOf } from './units.ts';
@@ -19,7 +20,12 @@ export class WorkUnitsRead {
   constructor(private readonly ports: WorkUnitsPorts) {}
 
   async read(): Promise<WorkUnitsReport> {
-    const tasks = await this.ports.store.workAt(UNIT_READ_STAGES);
-    return { at: this.ports.now(), units: [...deriveUnits(unitTasksOf(tasks))] };
+    const unreadable: TaskId[] = [];
+    const tasks = await this.ports.store.workAt(UNIT_READ_STAGES, { onQuarantined: ids => unreadable.push(...ids) });
+    return {
+      at: this.ports.now(),
+      units: [...deriveUnits(unitTasksOf(tasks))],
+      ...(unreadable.length === 0 ? {} : { unreadable: [...new Set(unreadable)] }),
+    };
   }
 }

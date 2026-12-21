@@ -301,7 +301,7 @@ export class GhRunner {
    * consent. A yes from the owner is bound to the head commit: the run is pinned to it with `--match-head-commit`, so what
    * merges is what the owner was shown. `--admin` (skip the repository's rules) is never a ferret's; `--auto` (merge
    * later, at some other commit) is never a ferret's either, whatever consent it holds: GitHub would finish it after the
-   * owner took the consent back. Every ferret merge, under a session grant or the owner's one yes, goes out as the same
+   * owner took the consent back. Every ferret merge, under a topic grant or the owner's one yes, goes out as the same
    * immediate, head-checked REST merge.
    *
    * The project's `never` and the helper rule come FIRST, before any flag is judged and before GitHub is asked anything,
@@ -391,7 +391,7 @@ export class GhRunner {
       if (act.kind === 'pr' && act.cancel)
         return { ok: true, argv: ['pr', 'merge', String(number), '-R', repo, '--disable-auto'] };
       // A ferret never arms auto-merge, and a queue is the owner's: GitHub would complete either one on its own, after the
-      // session grant is revoked or the session is gone. The merge goes out now or not at all.
+      // grant is taken back. The merge goes out now or not at all.
       if (act.kind === 'pr' && act.auto)
         return no(
           '--auto would let GitHub merge later, after the owner may have taken consent back, so a ferret never uses it. Run it without --auto and it merges now, or ask the owner.',
@@ -409,8 +409,8 @@ export class GhRunner {
       }
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
       if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
-      // A session grant keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
-      // merged on that grant. (The owner's yes is to the head they were shown, so a pin there is dropped.)
+      // A topic grant keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
+      // merged on it. (The owner's yes is to the head they were shown, so a pin there is dropped.)
       if (
         act.kind === 'pr' &&
         act.matchHead !== undefined &&
@@ -503,8 +503,8 @@ const signedInAs = (account: GitAccount): string =>
 /** Where a merge's consent came from, as the audit line says it: the kind and the one id that names it (never a line of text). */
 function consentDetail(source: MergeConsentSource): { consent: string; consentRef?: string } {
   switch (source.kind) {
-    case 'session-grant':
-      return { consent: 'session-grant', consentRef: source.ferret };
+    case 'topic-grant':
+      return { consent: 'topic-grant', consentRef: source.tasks[0] as string };
     case 'owner-yes':
       return { consent: 'owner-yes', consentRef: source.ask };
   }

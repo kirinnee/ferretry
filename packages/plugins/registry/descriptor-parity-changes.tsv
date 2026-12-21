@@ -19,3 +19,13 @@ route	DELETE /v1/registry-installs/machine/:installId	added	RG-0b: person-only w
 route	PATCH /v1/registry-installs/machine/:installId	added	RG-0b: person-only stay/skip preferences for a whole-machine package, under fleet.use.
 route	GET /v1/registry-find	added	RG-1b: a read-only search over the machine's own index, under fleet.use; own registries are answered only to a caller who also holds sharing.use.
 route	GET /v1/registry-find/:id	added	The Find screen's read of one row and where it opens; same guard as GET /v1/registry-find.
+route	POST /v1/registry-installs/machine/public-preview	added	RG-5: bounded caller-bound public download review under fleet.use; only the existing person/passkey apply route can install it.
+route	POST /v1/registry-installs/project/public-preview	added	RG-5: bounded public skill download review under filesystem.use; applying uses the ordinary project transaction.
+route	POST /v1/registry-installs/runtime/public-preview	added	RG-5: bounded signed-export/skill review under fleet.use; public MCP setups require the machine store-only target.
+route	POST /v1/registry/public/open	added	RG-5: bounded metadata for selecting a public item; verifies every signed item, cleans source queries, and grants no install authority; preview obtains fresh bytes.
+route	POST /v1/registry-installs/machine/link-preview	added	R-share-B: person-only bounded review of a verified held copy; MCP stored switched off through the ordinary installer.
+route	POST /v1/registry-installs/project/link-preview	added	R-share-B: caller-bound signed link skill review under filesystem.use; ordinary apply transaction.
+route	POST /v1/registry-installs/runtime/link-preview	added	R-share-B: caller-bound signed link skill review under fleet.use; ordinary apply transaction.
+route	POST /v1/registry/links/open	added	R-share-B: verify browser-delivered signed bytes and hold for this caller; no fragment or fetch credential.
+route	POST /v1/registry/links/resume	added	R-share-B: resume this caller's held copy after reload without another store fetch.
+route	GET /v1/registry/links/ready	added	R-share-B: authenticated readiness and intake-support check before a browser spends a one-time download.

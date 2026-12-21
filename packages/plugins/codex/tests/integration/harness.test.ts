@@ -722,10 +722,14 @@ describe('SIT: a fake codex binary sees the fast tier a start and a revive were 
 
 describe('the Codex harness: the channel a launch runs on', () => {
   const launches = [
-    ['start', async (h: ReturnType<typeof harnessOver>['harness'], r: Runner) => await h.start(specOf(), r, ENV)],
+    [
+      'start',
+      async (h: ReturnType<typeof harnessOver>['harness'], r: Runner, spec = specOf()) => await h.start(spec, r, ENV),
+    ],
     [
       'resume',
-      async (h: ReturnType<typeof harnessOver>['harness'], r: Runner) => await h.resume(specOf(), r, ENV, 'conv-1'),
+      async (h: ReturnType<typeof harnessOver>['harness'], r: Runner, spec = specOf()) =>
+        await h.resume(spec, r, ENV, 'conv-1'),
     ],
   ] as const;
 
@@ -779,7 +783,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
         const command = run.seen[0]?.spec.command ?? [];
         should(command.join(' ')).not.containEql(canary);
         should([...world.written.values()].some(text => text.includes(canary))).be.true();
-        if (channel === 'typed') {
+        if (channel === 'typed' || name === 'resume') {
           const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
           should(Bun.TOML.parse(overlay)).eql({
             hooks: {
@@ -791,25 +795,45 @@ describe('the Codex harness: the channel a launch runs on', () => {
       });
     }
 
-    it(`a protocol ${name} passes the same native readings to its app-server`, async () => {
-      const world = harnessOver(
-        LOCATED,
-        'auto',
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        async () => 'protocol',
-        async () => ({ state: 'ok', version: '0.170.0' }),
-      );
-      const run = fakeRunner();
-      await launch(world.harness, run.runner);
-      const script = scriptOf(run.seen[0]?.spec.command ?? []);
-      const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
-      should(server).containEql('hooks=');
-      for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
-      should(server).not.containEql('trusted_hash');
-    });
+    it(
+      name === 'start'
+        ? 'a protocol start passes the same native readings to its app-server'
+        : 'a resume of a Live ferret runs Normal with the same native readings',
+      async () => {
+        const world = harnessOver(
+          LOCATED,
+          'auto',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          async () => 'protocol',
+          async () => ({ state: 'ok', version: '0.170.0' }),
+        );
+        const run = fakeRunner();
+        await launch(world.harness, run.runner, specOf({ model: 'gpt-fast', effort: 'high' }));
+        const command = run.seen[0]?.spec.command ?? [];
+        if (name === 'resume') {
+          should(command).not.containEql('--remote');
+          should(command.join(' ')).not.containEql('app-server --listen');
+          should(command).containEql('resume');
+          should(command).containEql('conv-1');
+          should(command[command.indexOf('--model') + 1]).equal('gpt-fast');
+          should(command).containEql('model_reasoning_effort="high"');
+          const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
+          should(Bun.TOML.parse(overlay)).eql({ hooks: CODEX_SIGNAL_HOOKS });
+          should(command.join(' ')).not.containEql('trusted_hash');
+        } else {
+          const script = scriptOf(command);
+          const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
+          should(server).containEql('hooks=');
+          for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
+          should(server).not.containEql('trusted_hash');
+          should(server).containEql('model_reasoning_effort="high"');
+          should(script).containEql("'--model' 'gpt-fast'");
+        }
+      },
+    );
 
     for (const channel of ['typed', 'protocol'] as const) {
       for (const [reason, version] of [
@@ -854,6 +878,11 @@ describe('the Codex harness: the channel a launch runs on', () => {
       const protocol = harnessOver(LOCATED, 'auto', undefined, items, undefined, undefined, async () => 'protocol');
       const run = fakeRunner();
       await launch(protocol.harness, run.runner);
+      if (name === 'resume') {
+        should(run.seen[0]?.spec.command).containEql('--add-dir=/work/shared');
+        should(run.seen[0]?.spec.command).not.containEql('--remote');
+        return;
+      }
       const script = scriptOf(run.seen[0]?.spec.command ?? []);
       should(script).containEql(
         `sandbox_workspace_write.writable_roots=["/work/config","/work/shared","${HOME}/codex-correlation/unreachable"]`,
@@ -878,6 +907,12 @@ describe('the Codex harness: the channel a launch runs on', () => {
       const protocol = harnessOver(LOCATED, 'auto', undefined, items, undefined, undefined, async () => 'protocol');
       const run = fakeRunner();
       await launch(protocol.harness, run.runner);
+      if (name === 'resume') {
+        should(run.seen[0]?.spec.command).containEql('-csandbox_workspace_write.writable_roots=["/work/override"]');
+        should(run.seen[0]?.spec.command).containEql('--add-dir=/work/shared');
+        should(run.seen[0]?.spec.command).not.containEql('--remote');
+        return;
+      }
       const script = scriptOf(run.seen[0]?.spec.command ?? []);
       const tui = script.split('\n').find(line => line.endsWith(' <&0 &')) ?? '';
       should(tui).not.containEql('--add-dir');
@@ -889,22 +924,26 @@ describe('the Codex harness: the channel a launch runs on', () => {
         `sandbox_workspace_write.writable_roots=["/work/override","/work/shared","${HOME}/codex-correlation/unreachable"]`,
       );
     });
-    it(`a default runtime's ${name} launch stays byte-identical with Live replies on`, async () => {
-      const bare = harnessOver(LOCATED, 'auto');
-      const normal = harnessOver(
-        LOCATED,
-        'auto',
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        async () => resolveChannel('default', CODEX_FACTS.protocol, true).channel,
-      );
-      const [one, two] = [fakeRunner(), fakeRunner()];
-      await launch(bare.harness, one.runner);
-      await launch(normal.harness, two.runner);
-      should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
-    });
+    for (const liveRepliesOn of [false, true])
+      it(`a default runtime's ${name} follows Live replies ${liveRepliesOn ? 'on' : 'off'}`, async () => {
+        const expected = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () =>
+          liveRepliesOn ? 'protocol' : 'typed',
+        );
+        const subject = harnessOver(
+          LOCATED,
+          'auto',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          async () => resolveChannel('default', CODEX_FACTS.protocol, liveRepliesOn).channel,
+        );
+        const [one, two] = [fakeRunner(), fakeRunner()];
+        await launch(expected.harness, one.runner);
+        await launch(subject.harness, two.runner);
+        should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
+        should(two.seen[0]?.spec.command.join(' ').includes('--remote')).equal(liveRepliesOn && name === 'start');
+      });
     it(`a typed runtime's ${name} argv is byte-identical to a launch that was never told a channel`, async () => {
       const bare = harnessOver(LOCATED, 'auto');
       const typed = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => 'typed');
@@ -919,7 +958,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
       should(two.seen[0]?.spec.command).not.containEql('app-server');
     });
 
-    it(`a protocol runtime's ${name} runs the app-server in the pane and joins the TUI with --remote, from one builder`, async () => {
+    it(`a protocol runtime's ${name} uses Live only when current permissions can be enforced`, async () => {
       const typed = harnessOver(LOCATED, 'auto');
       const protocol = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => 'protocol');
       const [one, two] = [fakeRunner(), fakeRunner()];
@@ -927,6 +966,14 @@ describe('the Codex harness: the channel a launch runs on', () => {
       await launch(protocol.harness, two.runner);
       const plain = one.seen[0]?.spec.command ?? [];
       const command = two.seen[0]?.spec.command ?? [];
+      if (name === 'resume') {
+        should(command).eql(plain);
+        should(command).containEql('--ask-for-approval=on-request');
+        should(command).containEql('--sandbox=workspace-write');
+        should(command).not.containEql('--remote');
+        should((protocol.records as { channel?: string }[])[0]?.channel).equal('typed');
+        return;
+      }
       const script = scriptOf(command);
 
       // The wrapper: the same env prefix, then one `sh -c` that carries the whole launch.
@@ -942,17 +989,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
       // …but for `--add-dir`: a TUI joined to a server refuses it, and the SERVER declares the correlation root instead.
       const typedWithoutAddDir = plain
         .slice(3)
-        .filter((word, at, all) => !(word === '--add-dir' || all[at - 1] === '--add-dir'))
-        .filter(
-          (word, at, all) =>
-            name !== 'resume' ||
-            !(
-              word.startsWith('--ask-for-approval=') ||
-              word.startsWith('--sandbox=') ||
-              /^(approval_policy|sandbox_mode)=/u.test(word) ||
-              (word === '-c' && /^(approval_policy|sandbox_mode)=/u.test(all[at + 1] ?? ''))
-            ),
-        );
+        .filter((word, at, all) => !(word === '--add-dir' || all[at - 1] === '--add-dir'));
       should(plain.slice(3)).containEql('--add-dir');
       should(withoutRemote).eql(typedWithoutAddDir);
       should(tui).not.containEql('--add-dir');
@@ -960,13 +997,12 @@ describe('the Codex harness: the channel a launch runs on', () => {
         `'-c' 'sandbox_workspace_write.writable_roots=["${HOME}/codex-correlation/unreachable"]'`,
       );
       should(tui[tui.indexOf('--remote') + 1]).equal(`unix://${SOCKET}`);
-      if (name === 'resume') should(tui.slice(1, 3)).eql(['resume', 'conv-1']);
-      should(tui.indexOf('--remote')).equal(name === 'resume' ? 3 : 1);
+      should(tui.indexOf('--remote')).equal(1);
       // The server: this socket, and the overrides the TUI got (the ferretry tools server and the permission among them).
       should(script).containEql(`'/opt/bin/codex' app-server --listen 'unix://${SOCKET}' `);
       should(script).containEql('\'mcp_servers.ferretry.command="fy"\'');
       should(script).containEql('\'approval_policy="on-request"\'');
-      should(script.split('--ask-for-approval')).have.length(name === 'resume' ? 1 : 2);
+      should(script.split('--ask-for-approval')).have.length(2);
       should(script.match(/app-server --listen[^\n]*/u)?.[0]).not.containEql('--sandbox');
       // Nothing of the launch is spelled twice outside the one builder: the typed words each appear in the exec line once.
       should(script.split('--no-alt-screen')).have.length(2);
@@ -980,8 +1016,11 @@ describe('the Codex harness: the channel a launch runs on', () => {
       asked = 'typed';
       await launch(world.harness, run.runner);
 
-      should((world.records as { channel?: string }[]).map(record => record.channel)).eql(['protocol', 'typed']);
-      should(scriptOf(run.seen[0]?.spec.command ?? [])).containEql('app-server');
+      should((world.records as { channel?: string }[]).map(record => record.channel)).eql([
+        name === 'start' ? 'protocol' : 'typed',
+        'typed',
+      ]);
+      if (name === 'start') should(scriptOf(run.seen[0]?.spec.command ?? [])).containEql('app-server');
       should(run.seen[1]?.spec.command).not.containEql('sh');
     });
   }

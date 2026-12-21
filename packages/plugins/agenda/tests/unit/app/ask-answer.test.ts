@@ -95,6 +95,13 @@ describe('what an ask offers', () => {
     expect(boardOf(machine)).toBe('machine-agenda');
   });
 
+  it('offers no generic answer for an agenda or a topic, even one the machine raised: its own round is the answer', () => {
+    const raised = { from: undefined, about: { kind: 'machine' as const } };
+    expect(labels(full(5, { type: 'agenda', ...raised }))).toEqual([]);
+    expect(labels(full(5, { type: 'topic', ...raised }))).toEqual([]);
+    expect(labels(full(5, { type: 'agenda', from: 'f1' }))).toEqual([]);
+  });
+
   it('names the board an answer goes to: the ferret that raised it, else the ferret it is about, else the machine', () => {
     expect(boardOf(row(1, { from: 'f1' }))).toBe('f1');
     expect(boardOf(row(1, { from: undefined, about: { kind: 'ferret', ref: 'f2' } }))).toBe('f2');

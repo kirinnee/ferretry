@@ -39,6 +39,16 @@ export function itemProviders(hooks: HookInvoker, projects: UsesHandle<ProjectsA
   };
   const proposals = new Map<string, { kind: 'mcp' | 'skills'; id: string }>();
   const runtime: ItemRuntime = {
+    mcpUse: async name => {
+      const provider = mcp().runtime;
+      if (provider.mcpUse === undefined)
+        throw new ApiError(
+          409,
+          'This machine cannot tell who has this server on. Update Ferretry before replacing it.',
+          'registry_not_installable',
+        );
+      return await provider.mcpUse(name);
+    },
     runtimes: async () => await targets().runtimes(),
     profiles: async () => await targets().profiles(),
     storedComponent: async (kind, name) => await runtimeFor(kind).storedComponent(name),
