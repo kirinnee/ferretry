@@ -6,6 +6,7 @@ import {
   type LedgerRecord,
   type ObservedHumanInput,
   parseSessionId,
+  turnFileInstruction,
   type SendEvidence,
   type SendEvidenceReading,
 } from '../../../contract/index.ts';
@@ -53,6 +54,7 @@ function world(proofs?: SendProofGate) {
   const scheduled: number[] = [];
   const retyped: string[] = [];
   const notices: string[] = [];
+  const callbacks: Array<() => void> = [];
   let now = 100;
   let reading: SendEvidenceReading = { readable: true, inputs: [input] };
   let reads = 0;
@@ -108,8 +110,9 @@ function world(proofs?: SendProofGate) {
       fallBackToTyping: async () => undefined,
     },
     scheduler: {
-      schedule: (_id, delay) => {
+      schedule: (_id, delay, callback) => {
         scheduled.push(delay);
+        callbacks.push(callback);
       },
       cancelAll: () => undefined,
     },
@@ -131,6 +134,8 @@ function world(proofs?: SendProofGate) {
     scheduled,
     retyped,
     notices,
+    ports,
+    callbacks,
     now: (ms: number) => {
       now = ms;
     },
@@ -305,4 +310,135 @@ test('passive Tracker projection never changes durable owners, public row identi
   expect(view[2]).toBe(passive);
   expect(tail.passive).toBeUndefined();
   expect(tail.owner).toBe('tail');
+});
+
+test('a scheduled failed ledger read is caught and schedules a later look that can still prove delivery', async () => {
+  const w = world();
+  w.rows.set('a', row('a'));
+  const list = w.ports.ledger.list;
+  Object.assign(w.ports.ledger, {
+    list: async () => {
+      throw new Error('invented disk read failure');
+    },
+  });
+  w.tracker.track(id);
+  w.callbacks[0]!();
+  await Bun.sleep(0);
+  expect(w.rows.get('a')?.fate).toBe('accepted');
+  expect(w.callbacks.length).toBeGreaterThan(1);
+  Object.assign(w.ports.ledger, { list });
+  w.callbacks.at(-1)!();
+  await Bun.sleep(0);
+  expect(w.rows.get('a')?.fate).toBe('delivered');
+  expect(w.retyped).toEqual([]);
+});
+
+test('the boot walk catches one broken ledger and continues to the next ferret', async () => {
+  const w = world();
+  w.rows.set('a', row('a'));
+  const list = w.ports.ledger.list;
+  let reads = 0;
+  Object.assign(w.ports.ledger, {
+    list: async () => {
+      if (++reads === 1) throw new Error('invented first read failure');
+      return await list(id);
+    },
+  });
+  Object.assign(w.ports.roster, { sessions: () => [id, parseSessionId('invented-other')] });
+  const disarm = w.tracker.arm();
+  await Bun.sleep(0);
+  disarm();
+  expect(w.rows.get('a')?.fate).toBe('delivered');
+  expect(reads).toBeGreaterThan(2);
+  expect(w.retyped).toEqual([]);
+});
+
+test('a failed notice acknowledgement retains its durable debt and retries on the next look', async () => {
+  const w = world();
+  w.rows.set(
+    'a',
+    row('a', { owner: 'tail', fate: 'unaccounted', noticesOwed: [{ from: 'invented-peer', sendId: 'a' }] }),
+  );
+  const settle = w.ports.ledger.settle;
+  Object.assign(w.ports.ledger, {
+    settle: async () => {
+      throw new Error('invented notice write failure');
+    },
+  });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')?.noticesOwed).toHaveLength(1);
+  expect(w.scheduled.at(-1)).toBe(10);
+  Object.assign(w.ports.ledger, { settle });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')?.noticesOwed).toBeUndefined();
+});
+
+test('a channel fresh-read failure withholds fallback until a later canonical receipt can be read', async () => {
+  const w = world();
+  w.rows.set('a', row('a', { path: 'channel' }));
+  let reads = 0;
+  let fallbacks = 0;
+  w.read(async () => {
+    if (++reads === 1) return { readable: true, inputs: [] };
+    throw new Error('invented fresh read failure');
+  });
+  Object.assign(w.ports.channel, {
+    fallBackToTyping: async () => {
+      fallbacks += 1;
+    },
+  });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')?.fate).toBe('accepted');
+  expect(fallbacks).toBe(0);
+  w.read(async () => ({ readable: true, inputs: [input] }));
+  await w.tracker.check(id);
+  expect(w.rows.get('a')?.fate).toBe('delivered');
+  expect(fallbacks).toBe(0);
+});
+
+for (const fate of ['accepted', 'unaccounted'] as const)
+  test(`a failed ${fate} pointer Enter keeps its composer claim and never retypes its words`, async () => {
+    const w = world();
+    const pointer = turnFileInstruction('/invented/turn-001.md');
+    w.rows.set(
+      'a',
+      row('a', {
+        fate,
+        path: 'turn-file',
+        matchText: pointer,
+        turn: 1,
+        ...(fate === 'unaccounted' ? { typedNotSent: true } : {}),
+      }),
+    );
+    w.reading({ readable: true, inputs: [] });
+    w.now(4_001);
+    Object.assign(w.ports.terminal, { heldAt: async () => 'composer' });
+    let presses = 0;
+    Object.assign(w.ports.attempts, {
+      resubmit: async () => {
+        presses += 1;
+        throw new Error('invented Enter failure');
+      },
+    });
+    await w.tracker.check(id);
+    expect(presses).toBeGreaterThan(0);
+    expect(w.rows.get('a')?.matchText).toBe(pointer);
+    expect(w.rows.get('a')?.fate).toBe('unaccounted');
+    expect(w.rows.get('a')?.typedNotSent).toBe(true);
+    expect(w.retyped).toEqual([]);
+  });
+
+test('a revive whose final pane read fails remains uncertain and is never relaunched or retyped', async () => {
+  const w = world();
+  w.rows.set('a', row('a', { path: 'revive' }));
+  w.reading({ readable: true, inputs: [] });
+  w.now(100_000);
+  Object.assign(w.ports.terminal, {
+    observe: async () => {
+      throw new Error('invented pane read failure');
+    },
+  });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')).toMatchObject({ fate: 'unaccounted', unaccountedReason: 'revive_unconfirmed' });
+  expect(w.retyped).toEqual([]);
 });
