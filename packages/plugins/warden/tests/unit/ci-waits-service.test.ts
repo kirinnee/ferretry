@@ -700,27 +700,33 @@ describe('a conflict that stops CI', () => {
 
     should(w.typed).have.length(1);
     should(w.typed[0]?.id).equal('worker');
-    should(w.typed[0]?.message).containEql('conflicts with its base branch, and no CI run has been seen for its head');
-    should(w.typed[0]?.message).containEql('\nFrom GitHub: base "main"');
+    should(w.typed[0]?.message).containEql(
+      'may conflict with its base branch, and no CI run has been seen for its head',
+    );
+    should(w.typed[0]?.message).containEql('gh pr view https://github.com/o/r/pull/7');
     should(w.typed[0]?.sendId).match(/^warden-ci-[0-9a-f]{64}$/u);
     should(w.told).eql([]);
     should(w.stored().told).eql([KEY]);
     should(w.types()).eql(['fleet.warden_ci_told']);
   });
 
-  it('should quote the base from the live pull request answer, never the board copy; and leave it out when the answer names none', async () => {
+  it('should name no base branch and no fact that can go stale: a late or stale copy tells the builder to read its pull request itself (r7 A)', async () => {
     const stale = world({ pulls: [pull(7, 'worker', { base: 'stale-board-copy' })], reads: conflicting() });
     const none = world({ reads: { 'pr:7': answer({ mergeState: 'dirty', seen: false }) } });
 
     await stale.look();
     await none.look();
 
-    should(stale.typed[0]?.message).containEql('From GitHub: base "main"');
-    should(stale.typed[0]?.message).not.containEql('stale-board-copy');
-    should(none.typed[0]?.message).containEql(
-      'conflicts with its base branch, and no CI run has been seen for its head',
-    );
-    should(none.typed[0]?.message).not.containEql('From GitHub');
+    for (const told of [stale, none]) {
+      const message = told.typed[0]?.message ?? '';
+      should(message).not.containEql('main');
+      should(message).not.containEql('stale-board-copy');
+      should(message).not.containEql('From GitHub');
+      should(message).containEql('baseRefName');
+      should(message).containEql('Only if it still conflicts');
+      should(message).containEql('If it no longer conflicts, do nothing');
+    }
+    should(stale.typed[0]?.message).equal(none.typed[0]?.message);
   });
 
   it('should not call a conflict one when mergeability is clean or unknown, or when any CI run has been seen, queued ones too', async () => {

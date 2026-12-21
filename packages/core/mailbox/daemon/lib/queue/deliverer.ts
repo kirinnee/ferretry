@@ -78,6 +78,12 @@ export interface QueueDeliveryPorts {
   readonly store: SessionQueueStore;
   /** The queue's own per-session lock, never the send path's: the hand-over takes that one. */
   readonly serial: SerialExecutor;
+  /**
+   * The lock the queue's `cancel` and `edit` take (the SAME instance as the queue service's, or a cancel is never ordered against a
+   * hand-over). A look holds it only for the instant it re-reads the rows it is about to type and marks them `typing`: a row taken
+   * back before that is dropped, and one taken back after it is already handed over, so `cancel` refuses it (`not_waiting`).
+   */
+  readonly rows: SerialExecutor;
   readonly clock: ClockPort;
   /** One pending look per session; scheduling again replaces it. */
   readonly scheduler: SendScheduler;
@@ -383,10 +389,22 @@ export class QueueDeliverer {
     }
     if (members.length < planned.length) return true;
     const delivery: QueueDelivery = { sendId: members[0]?.id ?? '', members };
-    // Every member is `typing` under the delivery's id BEFORE anything is handed over, so a daemon that
-    // dies in between leaves them all to be settled from the one ledger record — or, with none, all back.
-    for (const member of members)
-      await this.move(id, member.id, 'typing', undefined, members.length > 1 ? delivery.sendId : undefined);
+    // THE LAST STEP BEFORE TYPING. Everything above was read from a snapshot, and a cancel or an edit takes no part in this
+    // look's lock: so the rows are read again under the lock those take, and a delivery whose every member is not still waiting,
+    // unchanged, is dropped whole (the next look plans from what is true). Marking them `typing` happens under that same hold,
+    // so a cancel that comes after refuses (`not_waiting`) and one that came before is seen here.
+    const kept = await this.ports.rows.run(id, async () => {
+      const waiting = new Map(
+        (await this.messages(id)).filter(row => row.state === 'queued').map(row => [row.id, row] as const),
+      );
+      if (!members.every(member => waiting.get(member.id)?.revision === member.revision)) return false;
+      // Every member is `typing` under the delivery's id BEFORE anything is handed over, so a daemon that
+      // dies in between leaves them all to be settled from the one ledger record — or, with none, all back.
+      for (const member of members)
+        await this.move(id, member.id, 'typing', undefined, members.length > 1 ? delivery.sendId : undefined);
+      return true;
+    });
+    if (!kept) return true;
     const outcome = await this.ports.transport.handOver(id, delivery).catch(
       (error: unknown): HandOver => ({
         kind: 'failed',

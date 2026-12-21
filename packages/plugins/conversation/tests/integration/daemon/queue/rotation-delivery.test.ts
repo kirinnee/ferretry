@@ -67,6 +67,7 @@ function world(rotateEvents: number) {
     {
       store,
       serial,
+      rows: serial,
       clock,
       scheduler: { schedule: () => undefined, cancelAll: () => undefined },
       view: async (): Promise<DeliveryView> => ({

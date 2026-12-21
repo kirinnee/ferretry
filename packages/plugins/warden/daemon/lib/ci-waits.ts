@@ -24,7 +24,6 @@
 import { createHash } from 'node:crypto';
 import type { CiCheckTiming, CiRunsRead } from '@ferretry/plugin-pulls/contract';
 import { leadOf } from './lead.ts';
-import { githubText } from './lead-report.ts';
 import type { WardenSessionView } from './types.ts';
 
 /** The key the samples and the told episodes are kept under in the Warden's state file. */
@@ -210,20 +209,23 @@ export function conflictKey(
 }
 
 /**
- * Whether a read says THAT head of the pull request still conflicts with CI not begun, against the base the notice quoted;
+ * Whether a read says THAT head of the pull request still conflicts with CI not begun, against the base the episode was told with (a lead's report; the builder's notice names none);
  * another head, another base, or any other answer, is no.
  */
 export const conflictStands = (read: CiRunsRead, sha: string, base: string | undefined): boolean =>
   read.kind === 'read' && read.sha === sha && read.pull?.base === base && conflicting(read);
 
 /**
- * What the ferret holding a conflicting pull request is typed. The branch name is GitHub's, so it stands on a line of its own,
- * quoted and cut, apart from the Warden's words.
+ * What the ferret holding a conflicting pull request is typed. It states NO fact that can go stale (no base branch, no head): a
+ * notice can be typed late, after the base was retargeted or the builder already fixed it, and a copy that names a base would
+ * send the builder to merge the wrong one. So it says what to do with what the pull request says NOW: read its current base,
+ * and merge that only if it still conflicts. Nothing here comes from GitHub but the pull request's own address.
  */
-export const conflictNotice = (url: string, base: string | undefined): string =>
-  `Warden notice: your pull request ${url} conflicts with its base branch, and no CI run has been seen for its head. ` +
-  'Merge the base into your branch, resolve the conflicts and push; CI starts once you do. No reply is needed.' +
-  (base === undefined ? '' : `\nFrom GitHub: base ${githubText(base)}`);
+export const conflictNotice = (url: string): string =>
+  `Warden notice: your pull request ${url} may conflict with its base branch, and no CI run has been seen for its head. ` +
+  `First read the pull request as it is now: gh pr view ${url} --json baseRefName,mergeable,mergeStateStatus. ` +
+  'Only if it still conflicts, merge the base branch it names there into your branch, resolve the conflicts and push; ' +
+  'CI starts once you do. If it no longer conflicts, do nothing. No reply is needed.';
 
 /** The id a Warden message is stored under for one episode: a restart or a retry finds the same one, never a second. */
 export const ciSendId = (key: string): string => `warden-ci-${createHash('sha256').update(key).digest('hex')}`;

@@ -63,15 +63,17 @@ class Daemon {
 
   constructor(disk: Disk, death: Death = 'none', from?: number) {
     if (from !== undefined) void this.clock.advance(from - this.clock.nowMs());
+    const rows = new KeyedSerialExecutor();
     const queue = new SessionQueueService({
       store: disk.store,
       clock: { now: () => this.clock.now() },
-      serial: new KeyedSerialExecutor(),
+      serial: rows,
     });
     const never = async (): Promise<never> => await new Promise<never>(() => undefined);
     this.deliverer = new QueueDeliverer({
       store: disk.store,
       serial: new KeyedSerialExecutor(),
+      rows,
       clock: { now: () => this.clock.now() },
       scheduler: new ClockSendScheduler(this.clock),
       view: async id =>

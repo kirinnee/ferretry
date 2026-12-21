@@ -190,7 +190,7 @@ export class WardenCiWaits {
     const base = answer.pull?.base;
     if (running) {
       if (!mayNudge) return false;
-      const sent = await this.ports.builder(pull.holder, conflictNotice(pull.url, base), ciSendId(key));
+      const sent = await this.ports.builder(pull.holder, conflictNotice(pull.url), ciSendId(key));
       if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
       // `unsure`: it may still land and could not be taken back, so the episode stays written down and is never sent twice.
       if (sent === 'unsure') this.ports.journal.record('fleet.warden_ci_unconfirmed', facts);

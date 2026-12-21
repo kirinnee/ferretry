@@ -81,6 +81,8 @@ class World {
   onRecheck: () => void = () => undefined;
   /** Runs on every ledger read, so a test can act in the middle of a look. */
   onFate: () => void = () => undefined;
+  /** Runs on every screen read, so a test can act between the look reading the queue and typing from it. */
+  onView: () => void = () => undefined;
   /** The settings the deliverer reads on every look; a test narrows them with Object.assign. */
   readonly settings: { -readonly [K in keyof QueueDeliverySettings]: QueueDeliverySettings[K] } = {
     ...defaultQueueDeliverySettings,
@@ -96,9 +98,11 @@ class World {
           append: async (_id, event) => void this.log.push(event),
         },
         serial: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
+        rows: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
         clock: { now: () => new Date(this.nowMs).toISOString() as Instant },
         scheduler: { schedule: (_id, delayMs) => void this.scheduled.push(delayMs), cancelAll: () => undefined },
         view: async (): Promise<DeliveryView> => {
+          this.onView();
           if (this.pane === 'unreadable') throw new Error('capture failed');
           return { target: this.target, pane: this.pane, launching: this.launching };
         },
@@ -716,6 +720,7 @@ describe('handing over a queue', () => {
     const failing = new QueueDeliverer({
       store: { messages: async () => Promise.reject(new Error('disk')), append: async () => undefined },
       serial: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
+      rows: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
       clock: { now: () => new Date(T0).toISOString() as Instant },
       scheduler: { schedule: () => undefined, cancelAll: () => undefined },
       view: async () => ({ target: world.target, pane: pane(), launching: false }),
@@ -730,6 +735,57 @@ describe('handing over a queue', () => {
     });
 
     await failing.arm();
+  });
+  it('should type nothing of a message taken back after the look read it and before it was marked typing (r7 #2)', async () => {
+    const world = new World(message('notice', 'agent', 0));
+    // The cancel lands while the look holds its snapshot of the queue (the screen read is the gap).
+    world.onView = () => {
+      world.onView = () => undefined;
+      world.log.push({
+        v: 1,
+        kind: 'moved',
+        at: new Date(T0).toISOString() as Instant,
+        id: 'notice',
+        state: 'cancelled',
+      });
+    };
+
+    await world.deliverer.enqueued(ID);
+
+    should(world.handed).be.empty();
+    should(world.state('notice')?.state).equal('cancelled');
+  });
+
+  it('should drop only the member taken back and type the rest on the next try', async () => {
+    const world = new World(message('a', 'agent', 0), message('b', 'human', 1));
+    world.onView = () => {
+      world.onView = () => undefined;
+      world.log.push({ v: 1, kind: 'moved', at: new Date(T0).toISOString() as Instant, id: 'b', state: 'cancelled' });
+    };
+
+    await world.deliverer.enqueued(ID);
+
+    should(world.handed).eql(['a']);
+    should(world.state('b')?.state).equal('cancelled');
+  });
+
+  it('should not type the old words of a message edited after the look read it', async () => {
+    const world = new World(message('notice', 'agent', 0));
+    world.onView = () => {
+      world.onView = () => undefined;
+      world.log.push({
+        v: 1,
+        kind: 'edited',
+        at: new Date(T0).toISOString() as Instant,
+        id: 'notice',
+        text: 'new words',
+        revision: 2,
+      });
+    };
+
+    await world.deliverer.enqueued(ID);
+
+    should(world.deliveries.map(entry => entry.delivery.members.map(member => member.text))).eql([['new words']]);
   });
 });
 

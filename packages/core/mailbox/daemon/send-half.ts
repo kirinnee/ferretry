@@ -92,7 +92,7 @@ import { harnessSendTerminal } from './send-terminal.ts';
 import { harnessFamily, hasClaudeChannel } from '../contract/index.ts';
 import { KeyedSerialExecutor } from '../contract/index.ts';
 import { parseSessionId, type SessionId, tryParseSessionId } from '../contract/index.ts';
-import type { ClockPort } from '../contract/index.ts';
+import type { ClockPort, SerialExecutor } from '../contract/index.ts';
 import type { SessionView } from '../contract/index.ts';
 import { handoffReader } from './handoff.ts';
 import { ferretryAuthor } from './lib/ferretry-author.ts';
@@ -171,6 +171,8 @@ export interface SendHalfDeps {
   readonly queue: Pick<SessionQueue, 'list' | 'edit' | 'cancel' | 'enqueue'>;
   /** The queue's log, as the deliverer reads and writes it (the one that announces a change). */
   readonly queueStore: SessionQueueStore;
+  /** The lock the queue's cancel and edit take: the deliverer re-reads its rows under it before typing (a fresh one when none is given, as in a test that cancels nothing). */
+  readonly queueRows?: SerialExecutor;
   readonly ledger: SendLedger;
   readonly channel: SendChannel;
   readonly attachments?: AttachmentSource;
@@ -1331,6 +1333,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       store: deps.queueStore,
       // The queue's own lock, never the ferret's send lane: the hand-over takes that one.
       serial: new KeyedSerialExecutor(),
+      rows: deps.queueRows ?? new KeyedSerialExecutor(),
       clock,
       // One pending look per ferret, on its own scheduler: the tracker's keeps its own one pending look per ferret.
       scheduler: new ClockSendScheduler(kernel.clock),
