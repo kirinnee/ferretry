@@ -174,7 +174,7 @@ describe('finding the keychain', () => {
             entered();
             await held;
           }
-          return { ...json({ kind: first ? 'service-absent' : 'empty' }), signal: null };
+          return { ...json({ kind: first ? 'service-absent' : 'empty' }), signal: null, stderr: '' };
         },
       },
       daemonId: 'overlapping-doctor',
