@@ -66,3 +66,10 @@ describe('secure browser mode', () => {
     should(tabs.pages.some(page => page.incognito === true)).be.false();
   });
 });
+
+it('gives an explicit incognito proof window a fresh context even for a secure ferret', async () => {
+  const { tabs, service } = harness();
+  await service.openPage('secure', 'existing');
+  await service.openPage('secure', 'proof', { incognito: true });
+  should(tabs.contexts).eql(['secure', undefined]);
+});

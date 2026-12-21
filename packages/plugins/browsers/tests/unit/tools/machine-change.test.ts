@@ -456,3 +456,51 @@ describe('a page that breaks under the machine', () => {
     should(w.leases).eql(['begin', 'release']);
   });
 });
+
+describe('password change security regressions', () => {
+  it('leaves a public or error landing pending after password submission', async () => {
+    const w = site([[LOGIN, HOME]]);
+    should((await machineVerify(w.ports, verifyAsk())).status).equal('stopped');
+  });
+  it('never verifies a username-only step that lands on a clear public page', async () => {
+    const user = facts(HOST, {
+      login: true,
+      fields: [{ selector: '#user', role: 'username' }],
+      step: { kind: 'username', fields: [{ selector: '#user', role: 'username' }] },
+    });
+    const w = site([[user, HOME]]);
+    should((await machineVerify(w.ports, verifyAsk())).status).equal('stopped');
+    should(w.typed.some(value => value.text === NEW)).be.false();
+  });
+  it('refuses a change form without proof of the approved signed-in account', async () => {
+    const w = site([[FORM]]);
+    should((await machineChange(w.ports, ask(values()))).status).equal('stopped');
+    should(w.typed).eql([]);
+  });
+  it('stops entirely after an off-origin redirect instead of opening a fallback', async () => {
+    const w = site([[facts('evil.example', { change: FORM.change })], [FORM]]);
+    await machineChange(w.ports, { ...ask(values()), fallback: URL_OK });
+    should(w.opened).have.length(1);
+    should(w.typed).eql([]);
+  });
+  it('refuses a re-observed form from a different document', async () => {
+    let wrote = false;
+    const a = {
+      observe: async () => ({
+        ok: true,
+        facts: { kind: 'page', origin: 'https://site.example', navigationId: 'replacement', fields: [] },
+      }),
+      type: async () => {
+        wrote = true;
+        return 'typed';
+      },
+    };
+    const page = changePageOf({
+      browser: {} as never,
+      act: (async () => ({ ok: true })) as never,
+      adapter: a as never,
+    })({ ferret: 'f1', page: 'win0', identity: 'work', host: HOST, url: URL_OK }, {} as RecoveryControl);
+    should(await page.type(snapshot(FORM), [{ selector: '#new', text: NEW }], true)).equal('refused');
+    should(wrote).be.false();
+  });
+});

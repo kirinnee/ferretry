@@ -383,3 +383,49 @@ describe('the words a ferret reads', () => {
     should(changePasswordWords({ status: 'waiting', request: 'A7' as never })).match(/request A7/u);
   });
 });
+
+describe('approval use is live', () => {
+  it('rechecks Never when an open approval is answered', async () => {
+    const options = { switchOf: 'ask-first' as 'ask-first' | 'never' };
+    const w = world(options);
+    await w.service.ask('f', 'GitHub work');
+    options.switchOf = 'never';
+    await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
+    await settle(() => w.told.length > 0);
+    should(w.calls.change).eql([]);
+    should(w.pending).eql([]);
+  });
+  it('rechecks the eligible host when an open approval is answered', async () => {
+    const list = listing();
+    const w = world({ list });
+    await w.service.ask('f', 'GitHub work');
+    (list.signIns as unknown[]).splice(0);
+    await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
+    await settle(() => w.told.length > 0);
+    should(w.calls.change).eql([]);
+  });
+  it('refuses another attempt while a potentially working password is pending', async () => {
+    const w = world({ verify: async () => ({ status: 'stopped', step: 'password', why: 'ambiguous', typed: true }) });
+    await w.service.start('f', 'GitHub work');
+    await settle(() => w.audited.length > 0);
+    const first = w.state.pending;
+    should((await w.service.start('f', 'GitHub work')).status).equal('stopped');
+    should(w.pending).have.length(1);
+    should(w.state.pending).equal(first);
+  });
+  it('rechecks Never before releasing the current or newly made password', async () => {
+    const options: Parameters<typeof world>[0] = {
+      switchOf: 'ask-first',
+      change: async values => {
+        options.switchOf = 'never';
+        should(await values.current()).be.undefined();
+        should(await values.next(undefined)).be.undefined();
+        return { status: 'stopped', step: 'password', why: 'revoked', typed: false };
+      },
+    };
+    const w = world(options);
+    await w.service.start('f', 'GitHub work');
+    await settle(() => w.audited.length > 0);
+    should(w.pending).eql([]);
+  });
+});

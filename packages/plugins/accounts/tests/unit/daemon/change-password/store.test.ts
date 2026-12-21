@@ -55,16 +55,18 @@ describe('a pending password', () => {
     should(new Set(await w.entries())).eql(new Set(sealedNamesOf(record)));
   });
 
-  it('should replace an earlier pending one and sweep its seal', async () => {
+  it('should refuse replacement of an unresolved pending password and preserve its seal', async () => {
     const w = world();
     await account(w);
     await w.directory.beginPending('GITHUB', 'github.com', 'first-pending-pw-1');
     const first = w.index.accounts.accounts.GITHUB?.pendingPassword?.seal;
-    await w.directory.beginPending('GITHUB', 'github.com', 'second-pending-pw-2');
+    should(await w.directory.beginPending('GITHUB', 'github.com', 'second-pending-pw-2').catch(() => 'refused')).equal(
+      'refused',
+    );
     const second = w.index.accounts.accounts.GITHUB?.pendingPassword?.seal;
-    should(second).not.equal(first);
-    should(await w.entries()).not.containEql(first as string);
-    should(await w.vault.passwordFor('GITHUB', 'pending')).equal('second-pending-pw-2');
+    should(second).equal(first);
+    should(await w.entries()).containEql(first as string);
+    should(await w.vault.passwordFor('GITHUB', 'pending')).equal('first-pending-pw-1');
   });
 
   it('should be masked under a generic name that holds no account handle', async () => {
@@ -142,4 +144,15 @@ describe('a pending password', () => {
     await w.directory.setChangeUrl('GITHUB', null);
     should(w.index.accounts.accounts.GITHUB?.changeUrl).be.undefined();
   });
+});
+
+it('protects unresolved pending passwords on both sides of a merge', async () => {
+  for (const pending of ['GITHUB', 'OTHER']) {
+    const w = world();
+    await account(w);
+    await w.directory.putAccount('OTHER', { label: 'Other' });
+    await w.directory.beginPending(pending, 'github.com', 'unresolved-password-1');
+    should(await w.directory.merge('GITHUB', 'OTHER').catch(() => 'refused')).equal('refused');
+    should(await w.vault.passwordFor(pending, 'pending')).equal('unresolved-password-1');
+  }
 });
