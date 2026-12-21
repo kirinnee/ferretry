@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { GrantAgents } from '../../../daemon/lib/ssh-keys/grant-agents.ts';
-import type { SshGrantLease } from '../../../daemon/lib/ssh-keys/grants.ts';
+import { SshGrants, type SshGrantLease } from '../../../daemon/lib/ssh-keys/grants.ts';
 import { aHostKey } from './world.ts';
 
 const lease: SshGrantLease = {
@@ -97,6 +97,61 @@ const get = (w: ReturnType<typeof world>, grant = lease) =>
   w.agents.forGrant(grant, server, 'ssh-ed25519 public', async () => 'private');
 
 describe('one destination-constrained agent per live SSH grant', () => {
+  test.each(['load-failed', 'agent-exited', 'start-failed'])(
+    '%s invalidates only its lease, so the next request asks again',
+    async failure => {
+      let next = 0;
+      const open = new Set<string>();
+      const grants = new SshGrants({
+        nowMs: () => 0,
+        asks: {
+          raise: async () => {
+            const id = `ask-${String(next++)}`;
+            open.add(id);
+            return { ok: true, id };
+          },
+          read: async id => (open.has(id) ? { revision: 1, raisedAt: 'now' } : undefined),
+          close: async id => {
+            open.delete(id);
+          },
+          closeIfRevision: async id => open.delete(id),
+        },
+      });
+      const need = { ferret: lease.ferret, account: lease.account, server: lease.server, target: 'deploy@box.example' };
+      await grants.need(need);
+      await grants.answer('ask-0', 1, true);
+      const first = grants.lease(need);
+      if (first === undefined) throw new Error('missing approved lease');
+      let fail = true;
+      const w = world({
+        invalidate: ended => grants.invalidate(ended),
+        isLive: held => grants.isLive(held),
+        program: async () => {
+          if (fail && failure === 'start-failed') throw new Error('temporary executable failure');
+          return '/usr/bin/ssh-agent';
+        },
+        load: async (_socket, _pid, read) => {
+          if (fail && failure === 'load-failed') throw new Error('temporary load failure');
+          expect(await read()).toBe('private');
+        },
+      });
+      if (failure === 'agent-exited') {
+        await get(w, first);
+        w.exited(10);
+        await Promise.resolve();
+      } else await expect(get(w, first)).rejects.toThrow('verified destination-constrained');
+      expect(grants.isLive(first)).toBe(false);
+      expect(await grants.need(need)).toMatchObject({ kind: 'asked', ask: 'ask-1' });
+      fail = false;
+      expect(await grants.answer('ask-1', 1, true)).toBe('granted');
+      const fresh = grants.lease(need);
+      if (fresh === undefined) throw new Error('missing fresh approved lease');
+      expect(fresh.id).not.toBe(first.id);
+      await expect(get(w, fresh)).resolves.toMatchObject({ socket: expect.stringContaining('agent.sock') });
+      await w.agents.stopAll();
+    },
+  );
+
   test('an unreadable child exit and an already-ended process still release the grant and its folder', async () => {
     const w = world({ exitReject: true, killError: true });
     await get(w);

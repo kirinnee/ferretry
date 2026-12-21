@@ -32,6 +32,26 @@ function fakeAsks(options: { refuse?: boolean } = {}) {
 const need = { ferret: 'ferret-a', account: 'DEPLOY', server: 'ss_00000001', target: 'deploy@box' };
 
 describe('the Ask-first yes for an SSH key', () => {
+  test('invalidating an old failed lease cannot remove a newer approval or another ferret’s approval', async () => {
+    const f = fakeAsks();
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
+    await grants.need(need);
+    await grants.answer('ask-0', 1, true);
+    const first = grants.lease(need);
+    if (first === undefined) throw new Error('missing approved lease');
+    grants.invalidate(first);
+    await grants.need(need);
+    await grants.answer('ask-1', 1, true);
+    const fresh = grants.lease(need);
+    const other = { ...need, ferret: 'ferret-b' };
+    await grants.need(other);
+    await grants.answer('ask-2', 1, true);
+    grants.invalidate(first);
+    expect(grants.lease(need)).toBe(fresh);
+    expect(await grants.need(need)).toEqual({ kind: 'clear' });
+    expect(await grants.need(other)).toEqual({ kind: 'clear' });
+  });
+
   test('the first ask raises one card that names the target and never the account; a repeat finds the same card', async () => {
     const f = fakeAsks();
     const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
