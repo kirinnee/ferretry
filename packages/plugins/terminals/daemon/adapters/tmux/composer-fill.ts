@@ -331,6 +331,7 @@ export async function fillComposerLanding(
   settings: ComposerFillSettings,
   session: string,
   text: string,
+  beforeWrite?: () => Promise<void>,
 ): Promise<ComposerLanding> {
   const paste = composerTransport(text) === 'paste';
   let typings = 0;
@@ -357,6 +358,7 @@ export async function fillComposerLanding(
         `the composer of tmux session ${session} could not be read to prove it empty; nothing was typed`,
       );
     }
+    if (typings === 0) await beforeWrite?.();
     if (paste) await tmux.paste(session, text);
     else await tmux.sendLiteral(session, text);
     typings += 1;

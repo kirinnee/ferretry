@@ -4,9 +4,13 @@ import type {
   RemovedWorktree,
   WorktreeRemovalDecision,
 } from '../worktrees.ts';
+import type { FerretId } from '@ferretry/kernel/contract';
+import type { TrashPathsAnswer } from '../trash.ts';
 
 /** Worktree lifecycle through the same service as the HTTP routes; grants belong to the caller. */
 export interface WorktreesApi {
+  /** Internal port: HTTP supplies the ferret from its session credential, never a request field. */
+  trashPaths?(ferret: FerretId, paths: readonly string[]): Promise<TrashPathsAnswer>;
   /** Read-only: never settles registry intents or changes a checkout. Missing evidence refuses removal. */
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   /** Re-proves identity and occupancy through the existing managed/adopted removal path. */

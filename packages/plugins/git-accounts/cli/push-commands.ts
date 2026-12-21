@@ -17,18 +17,24 @@ export type PushScan =
   /** The list is complete and names none of the protected refs: send these `bytes` (the list through its flush), then the rest. */
   | { readonly kind: 'clear'; readonly bytes: number }
   /**
-   * The list names a protected ref (`ref`), could not be read (`ref` absent), or, when only new branches may be created,
-   * changes or deletes a ref that already exists (`existing`): nothing is sent.
+   * The list names a protected ref (`change`), could not be read (neither), or, when only new branches may be created,
+   * changes or deletes a ref that already exists (`ref`, `existing`): nothing is sent.
    */
-  | { readonly kind: 'refused'; readonly ref?: string; readonly existing?: true };
+  | { readonly kind: 'refused'; readonly change?: RefChange; readonly ref?: string; readonly existing?: true };
+
+/** One command of a push: which ref, and the commits it moves between. */
+export interface RefChange {
+  readonly ref: string;
+  readonly from: string;
+  readonly to: string;
+}
 
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const ZERO = /^0+$/u;
 const decoder = new TextDecoder('utf-8', { fatal: false });
 
-/** One command of the list: the ref it names, and whether it creates that ref: no old id (all zeros) AND a new one. Both zero is a delete to git, not a create. */
-interface Named {
-  readonly ref: string;
+/** One command of the list: the change it makes, and whether it creates its ref: no old id (all zeros) AND a new one. Both zero is a delete to git, not a create. */
+interface Named extends RefChange {
   readonly creates: boolean;
 }
 
@@ -41,7 +47,9 @@ function refOf(payload: string): Named | undefined | null {
   if (oldOid === undefined || newOid === undefined || !OID.test(oldOid) || !OID.test(newOid) || name.length === 0)
     return null;
   // A ref name never holds a space, so more than one word is not a command this knows.
-  return name.length === 1 ? { ref: name[0] as string, creates: ZERO.test(oldOid) && !ZERO.test(newOid) } : null;
+  return name.length === 1
+    ? { ref: name[0] as string, from: oldOid, to: newOid, creates: ZERO.test(oldOid) && !ZERO.test(newOid) }
+    : null;
 }
 
 /**
@@ -68,7 +76,8 @@ export function scanPushCommands(bytes: Uint8Array, protect: ReadonlySet<string>
     const named = refOf(payload);
     if (named === null) return { kind: 'refused' };
     if (named === undefined) continue;
-    if (protect.has(named.ref)) return { kind: 'refused', ref: named.ref };
-    if (createOnly && !named.creates) return { kind: 'refused', ref: named.ref, existing: true };
+    const { creates, ...change } = named;
+    if (protect.has(change.ref)) return { kind: 'refused', change };
+    if (createOnly && !creates) return { kind: 'refused', ref: change.ref, existing: true };
   }
 }

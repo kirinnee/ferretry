@@ -456,12 +456,14 @@ export class RoundStore {
   }
 
   /** Every role whose ferret was not yet seen ended, oldest first, with the project of the run it belongs to. */
-  async unendedRoles(): Promise<readonly (RoleRecord & { readonly project: string })[]> {
+  async unendedRoles(): Promise<readonly (RoleRecord & { readonly project: string; readonly open: number })[]> {
     return unwrap(
-      await this.db.page<RoleRecord & { readonly project: string }>(
+      await this.db.page<RoleRecord & { readonly project: string; readonly open: number }>(
         `SELECT r.task AS task, r.round AS round, r.ferret AS ferret, r.role AS role, r.lead AS lead,
-                  r.started_at AS startedAt, r.generation AS generation, r.slot AS slot, r.visit AS visit, p.project AS project
+                  r.started_at AS startedAt, r.generation AS generation, r.slot AS slot, r.visit AS visit, p.project AS project,
+                  (d.ended_at IS NULL) AS open
              FROM round_roles r JOIN round_runs p ON p.task = r.task
+             LEFT JOIN rounds d ON d.task = r.task AND d.n = r.round
              WHERE r.ended_at IS NULL ORDER BY r.started_at LIMIT ?`,
         [UNENDED_ROLES_MAX],
       ),

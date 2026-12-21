@@ -118,3 +118,21 @@ describe('the work units read on board.sqlite', () => {
     should((await (await world([])).read()).units).eql([]);
   });
 });
+
+it('answers the readable units with a quarantine notice when a closed proven bridge is unreadable', async () => {
+  // Arrange: the broken bridge is outside the open board but belongs to W2's authoritative eligible set.
+  const { rig, read } = await world([
+    task('F1', 'proven', { files: ['a.ts', 'b.ts'] }),
+    task('F2', 'work', { files: ['a.ts'] }),
+    task('F3', 'work', { files: ['b.ts'] }),
+  ]);
+  await rig.db.mutate({
+    request: { caller: 'self', requestId: 'damage-bridge', digest: 'damage-bridge', result: 'null' },
+    statements: [{ sql: "UPDATE tasks SET body = '{}' WHERE id = 'F1'" }],
+  });
+
+  // Act / Assert
+  const report = await read();
+  should(report.unreadable).deepEqual(['F1']);
+  should(report.units.map(unit => unit.tasks)).deepEqual([['F2'], ['F3']]);
+});

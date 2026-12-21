@@ -262,6 +262,10 @@ export const fakePort = (
     start: async () => {
       throw new Error('start was not expected');
     },
+    specState: async () => null,
+    approveSpec: async () => {
+      throw new Error('approveSpec was not expected');
+    },
     ...rest,
   };
   return Object.assign(port, { calls });

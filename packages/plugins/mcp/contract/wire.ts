@@ -16,6 +16,8 @@ import { HarnessKeySchema, RecordedHarnessKeySchema } from '@ferretry/core-ferre
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
 import { McpApproveTrustSchema, McpTrustScopeSchema } from './trust-wire.ts';
 import { McpWrapperStatusSchema } from './wrapper.ts';
+import { InstalledFromSchema } from './installed-from.ts';
+export { InstalledFromSchema } from './installed-from.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -112,6 +114,8 @@ export const McpOAuthSignedOutSchema = z.strictObject({
   component: z.string().min(1).max(256),
   removed: z.boolean(),
   revoked: z.boolean(),
+  /** Said only when the server's old wrapper could not be confirmed ended in time (it keeps being ended). */
+  note: z.string().min(1).max(300).optional(),
 });
 export type McpOAuthSignedOut = z.infer<typeof McpOAuthSignedOutSchema>;
 
@@ -521,19 +525,6 @@ export const McpOAuthClientSchema = z.strictObject({
     )
     .optional(),
   callbackPort: z.number().int().min(1024).max(65535).optional(),
-});
-
-/** Where an item came from, as this machine VERIFIED it (a catalog install). Provenance only. */
-export const InstalledFromSchema = z.strictObject({
-  publisher: NonEmptyString,
-  publisherName: NonEmptyString,
-  registryId: NonEmptyString,
-  registryName: NonEmptyString,
-  itemId: NonEmptyString,
-  kind: z.enum(['skill', 'mcp']),
-  name: NonEmptyString,
-  version: z.number().int().min(1),
-  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
 });
 
 const isLoopbackHost = (host: string): boolean =>

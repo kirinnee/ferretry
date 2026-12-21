@@ -8,6 +8,7 @@ import {
   type FerretHarness,
   type FerretId,
   type FormKey,
+  type FormKeyOnly,
   type PickerKey,
   type HarnessDeliveryFailure,
   type HarnessFile,
@@ -34,7 +35,10 @@ import {
 } from '../../../contract/index.ts';
 import { isFileBackedQueue, queuedMessageInstruction } from '../protocol/turn-handoff.ts';
 import type { FerretRegistry } from '../registry/registry.ts';
+import { paneIdentityKey } from '../moves/pane-identity.ts';
 import type { FerretsPorts } from './service.ts';
+import type { FormKeyGuard } from './form-key-only.ts';
+import { formKeyOnly } from './form-key-only.ts';
 
 /** The optional Auto check is a fact of the installed harness member, never a list of harness names. */
 export function harnessFacts(harness: Harness | undefined): Harness['facts'] | undefined {
@@ -54,7 +58,8 @@ export interface HarnessFacadeDeps {
   readonly registry: Pick<FerretRegistry, 'get'>;
   /** Throws a 403 when a ferret caller is neither the target nor its lead or helper (a person is never refused). */
   readonly requireMayTouch: (caller: FerretId | undefined, target: FerretId) => void;
-  readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered'>;
+  readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered' | 'after'>;
+  readonly keyGuard?: FormKeyGuard;
 }
 
 /**
@@ -109,7 +114,7 @@ function harnessDeliveryFailure(failure: RunnerDeliveryFailure): HarnessDelivery
  * its helpers (the same rule as stop and resume): a refusal is a 403, and an unknown ferret answers `undefined`.
  */
 export async function openHarness(
-  { registry, ports, requireMayTouch }: HarnessFacadeDeps,
+  { registry, ports, keyGuard, requireMayTouch }: HarnessFacadeDeps,
   ferret: FerretId,
   caller?: FerretId,
 ): Promise<FerretHarness | undefined> {
@@ -187,6 +192,16 @@ export async function openHarness(
   const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
   const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
+    ...(ports.runner(ferret)?.identify === undefined
+      ? {}
+      : {
+          processIdentity: async () => {
+            const found = pane();
+            if (!found.ok) return undefined;
+            const { runner, handle } = found.value;
+            return paneIdentityKey(await runner.identify?.(handle, ferret).catch(() => undefined));
+          },
+        }),
     sendProtocol: async text => {
       if (nativeCommand(text))
         return { outcome: 'unavailable', reason: 'native slash commands belong to the terminal' };
@@ -407,6 +422,12 @@ export async function openHarness(
       return ok(await runner.answerRequest(handle, requestId, answer, ferret));
     },
     form: {
+      ...(keyGuard === undefined
+        ? {}
+        : {
+            keyOnly: (key: FormKey, only: FormKeyOnly) =>
+              formKeyOnly({ registry, ports, requireMayTouch }, keyGuard, ferret, key, only, written),
+          }),
       capture: async (): Promise<Result<RunnerFormCapture, HarnessRefusal>> => {
         const found = pane();
         if (!found.ok) return found;

@@ -34,7 +34,12 @@ function world(options: { readonly hold?: 'delivered'; readonly fail?: 'delivere
       return await (real.write as (...args: unknown[]) => Promise<unknown>)(file, value, name);
     }) as StatePort['write'],
   };
-  const journal = () => new InputStateJournal(port, async () => CARD);
+  const journal = () =>
+    new InputStateJournal(
+      port,
+      async () => CARD,
+      () => new Date(0).toISOString(),
+    );
   /** A service over the SAME folder: the first is the daemon that ran, the next is the daemon after a restart. */
   const boot = () => inputRequestService({ journal: journal() });
   return { folder, boot, release };

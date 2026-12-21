@@ -49,22 +49,25 @@ An org may also restrict classic tokens by policy; then only an org owner can al
   A ferret's `gh pr merge` for a later repo's PR is refused, with a sentence naming the earlier open PR, whatever consent it
   holds (Pulls asks Board's merge gate). The owner's Merge bar shows the wait and asks "Merge anyway?"; only the person may
   go on, and the audit line says the order was overridden. If Pulls is off nothing here knows the order (a declared gap).
-- **A push to the default branch is a merge with no pull request**, so it needs the same owner grant. For a set-up project
+- **A ferret merges only what the judge passed on that exact head, and only on the owner's word**: the pull request's topic
+  runs on its own, or he says yes to that merge. His yes never replaces the judge's pass. The rule is `daemon/lib/merge-grant`; the whole order is in docs/secrets.md.
+- **A push to the default branch is a merge with no pull request**, so no topic covers it: he is asked about that push. For a set-up project
   the push check tells the `fy git-ssh` helper which refs a ferret may not change (the repository's default branch as
-  GitHub names it). The helper reads the command list git sends first, before ssh sends a byte, and ends a push that names
-  one: nothing reaches GitHub. A command list it cannot read is refused too, and so is `git push --signed` (a signed push
-  carries a certificate the helper does not read), always. A lead holding the owner's merge grant is told nothing to protect.
+  GitHub names it). The helper reads the command list git sends first, before ssh sends a byte; for a push that names it,
+  the helper asks the daemon (`ssh/ask`), and without the owner's yes to those commits it ends the push: nothing reaches
+  GitHub. The push does not wait: push again once he has answered. A command list it cannot read is refused too, and so is
+  `git push --signed` (a signed push carries a certificate the helper does not read), always.
   - **The default branch is read fast and kept.** The read waits 3 seconds, and an answer is kept 3 minutes per repository
     and account (simultaneous pushes share one read). A default branch renamed on GitHub is protected under its new name
     from the next read, up to 3 minutes later; until then the old name stays protected.
   - **When GitHub cannot say, a push may only create branches.** A read that fails or runs out of time lets a ferret's push
-    without the grant go on only if every command creates a ref (its old id is all zeros and its new one is not): a new branch cannot be the
+    go on only if every command creates a ref (its old id is all zeros and its new one is not): a new branch cannot be the
     current default. An update or a delete of an existing ref is ended with a sentence. A 401, 403 or 404 is permanent (the
     token expired or cannot see the repository), so that sentence says to reconnect the account; any other failure says to
     try again. Nothing is guessed (guessing main, master, trunk and develop left a repository with another default open).
-    Fetches and a granted lead's pushes are not affected. Like the repository fence, this is the one
-    place the check can stand; it is not a defence against a ferret that runs ssh itself with the project's agent socket. The
-    repository's own branch protection is the second lock.
+    Fetches are not affected. Like the repository fence, this is the one place the check can stand; it is not a defence
+    against a ferret that runs ssh itself with the project's agent socket. The repository's own branch protection is the
+    second lock.
 
 ## Never
 
