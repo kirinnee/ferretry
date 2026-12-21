@@ -1,3 +1,4 @@
+import { withGuardedRestart } from './sweep-harness.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { MAX_AGENDA_DETAIL_LENGTH } from '../../daemon/lib/protocol.ts';
@@ -542,6 +543,7 @@ describe('a ferret the Warden starts again', () => {
       board: boardPort(boardOf(), { s1: task }),
     });
 
+    withGuardedRestart(subject);
     // Act
     await subject.service.run({ force: false });
 

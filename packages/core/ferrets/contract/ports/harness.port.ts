@@ -104,6 +104,8 @@ export interface FormKeyOnly {
    * If a caller breaks that rule, the deadline releases the lane; its late answer never presses a key.
    */
   readonly confirm: () => Promise<boolean>;
+  /** An unattended Escape uses the runner's existing final prompt/question refusal. Unsupported runners must refuse. */
+  readonly refuseOverPrompt?: true;
 }
 
 export type HarnessKeyOnlyFailure =
