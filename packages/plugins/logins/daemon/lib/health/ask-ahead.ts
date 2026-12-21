@@ -101,6 +101,7 @@ export interface AskAheadFlows {
 }
 
 export interface AskAheadPorts {
+  readonly daemonId: string;
   readonly asks: () => AskAheadAsks | undefined;
   /** Agent logins that need a person, with their expiry. */
   readonly agent: () => Promise<readonly ExpiringLogin[]>;
@@ -193,9 +194,14 @@ export class AskAhead implements RenewalGroup {
   async #replace(asks: AskAheadAsks, plan: ReturnType<typeof planAsk>, now: number): Promise<void> {
     if (this.#open !== undefined) await this.#endOpen(asks, 'cleared');
     const words = askWords(plan.items);
-    const lines = plan.items.map(
-      item => `- ${item.label}: ends about ${pacific(item.expiresAt)} Pacific. ${GROUP_WORDS[item.group]}.`,
-    );
+    const machine = encodeURIComponent(this.ports.daemonId);
+    const lines = plan.items.map(item => {
+      const action =
+        item.loginId === undefined
+          ? GROUP_WORDS[item.group]
+          : `[Open this sign-in](/d/${machine}/settings/logins/logins#machines/${machine}/sign-ins/${encodeURIComponent(item.loginId)})`;
+      return `- ${item.label}: ends about ${pacific(item.expiresAt)} Pacific. ${action}.`;
+    });
     const context = [
       ...lines,
       '',
@@ -211,7 +217,7 @@ export class AskAhead implements RenewalGroup {
             action: { type: 'got-it' },
             after: 'Once each sign-in is renewed this request closes by itself; nothing else changes.',
           },
-          urgency: 1,
+          urgency: 3,
           request: {
             place: 'request',
             expiresAt: instantFromEpochMs(plan.expiresAt as number),

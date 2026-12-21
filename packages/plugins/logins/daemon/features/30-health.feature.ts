@@ -28,6 +28,7 @@ export default {
       warn: (message, fields) => f.kernel.log.warn(message, fields),
     });
     const askAhead = new AskAhead({
+      daemonId: f.kernel.identity.daemonId,
       asks: () => askAheadAsks(f.uses.asks.current()),
       agent: async () => await built(f.late.health, 'health job').health.needsYouSoon(),
       labelOf: async id => (await credentials.list()).logins.find(login => login.id === id)?.label,

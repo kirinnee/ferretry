@@ -191,6 +191,7 @@ function fake(): Fake {
     },
   };
   const ask = new AskAhead({
+    daemonId: 'machine',
     asks: () => (state.asks ? asks : undefined),
     agent: async () => logins,
     labelOf: async id => (id === 'nameless' ? undefined : `name-${id}`),
@@ -472,6 +473,7 @@ describe('AskAhead: trouble never stops a pass', () => {
     await f.ask.pass(aborted.signal);
     should(f.raised).eql([]);
     const g = new AskAhead({
+      daemonId: 'machine',
       asks: () => undefined,
       agent: async () => {
         throw new Error('no');
@@ -490,6 +492,7 @@ describe('AskAhead: trouble never stops a pass', () => {
     const f = fake();
     const raised: Raised[] = [];
     const g = new AskAhead({
+      daemonId: 'machine',
       asks: () => ({
         pending: async () => [],
         raiseRequest: async input => {
