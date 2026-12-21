@@ -300,6 +300,12 @@ describe('round 2: an allow list, exact spellings only', () => {
     'zsh -c "git -C /p status"',
     'dash -c "ls /p"',
     '"cat /p/a.txt"',
+    // round 4: rg applies a glob relative to the working directory even under an absolute search root
+    "rg --glob '!/search/skip.txt' needle /tmp/search",
+    "rg -g '!/search/skip.txt' needle /tmp/search",
+    "rg --glob='!/search/skip.txt' needle /tmp/search",
+    'rg -g "*.ts" needle /p/src',
+    "rg --iglob '*.ts' needle /p/src",
   ];
   test.each(notRead)('is not counted as a read: %j', command => {
     expect(isReadOnlyCommand(command)).toBe(false);

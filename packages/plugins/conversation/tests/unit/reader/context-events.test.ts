@@ -565,7 +565,7 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
       at({
         kind: 'tool-call',
-        call: { id: 'e', name: 'exec_command', input: { cmd: ['git', 'status'], workdir: '/p' } },
+        call: { id: 'e', name: 'exec_command', input: { cmd: 'git status', workdir: '/p' } },
       }),
       at({ kind: 'tool-call', call: { id: 'f', name: 'Read', input: { file_path: '/p/a.ts' } } }),
       at({ kind: 'tool-call', call: { id: 'g', name: 'mcp__srv__run', input: { command: 'cat a.txt' } } }),
@@ -607,6 +607,26 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     expect(calls[9]?.access).toBeUndefined();
     expect(calls[10]?.access).toBeUndefined();
     expect(JSON.stringify(page)).not.toContain('/p/one');
+  });
+
+  test('argv calls keep their argument boundaries and are never a repeatable read; the recorded folder is kept exactly', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: ['grep', 'needle /tmp/a.txt', '/tmp/b.txt'], workdir: '/tmp' }),
+      run('b', { cmd: ['grep', 'needle', '/tmp/a.txt', '/tmp/b.txt'], workdir: '/tmp' }),
+      run('c', { command: ['grep', 'needle /tmp/a.txt', '/tmp/b.txt'] }, 'Bash'),
+      run('d', { command: ['grep', 'needle', '/tmp/a.txt', '/tmp/b.txt'] }, 'Bash'),
+      run('e', { cmd: 'cat README.md', workdir: '/tmp/project' }),
+      run('f', { cmd: 'cat README.md', workdir: '/tmp/project ' }),
+      run('g', { cmd: 'cat README.md', workdir: '/tmp/project' }),
+    ]);
+    const calls = page.events as readonly { key?: string; access?: string }[];
+    expect(calls.slice(0, 4).map(call => call.access)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(calls[0]?.key).not.toBe(calls[1]?.key);
+    expect(calls[2]?.key).not.toBe(calls[3]?.key);
+    expect(calls[4]?.key).not.toBe(calls[5]?.key);
+    expect(calls[6]?.key).toBe(calls[4]?.key);
   });
 
   test('a write spelled so the shell hides it, or a search that reaches outside its named places, is no repeatable read', async () => {
