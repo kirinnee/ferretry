@@ -86,7 +86,7 @@ test('private, unknown, off and throwing guest admission share the unknown-devic
   const unknown = TestClient.open(fx);
   await unknown.handshake(fx.daemonId);
   await unknown.auth(device);
-  expect(unknown.end).toEqual((results[0] as { end: unknown }).end);
+  expect(unknown.end).toEqual((results[0] as { end: typeof unknown.end }).end);
   expect(unknown.wire.at(-1)?.length).toBe((results[0] as { bytes: number }).bytes);
 });
 test('guest never renews, ignores the signed-session cap and ends at its lease with 4441', async () => {
