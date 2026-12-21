@@ -33,6 +33,10 @@ class Rig {
   /** Runs while a `check` is awaited / while a busy answer is being given (a turn ending at the worst moment). */
   onCheck: (() => Promise<void>) | undefined;
   onBusy: (() => Promise<void>) | undefined;
+  /** Runs while the id lookup is awaited, while a control is typed (after the pane took it), and while a history row is written. */
+  onUsed: (() => Promise<void>) | undefined;
+  onControl: (() => Promise<void>) | undefined;
+  onJournal: ((event: string) => Promise<void>) | undefined;
   readonly held: Array<{ ferret: FerretId; caller: FerretId | undefined; what: { fast: true } }> = [];
   /** Events whose history write is rejected (a disk that will not take the row). */
   journalRejects = new Set<string>();
@@ -55,6 +59,7 @@ class Rig {
             'a runtime control is available only while the harness is waiting at an idle prompt',
           );
         }
+        await this.onControl?.();
         this.controlled.push({ caller, target, request, requestId });
       },
       check: async (_caller, _target, request) => {
@@ -64,12 +69,15 @@ class Rig {
         this.checked.push(request);
       },
       journal: async (ferret, event, data) => {
+        await this.onJournal?.(event);
         if (this.journalRejects.has(event)) throw new Error('the history is not writable');
         this.journal.push({ ferret, event, data });
       },
       // The runtime effect ledger holds an id from the moment a control is typed, finished or not: the stand-in is the same lookup.
-      used: async (_caller, target, requestId) =>
-        this.controlled.some(c => c.target === target && c.requestId === requestId),
+      used: async (_caller, target, requestId) => {
+        await this.onUsed?.();
+        return this.controlled.some(c => c.target === target && c.requestId === requestId);
+      },
       combinesEffort: async () => this.combine,
       modelConfirmOpen: async () => this.confirmOpen,
       hold: async (ferret, caller, what) => {
@@ -950,5 +958,186 @@ describe('FerretSettingsService: the request id is the request’s, judged once 
     await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
     const other = await settles(service.change(HELPER, 'f3', { effort: 'low' }, 'r1'));
     expect(other.status).toBe('fulfilled');
+  });
+});
+
+describe('FerretSettingsService: the request has an explicit life, and its slot is released once, when it is done', () => {
+  const WAITING = 'a settings change is already waiting for this ferret; try again when it is applied';
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  /** The idle event arrives at the worst moment of the admission, then the pane answers busy. */
+  const idleDuring = (step: 'validation' | 'id'): void => {
+    const idle = async (): Promise<void> => {
+      rig.onCheck = undefined;
+      rig.onUsed = undefined;
+      await service.turnEnded(SELF);
+    };
+    if (step === 'validation') rig.onCheck = idle;
+    else rig.onUsed = idle;
+  };
+
+  for (const step of ['validation', 'id'] as const) {
+    describe(`an idle event while the request is still being admitted (${step})`, () => {
+      beforeEach(() => {
+        rig.busy = true;
+        idleDuring(step);
+      });
+
+      it('leaves the slot held: the receipt says queued and a second request is refused', async () => {
+        const first = await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+        expect(first.outcome).toBe('queued');
+        expect(messageOf(await settles(service.change(SELF, 'f1', { effort: 'low' }, 'r2')))).toBe(WAITING);
+      });
+
+      it('a later idle applies the queued steps', async () => {
+        await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+        rig.busy = false;
+        await service.observed({ ferret: SELF, state: 'idle' });
+        expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([
+          [{ action: 'model', model: 'haiku' }, 'r1:0'],
+        ]);
+        expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r2')).outcome).toBe('applied');
+      });
+
+      it('a stop instead writes the discard row', async () => {
+        await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+        await service.observed({ ferret: SELF, state: 'stopped' });
+        const rows = rig.rows().filter(row => row.event === 'control.settings_discarded');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.data.change).toEqual({ model: 'haiku' });
+        expect(rig.controlled).toEqual([]);
+      });
+
+      it('a same-id retry meanwhile is refused as waiting, and never reaches the runtime', async () => {
+        let retry: Promise<PromiseSettledResult<unknown>> | undefined;
+        const idle = step === 'validation' ? rig.onCheck : rig.onUsed;
+        const wrapped = async (): Promise<void> => {
+          await idle?.();
+          retry = settles(service.change(SELF, 'f1', { model: 'haiku' }, 'r1'));
+        };
+        if (step === 'validation') rig.onCheck = wrapped;
+        else rig.onUsed = wrapped;
+        const first = await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+        expect(first.outcome).toBe('queued');
+        expect(messageOf((await retry) ?? { status: 'fulfilled', value: undefined })).toBe(WAITING);
+        expect(rig.controlled).toEqual([]);
+      });
+    });
+  }
+
+  describe('an idle drain that holds the controls while the caller’s change() returns', () => {
+    /** The caller's history row is being written when the pane frees up and the turn-end drain takes the steps. */
+    const drainHoldsWhileCallerReturns = async (): Promise<{
+      finish: () => Promise<void>;
+      first: () => Promise<unknown>;
+    }> => {
+      rig.busy = true;
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let drain: Promise<void> | undefined;
+      rig.onJournal = async event => {
+        if (event !== 'control.settings_requested') return;
+        rig.onJournal = undefined;
+        rig.busy = false;
+        rig.onControl = async () => await gate;
+        drain = service.turnEnded(SELF);
+        await new Promise<void>(resolve => setTimeout(resolve, 5));
+      };
+      const first = service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      return {
+        first: async () => await first,
+        finish: async () => {
+          release();
+          await drain;
+        },
+      };
+    };
+
+    it('keeps the slot until the drain finishes: a second request and a same-id retry are refused', async () => {
+      const held = await drainHoldsWhileCallerReturns();
+      expect(((await held.first()) as { outcome: string }).outcome).toBe('queued');
+      expect(messageOf(await settles(service.change(SELF, 'f1', { effort: 'low' }, 'r2')))).toBe(WAITING);
+      expect(messageOf(await settles(service.change(SELF, 'f1', { model: 'haiku' }, 'r1')))).toBe(WAITING);
+      await held.finish();
+      expect(rig.controlled.map(c => c.requestId)).toEqual(['r1:0']);
+      expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r2')).outcome).toBe('applied');
+    });
+  });
+
+  describe('after every terminal outcome the slot is free', () => {
+    const nextWorks = async (): Promise<void> => {
+      rig.refuse.clear();
+      rig.applyRefuse.clear();
+      rig.busy = false;
+      rig.onCheck = undefined;
+      rig.onUsed = undefined;
+      expect((await service.change(SELF, 'f1', { effort: 'low' }, 'next')).outcome).toBe('applied');
+    };
+
+    it('applied', async () => {
+      expect((await service.change(SELF, 'f1', { model: 'haiku' }, 'r1')).outcome).toBe('applied');
+      await nextWorks();
+    });
+
+    it('applied at the turn end', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      rig.busy = false;
+      await service.turnEnded(SELF);
+      await nextWorks();
+    });
+
+    it('failed', async () => {
+      rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker failed'));
+      await expect(service.change(SELF, 'f1', { model: 'haiku' }, 'r1')).rejects.toMatchObject({ failure: 'failed' });
+      await nextWorks();
+    });
+
+    it('failed at the turn end', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      rig.busy = false;
+      rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker failed'));
+      await service.turnEnded(SELF);
+      await nextWorks();
+    });
+
+    it('discarded by a stop', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      await service.dropped(SELF);
+      await nextWorks();
+    });
+
+    it('held only (fast on, zero controls)', async () => {
+      expect((await service.change(SELF, 'f1', { fast: true }, 'r1')).outcome).toBe('held');
+      await nextWorks();
+    });
+
+    it('refused in admission: a bad bundle, a spent id, a validation refusal, a lookup that throws', async () => {
+      await expect(service.change(SELF, 'f1', { model: 'haiku', fast: true }, 'r1')).rejects.toMatchObject({
+        failure: 'invalid',
+      });
+      await nextWorks();
+      await expect(service.change(SELF, 'f1', { effort: 'low' }, 'next')).rejects.toMatchObject({ failure: 'invalid' });
+      rig.refuse.set('effort', new RuntimeControlError('unsupported', 'no such level'));
+      await expect(service.change(SELF, 'f1', { effort: 'max' }, 'r3')).rejects.toMatchObject({
+        failure: 'unsupported',
+      });
+      rig.refuse.clear();
+      rig.onUsed = async () => {
+        rig.onUsed = undefined;
+        throw new Error('the ledger is unreadable');
+      };
+      await expect(service.change(SELF, 'f1', { effort: 'low' }, 'r4')).rejects.toThrow('the ledger is unreadable');
+      expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r5')).outcome).toBe('applied');
+    });
   });
 });
