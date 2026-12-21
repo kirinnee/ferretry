@@ -98,3 +98,8 @@ test('R-0081 n3 a data plugin whose id is token-shaped and not its folder is not
   expect(result.body).not.toContain(ANTHROPIC_KEY);
   expect(result.body).toContain('which is taken or not its folder');
 });
+
+test('an added plugin cannot declare a tail half or join a hosted process: the key is refused by name', async () => {
+  const result = await doctorWith({ ...valid, tail: { entry: 'tail/index.ts', joins: 'tails' } });
+  expect(result.body).toContain('Unrecognized key: \\"tail\\"');
+});

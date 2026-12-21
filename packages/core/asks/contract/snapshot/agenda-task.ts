@@ -1,3 +1,4 @@
+import { clipText } from '../v2/text.ts';
 /**
  * AN AGENDA ITEM AS A TASK: its title, its kind and its answers by swipe direction.
  *
@@ -445,9 +446,9 @@ export const unswipedChoices = (item: AgendaTaskSource): AgendaAskOption[] => {
 export const clipAtWord = (text: string, limit: number): string => {
   const line = text.replaceAll(/\s+/gu, ' ').trim();
   if (line.length <= limit) return line;
-  const room = line.slice(0, limit - 1);
+  const room = clipText(line, limit - 1);
   const space = room.lastIndexOf(' ');
-  const cut = space >= Math.floor(limit / 2) ? room.slice(0, space) : room;
+  const cut = space >= Math.floor(limit / 2) ? clipText(room, space) : room;
   return `${cut.trimEnd().replace(/[\s,;:.\-–—]+$/u, '')}…`;
 };
 

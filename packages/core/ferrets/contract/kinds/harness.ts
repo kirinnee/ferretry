@@ -359,6 +359,8 @@ export interface HarnessProtocolFact {
    * set while the protocol's sign-in path has not run live. An explicit `protocol` still runs it. Absent: `default` follows Live replies.
    */
   readonly defaultsTyped?: boolean;
+  /** Resumes and revives always use the normal route; a Live choice applies only to new conversations. */
+  readonly resumesTyped?: boolean;
   /** One line: the version, the date and the numbers that make `streams` true or false. */
   readonly evidence: string;
 }

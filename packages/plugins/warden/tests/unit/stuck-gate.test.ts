@@ -32,6 +32,7 @@ function world(
     launch: async () => ('launch' in overrides ? overrides.launch : 'L1'),
     launchedSince: () => overrides.launchedSince ?? false,
     fresh: async () => overrides.fresh,
+    compacting: () => false,
     nowMs: () => NOW,
   };
 }

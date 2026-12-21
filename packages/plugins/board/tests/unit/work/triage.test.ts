@@ -12,6 +12,7 @@ import {
   routeAfterTriage,
   triageDepth,
   triageDisagreement,
+  triageDisagreements,
   type DiscoveryOutcome,
   type PhaseFacts,
   type TrackedAssumption,
@@ -229,7 +230,7 @@ describe('the bucket and the discovery list agree', () => {
     ] as const) {
       const refused = TriageRecordSchema.safeParse({ ...base, clarity: answers, discovery, assumptions: blocking });
       expect(refused.success).toBe(false);
-      expect(refused.error?.issues[0]?.path).toEqual(['discovery']);
+      expect(refused.error?.issues[0]?.path).toEqual(['assumptions']);
     }
     const consistent = clarity({ noBlockingUnknowns: false }, false);
     expect(
@@ -451,5 +452,33 @@ describe('the record must name what Discovery settles (answer 5 and the assumpti
       TriageRecordSchema.safeParse({ ...base, clarity: answers, discovery: ['scoping'], assumptions: blocking })
         .success,
     ).toBe(true);
+  });
+});
+
+describe('triageDisagreements: each disagreement is on the field that has to change (reviewer item A10)', () => {
+  test('question 5 "no" with no blocking assumption points at the answer, not at discovery', () => {
+    const record = triage({ clarity: clarity({ noBlockingUnknowns: false }), discovery: ['survey'], assumptions: [] });
+    const found = triageDisagreements(record);
+    expect(found.map(each => each.path)).toEqual([['clarity', 'answers', 'noBlockingUnknowns']]);
+    const refused = TriageRecordSchema.safeParse(record);
+    expect(refused.error?.issues.map(issue => issue.path)).toEqual([['clarity', 'answers', 'noBlockingUnknowns']]);
+  });
+
+  test('a blocking assumption against a yes points at the assumption list', () => {
+    const record = triage({ clarity: clarity(), discovery: null, assumptions: [{ text: 'x', blocking: true }] });
+    expect(triageDisagreements(record).map(each => each.path)).toEqual([['assumptions']]);
+  });
+
+  test('a vague task with no blocking assumption points at the list; an unnamed scoping at discovery', () => {
+    const vague = clarity({ doneCheckable: false }, true);
+    const record = triage({ clarity: vague, discovery: null, assumptions: [] });
+    expect(triageDisagreements(record).map(each => each.path)).toEqual([['discovery'], ['assumptions']]);
+  });
+
+  test('the old single sentence is the first disagreement, and a record that agrees has none', () => {
+    const record = triage({ clarity: clarity({ placeKnown: false }), discovery: null });
+    expect(triageDisagreement(record)).toBe(triageDisagreements(record)[0]?.message ?? null);
+    expect(triageDisagreements(triage())).toEqual([]);
+    expect(triageDisagreement(triage())).toBeNull();
   });
 });

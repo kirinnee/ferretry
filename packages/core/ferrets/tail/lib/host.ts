@@ -9,7 +9,7 @@
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import type { BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
-import { milliseconds } from '@ferretry/std';
+import { epochMs, milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
 import {
   type ChannelKind,
@@ -34,6 +34,8 @@ import {
   type DetachWire,
   FerretOnlySchema,
   type HeadWire,
+  LOOK_MAX_AGE_MS,
+  LookSchema,
   ReadSchema,
   type RegistersWire,
   type ResumeWire,
@@ -325,6 +327,19 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       delivery.answered(body);
       return { ok: true, value: null };
     },
+    // A pane look joins the ferret's ONE translate lane, behind or ahead of its file reads in arrival order; the lane's own deadline
+    // drops one that waited, and an old one is refused here, so a look can never hold a file read for long.
+    'tails.look': handle(LookSchema, async body => {
+      const tail = tails.get(body.ferretId);
+      if (tail === undefined) return refused('no-tail');
+      if (!masksReady()) return refused('masks-unavailable');
+      if (deps.clock.nowMs() - epochMs(body.at) > LOOK_MAX_AGE_MS) return refused('stale');
+      const taken = await tail.runtime.ingest({ input: { source: 'pane', look: body.look, at: body.at } });
+      if (!taken.ok) return refused('look-not-taken');
+      announce(body.ferretId, tail);
+      void sync.refresh(body.ferretId);
+      return { ok: true, value: null };
+    }),
     'tails.read': handle(ReadSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');
       const read = await sync.read(body.ferretId, body.epoch, body.after);

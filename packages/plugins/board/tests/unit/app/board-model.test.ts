@@ -540,8 +540,8 @@ describe('cardMatchesQuery on every pr and activity filter', () => {
     expect(taskMatchesQuery(withPr({ checks: 'failing' }), lanes, { ...open, pr: 'ci_red' })).toBe(true);
     expect(taskMatchesQuery(withPr(merged), lanes, { ...open, pr: 'merged' })).toBe(true);
     expect(taskMatchesQuery(withPr({}), lanes, { ...open, pr: 'released' })).toBe(false);
-    const shipped = boardTask('F1', { shippedIn: { version: '1.0.0', tag: 'v1.0.0', at: '2026-08-01T10:00:00.000Z' } });
-    expect(taskMatchesQuery(shipped, lanes, { ...open, pr: 'released' })).toBe(true);
+    const releasedIn = { version: '1.0.0', tag: 'v1.0.0', at: '2026-08-01T10:00:00.000Z' };
+    expect(taskMatchesQuery(withPr({ ...merged, releasedIn }), lanes, { ...open, pr: 'released' })).toBe(true);
   });
 
   it('reads blocked off the card', () => {

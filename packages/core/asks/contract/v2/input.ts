@@ -8,6 +8,7 @@ import {
   MAX_AGENDA_TABS_LENGTH,
 } from '../snapshot/agenda.ts';
 import { AskIdSchema } from './ids.ts';
+import { UNSTORABLE_TEXT_MESSAGE, storableText, unstorablePath } from './text.ts';
 
 /** Limits are today's (`contract/index.ts` MAX_ASK_*): v2 changes where asks live, not how long their words may be. */
 export const MAX_TITLE = 240;
@@ -23,7 +24,8 @@ const oneLine = (max: number) =>
     .trim()
     .min(1)
     .max(max)
-    .regex(/^[^\r\n]*$/u, 'one line');
+    .regex(/^[^\r\n]*$/u, 'one line')
+    .refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
 /** What an ask wants back (today's `ASK_KINDS`; `info` is `notice`). */
 export const ASK_KINDS = [
@@ -36,7 +38,12 @@ export const ASK_KINDS = [
   'reply',
   'form',
   'input',
+  // The two objects of the Work model (`topics.ts`): stored as asks so an `AskRef` stays valid, written only by their own verbs.
+  'topic',
+  'agenda',
 ] as const;
+/** The kinds a raise may name: every kind but the two objects, which have their own whole-document writes. */
+export const RAISE_KINDS = ASK_KINDS.filter(kind => kind !== 'topic' && kind !== 'agenda');
 export const AskKindSchema = z.enum(ASK_KINDS);
 export type AskKind = z.infer<typeof AskKindSchema>;
 
@@ -59,10 +66,22 @@ export const AskUrgencySchema = z.number().int().min(0).max(3);
 export const AskAboutSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('task'), ref: z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u) }),
   z.strictObject({ kind: z.literal('loop'), ref: z.string().regex(/^L[1-9][0-9]*$/u) }),
-  z.strictObject({ kind: z.literal('ferret'), ref: z.string().min(1).max(128) }),
+  z.strictObject({
+    kind: z.literal('ferret'),
+    ref: z.string().min(1).max(128).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+  }),
   z.strictObject({ kind: z.literal('machine') }),
 ]);
 export type AskAbout = z.infer<typeof AskAboutSchema>;
+
+/**
+ * A form field as a WRITE states it. The shape is the snapshot's, which readers of OLD items also parse, so it cannot carry the text rule
+ * itself: every string in it, nested labels, options and recommendations included, is checked here, at the write boundary.
+ */
+export const WrittenFormFieldSchema = AgendaFormFieldSchema.superRefine((field, context) => {
+  const path = unstorablePath(field);
+  if (path !== undefined) context.addIssue({ code: 'custom', path: [...path], message: UNSTORABLE_TEXT_MESSAGE });
+});
 
 export const AskOptionSchema = z.strictObject({
   label: oneLine(MAX_OPTION),
@@ -75,11 +94,12 @@ export const RaiseTabSchema = z.strictObject({
   name: z
     .string()
     .max(MAX_AGENDA_TAB_NAME_LENGTH)
+    .refine(storableText, UNSTORABLE_TEXT_MESSAGE)
     .superRefine((value, context) => {
       const problem = agendaTabNameProblem(value);
       if (problem !== undefined) context.addIssue({ code: 'custom', message: problem });
     }),
-  body: z.string().max(MAX_AGENDA_TABS_LENGTH),
+  body: z.string().max(MAX_AGENDA_TABS_LENGTH).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
 });
 export type RaiseTab = z.infer<typeof RaiseTabSchema>;
 
@@ -92,21 +112,27 @@ export const RaiseInputSchema = z
   .strictObject({
     kind: AskKindSchema,
     title: oneLine(MAX_TITLE),
-    why: z.string().trim().min(1).max(MAX_WHY),
-    recommendation: z.string().trim().min(1).max(MAX_WHY).optional(),
-    howToResolve: z.string().trim().min(1).max(MAX_WHY).optional(),
-    context: z.string().max(MAX_CONTEXT).optional(),
+    why: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+    recommendation: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    howToResolve: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
     options: z.array(AskOptionSchema).min(2).max(MAX_OPTIONS).optional(),
-    fields: z.array(AgendaFormFieldSchema).min(1).optional(),
+    fields: z.array(WrittenFormFieldSchema).min(1).optional(),
     /** The ferret's own tabs, after the main tab and the full picture: point-read only, never in a list. */
     tabs: z.array(RaiseTabSchema).max(MAX_AGENDA_TABS).optional(),
     urgency: AskUrgencySchema.default(1),
     about: AskAboutSchema.default({ kind: 'machine' }),
     /** The ferret raising it (its own asks are the only ones it may touch). A daemon or owner raise names none. */
-    from: z.string().min(1).max(128).optional(),
+    from: z.string().min(1).max(128).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
     raisedBy: RaisedBySchema,
   })
   .superRefine((input, context) => {
+    if (input.kind === 'topic' || input.kind === 'agenda')
+      context.addIssue({
+        code: 'custom',
+        path: ['kind'],
+        message: `a ${input.kind} is written whole, with its own verb, never raised`,
+      });
     if ((input.kind === 'form') !== (input.fields !== undefined))
       context.addIssue({ code: 'custom', path: ['fields'], message: 'a form names its fields, and only a form' });
     if ((input.kind === 'choice') !== (input.options !== undefined))
@@ -138,6 +164,8 @@ export const ANSWER_EFFECTS = [
   'done',
   'needs-info',
   'dismiss',
+  // A late allow to a Request whose default already ran: recorded for its raiser, who must raise it again (never a second act after the default).
+  'ask-again',
 ] as const;
 export const AnswerEffectSchema = z.enum(ANSWER_EFFECTS);
 export type AnswerEffect = z.infer<typeof AnswerEffectSchema>;
@@ -146,9 +174,17 @@ export type AnswerEffect = z.infer<typeof AnswerEffectSchema>;
 export const AnswerInputSchema = z.strictObject({
   effect: AnswerEffectSchema,
   choice: oneLine(MAX_OPTION).optional(),
-  text: z.string().trim().min(1).max(MAX_WHY).optional(),
-  /** A form's plain values, by field id. */
-  values: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u), z.string().max(MAX_WHY)).optional(),
+  text: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+  /** A form's values, by field id: one string, or (a pick-many) the LIST of the options picked, which stays a list everywhere it is kept. */
+  values: z
+    .record(
+      z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u),
+      z.union([
+        z.string().max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+        z.array(z.string().max(MAX_OPTION).refine(storableText, UNSTORABLE_TEXT_MESSAGE)).max(MAX_OPTIONS),
+      ]),
+    )
+    .optional(),
   /** The ask's `version` the answerer read: refused `ask_changed` once the ferret replaced the ask. */
   version: z.number().int().positive().optional(),
 });
@@ -161,7 +197,7 @@ export type CloseReason = z.infer<typeof CloseReasonSchema>;
 
 export const CloseInputSchema = z.strictObject({
   reason: CloseReasonSchema,
-  note: z.string().max(MAX_CONTEXT).optional(),
+  note: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
 });
 export type CloseInput = z.infer<typeof CloseInputSchema>;
 
@@ -174,8 +210,16 @@ export type SnoozeInput = z.infer<typeof SnoozeInputSchema>;
  * owner. Snooze keeps today's required future `until`.
  */
 export const OwnerActionSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('dismiss'), ask: AskIdSchema, note: z.string().max(MAX_CONTEXT).optional() }),
-  z.strictObject({ action: z.literal('resolve'), ask: AskIdSchema, note: z.string().max(MAX_CONTEXT).optional() }),
+  z.strictObject({
+    action: z.literal('dismiss'),
+    ask: AskIdSchema,
+    note: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+  }),
+  z.strictObject({
+    action: z.literal('resolve'),
+    ask: AskIdSchema,
+    note: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+  }),
   z.strictObject({ action: z.literal('snooze'), ask: AskIdSchema, until: InstantSchema }),
   z.strictObject({ action: z.literal('unsnooze'), ask: AskIdSchema }),
 ]);

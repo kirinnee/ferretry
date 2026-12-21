@@ -180,6 +180,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the Tail host's transcript reader: the Tail host is its own process (fyd tails, possibly on another machine), outside any kernel; it reads a harness transcript by position through the kernel's descriptor walk over its own harness homes, and watches the file with fs.watch",
     },
     {
+      pkg: 'mcp',
+      folder: 'tail/adapters/wrapper-child.ts',
+      reason:
+        "the Tail host's one spawn of an MCP wrapper: the host is its own process (fyd tails, possibly on another machine), outside any kernel, and the wrapper must be a child of the host so that it ends with it; it reads a short allowlist of its own environment names and writes the wrapper's control lines to its stdin",
+    },
+    {
       pkg: 'ferrets',
       folder: 'tail/hosted.ts',
       reason:

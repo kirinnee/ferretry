@@ -44,13 +44,13 @@ describe('the launch ledger', () => {
     await ledger.put('a', entry('starting'));
     await ledger.put('b', { ...entry('failed'), sentence: 'no runner' });
     await ledger.put('a', entry('running'));
-    await ledger.put('a', entry('running'));
+    await ledger.put('a', { ...entry('running'), prompt: 'unknown' });
     first.close();
     open = [];
     // The one written last comes last.
     expect([...(await launchLedger(database(), SELF_CALLER).all())]).toEqual([
       ['b', { ...entry('failed'), sentence: 'no runner' }],
-      ['a', entry('running')],
+      ['a', { ...entry('running'), prompt: 'unknown' }],
     ]);
     expect((await stat(join(folder, LAUNCH_LEDGER_FILE))).mode & 0o777).toBe(0o600);
   });
@@ -63,12 +63,16 @@ describe('the launch ledger', () => {
     expect(all.size).toBe(ENDED_KEPT + 1);
     expect(all.get('live')).toEqual(entry('running'));
     expect(all.get('ended-0')).toBeUndefined();
+    await ledger.put('new', entry('starting'));
+    // Only what runs or is starting, however many have ended.
+    expect([...(await ledger.live()).keys()]).toEqual(['live', 'new']);
     expect([...all.keys()].at(-1)).toBe(`ended-${String(ENDED_KEPT)}`);
   });
 
   test('fails, never answering empty, when the database gives no rows', async () => {
     const down = launchLedger({ page: async () => ({ ok: false }), mutate: async () => ({ ok: false }) }, SELF_CALLER);
     await expect(down.all()).rejects.toThrow('could not be read');
+    await expect(down.live()).rejects.toThrow('could not be read');
     await expect(down.put('a', entry('starting'))).rejects.toThrow('could not be written');
   });
 });

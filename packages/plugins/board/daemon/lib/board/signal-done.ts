@@ -18,6 +18,7 @@ import {
   variantLanes,
 } from '../../../contract/index.ts';
 import { gatesBetween, withEvent } from './task-actions.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 
 /** What a `done` with no message says on the task. */
 export const DONE_WITHOUT_MESSAGE = 'signalled done';
@@ -47,7 +48,7 @@ export const doneReason = (message: string | undefined): string => {
  */
 export const doneLane = (task: Task, laneSet: LaneSet): Lane | null => {
   if (task.dropped !== null) return null;
-  const prs = task.links.prs;
+  const prs = livePrs(task);
   const openPr = prs.some(pr => pr.state === 'open');
   if (!openPr && prs.some(pr => pr.state === 'merged')) return null;
   const category = categoryOf(laneSet, task.laneId);

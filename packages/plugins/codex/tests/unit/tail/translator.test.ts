@@ -472,6 +472,6 @@ describe('Codex rollout: other inputs', () => {
   it('is the codex harness, exported as the plugin’s tail half', () => {
     expect<unknown>(translator.harness).toBe('codex');
     expect<unknown>([codexTailImplementation.half, codexTailImplementation.plugin]).toEqual(['tail', 'codex']);
-    expect<unknown>(codexTailImplementation.translator.harness).toBe('codex');
+    expect<unknown>(codexTailImplementation.translator?.harness).toBe('codex');
   });
 });

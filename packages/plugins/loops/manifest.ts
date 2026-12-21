@@ -6,7 +6,8 @@ import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { TopicActivity } from '@ferretry/core-asks/contract/v2';
+import { definePlugin, panel, route, verb } from '@ferretry/kernel/manifest';
 import {
   DecisionPort,
   LOOP_CEILING_CONFIG,
@@ -14,6 +15,9 @@ import {
   LOOPS_CONFIG,
   LOOPS_STORE,
   LoopsPort,
+  LoopsWatchStartedV1,
+  TOPIC_CHECKS_SLOT,
+  TOPIC_WATCHES_SLOT,
   WATCH_CONFIG,
 } from './contract/index.ts';
 
@@ -42,7 +46,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  kinds: ['command'],
+  kinds: ['command', 'view'],
 
   needs: { ferrets: FerretsPort },
   // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
@@ -61,7 +65,8 @@ export default definePlugin({
   provides: { loops: LoopsPort },
   // The live ferrets of every round, for the board's capacity plan (Board declares `board.round-roles`; it never imports Loops).
   // and the scheduler's orders for a make task's rounds (`board.work-dispatch`).
-  hooks: { takes: [{ hook: RoundRoles }, { hook: WorkDispatch }] },
+  // The watches that still run are asked of Loops when Asks decides whether to archive a topic (`topic.activity`, key `loops`).
+  hooks: { takes: [{ hook: RoundRoles }, { hook: WorkDispatch }, { hook: TopicActivity, key: 'loops' }] },
 
   actions: {
     routes: [
@@ -171,6 +176,14 @@ export default definePlugin({
         naturallyIdempotent: STORED,
       }),
       // E9: the round store. A reviewer ferret's words arrive here (the daemon checks it was started for the round); anyone reads.
+      route('GET /v1/rounds/:task/detail', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
       route('GET /v1/rounds/:task', {
         minimum: 'operator',
         caller: 'any',
@@ -523,9 +536,20 @@ export default definePlugin({
     ],
   },
 
+  // The Watches tab of the Agenda's topic page and the checks in its Log tab (Work E16, `app/views/topic-watches.tsx`, `app/views/topic-checks.tsx`).
+  ui: {
+    panels: [
+      panel(TOPIC_WATCHES_SLOT, { id: 'topic-watches', order: 10 }),
+      panel(TOPIC_CHECKS_SLOT, { id: 'topic-checks', order: 10 }),
+      panel('card.detail', { id: 'rounds', order: 20 }),
+    ],
+  },
+
   data: {
     state: [LOOPS_STORE],
     config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
+    // A watch that starts wakes the topic its task hangs on (Board takes it).
+    publishes: [LoopsWatchStartedV1],
   },
 
   workers: ['loops-db'],

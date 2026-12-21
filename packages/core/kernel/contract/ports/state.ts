@@ -46,6 +46,8 @@ export interface JsonlRecords<Shape> {
   readonly records: readonly Shape[];
   /** Lines that were not JSON, not UTF-8, too large, or failed the format check. A torn last line is counted by `checkedRecords` alone. */
   readonly unreadable: number;
+  /** A checked read found an incomplete final line, still counted in unreadable. Absent: no such fact. */
+  readonly tornTail?: true;
 }
 
 /** The most `tail` reads from the end of a file. */
