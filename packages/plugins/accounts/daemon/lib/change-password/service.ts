@@ -132,15 +132,18 @@ export class PasswordChanges {
    * answers `waiting`. Total: every refusal is a fixed sentence.
    */
   async ask(ferret: string, account: string, host?: string): Promise<PasswordChangeResult> {
-    if (!this.deps.cap.take(ferret)) return { status: 'stopped', why: LIMIT_WORDS };
     try {
-      const found = await this.#resolve(account, host);
-      if (!found.ok) return { status: 'stopped', why: found.why };
-      const ended = this.#outcomes.get(outcomeKey(ferret, found.account.id));
+      const list = await this.deps.accounts.listing();
+      const saved = this.#account(list, account);
+      if (saved === undefined) return { status: 'stopped', why: NO_ACCOUNT };
+      const ended = this.#outcomes.get(outcomeKey(ferret, saved.id));
       if (ended !== undefined) {
-        this.#outcomes.delete(outcomeKey(ferret, found.account.id));
+        this.#outcomes.delete(outcomeKey(ferret, saved.id));
         return ended;
       }
+      if (!this.deps.cap.take(ferret)) return { status: 'stopped', why: LIMIT_WORDS };
+      const found = await this.#resolve(account, host, list);
+      if (!found.ok) return { status: 'stopped', why: found.why };
       if (found.pending) return { status: 'stopped', why: PENDING_WORDS };
       const open = [...this.#held.values()].find(held => held.card.account.id === found.account.id);
       if (open !== undefined) return { status: 'waiting', request: open.card.ask };
@@ -238,9 +241,16 @@ export class PasswordChanges {
         .catch(() => undefined);
   }
 
+  #account(list: Pick<AccountList, 'accounts'>, named: string) {
+    const folded = named.trim().toLowerCase();
+    const matches = list.accounts.filter(each => each.id === named.trim() || each.label.toLowerCase() === folded);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   async #resolve(
     named: string,
     wanted: string | undefined,
+    known?: Awaited<ReturnType<PasswordChangeDeps['accounts']['listing']>>,
   ): Promise<
     | {
         readonly ok: true;
@@ -252,11 +262,9 @@ export class PasswordChanges {
       }
     | { readonly ok: false; readonly why: string }
   > {
-    const list = await this.deps.accounts.listing();
-    const folded = named.trim().toLowerCase();
-    const matches = list.accounts.filter(each => each.id === named.trim() || each.label.toLowerCase() === folded);
-    const [account] = matches;
-    if (account === undefined || matches.length !== 1) return { ok: false, why: NO_ACCOUNT };
+    const list = known ?? (await this.deps.accounts.listing());
+    const account = this.#account(list, named);
+    if (account === undefined) return { ok: false, why: NO_ACCOUNT };
     if ((await this.deps.switchOf(account.id)) === 'never') return { ok: false, why: NEVER_WORDS };
     const key = list.keys.get(account.id);
     if (key === undefined) return { ok: false, why: NO_ACCOUNT };

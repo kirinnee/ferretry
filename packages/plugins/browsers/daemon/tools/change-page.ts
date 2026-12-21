@@ -4,6 +4,7 @@ import type { ActRunner, FerretId } from '@ferretry/kernel/contract';
 import type { ChangePage, MachineChangePorts } from './machine-change.ts';
 import { RecoveryPage, type RecoveryBrowser, type RecoveryControl, type RecoverySnapshot } from './recovery-page.ts';
 import { pageTarget, writeAct } from '../pages/acts.ts';
+import type { BrowserInputFacts } from '../target/lib/contracts.ts';
 
 /** Reads and binds the original form before any credential is released; writes through the ordinary page input target. */
 export interface ChangePageDeps {
@@ -89,8 +90,15 @@ export function changePageOf(deps: ChangePageDeps): MachineChangePorts['pageOf']
           values.some(value => !original.selectors.includes(value.selector))
         )
           return 'refused';
+        let expected: BrowserInputFacts = original.facts;
+        if (snapshot.facts.change?.kind === 'form') {
+          const [account] = snapshot.facts.accounts ?? [];
+          const name = account === undefined ? undefined : snapshot.names[account];
+          if (snapshot.facts.accounts?.length !== 1 || name === undefined || name === '') return 'refused';
+          expected = { ...expected, sessionAccount: name };
+        }
         await view.check(snapshot);
-        // The worker atomically compares document, nodes, attributes and full form destination digests against this original read.
+        // The same worker write checks the approved account as well as document, nodes and full form destination digests.
         const result = await deps.adapter.type(
           ask.ferret as FerretId,
           target,
@@ -99,7 +107,7 @@ export function changePageOf(deps: ChangePageDeps): MachineChangePorts['pageOf']
             text: value.text,
           })),
           submit,
-          original.facts,
+          expected,
         );
         return result === 'typed' ? 'typed' : result === 'uncertain' ? 'uncertain' : 'refused';
       },

@@ -1,7 +1,7 @@
 import { originOfUrl } from './document-origin.ts';
 export { documentOrigin, originOfUrl } from './document-origin.ts';
 import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
-import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
+import { loginEvidenceSource, recogniseBrowserChallenge } from '../../challenges/recognise.ts';
 import { codeBoxes } from './code-boxes.ts';
 import { boundedAction } from './form-action.ts';
 import {
@@ -1131,6 +1131,12 @@ class IsolatedWorlds {
     return contextId;
   }
 
+  async rootContext(session: InputCdpSession): Promise<number> {
+    const [root] = frameIdsOf(objectOf(await ask(session, 'Page.getFrameTree')).frameTree);
+    if (root === undefined) throw new Refusal();
+    return await this.worldOf(session, root);
+  }
+
   /** Resolves the node in the first frame of the session whose world can hold it; a refusal when none can. */
   async resolve(session: InputCdpSession, backendNodeId: number): Promise<TrustedField> {
     const frames = frameIdsOf(objectOf(await ask(session, 'Page.getFrameTree')).frameTree);
@@ -1150,6 +1156,19 @@ class IsolatedWorlds {
     }
     throw new Refusal();
   }
+}
+
+/** A queued password write must still belong to the approved account, including before submitting the form. */
+async function proveAccount(subject: InputSubject, expected: BrowserInputFacts, worlds: IsolatedWorlds): Promise<void> {
+  if (expected.sessionAccount === undefined) return;
+  const session = await subject.cdp.page();
+  const reply = await ask(session, 'Runtime.evaluate', {
+    expression: `(${loginEvidenceSource([expected.sessionAccount])})().accounts`,
+    contextId: await worlds.rootContext(session),
+    returnByValue: true,
+  });
+  const accounts = objectOf(objectOf(reply).result).value;
+  if (!Array.isArray(accounts) || accounts.length !== 1 || accounts[0] !== 0) throw new Refusal();
 }
 
 /**
@@ -1216,12 +1235,16 @@ export async function typeInputFields(
       });
       // The last read of everything the card was drawn from, with the focus proof and the insert right after it.
       await proveField(target.session, target.field, worlds);
+      await proveAccount(subject, expected, worlds);
       await proveFocus(subject, expected, target.session, trusted.rootContextId, backendNodeId);
       began = true;
       await target.session.send('Input.insertText', { text: value.text });
       last = target.session;
     }
-    if (submit && last !== undefined) await pressEnter(last);
+    if (submit && last !== undefined) {
+      await proveAccount(subject, expected, worlds);
+      await pressEnter(last);
+    }
     return 'typed';
   } catch {
     if (began) return 'uncertain';
