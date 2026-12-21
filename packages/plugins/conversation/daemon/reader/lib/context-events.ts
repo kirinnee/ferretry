@@ -167,7 +167,7 @@ async function labelOf(
   const source = object(call.input);
   if (source === undefined) return { name };
   const safe: Record<string, TranscriptJsonValue> = {};
-  /** What identifies the call: an argv list keeps its argument boundaries (each part masked alone, joined by U+0002). */
+  /** What identifies the call: an argv list keeps its argument boundaries (each part masked alone, kept as a JSON array). */
   const exact: Record<string, string> = {};
   let argv = false;
   for (const key of IDENTITY_KEYS) {
@@ -177,7 +177,7 @@ async function labelOf(
       safe[key] = await scrub.text(value.join(' '));
       const parts: string[] = [];
       for (const part of value) parts.push(await scrub.text(part));
-      exact[key] = parts.join('\u0002');
+      exact[key] = JSON.stringify(parts);
       argv = true;
     }
   }

@@ -368,10 +368,18 @@ function parseFind(words: readonly string[]): Parsed | undefined {
   return { operands: starts, recursive: false, spec: {} };
 }
 
-/** `git [-C DIR] [--no-pager] SUBCOMMAND ...`: a listed subcommand with only its listed options. */
+/** `status` and `diff` refresh the index (a write) unless git is told not to take optional locks. */
+const REFRESHES_INDEX = new Set(['status', 'diff']);
+
+/**
+ * `git [--no-optional-locks] [-C DIR] [--no-pager] SUBCOMMAND ...`: a listed subcommand with only its listed options.
+ * `status` and `diff` count only behind `--no-optional-locks` as the FIRST git option, which keeps them from writing the index.
+ */
 function parseGit(words: readonly string[]): Parsed | undefined {
   let at = 1;
   let folder: string | undefined;
+  const noLocks = words[1] === '--no-optional-locks';
+  if (noLocks) at = 2;
   for (; at < words.length; at += 1) {
     if (words[at] === '--no-pager') continue;
     if (words[at] !== '-C') break;
@@ -379,8 +387,9 @@ function parseGit(words: readonly string[]): Parsed | undefined {
     if (value === undefined) return undefined;
     folder ??= value;
   }
-  const spec = GIT_SPECS[words[at] ?? ''];
-  if (spec === undefined) return undefined;
+  const sub = words[at] ?? '';
+  const spec = GIT_SPECS[sub];
+  if (spec === undefined || (REFRESHES_INDEX.has(sub) && !noLocks)) return undefined;
   const parsed = parseOptions(spec, words.slice(at));
   return parsed === undefined ? undefined : { ...parsed, git: folder === undefined ? {} : { folder } };
 }
@@ -458,7 +467,20 @@ function parsedLine(commandLine: string): Parsed[] | undefined {
 /** True only when the command line provably reads and changes nothing. */
 export const isReadOnlyCommand = (commandLine: string): boolean => parsedLine(commandLine) !== undefined;
 
-const ABSOLUTE = /^\//u;
+/**
+ * Whether a path names the same place wherever the command runs. `/proc/self/cwd/x`, `/dev/fd/N` and `/dev/stdin` reach the
+ * caller's own folder or streams, and a `.`, `..` or empty segment can walk into them, so none of those is proven.
+ */
+function absolute(path: string): boolean {
+  const [root, ...rest] = path.split('/');
+  if (root !== '') return false;
+  if (
+    rest.some((segment, index) => segment === '.' || segment === '..' || (segment === '' && index !== rest.length - 1))
+  )
+    return false;
+  const [first, second] = rest;
+  return first !== 'proc' && !(first === 'dev' && ['fd', 'stdin', 'stdout', 'stderr'].includes(second ?? ''));
+}
 
 /**
  * Whether a read-only command names every place it reads by an ABSOLUTE path, so it reads the same thing wherever it runs
@@ -472,8 +494,8 @@ export function namesPlaceOutright(commandLine: string): boolean {
   const parsed = parsedLine(commandLine);
   if (parsed === undefined) return false;
   return parsed.every((part, index) => {
-    if (part.git !== undefined) return part.git.folder !== undefined && ABSOLUTE.test(part.git.folder);
-    if (!part.operands.every(operand => ABSOLUTE.test(operand))) return false;
+    if (part.git !== undefined) return part.git.folder !== undefined && absolute(part.git.folder);
+    if (!part.operands.every(absolute)) return false;
     const pipedIn = index > 0 && part.spec.stdin === true && !part.recursive;
     return pipedIn || part.operands.length > 0;
   });
