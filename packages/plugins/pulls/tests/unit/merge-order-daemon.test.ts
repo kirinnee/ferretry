@@ -225,6 +225,23 @@ describe('readMergeOrder', () => {
     expect(read?.waitsOn).toEqual(['octo/argon#12']);
   });
 
+  test('holds a pull request for a task wait the board stores, naming the task, with no repo wait at all', async () => {
+    const stacked: BoardMergeGateResponse = {
+      ...gateWaiting(),
+      waits: [{ card: { id: 'F2' }, on: { id: 'F1' }, until: 'stack-after' }],
+    } as never;
+    const read = await readMergeOrder({ mergeGate: async () => stacked }, repo, 7, { refuseUnreadable: true });
+    expect(read?.words).toContain('F2 waits on F1 (stack-after)');
+    expect(read?.waitsOn).toEqual(['F1']);
+    // Both kinds of wait, said together: the task by its id, the earlier repo's PR by its address.
+    const both = await readMergeOrder(
+      { mergeGate: async () => ({ ...stacked, repoWaits: gateWaiting(FIRST).repoWaits }) },
+      repo,
+      7,
+    );
+    expect(both?.waitsOn).toEqual(['F1', 'octo/argon#12']);
+  });
+
   test('keeps a link that is not a PR address as written, and says nothing without waits or without a gate', async () => {
     const odd = await readMergeOrder({ mergeGate: async () => gateWaiting('somewhere else') }, repo, 7);
     expect(odd?.waitsOn).toEqual(['somewhere else']);

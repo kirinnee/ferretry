@@ -9,7 +9,7 @@ import { BoardService } from '../../../../board/daemon/lib/board/service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from '../../../../board/tests/support/board.ts';
 import { readMergeOrder } from '../../../../pulls/daemon/features/merge/order.ts';
 import { GhRunner } from '../../../daemon/features/gh-run/gh-runner.ts';
-import type { MergeConsentSource } from '../../../daemon/features/merge-consent/resolver.ts';
+import type { MergeConsentSource } from '../../../contract/index.ts';
 import { fakeCheckouts } from '../../unit/fake-checkouts.ts';
 
 const ACCOUNT = 'github-4242';
