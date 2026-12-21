@@ -71,11 +71,13 @@ describe('the phone ferret page’s chips', () => {
       'Warden',
       'MCP',
       'Helpers',
+      'Pack',
       'Skills',
       'Instructions',
       'Info',
       'Runtime',
       'Usage',
+      'Context',
       'Insights',
     ]);
   });
@@ -212,9 +214,9 @@ describe('the side column files its tabs under named groups', () => {
   test('the default layout’s tabs are Live, Work, Setup and Stats, each tab under what it is for', () => {
     expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
       ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files', 'Phones']],
-      ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers']],
+      ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers', 'Pack']],
       ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
-      ['Stats', ['Usage', 'Insights']],
+      ['Stats', ['Usage', 'Context', 'Insights']],
     ]);
   });
 

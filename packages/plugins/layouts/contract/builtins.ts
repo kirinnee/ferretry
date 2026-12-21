@@ -35,6 +35,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
       'ferret-warden',
       'mcp-servers',
       'helpers',
+      'pack',
       'skills',
       'instructions',
       'ferret-info',
