@@ -261,7 +261,12 @@ export function foldLivenessSample(
   // A browser only becomes a leftover once nothing of the agent's own runs beside it: while a command
   // runs it may be that command's browser, so the clock starts again.
   const leftoverNow = sample.leftoverBrowser === true && sample.subprocessAlive === false;
-  const { realChild: _realChild, ...next } = observed && !leftoverNow ? withoutLeftover : base;
+  // A look with no screen text keeps no screen-work key: `reflexAssess` judges THIS look, so a stale key from an earlier text look must not outlive it.
+  const {
+    realChild: _realChild,
+    meaningfulPaneKey: _staleKey,
+    ...next
+  } = observed && !leftoverNow ? withoutLeftover : base;
   return {
     ...next,
     ledger,

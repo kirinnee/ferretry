@@ -480,6 +480,63 @@ describe('what counts as the screen moving', () => {
     should(animated.ledger.lastMeaningfulPaneAt).be.undefined();
     should(moved.ledger.lastMeaningfulPaneAt).equal(at(60));
   });
+
+  /** Looks every 30 s from `from`: the first carries the screen text, the rest only a hash that moves (or not). */
+  const textThenHashes = (hashes: readonly string[]): LivenessTrack => {
+    let track = foldLivenessSample(
+      undefined,
+      { pane: claudeScreen('a', working('1s', '1k'), '1s'), paneHash: 'h0' },
+      1,
+      NOW,
+    );
+    hashes.forEach((paneHash, index) => {
+      track = foldLivenessSample(track, { paneHash }, 1, NOW + (index + 1) * 30_000);
+    });
+    return track;
+  };
+
+  it('should judge by the raw digest once a look carries no screen text, whatever an earlier look had', () => {
+    // Arrange: a text look, then 12 minutes of looks with only a digest, a new one every time
+    const hashes = Array.from({ length: 24 }, (_, index) => `h${String(index + 1)}`);
+    const track = textThenHashes(hashes);
+
+    // Act
+    const actual = reflexAssess(track, NOW + 24 * 30_000, SETTINGS, true);
+
+    // Assert: the digest keeps moving, so it is working
+    should(track).not.have.property('meaningfulPaneKey');
+    should(actual).match({ verdict: 'alive', quietSeconds: 0 });
+  });
+
+  it('should still call a digest that stopped moving quiet after a text look', () => {
+    // Arrange: a text look, then 12 minutes of the same digest
+    const track = textThenHashes(Array.from({ length: 24 }, () => 'h0'));
+
+    // Act
+    const actual = reflexAssess(track, NOW + 24 * 30_000, SETTINGS, true);
+
+    // Assert
+    should(actual.verdict).equal('nudge');
+  });
+
+  it('should nudge a screen whose text repeats while only the composer repaints', () => {
+    // Arrange: every look carries text, the work text never moves, the digest does (composer / clock repaint)
+    let track = foldLivenessSample(undefined, { pane: claudeScreen('same', '', '1s'), paneHash: 'h0' }, 1, NOW);
+    for (let tick = 1; tick <= 24; tick += 1)
+      track = foldLivenessSample(
+        track,
+        { pane: claudeScreen('same', '', `${String(tick)}s`), paneHash: `h${String(tick)}` },
+        1,
+        NOW + tick * 30_000,
+      );
+
+    // Act
+    const actual = reflexAssess(track, NOW + 24 * 30_000, SETTINGS, true);
+
+    // Assert
+    should(track).have.property('meaningfulPaneKey');
+    should(actual.verdict).equal('nudge');
+  });
 });
 
 describe('one command after another', () => {
