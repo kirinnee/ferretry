@@ -282,6 +282,8 @@ const RecipeLimitsSchema = z.strictObject({
   minLength: z.number().int().min(0).optional(),
   maxLength: z.number().int().min(0).optional(),
   classes: z.array(z.enum(RECIPE_LIMIT_CLASSES)).max(4).optional(),
+  /** The site's password rules could not be read whole: no password is generated for it and no default stands in. */
+  unreadable: z.literal(true).optional(),
 });
 export type RecipeLimits = z.infer<typeof RecipeLimitsSchema>;
 const RecipeStepSchema = z.strictObject({

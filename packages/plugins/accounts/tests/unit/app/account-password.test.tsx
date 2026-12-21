@@ -10,6 +10,7 @@ import {
   historyWords,
   madeWords,
   observedSiteRules,
+  RULES_UNREADABLE,
   usedWords,
 } from '../../../app/lib/password-generator.ts';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
@@ -194,6 +195,42 @@ describe('the generator sheet', () => {
       rules: 'minlength: 10; allowed: upper, lower, digit',
     });
     expect(observedSiteRules([])).toEqual({ maxlength: '', rules: '' });
+  });
+
+  it('refuses outright, with nothing sent, when any step saw rules the page could not read', async () => {
+    const fake = fakeClient(() => {
+      throw new Error('nothing may be generated');
+    });
+    const at = 'https://github.com';
+    const signIn = {
+      id: 'si_0000000000000001',
+      account: 'GITHUB',
+      place: { kind: 'site', domain: 'github.com' },
+      method: { kind: 'password' },
+      recipeSteps: [
+        { origin: at, kind: 'password', limits: { maxLength: 12, classes: ['digit'] } },
+        { origin: at, kind: 'login', limits: { unreadable: true } },
+      ],
+      createdAt: AT,
+      updatedAt: AT,
+    } as unknown as SignInSummary;
+    expect(observedSiteRules([signIn])).toEqual({ maxlength: '', rules: '', refusal: RULES_UNREADABLE });
+    const view = await mount(
+      <AccountPassword
+        account={account({ fields: { password: false } })}
+        busy={false}
+        client={fake.client}
+        onSaved={() => undefined}
+        signIns={[signIn]}
+      />,
+    );
+    mounted.push(view);
+    await click(q(view.container, '[data-accounts-generator-open]'));
+    await click(q(view.container, '[data-accounts-generator-make]'));
+    await settle();
+    expect(fake.calls).toHaveLength(0);
+    expect(view.container.textContent).toContain('could not be read in full');
+    expect(q(view.container, '[data-accounts-generator-made]')).toBeNull();
   });
 
   it('says why when the daemon refuses, and keeps nothing', async () => {

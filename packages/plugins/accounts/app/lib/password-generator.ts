@@ -63,6 +63,8 @@ export function generatorBody(
   };
 }
 
+export const RULES_UNREADABLE = 'The site’s password rules could not be read in full, so no password was replaced.';
+
 /**
  * What this account's recipes saw the password box allow, as the sheet's two site fields: the tightest maximum, the
  * largest minimum, and only the character classes every step allowed. The owner types nothing for it.
@@ -77,6 +79,7 @@ export function observedSiteRules(signIns: readonly SignInSummary[]): {
       (step.kind === 'password' || step.kind === 'login') && step.limits !== undefined ? [step.limits] : [],
     ),
   );
+  if (limits.some(each => each.unreadable === true)) return { maxlength: '', rules: '', refusal: RULES_UNREADABLE };
   const maxes = limits.flatMap(each => each.maxLength ?? []);
   const mins = limits.flatMap(each => each.minLength ?? []);
   const withClasses = limits.filter(each => each.classes !== undefined);

@@ -17,7 +17,10 @@ export interface BrowserStepInput {
   readonly inputmode?: string;
   readonly maxlength?: string;
   readonly minlength?: string;
-  readonly passwordrules?: string;
+  /** The page's own bounded summary of the field's `passwordrules`: never the attribute's text. */
+  readonly rules?: BrowserPasswordLimits;
+  /** The page could not normalise the field's `passwordrules` (too long to read): generation must refuse. */
+  readonly rulesUnreadable?: true;
   readonly formAction?: string;
 }
 
@@ -52,6 +55,8 @@ export interface BrowserPasswordLimits {
   readonly minLength?: number;
   readonly maxLength?: number;
   readonly classes?: ('upper' | 'lower' | 'digit' | 'special')[];
+  /** The site's rules could not be read whole: nothing may be generated for it, and nothing falls back to defaults. */
+  readonly unreadable?: true;
 }
 
 /** The kinds of step the reader tells apart. `login` is a username and a password on one page. */

@@ -44,6 +44,7 @@ import { BrowserSessionService } from '../../../../browsers/daemon/pages/service
 import { HostTrail } from '../../../../browsers/daemon/target/sign-in/host-trail.ts';
 import { TypedIdentities } from '../../../../browsers/daemon/target/sign-in/identities.ts';
 import { PageInputTarget } from '../../../../browsers/daemon/target/adapter.ts';
+import { PASSWORD_RULES_MAX } from '../../../../browsers/daemon/challenges/recognise.ts';
 import { nodeStagedFiles } from '../../../../browsers/daemon/tools/adapters/staged-files.ts';
 import { SurfaceControl } from '../../../../browsers/daemon/tools/control.ts';
 import { rootFiles } from '../../../../browsers/daemon/tools/files.ts';
@@ -897,16 +898,20 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
   it('should carry HTML bounds and late passwordrules through a real browser and approved recipe into generation, preserving the seal on refusal', async () => {
     const click = async (element: Element | null) =>
       await interact(() => (must(element, 'generator button') as HTMLElement).click());
-    for (const { minimum, rulesOnly } of [
-      { minimum: 10, rulesOnly: false },
-      { minimum: 10000, rulesOnly: false },
-      { minimum: 10, rulesOnly: true },
-      { minimum: 10000, rulesOnly: true },
+    for (const { minimum, rulesOnly, oversize } of [
+      { minimum: 10, rulesOnly: false, oversize: false },
+      { minimum: 10000, rulesOnly: false, oversize: false },
+      { minimum: 10, rulesOnly: true, oversize: false },
+      { minimum: 10000, rulesOnly: true, oversize: false },
+      // A rule too long to read whole: the page sends no text and no limits, only a refusal.
+      { minimum: 10, rulesOnly: true, oversize: true },
     ]) {
       // The site's effective length and alphabet clauses follow more than 128 characters of valid rules.
-      const rules = rulesOnly
-        ? `${'required: digit; '.repeat(12)}minlength: ${String(minimum)}; maxlength: 12; allowed: digit`
-        : 'allowed: lower, upper, digit';
+      const rules = oversize
+        ? `${' '.repeat(PASSWORD_RULES_MAX + 1)}maxlength: 12; allowed: digit`
+        : rulesOnly
+          ? `${'required: digit; '.repeat(12)}minlength: ${String(minimum)}; maxlength: 12; allowed: digit`
+          : 'allowed: lower, upper, digit';
       const bounds = rulesOnly ? '' : `minlength="${String(minimum)}" ${minimum === 10 ? 'maxlength="12"' : ''}`;
       const server = Bun.serve({
         hostname: '127.0.0.1',
@@ -934,9 +939,12 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         next: async () => ({ do: 'hand-over' }),
         seen: async ask => {
           const steps = RecipeStepsSchema.parse(proposedOrder(undefined, ask.steps));
-          should(steps[0]?.limits?.minLength).equal(minimum);
-          should(steps[0]?.limits?.classes).eql(rulesOnly ? ['digit'] : ['upper', 'lower', 'digit']);
-          if (rulesOnly || minimum === 10) should(steps[0]?.limits?.maxLength).equal(12);
+          if (oversize) should(steps[0]?.limits).eql({ unreadable: true });
+          else {
+            should(steps[0]?.limits?.minLength).equal(minimum);
+            should(steps[0]?.limits?.classes).eql(rulesOnly ? ['digit'] : ['upper', 'lower', 'digit']);
+            if (rulesOnly || minimum === 10) should(steps[0]?.limits?.maxLength).equal(12);
+          }
           await w.directory.proposeSignIn(signIn.id, {
             id: 'rp_0000000000000001',
             recipe: stepsRecipe(steps),
@@ -991,8 +999,13 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         await click(view.container.querySelector('[data-accounts-generator-make]'));
         await click(view.container.querySelector('[data-accounts-generator-make]'));
         await interact(async () => await new Promise(resolve => setTimeout(resolve, 0)));
-        should(transport.calls.length).equal(1);
-        if (minimum === 10) {
+        should(transport.calls.length).equal(oversize ? 0 : 1);
+        if (oversize) {
+          should(view.container.textContent).containEql('could not be read in full');
+          should(JSON.stringify(index.accounts)).equal(before);
+          should(JSON.stringify(await sealed.read())).equal(beforeSealed);
+          should(await w.vault.fill('LIMITED', 'password', 0)).equal('prior-working-password');
+        } else if (minimum === 10) {
           const password = await w.vault.fill('LIMITED', 'password', 0);
           should(password.length).be.within(10, 12);
           should(password).match(rulesOnly ? /^\d+$/u : /^[A-Za-z0-9]+$/u);

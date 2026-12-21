@@ -5,7 +5,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BrowserStepEvidence, BrowserStepInput } from '../../../contract/step.ts';
-import { loginEvidenceSource, recogniseLogin } from '../../../daemon/challenges/recognise.ts';
+import {
+  loginEvidenceSource,
+  PASSWORD_RULES_MAX,
+  recogniseLogin,
+  unreadableFacts,
+} from '../../../daemon/challenges/recognise.ts';
 import { normalisedAsk, readStep } from '../../../daemon/challenges/step-reader.ts';
 
 /** What Accounts' `consentExceeds` does: the lines a screen shows that were not recorded. */
@@ -59,14 +64,14 @@ describe('readStep: one box at a time', () => {
       limits({
         minlength: '8',
         maxlength: '16',
-        passwordrules: 'minlength: 10; maxlength: 12; allowed: lower, digit; required: upper',
+        rules: { minLength: 10, maxLength: 12, classes: ['upper', 'lower', 'digit'] },
       }),
     ).eql({ minLength: 10, maxLength: 12, classes: ['upper', 'lower', 'digit'] });
     should(limits({ minlength: '10000' })).eql({ minLength: 10000 });
     should(limits({ maxlength: '0' })).eql({ maxLength: 0 });
-    should(limits({ minlength: 'bad', passwordrules: 'nonsense; allowed: [abc]' })).eql({ classes: [] });
-    should(limits({ passwordrules: 'allowed: ascii-printable' })?.classes).eql(['upper', 'lower', 'digit', 'special']);
-    should(limits({ passwordrules: 'allowed: unicode' })?.classes).eql(['upper', 'lower', 'digit', 'special']);
+    should(limits({ minlength: 'bad', rules: { classes: [] } })).eql({ classes: [] });
+    // A rule the page could not read refuses outright: no other bound survives beside it, so nothing falls back.
+    should(limits({ minlength: '8', maxlength: '16', rulesUnreadable: true })).eql({ unreadable: true });
   });
 
   it('should know a box by its words when the page gives it no purpose', () => {
@@ -338,26 +343,113 @@ describe('readStep: a redraw mid-step', () => {
 });
 
 describe('what the page answered (recogniseLogin)', () => {
-  it('should normalise complete passwordrules, including limits and classes beyond the text bound', () => {
-    for (const padding of [128, 4096]) {
-      for (const minimum of [10, 10000]) {
-        const facts = recogniseLogin({
-          url: 'https://example.com/login',
-          host: 'example.com',
-          inputs: [
-            {
-              ...PASSWORD,
-              passwordrules: `${' '.repeat(padding)}minlength: ${String(minimum)}; maxlength: 12; allowed: digit`,
-            },
-          ],
-        });
-        should(facts?.step).eql({
-          kind: 'password',
-          fields: [{ selector: PASSWORD.selector, role: 'password' }],
-          limits: { minLength: minimum, maxLength: 12, classes: ['digit'] },
-        });
-      }
-    }
+  it('should carry the page’s bounded rules summary, and never the attribute text', () => {
+    const facts = recogniseLogin({
+      url: 'https://example.com/login',
+      host: 'example.com',
+      inputs: [
+        {
+          ...PASSWORD,
+          passwordrules: 'minlength: 10000',
+          rules: { minLength: 10000, maxLength: 12, classes: ['digit', 'bogus'], extra: 'x'.repeat(5000) },
+        },
+      ],
+    });
+    should(facts?.step).eql({
+      kind: 'password',
+      fields: [{ selector: PASSWORD.selector, role: 'password' }],
+      limits: { minLength: 10000, maxLength: 12, classes: ['digit'] },
+    });
+  });
+
+  it('should read a field whose rules the page could not read as a refusal', () => {
+    const facts = recogniseLogin({
+      url: 'https://example.com/login',
+      host: 'example.com',
+      inputs: [{ ...PASSWORD, minlength: '8', rulesUnreadable: true }],
+    });
+    should(facts?.step).eql({
+      kind: 'password',
+      fields: [{ selector: PASSWORD.selector, role: 'password' }],
+      limits: { unreadable: true },
+    });
+  });
+
+  it('should read a reply the page marked unreadable as a refusal at that address', () => {
+    const facts = recogniseLogin({ url: 'https://example.com/login', host: 'example.com', unreadable: true });
+    should(facts?.step).eql({ kind: 'password', fields: [], limits: { unreadable: true } });
+    should(facts?.login).be.false();
+    should(unreadableFacts('https://example.com/', 'Example.com').step).eql(facts?.step);
+  });
+
+  describe('what the page script normalises in the page', () => {
+    // Runs the page's own source against one stand-in box: the summary is the only thing that leaves the page.
+    const run = (attributes: Record<string, string>): Record<string, unknown> => {
+      const box = {
+        nodeType: 1,
+        tagName: 'INPUT',
+        name: '',
+        id: '',
+        placeholder: '',
+        labels: [],
+        form: null,
+        parentElement: null,
+        previousElementSibling: null,
+        getBoundingClientRect: () => ({ width: 10, height: 10 }),
+        getAttribute: (name: string) => attributes[name] ?? null,
+      };
+      const doc = {
+        documentElement: {},
+        body: { innerText: '' },
+        querySelectorAll: (query: string) => (query === 'input' ? [box] : []),
+        getElementById: () => null,
+      };
+      const page = new Function('document', 'location', 'getComputedStyle', `return (${loginEvidenceSource([])})()`);
+      return page(doc, { host: 'example.com', href: 'https://example.com/login' }, () => ({
+        visibility: 'visible',
+        display: 'block',
+      })) as Record<string, unknown>;
+    };
+    const first = (reply: Record<string, unknown>) => (reply.inputs as Record<string, unknown>[])[0] ?? {};
+
+    it('should summarise a complete rule, clauses after any text bound included', () => {
+      const reply = run({
+        type: 'password',
+        passwordrules: `${'required: digit; '.repeat(12)}minlength: 10000; maxlength: 12; allowed: digit`,
+      });
+      should(first(reply).rules).eql({ minLength: 10000, maxLength: 12, classes: ['digit'] });
+      should(first(reply)).not.have.property('passwordrules');
+      should(first(reply)).not.have.property('rulesUnreadable');
+    });
+
+    it('should keep the tightest bound and the named classes, and ignore what is not a rule', () => {
+      should(
+        first(
+          run({
+            type: 'password',
+            passwordrules: 'minlength: 8; minlength: 10; maxlength: 20; maxlength: 12; allowed: ascii-printable',
+          }),
+        ).rules,
+      ).eql({
+        minLength: 10,
+        maxLength: 12,
+        classes: ['upper', 'lower', 'digit', 'special'],
+      });
+      should(first(run({ type: 'password', passwordrules: 'nonsense; allowed: [abc]' })).rules).eql({ classes: [] });
+      should(first(run({ type: 'password', passwordrules: 'nonsense' }))).not.have.property('rules');
+      should(first(run({ type: 'password' }))).not.have.property('rules');
+    });
+
+    it('should call a rule over the bound unreadable and never send its text', () => {
+      const long = `minlength: 1; ${' '.repeat(PASSWORD_RULES_MAX)}maxlength: 12`;
+      const reply = run({ type: 'password', passwordrules: long });
+      should(first(reply).rulesUnreadable).be.true();
+      should(first(reply)).not.have.property('rules');
+      should(JSON.stringify(reply)).not.containEql('minlength: 1;');
+      // One character under the bound is still read whole, and its late clause is honoured.
+      const edge = `${' '.repeat(PASSWORD_RULES_MAX - 14)}maxlength: 12`;
+      should(first(run({ type: 'password', passwordrules: edge })).rules).eql({ maxLength: 12 });
+    });
   });
 
   const read = (more: Record<string, unknown>) =>
