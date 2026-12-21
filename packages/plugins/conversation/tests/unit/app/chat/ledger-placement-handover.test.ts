@@ -126,6 +126,54 @@ describe('a send that has landed in the transcript before the daemon confirmed i
     expect(shape(rows)).toEqual([{ id: sendRowId('send-lead'), kind: 'user', send: 'send-lead' }]);
   });
 
+  describe('an owner burst sent as ONE turn', () => {
+    const queue = { state: 'delivered', stateAt: iso(2_000), revision: 1 } as const;
+    const burst = [
+      send({
+        sendId: 'o1',
+        message: 'one\n\ntwo\n\nthree',
+        senderKind: 'human',
+        fate: 'delivered',
+        queue,
+      }),
+      send({
+        sendId: 'o2',
+        message: 'two',
+        senderKind: 'human',
+        acceptedAt: iso(2),
+        queue: { ...queue, deliveredAs: 'o1' },
+      }),
+      send({
+        sendId: 'o3',
+        message: 'three',
+        senderKind: 'human',
+        acceptedAt: iso(3),
+        queue: { ...queue, deliveredAs: 'o1' },
+      }),
+    ];
+
+    test('keeps every owner bubble, each worn by its own send, once the transcript matches the one turn', () => {
+      const rows = placeLedgerRows([user('t', 'one\n\ntwo\n\nthree', 1_000)], burst, T0 + 5_000);
+
+      expect(shape(rows)).toEqual([
+        { id: sendRowId('o1'), kind: 'user', send: 'o1' },
+        { id: sendRowId('o2'), kind: 'user', send: 'o2' },
+        { id: sendRowId('o3'), kind: 'user', send: 'o3' },
+      ]);
+      expect(rows.map(row => row.text)).toEqual(['one', 'two', 'three']);
+    });
+
+    test('keeps every owner bubble visible even when the turn cannot be split, however long ago it landed', () => {
+      const rows = placeLedgerRows([user('t', 'one two three (reworded)', 1_000)], burst, T0 + 3_600_000);
+
+      expect(shape(rows)).toEqual([
+        { id: sendRowId('o1'), kind: 'user', send: 'o1' },
+        { id: sendRowId('o2'), kind: 'ledger', send: 'o2' },
+        { id: sendRowId('o3'), kind: 'ledger', send: 'o3' },
+      ]);
+    });
+  });
+
   test('a member of a combined turn whose lead is not on screen still gets its own bubble', () => {
     const rows = placeLedgerRows(
       [],
