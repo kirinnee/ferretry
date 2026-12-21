@@ -68,6 +68,8 @@ class World {
   /** What each hand-over answers, in order; then `landed`. */
   readonly answers: Array<HandOver | Error> = [];
   nowMs = T0;
+  /** Clock readings handed out one per read before `nowMs` takes over, so a test can pass time in the middle of a look. */
+  clockScript: number[] = [];
   /** Each wait the deliverer asked for, resolved at once unless a test holds it. */
   readonly slept: number[] = [];
   /** A hand-over that waits until the test releases it. */
@@ -98,7 +100,9 @@ class World {
           append: async (_id, event) => void this.log.push(event),
         },
         serial: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
-        clock: { now: () => new Date(this.nowMs).toISOString() as Instant },
+        clock: {
+          now: () => new Date(this.clockScript.shift() ?? this.nowMs).toISOString() as Instant,
+        },
         scheduler: { schedule: (_id, delayMs) => void this.scheduled.push(delayMs), cancelAll: () => undefined },
         view: async (): Promise<DeliveryView> => {
           if (this.pane === 'unreadable') throw new Error('capture failed');
@@ -1287,6 +1291,18 @@ describe('a flurry to a Claude pane that sends now', () => {
     await w.deliverer.look(ID);
 
     should(w.deliveries[0]?.delivery.members.map(entry => entry.id)).eql(['a', 'o1', 'b']);
+  });
+
+  it('never loses the only wake when the window ends between planning and scheduling: it fires at once', async () => {
+    const w = world(blocker('a', 0));
+    w.nowMs = T0 + 1_600;
+    // The plan is made at 1.0 s (window to 1.5 s); by the time the next look is asked for it is 1.6 s.
+    w.clockScript = [T0 + 1_000, T0 + 1_000, T0 + 1_600];
+
+    await w.deliverer.look(ID);
+
+    should(w.handed).be.empty();
+    should(w.scheduled).eql([0]);
   });
 
   it('delivers at once, with no window, to an idle prompt: the plain submit is unchanged', async () => {

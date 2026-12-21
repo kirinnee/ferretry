@@ -397,6 +397,43 @@ describe('a flurry to a pane that sends now (Claude Code: C-x C-s interrupts the
     should(ids(plan(queue, 10_000 + WINDOW))).eql(['f', 'b']);
   });
 
+  it('cuts the window exactly: a message that arrives after it ends starts the NEXT window, never rides', () => {
+    const queue = [blocker('a', 1_000), blocker('late', 1_000 + WINDOW + 1)];
+
+    should(ids(plan(queue, 1_000 + WINDOW + 5))).eql(['a']);
+    should(ids(plan(queue, 1_000 + WINDOW + 5))).not.containEql('late');
+    // One at the very edge of the window still rides.
+    should(ids(plan([blocker('a', 1_000), blocker('edge', 1_000 + WINDOW)], 1_000 + WINDOW + 5))).eql(['a', 'edge']);
+  });
+
+  it('opens the window when an action BECOMES due (its hold end), not when it was enqueued', () => {
+    const action: QueuedMessage = {
+      ...message('act', 'agent', 0),
+      enqueuedAt: atMs(0),
+      stateAt: atMs(0),
+      label: 'action',
+      holdUntil: atMs(60_000),
+    };
+
+    should(plan([action], 59_000)).have.property('kind', 'hold');
+    // Due at 60 s: the window runs to 61.5 s, it does not fire the moment it is due.
+    should(plan([action], 60_000)).eql({ kind: 'hold', until: atMs(60_000 + WINDOW) });
+    should(ids(plan([action], 60_000 + WINDOW))).eql(['act']);
+  });
+
+  it('opens the window at the turn end that makes an FYI due, not at its enqueue time', () => {
+    const fyi: QueuedMessage = {
+      ...message('f', 'agent', 0),
+      enqueuedAt: atMs(0),
+      stateAt: atMs(0),
+      label: 'fyi',
+      holdUntil: atMs(600_000),
+    };
+    const turnEnd = { turnState: 'your-turn' as const, turnStateAt: atMs(30_000) };
+
+    should(plan([fyi], 30_100, { target: turnEnd })).eql({ kind: 'hold', until: atMs(30_000 + WINDOW) });
+  });
+
   it('does not hold at an idle prompt: that send is a plain submit, as before', () => {
     should(ids(plan([blocker('a', 1_000)], 1_100, { pane: IDLE }))).eql(['a']);
   });
