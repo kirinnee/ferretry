@@ -1,3 +1,8 @@
+import { chromium } from 'playwright-core';
+import { world as vaultWorld, OWNER, PASTE_RAISE } from '../../../../../core/vault/tests/unit/daemon/inputs/world.ts';
+import { copyHandleOf } from '../../../daemon/worker/adapters/copy-handle.ts';
+import { readCopyElement, type CopyablePage } from '../../../daemon/worker/copy-read.ts';
+import type { BrowserCopyRead } from '../../../daemon/pages/copy-contracts.ts';
 import { afterAll, beforeAll, describe, it } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -27,7 +32,7 @@ import { workRoots } from '../../support/work-root.ts';
  * `self.origin` / `window.origin` is `[Replaceable]`: any page script (a sandboxed one too) overwrites it, so reading it from
  * the page lets a page claim `https://github.com`. The worker reads the origin from the browser's own frame tree instead and
  * requires it to equal the origin of the frame's address. This file proves it over a real Chrome: a page that overwrites
- * `window.origin` is filed under its REAL origin (top document) or refused (a sandboxed frame, whose origin is opaque).
+ * `window.origin` is refused, as is a sandboxed frame with an opaque origin, before a save can write anything.
  * The fakes of the unit tests return whatever origin they are given, so only this can catch it.
  */
 
@@ -50,6 +55,9 @@ const PAGES: Record<string, string> = {
   '/spoof': `<html><body>${SPOOF}<p id="k">${VALUE}</p>
 <button id="copy" onclick="navigator.clipboard.writeText(document.getElementById('k').textContent)">Copy</button>
 <iframe id="box" sandbox="allow-scripts" src="/inner"></iframe></body></html>`,
+  '/plain': `<html><body><p id="k">${VALUE}</p><iframe src="/child"></iframe></body></html>`,
+  '/child': `<html><body><p id="in">${VALUE}</p></body></html>`,
+  '/next': `<html><body><p id="in">OTHER-DOCUMENT</p></body></html>`,
   '/inner': `<html><body>${SPOOF}<p id="in">${VALUE}</p></body></html>`,
 };
 
@@ -113,8 +121,29 @@ afterAll(async () => {
 
 const NOTHING = { seal: () => undefined };
 
+/** Drive the actual Vault save request after capture. A refused capture cannot make a live copy or write a secret. */
+async function save(read: BrowserCopyRead) {
+  const w = vaultWorld({ withSealed: true, facts: { kind: 'secret', name: 'TOKEN', exists: false } });
+  if (read.ok) w.copy({ from: { kind: 'browser', origin: read.frameOrigin } });
+  const outcome = await (async () => {
+    await w.service.raise(SESSION, { ...PASTE_RAISE, target: { kind: 'secret', key: 'TOKEN' } });
+    const request = await w.pending();
+    await w.service.deliver(SESSION, request.id, w.send(request, { sealed: true }), OWNER);
+  })().then(
+    () => 'saved',
+    () => 'refused',
+  );
+  return { w, outcome };
+}
+async function refusesSave(read: BrowserCopyRead): Promise<void> {
+  const { w, outcome } = await save(read);
+  should(outcome).equal('refused');
+  should(w.writes).eql([]);
+  should(w.stores).eql([]);
+}
+
 describe('a page that overwrites window.origin', () => {
-  it('should be filed under its real origin, and a sandboxed frame of it refused, for an element copy', async () => {
+  it('should refuse the SAVE path for a spoofed top document and an opaque sandboxed frame', async () => {
     await tools.call(agent, { tool: 'browser.open', name: 'spoof', url: `${base}/spoof` });
     const copy = reach?.copyRead;
     if (copy === undefined) throw new Error('no copy reach');
@@ -129,8 +158,10 @@ describe('a page that overwrites window.origin', () => {
       NOTHING,
     );
 
-    should(top).match({ ok: true, origin: base, frameOrigin: base });
-    should(framed).match({ ok: true, origin: base, frameOrigin: 'null' });
+    should(top).match({ ok: false, reason: 'changed' });
+    should(framed).match({ ok: false, reason: 'changed' });
+    await refusesSave(top);
+    await refusesSave(framed);
     await tools.call(agent, { tool: 'browser.close', name: 'spoof' });
   }, 60_000);
 
@@ -145,3 +176,58 @@ describe('a page that overwrites window.origin', () => {
     await tools.call(agent, { tool: 'browser.close', name: 'spoof' });
   }, 60_000);
 });
+
+it('should save an ordinary capture, and refuse a child that navigates between the value and document reads', async () => {
+  const chromeBrowser = await chromium.launch({
+    executablePath: chrome ?? '',
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const page = await chromeBrowser.newPage();
+    await page.goto(base + '/plain');
+    const session = await page.context().newCDPSession(page);
+    const frame = page.frames().find(each => each !== page.mainFrame());
+    if (frame === undefined) throw new Error('no child frame');
+    let navigate = false;
+    const cdp = {
+      send: async (method: string, params: Readonly<Record<string, unknown>>) => {
+        const answer = await (session as { send(m: string, p: unknown): Promise<unknown> }).send(method, params);
+        if (method === 'Runtime.callFunctionOn' && navigate) {
+          navigate = false;
+          await frame.goto(base + '/next');
+        }
+        return answer;
+      },
+    };
+    const subject: CopyablePage = {
+      frameOrigin: async () => base,
+      locator: selector => {
+        const raw = page.locator(selector).first();
+        const locator: ReturnType<CopyablePage['locator']> = {
+          first: () => locator,
+          count: async () => await raw.count(),
+          elementHandle: async options => {
+            const handle = await raw.elementHandle(options);
+            return handle === null ? null : copyHandleOf(handle, async () => cdp);
+          },
+        };
+        return locator;
+      },
+    };
+    const mainDocument = async () => ({ navigationId: 'unchanged-main-document' });
+    const target = { kind: 'selector', selector: 'iframe >> internal:control=enter-frame >> #in' } as const;
+    const ordinary = await readCopyElement(subject, mainDocument, target, 'text');
+    should(ordinary).match({ ok: true, frameOrigin: base });
+    const saved = await save(ordinary);
+    should(saved.outcome).equal('saved');
+    should(saved.w.writes).have.length(1);
+    navigate = true;
+    const changed = await readCopyElement(subject, mainDocument, target, 'text');
+    should(changed).eql({ ok: false, reason: 'changed' });
+    await refusesSave(changed);
+    should(frame.url()).equal(base + '/next');
+  } finally {
+    await chromeBrowser.close();
+  }
+}, 60_000);

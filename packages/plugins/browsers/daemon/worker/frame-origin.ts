@@ -7,6 +7,8 @@ export interface FrameOriginCdp {
 
 /** One frame as DevTools lists it: the address it shows and the security origin the BROWSER holds for it. */
 interface TreeFrame {
+  readonly id?: unknown;
+  readonly loaderId?: unknown;
   readonly url?: unknown;
   readonly urlFragment?: unknown;
   readonly securityOrigin?: unknown;
@@ -53,4 +55,29 @@ export async function trustedFrameOrigin(cdp: FrameOriginCdp, url?: string): Pro
   );
   const [only] = [...answers];
   return answers.size === 1 && only !== undefined ? only : 'null';
+}
+
+/** A document selected ONLY by browser frame identity, with its loader and trusted origin. */
+export async function frameDocument(
+  cdp: FrameOriginCdp,
+  frameId: string,
+): Promise<
+  | {
+      readonly loaderId: string;
+      readonly origin: string;
+    }
+  | undefined
+> {
+  const tree = (await cdp.send('Page.getFrameTree', {}).catch(() => undefined)) as { frameTree?: TreeNode } | undefined;
+  const frame = flatten(tree?.frameTree).find(each => each.id === frameId);
+  const origin = documentOrigin(frame?.securityOrigin);
+  if (
+    frame === undefined ||
+    typeof frame.loaderId !== 'string' ||
+    frame.loaderId === '' ||
+    origin === 'null' ||
+    origin !== originOfUrl(addressOf(frame))
+  )
+    return undefined;
+  return { loaderId: frame.loaderId, origin };
 }

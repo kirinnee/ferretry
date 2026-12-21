@@ -2049,7 +2049,11 @@ export class InputRequestService {
       wrote?.(outcome);
       if (lost.copy && outcome !== 'typed' && outcome !== 'uncertain') {
         // Refused inside the target's turn: the copy ended after it was opened. Nothing was typed; no value is returned.
-        await this.finish(held, 'cancelled', 'copy_gone', undefined, { closeCard: true, tellAgent: true });
+        await this.finish(held, 'cancelled', 'copy_gone', undefined, {
+          closeCard: true,
+          tellAgent: true,
+          restoration: unprotected.sentence,
+        });
         throw new InputRequestError(
           'gone',
           // A held hand-back of narrowed host limits (notSaved) is said too: the copy ending must not hide it.
@@ -2778,6 +2782,8 @@ export class InputRequestService {
     options: {
       closeCard: boolean;
       tellAgent: boolean;
+      /** A held restoration after a copy ended; said in every ending. */
+      restoration?: string;
       submitted?: boolean;
       uncertain?: boolean;
       /** The saved login the value was typed from. */
@@ -2867,7 +2873,8 @@ export class InputRequestService {
         // ferrets list which places have one (C26). The owner's input card says it, from `preapproval`.
         state === 'delivered' && by?.kind === 'plan'
           ? grantFilledLineFor({ by: 'plan', line: by.line }, held.matchKey)
-          : noteOf(state, reason, request.target.kind, options.unsettled === true),
+          : noteOf(state, reason, request.target.kind, options.unsettled === true) +
+              (options.restoration === undefined ? '' : ` ${options.restoration}`),
       );
     if (options.tellAgent)
       await this.deps.notifier.tell(
@@ -2879,7 +2886,7 @@ export class InputRequestService {
           held.reason ?? reason,
           options.uncertain === true || held.reason === 'outcome_unknown',
           options.unsettled === true,
-        ),
+        ) + (options.restoration === undefined ? '' : ` ${options.restoration}`),
       );
   }
 

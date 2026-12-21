@@ -1,0 +1,35 @@
+import type { ElementHandle } from 'playwright-core';
+import { playwrightNodeOf } from '../../target/lib/fields.ts';
+import type { CopyFrame, CopyHandle } from '../copy-read.ts';
+import type { FrameOriginCdp } from '../frame-origin.ts';
+
+/** The pinned in-process Playwright frame identity; absent means refuse, never infer it from an address. */
+function frameIdOf(frame: CopyFrame): string | undefined {
+  const client = frame as CopyFrame & { _connection?: { toImpl?: (object: unknown) => unknown } };
+  const server = client._connection?.toImpl?.(frame) as { _id?: unknown } | undefined;
+  return typeof server?._id === 'string' && server._id !== '' ? server._id : undefined;
+}
+
+/** Secure-copy's handle: the existing pinned browser-node reach, plus the owning frame's browser id. */
+export function copyHandleOf(handle: ElementHandle, pageCdp: () => Promise<FrameOriginCdp>): CopyHandle {
+  return {
+    ownerFrame: async () => await handle.ownerFrame(),
+    evaluate: async (read, argument) => await handle.evaluate(read, argument),
+    dispose: async () => await handle.dispose(),
+    identity: async frame => {
+      if (frame !== (await handle.ownerFrame()) || frame.isDetached()) return undefined;
+      const frameId = frameIdOf(frame);
+      if (frameId === undefined) return undefined;
+      const held = await playwrightNodeOf(handle);
+      const node = held.node as { backendNodeId?: unknown };
+      const backendNodeId = node.backendNodeId;
+      if (typeof backendNodeId !== 'number' || !Number.isSafeInteger(backendNodeId) || backendNodeId <= 0)
+        return undefined;
+      const cdp = await pageCdp();
+      const info = (await cdp.send('Target.getTargetInfo', {})) as { targetInfo?: { targetId?: unknown } };
+      // A backend node id is unique only within its target. OOP frames we cannot resolve here fail closed.
+      if (typeof held.targetId !== 'string' || held.targetId !== info.targetInfo?.targetId) return undefined;
+      return { cdp, frameId, backendNodeId };
+    },
+  };
+}

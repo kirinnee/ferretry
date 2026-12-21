@@ -54,6 +54,7 @@ import {
   SubresourceChallenges,
 } from '../challenges/recognise.ts';
 import { ContextClipboardHelper, readClipboardOf } from './clipboard-read.ts';
+import { copyHandleOf } from './adapters/copy-handle.ts';
 import { type CopyablePage, readCopyElement } from './copy-read.ts';
 import { trustedFrameOrigin } from './frame-origin.ts';
 import { DownloadStage } from './download-stage.ts';
@@ -627,9 +628,20 @@ async function pageSession(page: Page): Promise<CDPSession> {
 
 /** The page, with the browser's own answer for a frame's security origin (never the page's `self.origin`, which a script can overwrite). */
 function withFrameOrigins(page: Page): CopyablePage {
-  const frameOrigin = async (url?: string): Promise<string> => await trustedFrameOrigin(await cdpOf(page), url);
+  const frameOrigin = async (): Promise<string> => await trustedFrameOrigin(await cdpOf(page));
   return {
-    locator: selector => page.locator(selector) as unknown as ReturnType<CopyablePage['locator']>,
+    locator: selector => {
+      const raw = page.locator(selector).first();
+      const locator: ReturnType<CopyablePage['locator']> = {
+        first: () => locator,
+        count: async () => await raw.count(),
+        elementHandle: async options => {
+          const handle = await raw.elementHandle(options);
+          return handle === null ? null : copyHandleOf(handle, async () => await cdpOf(page));
+        },
+      };
+      return locator;
+    },
     frameOrigin,
   };
 }

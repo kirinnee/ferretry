@@ -1056,6 +1056,8 @@ describe('a paste into a project or a ferret secret (docs/secure-copy.md › Whe
     should(error.code).equal('gone');
     should(error.message).containEql('discarded or expired');
     should(error.message).containEql(held);
+    should(w.closed.at(-1)).containEql(held);
+    should(w.told.at(-1)).containEql(held);
     should(w.writes).eql([]);
     should(w.events.at(-1)).match({ state: 'cancelled', reason: 'copy_gone' });
   });
