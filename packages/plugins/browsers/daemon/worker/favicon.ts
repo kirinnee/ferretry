@@ -153,12 +153,7 @@ export function readingOf(answer: FaviconProbeAnswer): FaviconReading {
   if (typeof encoded !== 'string') return { faviconWhy: 'unavailable' };
   if (encoded.length > Math.ceil(FAVICON_MAX_BYTES / 3) * 4) return { faviconWhy: 'too-large' };
   if (!BASE64.test(encoded)) return { faviconWhy: 'unsupported' };
-  let bytes: Uint8Array;
-  try {
-    bytes = Uint8Array.from(Buffer.from(encoded, 'base64'));
-  } catch {
-    return { faviconWhy: 'unavailable' };
-  }
+  const bytes = Uint8Array.from(Buffer.from(encoded, 'base64'));
   const checked = checkFavicon(bytes);
   return 'mime' in checked
     ? { favicon: `data:${checked.mime};base64,${Buffer.from(bytes).toString('base64')}` }

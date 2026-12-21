@@ -181,6 +181,59 @@ describe('what the worker lets through as a tab icon', () => {
   });
 });
 
+describe('the other picture layouts', () => {
+  const riff = (chunk: string, body: number[]): Uint8Array =>
+    Uint8Array.from([
+      0x52,
+      0x49,
+      0x46,
+      0x46,
+      40,
+      0,
+      0,
+      0,
+      0x57,
+      0x45,
+      0x42,
+      0x50,
+      ...[...chunk].map(c => c.charCodeAt(0)),
+      10,
+      0,
+      0,
+      0,
+      ...body,
+    ]);
+
+  it('reads a lossless and a lossy WebP’s own size, and refuses one it cannot read or that is too big', () => {
+    const lossless = (w: number, h: number): Uint8Array => {
+      const bits = (w - 1) | ((h - 1) << 14);
+      return riff('VP8L', [0x2f, bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, (bits >>> 24) & 255]);
+    };
+    const lossy = (w: number, h: number): Uint8Array =>
+      riff('VP8 ', [0, 0, 0, 0x9d, 0x01, 0x2a, w & 255, w >> 8, h & 255, h >> 8]);
+    expect(checkFavicon(lossless(32, 32))).toEqual({ mime: 'image/webp' });
+    expect(checkFavicon(lossless(1000, 1000))).toEqual({ why: 'unsupported' });
+    expect(checkFavicon(lossy(48, 48))).toEqual({ mime: 'image/webp' });
+    expect(checkFavicon(lossy(5000, 5000))).toEqual({ why: 'unsupported' });
+    expect(checkFavicon(riff('ANIM', [0, 0, 0, 0]))).toEqual({ why: 'unsupported' });
+    expect(checkFavicon(riff('VP8L', [0x00, 0, 0, 0, 0]))).toEqual({ why: 'unsupported' });
+  });
+
+  it('walks a JPEG past filler and other segments to its frame header, and refuses one with none', () => {
+    const filler = Uint8Array.from([
+      0xff, 0xd8, 0xff, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, 0, 16, 0, 16, 1, 1, 0x11, 0,
+    ]);
+    expect(checkFavicon(filler)).toEqual({ mime: 'image/jpeg' });
+    expect(
+      checkFavicon(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xda, 0, 1, 1, 1, 1, 1, 1, 1])),
+    ).toEqual({ why: 'unsupported' });
+    expect(
+      checkFavicon(Uint8Array.from([0xff, 0xd8, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])),
+    ).toEqual({ why: 'unsupported' });
+    expect(checkFavicon(Uint8Array.from([0xff, 0xd8, 0xff]))).toEqual({ why: 'unsupported' });
+  });
+});
+
 describe('what the worker believes of the page’s answer', () => {
   it('turns good bytes into a data: URL typed by the bytes, not by anything the page said', () => {
     const reading = readingOf({ ok: true, b64: b64(png(16, 16)), mime: 'image/svg+xml', type: 'text/html' });
@@ -280,5 +333,71 @@ describe('the background look at a page’s icon', () => {
     now = FAVICON_RETRY_MS + 1;
     cache.of('https://a.test/');
     expect(looks).toBe(2);
+  });
+});
+
+describe('reading through DevTools', () => {
+  const wait = async <T>(_ms: number, work: Promise<T>): Promise<T> => await work;
+  const port = (answers: Record<string, unknown>, calls: string[] = []) => ({
+    send: async (method: string, _params: Readonly<Record<string, unknown>>) => {
+      calls.push(method);
+      const answer = answers[method];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+  });
+  const PNG16 = Buffer.from(
+    Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8,
+      6, 0, 0, 0, 0, 0, 0, 0,
+    ]),
+  ).toString('base64');
+
+  it('asks the main frame for an isolated world and runs the one fixed probe there', async () => {
+    const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
+    const calls: string[] = [];
+    const sent: unknown[] = [];
+    const reading = await readFaviconVia(
+      {
+        send: async (method, params) => {
+          calls.push(method);
+          sent.push(params);
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'F1' } } };
+          if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 };
+          return { result: { value: { ok: true, b64: PNG16 } } };
+        },
+      },
+      wait,
+    );
+    expect(calls).toEqual(['Page.getFrameTree', 'Page.createIsolatedWorld', 'Runtime.evaluate']);
+    expect(sent[1]).toMatchObject({ frameId: 'F1', worldName: 'ferretry-favicon' });
+    expect(sent[2]).toMatchObject({ contextId: 7, expression: FAVICON_PROBE, awaitPromise: true, returnByValue: true });
+    expect(reading.favicon).toStartWith('data:image/png;base64,');
+  });
+
+  it('says "unavailable" when there is no frame, no world or the probe threw, and never believes a bad answer', async () => {
+    const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
+    expect(await readFaviconVia(port({ 'Page.getFrameTree': {} }), wait)).toEqual({ faviconWhy: 'unavailable' });
+    expect(
+      await readFaviconVia(
+        port({ 'Page.getFrameTree': { frameTree: { frame: { id: 'F' } } }, 'Page.createIsolatedWorld': {} }),
+        wait,
+      ),
+    ).toEqual({ faviconWhy: 'unavailable' });
+    const world = {
+      'Page.getFrameTree': { frameTree: { frame: { id: 'F' } } },
+      'Page.createIsolatedWorld': { executionContextId: 1 },
+    };
+    expect(await readFaviconVia(port({ ...world, 'Runtime.evaluate': { exceptionDetails: {} } }), wait)).toEqual({
+      faviconWhy: 'unavailable',
+    });
+    expect(
+      await readFaviconVia(
+        port({ ...world, 'Runtime.evaluate': { result: { value: { ok: true, b64: '<script>' } } } }),
+        wait,
+      ),
+    ).toEqual({
+      faviconWhy: 'unsupported',
+    });
   });
 });
