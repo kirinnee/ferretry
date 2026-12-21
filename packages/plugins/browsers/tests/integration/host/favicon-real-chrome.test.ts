@@ -2,15 +2,16 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import { createServer } from 'node:http';
 import { type Browser, type BrowserContext, chromium } from 'playwright-core';
-import { type IconBrowser, fetchIcon, openIconLease } from '../../../daemon/worker/adapters/favicon-fetch.ts';
+import { SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
 import { readFaviconVia } from '../../../daemon/worker/adapters/favicon-read.ts';
 import { FAVICON_MAX_BYTES, type FaviconReading } from '../../../daemon/worker/favicon.ts';
 
 /**
- * THE ICON READER AGAINST A REAL CHROME. The unit tests prove what is believed of an answer; this proves what Chrome does
- * when the worker asks for it: the page's own icon link or /favicon.ico fetched by a helper page in a throwaway context (no
- * cookies, no referrer, the browser's own proxy), nothing of it visible to the page's own network events, every redirect
- * hop checked, a hostile page unable to change what the reader runs, and every refusal a reason.
+/**
+ * THE ICON READER AGAINST A REAL CHROME. The unit tests prove what is believed of a body; this proves what Chrome does: it fetches
+ * the page's own icon link or /favicon.ico itself, the worker keeps what Chrome fetched (and sends no request of its own, not
+ * even behind a proxy), the page is only read, a redirect that left the origin refuses an implicit icon, a page's own requests
+ * plant nothing, a hostile page cannot change what the reader runs, and every refusal is a reason.
  */
 setDefaultTimeout(60_000);
 
@@ -122,13 +123,9 @@ beforeAll(async () => {
           return new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${bare.port}/own.png` } });
         case '/fragment':
           return html('<link rel="icon" href="/icons/a.png#frag">');
-        case '/hang':
-          return html('<link rel="icon" href="/icons/hang.png">');
-        case '/icons/hang.png':
-          return new Promise<Response>(() => undefined);
-        case '/self-fetch':
+        case '/planted':
           return html(
-            '<link rel="icon" href="/icons/a.png"><script>fetch("/icons/a.png", { cache: "no-store" })</script>',
+            '<link rel="icon" href="/icons/missing.png"><script>fetch("/icons/a.png"); new Image().src = "/icons/a.png"; const link = document.createElement("link"); link.rel = "preload"; link.as = "image"; link.href = "/icons/a.png"; document.head.append(link)</script>',
           );
         case '/hostile':
           return html(`<link rel="icon" href="/icons/a.png"><script>
@@ -157,22 +154,6 @@ beforeAll(async () => {
       return pathname === '/favicon.ico' ? new Response('missing', { status: 404 }) : html('');
     },
   });
-  // A site whose /favicon.ico redirects: to the main server's icon (another origin) or to its own real file.
-  hop.server = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    fetch: request => {
-      const { pathname } = new URL(request.url);
-      if (pathname === '/favicon.ico')
-        return new Response(null, {
-          status: 302,
-          headers: { location: hop.mode === 'cross' ? `http://127.0.0.1:${server.port}/icons/a.png` : '/real.png' },
-        });
-      if (pathname === '/real.png')
-        return new Response(new Blob([png(16, 16)]), { headers: { 'content-type': 'image/png' } });
-      return html('');
-    },
-  });
   origin = `http://127.0.0.1:${server.port}`;
   browser = await sharedChromium();
   context = await browser.newContext();
@@ -181,87 +162,67 @@ afterAll(async () => {
   await context.close();
   await server.stop(true);
   await bare.stop(true);
-  await hop.server.stop(true);
 });
 
-const within = async <T>(ms: number, work: Promise<T>): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('the page did not answer in time')), Math.min(ms, 1500));
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
+const within = async <T>(_ms: number, work: Promise<T>): Promise<T> => await work;
+const ASKED = ['unsupported', 'too-large'];
 
-/** What the page itself could see while the reader worked: every request and response its own events reported. */
-interface PageSeen {
-  readonly requests: { url: string; type: string }[];
-  readonly responses: string[];
-}
-
-/** The reader exactly as the worker wires it: the page is only read, the picture is fetched in a throwaway context of the same browser. */
-async function readIn(
-  chrome: Browser,
-  on: BrowserContext,
-  address: string,
-  seenByPage: PageSeen = { requests: [], responses: [] },
-): Promise<FaviconReading> {
+/**
+ * The reader exactly as the worker wires it: the page's own Chrome fetches the icon (a moment after the load), the worker keeps
+ * what it fetched (`SeenIcons`, fed by the page's own response events) and reads the page for the addresses it names. Chrome
+ * fetches the icon late, so this looks again until a picture, or a refusal that names a picture, turns up, or time is up.
+ */
+async function readIn(on: BrowserContext, address: string, settleFor = 6_000): Promise<FaviconReading> {
   const page = await on.newPage();
-  page.on('request', request => seenByPage.requests.push({ url: request.url(), type: request.resourceType() }));
-  page.on('response', response => seenByPage.responses.push(response.url()));
+  const icons = new SeenIcons();
+  page.on('response', response => void icons.note(response));
   try {
     await page.goto(address);
     const session = await on.newCDPSession(page);
-    return await readFaviconVia(
-      {
-        send: async (method, params) =>
-          await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
-      },
-      within,
-      async target =>
-        await fetchIcon(
-          async () => await openIconLease(chrome as unknown as IconBrowser, () => undefined),
-          within,
-          target,
-        ),
-    );
+    const look = async (): Promise<FaviconReading> =>
+      await readFaviconVia(
+        {
+          send: async (method, params) =>
+            await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
+        },
+        within,
+        href => icons.get(href),
+      );
+    const deadline = Date.now() + settleFor;
+    let found = await look();
+    while (found.favicon === undefined && !ASKED.includes(found.faviconWhy ?? '') && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      found = await look();
+    }
+    return found;
   } finally {
     await page.close();
   }
 }
 
-const reading = async (path: string, base = origin, seenByPage?: PageSeen): Promise<FaviconReading> =>
-  await readIn(browser, context, `${base}${path}`, seenByPage);
-/** The reader's own requests as the SERVER saw them: a navigation by the helper page, never the page's image or fetch. */
-const lookups = (path: string): typeof seen => seen.filter(item => item.path === path && item.dest === 'document');
+const reading = async (path: string, base = origin): Promise<FaviconReading> =>
+  await readIn(context, `${base}${path}`, base === origin && path === '/' ? 1_500 : 6_000);
+/** Requests Chrome itself made for an icon, as the SERVER saw them (an image load, never a navigation by the worker). */
+const iconRequests = (path: string): typeof seen => seen.filter(item => item.path === path);
 
 describe('the icon reader in a real Chrome', () => {
-  it('reads the page’s own icon link as a typed data URL', async () => {
+  it('shows the icon Chrome fetched for the page’s own icon link, as a typed data URL', async () => {
     const found = await reading('/linked');
     expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
   });
 
-  it('falls back to /favicon.ico when the page names none, and says "none" when there is none', async () => {
-    expect((await reading('/implicit')).favicon).toStartWith('data:image/png;base64,');
-    expect(await reading('/', `http://127.0.0.1:${bare.port}`)).toEqual({ faviconWhy: 'none' });
+  it('says "none" for a page that names no icon link: Chrome fetches /favicon.ico in the browser process, where no page event can see it', async () => {
+    // Measured limitation, not a choice: the response of an implicit /favicon.ico is never reported to the page's session.
+    expect(await readIn(context, `${origin}/implicit`, 2_500)).toEqual({ faviconWhy: 'none' });
+    expect(await readIn(context, `http://127.0.0.1:${bare.port}/`, 1_500)).toEqual({ faviconWhy: 'none' });
   });
 
-  it('sends no cookie and no referrer with the icon request', async () => {
+  it('sends no request of its own: every icon request the server saw is Chrome’s own image load', async () => {
     seen.length = 0;
     await reading('/linked');
-    await reading('/linked');
-    // The page was given a session cookie by its own load; the helper page lives in a context of its own and so has none.
-    const icon = lookups('/icons/a.png');
-    expect(icon.length).toBe(2);
-    for (const request of icon) {
-      expect(request.cookie).toBeNull();
-      expect(request.referer).toBeNull();
-    }
+    const icon = iconRequests('/icons/a.png');
+    expect(icon.length).toBeGreaterThan(0);
+    for (const request of icon) expect(request.dest).not.toBe('document');
   });
 
   it('refuses SVG, an oversized file, a declared-huge picture and a lying content type, each with its reason', async () => {
@@ -271,86 +232,47 @@ describe('the icon reader in a real Chrome', () => {
     expect(await reading('/lying')).toEqual({ faviconWhy: 'unsupported' });
   });
 
-  it('puts the implicit /favicon.ico on the document’s own origin whatever <base> says, and an explicit link on the base', async () => {
-    expect((await reading('/based')).favicon).toStartWith('data:image/png;base64,');
+  it('resolves an explicit link on the page’s <base>, and a page that names none stays "none" whatever <base> says', async () => {
     expect((await reading('/based-link')).favicon).toBe(
       `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
     );
+    expect(await readIn(context, `${origin}/based`, 1_500)).toEqual({ faviconWhy: 'none' });
   });
 
-  it('keeps an implicit /favicon.ico on the document’s origin through a redirect: another origin is refused before anything is sent to it', async () => {
-    hop.mode = 'cross';
-    seen.length = 0;
-    const found = await reading('/', `http://127.0.0.1:${hop.server.port}`);
-    expect(found).toEqual({ faviconWhy: 'unavailable' });
-    // The target of the redirect was never asked by the lookup. (Chrome's own load of the page's icon may still have been.)
-    expect(lookups('/icons/a.png')).toEqual([]);
-    hop.mode = 'same';
-    expect((await reading('/', `http://127.0.0.1:${hop.server.port}`)).favicon).toStartWith('data:image/png;base64,');
-  });
-
-  it('lets the page’s own explicit link redirect elsewhere, and drops a fragment from the address it asks for', async () => {
+  it('takes the page’s own explicit link through a redirect elsewhere, and drops a fragment from the address', async () => {
     expect((await reading('/linked-redirect')).favicon).toBe(
       `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
     );
-    seen.length = 0;
     expect((await reading('/fragment')).favicon).toStartWith('data:image/png;base64,');
-    expect(lookups('/icons/a.png')).toHaveLength(1);
   });
 
-  it('leaves no trace in what the page, or an agent reading it, can see: not its requests, its responses or its challenge observers', async () => {
-    const own: PageSeen = { requests: [], responses: [] };
-    seen.length = 0;
-    await reading('/linked', origin, own);
-    expect(lookups('/icons/a.png')).toHaveLength(1);
-    // The page's own events saw the page, its icon load and nothing of the helper page's navigation.
-    expect(own.requests.some(request => request.url.endsWith('/icons/a.png') && request.type === 'document')).toBe(
-      false,
-    );
-    expect(own.requests.filter(request => request.type === 'document').map(request => request.url)).toEqual([
-      `${origin}/linked`,
-    ]);
-  });
-
-  it('does not mistake the page’s own concurrent request for the same address for its own, or hide it', async () => {
-    const own: PageSeen = { requests: [], responses: [] };
-    seen.length = 0;
-    await reading('/self-fetch', origin, own);
-    const selfFetch = own.requests.filter(
-      request => request.url === `${origin}/icons/a.png` && request.type === 'fetch',
-    );
-    expect(selfFetch).toHaveLength(1);
-    expect(own.responses.filter(url => url === `${origin}/icons/a.png`).length).toBeGreaterThanOrEqual(1);
-    expect(lookups('/icons/a.png')).toHaveLength(1);
+  it('cannot be given an icon by the page’s own requests: a page that fetches, loads or preloads pictures plants none', async () => {
+    // /planted names an icon that does not exist; its script fetches and loads a real picture itself. Only Chrome's own icon fetch counts.
+    expect(await readIn(context, `${origin}/planted`, 3_000)).toEqual({ faviconWhy: 'unavailable' });
   });
 
   it('cannot be steered by a page that replaces fetch, btoa, typed-array and Response methods', async () => {
     const found = await reading('/hostile');
     expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
   });
-
-  it('leaves no browser context behind, after an answer or after the lookup gave up on a server that never answers', async () => {
-    const before = browser.contexts().length;
-    await reading('/linked');
-    expect(browser.contexts().length).toBe(before);
-    await expect(reading('/hang')).rejects.toThrow();
-    // The helper context is closed in a finally, so it is gone as soon as the lookup has ended.
-    await new Promise(resolve => setTimeout(resolve, 200));
-    expect(browser.contexts().length).toBe(before);
-  });
 });
 
 describe('the icon reader behind the browser’s proxy', () => {
-  it('asks through the proxy the whole Chrome was started with, and never reaches the target itself', async () => {
+  it('reads what Chrome fetched through the proxy it was started with, and the worker adds no request of its own', async () => {
     const asked: { url: string; navigation: boolean }[] = [];
     const proxy = createServer((request, response) => {
       const url = request.url ?? '';
       // Sec-Fetch-* is sent to trustworthy origins only, and http://proxied.test is not one; a navigation says so itself.
-      asked.push({ url, navigation: request.headers['upgrade-insecure-requests'] === '1' });
+      asked.push({
+        url,
+        navigation: request.headers['upgrade-insecure-requests'] === '1' && url.endsWith('icon.png'),
+      });
       if (url === 'http://proxied.test/') {
         response.setHeader('content-type', 'text/html');
-        response.end('<!doctype html><html><head></head><body>via proxy</body></html>');
-      } else if (url === 'http://proxied.test/favicon.ico') {
+        response.end(
+          '<!doctype html><html><head><link rel="icon" href="/icon.png"></head><body>via proxy</body></html>',
+        );
+      } else if (url === 'http://proxied.test/icon.png') {
         response.setHeader('content-type', 'image/png');
         response.end(Buffer.from(png(16, 16)));
       } else {
@@ -367,10 +289,11 @@ describe('the icon reader behind the browser’s proxy', () => {
     });
     try {
       const own = await proxied.newContext();
-      // proxied.test resolves nowhere: only a request that goes through the proxy can be answered.
-      const found = await readIn(proxied, own, 'http://proxied.test/');
+      // proxied.test resolves nowhere: only Chrome's own fetch, through the proxy, can have produced the picture.
+      const found = await readIn(own, 'http://proxied.test/');
       expect(found.favicon).toStartWith('data:image/png;base64,');
-      expect(asked.some(item => item.url === 'http://proxied.test/favicon.ico' && item.navigation)).toBe(true);
+      expect(asked.some(item => item.url === 'http://proxied.test/icon.png')).toBe(true);
+      expect(asked.some(item => item.navigation)).toBe(false);
       await own.close();
     } finally {
       await proxied.close();

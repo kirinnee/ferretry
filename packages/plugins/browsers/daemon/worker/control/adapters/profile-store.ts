@@ -155,6 +155,8 @@ interface IdentityPaths {
   readonly reclaimFile: string;
   readonly metadataFile: string;
   readonly primedFile: string;
+  /** The identity's memory of page icons per origin (`../../icon-memory.ts`); beside the profile files, so it lives and goes with them. */
+  readonly iconsFile: string;
 }
 
 /** Node filesystem implementation of the daemon's private browser profiles, one per identity. */

@@ -1,4 +1,4 @@
-import { type FaviconReading, type IconTarget, dataIconReading, faviconWhyOf, iconTargetOf } from '../favicon.ts';
+import { type FaviconReading, type SeenIcon, iconLinksOf, pickIcon } from '../favicon.ts';
 import { FAVICON_LOCATE } from './favicon-locate.ts';
 
 /** The DevTools side of the icon reader: worker-only, since the daemon loads nothing from this folder (the checks it shares are in `../favicon.ts`). */
@@ -14,16 +14,16 @@ const FRAME_WAIT_MS = 750;
 type Evaluated = { result?: { value?: unknown }; exceptionDetails?: unknown };
 
 /**
- * Reads which address is the page's own tab icon, from a DevTools ISOLATED world of its main frame (the page's scripts share
- * its document but not its JavaScript objects, so they cannot swap what runs), and hands the address to `fetchTarget`, which
- * asks for it OUTSIDE the page (`./favicon-fetch.ts`): the page is only read, and makes no request for the reader. The answer
- * is the page's data, so the address is re-checked here and the picture's bytes in `../favicon.ts` before anything is
- * believed. `wait` bounds each DevTools call, so a page that cannot answer cannot hold the worker.
+ * Reads which addresses are the page's own tab icon links, from a DevTools ISOLATED world of its main frame (the page's scripts share
+ * its document but not its JavaScript objects, so they cannot swap what runs), and picks the first whose picture Chrome already
+ * fetched (`seen`, `./favicon-seen.ts`). The worker asks the network for nothing. The page's answer is its own data, so the
+ * addresses are re-checked here and the picture's bytes in `../favicon.ts` before anything is believed. `wait` bounds each
+ * DevTools call, so a page that cannot answer cannot hold the worker.
  */
 export async function readFaviconVia(
   cdp: DevToolsPort,
   wait: <T>(ms: number, work: Promise<T>) => Promise<T>,
-  fetchTarget: (target: IconTarget) => Promise<FaviconReading>,
+  seen: (href: string) => SeenIcon | undefined,
 ): Promise<FaviconReading> {
   const tree = (await wait(FRAME_WAIT_MS, cdp.send('Page.getFrameTree', {}))) as {
     frameTree?: { frame?: { id?: unknown } };
@@ -41,9 +41,7 @@ export async function readFaviconVia(
     cdp.send('Runtime.evaluate', { contextId, expression: FAVICON_LOCATE, returnByValue: true }),
   )) as Evaluated;
   if (located.exceptionDetails !== undefined) return { faviconWhy: 'unavailable' };
-  const answer = located.result?.value;
-  const target = iconTargetOf(answer);
-  if (target === undefined)
-    return { faviconWhy: faviconWhyOf((answer as { why?: unknown } | undefined)?.why) ?? 'unavailable' };
-  return target.href.startsWith('data:') ? dataIconReading(target.href) : await fetchTarget(target);
+  const links = iconLinksOf(located.result?.value);
+  if (links === undefined) return { faviconWhy: 'unavailable' };
+  return pickIcon(links, seen);
 }

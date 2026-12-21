@@ -2,10 +2,10 @@
  * A PAGE'S TAB ICON, AS THE WORKER MAY HAND IT ON (unified tabs, part 2).
  *
  * The page's own icon (its `<link rel="icon">`, else `/favicon.ico`) is NAMED by reading the page in a DevTools isolated world
- * (its scripts cannot reach the code that reads it; the page is only read and makes no request), and FETCHED by Chrome in a
- * throwaway context of its own (`adapters/favicon-fetch.ts`): no cookie, no referrer, the browser's own proxy, and nothing
- * the page's network record or observers can see. Whatever comes back is still a stranger's data, so it is never trusted:
- * this file re-checks every byte. What leaves is a `data:image/...;base64,` URL or a reason there is none; nothing else.
+ * (its scripts cannot reach the code that reads it; the page is only read), and its picture is TAKEN FROM WHAT CHROME ALREADY
+ * FETCHED for the page (`adapters/favicon-seen.ts`): the worker sends NO request of its own, so there is no destination, route,
+ * proxy or window to get wrong. Whatever Chrome fetched is still a stranger's data, so it is never trusted: this file re-checks
+ * every byte. What leaves is a `data:image/...;base64,` URL or a reason there is none; nothing else.
  *
  * WHAT A HOSTILE SITE CAN PUT HERE, and no more: one small raster image of its choosing (PNG, ICO, JPEG or WebP, at most
  * {@link FAVICON_MAX_BYTES} bytes and {@link FAVICON_MAX_EDGE} px a side), drawn at 16 px in an `<img>` in the viewer's tab.
@@ -146,31 +146,32 @@ export function readingOfBytes(bytes: Uint8Array): FaviconReading {
     : { faviconWhy: checked.why };
 }
 
-/** Where the page says its icon is (read from the page, so only its shape is believed): an `http(s):` or `data:` address of at most 2048 characters. */
-export interface IconTarget {
-  readonly href: string;
-  /** The page named it (a `link rel=icon`), as opposed to the implicit `/favicon.ico`, which must stay on the document's origin. */
-  readonly explicit: boolean;
-}
-
 const MAX_HREF_CHARS = 2048;
+const MAX_LINKS = 8;
 
-/** The target the page's locate answer names, or `undefined` when it is not exactly one. */
-export function iconTargetOf(value: unknown): IconTarget | undefined {
-  if (typeof value !== 'object' || value === null) return undefined;
-  const { href, explicit } = value as { href?: unknown; explicit?: unknown };
-  if (typeof href !== 'string' || href.length > MAX_HREF_CHARS || typeof explicit !== 'boolean') return undefined;
+const isAddress = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length > MAX_HREF_CHARS) return false;
   try {
-    const protocol = new URL(href).protocol;
-    return protocol === 'http:' || protocol === 'https:' || protocol === 'data:' ? { href, explicit } : undefined;
+    const protocol = new URL(value).protocol;
+    return protocol === 'http:' || protocol === 'https:' || protocol === 'data:';
   } catch {
-    return undefined;
+    return false;
   }
+};
+
+/**
+ * The icon addresses a page's locate answer names (its `link rel=icon`s, in the page's own order, at most eight, each an
+ * `http(s):` or `data:` address), or `undefined` when the answer is not exactly that.
+ */
+export function iconLinksOf(value: unknown): readonly string[] | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { links } = value as { links?: unknown };
+  return Array.isArray(links) ? links.filter(isAddress).slice(0, MAX_LINKS) : undefined;
 }
 
 const BASE64_DATA_ICON = /^data:[^,]*;base64,([A-Za-z0-9+/]*={0,2})$/iu;
 
-/** The reading for an icon the page wrote into its link as a `data:` address: no request at all, and the same byte checks. */
+/** The reading for an icon the page wrote into its link as a `data:` address: nothing is fetched, and the same byte checks apply. */
 export function dataIconReading(href: string): FaviconReading {
   const match = BASE64_DATA_ICON.exec(href);
   return match === null
@@ -178,31 +179,33 @@ export function dataIconReading(href: string): FaviconReading {
     : readingOfBytes(Uint8Array.from(Buffer.from(match[1] ?? '', 'base64')));
 }
 
-/** The most requests one icon lookup may make: the address itself and four redirects. */
-export const FAVICON_MAX_REQUESTS = 5;
-
-const withoutFragment = (address: string): string => {
-  const parsed = new URL(address);
-  parsed.hash = '';
-  return parsed.href;
-};
+/** What Chrome already fetched at one icon address, as the worker kept it. */
+export interface SeenIcon {
+  /** The body (at most {@link FAVICON_MAX_BYTES} bytes), or none when it was larger. */
+  readonly bytes: Uint8Array;
+  readonly tooLarge: boolean;
+}
 
 /**
- * Whether the lookup may send request number `count` (1 is the first) to `address`. EVERY request is asked this before it
- * leaves, the first included: it must be the address the page named (a redirect cannot start elsewhere), over `http(s)`, and
- * within {@link FAVICON_MAX_REQUESTS}. An IMPLICIT `/favicon.ico` must also stay on the document's origin through every
- * redirect: only the page's own explicit link may be served from elsewhere.
+ * The reading for a page that names the icon `links`: the first whose picture Chrome already fetched and whose bytes pass
+ * {@link checkFavicon}, else the first refusal, else "none" when the page names no icon and "unavailable" when it names
+ * some Chrome did not fetch (or fetched where this cannot see it: see `adapters/favicon-seen.ts`).
  */
-export function iconRequestAllowed(target: IconTarget, address: string, count: number): boolean {
-  if (count < 1 || count > FAVICON_MAX_REQUESTS) return false;
-  try {
-    const url = new URL(address);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-    if (count === 1) return withoutFragment(address) === withoutFragment(target.href);
-    return target.explicit || url.origin === new URL(target.href).origin;
-  } catch {
-    return false;
+export function pickIcon(links: readonly string[], seen: (href: string) => SeenIcon | undefined): FaviconReading {
+  let why: FaviconWhy | undefined;
+  for (const href of links) {
+    const reading = readingOfLink(href, seen);
+    if (reading?.favicon !== undefined) return reading;
+    why ??= reading?.faviconWhy;
   }
+  return { faviconWhy: why ?? (links.length === 0 ? 'none' : 'unavailable') };
+}
+
+function readingOfLink(href: string, seen: (href: string) => SeenIcon | undefined): FaviconReading | undefined {
+  if (href.startsWith('data:')) return dataIconReading(href);
+  const hit = seen(href);
+  if (hit === undefined) return undefined;
+  return hit.tooLarge ? { faviconWhy: 'too-large' } : readingOfBytes(hit.bytes);
 }
 
 const DATA_URL = /^data:(image\/(?:png|x-icon|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
@@ -223,17 +226,22 @@ export function faviconWhyOf(value: unknown): FaviconWhy | undefined {
   return WHY.find(item => item === value);
 }
 
-/** How long a missing or failed icon is left alone before the page is asked again. */
+/** How long a missing or failed icon is left alone before the page is read again, once the page has been open a while. */
 export const FAVICON_RETRY_MS = 60_000;
+/** Chrome fetches a page's icon a moment after it loads, so a page's first {@link FAVICON_EARLY_WINDOW_MS} are read again this often. */
+export const FAVICON_EARLY_RETRY_MS = 3_000;
+export const FAVICON_EARLY_WINDOW_MS = 30_000;
 
 /**
  * One page's icon, read in the BACKGROUND: a status never waits for it (a page that answers slowly must not slow a status),
- * so the first look answers nothing and the next status carries what was read. It is asked again only when the page's
- * address changes, or after {@link FAVICON_RETRY_MS} when there was no icon, and never twice at once, so a page that
- * changes its icon address on every look cannot make the worker fetch faster than that.
+ * so the first look answers nothing and the next status carries what was read. It is read again when the page's address
+ * changes, or when there was no icon: every {@link FAVICON_EARLY_RETRY_MS} in the page's first {@link FAVICON_EARLY_WINDOW_MS}
+ * (Chrome fetches the icon a moment after the load), then every {@link FAVICON_RETRY_MS}. A look sends no request, and
+ * never runs twice at once.
  */
 export class FaviconCache {
   #key = '';
+  #first = 0;
   #at = 0;
   #reading: FaviconReading = {};
   #running = false;
@@ -243,16 +251,18 @@ export class FaviconCache {
     private readonly read: () => Promise<FaviconReading>,
   ) {}
 
-  /** What is known now for the page at \`key\`; starts a look when there is none or it is stale. */
+  /** What is known now for the page at `key`; starts a look when there is none or it is stale. */
   of(key: string): FaviconReading {
-    const fresh =
-      this.#key === key && (this.#reading.favicon !== undefined || this.clock() - this.#at < FAVICON_RETRY_MS);
+    const now = this.clock();
+    const wait = now - this.#first < FAVICON_EARLY_WINDOW_MS ? FAVICON_EARLY_RETRY_MS : FAVICON_RETRY_MS;
+    const fresh = this.#key === key && (this.#reading.favicon !== undefined || now - this.#at < wait);
     if (!fresh && !this.#running) this.#look(key);
     return this.#key === key ? this.#reading : {};
   }
 
   #look(key: string): void {
     this.#running = true;
+    if (this.#key !== key) this.#first = this.clock();
     this.#at = this.clock();
     this.read()
       .catch((): FaviconReading => ({ faviconWhy: 'unavailable' }))

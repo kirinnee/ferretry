@@ -383,6 +383,26 @@ identities:
   It is your call, site by site. Ferretry never signs in anywhere on its own beyond what you set up, and a bank
   can lock an account for unusual access.
 
+## Tab icons: read, never fetched
+
+A browser tab in the app draws the page's own icon (a PNG, ICO, JPEG or WebP of at most 8 KiB and 256 px a side; never SVG) instead
+of the globe. **The worker sends no request to get it.** The page is only read, in a DevTools isolated world, for its
+`link rel=icon` addresses; the picture is what **Chrome itself already fetched** for the page (Playwright reports it as a response
+of type `other`, `image/*`), kept per page in memory (at most 16, each at most 8 KiB on the wire) and checked byte by byte before
+anything leaves the worker, then again by the daemon and by the wire schema. There is therefore no destination, route, proxy,
+local-network or window question for the lookup to get wrong. Measured on a real Chrome 154 (headless and headed alike): the icon is
+visible for a page's first load in a profile; Chrome fetches an implicit `/favicon.ico` in the browser process, where no page event
+sees it, and does not fetch a cached icon again.
+
+**What an identity has shown, it remembers.** Each identity keeps a small memory of icons per origin
+(`state/browsers/icons/<identity>.json`, `0600`, declared in the manifest, at most 500 origins, least recently used
+forgotten first, only icons that passed every check, re-checked when read back). A later page of that origin shows the remembered
+icon with no request at all; a tab shows the globe and its reason only for an origin that identity never showed an icon for. The
+memory is **per identity and never shared** (a stealth or proxied identity's origins reach no other identity), it is **not
+written for or read by a page that is not attested to be in the identity's own profile** (incognito and secure pages), and it lives
+on the daemon's machine even when the identity's Chrome runs on a worker. Nothing deletes an identity's profile today
+(see Identities), so nothing deletes this file either: it goes when that identity's `icons/<identity>.json` is removed.
+
 ## Honest limits
 
 - **Some sites challenge anyway.** Plenty of sites score the network, not the browser: a datacenter IP —

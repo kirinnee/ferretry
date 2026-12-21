@@ -1,22 +1,21 @@
 /**
- * The page-side half of the icon reader (see `../favicon.ts`, `./favicon-read.ts` and `./favicon-fetch.ts`): ONE fixed
- * expression, run in a DevTools isolated world of the page's main frame, that only READS the document. It makes no request
- * (the picture is fetched OUTSIDE the page, in a context of its own, by `./favicon-fetch.ts`) and nothing the page or a
- * caller says is ever spliced into it.
+ * The page-side half of the icon reader (see `../favicon.ts`, `./favicon-read.ts` and `./favicon-seen.ts`): ONE fixed expression,
+ * run in a DevTools isolated world of the page's main frame, that only READS the document. It makes no request of any kind
+ * (the picture is never fetched by the worker: it is taken from what Chrome already fetched, `./favicon-seen.ts`) and nothing
+ * the page or a caller says is ever spliced into it.
  *
- * Which address is the page's icon: an explicit `link rel=icon` is resolved against the document's base (the page's own rule
- * for its links); the IMPLICIT `/favicon.ico` is resolved against the document's own address and so can only start on the
- * document's own origin, whatever `<base>` the page declares. The fragment is dropped (a request never carries one).
- * Answers `{ href, explicit }` or `{ why }`.
+ * Which addresses are the page's icon: every explicit `link rel=icon`, resolved against the document's base (the page's own rule
+ * for its links), at most eight, fragments dropped. Answers `{ links }`. (A page that names none has no icon here: Chrome fetches
+ * the implicit `/favicon.ico` in the browser process, where no page event can see it.)
  */
 export const FAVICON_LOCATE = `(() => {
-  const link = document.querySelector('link[rel~="icon" i][href]');
-  let href;
-  try {
-    const address = new URL(link === null ? '/favicon.ico' : link.getAttribute('href'), link === null ? document.URL : document.baseURI);
-    address.hash = '';
-    href = address.href;
-  } catch { return { why: 'none' }; }
-  if (href.length > 2048 || !/^(https?|data):/.test(href)) return { why: 'none' };
-  return { href, explicit: link !== null };
+  const clean = (value, base) => {
+    try {
+      const address = new URL(value, base);
+      address.hash = '';
+      return address.href.length <= 2048 && /^(https?|data):/.test(address.href) ? address.href : undefined;
+    } catch { return undefined; }
+  };
+  const anchors = [...document.querySelectorAll('link[rel~="icon" i][href]')].slice(0, 8);
+  return { links: anchors.map(anchor => clean(anchor.getAttribute('href'), document.baseURI)).filter(href => href !== undefined) };
 })()`;

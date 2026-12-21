@@ -19,6 +19,7 @@ import {
   CAPTCHA_SECRET_NAME,
   PROXY_SECRET_NAMES,
   CAPTCHA_SPEND_FILE,
+  PAGE_ICONS_FILE,
   PROXY_LAST_FILE,
   CONFIGURE,
   GUARD_ACK,
@@ -777,6 +778,8 @@ export default definePlugin({
       CAPTCHA_SPEND_FILE,
       /** Which pool proxy each identity used last: a sticky identity with no named entry keeps to it. */
       PROXY_LAST_FILE,
+      /** Each identity's memory of the page icons it showed, per origin (never shared across identities). */
+      PAGE_ICONS_FILE,
       defineState({
         name: 'x11',
         path: 'x11/*',
