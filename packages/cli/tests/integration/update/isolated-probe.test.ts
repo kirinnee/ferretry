@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-async function fixture(behavior: 'healthy' | 'version-only' | 'wrong' | 'no-record' | 'ignore-term') {
+async function fixture(behavior: 'healthy' | 'version-only' | 'wrong' | 'no-record' | 'ignore-term' | 'slow-stop') {
   const root = await mkdtemp(join(tmpdir(), 'fy-probe-test-'));
   roots.push(root);
   const home = join(root, 'owner');
@@ -36,7 +36,7 @@ async function fixture(behavior: 'healthy' | 'version-only' | 'wrong' | 'no-reco
     `#!${process.execPath}
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { exitWithParent } from ${JSON.stringify(join(import.meta.dir, '../../../../core/kernel/host/stop-signals.ts'))};
+import { exitWithParent, stopOnSignal } from ${JSON.stringify(join(import.meta.dir, '../../../../core/kernel/host/stop-signals.ts'))};
 if (process.argv.includes('--version')) { console.log('1.3.0'); process.exit(0); }
 exitWithParent(process.env);
 await writeFile(${JSON.stringify(seen)}, JSON.stringify({ env: process.env, argv: process.argv, pid: process.pid, ppid: process.ppid }));
@@ -45,7 +45,14 @@ const home = process.env.FY_HOME;
 await mkdir(join(home, 'run'), { recursive: true });
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ protocol: 1, version: ${JSON.stringify(behavior === 'wrong' ? '1.2.3' : '1.3.0')}, pid: process.pid }) });
 if (${JSON.stringify(behavior)} !== 'no-record') await writeFile(join(home, 'run/daemon.json'), JSON.stringify({ format: 1, socket: join(home, 'run/fyd.sock'), host: '127.0.0.1', port: server.port, pid: process.pid, version: '1.3.0' }));
-process.on('SIGTERM', () => { if (${JSON.stringify(behavior)} !== 'ignore-term') process.exit(0); });
+void stopOnSignal(async () => {
+  if (['ignore-term', 'slow-stop'].includes(${JSON.stringify(behavior)})) await new Promise(() => {});
+}, {
+  once: (signal, fn) => void process.once(signal, fn),
+  on: (signal, fn) => void process.on(signal, fn),
+  exit: code => process.exit(code),
+  after: (ms, fn) => void setTimeout(fn, ms).unref(),
+}, ${behavior === 'slow-stop' ? '6_000' : '100'}).then(() => process.exit(0));
 `,
     { mode: 0o755 },
   );
@@ -327,6 +334,24 @@ test('a completed probe ends before the updater continues, without signalling a 
     await writeFile(release, 'exit');
     await updater.exited;
   }
+}, 60_000);
+
+test('a probe that outlasts the stop budget fails the update with a retry sentence and keeps its live home', async () => {
+  const h = await fixture('slow-stop');
+  const scratch = join(h.root, 'tmp');
+  await mkdir(scratch);
+  await expect(verifyIsolatedDaemon(h.path, '1.3.0', 5_000, process.env.PATH ?? '', scratch)).rejects.toThrow(
+    'Let the probe exit, then retry the update',
+  );
+  const seen = await Bun.file(h.seen).json();
+  try {
+    expect(alive(seen.pid)).toBe(true);
+    expect(await Bun.file(join(seen.env.HOME, 'probe.json')).exists()).toBe(true);
+    expect(await sweepProbeHomes(join(seen.env.HOME, '..'))).toEqual([]);
+  } finally {
+    await until('the bounded kernel stop ended the slow probe', () => !alive(seen.pid), 20);
+  }
+  expect(await sweepProbeHomes(join(seen.env.HOME, '..'))).toEqual([seen.env.HOME.split('/').at(-1)]);
 }, 60_000);
 
 test('an updater killed during the probe: the probe ends with its parent, and its home is swept by the next update, not before', async () => {

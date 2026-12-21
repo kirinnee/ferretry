@@ -12,11 +12,11 @@ const PROBE_HOME_PREFIX = 'fy-update-probe-';
 const PROBE_DIRECTORY_PREFIX = 'fy-update-probes-';
 /** What a probe home says about who uses it. */
 const MARKER_FILE = 'probe.json';
-/** A probe home whose marker is absent (or never named its probe) is an update killed while starting; give it this long. */
+/** A probe home with no marker predates spawning; give an interrupted start this long. */
 const UNPROVEN_AFTER_MS = 10 * 60_000;
 /** The kernel's own switch (`exitWithParent`, stop-signals.ts): the probe polls its parent and ends when it is not this updater. */
 const EXIT_WITH_PARENT = 'FY_EXIT_WITH_PARENT';
-/** How long the probe has to stop on TERM before the updater kills it. */
+/** How long the updater waits for the probe to answer EOF; a timeout keeps the home and fails the update. */
 const STOP_GRACE_MS = 5_000;
 
 /** Who uses a probe home: the updater that made it and, once started, the probe daemon it spawned. */
@@ -59,13 +59,21 @@ async function isPrivateFolder(path: string): Promise<boolean> {
  * links. Whatever else holds the name (a file, a link dangling or not, another user's or an open folder) is not touched:
  * a fresh private folder is made instead and nothing in it is swept, so an occupied name never stops an update.
  */
-async function probeDirectory(base: string): Promise<{ readonly path: string; readonly sweepable: boolean }> {
+async function probeDirectory(
+  base: string,
+): Promise<{ readonly path: string; readonly root: string; readonly sweepable: boolean }> {
   const path = join(base, `${PROBE_DIRECTORY_PREFIX}${String(ownerId() ?? 'user')}`);
   // Already there, or not makeable: the check below decides, never this call.
   await mkdir(path, { mode: 0o700 }).catch(() => undefined);
-  return (await isPrivateFolder(path))
-    ? { path, sweepable: true }
-    : { path: await mkdtemp(join(base, PROBE_DIRECTORY_PREFIX)), sweepable: false };
+  if (await isPrivateFolder(path)) {
+    try {
+      return { path, root: await mkdtemp(join(path, PROBE_HOME_PREFIX)), sweepable: true };
+    } catch {
+      // Private does not mean writable (0500, ACLs, etc.): try a fresh folder without changing the occupant.
+    }
+  }
+  const fresh = await mkdtemp(join(base, PROBE_DIRECTORY_PREFIX));
+  return { path: fresh, root: await mkdtemp(join(fresh, PROBE_HOME_PREFIX)), sweepable: false };
 }
 
 /** Removes a probe home only when its marker proves BOTH the updater and the probe are gone. */
@@ -83,9 +91,8 @@ async function removable(path: string, modifiedMs: number, nowMs: number): Promi
   } catch {
     return false;
   }
-  if (alive(marker.updater) || (marker.probe !== null && alive(marker.probe))) return false;
-  // Both gone. An updater that died before it recorded its probe may have left one that is about to notice and end.
-  return marker.probe !== null || nowMs - modifiedMs >= UNPROVEN_AFTER_MS;
+  // A spawn may have succeeded before its PID was recorded. Age cannot prove that unknown child gone.
+  return marker.probe !== null && !alive(marker.updater) && !alive(marker.probe);
 }
 
 /**
@@ -118,9 +125,29 @@ export async function sweepProbeHomes(directory: string, nowMs: number = Date.no
   return swept;
 }
 
+/** EOF belongs to this child even after PID reuse. A probe that cannot answer keeps its home and refuses the update. */
+async function stopProbe(child: Bun.Subprocess<'pipe', 'ignore', 'ignore'>, root: string): Promise<void> {
+  try {
+    await child.stdin.end();
+  } catch {
+    // An already-exited child may have closed its end; the exit check below still decides cleanup.
+  }
+  const deadline = Date.now() + STOP_GRACE_MS;
+  while (child.exitCode === null && Date.now() < deadline) await Bun.sleep(25);
+  if (child.exitCode === null) {
+    child.unref();
+    throw new Error(
+      `the isolated daemon did not stop; its private home was kept at ${root}. Let the probe exit, then retry the update`,
+    );
+  }
+  await child.exited;
+}
+
 /**
  * A serving check of the new executable, with no access to the owner's home, service or listener. The probe is this
- * updater's own child and is signalled only through that handle, while it has not exited. An updater killed from outside
+ * updater's own child; closing its private stdin pipe asks it to stop itself, then its exit is awaited. No numeric PID is
+ * signalled: Bun's waiter can reap the child before JS sees the exit, and its kill API has no OS-bound signal handle.
+ * An updater killed from outside
  * cannot clean up, so the probe ends itself when its parent is no longer this updater (`FY_EXIT_WITH_PARENT`), and its home
  * is swept by a later update once the marker proves both are gone.
  */
@@ -133,9 +160,9 @@ export async function verifyIsolatedDaemon(
 ): Promise<void> {
   const directory = await probeDirectory(base);
   if (directory.sweepable) await sweepProbeHomes(directory.path);
-  const root = await mkdtemp(join(directory.path, PROBE_HOME_PREFIX));
+  const root = directory.root;
   const home = join(root, 'state');
-  let child: ReturnType<typeof Bun.spawn> | undefined;
+  let child: Bun.Subprocess<'pipe', 'ignore', 'ignore'> | undefined;
   try {
     await writeMarker(root, { updater: process.pid, probe: null });
     child = Bun.spawn([path, '--host', '127.0.0.1', '--port', '0'], {
@@ -154,7 +181,7 @@ export async function verifyIsolatedDaemon(
         FY_UPDATE_CHECK: 'off',
         [EXIT_WITH_PARENT]: String(process.pid),
       },
-      stdin: 'ignore',
+      stdin: 'pipe',
       stdout: 'ignore',
       stderr: 'ignore',
     });
@@ -175,13 +202,7 @@ export async function verifyIsolatedDaemon(
     }
     throw new Error(`the isolated daemon did not serve ${version}; the owner's daemon remains stopped`);
   } finally {
-    if (child !== undefined) {
-      child.kill('SIGTERM');
-      const deadline = Date.now() + STOP_GRACE_MS;
-      while (child.exitCode === null && Date.now() < deadline) await Bun.sleep(25);
-      if (child.exitCode === null) child.kill('SIGKILL');
-      await child.exited;
-    }
+    if (child !== undefined) await stopProbe(child, root);
     await rm(root, { recursive: true, force: true });
   }
 }

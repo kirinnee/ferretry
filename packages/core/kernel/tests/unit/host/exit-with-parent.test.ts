@@ -8,7 +8,7 @@ function watch(initial: number) {
     tick: undefined as (() => void) | undefined,
     inputEnd: undefined as (() => void) | undefined,
   };
-  const seam: ParentWatch & { onInputEnd(fn: () => void): void } = {
+  const seam: ParentWatch = {
     parent: () => state.parent,
     stop: () => {
       state.stops += 1;
