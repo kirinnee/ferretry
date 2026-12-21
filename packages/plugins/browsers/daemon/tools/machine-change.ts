@@ -238,7 +238,7 @@ async function changeAt(
           [username],
         );
       }
-      if (snapshot === undefined) return await stoppedAt(page, undefined, 'unknown', NO_FORM, false, true);
+      if (snapshot === undefined) return await stoppedAt(page, undefined, 'unknown', NO_FORM);
       if (boundUrl(snapshot.facts.url, host) === undefined || snapshot.facts.host !== host.toLowerCase())
         return await stoppedAt(page, snapshot, 'host', MOVED);
       const form = snapshot.facts.change;

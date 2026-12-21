@@ -27,7 +27,15 @@ export class OriginFence {
           // Worker requests with no page frame are unverified destinations too.
         }
         this.#stopped = true;
-        await route.abort();
+        try {
+          await route.abort();
+        } finally {
+          // These windows own their fresh context; close a refused popup with its opener so no session survives the stop.
+          await page
+            .context()
+            .close()
+            .catch(() => undefined);
+        }
       });
     session.on('Fetch.requestPaused', event => {
       let allowed = false;

@@ -370,7 +370,7 @@ export interface BrowserChangeStop {
   readonly picture?: string;
   /** The new password was typed into the site before it stopped: the site may already hold it. */
   readonly typed: boolean;
-  /** The page was no change form (or moved to another host): nothing was typed and another page may be tried. */
+  /** A safely read same-origin page showed no change form: another approved page may be tried. Never set for an unreadable or off-origin page. */
   readonly noForm?: true;
 }
 
@@ -404,7 +404,7 @@ export interface BrowsersMachineSignIn {
   }): Promise<BrowserChangeAnswer>;
   /**
    * W4-1b: a FRESH sign-in with the pending password, in a window that holds none of the change window's session (an incognito
-   * page). `verified` only when the page then shows the site with no sign-in left to do.
+   * page). `verified` requires submitting the pending password and positive evidence of the approved signed-in account.
    */
   verify?(ask: {
     readonly ferret: FerretId;

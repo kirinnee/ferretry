@@ -70,7 +70,7 @@ export function changePageOf(deps: ChangePageDeps): MachineChangePorts['pageOf']
         await writeAct(
           deps.act,
           pageTarget(ask.page),
-          'press',
+          'navigate',
           async () =>
             await deps.browser.actOnPage(
               ask.ferret,
