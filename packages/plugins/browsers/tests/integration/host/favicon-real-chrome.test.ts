@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, BrowserContext } from 'playwright-core';
 import { readFaviconVia } from '../../../daemon/worker/adapters/favicon-read.ts';
+import { LookupRequests } from '../../../daemon/worker/adapters/lookup-requests.ts';
 import { FAVICON_MAX_BYTES, type FaviconReading } from '../../../daemon/worker/favicon.ts';
 
 /**
@@ -105,6 +106,14 @@ beforeAll(async () => {
           return html('<link rel="icon" href="/icons/lie.png">');
         case '/icons/lie.png':
           return new Response('<!doctype html><script>alert(1)</script>', { headers: { 'content-type': 'image/png' } });
+        case '/based':
+          return html(`<base href="http://127.0.0.1:${bare.port}/">`);
+        case '/based-link':
+          return html(`<base href="http://127.0.0.1:${bare.port}/"><link rel="icon" href="own.png">`);
+        case '/self-fetch':
+          return html(
+            '<link rel="icon" href="/icons/a.png"><script>fetch("/icons/a.png", { cache: "no-store" })</script>',
+          );
         case '/hostile':
           return html(`<link rel="icon" href="/icons/a.png"><script>
             window.fetch = () => Promise.resolve(new Response(new Uint8Array([1, 2, 3])));
@@ -123,8 +132,14 @@ beforeAll(async () => {
   bare = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
-    fetch: request =>
-      new URL(request.url).pathname === '/favicon.ico' ? new Response('missing', { status: 404 }) : html(''),
+    fetch: request => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/own.png')
+        return new Response(new Blob([png(24, 24)]), {
+          headers: { 'content-type': 'image/png', 'access-control-allow-origin': '*' },
+        });
+      return pathname === '/favicon.ico' ? new Response('missing', { status: 404 }) : html('');
+    },
   });
   origin = `http://127.0.0.1:${server.port}`;
   browser = await sharedChromium();
@@ -136,8 +151,12 @@ afterAll(async () => {
   await bare.stop(true);
 });
 
-async function reading(path: string, base = origin): Promise<FaviconReading> {
+async function reading(path: string, base = origin, claimed: string[] = []): Promise<FaviconReading> {
   const page = await context.newPage();
+  const lookups = new LookupRequests();
+  page.on('request', request => {
+    if (lookups.claims(page, request)) claimed.push(request.url());
+  });
   try {
     await page.goto(`${base}${path}`);
     const session = await context.newCDPSession(page);
@@ -147,6 +166,7 @@ async function reading(path: string, base = origin): Promise<FaviconReading> {
           await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
       },
       async (_ms, work) => await work,
+      { expect: url => lookups.expect(page, url), done: () => lookups.done(page) },
     );
   } finally {
     await page.close();
@@ -183,6 +203,26 @@ describe('the icon reader in a real Chrome', () => {
     expect(await reading('/big')).toEqual({ faviconWhy: 'too-large' });
     expect(await reading('/bomb')).toEqual({ faviconWhy: 'unsupported' });
     expect(await reading('/lying')).toEqual({ faviconWhy: 'unsupported' });
+  });
+
+  it('puts the implicit /favicon.ico on the document’s own origin whatever <base> says, and an explicit link on the base', async () => {
+    // /based declares another site's origin as its base and names no icon: the lookup stays on the document's own origin, where
+    // /favicon.ico is a PNG. (The other site has no /favicon.ico, so a lookup that followed the base would answer "none".)
+    expect((await reading('/based')).favicon).toStartWith('data:image/png;base64,');
+    // An explicit relative link is the page's own rule: it resolves on the base, where own.png is served with CORS.
+    expect((await reading('/based-link')).favicon).toBe(
+      `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
+    );
+  });
+
+  it('names the reader’s own request, and only that one, for the worker to keep out of the page’s network record', async () => {
+    const claimed: string[] = [];
+    await reading('/linked', origin, claimed);
+    // Chrome loads the icon link itself and the page may load it too: those are the page's. The reader's is claimed once.
+    expect(claimed).toEqual([`${origin}/icons/a.png`]);
+    const own: string[] = [];
+    await reading('/self-fetch', origin, own);
+    expect(own).toEqual([`${origin}/icons/a.png`]);
   });
 
   it('cannot be steered by a page that replaces fetch, btoa, typed-array and Response methods', async () => {
