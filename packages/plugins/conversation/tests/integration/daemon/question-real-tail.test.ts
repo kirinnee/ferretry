@@ -367,6 +367,8 @@ describe('a safety read of the tail (integrity required) through the real byte r
     if (actual.kind !== 'read') return;
     expect(actual.events).toHaveLength(2);
     expect(actual.integrity).toMatchObject({ issues: 0, pendingBytes: 0, complete: true });
+    // The file's own conversation id comes with the same read (a caller that proves a position proves it is THAT file).
+    expect(actual.conversation).toBe('conv-a');
   });
 
   it('answers unreadable, never a shorter tail, when the tail read itself fails', async () => {

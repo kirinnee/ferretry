@@ -210,6 +210,11 @@ interface TranscriptCompactionEvent extends TranscriptEventMetadata {
 
 interface TranscriptSettingsEvent extends TranscriptEventMetadata {
   readonly kind: 'settings';
+  /**
+   * Set when the record is a thread-settings checkpoint (Codex `thread_settings_applied`) rather than a turn's own context
+   * (`turn_context`): it states the thread's settings, names no turn and is no turn boundary.
+   */
+  readonly checkpoint?: true;
   readonly settings: {
     readonly model?: string;
     readonly reasoningEffort?: string;

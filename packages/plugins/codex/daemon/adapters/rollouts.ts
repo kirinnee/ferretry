@@ -377,6 +377,27 @@ export class CodexRollouts {
   }
 
   /**
+   * The byte length of conversation `native`'s rollout file as it is NOW, before a resume starts writing to it: what a record
+   * written after this is a record the resumed process wrote. `undefined` on any doubt (no file, two files, a walk that did not
+   * see everything, a listing that fails), so the launch records no position and the Warden is offered no pane call.
+   */
+  async committedLength(ferret: FerretId, native: string): Promise<number | undefined> {
+    try {
+      const where = await this.sessions(ferret);
+      const walked = await walkRollouts(
+        where.root,
+        where.directory,
+        where.pooled ? async () => false : async () => await this.sessionsAbsent(ferret),
+        where.pooled ? { id: native } : undefined,
+      );
+      const named = walked.found.filter(rollout => rollout.id === native);
+      return named.length === 1 && walked.complete ? named[0]?.size : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Asked at every call, so a switch turned off stops the next read. The caller's function is total: a setting that cannot be
    * read counts as off where it is built (`hostHistoryNow` in `harness/parts/context.ts`, the one place this class is made).
    */
@@ -449,8 +470,11 @@ export class CodexRollouts {
     return new Date(Date.parse(this.kernel.clock.now()) - 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   }
 
-  /** Save the pre-launch baseline; after restart it is still excluded. Resume uses the supplied native id. */
-  async launched(spec: LaunchSpec, native?: string): Promise<void> {
+  /**
+   * Save the pre-launch baseline; after restart it is still excluded. Resume uses the supplied native id. `launchId` is the
+   * launch this binding is for. Answers whether the baseline saw EVERY rollout already there.
+   */
+  async launched(spec: LaunchSpec, native?: string, launchId?: string): Promise<boolean> {
     const owner = this.owner(spec.ferret);
     const home = owner.resolve(spec.home);
     const ownHome = owner.resolve('');
@@ -482,9 +506,11 @@ export class CodexRollouts {
         baselineComplete: existing.complete,
         ...(since === undefined ? {} : { since }),
         ...(native === undefined ? {} : { native }),
+        ...(launchId === undefined ? {} : { launchId }),
       },
       spec.ferret,
     );
+    return existing.complete;
   }
 
   /**

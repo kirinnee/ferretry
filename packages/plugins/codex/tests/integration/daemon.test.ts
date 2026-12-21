@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ferret, owner, testHost } from '@ferretry/kernel/testing';
-import { CodexPort } from '../../contract/index.ts';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS, CodexPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 
 /** A machine: `which codex` answers with `path` (or nothing); every other program fails. */
@@ -24,6 +25,88 @@ const npmLatest = async () =>
   new Response(JSON.stringify({ version: '0.145.0' }), { headers: { 'content-type': 'application/json' } });
 
 describe('codex daemon half', () => {
+  test('the recorded launch is read-only: the route, the identity and the position, from missing, older or damaged records', async () => {
+    const { spawn } = machine({});
+    const host = await testHost({ plugins: [daemon], spawn, fetch: npmLatest });
+    try {
+      const read = host.provided(CodexPort).recordedLaunch;
+      expect(read).toBeDefined();
+      const id = ferretId('f1');
+      expect(await read?.(id)).toBeUndefined();
+      const launchId = '0d3c1d3e-6b0f-4a55-9b53-8d7a6f4a2c11';
+      const began = { conversation: 'conv-1', position: 4096 };
+      // The binding is written first and names the newest launch: a record is that launch's only when the ids agree.
+      const bind = (bound: string | undefined) =>
+        host.state('codex').plant(
+          CODEX_ROLLOUTS,
+          JSON.stringify({
+            format: 1,
+            home: '/h',
+            baseline: [],
+            ...(bound === undefined ? {} : { launchId: bound }),
+          }),
+          id,
+        );
+      bind(launchId);
+      for (const [channel, rollout] of [
+        ['typed', began],
+        ['protocol', began],
+        ['typed', { position: 0 }],
+        ['typed', undefined],
+        [undefined, began],
+        [undefined, undefined],
+      ] as const) {
+        const raw = JSON.stringify({
+          format: 1,
+          launchId,
+          sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
+          ...(channel === undefined ? {} : { channel }),
+          ...(rollout === undefined ? {} : { rollout }),
+        });
+        host.state('codex').plant(CODEX_LAUNCH_SETTINGS, raw, id);
+        // Ids and numbers only: nothing else of the record (sections, runtime, paths) leaves.
+        expect(await read?.(id)).toEqual({
+          ...(channel === undefined ? {} : { channel }),
+          launchId,
+          ...(rollout === undefined ? {} : { rollout }),
+        });
+        expect(host.state('codex').raw(CODEX_LAUNCH_SETTINGS, id)).toBe(raw);
+      }
+      // A record is not served for a launch the binding does not name (its own commit failed: an earlier launch's is left).
+      host.state('codex').plant(
+        CODEX_LAUNCH_SETTINGS,
+        JSON.stringify({
+          format: 1,
+          launchId,
+          channel: 'typed',
+          sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
+        }),
+        id,
+      );
+      bind('1b4e28ba-2fa1-41d2-883f-0016d3cca427');
+      expect(await read?.(id)).toBeUndefined();
+      bind(undefined);
+      expect(await read?.(id)).toBeUndefined();
+      bind(launchId);
+      expect(await read?.(id)).toEqual({ channel: 'typed', launchId });
+      // A record with no launch id (an older one) proves no launch.
+      host.state('codex').plant(
+        CODEX_LAUNCH_SETTINGS,
+        JSON.stringify({
+          format: 1,
+          channel: 'typed',
+          sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
+        }),
+        id,
+      );
+      expect(await read?.(id)).toBeUndefined();
+      host.state('codex').plant(CODEX_LAUNCH_SETTINGS, '{broken', id);
+      expect(await read?.(id)).toBeUndefined();
+    } finally {
+      await host.stop();
+    }
+  });
+
   test('the update view says plainly that codex is not on this machine', async () => {
     const { spawn } = machine({});
     const host = await testHost({ plugins: [daemon], spawn, fetch: npmLatest });
