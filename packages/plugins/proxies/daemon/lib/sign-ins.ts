@@ -37,9 +37,7 @@ export class ProxySignIns {
       return refused(503, 'vault_cannot', 'This machine cannot safely file a proxy sign-in.');
     return await this.#exclusive(
       async () =>
-        await withFile(PROXIES_CONFIG, async (file, revision, referencedElsewhere) => {
-          if (referencedElsewhere === undefined)
-            return refused(503, 'vault_cannot', 'This machine cannot safely file a proxy sign-in.');
+        await withFile(PROXIES_CONFIG, async (file, revision) => {
           const entry = file !== undefined && Object.hasOwn(file.pool, name) ? file.pool[name] : undefined;
           if (entry === undefined)
             return refused(404, 'not_in_effect', 'This proxy is not in effect. Confirm it first.');
@@ -53,9 +51,8 @@ export class ProxySignIns {
           const undo = async (): Promise<void> => {
             const removed: string[] = [];
             for (const secret of mine) {
-              if (referencedElsewhere(secret)) continue;
               try {
-                if (await this.vault.takeBackNew!(secret as SecretName)) removed.push(secret);
+                if ((await this.vault.takeBackNew!(secret as SecretName)) === true) removed.push(secret);
               } catch {
                 this.log.warn(`could not take back a proxy sign-in (${secret}); it remains tracked for retry`);
               }
@@ -115,17 +112,15 @@ export class ProxySignIns {
     if (withFile === undefined || this.vault.takeBackNew === undefined) return;
     await this.#exclusive(async () => {
       try {
-        await withFile(PROXIES_CONFIG, async (file, _revision, referencedElsewhere) => {
-          if (referencedElsewhere === undefined) return;
+        await withFile(PROXIES_CONFIG, async file => {
           const named = new Set(
             Object.values(file?.pool ?? {}).flatMap(entry => [nameOf(entry.username), nameOf(entry.password)]),
           );
           const forgotten: string[] = [];
           for (const secret of (await this.#record()).names) {
-            if (named.has(secret) || referencedElsewhere(secret)) continue;
+            if (named.has(secret)) continue;
             try {
-              await this.vault.takeBackNew!(secret as SecretName);
-              forgotten.push(secret);
+              if ((await this.vault.takeBackNew!(secret as SecretName)) !== 'kept') forgotten.push(secret);
             } catch {
               this.log.warn(`could not take back a proxy sign-in (${secret}); it is tried again at the next sweep`);
             }

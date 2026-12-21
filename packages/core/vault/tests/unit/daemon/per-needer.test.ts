@@ -1,3 +1,4 @@
+import { vaultCleanupOf } from '@ferretry/kernel/contract';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
@@ -104,7 +105,7 @@ const tenantManifest = (id: string, permissions: Permissions) =>
 
 async function world(
   tenants: Readonly<Record<string, Permissions>>,
-  options: { readonly config?: Readonly<Record<string, unknown>> } = {},
+  options: { readonly config?: Readonly<Record<string, unknown>>; readonly cleanup?: false } = {},
 ) {
   let opener: ChildEnvironmentOpener | undefined;
   const programs: string[] = [];
@@ -140,16 +141,17 @@ async function world(
         ...ctx,
         kernel: {
           ...ctx.kernel,
+          ...(options.cleanup === false ? { vaultCleanup: undefined } : {}),
           spawn: restrictSpawn(manifest.id, effectivePermissions(manifest.id, manifest.permissions?.spawn ?? []), base),
         },
       });
     },
   });
-  const seen: Record<string, { vault: unknown; config: unknown }> = {};
+  const seen: Record<string, { vault: unknown; config: unknown; cleanup: unknown }> = {};
   const plugins = Object.entries(tenants).map(([id, permissions]) =>
     implementDaemon(tenantManifest(id, permissions), {
       build: ({ needs, kernel }) => {
-        seen[id] = { vault: needs.vault, config: kernel.config };
+        seen[id] = { vault: needs.vault, config: kernel.config, cleanup: vaultCleanupOf(kernel) };
         return {};
       },
     }),
@@ -973,4 +975,14 @@ describe('a plugin port never takes a stored scoped key as a name', () => {
       /not a secret name/u,
     );
   });
+});
+
+test('only Vault receives the cleanup pin; a missing core pin keeps an owned exact write', async () => {
+  const { core, of, seen } = await world({ creator: { createSecrets: true } }, { cleanup: false });
+  const name = 'PROXY_POOL_PIN' as SecretName;
+  const api = of('creator');
+  expect(seen.creator!.cleanup).toBeUndefined();
+  expect(await api.putNew!(name, 'synthetic')).toBe('stored');
+  expect(await api.takeBackNew!(name)).toBe('kept');
+  expect((await core.names()).some(entry => entry.name === name)).toBe(true);
 });

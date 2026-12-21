@@ -52,6 +52,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
+import { vaultCleanupOf } from '@ferretry/kernel/contract';
 import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
 import { admitUse, hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
@@ -251,6 +252,7 @@ export default implementDaemon(manifest, {
             })
             .catch(() => undefined);
       },
+      async name => (await directory.writeIdentity(name)) !== undefined,
     );
     const authorizer = new OutboundProviderAuthorizer(
       vault,
@@ -418,8 +420,7 @@ export default implementDaemon(manifest, {
       },
       remove: async name => {
         // A removed secret takes its "In every terminal" mark with it (first: a failed removal then only tightens).
-        await everyTerminal.forget(name);
-        const removed = await directory.remove(name);
+        const removed = await everyTerminal.removeWith(name, async () => await directory.remove(name));
         if (removed) changed();
         return removed;
       },
@@ -708,6 +709,7 @@ export default implementDaemon(manifest, {
                 directory,
                 mints,
                 everyTerminal,
+                cleanup: vaultCleanupOf(kernel),
                 changed,
                 auditCreate,
                 filedSame: async (name, value) => {

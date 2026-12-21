@@ -40,6 +40,7 @@ import type {
   ConfigFileStatus,
   ConfigFilesWriter,
   ConfigPort,
+  VaultCleanupTurn,
   ConfigStateChange,
   ConfigWriteAllDocument,
   ConfigWriteAllOutcome,
@@ -228,6 +229,7 @@ export interface ConfigFilesOptions {
 }
 
 export interface ConfigFiles {
+  readonly vaultCleanup: VaultCleanupTurn;
   /** The `ConfigPort` of one plugin: only its own declared defs, answering the last reload. */
   port(pluginId: string): ConfigPort;
   write(
@@ -1567,6 +1569,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     remove,
     writeAll,
     read,
+    vaultCleanup: turns.cleanup(() => settled),
     secretReferences: plugin => {
       const named = new Set<string>();
       for (const entry of settled.values())

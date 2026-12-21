@@ -1,7 +1,13 @@
 import { afterEach, expect, test } from 'bun:test';
 import { StubAsksV2 } from '../../../asks/contract/testing/v2.ts';
 import { FakeGate } from '../../../gate/contract/testing/index.ts';
-import { MintsFile, type SecretName, type VaultApi, VaultPort } from '../../../vault/contract/index.ts';
+import {
+  EveryTerminalFile,
+  MintsFile,
+  type SecretName,
+  type VaultApi,
+  VaultPort,
+} from '../../../vault/contract/index.ts';
 import { implementDaemon } from '../../manifest/index.ts';
 import { type TestHost, testHost } from '../../testing/index.ts';
 import type { Clock, ConfigDef, ConfigFileDef, Log } from '../../contract/index.ts';
@@ -60,6 +66,7 @@ async function world() {
         ...ctx,
         kernel: {
           ...ctx.kernel,
+          ...{ vaultCleanup: service.vaultCleanup },
           state: {
             ...ctx.kernel.state,
             update: async (def, change, name) => {
@@ -166,6 +173,24 @@ test('other effective browser-proxy references retain the pair through pool remo
   expect(await w.names()).toEqual([PASS, USER]);
   const tracked = await w.state.read(PROXIES_FILED);
   expect(tracked.ok && tracked.value?.names).toEqual([PASS, USER]);
+});
+
+test('an every-terminal mark survives automatic take-back, then unmark allows the next sweep', async () => {
+  const w = await world();
+  expect((await w.file('owner-user', 'owner-pass')).status).toBe(200);
+  for (const name of [USER, PASS])
+    expect((await w.host.request('PUT', `/v1/secrets/${name}/every-terminal`)).status).toBe(200);
+  await w.remove();
+  await w.settle();
+  expect(await w.names()).toEqual([PASS, USER]);
+  const marks = await w.host.state('vault').port([EveryTerminalFile]).read(EveryTerminalFile);
+  expect(marks.ok && marks.value?.names).toEqual([PASS, USER]);
+  const tracked = await w.state.read(PROXIES_FILED);
+  expect(tracked.ok && tracked.value?.names).toEqual([PASS, USER]);
+  for (const name of [USER, PASS])
+    expect((await w.host.request('DELETE', `/v1/secrets/${name}/every-terminal`)).status).toBe(200);
+  await w.settle();
+  expect(await w.names()).toEqual([]);
 });
 
 test('a failed mint-record write cannot strand a committed create or block a fresh finish', async () => {
@@ -281,4 +306,16 @@ test('an unreadable mint ledger keeps cleanup names for a later removal sweep', 
   w.pauseMint();
   await w.settle();
   expect(await w.names()).toEqual([]);
+});
+
+test('rollback conservatively keeps a create referenced by its own effective pool until removal', async () => {
+  const w = await world();
+  await w.core.put(PASS, 'owner-value');
+  expect((await w.file('new-user', 'new-pass')).status).toBe(409);
+  expect(await w.names()).toEqual([PASS, USER]);
+  const tracked = await w.state.read(PROXIES_FILED);
+  expect(tracked.ok && tracked.value?.names).toContain(USER);
+  await w.remove();
+  await w.settle();
+  expect(await w.names()).toEqual([PASS]);
 });

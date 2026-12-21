@@ -302,8 +302,11 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       try {
         // The mark goes first: a removal that then fails leaves a secret without its mark (tighter), never a mark without its
         // secret. Marks name machine secrets only, so a project's or a ferret's same-named secret leaves the mark alone.
-        if (key === name) await everyTerminal.forget(name);
-        if (!(await directory.remove(key))) throw new ApiError(404, `no secret named ${key}`, 'unknown_secret');
+        const removed =
+          key === name
+            ? await everyTerminal.removeWith(name, async () => await directory.remove(key))
+            : await directory.remove(key);
+        if (!removed) throw new ApiError(404, `no secret named ${key}`, 'unknown_secret');
         changed();
         return jsonResponse({ name, removed: true });
       } catch (error) {
@@ -334,6 +337,8 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       try {
         if (await everyTerminal.mark(name, true)) changed();
         return jsonResponse({ name, everyTerminal: true } satisfies EveryTerminalAnswer);
+      } catch (error) {
+        return reraise(error);
       } finally {
         act.end();
       }

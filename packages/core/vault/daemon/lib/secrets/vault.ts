@@ -299,11 +299,11 @@ export class SecretDirectory {
   }
 
   /** Take back exactly the verified write: an owner's queued rotation wins over a stale identity. */
-  async removeIf(name: SecretName, write: string, before?: () => Promise<void>): Promise<boolean> {
+  async removeIf(name: SecretName, write: string, before?: () => Promise<boolean>): Promise<boolean | 'kept'> {
     return await this.inTurn(async () => {
       const document = await this.document();
       if (document.entries[name]?.iv !== write) return false;
-      await before?.();
+      if (before !== undefined && !(await before())) return 'kept';
       const { [name]: _removed, ...rest } = document.entries;
       await this.store.write({ ...document, entries: rest });
       return true;

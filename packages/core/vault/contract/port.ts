@@ -118,12 +118,14 @@ export interface VaultApi {
   filedSame?(name: SecretName, value: string): Promise<boolean>;
   /**
    * Takes back what THIS caller's own {@link putNew} filed, by name: removes the entry only while its current write is
-   * still this caller's, and answers whether it did. No value is read out, and it grants no read of the name. Handed
+   * still this caller's. Answers true for deletion, false for absent/foreign/replaced, or 'kept' for live config or
+   * every-terminal use (also when the core activation pin is unavailable). Keep 'kept' tracked for a later sweep.
+   * No value is read out, and it grants no read of the name. Handed
    * only with {@link putNew}. An unreadable store or mint ledger raises: a cleanup caller keeps its unresolved names
    * for retry rather than treating failed ownership verification as a completed take-back. A declared
    * `createSecretPrefixes` restriction is enforced here as well, even for a matching older ownership record.
    */
-  takeBackNew?(name: SecretName): Promise<boolean>;
+  takeBackNew?(name: SecretName): Promise<boolean | 'kept'>;
   run(command: SecretUseCommand, ferret?: FerretId): Promise<Result<SecretUseResult, SecretUseRefusal>>;
   authorizeFetch(
     name: SecretName,

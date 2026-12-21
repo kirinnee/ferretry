@@ -1,3 +1,4 @@
+import type { VaultCleanupTurn } from '@ferretry/kernel/contract';
 import type { Needer } from '@ferretry/kernel/manifest';
 import type { SecretName, VaultApi } from '../../../contract/index.ts';
 import type { SecretDirectory } from './vault.ts';
@@ -9,7 +10,8 @@ import { isPlainName } from './resolve.ts';
 interface CreateOnlyContext {
   readonly directory: Pick<SecretDirectory, 'putNewIdentified' | 'writeIdentity' | 'removeIf'>;
   readonly mints: Pick<MintLedger, 'record' | 'mintedBy' | 'forget'>;
-  readonly everyTerminal: Pick<EveryTerminalMarks, 'forget'>;
+  readonly everyTerminal: Pick<EveryTerminalMarks, 'withTurn' | 'names'>;
+  readonly cleanup?: VaultCleanupTurn | undefined;
   readonly changed: () => void;
   readonly auditCreate: (
     plugin: string,
@@ -57,8 +59,20 @@ export function createOnlyFor(
       // A durable record without a committed value is finished: there is nothing to delete, and a fresh create can retry.
       if (write === undefined || !(await mints.mintedBy(needer.id, secret, write, { throwOnDamage: true })))
         return false;
-      const removed = await directory.removeIf(secret, write, async () => await everyTerminal.forget(secret));
-      if (removed) {
+      if (context.cleanup === undefined) return 'kept';
+      const removed = await context.cleanup.run(
+        secret,
+        async referenced =>
+          await everyTerminal.withTurn(
+            async () =>
+              await directory.removeIf(
+                secret,
+                write,
+                async () => !referenced() && !(await everyTerminal.names()).has(secret),
+              ),
+          ),
+      );
+      if (removed === true) {
         await mints.forget(secret, write).catch(() => undefined);
         changed();
         await auditCreate(needer.id, secret, 'succeeded', 'import-take-back');

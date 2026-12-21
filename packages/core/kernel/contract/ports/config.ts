@@ -81,17 +81,12 @@ export interface ConfigPort {
   /**
    * Reads one OWN file and its effective revision while activation is paused through the awaited callback.
    * No write authority is granted. The snapshot is a copy; no value means no effective revision (`absent`).
-   * The names-only predicate checks references in every OTHER effective config; it exposes no foreign config or value.
    * Queue-taking config calls from the callback (including another withFile) throw rather than deadlock.
    * Optional for hosts without this coordination: callers needing it must refuse the operation when absent.
    */
   withFile?<Shape, T>(
     def: ConfigFileDef<Shape>,
-    work: (
-      snapshot: Shape | undefined,
-      effectiveRevision: string,
-      referencedElsewhere?: (name: string) => boolean,
-    ) => Promise<T>,
+    work: (snapshot: Shape | undefined, effectiveRevision: string) => Promise<T>,
   ): Promise<T>;
   collection<Shape>(def: ConfigCollectionDef<Shape>): ReadonlyMap<string, Shape>;
   watch(def: ConfigFileDef<any> | ConfigCollectionDef<any>, listener: () => void): Cancel;
@@ -376,4 +371,13 @@ export interface ConfigFilesWriter {
   confirm(id: string): Promise<boolean>;
   /** Drops ONE held edit: the file goes back to the version in effect. Matched like {@link ConfigFilesWriter.confirm}. */
   discard(id: string): Promise<boolean>;
+}
+
+/** Core-only activation pin. The host supplies this to Vault alone, never on a plugin ConfigPort. */
+export interface VaultCleanupTurn {
+  run<T>(name: string, work: (referenced: () => boolean) => Promise<T>): Promise<T>;
+}
+/** Reads the extra capability installed only in Vault's core context. */
+export function vaultCleanupOf(kernel: object): VaultCleanupTurn | undefined {
+  return (kernel as { readonly vaultCleanup?: VaultCleanupTurn }).vaultCleanup;
 }

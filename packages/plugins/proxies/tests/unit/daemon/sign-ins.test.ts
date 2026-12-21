@@ -16,6 +16,8 @@ const US1 = ['PROXY_POOL_US1_PASS', 'PROXY_POOL_US1_USER'] as SecretName[];
 function world(initial: object = GOOD, elsewhere: ReadonlySet<string> = new Set()) {
   let file: ProxiesFile = ProxiesFileSchema.parse(initial);
   const vault = new FakeVault();
+  const take = vault.takeBackNew.bind(vault);
+  vault.takeBackNew = async name => (elsewhere.has(String(name)) ? 'kept' : await take(name));
   const folder = new MemoryStateFolder(() => 1_000);
   const state = folder.port([PROXIES_FILED]);
   const warned: string[] = [];
@@ -27,7 +29,7 @@ function world(initial: object = GOOD, elsewhere: ReadonlySet<string> = new Set(
     request: '00000000-0000-4000-8000-' + String(++request).padStart(12, '0'),
   });
   const service = new ProxySignIns(
-    { withFile: async (_def, run) => await run(structuredClone(file) as never, revision, name => elsewhere.has(name)) },
+    { withFile: async (_def, run) => await run(structuredClone(file) as never, revision) },
     vault,
     state,
     { warn: line => void warned.push(line) },
@@ -62,19 +64,18 @@ const without = (name: string) => ({
 });
 
 describe('credential lifecycle security regressions', () => {
-  test('a host without other-reference checks refuses filing and retains cleanup candidates', async () => {
-    const w = world();
-    const unsupported = new ProxySignIns(
-      { withFile: async (_def, run) => await run(GOOD as never, 'revision-1') },
-      w.vault,
-      w.state,
-      { warn: () => {} },
-    );
-    expect(await unsupported.file('us1', 'a', 'b', w.binding('us1'))).toMatchObject({ status: 503 });
+  test('a Vault kept result stays tracked through sweep and rollback until a later deletion', async () => {
+    const elsewhere = new Set(['PROXY_POOL_US1_USER']);
+    const w = world(GOOD, elsewhere);
+    await w.signIns.file('us1', 'a', 'b');
+    w.set(without('us1'));
+    await w.signIns.sweep();
+    expect(await w.held()).toEqual(['PROXY_POOL_US1_USER']);
+    expect(await w.filed()).toEqual(['PROXY_POOL_US1_USER']);
+    elsewhere.clear();
+    await w.signIns.sweep();
     expect(await w.held()).toEqual([]);
-    await w.state.update(PROXIES_FILED, () => ({ names: US1.map(String), receipts: [] }));
-    await unsupported.sweep();
-    expect(await w.filed()).toEqual(US1.map(String));
+    expect(await w.filed()).toEqual([]);
   });
 
   test('rollback keeps a newly created credential referenced by another effective config', async () => {
@@ -156,7 +157,7 @@ describe('credential lifecycle security regressions', () => {
     const w = world();
     await w.signIns.file('us1', 'a', 'b');
     const absent = new ProxySignIns(
-      { withFile: async (_def, run) => await run(undefined, 'absent', () => false) },
+      { withFile: async (_def, run) => await run(undefined, 'absent') },
       w.vault,
       w.state,
       { warn: () => {} },

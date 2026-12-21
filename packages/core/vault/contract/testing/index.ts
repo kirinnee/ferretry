@@ -560,7 +560,7 @@ export class FakeVault implements VaultApi {
     return this.#minted.has(name) && this.#values.get(name)?.value === value;
   }
   /** The real Vault's undo of a create in a fake: only a name whose current value the plugin itself put. */
-  async takeBackNew(name: SecretName): Promise<boolean> {
+  async takeBackNew(name: SecretName): Promise<boolean | 'kept'> {
     return this.#minted.has(name) && (await this.remove(name));
   }
   /** A value somebody OTHER than the plugin put (the owner's): held, usable by name, but never the plugin's mint. */
