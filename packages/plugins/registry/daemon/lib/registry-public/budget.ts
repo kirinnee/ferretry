@@ -1,4 +1,5 @@
 import type { ApiRequest } from '@ferretry/kernel/contract';
+import { ipNetwork } from '@ferretry/std';
 
 /**
  * What a stranger may ask of a public registry. A guest holds no key, so a new session is free and a budget kept
@@ -63,5 +64,7 @@ export class GuestBudget {
 export function guestSourceOf(request: Pick<ApiRequest, 'arrival' | 'clientAddress'>): string {
   const carrier = request.arrival.kind === 'carried' ? String(request.arrival.carrier) : 'direct';
   const address = request.clientAddress;
-  return address === undefined || address.startsWith(`${carrier}-session:`) ? carrier : address;
+  if (address === undefined || address.startsWith(`${carrier}-session:`)) return carrier;
+  // One IPv6 subscriber holds a whole /64: a source is its network, as on the tunnel (a tunnel arrival already is one).
+  return ipNetwork(address) ?? address;
 }

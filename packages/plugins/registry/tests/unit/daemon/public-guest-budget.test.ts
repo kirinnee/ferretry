@@ -40,3 +40,14 @@ it('names the source by address, and every relay session as one source', () => {
   expect(guestSourceOf(relayA as never)).not.toBe(guestSourceOf(direct as never));
   expect(guestSourceOf({ arrival: { kind: 'carried', carrier: 'tunnel' } } as never)).toBe('tunnel');
 });
+
+it('names a direct IPv6 source by its /64, so one subscriber is one source however many addresses it holds', () => {
+  const at = (clientAddress: string, carrier = 'direct') => ({ arrival: { kind: 'carried', carrier }, clientAddress });
+  expect(guestSourceOf(at('2001:db8:1:2::7') as never)).toBe('2001:db8:1:2::/64');
+  expect(guestSourceOf(at('2001:db8:1:2:aaaa:bbbb:cccc:dddd') as never)).toBe('2001:db8:1:2::/64');
+  expect(guestSourceOf(at('2001:db8:1:3::7') as never)).toBe('2001:db8:1:3::/64');
+  // A tunnel arrival already carries its network, and stays one source.
+  expect(guestSourceOf(at('2001:db8:1:2::/64', 'tunnel') as never)).toBe('2001:db8:1:2::/64');
+  expect(guestSourceOf(at('tunnel', 'tunnel') as never)).toBe('tunnel');
+  expect(guestSourceOf({ arrival: { kind: 'carried', carrier: 'direct' } } as never)).toBe('direct');
+});
