@@ -27,6 +27,8 @@ const CREATED = { seq: 1, type: 'created', laneId: 'new', at: '2026-12-19T10:00:
 
 interface Options {
   readonly pr?: 'merged' | 'open' | 'none';
+  /** The card's spec is at version 2 and its PR was linked under version 1: the PR is history, not evidence. */
+  readonly replaced?: boolean;
   readonly reviewer?: boolean;
   /** What its composer holds: nothing (the default), or words somebody typed and did not send. */
   readonly composer?: 'empty' | 'typed';
@@ -215,8 +217,8 @@ function world(options: Options = {}) {
       ? []
       : [
           options.pr === 'open'
-            ? { number: 77, state: 'open', repo: 'o/r', headRefName: 'work/x' }
-            : { number: 77, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' },
+            ? { number: 77, state: 'open', repo: 'o/r', headRefName: 'work/x', specVersion: 1 }
+            : { number: 77, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z', specVersion: 1 },
         ];
   const history = [CREATED];
   const board = {
@@ -226,6 +228,7 @@ function world(options: Options = {}) {
         projectId: 'proj-1',
         lane: 'doing',
         history,
+        work: options.replaced === true ? { spec: { version: 2 } } : { spec: { version: 1 } },
         links: { prs, docs: [] },
       },
     }),
@@ -340,6 +343,32 @@ describe('a ferret that finished and never said so', () => {
     const told = (await w.typedTo('boss')).filter(text => text.includes(TOLD));
     should(told).have.length(1);
     should(told[0]).containEql('fy resume f1');
+  });
+
+  it('should not ask or stop a builder whose only PR was merged under a replaced spec', async () => {
+    // Arrange
+    const w = world({ replaced: true });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(await questions(w)).have.length(0);
+    should(w.ferrets.stops).eql([]);
+  });
+
+  it('should not ask or stop a reviewer whose verdict is for an open PR of a replaced spec', async () => {
+    // Arrange
+    const w = world({ reviewer: true, pr: 'open', replaced: true });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(await questions(w)).have.length(0);
+    should(w.ferrets.stops).eql([]);
   });
 
   it('should not ask a second time, and still stop, across a restart between the question and the stop', async () => {
