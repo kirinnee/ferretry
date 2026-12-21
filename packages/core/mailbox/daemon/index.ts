@@ -10,6 +10,8 @@ import {
   type MailboxQueueApi,
   QueueChanged,
   QueueRefused,
+  parseSessionId,
+  tryParseSessionId,
 } from '../contract/index.ts';
 import { SessionQueueService } from './lib/queue/service.ts';
 import manifest from '../manifest.ts';
@@ -23,10 +25,14 @@ import { addressedByCallsign } from './lib/ferret-address.ts';
 import { maskedBody } from './lib/masked-body.ts';
 import { type MailboxParts, sendApi, sendRoutes } from './mailbox-api.ts';
 import { buildSendHalf } from './send-half.ts';
+import { buildNativeSendHalf } from './native-wiring.ts';
+import type { NativeCoordinator } from './lib/attempts/native-coordinator.ts';
 import { createTailDelivery } from './tail-delivery.ts';
 import { AttemptStores } from './adapters/attempt-stores.ts';
 import { ledgerDelivery } from './lib/attempts/executor.ts';
 import { senderContext } from './lib/attempts/sender-context.ts';
+
+const SEND_THROUGH_TAIL = true;
 
 /**
  * The Mailbox's daemon half. It serves the queue (the one writer of a ferret's queue log, and the one place a change
@@ -88,6 +94,7 @@ export default implementDaemon(manifest, {
     let made:
       | (MailboxParts & { readonly api: MailboxApi; readonly routes: Readonly<Record<string, RouteHandler>> })
       | undefined;
+    let native: NativeCoordinator | undefined;
     const tailOwns = async (ferret: string, sendId: string): Promise<boolean> => {
       const row = (await requireMailboxHost(source).ledger.list(ferret as never)).find(row => row.sendId === sendId);
       return row?.owner === 'tail' && (row.fate === 'accepted' || row.fate === 'queued');
@@ -96,7 +103,12 @@ export default implementDaemon(manifest, {
       state: kernel.state,
       purgeDone: async ferret => await needs.ferrets.purgeDone?.(ferret as never),
       yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
-      closed: ferret => made?.send.turnForgotten(ferret),
+      closed: ferret => {
+        const id = tryParseSessionId(ferret);
+        if (id !== undefined) native?.forget(id);
+        made?.send.turnForgotten(ferret);
+      },
+      projectionChanged: ferret => native?.changed(parseSessionId(ferret)),
       owns: tailOwns,
       warn: message => kernel.log.warn(message),
     });
@@ -113,7 +125,7 @@ export default implementDaemon(manifest, {
     const parts = () => {
       if (made !== undefined) return made;
       const { host, queue, store, api: queueApi } = queueParts();
-      const send = buildSendHalf({
+      const deps = {
         kernel,
         ferrets: needs.ferrets,
         queue,
@@ -130,7 +142,10 @@ export default implementDaemon(manifest, {
         transformMessage: host.transformMessage,
         ...(host.attachments === undefined ? {} : { attachments: host.attachments }),
         ...(host.claudeChannel === undefined ? {} : { claude: host.claudeChannel }),
-      });
+      };
+      const wired = SEND_THROUGH_TAIL ? buildNativeSendHalf(deps, attempts) : undefined;
+      const send = wired?.send ?? buildSendHalf(deps);
+      native = wired?.coordinator;
       const base = { kernel, send, queue, ledger: host.ledger };
       made = {
         ...base,
@@ -150,8 +165,13 @@ export default implementDaemon(manifest, {
       readonly change: string;
     }): void => {
       try {
-        if (change === 'removed') parts().send.turnForgotten(ferret);
-        else parts().send.turnLooked(ferret, state);
+        if (change === 'removed') {
+          native?.forget(parseSessionId(ferret));
+          parts().send.turnForgotten(ferret);
+        } else {
+          parts().send.turnLooked(ferret, state);
+          native?.changed(parseSessionId(ferret));
+        }
       } catch (error) {
         kernel.log.warn(`the Mailbox could not follow a turn of ${ferret}: ${String(error)}`);
       }
@@ -180,7 +200,10 @@ export default implementDaemon(manifest, {
       ].map(key => [key, deferred(key as keyof MailboxApi, () => parts().api)]),
     ]) as unknown as MailboxApi;
     // Stopping lets the hand-over already begun finish (never half a typing), and leaves no timer of the queue running.
-    kernel.lifecycle.onStop(async () => await made?.send.stop());
+    kernel.lifecycle.onStop(async () => {
+      native?.dispose();
+      await made?.send.stop();
+    });
     return {
       routes: Object.fromEntries(
         manifest.actions.routes.map(route => {
@@ -226,7 +249,7 @@ export default implementDaemon(manifest, {
           booted.log.error(MAILBOX_HOST_MISSING);
           return;
         }
-        // The Tail host's sends go through the channels this daemon already has (FT-A2c); the send path above is not touched.
+        // Every physical Tail hand is checked against this daemon's durable attempt before its existing channel runs.
         const registered = needs.ferrets.registerTailDelivery?.(
           ledgerDelivery({
             open: async ferret => await attempts.open(ferret),

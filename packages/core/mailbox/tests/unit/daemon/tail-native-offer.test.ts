@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { fixedClock } from '@ferretry/kernel/testing';
+import { fixedClock, MemoryStateFolder } from '@ferretry/kernel/testing';
 import { ok } from '@ferretry/std';
-import { AGENT_ORIGIN } from '@ferretry/core-ferrets/contract';
+import { AGENT_ORIGIN, type TailRecord, type TailEvent } from '@ferretry/core-ferrets/contract';
 import {
   foldQueue,
   KeyedSerialExecutor,
@@ -13,14 +13,34 @@ import {
 import { SessionQueueService } from '../../../daemon/lib/queue/service.ts';
 import { buildSendHalf, type SendHalfDeps } from '../../../daemon/send-half.ts';
 import type { TailRouting } from '../../../daemon/lib/attempts/routing.ts';
+import { buildNativeSendHalf } from '../../../daemon/native-wiring.ts';
+import { AttemptStores } from '../../../daemon/adapters/attempt-stores.ts';
+import { AttemptsFile } from '../../../contract/attempts.state.ts';
+import { ledgerDelivery } from '../../../daemon/lib/attempts/executor.ts';
+import { createTailDelivery } from '../../../daemon/tail-delivery.ts';
+import { rig, flush } from '../attempts/support.ts';
 
 const id = parseSessionId('invented-recipient');
-function world(mode: 'take' | 'defer' | 'pass' | 'absent') {
+function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live') {
   const clock = fixedClock();
   const rows: LedgerRecord[] = [];
   const documents: string[] = [];
   const typed: string[] = [];
   const offered: LedgerRecord[] = [];
+  const physical: string[] = [];
+  const upstream = rig();
+  upstream.ledger.dispose();
+  const tailRows: TailRecord[] = [];
+  const listeners = new Set<(event: TailEvent) => void>();
+  const view = {
+    all: () => tailRows,
+    subscribe: (listener: (event: TailEvent) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
   const events: QueueEvent[] = [];
   const queueStore = {
     messages: async () => foldQueue(events),
@@ -63,9 +83,20 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent') {
     trackerRows: async (_ferret, rows) => rows,
     proofs: async () => undefined,
   };
-  const send = buildSendHalf({
+  let wired: ReturnType<typeof buildNativeSendHalf> | undefined;
+  const folder = new MemoryStateFolder();
+  const attempts = new AttemptStores({
+    state: folder.port([AttemptsFile]),
+    purgeDone: async () => false,
+    yieldToLoop: async () => {},
+    projectionChanged: () => wired?.coordinator.changed(id),
+    warn: () => {},
+  });
+  let minted = 0;
+  const deps = {
     kernel: {
       clock,
+      ids: { mint: () => `invented-child-${++minted}` },
       log: { info: () => {}, warn: () => {}, error: () => {} },
       redaction: {
         read: async (read: (scope: { text: (text: string) => string }) => unknown) =>
@@ -75,6 +106,14 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent') {
     ferrets: {
       get: async () => ({ id, state: 'working', mode: 'interactive', harness: 'codex' }),
       list: async () => [],
+      tailView: () => view,
+      tailSend: () => ({
+        deliver: upstream.port.deliver.bind(upstream.port),
+        onSettled: upstream.port.onSettled.bind(upstream.port),
+        onProof: upstream.port.onProof.bind(upstream.port),
+        up: () => true,
+        onDrained: () => () => {},
+      }),
       exclusive: async (_id: string, work: () => Promise<unknown>) => await mutation.run(id, work),
       turns: async () => ({
         write: async ({ document }: { document: string }) => {
@@ -83,6 +122,12 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent') {
         },
       }),
       harness: async () => ({
+        deliveryChannel: async () => 'app-server',
+        processIdentity: async () => 'invented-process',
+        sendProtocol: async (text: string) => {
+          physical.push(text);
+          return { outcome: 'handed', key: 'invented-native-key' };
+        },
         observe: async () => ok({ alive: true, dead: false, promptReady: true, activeWork: false }),
         deliver: async ({ text }: { text: string }) => {
           typed.push(text);
@@ -103,10 +148,144 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent') {
     ledger,
     channel: {},
     askedQuestion: async () => undefined,
-    ...(mode === 'absent' ? {} : { tail }),
-  } as unknown as SendHalfDeps);
-  return { send, rows, documents, typed, offered };
+    ...(mode === 'absent' || mode === 'live' ? {} : { tail }),
+  } as unknown as SendHalfDeps;
+  if (mode === 'live') wired = buildNativeSendHalf(deps, attempts);
+  const send = wired?.send ?? buildSendHalf(deps);
+  const bridge = ledgerDelivery({
+    open: async ferret => await attempts.open(ferret),
+    owns: async request =>
+      rows.some(row => row.sendId === request.sendId && row.owner === 'tail' && row.fate === 'accepted'),
+    delivery: beforePhysical =>
+      createTailDelivery({
+        ferrets: deps.ferrets,
+        beforePhysical,
+        expectedProcess: async request =>
+          (await (await attempts.open(request.ferretId)).get(request.sendId))?.attempts.find(a => a.n === request.n)
+            ?.processIdentity,
+        sleep: async () => {},
+      }),
+  });
+  upstream.port.onRequest = request => {
+    // The real host answers its queue hand before dispatch; bytes take the ferret mutation lane independently.
+    void bridge
+      .deliver({
+        ferretId: id as never,
+        sendId: request.sendId,
+        n: request.attempt.n,
+        channel: request.attempt.channel,
+        text: request.text,
+      })
+      .then(result => upstream.port.settle(request, result));
+  };
+  return {
+    send,
+    clock,
+    rows,
+    documents,
+    typed,
+    offered,
+    physical,
+    attempts,
+    upstream,
+    wired,
+    tailRows,
+    listeners,
+    stop: async () => {
+      wired?.coordinator.dispose();
+      await send.stop();
+    },
+  };
 }
+
+test('the production composition hands once through M7 and publishes only its exact canonical native receipt', async () => {
+  const w = world('live');
+  try {
+    const request = {
+      sendId: 'invented-send',
+      message: 'Invented native words.',
+      origin: AGENT_ORIGIN,
+      notice: true,
+    } as const;
+    await w.send.submit(id, request);
+    await flush();
+    await w.send.submit(id, request);
+    expect(w.physical).toEqual(['Invented native words.']);
+    expect(w.typed).toEqual([]);
+    expect(w.rows[0]).toMatchObject({ owner: 'tail', fate: 'accepted' });
+    expect((await (await w.attempts.open(id)).get('invented-send'))?.attempts[0]).toMatchObject({
+      phase: 'acked',
+      execution: { started: true },
+    });
+    const record: TailRecord = {
+      recordId: 'invented-canonical',
+      version: { epoch: 1, seq: 1 },
+      kind: 'user',
+      at: w.rows[0]!.acceptedAt,
+      sent: { key: 'invented-native-key', via: 'transcript' },
+    };
+    w.tailRows.push(record);
+    for (const listener of w.listeners) listener({ type: 'record', record } as TailEvent);
+    await flush();
+    expect(w.rows[0]).toMatchObject({ fate: 'delivered', evidence: { key: 'invented-canonical' } });
+    expect(await (await w.attempts.open(id)).pendingProjections()).toEqual([]);
+    expect(w.documents).toEqual([]);
+  } finally {
+    await w.stop();
+  }
+});
+
+test('the live owned acts never clear an uncertain native message or press Enter for it', async () => {
+  const w = world('live');
+  try {
+    await w.send.submit(id, {
+      sendId: 'invented-send',
+      message: 'Invented native words.',
+      origin: AGENT_ORIGIN,
+      notice: true,
+    });
+    await flush();
+    await expect(w.send.sendActs.submit(id, 'invented-send')).rejects.toThrow('cannot be pressed through the pane');
+    const cancelled = await w.send.sendActs.cancel(id, 'invented-send');
+    expect(cancelled).toMatchObject({ fate: 'cancelled' });
+    expect(cancelled.cancelEffect).toBeUndefined();
+    expect(w.typed).toEqual([]);
+    expect(w.physical).toHaveLength(1);
+  } finally {
+    await w.stop();
+  }
+});
+
+test('the live person Retry enters the normal door once with a new id and leaves the uncertain parent unchanged', async () => {
+  const w = world('live');
+  try {
+    await w.send.submit(id, {
+      sendId: 'invented-parent',
+      message: 'Invented original words.',
+      origin: AGENT_ORIGIN,
+      notice: true,
+    });
+    await flush();
+    await w.clock.advance(10_001);
+    await flush();
+    expect(w.rows[0]).toMatchObject({ fate: 'unaccounted', owner: 'tail' });
+    const retry = w.send.retryOwned!;
+    const child = await retry(id, 'invented-parent', true);
+    await flush();
+    expect(child?.sendId).toBe('invented-child-1');
+    expect((await retry(id, 'invented-parent', true))?.sendId).toBe(child?.sendId);
+    expect(w.rows[0]).toMatchObject({ sendId: 'invented-parent', fate: 'unaccounted' });
+    expect(w.rows.find(row => row.sendId === child?.sendId)).toMatchObject({
+      retryOf: 'invented-parent',
+      senderKind: 'daemon',
+      message: 'Invented original words.',
+    });
+    expect(w.physical).toEqual(['Invented original words.', 'Invented original words.']);
+    expect(w.typed).toEqual([]);
+  } finally {
+    await w.stop();
+  }
+});
 
 test('a native offer receives the complete prose and immutable metadata before any unused turn document is written', async () => {
   const w = world('take');
