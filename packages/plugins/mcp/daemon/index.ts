@@ -1,5 +1,5 @@
 import { ScreenLaunchBindings } from './features/screens/launch.ts';
-import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
+import type { ConfigCollectionDef, FencedPath, FerretId } from '@ferretry/kernel/contract';
 import { hasLocalFolder, isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
@@ -320,6 +320,35 @@ export default implementDaemon(manifest, {
       log: kernel.log,
     });
 
+    // What the grants are checked against: who runs, what a launch would carry now, and what each server is configured as.
+    wrapping.keep({
+      running: async () =>
+        (await ferrets.list())
+          .filter(ferret => ferret.state !== 'stopped')
+          .map(ferret => ({
+            id: String(ferret.id),
+            ...(hasLocalFolder(ferret)
+              ? {
+                  subject: {
+                    ferret: ferret.id,
+                    harness: ferret.harness,
+                    folder: ferret.folder as FencedPath,
+                    ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
+                  },
+                }
+              : {}),
+          })),
+      wrappedBy: async subject => await launch.wrappedServers(subject),
+      resolve: async server => {
+        const found = (await servers.list()).find(
+          candidate => candidate.component === server && candidate.url !== undefined && candidate.auth === 'oauth',
+        );
+        return found?.url === undefined
+          ? undefined
+          : { url: found.url, access: mcpOAuthSecretNames(server, found.url).access };
+      },
+    });
+
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
     const inventory = inventoryFeature({
       ...harnessFacts({
@@ -575,7 +604,7 @@ export default implementDaemon(manifest, {
           start: (component, request) => oauth.start(component, request),
           complete: async (flow, request) => {
             const done = await oauth.complete(flow, request);
-            wrapping.signInChanged(done.component);
+            wrapping.signInFinished(done.component);
             return done;
           },
           cancel: async flow => oauth.cancel(flow),
@@ -613,8 +642,11 @@ export default implementDaemon(manifest, {
         }),
       },
       provides: { mcp: api },
-      beforeListen: async () =>
-        await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id)))),
+      beforeListen: async () => {
+        // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
+        await wrapping.boot();
+        await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id))));
+      },
       subscribers: {
         // A ferret that ended holds no wrapper credential any more (a stopped one is given a new one when it starts again).
         'ferrets.changed': payload => {

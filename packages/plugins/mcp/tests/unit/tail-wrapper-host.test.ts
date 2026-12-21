@@ -75,11 +75,12 @@ function rig(options: { linked?: boolean; pipeFull?: boolean; failToStart?: bool
 const configure = { type: 'configure', upstream: 'https://example.invalid/mcp', host: '127.0.0.1', port: 0 };
 
 describe('the MCP wrapper host', () => {
-  test('answers three methods, each in the mcp lane', () => {
+  test('answers four methods, each in the mcp lane', () => {
     const { service } = rig();
     expect(service.methods).toEqual({
       'mcp.wrapper.start': { effect: 'none', lane: 'mcp' },
       'mcp.wrapper.send': { effect: 'none', lane: 'mcp' },
+      'mcp.wrapper.reset': { effect: 'none', lane: 'mcp' },
       'mcp.wrapper.kill': { effect: 'none', lane: 'mcp' },
     });
   });
@@ -121,6 +122,41 @@ describe('the MCP wrapper host', () => {
     t.children[0]?.exit(null);
     await t.settle();
     expect(t.children[0]?.lines).toHaveLength(2);
+  });
+
+  test('reset ends every wrapper the host runs, drops what waits, and answers once they are gone', async () => {
+    const t = rig();
+    await t.call('mcp.wrapper.start', { wrapper: 'w1' });
+    await t.call('mcp.wrapper.start', { wrapper: 'w2' });
+    await t.call('mcp.wrapper.send', { wrapper: 'w1', command: { type: 'token', token: TOKEN } });
+    let answered = false;
+    const reset = t.call('mcp.wrapper.reset', {}).then(answer => {
+      answered = true;
+      return answer;
+    });
+    await t.settle();
+    expect(t.children.map(child => child.killed)).toEqual([1, 1]);
+    // Not answered while a wrapper may still be alive.
+    expect(answered).toBe(false);
+    for (const child of t.children) child.exit(null);
+    expect(await reset).toEqual({ ok: true, value: null });
+    expect(t.announced.map(event => event.topic)).toEqual(['mcp.wrapper.exit', 'mcp.wrapper.exit']);
+    // Nothing is left to send to.
+    expect((await t.call('mcp.wrapper.send', { wrapper: 'w1', command: { type: 'token', token: TOKEN } })).ok).toBe(
+      false,
+    );
+    expect(await t.call('mcp.wrapper.reset', {})).toEqual({ ok: true, value: null });
+  });
+
+  test('reset that cannot end a wrapper says so and ends nothing it was not sure of; only the daemon may ask', async () => {
+    const t = rig({ killFails: true });
+    await t.call('mcp.wrapper.start', { wrapper: 'w1' });
+    const refused = await t.call('mcp.wrapper.reset', {});
+    expect(refused.ok).toBe(false);
+    expect(
+      (await t.call('mcp.wrapper.reset', {}, { from: 'peer', caller: 'x' } as unknown as BusRequestContext)).ok,
+    ).toBe(false);
+    expect((await t.call('mcp.wrapper.reset', { extra: 1 })).ok).toBe(false);
   });
 
   test('kill ends the wrapper and drops what waits; an unknown name is harmless', async () => {
@@ -245,6 +281,7 @@ describe('the mcp tail half', () => {
       const service = make(linked);
       expect(Object.keys(service?.methods ?? {}).sort()).toEqual([
         'mcp.wrapper.kill',
+        'mcp.wrapper.reset',
         'mcp.wrapper.send',
         'mcp.wrapper.start',
       ]);
@@ -262,7 +299,7 @@ describe('the host holds what a daemon sends in a burst while the wrapper’s pi
       answers.push(
         await t.call('mcp.wrapper.send', {
           wrapper: 'w1',
-          command: { type: 'grant', credential: `g${String(at).padStart(42, '0')}` },
+          command: { type: 'grant', digest: `a${String(at).padStart(63, '0')}` },
         }),
       );
     expect(answers.every(answer => answer.ok)).toBe(true);
@@ -273,8 +310,8 @@ describe('the host holds what a daemon sends in a burst while the wrapper’s pi
     await t.settle();
     await t.settle();
     expect(child?.lines).toHaveLength(300);
-    expect(child?.lines.map(line => (JSON.parse(line) as { credential: string }).credential)).toEqual(
-      Array.from({ length: 300 }, (_, at) => `g${String(at).padStart(42, '0')}`),
+    expect(child?.lines.map(line => (JSON.parse(line) as { digest: string }).digest)).toEqual(
+      Array.from({ length: 300 }, (_, at) => `a${String(at).padStart(63, '0')}`),
     );
   });
 
@@ -299,7 +336,7 @@ describe('the host says a wrapper is ended only when it is', () => {
   test('a kill the child did not take is said once and answered not-ok, so the daemon asks again; the next one that takes is ok', async () => {
     const t = rig({ killFails: true });
     await t.call('mcp.wrapper.start', { wrapper: 'w1' });
-    await t.call('mcp.wrapper.send', { wrapper: 'w1', command: { type: 'grant', credential: 'g'.repeat(43) } });
+    await t.call('mcp.wrapper.send', { wrapper: 'w1', command: { type: 'grant', digest: 'a'.repeat(64) } });
     const first = await t.call('mcp.wrapper.kill', { wrapper: 'w1' });
     expect(first.ok === false && first.error.code === 'refused' && first.error.reason).toBe('not-ended');
     const second = await t.call('mcp.wrapper.kill', { wrapper: 'w1' });

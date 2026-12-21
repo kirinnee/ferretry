@@ -7,7 +7,7 @@
  * THE CONTROL CHANNEL is the child's own stdin (daemon → wrapper) and stdout (wrapper → daemon), one JSON object per
  * line. It is the only place the upstream token travels: never the child's argv, environment or a file.
  */
-import { defineEvent } from '@ferretry/kernel/contract';
+import { defineEvent, defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /** The program the daemon starts as `fyd --plugin-child mcp-wrapper` (a declared worker of this plugin). */
@@ -24,6 +24,9 @@ export type McpWrapperAddress = z.infer<typeof McpWrapperAddressSchema>;
 
 /** A credential a ferret holds for ONE wrapper: 32 random bytes, base64url. It is not the server's token and opens nothing else. */
 export const McpWrapperCredentialSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
+
+/** What the daemon hands a wrapper for a grant: the SHA-256 (hex) of a credential. The credential itself exists only in the ferret's own launch config. */
+export const McpWrapperDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 
 /** Daemon → wrapper. */
 export const McpWrapperCommandSchema = z.discriminatedUnion('type', [
@@ -42,8 +45,9 @@ export const McpWrapperCommandSchema = z.discriminatedUnion('type', [
   }),
   /** The sign-in can no longer be renewed: the wrapper forgets its token and answers a call with `reason`. */
   z.strictObject({ type: z.literal('unavailable'), reason: z.string().min(1).max(512) }),
-  z.strictObject({ type: z.literal('grant'), credential: McpWrapperCredentialSchema }),
-  z.strictObject({ type: z.literal('revoke'), credential: McpWrapperCredentialSchema }),
+  /** One ferret launch may call this server: the digest of its credential (never the credential). */
+  z.strictObject({ type: z.literal('grant'), digest: McpWrapperDigestSchema }),
+  z.strictObject({ type: z.literal('revoke'), digest: McpWrapperDigestSchema }),
 ]);
 export type McpWrapperCommand = z.infer<typeof McpWrapperCommandSchema>;
 
@@ -55,6 +59,8 @@ export type McpWrapperRenewReason = z.infer<typeof McpWrapperRenewReasonSchema>;
 export const McpWrapperEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ready'), port: z.number().int().min(1).max(65_535) }),
   z.strictObject({ type: z.literal('renew'), reason: McpWrapperRenewReasonSchema }),
+  /** The port it was told to listen on is held by another process: it listened nowhere and is leaving. It was handed nothing secret. */
+  z.strictObject({ type: z.literal('port-taken') }),
 ]);
 export type McpWrapperEvent = z.infer<typeof McpWrapperEventSchema>;
 
@@ -108,3 +114,40 @@ export const McpFerretsBehind = defineEvent(
     ferrets: z.array(z.string().min(1).max(256)).min(1).max(1024),
   }),
 );
+
+/**
+ * `state/mcp/wrapper-grants.json`: which ferret launch may call which wrapper, and the port each wrapper listens on, so a daemon
+ * restart does not strand a running ferret (docs/mcp-oauth.md › A ferret that outlives its token). DIGESTS ONLY: a credential is 32
+ * random bytes the file never holds, so a leaked file opens nothing. No token, no address of a server (only its SHA-256).
+ */
+export const McpWrapperGrantRecordSchema = z.strictObject({
+  /** The server's component name (the wrapper's key). */
+  server: z.string().min(1).max(256),
+  /** SHA-256 of the server's address the wrapper stood in for: a grant is only restored for the same address. */
+  upstreamDigest: McpWrapperDigestSchema,
+  ferret: z.string().min(1).max(256),
+  grantDigest: McpWrapperDigestSchema,
+  grantedAt: z.number().int().nonnegative(),
+  /** The wrapper moved to another port after this launch took its address: this ferret cannot reach it until it restarts. */
+  moved: z.boolean().optional(),
+});
+export type McpWrapperGrantRecord = z.infer<typeof McpWrapperGrantRecordSchema>;
+
+export const McpWrapperGrantsFileSchema = z.strictObject({
+  format: z.literal(1),
+  /** The port each server's wrapper last listened on. */
+  ports: z.record(z.string().min(1).max(256), z.number().int().min(1).max(65_535)),
+  grants: z.array(McpWrapperGrantRecordSchema).max(8_192),
+});
+export type McpWrapperGrantsFile = z.infer<typeof McpWrapperGrantsFileSchema>;
+
+export const EMPTY_MCP_WRAPPER_GRANTS: McpWrapperGrantsFile = { format: 1, ports: {}, grants: [] };
+
+export const MCP_WRAPPER_GRANTS_STATE = defineState({
+  name: 'wrapper-grants',
+  path: 'wrapper-grants.json',
+  store: 'json',
+  format: 1,
+  maxBytes: 4 * 1024 * 1024,
+  schema: McpWrapperGrantsFileSchema,
+});

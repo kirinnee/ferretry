@@ -6,6 +6,7 @@ import {
   type WrapperTokens,
 } from '../../daemon/lib/wrapper/lane.ts';
 import { McpWrappers } from '../../daemon/lib/wrapper/directory.ts';
+import { credentialDigest } from '../../daemon/lib/wrapper/digest.ts';
 import { HostOrSpawnLauncher, MCP_LINK_END_WAIT_MS } from '../../daemon/lib/tail/link-wrapper.ts';
 import { linkRig, refusedBy } from '../support/tail-link-rig.ts';
 import { FakeClock, FakeLauncher, type FakeWrapperProcess, settle } from '../support/wrapper-fakes.ts';
@@ -71,7 +72,9 @@ describe('a sign-out ENDS the wrapper, over the daemon’s own launcher', () => 
     expect(fresh?.ofType('configure')[0]?.port).toBe(41_000);
     expect(tokensSentTo(fresh as FakeWrapperProcess)).toEqual([]);
     expect(unavailableSentTo(fresh as FakeWrapperProcess)).toBe(1);
-    expect(await t.lane.endpoint('f1')).toBe(url);
+    // A launch that comes after the sign-out is a new launch: its own address, on the same wrapper and port.
+    expect(await t.lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
+    expect(url).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
     // The end was on purpose: it is no crash, so the lane is not near its limit and is not parked.
     expect(t.lane.status()).toEqual({ state: 'running' });
   });
@@ -185,9 +188,9 @@ describe('a ferret that starts while the old wrapper is being ended', () => {
     expect(first).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
     expect(t.lane.status()).toEqual({ state: 'running' });
     // Both ferrets are granted on the one new wrapper, which holds no token.
-    expect(
-      new Set((launcher.processes[1] as FakeWrapperProcess).ofType('grant').map(grant => grant.credential)),
-    ).toEqual(new Set([credentialOf(1), credentialOf(2)]));
+    expect(new Set((launcher.processes[1] as FakeWrapperProcess).ofType('grant').map(grant => grant.digest))).toEqual(
+      new Set([credentialDigest(credentialOf(1)), credentialDigest(credentialOf(2))]),
+    );
     expect(tokensSentTo(launcher.processes[1] as FakeWrapperProcess)).toEqual([]);
     await clock.advance(10_000);
     expect(launcher.processes).toHaveLength(2);

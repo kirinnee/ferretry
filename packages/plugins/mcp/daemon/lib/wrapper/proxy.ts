@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
 import {
   MCP_WRAPPER_RENEW_SHARE,
   mcpWrapperCredentialOf,
   type McpWrapperRenewReason,
 } from '../../../contract/wrapper.ts';
+import { credentialDigest } from './digest.ts';
 
 /** The clock the proxy reads: epoch milliseconds, and one timer that can be cancelled. */
 export interface WrapperClock {
@@ -57,17 +57,27 @@ const SIGN_IN_AGAIN =
 const sentence = (status: number, text: string): Response =>
   new Response(JSON.stringify({ error: text }), { status, headers: { 'content-type': 'application/json' } });
 
-const digest = (credential: string): string => createHash('sha256').update(credential).digest('hex');
+/**
+ * "SIGN IN AGAIN" is answered 503 with a JSON-RPC error, NEVER 401. Measured with the real `claude` CLI (docs/mcp-oauth.md › The
+ * sign-in-again answer): a 401 sends Claude to its OWN OAuth (discovery on this wrapper's host, then a dynamic client
+ * registration) and it reports the server as failed to register, where a 503 is a plain "failed to connect" and no OAuth starts.
+ * The 401 stays for an address Ferretry never gave (nothing can heal that one).
+ */
+const signInAgain = (text: string): Response =>
+  new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32_000, message: text } }), {
+    status: 503,
+    headers: { 'content-type': 'application/json', 'retry-after': '30' },
+  });
 
 /**
  * THE WRAPPER'S WHOLE BEHAVIOUR (the process around it only reads the control channel and serves HTTP):
  *
- * 1. A call is accepted only at `/w/<credential>` for a credential the daemon granted. The credentials are kept as
- *    SHA-256 digests and looked up by digest, so nothing compares a secret byte by byte.
+ * 1. A call is accepted only at `/w/<credential>` for a credential the daemon granted. The daemon hands over only the SHA-256
+ *    DIGEST of each credential, and the call's credential is hashed and looked up, so nothing compares a secret byte by byte.
  * 2. The call goes to the server's own address with `Authorization: Bearer <token>` added. Only the transport's headers
  *    are copied over, so the ferret can neither choose its own `Authorization` nor learn the token: the token is in this
  *    object's memory and in the request to the server, nowhere else.
- * 3. A 401 asks the daemon for a new token ONCE and retries the call once; a second 401 is the ferret's answer.
+ * 3. A 401 asks the daemon for a new token ONCE and retries the call once; a second 401 is answered "sign in again" (503).
  * 4. The token's expiry, when the provider gave one, schedules a request for a new one after 80% of what is left.
  *
  * It holds no copy of record: the daemon's secret store is the source of truth and re-sends the token on every start.
@@ -82,12 +92,13 @@ export class WrapperProxy {
 
   constructor(private readonly deps: WrapperProxyDeps) {}
 
-  grant(credential: string): void {
-    this.credentials.add(digest(credential));
+  /** A launch may call this server: the digest of its credential (the credential itself never reaches the wrapper). */
+  grant(digest: string): void {
+    this.credentials.add(digest);
   }
 
-  revoke(credential: string): void {
-    this.credentials.delete(digest(credential));
+  revoke(digest: string): void {
+    this.credentials.delete(digest);
   }
 
   /** A new token, and when it stops working (epoch milliseconds) if the provider said. */
@@ -117,11 +128,11 @@ export class WrapperProxy {
 
   async handle(request: Request): Promise<Response> {
     const credential = mcpWrapperCredentialOf(new URL(request.url).pathname);
-    if (credential === undefined || !this.credentials.has(digest(credential)))
+    if (credential === undefined || !this.credentials.has(credentialDigest(credential)))
       return sentence(401, 'This is not an address Ferretry gave this ferret.');
     if (request.method !== 'POST' && request.method !== 'GET' && request.method !== 'DELETE')
       return sentence(405, 'An MCP server is reached with POST, GET or DELETE.');
-    if (this.refusal !== undefined) return sentence(401, this.refusal);
+    if (this.refusal !== undefined) return signInAgain(this.refusal);
     const declared = Number(request.headers.get('content-length') ?? 0);
     if (declared > WRAPPER_MAX_BODY_BYTES) return sentence(413, 'That call is too large for an MCP server.');
     const body: Uint8Array<ArrayBuffer> | undefined =
@@ -129,19 +140,19 @@ export class WrapperProxy {
     if (body !== undefined && body.byteLength > WRAPPER_MAX_BODY_BYTES)
       return sentence(413, 'That call is too large for an MCP server.');
     if (this.token === undefined) await this.renewed('ahead');
-    if (this.token === undefined) return sentence(401, this.refusal ?? SIGN_IN_AGAIN);
+    if (this.token === undefined) return signInAgain(this.refusal ?? SIGN_IN_AGAIN);
     let answer = await this.forward(request, body, this.token);
     if (answer.status === 401) {
       await answer.body?.cancel();
       const before = this.token;
       await this.renewed('unauthorized');
-      if (this.token === undefined) return sentence(401, this.refusal ?? SIGN_IN_AGAIN);
+      if (this.token === undefined) return signInAgain(this.refusal ?? SIGN_IN_AGAIN);
       // A new token is retried once; the same one would only be refused again.
-      if (this.token === before) return sentence(401, SIGN_IN_AGAIN);
+      if (this.token === before) return signInAgain(SIGN_IN_AGAIN);
       answer = await this.forward(request, body, this.token);
       if (answer.status === 401) {
         await answer.body?.cancel();
-        return sentence(401, SIGN_IN_AGAIN);
+        return signInAgain(SIGN_IN_AGAIN);
       }
     }
     return this.relay(answer);

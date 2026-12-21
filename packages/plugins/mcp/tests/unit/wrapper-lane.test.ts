@@ -6,6 +6,7 @@ import {
   WrapperLane,
   type WrapperTokens,
 } from '../../daemon/lib/wrapper/lane.ts';
+import { credentialDigest } from '../../daemon/lib/wrapper/digest.ts';
 import { FakeClock, FakeLauncher, settle } from '../support/wrapper-fakes.ts';
 
 /** Fake values only, built at run time. */
@@ -40,17 +41,25 @@ describe('a ferret’s address', () => {
     expect(process.ofType('configure')).toEqual([
       { type: 'configure', upstream: 'https://mcp.example.test/mcp', host: '127.0.0.1', port: 0 },
     ]);
-    expect(process.ofType('grant').map(grant => grant.credential)).toContain(credentialOf(1));
+    expect(process.ofType('grant').map(grant => grant.digest)).toContain(credentialDigest(credentialOf(1)));
     expect(process.ofType('token')).toEqual([{ type: 'token', token: 'fake-token-a', expiresAt: 2_000_000 }]);
   });
 
-  test('is the same for the same ferret, different for another, and uses one process', async () => {
+  test('every launch gets its own address, the ferret’s earlier one stops opening, and one process serves them all', async () => {
     const { lane, launcher } = rig();
-    const first = await lane.endpoint('f1');
-    expect(await lane.endpoint('f1')).toBe(first);
-    expect(await lane.endpoint('f2')).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
+    expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
+    expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
+    expect(await lane.endpoint('f2')).toBe(`http://127.0.0.1:41000/w/${credentialOf(3)}`);
     expect(launcher.processes).toHaveLength(1);
     expect(lane.hasFerret('f2')).toBe(true);
+    const process = launcher.processes[0]!;
+    // The first launch's credential was revoked when the second took its place; the wrapper holds digests, never a credential.
+    expect(process.ofType('revoke').map(revoke => revoke.digest)).toEqual([credentialDigest(credentialOf(1))]);
+    expect(lane.grantList().map(grant => grant.digest)).toEqual([
+      credentialDigest(credentialOf(2)),
+      credentialDigest(credentialOf(3)),
+    ]);
+    expect(JSON.stringify(process.sent)).not.toContain(credentialOf(1));
   });
 
   test('two ferrets asking while it starts share the one start', async () => {
@@ -65,7 +74,9 @@ describe('a ferret’s address', () => {
     await lane.endpoint('f1');
     lane.revoke('f1');
     lane.revoke('nobody');
-    expect(launcher.processes[0]!.ofType('revoke').map(revoke => revoke.credential)).toEqual([credentialOf(1)]);
+    expect(launcher.processes[0]!.ofType('revoke').map(revoke => revoke.digest)).toEqual([
+      credentialDigest(credentialOf(1)),
+    ]);
     expect(lane.hasFerret('f1')).toBe(false);
     expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
   });
@@ -133,9 +144,9 @@ describe('supervision: crash, restart, park', () => {
     expect(launcher.processes).toHaveLength(2);
     const again = launcher.processes[1]!;
     expect(again.ofType('configure')[0]?.port).toBe(41_000);
-    expect(again.ofType('grant').map(grant => grant.credential)).toEqual([credentialOf(1)]);
+    expect(again.ofType('grant').map(grant => grant.digest)).toEqual([credentialDigest(credentialOf(1))]);
     expect(again.ofType('token')).toHaveLength(1);
-    expect(await lane.endpoint('f1')).toBe(url);
+    expect(url).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
     expect(lane.status()).toEqual({ state: 'running' });
   });
 
@@ -185,7 +196,7 @@ describe('supervision: crash, restart, park', () => {
     expect(lane.status().reason).toContain('by a signal');
     await lane.changed();
     expect(lane.status()).toEqual({ state: 'running' });
-    expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
+    expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
     expect(launcher.processes).toHaveLength(4);
   });
 
@@ -234,7 +245,7 @@ describe('supervision: crash, restart, park', () => {
     await lane.endpoint('f1');
     launcher.processes[0]!.crash(1);
     await settle();
-    expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
+    expect(await lane.endpoint('f1')).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
     await clock.advance(WRAPPER_RESTART_DELAY_MS);
     expect(launcher.processes).toHaveLength(2);
   });

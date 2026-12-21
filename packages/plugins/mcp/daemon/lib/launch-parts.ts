@@ -85,6 +85,8 @@ export interface McpLaunchWrappers {
     readonly access: SecretName;
     readonly ferret: string;
   }): Promise<string | undefined>;
+  /** A launch finished: the servers it was given an address for. The ferret's grant on any other server ends. */
+  launched?(ferret: string, servers: ReadonlySet<string>): void;
 }
 
 /** The launch's share of the sign-in service: make due tokens current. Never throws (`McpOAuthService.refreshForLaunch`). */
@@ -206,12 +208,24 @@ export class McpLaunchParts implements LaunchPartSource {
     return bound;
   }
 
+  /**
+   * The wrapper servers (by wrapper name) a launch for this ferret would be given an address for NOW, as the launch would choose
+   * them and WITHOUT starting or renewing anything. What the sweep asks to see whether a grant still belongs to its launch.
+   */
+  async wrappedServers(subject: McpLaunchSubject): Promise<ReadonlySet<string>> {
+    const wrapped = new Set<string>();
+    await this.compose(subject, false, wrapped);
+    return wrapped;
+  }
+
   /** Whether a signed-in server at this address goes through a wrapper: it speaks streamable HTTP (a legacy `/sse` address does not). */
   private wrapped(url: string): boolean {
     return this.deps.wrappers !== undefined && !isSseAddress(url);
   }
 
-  private async compose(spec: McpLaunchSubject, renew: boolean): Promise<readonly LaunchPart[]> {
+  private async compose(spec: McpLaunchSubject, renew: boolean, wrapped?: Set<string>): Promise<readonly LaunchPart[]> {
+    // The servers this launch was given an address for (a launch, not a read): any other server's grant for this ferret ends.
+    const given = renew ? new Set<string>() : wrapped;
     const live = await this.deps.catalog?.live({
       id: spec.ferret,
       harness: spec.harness,
@@ -293,6 +307,7 @@ export class McpLaunchParts implements LaunchPartSource {
               ferret: spec.ferret,
             })
           : undefined;
+        if (address !== undefined || !renew) given?.add(part.name);
         if (address !== undefined) parts.push({ ...part, config: wrappedConfig(part.config, address) });
         continue;
       }
@@ -328,6 +343,7 @@ export class McpLaunchParts implements LaunchPartSource {
               ferret: spec.ferret,
             })
           : undefined;
+        if (address !== undefined || !renew) given?.add(entry.subject ?? entry.name);
         if (address !== undefined)
           parts.push({
             kind: 'mcp',
@@ -368,6 +384,7 @@ export class McpLaunchParts implements LaunchPartSource {
         });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, repoServers));
+    if (renew) this.deps.wrappers?.launched?.(spec.ferret, given ?? new Set());
     return parts;
   }
 }

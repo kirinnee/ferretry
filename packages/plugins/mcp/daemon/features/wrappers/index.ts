@@ -3,13 +3,22 @@ import { mintedValueOf, type SecretName } from '@ferretry/core-vault/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   MCP_WRAPPER_CONFIG,
+  MCP_WRAPPER_SWEEP_MS,
+  McpFerretsBehind,
   McpSignInChanged,
   McpWrapperAddressSchema,
   type McpOAuthSignedOut,
 } from '../../../contract/index.ts';
 import { chosenWrapperLauncher } from '../../adapters/link-launcher.ts';
 import { SpawnWrapperLauncher, wrapperCommand } from '../../adapters/wrapper-process.ts';
+import { StateGrantStore } from '../../adapters/wrapper-grants-store.ts';
+import { ferretsBehind } from '../../lib/wrapper/behind.ts';
 import { McpWrappers } from '../../lib/wrapper/directory.ts';
+import type { WrapperLauncher } from '../../lib/wrapper/lane.ts';
+import { GrantLedger } from '../../lib/wrapper/ledger.ts';
+import { reconcile } from '../../lib/wrapper/reconcile.ts';
+import { grantsToEnd } from '../../lib/wrapper/sweep.ts';
+import type { McpLaunchSubject } from '../../lib/launch-parts.ts';
 import type { McpOAuthService } from '../../lib/oauth/service.ts';
 
 /** What a sign-out says when the server's old wrapper could not be confirmed ended in time: it was signed out here, and the wrapper keeps being ended. */
@@ -17,17 +26,38 @@ const WRAPPER_NOT_ENDED =
   'The sign-in is removed, but the server’s old wrapper could not be confirmed ended yet. Ferretry keeps ending it.';
 
 export interface WrappersFeatureDeps {
-  readonly kernel: Pick<KernelPorts, 'clock' | 'hosted' | 'log' | 'spawn' | 'config' | 'lifecycle' | 'events'>;
+  readonly kernel: Pick<
+    KernelPorts,
+    'clock' | 'hosted' | 'log' | 'spawn' | 'config' | 'lifecycle' | 'events' | 'state' | 'jobs'
+  >;
   readonly oauth: Pick<McpOAuthService, 'renewAhead' | 'signInRequired' | 'accessExpiry'>;
   readonly vault: Parameters<typeof mintedValueOf>[0];
   /** The daemon's own executable, which the fallback launcher starts a wrapper from. */
   readonly execPath: string;
+  /** Where wrappers run instead of the Tail host and the daemon's own spawn (a test's fake). Absent in the daemon. */
+  readonly launcher?: WrapperLauncher;
   /** 32 random bytes, base64url. */
   readonly credential: () => string;
 }
 
+/** What the grants are checked against: which ferrets run, what their launch would carry, and what each server is configured as. */
+export interface WrappersKeep {
+  /** The ferrets that are not stopped. A ferret with no `subject` (another machine's) is kept while it runs and never checked against a launch. */
+  running(): Promise<readonly { readonly id: string; readonly subject?: McpLaunchSubject }[]>;
+  /** The servers (by wrapper name) a launch for this ferret would be given a wrapper address for now. */
+  wrappedBy(subject: McpLaunchSubject): Promise<ReadonlySet<string>>;
+  /** The server as it is configured now: its address and the name of its access secret. */
+  resolve(server: string): Promise<{ readonly url: string; readonly access: string } | undefined>;
+}
+
 export interface WrappersFeature {
   readonly wrappers: McpWrappers;
+  /** Says what the grants are checked against. Until it is called the sweep and the boot reconcile do nothing. */
+  keep(keep: WrappersKeep): void;
+  /** Restores the wrappers that still have a running ferret behind them (once, before the daemon listens). */
+  boot(): Promise<void>;
+  /** A sign-in was FINISHED (not renewed): as {@link signInChanged}, and ferrets that now lack the server are named in `McpFerretsBehind`. */
+  signInFinished(component: string): void;
   /** A sign-in was finished or renewed: tell the sign-in subscribers, and give a parked or running wrapper the store's answer. */
   signInChanged(component: string): void;
   /**
@@ -48,13 +78,66 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     nowMs: () => kernel.clock.nowMs(),
     after: (delayMs: number, fn: () => void) => kernel.clock.after(milliseconds(delayMs), fn),
   };
-  const tailHost = chosenWrapperLauncher({
-    hosted: kernel.hosted,
-    clock,
+  const tailHost =
+    deps.launcher === undefined
+      ? chosenWrapperLauncher({
+          hosted: kernel.hosted,
+          clock,
+          say: line => kernel.log.warn(line),
+          fallback: new SpawnWrapperLauncher(kernel.spawn, wrapperCommand(deps.execPath)),
+        })
+      : { launcher: deps.launcher, close: () => undefined };
+  const ledger = new GrantLedger({
+    store: new StateGrantStore(kernel.state),
+    snapshot: () => wrappers.snapshot(),
     say: line => kernel.log.warn(line),
-    fallback: new SpawnWrapperLauncher(kernel.spawn, wrapperCommand(deps.execPath)),
   });
+  let keeping: WrappersKeep | undefined;
+  const boundOf = async (
+    running: readonly { readonly id: string; readonly subject?: McpLaunchSubject }[],
+  ): Promise<Map<string, ReadonlySet<string>>> => {
+    const bound = new Map<string, ReadonlySet<string>>();
+    await Promise.all(
+      running.map(async ferret => {
+        if (ferret.subject === undefined || keeping === undefined) return;
+        // A launch that cannot be read this time says nothing about its grants: the next sweep asks again.
+        const wrapped = await keeping.wrappedBy(ferret.subject).catch(() => undefined);
+        if (wrapped !== undefined) bound.set(ferret.id, wrapped);
+      }),
+    );
+    return bound;
+  };
+  const announce = async (server: string, reason: 'signed-in' | 'unparked' | 'moved'): Promise<void> => {
+    if (keeping === undefined) return;
+    const running = await keeping.running();
+    const ferrets = ferretsBehind({
+      running: running.map(ferret => ferret.id),
+      bound: await boundOf(running),
+      server,
+      holders: wrappers.holders(server),
+      refused: wrappers.refused(server),
+    });
+    if (ferrets.length > 0)
+      kernel.events.publish(McpFerretsBehind, { server, reason, ferrets: ferrets.slice(0, 1024) });
+  };
+  const sweep = async (): Promise<void> => {
+    if (keeping === undefined) return;
+    wrappers.heal();
+    const grants = wrappers.grants();
+    if (grants.length === 0) return;
+    const running = await keeping.running();
+    const held = new Set(grants.map(grant => grant.ferret));
+    for (const ended of grantsToEnd({
+      grants,
+      now: kernel.clock.nowMs(),
+      running: new Set(running.map(ferret => ferret.id)),
+      bound: await boundOf(running.filter(ferret => held.has(ferret.id))),
+    }))
+      wrappers.revokeGrant(ended.server, ended.ferret);
+  };
   const wrappers = new McpWrappers({
+    onChange: () => ledger.changed(),
+    onBehind: (server, reason) => void announce(server, reason).catch(() => undefined),
     launcher: tailHost.launcher,
     clock,
     address: () => kernel.config.file(MCP_WRAPPER_CONFIG) ?? McpWrapperAddressSchema.parse({}),
@@ -74,12 +157,50 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
       },
     }),
   });
+  kernel.jobs.add({
+    id: 'mcp-wrapper-sweep',
+    schedule: { every: milliseconds(MCP_WRAPPER_SWEEP_MS) },
+    run: async () => sweep(),
+  });
   kernel.lifecycle.onStop(() => {
+    ledger.stop();
     wrappers.stopAll();
     tailHost.close();
   });
   return {
     wrappers,
+    keep: next => {
+      keeping = next;
+    },
+    boot: async () => {
+      if (keeping === undefined) return;
+      const file = await ledger.load();
+      const running = await keeping.running().catch(() => undefined);
+      if (running === undefined) {
+        kernel.log.warn('the running ferrets could not be listed, so no wrapper grant was restored');
+        return;
+      }
+      const resolved = new Map<string, { readonly url: string; readonly access: string }>();
+      for (const server of new Set(file.grants.map(grant => grant.server))) {
+        const found = await keeping.resolve(server).catch(() => undefined);
+        if (found !== undefined) resolved.set(server, found);
+      }
+      for (const entry of reconcile({
+        file,
+        running: new Set(running.map(ferret => ferret.id)),
+        resolve: server => resolved.get(server),
+      }))
+        wrappers.restore(entry);
+      ledger.changed();
+    },
+    signInFinished: component => {
+      kernel.events.publish(McpSignInChanged, { component });
+      void wrappers
+        .signInChanged(component)
+        .catch(() => undefined)
+        .then(() => announce(component, 'signed-in'))
+        .catch(() => undefined);
+    },
     signInChanged: component => {
       kernel.events.publish(McpSignInChanged, { component });
       void wrappers.signInChanged(component).catch(() => undefined);

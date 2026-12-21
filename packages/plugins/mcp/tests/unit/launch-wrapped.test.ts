@@ -49,11 +49,13 @@ function rig(
   options: { held?: readonly SecretName[]; parked?: boolean; format?: 'json' | 'toml' | undefined; acp?: boolean } = {},
 ) {
   const asked: Ask[] = [];
+  const launched: Array<{ ferret: string; servers: string[] }> = [];
   const wrappers: McpLaunchWrappers = {
     endpoint: async request => {
       asked.push(request);
       return options.parked === true ? undefined : mcpWrapperUrl('127.0.0.1', 41_000, credentialOf(request.ferret));
     },
+    launched: (ferret, servers) => void launched.push({ ferret, servers: [...servers] }),
   };
   const launch = new McpLaunchParts({
     client: 'fy',
@@ -72,7 +74,7 @@ function rig(
     layered: async () => new Set(ITEMS.keys()),
     wrappers,
   });
-  return { launch, asked };
+  return { launch, asked, launched };
 }
 
 const configOf = (parts: readonly LaunchPart[], name: string): unknown =>
@@ -163,6 +165,49 @@ describe('a signed-in server reaches the harness through its wrapper', () => {
       type: 'sse',
       headers: { Authorization: `Bearer \${${SSE_NAMES.variable}}` },
     });
+  });
+});
+
+describe('which wrappers a launch was given', () => {
+  test('a launch says which servers it was given an address for, so the ferret’s grant on any other ends', async () => {
+    const { launch, launched } = rig();
+    await launch.parts(specFor('claude-code'));
+    expect(launched).toEqual([{ ferret: 'f1', servers: ['linear'] }]);
+  });
+
+  test('a server left out (no token held, or its wrapper parked) is not among them', async () => {
+    for (const options of [{ held: [] as SecretName[] }, { parked: true }]) {
+      const { launch, launched } = rig(options);
+      await launch.parts(specFor('claude-code'));
+      expect(launched).toEqual([{ ferret: 'f1', servers: [] }]);
+    }
+  });
+
+  test('a wrapperless setup says nothing', async () => {
+    const { launch } = rig();
+    const bare = new McpLaunchParts({
+      client: 'fy',
+      items: () => ITEMS,
+      held: async () => new Set([NAMES.access]),
+      renewal: { refreshForLaunch: async () => {} },
+      mcpFormat: () => 'json',
+      layered: async () => new Set(ITEMS.keys()),
+    });
+    await bare.parts(specFor('claude-code'));
+    expect(await bare.wrappedServers(specFor('claude-code'))).toEqual(new Set());
+    expect(launch).toBeDefined();
+  });
+
+  test('what a launch WOULD carry now is read without starting or asking for anything', async () => {
+    const { launch, asked, launched } = rig();
+    expect(await launch.wrappedServers(specFor('claude-code'))).toEqual(new Set(['linear']));
+    expect(asked).toEqual([]);
+    expect(launched).toEqual([]);
+  });
+
+  test('a server nobody signed in to is not carried now', async () => {
+    const { launch } = rig({ held: [] });
+    expect(await launch.wrappedServers(specFor('claude-code'))).toEqual(new Set());
   });
 });
 

@@ -7,6 +7,8 @@
  *
  *   - `mcp.wrapper.start`: begin one wrapper under a name the daemon chose. A repeat of a live name is harmless.
  *   - `mcp.wrapper.send`: one control command to a started wrapper, in order (`configure` first, then grants and tokens).
+ *   - `mcp.wrapper.reset`: end EVERY wrapper this host runs and answer once they are gone. A daemon that restarted sends it before its
+ *     first start, so no wrapper of the daemon it replaced still holds a port or a token. The one call that names none.
  *   - `mcp.wrapper.kill`: end it. The one answer is `null`; the end itself is the `mcp.wrapper.exit` event.
  *   - event `mcp.wrapper.event`: what the wrapper said (`ready`, `renew`).
  *   - event `mcp.wrapper.exit`: the wrapper is gone, with its exit code. A host that goes away says nothing: the daemon
@@ -45,6 +47,7 @@ export type McpTailWrapperId = z.infer<typeof McpTailWrapperIdSchema>;
 export const McpTailStartSchema = z.strictObject({ wrapper: McpTailWrapperIdSchema });
 export const McpTailSendSchema = z.strictObject({ wrapper: McpTailWrapperIdSchema, command: McpWrapperCommandSchema });
 export const McpTailKillSchema = z.strictObject({ wrapper: McpTailWrapperIdSchema });
+export const McpTailResetSchema = z.strictObject({});
 export const McpTailEventSchema = z.strictObject({ wrapper: McpTailWrapperIdSchema, event: McpWrapperEventSchema });
 export const McpTailExitSchema = z.strictObject({
   wrapper: McpTailWrapperIdSchema,
@@ -64,6 +67,11 @@ export interface McpTailApi extends BusApi {
     };
     readonly 'mcp.wrapper.send': {
       readonly request: z.infer<typeof McpTailSendSchema>;
+      readonly response: null;
+      readonly effect: 'none';
+    };
+    readonly 'mcp.wrapper.reset': {
+      readonly request: z.infer<typeof McpTailResetSchema>;
       readonly response: null;
       readonly effect: 'none';
     };

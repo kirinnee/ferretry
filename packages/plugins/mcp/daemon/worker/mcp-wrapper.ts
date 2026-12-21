@@ -61,20 +61,30 @@ async function run(): Promise<void> {
         ask: reason => emit({ type: 'renew', reason }),
       });
       proxy = own;
-      const server = Bun.serve({
-        hostname: message.host,
-        port: message.port,
-        idleTimeout: IDLE_SECONDS,
-        // A chunked body is read whole before any size check of ours: the server refuses it past the limit as it arrives.
-        maxRequestBodySize: WRAPPER_MAX_BODY_BYTES,
-        fetch: request => own.handle(request),
-      });
+      let server: ReturnType<typeof Bun.serve>;
+      try {
+        server = Bun.serve({
+          hostname: message.host,
+          port: message.port,
+          idleTimeout: IDLE_SECONDS,
+          // A chunked body is read whole before any size check of ours: the server refuses it past the limit as it arrives.
+          maxRequestBodySize: WRAPPER_MAX_BODY_BYTES,
+          fetch: request => own.handle(request),
+        });
+      } catch (error) {
+        // The port is held by another process: say so (the daemon starts on another port) and leave. Nothing was handed over yet.
+        const taken = (error as { code?: string }).code === 'EADDRINUSE';
+        const event: McpWrapperEvent = { type: 'port-taken' };
+        // Leave only once the line is written, so the daemon reads why.
+        process.stdout.write(taken ? `${JSON.stringify(event)}\n` : '', () => process.exit(1));
+        return;
+      }
       emit({ type: 'ready', port: server.port as number });
       return;
     }
     if (proxy === undefined) return;
-    if (message.type === 'grant') proxy.grant(message.credential);
-    else if (message.type === 'revoke') proxy.revoke(message.credential);
+    if (message.type === 'grant') proxy.grant(message.digest);
+    else if (message.type === 'revoke') proxy.revoke(message.digest);
     else if (message.type === 'token') proxy.setToken(message.token, message.expiresAt);
     else proxy.unavailable(message.reason);
   };

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MCP_WRAPPER_URL } from '../../daemon/adapters/wrapper-process.ts';
+import { credentialDigest } from '../../daemon/lib/wrapper/digest.ts';
 import { type McpWrapperCommand, type McpWrapperEvent, mcpWrapperUrl } from '../../contract/index.ts';
 
 /**
@@ -35,7 +36,7 @@ function upstream(accepted: () => string) {
   return { url: `http://127.0.0.1:${server.port}/mcp`, seen };
 }
 
-async function startWrapper(upstreamUrl: string) {
+async function startWrapper(upstreamUrl: string, listenOn = 0, waitReady = true) {
   const child = Bun.spawn([process.execPath, fileURLToPath(MCP_WRAPPER_URL)], {
     stdin: 'pipe',
     stdout: 'pipe',
@@ -70,8 +71,8 @@ async function startWrapper(upstreamUrl: string) {
       await new Promise<void>(resolve => waiting.push(resolve));
     }
   };
-  send({ type: 'configure', upstream: upstreamUrl, host: '127.0.0.1', port: 0 });
-  const { port } = await event('ready');
+  send({ type: 'configure', upstream: upstreamUrl, host: '127.0.0.1', port: listenOn });
+  const { port } = waitReady ? await event('ready') : { port: 0 };
   return { child, send, event, events, port, address: mcpWrapperUrl('127.0.0.1', port, credential) };
 }
 
@@ -87,7 +88,7 @@ describe('the wrapper process', () => {
     const token = tokenOf(1);
     const server = upstream(() => token);
     const wrapper = await startWrapper(server.url);
-    wrapper.send({ type: 'grant', credential });
+    wrapper.send({ type: 'grant', digest: credentialDigest(credential) });
     wrapper.send({ type: 'token', token });
 
     const answer = await call(wrapper.address);
@@ -111,12 +112,12 @@ describe('the wrapper process', () => {
     const token = tokenOf(2);
     const server = upstream(() => token);
     const wrapper = await startWrapper(server.url);
-    wrapper.send({ type: 'grant', credential });
+    wrapper.send({ type: 'grant', digest: credentialDigest(credential) });
     wrapper.send({ type: 'token', token });
     expect((await call(mcpWrapperUrl('127.0.0.1', wrapper.port, 'r'.repeat(43)))).status).toBe(401);
     expect((await call(`http://127.0.0.1:${wrapper.port}/mcp`)).status).toBe(401);
     expect((await call(wrapper.address)).status).toBe(200);
-    wrapper.send({ type: 'revoke', credential });
+    wrapper.send({ type: 'revoke', digest: credentialDigest(credential) });
     // A command is handled in order, so the next call meets the revocation.
     for (let tries = 0; tries < 50 && (await call(wrapper.address)).status !== 401; tries++) await Bun.sleep(20);
     expect((await call(wrapper.address)).status).toBe(401);
@@ -127,7 +128,7 @@ describe('the wrapper process', () => {
     const fresh = tokenOf(4);
     const server = upstream(() => fresh);
     const wrapper = await startWrapper(server.url);
-    wrapper.send({ type: 'grant', credential });
+    wrapper.send({ type: 'grant', digest: credentialDigest(credential) });
     wrapper.send({ type: 'token', token: tokenOf(3) });
 
     const pending = call(wrapper.address);
@@ -141,11 +142,11 @@ describe('the wrapper process', () => {
   test('a sign-in the daemon says is gone answers in words and never reaches the server again', async () => {
     const server = upstream(() => 'unused');
     const wrapper = await startWrapper(server.url);
-    wrapper.send({ type: 'grant', credential });
+    wrapper.send({ type: 'grant', digest: credentialDigest(credential) });
     wrapper.send({ type: 'unavailable', reason: 'Sign in to this server again in Ferretry.' });
     let answer = await call(wrapper.address);
     for (let tries = 0; tries < 50 && answer.status === 502; tries++) answer = await call(wrapper.address);
-    expect(answer.status).toBe(401);
+    expect(answer.status).toBe(503);
     expect(await answer.text()).toContain('Sign in to this server again');
     expect(server.seen).toHaveLength(0);
   });
@@ -154,5 +155,15 @@ describe('the wrapper process', () => {
     const wrapper = await startWrapper(upstream(() => 'unused').url);
     wrapper.child.stdin.end();
     expect(await wrapper.child.exited).toBe(0);
+  });
+
+  test('a port another process holds: it says so, listens nowhere, and leaves', async () => {
+    const { url } = upstream(() => 'unused');
+    const taken = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('mine') });
+    cleanup.push(() => void taken.stop(true));
+    const wrapper = await startWrapper(url, taken.port as number, false);
+    expect(await wrapper.event('port-taken')).toEqual({ type: 'port-taken' });
+    expect(await wrapper.child.exited).toBe(1);
+    expect(wrapper.events.map(event => event.type)).toEqual(['port-taken']);
   });
 });

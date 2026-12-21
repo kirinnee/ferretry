@@ -125,7 +125,7 @@ describe('the launcher that runs wrappers in this machine’s Tail host, or the 
     expect(started).toHaveLength(1);
     host.state('up');
     const again = chosen.launcher.start(() => undefined);
-    again.send({ type: 'grant', credential: 'x'.repeat(43) });
+    again.send({ type: 'grant', digest: 'c'.repeat(64) });
     await settle();
     expect(started).toHaveLength(1);
     expect(methods(host.calls)).toEqual(['mcp.wrapper.start', 'mcp.wrapper.start', 'mcp.wrapper.send']);

@@ -81,6 +81,8 @@ export class LinkWrapperLauncher implements WrapperLauncher {
   private closed = false;
   /** The host is up but would not start a wrapper: starts go to the fallback until its next `up`. */
   private refusing = false;
+  /** The host's wrappers from a daemon that went before this one are being ended (once per daemon). */
+  private cleared: Promise<void> | undefined;
   /** The wrappers the host is being told to end, and the pause before the next try. */
   private readonly ending = new Map<string, (() => void) | undefined>();
 
@@ -170,11 +172,43 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     }
   }
 
+  /**
+   * The wrappers a daemon that restarted left in the host end BEFORE this daemon's first start, so none holds a port a start needs or a
+   * token the daemon no longer knows it handed over. Asked once per daemon; a refusal is said and asked again at the next start (a
+   * leftover that stays only makes its port unavailable, which the lane already answers by moving to another).
+   */
+  private clearLeftovers(): Promise<void> {
+    if (this.cleared !== undefined) return this.cleared;
+    const peer = this.peer();
+    if (peer === undefined) return Promise.resolve();
+    const attempt = peer.call(this.requestId('boot', 'reset'), 'mcp.wrapper.reset', {}).then(
+      result => {
+        if (result.ok) return;
+        this.cleared = undefined;
+        this.deps.say(`the Tail host would not end the wrappers an earlier daemon left: ${result.error.sentence}`);
+      },
+      () => {
+        this.cleared = undefined;
+      },
+    );
+    this.cleared = attempt;
+    return attempt;
+  }
+
   private begin(live: Live): void {
     live.phase = 'starting';
-    void this.peer()
-      ?.call(this.requestId(live.id, 'start'), 'mcp.wrapper.start', { wrapper: live.id })
+    void this.clearLeftovers()
+      .then(() => {
+        if (live.phase === 'gone') return undefined;
+        // Ended on purpose while the host was clearing: nothing was started, so nothing needs to end.
+        if (live.ending) {
+          this.finish(live, null);
+          return undefined;
+        }
+        return this.peer()?.call(this.requestId(live.id, 'start'), 'mcp.wrapper.start', { wrapper: live.id });
+      })
       .then(result => {
+        if (result === undefined) return;
         // A start that was not answered with a yes (a deadline, a lost answer, a refusal) may still have started the wrapper,
         // and one the lane ended meanwhile is wanted by nobody: either way the host is told to end it, and surely.
         if (live.phase === 'gone' || live.ending || !result.ok) this.endAtHost(live.id);

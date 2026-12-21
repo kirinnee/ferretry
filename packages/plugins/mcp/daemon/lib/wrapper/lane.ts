@@ -6,6 +6,7 @@ import {
   type McpWrapperEvent,
   type McpWrapperStatus,
 } from '../../../contract/index.ts';
+import { credentialDigest } from './digest.ts';
 import type { WrapperClock } from './proxy.ts';
 
 /** One running wrapper, as the daemon holds it: commands in, the wrapper's events out (given to `start`), and its end. */
@@ -32,14 +33,32 @@ export interface WrapperTokens {
   current(): Promise<{ readonly token: string; readonly expiresAt?: number } | { readonly unavailable: string }>;
 }
 
+/** One ferret launch's right to call this server: the digest of its credential, when it was given and whether the wrapper has moved since. */
+export interface LaneGrant {
+  readonly ferret: string;
+  readonly digest: string;
+  readonly grantedAt: number;
+  /** The wrapper moved to another port after this launch took its address: this launch cannot reach it. */
+  readonly moved?: boolean;
+}
+
+/** Why running ferrets may now be behind (see `McpFerretsBehind`): a parked wrapper came back, or one had to move port. */
+export type LaneBehindReason = 'unparked' | 'moved';
+
 export interface WrapperLaneDeps {
   readonly upstream: string;
   readonly address: () => McpWrapperAddress;
   readonly launcher: WrapperLauncher;
   readonly clock: WrapperClock;
   readonly tokens: WrapperTokens;
-  /** A fresh credential for a ferret: 32 random bytes, base64url. */
+  /** A fresh credential for a ferret launch: 32 random bytes, base64url. */
   readonly credential: () => string;
+  /** What the daemon remembered of this wrapper from before it restarted: the port it listened on and the grants it held (digests). */
+  readonly restored?: { readonly port?: number; readonly grants: readonly LaneGrant[] };
+  /** The grants or the port changed: the daemon saves them. Never throws. */
+  readonly onChange?: () => void;
+  /** Ferrets may be behind: a parked wrapper came back, or it moved to a new port. Never throws. */
+  readonly onBehind?: (reason: LaneBehindReason) => void;
 }
 
 /** How long a wrapper gets to say it is listening before it counts as a crash. */
@@ -69,9 +88,20 @@ export class WrapperLane {
   /** Resolves with the port once the current process listens, or `undefined` when it could not start. */
   private ready: Promise<number | undefined> | undefined;
   private port: number | undefined;
-  private readonly credentials = new Map<string, string>();
+  /** The words a parked wrapper showed, kept while its one retry runs. */
+  private retry: string | undefined;
+  /** One grant per ferret: a launch replaces its ferret's earlier one. */
+  private readonly grants = new Map<string, LaneGrant>();
   private crashes: number[] = [];
   private parked: string | undefined;
+  /** When it was parked (epoch ms): a parked wrapper is tried once more when the crash window has passed. */
+  private parkedAt = 0;
+  /** The one retry of a parked wrapper is under way: a stop now parks it again at once. */
+  private healing = false;
+  /** The wrapper had to move to another port: ferrets that hold its old address are behind once it listens again. */
+  private moving = false;
+  /** The sign-in was refused and a call was answered "sign in again" since the last time a token was handed over. */
+  private unavailable = false;
   private stopped = false;
   private renewing: Promise<void> | undefined;
   /** Moves at every sign-out: a token read from the store under an older number is never handed over. */
@@ -79,7 +109,10 @@ export class WrapperLane {
   /** Pending while a wrapper is being ended on purpose (a sign-out): a start waits for it, so none starts beside the old one. */
   private ending: Promise<void> | undefined;
 
-  constructor(private readonly deps: WrapperLaneDeps) {}
+  constructor(private readonly deps: WrapperLaneDeps) {
+    this.port = deps.restored?.port;
+    for (const grant of deps.restored?.grants ?? []) this.grants.set(grant.ferret, grant);
+  }
 
   get upstream(): string {
     return this.deps.upstream;
@@ -92,34 +125,81 @@ export class WrapperLane {
   /** The address this ferret calls this server at, starting the wrapper if it is not running; `undefined` when it is parked or cannot start. */
   async endpoint(ferret: string): Promise<string | undefined> {
     if (this.parked !== undefined || this.stopped) return undefined;
-    let credential = this.credentials.get(ferret);
-    if (credential === undefined) {
-      credential = this.deps.credential();
-      this.credentials.set(ferret, credential);
-    }
-    this.child?.send({ type: 'grant', credential });
+    // ONE LAUNCH, ONE CREDENTIAL: every call is a launch, so it gets a fresh credential and the ferret's earlier one stops opening anything.
+    const credential = this.deps.credential();
+    const digest = credentialDigest(credential);
+    const earlier = this.grants.get(ferret);
+    if (earlier !== undefined) this.child?.send({ type: 'revoke', digest: earlier.digest });
+    this.grants.set(ferret, { ferret, digest, grantedAt: this.deps.clock.nowMs() });
+    this.deps.onChange?.();
+    this.child?.send({ type: 'grant', digest });
     const port = await (this.ready ?? this.start());
     if (port === undefined) return undefined;
     const address = this.deps.address();
     return mcpWrapperUrl(address.advertise ?? address.host, port, credential);
   }
 
-  /** The ferret ended: its credential stops opening anything. */
+  /** The ferret ended (or its launch no longer holds this server): its credential stops opening anything. */
   revoke(ferret: string): void {
-    const credential = this.credentials.get(ferret);
-    if (credential === undefined) return;
-    this.credentials.delete(ferret);
-    this.child?.send({ type: 'revoke', credential });
+    const grant = this.grants.get(ferret);
+    if (grant === undefined) return;
+    this.grants.delete(ferret);
+    this.child?.send({ type: 'revoke', digest: grant.digest });
+    this.deps.onChange?.();
   }
 
   hasFerret(ferret: string): boolean {
-    return this.credentials.has(ferret);
+    return this.grants.has(ferret);
+  }
+
+  /** The launches that hold a grant now (digests only). */
+  grantList(): readonly LaneGrant[] {
+    return [...this.grants.values()];
+  }
+
+  /** The port it listens on (or last listened on), once it has been told. */
+  get listening(): number | undefined {
+    return this.port;
+  }
+
+  /** The sign-in was refused since a token was last handed over: running harnesses may have dropped this server. */
+  get refused(): boolean {
+    return this.unavailable;
+  }
+
+  /** Starts the wrapper now if it is not running (a daemon that restarted starts the wrappers its ferrets still hold). */
+  warm(): void {
+    if (this.parked === undefined && !this.stopped && this.ready === undefined) void this.start();
+  }
+
+  /**
+   * A parked wrapper gets ONE more start once the crash window has passed (and again after each further window): a fault that was
+   * only the machine's moment heals by itself. A start that fails again parks it at once, with the same words. `true`: a start began.
+   */
+  heal(): boolean {
+    if (this.parked === undefined || this.stopped || this.healing) return false;
+    if (this.deps.clock.nowMs() - this.parkedAt < MCP_WRAPPER_CRASH_LIMIT.windowMs) return false;
+    this.healing = true;
+    this.ready = undefined;
+    this.crashes = [];
+    this.retry = this.parked;
+    this.parked = undefined;
+    void this.start();
+    return true;
+  }
+
+  private park(reason: string): void {
+    this.parked = reason;
+    this.parkedAt = this.deps.clock.nowMs();
+    this.healing = false;
+    this.ready = undefined;
   }
 
   /** The sign-in changed (signed in again, or out): try a parked wrapper again, and give a running one the store's answer. */
   async changed(): Promise<void> {
     if (this.parked !== undefined) {
       this.parked = undefined;
+      this.healing = false;
       this.crashes = [];
       this.ready = undefined;
       return;
@@ -206,6 +286,7 @@ export class WrapperLane {
 
   private async begin(): Promise<number | undefined> {
     let child: WrapperProcess;
+    let tookPort = false;
     let listening!: (port: number | undefined) => void;
     const reachable = new Promise<number | undefined>(resolve => {
       listening = resolve;
@@ -213,11 +294,11 @@ export class WrapperLane {
     try {
       child = this.deps.launcher.start(event => {
         if (event.type === 'ready') listening(event.port);
+        else if (event.type === 'port-taken') tookPort = true;
         else this.renew();
       });
     } catch (error) {
-      this.parked = PARKED_BY_START(error instanceof Error ? error.message : 'unknown error');
-      this.ready = undefined;
+      this.park(PARKED_BY_START(error instanceof Error ? error.message : 'unknown error'));
       return undefined;
     }
     this.child = child;
@@ -230,7 +311,7 @@ export class WrapperLane {
     });
     void child.exited.then(code => {
       listening(undefined);
-      this.ended(child, code);
+      this.ended(child, code, tookPort);
     });
     const cancel = this.deps.clock.after(WRAPPER_READY_TIMEOUT_MS, () => {
       // A wrapper that never listens is stopped; its exit is then counted like any other.
@@ -241,22 +322,47 @@ export class WrapperLane {
     if (port === undefined) return undefined;
     // Ended on purpose (a sign-out) while it was starting: nothing more is told to it.
     if (this.child !== child) return undefined;
-    this.port = port;
-    for (const credential of this.credentials.values()) child.send({ type: 'grant', credential });
+    const moved = this.moving;
+    const healed = this.healing;
+    this.moving = false;
+    this.healing = false;
+    this.retry = undefined;
+    if (this.port !== port) {
+      this.port = port;
+      this.deps.onChange?.();
+    }
+    for (const grant of this.grants.values()) child.send({ type: 'grant', digest: grant.digest });
     await this.pushToken();
+    if (moved) this.deps.onBehind?.('moved');
+    else if (healed) this.deps.onBehind?.('unparked');
     return port;
   }
 
-  private ended(child: WrapperProcess, exit: number | null | 'unconfirmed'): void {
+  private ended(child: WrapperProcess, exit: number | null | 'unconfirmed', tookPort: boolean): void {
     const code = exit === 'unconfirmed' ? null : exit;
     if (this.child !== child || this.stopped) return;
     this.child = undefined;
+    // Its one retry failed: parked again, with the words it had, and not tried again until another window has passed.
+    if (this.healing) {
+      this.park(this.retry ?? PARKED_BY_CRASHES(1, Math.round(MCP_WRAPPER_CRASH_LIMIT.windowMs / 60_000), code));
+      return;
+    }
+    // Its port is held by another process (nothing was handed to it): a new port, and every launch that holds the old address is
+    // behind. Not a crash. A port the owner fixed in the config cannot move, so that one is a crash like any other.
+    if (tookPort && this.deps.address().port === 0) {
+      this.port = undefined;
+      this.moving = true;
+      this.ready = undefined;
+      for (const [ferret, grant] of this.grants) this.grants.set(ferret, { ...grant, moved: true });
+      this.deps.onChange?.();
+      void this.start();
+      return;
+    }
     const now = this.deps.clock.nowMs();
     const { crashes, windowMs } = MCP_WRAPPER_CRASH_LIMIT;
     this.crashes = [...this.crashes.filter(at => now - at < windowMs), now];
     if (this.crashes.length >= crashes) {
-      this.parked = PARKED_BY_CRASHES(this.crashes.length, Math.round(windowMs / 60_000), code);
-      this.ready = undefined;
+      this.park(PARKED_BY_CRASHES(this.crashes.length, Math.round(windowMs / 60_000), code));
       return;
     }
     // The same port again: a ferret already holds this wrapper's address. Calls fail until it listens.
@@ -285,12 +391,16 @@ export class WrapperLane {
     const generation = this.generation;
     const held = await this.deps.tokens.current();
     if (this.generation !== generation || this.child !== child) return;
-    if ('unavailable' in held) child.send({ type: 'unavailable', reason: held.unavailable });
-    else
+    if ('unavailable' in held) {
+      this.unavailable = true;
+      child.send({ type: 'unavailable', reason: held.unavailable });
+    } else {
+      this.unavailable = false;
       child.send({
         type: 'token',
         token: held.token,
         ...(held.expiresAt === undefined ? {} : { expiresAt: held.expiresAt }),
       });
+    }
   }
 }
