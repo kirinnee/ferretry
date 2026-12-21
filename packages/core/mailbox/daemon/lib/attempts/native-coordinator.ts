@@ -28,7 +28,8 @@ import { nativeStoreView, type NativeStore } from './native-store-view.ts';
 import { nativeProofGate } from './native-proof-gate.ts';
 import { SendOwnership } from './ownership.ts';
 import { orderedTrackerRows } from './ordered-view.ts';
-import { lastAttempt, type SendEntry } from './rules.ts';
+import { lastAttempt, newEntry, type SendEntry } from './rules.ts';
+import { AttemptStoreFull, encodedBytes, prepareEntry } from './entry-storage.ts';
 import type { TailRouting } from './routing.ts';
 import type { ClaudeChannel } from '../../../contract/index.ts';
 import type { OwnedSnapshot } from './owned-acts.ts';
@@ -122,7 +123,7 @@ export class NativeCoordinator implements TailRouting {
       return (await this.mailboxAvailable(ferret)) ? undefined : await this.holdTail(ferret, row);
     }
     if ((await graph.store.get(row.sendId)) === undefined) {
-      const full = graph.store.refusal?.(bytes);
+      const full = this.refusal(graph, row, channel);
       if (full !== undefined) throw new SendRefused(full);
     }
     const accepted = await graph.ownership.accept(row, true);
@@ -500,16 +501,34 @@ export class NativeCoordinator implements TailRouting {
       const channel = await this.admit(ferret, row, graph.view, graph.port);
       if (channel === undefined) await graph.ownership.returnMissing(row.sendId);
       else {
-        const full = graph.store.refusal?.(Buffer.byteLength(JSON.stringify(row), 'utf8'));
+        const full = this.refusal(graph, row, channel);
         if (full !== undefined) {
           // A concurrent send can fill the store after offer's preflight. Keep this row held, but recover older work.
           this.deps.warn(full);
           continue;
         }
-        await this.sendEntry(graph, row, channel);
+        try {
+          await this.sendEntry(graph, row, channel);
+        } catch (error) {
+          if (!(error instanceof AttemptStoreFull)) throw error;
+          this.deps.warn(error.message);
+          continue;
+        }
       }
       await this.deps.clock.sleep(milliseconds(0));
     }
+  }
+
+  private refusal(graph: Graph, row: LedgerRecord, channel: 'mcp-channel' | 'app-server' | 'typed') {
+    const prepared = prepareEntry(
+      {
+        ...newEntry(row.sendId, row.message + (row.passiveBlock ?? ''), [channel]),
+        // Masking changes the fingerprint's value, never its encoded size (64 hexadecimal characters).
+        matchWords: wordKey(''),
+      },
+      this.deps.clock.now(),
+    );
+    return prepared.ok ? graph.store.refusal?.(encodedBytes(prepared.value)) : undefined;
   }
 
   private async sendEntry(graph: Graph, row: LedgerRecord, channel: 'mcp-channel' | 'app-server' | 'typed') {

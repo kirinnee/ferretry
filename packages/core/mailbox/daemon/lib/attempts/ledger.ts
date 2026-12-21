@@ -12,13 +12,13 @@ import {
   moveAttempt,
   newEntry,
   nextChannel,
-  startAttempt,
   stateOf,
 } from './rules.ts';
 import { ambiguousReason, cohortsOf, wordKey } from './words.ts';
 import { exactCohorts, type PossibleRecord } from './exact-cohorts.ts';
 import { compatibleProcess, withIdleFence } from './process-proof.ts';
 import { EventRetry } from './event-retry.ts';
+import { prepareEntry } from './entry-storage.ts';
 
 /** Arrival order is local evidence: a record cached before hand-over cannot prove a later typed send. */
 export interface BufferedProof extends SendProof {
@@ -507,9 +507,9 @@ export class AttemptLedger {
   // ---- handing over ----------------------------------------------------------------------------------------------
 
   private async begin(entry: SendEntry): Promise<SendEntry> {
-    const started = startAttempt(entry, this.now());
+    const started = prepareEntry(entry, this.now());
     if (!started.ok) return entry;
-    const prepared = { ...started.value, words: entry.matchWords ?? wordKey(entry.text ?? '') };
+    const prepared = started.value;
     await this.deps.store.put(prepared); // S-2: prepared is on disk before any byte leaves.
     this.dirty = true;
     return this.hand(prepared);

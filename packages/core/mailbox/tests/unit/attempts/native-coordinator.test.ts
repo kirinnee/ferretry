@@ -3,22 +3,31 @@ import { SEND_TEXT_MAX_BYTES, type FerretsApi, type TailEvent, type TailRecord }
 import { fixedClock } from '@ferretry/kernel/testing';
 import { parseSessionId, type LedgerRecord, type SendLedger, type SendSettlement } from '../../../contract/index.ts';
 import { NativeCoordinator } from '../../../daemon/lib/attempts/native-coordinator.ts';
+import { AttemptStoreFull, FULL_SENTENCE } from '../../../daemon/adapters/attempt-store.ts';
 import { nativePublication } from '../../../daemon/lib/attempts/native-publication.ts';
 import { wordKey } from '../../../daemon/lib/attempts/words.ts';
 import { isFinished, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 import { MemoryStore, rig, flush } from './support.ts';
 
-const FULL_SENTENCE = 'invented attempt store is full; wait for unanswered messages';
+const encodedBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8') + 1;
 
 class Store extends MemoryStore {
   full = false;
   fillOnSend: string | undefined;
-  refusal = () => (this.full ? FULL_SENTENCE : undefined);
+  releaseAfterRefusal = false;
+  limit = Infinity;
+  afterPut = (_entry: SendEntry) => {};
+  liveBytes = () => [...this.entries.values()].reduce((total, entry) => total + encodedBytes(entry), 0);
+  refusal = (bytes: number) => (this.full || this.liveBytes() + 4 * bytes > this.limit ? FULL_SENTENCE : undefined);
   changed = () => {};
   override async put(entry: SendEntry): Promise<void> {
     if (entry.sendId === this.fillOnSend) this.full = true;
-    if (this.full && !this.entries.has(entry.sendId)) throw new Error(FULL_SENTENCE);
+    if (!this.entries.has(entry.sendId) && this.refusal(encodedBytes(entry)) !== undefined) {
+      if (this.releaseAfterRefusal) this.full = false;
+      throw new AttemptStoreFull();
+    }
     await super.put(isFinished(entry) ? { ...entry, projectionPending: true } : entry);
+    this.afterPut(entry);
     this.changed();
   }
   pendingProjections = async () => [...this.entries.values()].filter(entry => entry.projectionPending === true);
@@ -236,6 +245,65 @@ test('a capacity race holds its missing row without blocking older link-cycle re
     c.dispose();
   }
 });
+
+test('offer refuses the encoded prepared entry before accepting ownership', async () => {
+  const w = world();
+  const c = w.create();
+  try {
+    const row = w.row('invented-short', { message: 'x', matchText: 'x' });
+    w.store.limit = 4 * encodedBytes({ ...row, owner: 'tail' }) + 1;
+    await expect(c.offer(w.id, row)).rejects.toThrow(FULL_SENTENCE);
+    expect(w.rows).toEqual([]);
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+for (const race of [false, true])
+  test(`a full missing row cannot stall an older prepared send, capacity race=${race}`, async () => {
+    const w = world();
+    const c = w.create();
+    try {
+      w.store.afterPut = entry => {
+        if (entry.sendId === 'invented-prepared' && entry.attempts.at(-1)?.phase === 'prepared') w.linked(false);
+      };
+      await c.offer(w.id, w.row('invented-prepared'));
+      expect((await w.store.get('invented-prepared'))?.attempts.at(-1)?.phase).toBe('prepared');
+      w.linked(true);
+      const big = w.row('invented-big', { message: 'x', matchText: 'x' });
+      const limit = w.store.liveBytes() + 4 * encodedBytes({ ...big, owner: 'tail' }) + 1;
+      // Lose capacity between the offer preflight and the prepared write.
+      w.store.fillOnSend = big.sendId;
+      expect(await c.offer(w.id, big)).toMatchObject({ disposition: 'queued' });
+      w.store.fillOnSend = undefined;
+      w.store.full = false;
+      w.store.limit = limit;
+      if (race) {
+        // Repeatedly fill after the repair preflight, then free that competing capacity after its refusal.
+        w.store.limit = Infinity;
+        w.store.fillOnSend = big.sendId;
+        w.store.releaseAfterRefusal = true;
+      }
+      for (let i = 0; i < 600; i += 1) {
+        await w.clock.advance(1000);
+        await flush();
+      }
+      expect(w.requests.map(request => request.sendId)).toEqual(['invented-prepared']);
+      expect(w.rows.find(row => row.sendId === big.sendId)).toMatchObject({ owner: 'tail', fate: 'accepted' });
+      expect(await w.store.get(big.sendId)).toBeUndefined();
+      expect(w.warns).toContain(FULL_SENTENCE);
+      w.store.fillOnSend = undefined;
+      w.store.limit = Infinity;
+      for (let i = 0; i < 10; i += 1) {
+        await w.clock.advance(1000);
+        await flush();
+      }
+      expect(w.requests.map(request => request.sendId)).toEqual(['invented-prepared', big.sendId]);
+    } finally {
+      c.dispose();
+    }
+  });
 
 test('an ordinary resume that declines retains its place instead of releasing the next row', async () => {
   const w = world();

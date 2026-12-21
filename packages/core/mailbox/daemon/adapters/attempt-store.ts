@@ -4,6 +4,8 @@ import type { Instant } from '@ferretry/std';
 import { AttemptsFile, type AttemptLine } from '../../contract/attempts.state.ts';
 import type { AttemptStore, BufferedProof, WordBarrier } from '../lib/attempts/ledger.ts';
 import { type SendEntry, isFinished, attemptText } from '../lib/attempts/rules.ts';
+import { AttemptStoreFull, FULL_SENTENCE, encodedBytes } from '../lib/attempts/entry-storage.ts';
+export { AttemptStoreFull, FULL_SENTENCE } from '../lib/attempts/entry-storage.ts';
 
 /** What the store needs of the kernel's state: one JSONL file, appended to, read in pieces and replaced whole. */
 export type AttemptState = Pick<StatePort, 'append' | 'lines' | 'write'>;
@@ -32,18 +34,6 @@ const ACCEPT_LIVE = 24 * 1024 * 1024;
 if (!(ACCEPT_LIVE < COMPACT_AT && COMPACT_AT < FILE_MAX && FILE_MAX < MAX_STATE_TAIL_BYTES))
   throw new Error('byte bounds');
 
-export const FULL_SENTENCE =
-  'too many long unanswered messages are waiting for this ferret; wait for them to be answered, then send again';
-
-/** The store holds as much unanswered text as it safely can. The caller tells the person; nothing was written. */
-export class AttemptStoreFull extends Error {
-  constructor() {
-    super(FULL_SENTENCE);
-    this.name = 'AttemptStoreFull';
-  }
-}
-
-const encodedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8') + 1;
 const RECORDS_LIMIT = 1024;
 
 const rememberRecord = (records: Set<string>, recordId: string): void => {
