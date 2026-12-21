@@ -196,6 +196,27 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     expect(await seen.read('https://site.test/a.png', 'L2')).toBeUndefined();
   });
 
+  it('drops a read that was still waiting its turn when a navigation came', async () => {
+    const releases: ((value: unknown) => void)[] = [];
+    const { seen, fire, bodiesAsked } = await attached({
+      body: async () =>
+        await new Promise(resolve => {
+          releases.push(resolve);
+        }),
+    });
+    icon(fire, 'r1', 'https://site.test/a.png');
+    icon(fire, 'r2', 'https://site.test/b.png');
+    const first = seen.read('https://site.test/a.png', 'L1');
+    const second = seen.read('https://site.test/b.png', 'L1');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(bodiesAsked()).toEqual(['r1']);
+    fire('Page.frameNavigated', { frame: { id: 'MAIN', loaderId: 'L2' } });
+    releases[0]?.({ body: Buffer.from([1]).toString('base64'), base64Encoded: true });
+    expect(await first).toBeUndefined();
+    expect(await second).toBeUndefined();
+    expect(bodiesAsked()).toEqual(['r1']);
+  });
+
   it('does not read a response that has not finished, or one that failed', async () => {
     const { seen, fire, bodiesAsked } = await attached();
     icon(fire, 'r1', 'https://site.test/a.png', { finish: false });
@@ -302,6 +323,22 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     fire('Network.dataReceived', { requestId: 'r1', dataLength: -5 });
     expect(await seen.read('not an address', 'L1')).toBeUndefined();
     expect(await seen.read('https://site.test/a.png', 'L1')).toBeUndefined();
+  });
+
+  it('lets no event, however broken, throw into the page', async () => {
+    const { fire } = await attached();
+    const hostile = {
+      get requestId(): string {
+        throw new Error('boom');
+      },
+    };
+    for (const event of [
+      'Network.requestWillBeSent',
+      'Network.responseReceived',
+      'Network.dataReceived',
+      'Page.frameNavigated',
+    ])
+      expect(() => fire(event, hostile)).not.toThrow();
   });
 
   it('is simply not watching a page whose session fails, and never throws', async () => {
