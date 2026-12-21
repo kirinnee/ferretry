@@ -197,7 +197,7 @@ describe('a ferret merge reads the board gate’s task waits through the one rea
     const parsed = GhRunAnswerSchema.parse(answer);
     expect(parsed).toEqual({ refused: expect.stringContaining('and 22 more') });
     expect(JSON.stringify(parsed)).toContain('fy task merge-gate');
-    expect(JSON.stringify(parsed).match(/&F2 waits on/gu)).toHaveLength(10);
+    expect(JSON.stringify(parsed).match(/\(build-after\)/gu)).toHaveLength(10);
     expect(w.ran).toEqual([]);
   });
 

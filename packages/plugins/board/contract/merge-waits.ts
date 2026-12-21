@@ -47,9 +47,17 @@ export function repoWaitWords(waits: readonly Pick<BoardRepoWait, 'first'>[]): s
  * the kind of wait. `undefined` when nothing is held.
  */
 export function taskWaitWords(waits: readonly Pick<BoardMergeWait, 'card' | 'on' | 'until'>[]): string | undefined {
-  const held = [...new Set(waits.map(taskEntry))];
-  if (held.length === 0) return undefined;
-  return `Not yet: the board holds this pull request: ${listed(held)}. It merges once ${held.length === 1 ? 'that wait is' : 'those waits are'} freed.`;
+  const unique = [...new Map(waits.map(wait => [taskEntry(wait), wait] as const)).values()];
+  if (unique.length === 0) return undefined;
+  // One clause per held task (`&F2 waits on &F10 (build-after), &F11 (build-after)`), so a task with many waits says its name once.
+  const byTask = new Map<string, string[]>();
+  for (const wait of unique.slice(0, MAX_MERGE_HOLD_LISTED)) {
+    const task = formatTaskRef(wait.card);
+    byTask.set(task, [...(byTask.get(task) ?? []), `${formatTaskRef(wait.on)} (${wait.until})`]);
+  }
+  const clauses = [...byTask].map(([task, on]) => `${task} waits on ${on.join(', ')}`).join('; ');
+  const omitted = unique.length - MAX_MERGE_HOLD_LISTED;
+  return `Not yet: the board holds this pull request: ${clauses}${omitted > 0 ? ` and ${String(omitted)} more` : ''}. It merges once ${unique.length === 1 ? 'that wait is' : 'those waits are'} freed.`;
 }
 
 /**

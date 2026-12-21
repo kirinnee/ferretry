@@ -73,7 +73,7 @@ describe('taskWaitWords and mergeHoldWords', () => {
 
   test('names every wait once and says nothing when nothing waits', () => {
     expect(taskWaitWords([stack, clash, stack])).toBe(
-      'Not yet: the board holds this pull request: &F2 waits on &F1 (stack-after), &F3 waits on &F4 (shipped). It merges once those waits are freed.',
+      'Not yet: the board holds this pull request: &F2 waits on &F1 (stack-after); &F3 waits on &F4 (shipped). It merges once those waits are freed.',
     );
     expect(taskWaitWords([])).toBeUndefined();
   });
@@ -94,7 +94,9 @@ describe('taskWaitWords and mergeHoldWords', () => {
       until: 'build-after',
     })) as never;
     const said = taskWaitWords(waits) ?? '';
-    expect(said).toContain('&F2 waits on &F19 (build-after) and 2 more.');
+    expect(said).toContain('&F2 waits on &F10 (build-after), &F11 (build-after)');
+    expect(said).toContain('&F19 (build-after) and 2 more.');
+    expect(said.match(/&F2 waits on/gu)).toHaveLength(1);
     expect(said).not.toContain('&F20');
     const prs = Array.from({ length: 11 }, (_, index) => ({
       first: `https://github.com/octo/argon/pull/${String(index + 1)}`,
