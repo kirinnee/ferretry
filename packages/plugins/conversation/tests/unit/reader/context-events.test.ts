@@ -675,6 +675,41 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     expect(access).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, 'command', 'command']);
   });
 
+  test('no git command is a repeatable read, and a process-relative recorded folder is no known folder', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'git --no-optional-locks status --short', workdir: '/p' }),
+      run('b', { command: 'git --no-optional-locks -C /p status' }, 'Bash'),
+      run('c', { cmd: 'git -C /p ls-files', workdir: '/p' }),
+      run('d', { cmd: 'git --no-lazy-fetch --no-pager cat-file -p HEAD', workdir: '/p' }),
+      // The recorded folder must itself be a stable absolute path.
+      run('e', { cmd: 'cat README.md', workdir: '/proc/self/cwd' }),
+      run('f', { cmd: 'cat README.md', workdir: '/proc/1234/cwd' }),
+      run('g', { cmd: 'cat README.md', workdir: '/dev/fd/3' }),
+      run('h', { cmd: 'cat README.md', workdir: '/p/../proc/self/cwd' }),
+      run('i', { cmd: 'cat README.md', workdir: '/p//one' }),
+      run('j', { cmd: 'cat README.md', workdir: '/p/./one' }),
+      run('k', { cmd: 'cat README.md', workdir: '/p/one' }),
+      run('l', { cmd: 'cat README.md', workdir: '/p/one/' }),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'command',
+      'command',
+    ]);
+  });
+
   test('a write spelled so the shell hides it, or a search that reaches outside its named places, is no repeatable read', async () => {
     const run = (id: string, input: object, name = 'exec_command') =>
       at({ kind: 'tool-call', call: { id, name, input } });

@@ -463,3 +463,28 @@ describe('round 6: no git form that can print a patch', () => {
     expect(namesPlaceOutright(command)).toBe(true);
   });
 });
+
+describe('round 7: no git command is ever counted', () => {
+  // Split index, FSMonitor, lazy fetch in a partial clone and configured pagers make every git form a possible writer.
+  test.each([
+    'git --no-optional-locks status',
+    'git --no-optional-locks status --short',
+    'git --no-optional-locks -C /p status --porcelain',
+    'git --no-pager --no-optional-locks status',
+    'git --no-lazy-fetch --no-pager -C /p cat-file -p HEAD',
+    'git -C /p ls-files',
+    'git -C /p ls-tree -l HEAD',
+    'git -C /p rev-parse HEAD',
+    'git -C /p rev-list --count HEAD',
+    'git -C /p grep -n needle',
+    'git -C /p describe --tags',
+    'git -C /p shortlog -sn',
+    'git -C /p cat-file -p HEAD',
+    '/usr/bin/git -C /p ls-files',
+    'git',
+    'git log',
+  ])('is not counted: %s', command => {
+    expect(isReadOnlyCommand(command)).toBe(false);
+    expect(namesPlaceOutright(command)).toBe(false);
+  });
+});
