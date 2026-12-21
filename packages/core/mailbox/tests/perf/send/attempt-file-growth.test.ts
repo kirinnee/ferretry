@@ -54,10 +54,18 @@ test('ten thousand equal and fenced attempts retain their original claims throug
         handedOrder: index * 2 + 1,
         processIdentity: 'invented-old',
         handedAt: at,
-        ...(index % 2 === 0 ? {} : { idleFences: [{ processIdentity: 'invented-new', at }] }),
       });
       if (!hand.ok) throw new Error(hand.error);
-      entry = hand.value;
+      entry =
+        index % 2 === 0
+          ? hand.value
+          : {
+              ...hand.value,
+              attempts: hand.value.attempts.map(attempt => ({
+                ...attempt,
+                idleFences: [{ processIdentity: 'invented-new', at }],
+              })),
+            };
       await store.put(entry);
       expect(
         await store.claimExecution({ ferretId: 'invented-ferret' as never, sendId, n: 1, channel: 'typed', text }),
@@ -77,6 +85,7 @@ test('ten thousand equal and fenced attempts retain their original claims throug
     expect(snapshot.sourceGapThrough).toBe(20001);
     expect((await reopened.get('invented-0'))?.text).toBe(original);
     expect((await reopened.get('invented-9999'))?.attempts[0]?.execution).toEqual({ started: true });
+    expect((await reopened.get('invented-9999'))?.attempts[0]?.idleFences).toHaveLength(1);
     expect(compactions).toBeGreaterThan(0);
     expect(markerBytes).toBeLessThan(100);
     console.log(
