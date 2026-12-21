@@ -209,6 +209,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         now: () => kernel.clock.now(),
         log: kernel.log,
         audit: async draft => await needs.gate.audit(draft),
+        signingSocket: (account, project, real) => signing.socketFor(account, project, real),
       });
       keys.service = keyService;
       const gpgService = new GpgKeyService(
@@ -305,6 +306,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       const reconcile = () => {
         void keyService.reconcile();
       };
+      const projectsMoved = () => {
+        reconcile();
+        backup.changed();
+      };
       return {
         routes: {
           ...gitAccountRoutes(
@@ -366,22 +371,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         },
         // The keys follow the projects: a project made, removed or given another account, and an account (re)connected.
         subscribers: {
-          'projects.registered': () => {
-            reconcile();
-            backup.changed();
-          },
+          'projects.registered': projectsMoved,
           'projects.removed': payload => {
             reconcile();
             void backup.projectRemoved((payload as { id: string }).id);
           },
-          'projects.accounts-changed': () => {
-            reconcile();
-            backup.changed();
-          },
-          'projects.changed': () => {
-            reconcile();
-            backup.changed();
-          },
+          'projects.accounts-changed': projectsMoved,
+          'projects.changed': projectsMoved,
           'ferrets.changed': merge.onFerretsChanged,
           'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
         },

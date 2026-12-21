@@ -1,8 +1,9 @@
 /**
  * What a ferret in a project linked to a Git account is handed so `git push` and a signed commit work as that account
- * (r9 B4): a signing-only agent socket (never the project agent's own) and git's own settings, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` /
+ * (r9 B4): a signing-only agent socket (the environment names no other) and git's own settings, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` /
  * `GIT_CONFIG_VALUE_n`. Plain words and paths only. The private key is not here and cannot be got from here: the socket
  * can be asked to sign an SSH signature, never to authenticate and never to hand the key over.
+ * The real agent is named only to the managed helper, which runs as the same user as the ferret. GAP: a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account.
  */
 import type { GitAccount } from '../../../contract/index.ts';
 import { forgeFor } from '../../forges/index.ts';

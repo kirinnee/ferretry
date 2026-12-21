@@ -81,6 +81,7 @@ export class GitSshCheck {
     const kit = await this.deps.kit(account.id, project.id).catch(() => undefined);
     if (kit === undefined || !kit.auth)
       return { refused: 'Refused: this project’s SSH key is unavailable. Open the Git accounts page and try again.' };
+    // The answer below names the REAL agent socket to the managed helper, which runs as the ferret's own user. GAP: a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account.
     // A push by a ferret without the owner's grant may not change the default branch: the helper reads the pushed refs and
     // refuses before anything is sent. A doubt about the grant protects more; a doubt about which branch is the default refuses the push.
     const guarded = isPush(invocation)

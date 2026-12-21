@@ -34,7 +34,8 @@ const KEY_UNAVAILABLE =
  * Only a folder inside a project (or one of its work trees) that is linked to an account that exists is given anything:
  * elsewhere the launch is exactly what it was. The project has its OWN key on that account (P7). A key that cannot be started does not refuse the
  * start (this is an addition): the ferret starts with a one-sentence instruction that its account key is unavailable.
- * A source that cannot answer at all is skipped.
+ * A source that cannot answer at all (a failed `projects()` or `accounts()` read) refuses the launch: it fails closed, on purpose,
+ * because the source is `required` and a launch that could not be checked must not start on the machine's own Git identity.
  */
 export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
   return {
@@ -73,7 +74,7 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       if (kit.auth && deps.sshHelper !== undefined && helper === undefined)
         throw new LaunchRefusal('Git SSH helper unavailable');
       // The ferret is never handed the project's own agent (it can authenticate): a project with a signing key gets a socket that
-      // answers signature requests only, and one without gets no agent socket at all. Only the managed helper uses the real socket.
+      // answers signature requests only, and one without gets no agent socket at all. Only the managed helper uses the real socket, and it runs as the ferret's own user (declared GAP, see `signing-agent.ts`).
       let agent: string | undefined;
       if (kit.signing && deps.signingAgent !== undefined) {
         try {

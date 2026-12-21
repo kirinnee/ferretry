@@ -8,7 +8,15 @@
  *     `ssh-keygen -Y sign` and git's SSH signing send). SSH authentication data begins with a length-prefixed session id, so
  *     it can never begin with that text; every such request is refused.
  * Every other message type (add or remove a key, lock, extension, anything unknown) is refused.
- * The real socket is used by the managed SSH helper the push check runs, which applies the default-ref and grant checks.
+ * The real socket is named only to the managed SSH helper the push check runs (it applies the default-ref and grant
+ * checks), and that helper runs as the same OS user as the ferret.
+ *
+ * GAP: this proxy narrows what the ferret is HANDED, not what the ferret's user CAN reach. A same-user ferret that works
+ * around the helper (it lists the agents' private folder and finds the real `.sock` beside this `.sig`, or it asks
+ * `POST /v1/git-accounts/ssh/check` itself, whose answer names the real socket for the managed ssh) can still authenticate
+ * with the project key and push past the guards. Closing it takes one of two things: the daemon runs ssh itself and the
+ * agent answers only that child (a per-invocation socket, or a peer-credential check), or ferrets run outside the
+ * owner's user account.
  */
 import { type Server, type Socket, connect, createServer } from 'node:net';
 import { agentKey } from '../features/ssh-keys/agent-key.ts';
@@ -20,6 +28,8 @@ const FAILURE = 5;
 const SSHSIG = new TextEncoder().encode('SSHSIG');
 /** The most one agent message may carry; a larger frame ends the connection. */
 const MAX_FRAME = 256 * 1024;
+/** How long the real agent has to answer one request before the ferret's connection is ended. */
+export const UPSTREAM_TIMEOUT_MS = 30_000;
 const REFUSED = Uint8Array.of(0, 0, 0, 1, FAILURE);
 
 /** Sends one framed request (length and body) to the real agent and answers its framed reply. */
@@ -58,7 +68,7 @@ export async function answerAgentFrame(frame: Uint8Array, upstream: AgentUpstrea
 
 /** One request to the real agent at `path`: a fresh connection, one frame out and one frame back. */
 export const upstreamAt =
-  (path: string): AgentUpstream =>
+  (path: string, timeoutMs: number = UPSTREAM_TIMEOUT_MS): AgentUpstream =>
   frame =>
     new Promise<Uint8Array>((done, fail) => {
       const link = connect(path);
@@ -68,6 +78,8 @@ export const upstreamAt =
         link.destroy();
         if (error !== undefined) fail(error);
       };
+
+      link.setTimeout(timeoutMs, () => finish(new Error('the agent did not answer in time')));
       link.on('error', finish);
       link.on('close', () => fail(new Error('the agent closed before it answered')));
       link.on('connect', () => link.write(frame));
@@ -86,13 +98,21 @@ export interface SigningAgentListener {
   stop(): Promise<void>;
 }
 
-/** Serves the signing-only socket at `path`, in front of the agent answered by `upstream`. */
-export async function listenSigningAgent(path: string, upstream: AgentUpstream): Promise<SigningAgentListener> {
+/**
+ * Serves the signing-only socket at `path`, in front of the agent answered by `upstream`. A connection that holds more than
+ * one frame's worth of unread bytes, or whose request the real agent does not answer within `timeoutMs`, is ended.
+ */
+export async function listenSigningAgent(
+  path: string,
+  upstream: AgentUpstream,
+  timeoutMs: number = UPSTREAM_TIMEOUT_MS,
+): Promise<SigningAgentListener> {
   const open = new Set<Socket>();
   const server: Server = createServer(client => {
     open.add(client);
     client.on('close', () => open.delete(client));
     client.on('error', () => client.destroy());
+    client.on('timeout', () => client.destroy());
     let held = Buffer.alloc(0);
     let busy = false;
     const next = (): void => {
@@ -103,14 +123,20 @@ export async function listenSigningAgent(path: string, upstream: AgentUpstream):
       const frame = new Uint8Array(held.subarray(0, length + 4));
       held = held.subarray(length + 4);
       busy = true;
+      // The socket's own idle timeout, set only while the real agent is being waited on: a silent agent ends the connection.
+      client.setTimeout(timeoutMs);
       void answerAgentFrame(frame, upstream).then(answer => {
+        client.setTimeout(0);
         busy = false;
+        if (client.destroyed) return;
         client.write(answer);
         next();
       });
     };
     client.on('data', (chunk: Buffer) => {
       held = Buffer.concat([held, chunk]);
+      // Also while a request is in flight: bytes that keep arriving must not grow the daemon's memory without bound.
+      if (held.length > MAX_FRAME + 4) return void client.destroy();
       next();
     });
   });
