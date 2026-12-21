@@ -565,13 +565,42 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
       at({
         kind: 'tool-call',
-        call: { id: 'e', name: 'exec_command', input: { cmd: 'git status', workdir: '/p' } },
+        call: { id: 'e', name: 'exec_command', input: { cmd: 'git --no-optional-locks status', workdir: '/p' } },
       }),
       at({ kind: 'tool-call', call: { id: 'f', name: 'Read', input: { file_path: '/p/a.ts' } } }),
       at({ kind: 'tool-call', call: { id: 'g', name: 'mcp__srv__run', input: { command: 'cat a.txt' } } }),
     ]);
     const access = page.events.map(event => (event as { access?: string }).access);
     expect(access).toEqual(['url', 'command', undefined, undefined, 'command', undefined, undefined]);
+  });
+
+  test('a git status or diff counts only when it cannot refresh the index; a process-relative path is not an absolute one', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'git status', workdir: '/p' }),
+      run('b', { cmd: 'git diff --stat', workdir: '/p' }),
+      run('c', { cmd: 'git --no-optional-locks diff --stat', workdir: '/p' }),
+      run('d', { command: 'git -C /p status' }, 'Bash'),
+      run('e', { command: 'git --no-optional-locks -C /p status' }, 'Bash'),
+      // /proc/self/cwd is the caller's folder: unproven with no recorded folder, fine with one.
+      run('f', { command: 'cat /proc/self/cwd/README.md' }, 'Bash'),
+      run('g', { cmd: 'cat /proc/self/cwd/README.md', workdir: '/p/one' }),
+      run('h', { command: 'git --no-optional-locks -C /proc/self/cwd status' }, 'Bash'),
+      run('i', { command: 'cat /dev/stdin' }, 'Bash'),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([
+      undefined,
+      undefined,
+      'command',
+      undefined,
+      'command',
+      undefined,
+      'command',
+      undefined,
+      undefined,
+    ]);
   });
 
   test('a command is the same read only in the same folder: a relative one with no known folder is not counted at all', async () => {

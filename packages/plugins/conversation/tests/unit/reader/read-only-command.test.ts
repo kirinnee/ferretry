@@ -364,3 +364,61 @@ describe('round 2: an allow list, exact spellings only', () => {
     expect(namesPlaceOutright(command)).toBe(false);
   });
 });
+
+describe('round 5: git that can write the index, and paths that are not really absolute', () => {
+  test.each([
+    'git status',
+    'git status --short',
+    'git -C /p status --short',
+    'git diff',
+    'git -C /p diff --stat',
+    'git status --no-optional-locks',
+    'git -C /p --no-optional-locks status',
+    'git --no-pager --no-optional-locks status',
+    'git --no-optional-locks --no-optional-locks status',
+    'git --no-optional-locks',
+  ])('does not count a status or diff that may refresh the index: %s', command => {
+    expect(isReadOnlyCommand(command)).toBe(false);
+  });
+
+  test.each([
+    'git --no-optional-locks status',
+    'git --no-optional-locks status --short',
+    'git --no-optional-locks -C /p diff --stat',
+    'git --no-optional-locks -C /p status --short',
+    'git -C /p log --oneline -5',
+    'git -C /p show HEAD',
+  ])('counts a git read that cannot write: %s', command => {
+    expect(isReadOnlyCommand(command)).toBe(true);
+  });
+
+  test.each([
+    'cat /proc/self/cwd/README.md',
+    'cat /proc/1234/cwd/a',
+    'cat /proc',
+    'cat /dev/fd/3',
+    'cat /dev/stdin',
+    'cat /dev/stdout',
+    'cat /dev/stderr',
+    'cat /tmp/../proc/self/cwd/a',
+    'cat /tmp/./a',
+    'cat /p//a',
+    'cat /p/a/..',
+    'git --no-optional-locks -C /proc/self/cwd status',
+    'git -C /dev/fd/3 log',
+    'git -C /p/../proc/self/cwd log',
+  ])('is not proven absolute: %s', command => {
+    expect(namesPlaceOutright(command)).toBe(false);
+  });
+
+  test.each([
+    'cat /p/a.txt',
+    'cat /procs/a',
+    'cat /dev/null',
+    'cat /dev/fdx',
+    'ls /p/',
+    'git --no-optional-locks -C /p status',
+  ])('is proven absolute: %s', command => {
+    expect(namesPlaceOutright(command)).toBe(true);
+  });
+});
