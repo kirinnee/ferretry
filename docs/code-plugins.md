@@ -352,3 +352,48 @@ arriving or on a row nobody has scrolled to. A message or notice a plugin change
 - A `Manifest` that is not data (anything computed) cannot be an added plugin; the starter and every built-in manifest are
   data already. The reader restates the builders: a builder added to the SDK is not available to an added plugin until the
   reader learns it (it is refused by name until then).
+
+## Signed registry installation
+
+Plugin Host provides Registry's `plugin` part provider. Its strict payload is an id and a bounded list of
+source files, as full UTF-8 text or canonical base64 for an accepted image or font, each with its byte
+size. Both `check` and `prepare` use the host's existing source, manifest and review rules. Every text
+file is shown in full; binary assets show their size, digest and exact base64 bytes. State, settings,
+secrets, dotfiles and dependencies cannot travel in a plugin package.
+
+A plugin part installs only on the whole machine, from a signed registry, always with a fresh passkey.
+That install writes source to `$FY_HOME/plugins/<id>/` and approves nothing. The ordinary plugin
+review and a separate owner passkey decide when the code may run. On update the approved copy keeps
+running while the new source waits. Removing the install follows Plugin Host's own stop and revoke
+path; a failed registry transaction restores the folder, approval and built copies.
+
+Whole folders are staged under `.registry-stage/`, moved with the existing fenced root handle, and
+never exposed as partial plugins. Plugin Host alone owns `plugin-sources`; that root permits rename
+for staged replacements but does not permit creating links. At startup a backup with no destination
+is restored before scanning; incomplete staging is removed. This is compensating rollback, not a
+transaction with the registry ledger: a crash after the new folder lands but before the registry ledger
+commits may leave an unapproved source folder. An exact retry recognizes that folder byte for byte and
+records the install without writing the folder again. An extra, missing or changed file still refuses.
+Nothing in that state grants code approval. Symbolic and hard links are refused. A local edit is never replaced
+unless the owner chooses Replace my edits in the held registry review; later edits invalidate it.
+
+A separate private origin file records only plugin id, publisher, item, version and digest before source lands.
+It also precedes source restored by a failed uninstall. Editing a downloaded plugin keeps that origin. Every
+removal road clears it; startup clears an origin only when both source and approval are absent. Registry receipts
+are checked against this live ownership record. Removing in Settings › Plugins leaves a receipt marked “Removed
+in Settings › Plugins”; uninstalling that receipt only forgets it and never touches a replacement local folder,
+even one with identical bytes. Approval, adoption and removal share a per-plugin turn.
+
+A conflicting folder during a swap keeps the original backup and refuses recovery instead of discarding it.
+The backup is discarded only after the staged replacement is proven to have landed. Removal captures and
+validates its source before runtime or approval cleanup, and deletes that captured folder; a new save at the
+original name stays intact. Staging paths and backups must be plain directories, with the same strict file reader.
+Every rename also checks its destination with lstat. A late link is removed without following it using
+nonrecursive removal. A nonempty local folder that replaces that name is kept, and the original is restored
+or retained as a safe backup. The operation refuses. Rename moves a leaf link, never its target; the
+scanner already treats a top-level link as absent. This needs no broader kernel rename permission.
+Startup origin cleanup and uninstall compensation take the same per-plugin mutation turn as installation.
+If a local folder wins the restore comparison, compensation removes its temporary origin marker and keeps
+that local folder, including when its bytes happen to match the removed installation.
+The folder adapter reports placement before stage cleanup. A cleanup failure after placement keeps the
+foreign origin, so restored registry code cannot become publishable as locally authored code.
