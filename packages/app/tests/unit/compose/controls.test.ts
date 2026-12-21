@@ -34,7 +34,7 @@ class MemoryStorage implements ControlsStorage {
     this.#value = value;
   }
 
-  getItem(): string | null {
+  getItem(_key?: string): string | null {
     return this.#value;
   }
 
