@@ -170,7 +170,7 @@ export class InputAsksAdapter implements InputAgendaPort {
       await this.asks.notify?.(
         {
           title: HAND_OVER_TITLE,
-          why: line.trim().slice(0, 2_048),
+          why: clipText(line.trim(), 2_048),
           about: { kind: 'ferret', ref: sessionId },
           urgency: BLOCKING_URGENCY,
           raisedBy: 'daemon',
