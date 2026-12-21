@@ -69,6 +69,8 @@ function seamOf(screen: () => Screen, typed: string[], pressed: string[], outcom
 /** What a test's harness plans, and which of its catalog members it supplies. */
 interface SwitchOptions {
   readonly plan?: RuntimeSwitchPlan;
+  readonly quarantine?: boolean;
+  readonly noLiveCatalog?: boolean;
   /** `none`: a harness that supplies a live catalog but none of the projections the service asks for. */
   readonly catalogs?: 'full' | 'none';
   readonly keys?: string[];
@@ -89,7 +91,18 @@ function switchOf(
           calls.planned.push(request);
           return options.plan ?? { kind: 'inject', command: '/model', claimsOutcome: false };
         },
-        recoverFromFailedDrive: async () => ({ kind: 'recovered' }),
+        recoverFromFailedDrive: async () =>
+          options.quarantine
+            ? {
+                kind: 'quarantine',
+                quarantine: {
+                  reason: 'picker cleanup failed',
+                  needsHuman: 'resume the ferret',
+                  needsHumanKind: 'codex_picker_cleanup',
+                  evidence: {},
+                },
+              }
+            : { kind: 'recovered' },
         report: () => 'a report',
       },
       catalogs:
@@ -119,9 +132,13 @@ function switchOf(
                 },
               }),
             },
-      liveCatalog: {
-        get: async () => [{ value: 'gpt-6', label: 'GPT 6', reasoningEfforts: [{ value: 'high' }] }],
-      },
+      ...(options.noLiveCatalog
+        ? {}
+        : {
+            liveCatalog: {
+              get: async () => [{ value: 'gpt-6', label: 'GPT 6', reasoningEfforts: [{ value: 'high' }] }],
+            },
+          }),
     };
   };
 }
@@ -420,6 +437,14 @@ describe('the account a switch reads is what the ferret’s own runtime serves',
 });
 
 describe('what a harness that supplies only part of the switch is asked for', () => {
+  it('refuses a missing live model catalog before touching the pane', async () => {
+    const w = world({ switchOptions: { noLiveCatalog: true } });
+    should(await refusal(w.control.models(undefined, 's1'))).match({
+      failure: 'catalog_unavailable',
+      message: "this ferret's harness does not offer a live model catalog",
+    });
+    should(w.typed).eql([]);
+  });
   const bare = (control: RuntimeControlRequest | 'models') => {
     const w = world({ switchOptions: { catalogs: 'none' } });
     return {
@@ -467,6 +492,22 @@ describe('what a harness that supplies only part of the switch is asked for', ()
 });
 
 describe('the picker transport Ferrets builds over a ferret pane', () => {
+  it('quarantines a failed cleanup and stops the same ferret through its held stop port', async () => {
+    const w = world({
+      switchOptions: {
+        plan: { kind: 'drive_picker', target: { model: 'gpt-6', effort: 'high' } },
+        quarantine: true,
+      },
+    });
+    should(
+      await refusal(w.control.control(undefined, 's1', { action: 'model', model: 'gpt-6', effort: 'high' }, 'r1')),
+    ).match({ failure: 'failed' });
+    should(w.quarantines).match([
+      { status: 'failed', health: 'crashed', promptReady: false, reason: 'picker cleanup failed' },
+    ]);
+    should(w.stopped).eql([FERRET]);
+    should(w.journal.map(row => row.event)).eql(['session.codex_picker_quarantined']);
+  });
   const drive = () =>
     world({ switchOptions: { plan: { kind: 'drive_picker', target: { model: 'gpt-6', effort: 'high' } }, keys: [] } });
 

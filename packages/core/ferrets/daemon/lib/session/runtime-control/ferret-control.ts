@@ -288,8 +288,8 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     const seam = await this.deps.seam(ferret, caller);
     if (seam === undefined) return false;
     try {
-      const frame = await ferretRuntimePane(seam, async () => undefined).observe();
-      return MODEL_CONFIRMATION.test(frame.visible);
+      const captured = await seam.form?.capture();
+      return captured?.ok === true && MODEL_CONFIRMATION.test(captured.value.visible);
     } catch {
       return false;
     }
