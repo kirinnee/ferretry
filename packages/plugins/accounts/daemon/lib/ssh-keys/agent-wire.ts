@@ -73,13 +73,16 @@ function identity(privateKey: string): Buffer {
     return Buffer.from(section.bytes.subarray(start, end));
   }
   const jwk = createPrivateKey(privateKey).export({ format: 'jwk' });
-  const part = (name: string): Buffer => {
+  const part = (name: 'n' | 'e' | 'd' | 'qi' | 'p' | 'q' | 'x' | 'y'): Buffer => {
     const text = jwk[name];
     if (typeof text !== 'string') throw new Error('Invalid private key');
     return Buffer.from(text, 'base64url');
   };
   if (jwk.kty === 'RSA')
-    return Buffer.concat([wireString('ssh-rsa'), ...['n', 'e', 'd', 'qi', 'p', 'q'].map(name => mpint(part(name)))]);
+    return Buffer.concat([
+      wireString('ssh-rsa'),
+      ...(['n', 'e', 'd', 'qi', 'p', 'q'] as const).map(name => mpint(part(name))),
+    ]);
   if (jwk.kty === 'OKP' && jwk.crv === 'Ed25519') {
     const pub = part('x');
     return Buffer.concat([wireString('ssh-ed25519'), wireString(pub), wireString(Buffer.concat([part('d'), pub]))]);

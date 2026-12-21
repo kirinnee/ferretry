@@ -139,12 +139,20 @@ async function world() {
     },
   });
   const audits: unknown[] = [];
+  const loadFailures: string[] = [];
   const agents = new GrantAgents({
     spawn: kernelSpawn,
     clock: clock as never,
     program: async () => programs['ssh-agent'] as string,
     createFolder: async () => await createGrantFolder(folder.path),
-    load: loadGrantKey,
+    load: async (...args) => {
+      try {
+        await loadGrantKey(...args);
+      } catch (error) {
+        loadFailures.push(error instanceof Error ? error.message : 'unknown');
+        throw error;
+      }
+    },
     isLive: lease => grants.isLive(lease),
     audit: async event => {
       audits.push(event);
@@ -194,6 +202,7 @@ async function world() {
     agents,
     grants,
     audits,
+    loadFailures,
     approve,
     expire: () => {
       offset += 8 * 3_600_000 + 1;
@@ -237,6 +246,7 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
 
     await w.approve('ferret-a', ['-p', String(port), `${user}@127.0.0.1`]);
     const plan = await w.use.plan('ferret-a', ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'hello-from-the-box']);
+    expect(w.loadFailures).toEqual([]);
     expect(plan.kind).toBe('run');
     if (plan.kind !== 'run') return;
     const ran = await exec(plan.program, plan.argv);
@@ -302,6 +312,7 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
     state.current = 'impostor';
     await w.approve('ferret-a', ['-p', String(port), `${user}@127.0.0.1`]);
     const plan = await w.use.plan('ferret-a', ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'owned']);
+    expect(w.loadFailures).toEqual([]);
     expect(plan.kind).toBe('run');
     if (plan.kind !== 'run') return;
     const ran = await exec(plan.program, plan.argv);

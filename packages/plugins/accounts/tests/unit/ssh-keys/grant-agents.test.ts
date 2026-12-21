@@ -10,7 +10,7 @@ const lease: SshGrantLease = {
   server: 'ss_00000001',
   expiresAt: 10_000,
 };
-const server = { id: 'ss_00000001', host: 'box.example', user: 'deploy', hostKeys: [aHostKey()] } as const;
+const server = { id: 'ss_00000001', host: 'box.example', user: 'deploy', hostKeys: [aHostKey()] };
 
 function world() {
   let now = 0;

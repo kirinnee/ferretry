@@ -81,7 +81,7 @@ export async function loadGrantKey(
         socket.once('error', failed);
         socket.once('end', failed);
         socket.on('data', chunk => {
-          bytes = Buffer.concat([bytes, chunk]);
+          bytes = Buffer.concat([bytes, typeof chunk === 'string' ? Buffer.from(chunk) : chunk]);
           if (bytes.length > 5) {
             failed();
             return;
