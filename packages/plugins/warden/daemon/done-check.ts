@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { FerretId, FerretPrompt, FerretsApi, WorktreeLiveState } from '@ferretry/core-ferrets/contract';
-import { workLaneCategory } from '@ferretry/plugin-board/contract';
+import { livePrs, workLaneCategory } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type {
@@ -204,15 +204,15 @@ export function liveHelpersOf(id: string, fleet: readonly WardenSessionView[]): 
 }
 
 /**
- * The task as the rule reads it: its lane's category, its PRs (with the repository and branch GitHub is asked about afresh) and
- * the project it is on.
+ * The task as the rule reads it: its lane's category, its CURRENT PRs (Board's `livePrs`: the spec that stands, never every link ever
+ * made; a replaced spec's merged or open PR is history and qualifies no one) with the repository and branch GitHub is asked about afresh, and the project it is on.
  */
 export function doneTaskOf(focus: WardenFocusTask): DoneTask {
   const { task } = focus;
   return {
     id: task.id,
     category: workLaneCategory(task.lane),
-    prs: task.links.prs.map(pr => ({
+    prs: livePrs(task).map(pr => ({
       number: pr.number,
       state: pr.state,
       mergedAtMs: instantMs(pr.mergedAt ?? undefined),
