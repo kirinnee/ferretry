@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fixedClock, MemoryStateFolder } from '@ferretry/kernel/testing';
-import { ok } from '@ferretry/std';
+import { ok, err } from '@ferretry/std';
 import { AGENT_ORIGIN, type TailRecord, type TailEvent } from '@ferretry/core-ferrets/contract';
 import {
   foldQueue,
@@ -21,13 +21,16 @@ import { createTailDelivery } from '../../../daemon/tail-delivery.ts';
 import { rig, flush } from '../attempts/support.ts';
 
 const id = parseSessionId('invented-recipient');
-function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live') {
+function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live', typedMode = false) {
   const clock = fixedClock();
   const rows: LedgerRecord[] = [];
   const documents: string[] = [];
   const typed: string[] = [];
   const offered: LedgerRecord[] = [];
   const physical: string[] = [];
+  const queuedWords: string[] = [];
+  let busy = false;
+  let busyAtHand = false;
   const upstream = rig();
   upstream.ledger.dispose();
   const tailRows: TailRecord[] = [];
@@ -64,7 +67,12 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live') {
       rows[at] = { ...rows[at]!, ...patch };
       return rows[at];
     },
-    revise: async () => undefined,
+    revise: async (_id: string, sendId: string, patch: Partial<LedgerRecord>) => {
+      const at = rows.findIndex(row => row.sendId === sendId);
+      if (at < 0) return undefined;
+      rows[at] = { ...rows[at]!, ...patch };
+      return rows[at];
+    },
     withdraw: async () => undefined,
   };
   const tail: TailRouting = {
@@ -122,18 +130,32 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live') {
         },
       }),
       harness: async () => ({
-        deliveryChannel: async () => 'app-server',
+        deliveryChannel: async () => (typedMode ? 'typed' : 'app-server'),
         processIdentity: async () => 'invented-process',
         sendProtocol: async (text: string) => {
           physical.push(text);
           return { outcome: 'handed', key: 'invented-native-key' };
         },
-        observe: async () => ok({ alive: true, dead: false, promptReady: true, activeWork: false }),
-        deliver: async ({ text }: { text: string }) => {
+        observe: async () =>
+          ok({ alive: true, dead: false, promptReady: !busy, activeWork: busy, queueEmpty: queuedWords.length === 0 }),
+        deliver: async ({
+          text,
+          typedOnly,
+          beforeWrite,
+        }: {
+          text: string;
+          typedOnly?: true;
+          beforeWrite?: () => Promise<void>;
+        }) => {
+          if (typedOnly && busy) return err({ refused: 'not_ready', why: 'busy' });
+          await beforeWrite?.();
           typed.push(text);
           return ok({});
         },
-        queue: async () => ok('held'),
+        queue: async (text: string) => {
+          queuedWords.push(text);
+          return ok('held');
+        },
       }),
     },
     gate: { send: true, interrupt: true },
@@ -167,6 +189,7 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live') {
       }),
   });
   upstream.port.onRequest = request => {
+    if (busyAtHand) busy = true;
     // The real host answers its queue hand before dispatch; bytes take the ferret mutation lane independently.
     void bridge
       .deliver({
@@ -191,6 +214,10 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live') {
     wired,
     tailRows,
     listeners,
+    queuedWords,
+    busyAtHand: () => {
+      busyAtHand = true;
+    },
     stop: async () => {
       wired?.coordinator.dispose();
       await send.stop();
@@ -393,5 +420,79 @@ test('a queued retry reaches native admission with its original rendered body an
     expect(w.typed).toEqual([]);
   } finally {
     await w.send.stop();
+  }
+});
+
+test('the production typed route reserves the real pointer before M7 and publishes only its complete sourced USER record', async () => {
+  const w = world('live', true);
+  try {
+    await w.send.submit(id, {
+      sendId: 'invented-typed',
+      message: 'Invented long paragraph.\n'.repeat(700),
+      origin: AGENT_ORIGIN,
+      notice: true,
+    });
+    await flush();
+    expect(w.rows[0]?.owner).toBe('tail');
+    expect(w.documents).toHaveLength(1);
+    expect(w.typed).toHaveLength(1);
+    expect(w.typed[0]).toContain('/invented/turn-001.md');
+    expect(w.physical).toEqual([]);
+    const entry = await (await w.attempts.open(id)).get('invented-typed');
+    expect(entry?.attempts[0]?.execution).toEqual({ started: true });
+    expect(entry?.attempts[0]?.typedText).toBe(w.typed[0]);
+    const push = (record: TailRecord) => {
+      w.tailRows.push(record);
+      for (const listener of w.listeners) listener({ type: 'record', record });
+    };
+    push({
+      recordId: 'invented-incomplete',
+      kind: 'user',
+      version: { epoch: 1, seq: 1 },
+      text: w.typed[0],
+      at: w.clock.now(),
+    });
+    await flush();
+    expect(w.rows[0]?.fate).toBe('accepted');
+    push({
+      recordId: 'invented-canonical',
+      kind: 'user',
+      version: { epoch: 1, seq: 2 },
+      text: w.typed[0],
+      at: w.clock.now(),
+      source: { via: 'transcript', identity: '0123456789abcdef', offset: 100, length: 500 },
+    });
+    await w.clock.advance(0);
+    await flush();
+    expect(w.rows[0]?.fate).toBe('delivered');
+    expect(w.rows[0]?.evidence).toMatchObject({ key: 'invented-canonical', harness: 'codex', kind: 'response_item' });
+    expect(w.rows[0]?.evidenceAliases).toBeUndefined();
+    expect(w.typed).toHaveLength(1);
+  } finally {
+    await w.stop();
+  }
+});
+
+test('ready at acceptance then busy at the physical hand returns the same row to the existing queue without typing', async () => {
+  const w = world('live', true);
+  w.busyAtHand();
+  try {
+    await w.send.submit(id, {
+      sendId: 'invented-flip',
+      message: 'Invented steering words.',
+      origin: AGENT_ORIGIN,
+      notice: true,
+    });
+    await flush();
+    await w.clock.advance(0);
+    await flush();
+    expect(w.upstream.port.requests).toHaveLength(1);
+    expect(w.typed).toEqual([]);
+    expect(w.queuedWords).toEqual(['Invented steering words.']);
+    expect(w.rows).toHaveLength(1);
+    expect(w.rows[0]).toMatchObject({ sendId: 'invented-flip', owner: 'mailbox' });
+    expect((await (await w.attempts.open(id)).get('invented-flip'))?.attempts[0]?.execution).toBeUndefined();
+  } finally {
+    await w.stop();
   }
 });
