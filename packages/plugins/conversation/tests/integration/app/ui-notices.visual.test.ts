@@ -87,6 +87,7 @@ const open = async (
   );
   const tab = await context.newPage();
   await tab.goto(`${origin}/?theme=studio-${scheme}${viewport.phone ? '&compact=1' : ''}${query}`);
+  if (query.includes('&panel=1')) return { tab, close: async () => await context.close() };
   await tab.waitForSelector(FIELD);
   await tab.waitForSelector('.fy-transcript-content > :last-child');
   // Nothing is still moving, and the transcript's own height has held still.
@@ -280,6 +281,49 @@ for (const viewport of VIEWPORTS)
               await close();
             }
           });
+
+      // A reading surface that is not the chat: Glass's panel is translucent, so with the texture on its dots showed through (review of
+      // 5747cf4f57: the Insights results table). Proof by subtraction: with the texture ON, the panel's empty body is pixel-identical
+      // whether the pattern layer is drawn or hidden, while the bare page beside it is not.
+      it('a translucent Glass panel with a results table does not show the texture through', async () => {
+        const { tab, close } = await open(viewport, scheme, '&style=glass&panel=1&texture=on');
+        try {
+          await tab.waitForSelector('[data-reading-panel] table');
+          const clips = await tab.evaluate(() => {
+            const panel = (
+              document.querySelector('[data-reading-panel] .kt-panel') as HTMLElement
+            ).getBoundingClientRect();
+            const table = (document.querySelector('[data-reading-panel] table') as HTMLElement).getBoundingClientRect();
+            return {
+              // The empty part of the panel, below the table: inside the panel's edge, with no text on it.
+              body: {
+                x: panel.x + 8,
+                y: table.bottom + 24,
+                width: panel.width - 16,
+                height: panel.bottom - table.bottom - 40,
+              },
+              // The bare page above the panel.
+              page: { x: 0, y: 4, width: 24, height: 40 },
+            };
+          });
+          const drawn = {
+            body: await tab.screenshot({ clip: clips.body }),
+            page: await tab.screenshot({ clip: clips.page }),
+          };
+          await tab.addStyleTag({ content: 'html::before { display: none !important; }' });
+          const hidden = {
+            body: await tab.screenshot({ clip: clips.body }),
+            page: await tab.screenshot({ clip: clips.page }),
+          };
+          expect(drawn.page.equals(hidden.page), 'the pattern is really on the bare page').toBe(false);
+          expect(drawn.body.equals(hidden.body), 'the panel shows none of it').toBe(true);
+          await tab.reload();
+          await tab.waitForSelector('[data-reading-panel] table');
+          await shot(tab, viewport.name, 'texture-glass-panel-on', scheme);
+        } finally {
+          await close();
+        }
+      });
 
       it('has no stray dot on the composer’s top edge', async () => {
         const { tab, close } = await open(viewport, scheme, '');

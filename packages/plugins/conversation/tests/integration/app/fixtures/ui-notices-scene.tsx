@@ -7,6 +7,8 @@
  *   ?style=<look family>   (the phone's layout follows the window)
  *   ?texture=on    Settings › Appearance › Background texture on (the shell sets it; off when absent)
  *   ?notice=0|1     the unprovable-transcript notice above the log (with a read failure inside it)
+ *   ?panel=1        INSTEAD of the chat: a results table in a design-system panel on the bare page — a reading surface that is not the chat
+ *                   (the Insights aggregate table was the one the owner's reviewer saw the texture through under Glass)
  */
 
 import { WithSlotPanels } from '@ferretry/app/testing/settings-shell';
@@ -71,31 +73,60 @@ const slots = {
 const session = ferretView('zoe', { config: { teammate: 'zoe' } });
 const notice = params.get('notice') === '1';
 
+const resultsPanel = (
+  <main data-reading-panel style={{ position: 'fixed', inset: '48px 32px' }}>
+    <section className="kt-panel" style={{ minHeight: 320, padding: 16 }}>
+      <table style={{ width: '100%' }}>
+        <thead>
+          <tr>
+            <th align="left">Model</th>
+            <th align="right">Turns</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Opus 5.5</td>
+            <td align="right">412</td>
+          </tr>
+          <tr>
+            <td>Sonnet 5.5</td>
+            <td align="right">1,208</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+);
+
 createRoot(document.getElementById('root') as HTMLElement).render(
-  <ConversationClientProvider client={client}>
-    <main
-      className="flex h-full min-h-0 min-w-0 flex-col overflow-clip"
-      data-session="zoe"
-      // A desktop's pane sits inside the page with an edge of bare page around it (the empty chrome the texture may show on); a phone's chat is full-bleed.
-      style={{
-        position: 'fixed',
-        inset: window.innerWidth < 768 ? 0 : '0 64px',
-        ...(window.innerWidth < 768 ? {} : { background: 'var(--fy-surface)' }),
-      }}
-    >
-      <WithSlotPanels slots={slots}>
-        <SessionChatPage
-          client={client}
-          compact={window.innerWidth < 768}
-          daemonId="ws"
-          entries={entries}
-          onRefresh={() => undefined}
-          session={session}
-          {...(notice
-            ? { refreshError: 'Conversation issue: the daemon did not answer.', transcriptUnbound: true }
-            : {})}
-        />
-      </WithSlotPanels>
-    </main>
-  </ConversationClientProvider>,
+  params.get('panel') === '1' ? (
+    resultsPanel
+  ) : (
+    <ConversationClientProvider client={client}>
+      <main
+        className="flex h-full min-h-0 min-w-0 flex-col overflow-clip"
+        data-session="zoe"
+        // A desktop's pane sits inside the page with an edge of bare page around it (the empty chrome the texture may show on); a phone's chat is full-bleed.
+        style={{
+          position: 'fixed',
+          inset: window.innerWidth < 768 ? 0 : '0 64px',
+          ...(window.innerWidth < 768 ? {} : { background: 'var(--fy-surface)' }),
+        }}
+      >
+        <WithSlotPanels slots={slots}>
+          <SessionChatPage
+            client={client}
+            compact={window.innerWidth < 768}
+            daemonId="ws"
+            entries={entries}
+            onRefresh={() => undefined}
+            session={session}
+            {...(notice
+              ? { refreshError: 'Conversation issue: the daemon did not answer.', transcriptUnbound: true }
+              : {})}
+          />
+        </WithSlotPanels>
+      </main>
+    </ConversationClientProvider>
+  ),
 );
