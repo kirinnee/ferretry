@@ -21,6 +21,7 @@ import {
   RegistryInstallPrefs,
   RegistryFirstSeen,
   RegistryFindIndexState,
+  RegistryPulls,
   RegistrySites,
 } from '../contract/storage.ts';
 import { RegistryConfigFile, MEMBER_UNLOCK_DAYS } from '../contract/config.ts';
@@ -80,6 +81,9 @@ import { sharedRegistryRoutes } from './lib/routes/shared-registries.ts';
 import { registryMemberRoutes } from './lib/routes/registry-members.ts';
 import { registryLinkRoutes } from './lib/routes/registry-links.ts';
 import { registryInstallRoutes } from './lib/routes/registry-installs.ts';
+import { registryPullsRoutes } from './lib/routes/registry-pulls.ts';
+import { PulledItems } from './lib/pulls/service.ts';
+import { EMPTY_REGISTRY_PULLS, RegistryPullsStateSchema } from './lib/pulls/state.ts';
 import { registrySiteRoutes } from './lib/routes/registry-sites.ts';
 import { EMPTY_SITES_DOCUMENT, RegistrySiteService, RegistrySitesDocumentSchema } from './lib/sites/service.ts';
 import { makeSite } from './lib/sites/make.ts';
@@ -283,8 +287,25 @@ export default implementDaemon(manifest, {
       now,
       changed: () => sitesChanged(),
     });
+    const installStore = store(
+      'installs',
+      RegistryInstallStateSchema,
+      EMPTY_REGISTRY_INSTALL_STATE,
+      'install',
+      installsDamage('install', 'installs'),
+    );
+    const pullsStore = documentStore(
+      kernel.state,
+      RegistryPulls,
+      RegistryPullsStateSchema,
+      EMPTY_REGISTRY_PULLS,
+      installsDamage('pull', 'pulled items'),
+    );
+    const parts = new RegistryPartInstalls(kind => approvedReaders.provider(kind));
     const installs = new RegistryInstallService({
       crypto,
+      pulls: pullsStore,
+      relisted: async () => await pulls.relisted(),
       publicReader: new RegistryPublicIntake({
         crypto,
         web: kernel.publicWeb,
@@ -299,13 +320,7 @@ export default implementDaemon(manifest, {
             : { source, hosts: entry.networkHosts ?? [] };
         },
       }),
-      store: store(
-        'installs',
-        RegistryInstallStateSchema,
-        EMPTY_REGISTRY_INSTALL_STATE,
-        'install',
-        installsDamage('install', 'installs'),
-      ),
+      store: installStore,
       prefs: documentStore(
         kernel.state,
         RegistryInstallPrefs,
@@ -335,10 +350,18 @@ export default implementDaemon(manifest, {
           harness,
         })),
       }),
-      parts: new RegistryPartInstalls(kind => approvedReaders.provider(kind)),
+      parts,
       secretNames: async () => new Set((await ctx.needs.vault.names()).map(secret => secret.name)),
       now,
       mint: prefix => `${prefix}_${toBase64Url(crypto.randomBytes(16))}`,
+    });
+    const pulls = new PulledItems({
+      crypto,
+      installs: installStore,
+      store: pullsStore,
+      parts,
+      exclusive: work => installs.exclusive(work),
+      now,
     });
     const approvedReaders = new RegistryApprovedReaders(
       () => ctx.hooks.providers(RegistryParts),
@@ -404,6 +427,7 @@ export default implementDaemon(manifest, {
       ...registryMemberRoutes({ members }),
       ...registryLinkRoutes({ links }),
       ...registryInstallRoutes(installs),
+      ...registryPullsRoutes(pulls),
     ];
     const routes = Object.fromEntries(main.map(route => [`${route.method} ${route.path}`, route.handle])) as Record<
       string,
@@ -456,6 +480,18 @@ export default implementDaemon(manifest, {
     for (const route of manifest.actions.memberRoutes)
       if (memberRoutes[route.key] === undefined)
         throw new TypeError(`Registries has no member handler for ${route.key}.`);
+    // A withdrawal or a block that could not park every plugin is finished here at boot, and again by the next report or block.
+    kernel.jobs.add({
+      id: 'registries-pulls-settle',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        const settled = await pulls.settle();
+        if (settled.incomplete > 0)
+          kernel.log.warn(
+            `${settled.incomplete} code plugin(s) could not be parked or released; they will be tried again.`,
+          );
+      },
+    });
     kernel.jobs.add({
       id: 'registries-load-members',
       schedule: { onceAfterStart: true },

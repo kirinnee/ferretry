@@ -77,7 +77,7 @@ export const registriesDamage: DocumentDamage = {
 };
 
 /** `installs.json` and the install preferences: a `RegistryInstallStateError` (500 `registry_installs_unreadable`). */
-export const installsDamage = (what: 'install' | 'preference', records: string): DocumentDamage => ({
+export const installsDamage = (what: 'install' | 'preference' | 'pull', records: string): DocumentDamage => ({
   unreadable: file => new RegistryInstallStateError(`${file} is not JSON, so no ${what} was changed`),
   invalid: file =>
     new RegistryInstallStateError(

@@ -362,6 +362,8 @@ const INSTALL_REFUSALS: Readonly<Record<string, string>> = {
   registry_install_unknown: 'That install is already gone.',
   registry_waiting:
     'This public item is under 3 days old, so it waits. Nothing was installed. Choose Download now to get it sooner.',
+  registry_item_withdrawn: 'The publisher withdrew this item, so it cannot be installed again.',
+  registry_publisher_blocked: 'You blocked code plugins from this publisher. Unblock it first. Nothing was installed.',
   grant_step_up_required:
     'Nothing was installed: the passkey wasn’t confirmed. Press Install and confirm again. Each install needs its own passkey.',
 };

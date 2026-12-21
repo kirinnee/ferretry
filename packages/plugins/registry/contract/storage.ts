@@ -14,6 +14,15 @@ export const RegistryInstallPrefs = defineState({
   store: 'json',
   format: 1,
 });
+/** Items a publisher withdrew and publishers blocked, kept apart from the installs they speak about. Ids and names only. */
+export const RegistryPulls = defineState({
+  name: 'pulls',
+  path: 'pulls.json',
+  store: 'json',
+  format: 1,
+  maxBytes: 4 * 1024 * 1024,
+  onDamaged: { narrower: 'no withdrawal or block is shown or applied until the file is restored' },
+});
 /** Find's search index (its own worker's file): a cache of the lists, dropped and rebuilt rather than trusted. */
 export const RegistryFindIndexState = defineState({
   name: 'find-index',

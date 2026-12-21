@@ -50,6 +50,14 @@ export class RegistryPartInstalls {
     return false;
   }
 
+  /** Parks (`reason`) or releases what a receipt installed. `false` when its provider has nothing to stop. */
+  async hold(receipt: RegistryPartReceipt, reason: string | undefined): Promise<boolean> {
+    const provider = this.resolve(receipt.part.kind);
+    if (provider?.hold === undefined) return false;
+    await provider.hold(receipt, reason);
+    return true;
+  }
+
   #provider(kind: string): RegistryPartProvider {
     const provider = this.resolve(kind);
     if (provider === undefined || provider.kind !== kind)
@@ -123,7 +131,7 @@ export class RegistryPartInstalls {
     }
     const removed = plan.previous.filter(receipt => !plan.parts.some(entry => entry.part.id === receipt.part.id));
     const removals = await this.#removals(removed);
-    return await this.#transaction(async register => {
+    const result = await this.#transaction(async register => {
       for (const removal of removals) {
         register(removal);
         await removal.apply();
@@ -136,17 +144,26 @@ export class RegistryPartInstalls {
       }
       return await persist(receipts);
     });
+    await this.#committed(removals);
+    return result;
   }
 
   async remove<T>(receipts: readonly RegistryPartReceipt[], persist: () => Promise<T>): Promise<T> {
     const removals = await this.#removals(receipts);
-    return await this.#transaction(async register => {
+    const result = await this.#transaction(async register => {
       for (const removal of removals) {
         register(removal);
         await removal.apply();
       }
       return await persist();
     });
+    await this.#committed(removals);
+    return result;
+  }
+
+  /** The record is written: each removal may now drop what a rollback needed. One that cannot never undoes the removal. */
+  async #committed(removals: readonly RegistryPreparedRemoval[]): Promise<void> {
+    for (const removal of removals) await removal.committed?.().catch(() => undefined);
   }
 
   async #removals(receipts: readonly RegistryPartReceipt[]): Promise<readonly RegistryPreparedRemoval[]> {
