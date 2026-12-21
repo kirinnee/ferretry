@@ -171,6 +171,12 @@ export const CodexRolloutBindingSchema = z.strictObject({
     .regex(/^\d{4}-\d{2}-\d{2}$/u)
     .optional(),
   native: z.string().optional(),
+  /**
+   * The launch this binding was written for (the same id as the launch record's). The binding is written first and a launch
+   * does not start without it, so a launch record whose id is not this one belongs to an EARLIER launch: it never speaks for
+   * the running process, in this daemon or after a restart.
+   */
+  launchId: z.string().uuid().optional(),
 });
 export type CodexRolloutBinding = z.infer<typeof CodexRolloutBindingSchema>;
 export const CODEX_ROLLOUTS = defineState({

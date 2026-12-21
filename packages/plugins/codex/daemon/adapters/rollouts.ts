@@ -470,8 +470,11 @@ export class CodexRollouts {
     return new Date(Date.parse(this.kernel.clock.now()) - 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   }
 
-  /** Save the pre-launch baseline; after restart it is still excluded. Resume uses the supplied native id. */
-  async launched(spec: LaunchSpec, native?: string): Promise<void> {
+  /**
+   * Save the pre-launch baseline; after restart it is still excluded. Resume uses the supplied native id. `launchId` is the
+   * launch this binding is for. Answers whether the baseline saw EVERY rollout already there.
+   */
+  async launched(spec: LaunchSpec, native?: string, launchId?: string): Promise<boolean> {
     const owner = this.owner(spec.ferret);
     const home = owner.resolve(spec.home);
     const ownHome = owner.resolve('');
@@ -503,9 +506,11 @@ export class CodexRollouts {
         baselineComplete: existing.complete,
         ...(since === undefined ? {} : { since }),
         ...(native === undefined ? {} : { native }),
+        ...(launchId === undefined ? {} : { launchId }),
       },
       spec.ferret,
     );
+    return existing.complete;
   }
 
   /**

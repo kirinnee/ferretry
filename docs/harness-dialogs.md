@@ -299,14 +299,16 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   including a boundary with no proved turn id). A recorded `typed` launch is required; a missing, unreadable or protocol launch refuses.
   **The turn only groups calls; liveness is the launch's POSITION, not a clock.** The Codex launch record carries `rollout` (written with the
   `launchId` BEFORE the process starts): the conversation it resumes and the byte length that file already had (a fresh start: position 0, no
-  conversation). A call is offered only if its record starts at or after that position of the SAME file: a rollout alone cannot tell the live
+  conversation, and only when the baseline of rollouts already there saw every one: a baseline that missed one records no position,
+  since the missed rollout could later be taken for this launch's). A call is offered only if its record starts at or after that position of the SAME file: a rollout alone cannot tell the live
   process's call from a dead one's (Codex can cold-resume after a crash with no boundary at all), and a clock cannot tell it from an imported
   one's (a moved conversation keeps the source machine's stamps), but everything either wrote is before the position. The ferret must also be
-  RUNNING (`working` or `idle`), and the record must be the same launch (`launchId`) before and after the tail is read, or nothing is
+  RUNNING (`working` or `idle`) before the tail is read and again after it (a stop in between offers nothing), and the record must be the same launch (`launchId`) before and after the tail is read, or nothing is
   offered. When a launch's own record cannot be committed (written, or cleared and written again) the daemon answers nothing for that ferret
-  until a later launch commits (an in-memory mark). No record, no `launchId`, no position, a call with no byte offset, or another
-  conversation's file refuses. Declared residuals: a process the daemon did not stop that still writes after the position was measured, and a
-  daemon restart between a failed commit and the next launch (the mark is memory only: the storage that failed cannot hold it).
+  until a later launch commits (an in-memory mark, and on disk: the rollout binding, written first, names the newest launch, and a record of
+  another launch is never served, so a daemon restart cannot bring an earlier launch's record back). No record, no `launchId`, no position, a call with no byte offset, or another
+  conversation's file refuses. Another unanswered shell call written BEFORE the position (a dead process's) does not compete with the live one; one that names no place in its
+  file still does. Declared residual: a process the daemon did not stop that still writes after the position was measured.
   The same rules hold with the turn in the message's place (the window holds the
   turn's start after a record of another turn, nothing of another turn follows, one waiting call), and the command is the `cmd` of an
   `exec_command` call, MEASURED against codex 0.170.0 to be exactly what its approval prompt prints after `$ ` (any other tool form, `shell`,

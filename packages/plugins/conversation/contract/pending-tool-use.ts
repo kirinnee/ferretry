@@ -130,6 +130,8 @@ export function pendingToolUseIn(
   const open = events.flatMap(event =>
     event.kind === 'tool-call' && !answered.has(event.call.id) ? [event.call] : [],
   );
+  const placeOf = new Map<string, number | undefined>();
+  for (const event of events) if (event.kind === 'tool-call') placeOf.set(event.call.id, event.byteOffset);
   const newest = events.findLast(event => event.kind === 'tool-call');
   if (newest?.kind !== 'tool-call') return undefined;
   const call = newest.call;
@@ -137,7 +139,15 @@ export function pendingToolUseIn(
   if (codex ? !holdsTurnStart(events, newest) || !turnStillOpen(events, newest) : !holdsMessageStart(events, newest))
     return undefined;
   if (answered.has(call.id)) return undefined;
-  if (open.some(other => other.name === call.name && other.id !== call.id)) return undefined;
+  // A Codex call written BEFORE the launch's position is a dead process's (it cannot be waiting on a prompt any more), so it
+  // does not compete with the live one; a call that names no place in its file cannot be told apart and still does.
+  const competes = (other: (typeof open)[number]): boolean => {
+    if (other.name !== call.name || other.id === call.id) return false;
+    if (!codex || options.since === undefined) return true;
+    const at = placeOf.get(other.id);
+    return at === undefined || at >= options.since;
+  };
+  if (open.some(competes)) return undefined;
   if (codex) {
     if (!writtenSince(newest, options.since)) return undefined;
     const cmd = codexCommand(call);

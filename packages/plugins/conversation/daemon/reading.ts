@@ -329,12 +329,17 @@ export function buildReading(deps: {
    * A Codex PANE ferret's pending call. It is live only if THIS launch's process wrote it, and a rollout alone cannot say so
    * (a stopped ferret keeps its record and its unanswered call; a cold resume leaves the dead process's call as the newest),
    * so the proof is the launch's own record, which names the position of the conversation file where the launch began:
-   * - the ferret is RUNNING (a stopped or starting one has no live process to be waiting);
+   * - the ferret is RUNNING (a stopped or starting one has no live process to be waiting), before the tail is read AND after it
+   *   (a stop in between leaves a call nobody waits on);
    * - the record is for a typed launch with an identity and a position, and is the SAME launch before and after the tail is
    *   read (a relaunch in between replaces it, so the tail may belong to the new process, the position to the old);
    * - the file read is the conversation the record began in (when it names one), and the call starts at or after the position.
    * Any doubt is `undefined`, which the Warden treats as "no call".
    */
+  const running = async (ferret: FerretId): Promise<boolean> => {
+    const state = (await ferrets.get(ferret))?.state;
+    return state === 'working' || state === 'idle';
+  };
   const codexPending = async (ferret: FerretId, state: string): Promise<PendingToolUse | undefined> => {
     if (state !== 'working' && state !== 'idle') return undefined;
     const before = await deps.codexLaunch?.(ferret);
@@ -342,6 +347,8 @@ export function buildReading(deps: {
     const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true);
     const after = await deps.codexLaunch?.(ferret);
     if (after?.launchId !== before.launchId) return undefined;
+    // A stop after the first look leaves a tail whose call no process is waiting on: running is judged again, last.
+    if (!(await running(ferret))) return undefined;
     const { conversation, position } = before.rollout;
     if (conversation !== undefined && tail.conversation !== conversation) return undefined;
     return pendingToolUseIn(tail.events, { since: position });

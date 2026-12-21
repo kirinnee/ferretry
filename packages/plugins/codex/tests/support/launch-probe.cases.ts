@@ -89,7 +89,7 @@ function world(manualDeadlines = false) {
     hooksNow: async () => [],
     ensureHome: async () => {},
     poolHistory: async () => undefined,
-    rollouts: { launched: async () => {}, committedLength: async () => undefined },
+    rollouts: { launched: async () => true, committedLength: async () => undefined },
     uncommitted: new Set<string>(),
     options: {},
   } as unknown as HarnessContext);

@@ -10,6 +10,7 @@ import {
   CODEX_FAST_CATALOG,
   CODEX_HOOKS,
   CODEX_LAUNCH_SETTINGS,
+  CODEX_ROLLOUTS,
   CODEX_SETTINGS,
   type HooksItem,
   type SettingsItem,
@@ -323,6 +324,10 @@ export default implementDaemon(manifest, {
       const record = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
       if (!record.ok || record.value === undefined || uncommitted.has(ferret)) return undefined;
       const { channel, launchId, rollout } = record.value;
+      // The launch the rollout binding was written for is the newest one (it is written first). A record of another launch
+      // is an earlier one's left behind by a commit that failed, and a daemon restart forgets the in-memory mark for it.
+      const binding = await kernel.state.read(CODEX_ROLLOUTS, ferret);
+      if (!binding.ok || launchId === undefined || binding.value?.launchId !== launchId) return undefined;
       return {
         ...(channel === undefined ? {} : { channel }),
         ...(launchId === undefined ? {} : { launchId }),

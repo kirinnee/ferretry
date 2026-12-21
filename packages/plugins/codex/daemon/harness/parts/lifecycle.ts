@@ -178,9 +178,12 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     const execChain = codexExecChain(location.path);
     // Until this launch's record is committed no earlier launch's record may speak for the process about to start.
     uncommitted.add(spec.ferret);
-    await rollouts.launched(spec, harnessConversation);
+    // The binding names this launch (the record below carries the same id), so a record of an earlier launch can never pass
+    // for it, even when this launch's own record cannot be written and the daemon restarts.
+    const launchId = randomUUID();
+    const baselineComplete = await rollouts.launched(spec, harnessConversation, launchId);
     // Measured BEFORE the process starts, so everything it appends lands after the position.
-    const rollout = await rolloutPosition(spec.ferret, harnessConversation);
+    const rollout = await rolloutPosition(spec.ferret, harnessConversation, baselineComplete);
     await recordLaunchSettings(
       spec.ferret,
       permissionMode,
@@ -188,6 +191,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       pooledSqlite === undefined ? 'own' : 'pooled',
       channel,
       rollout,
+      launchId,
     );
     const running =
       harnessConversation === undefined
@@ -203,14 +207,16 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
 
   /**
    * Where in the conversation file this launch begins: a fresh start has no file yet (everything it writes is after position
-   * 0); a resume appends to the conversation it names, from the length that file has now. A file that cannot be measured is
-   * no position at all, and the record then proves no pane call.
+   * 0, but only when the baseline saw every rollout already there: one it missed could later be taken for this launch's, and
+   * its calls would all sit after position 0); a resume appends to the conversation it names, from the length that file has
+   * now. A file that cannot be measured is no position at all, and the record then proves no pane call.
    */
   const rolloutPosition = async (
     ferret: FerretId,
     native: string | undefined,
+    baselineComplete: boolean,
   ): Promise<CodexLaunchRollout | undefined> => {
-    if (native === undefined) return { position: 0 };
+    if (native === undefined) return baselineComplete ? { position: 0 } : undefined;
     const length = await rollouts.committedLength(ferret, native);
     return length === undefined ? undefined : { conversation: native, position: length };
   };
@@ -228,6 +234,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     sqlite: 'pooled' | 'own',
     channel: LaunchChannel,
     rollout: CodexLaunchRollout | undefined,
+    launchId: string,
   ): Promise<void> => {
     const settings = codexLaunchSettingsRecord(
       permissionMode,
@@ -238,7 +245,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       channel,
     );
     // `rollout` is the proof a rollout record was written by THIS process, taken before it starts: no clock is in it.
-    const record = { ...settings, launchId: randomUUID(), ...(rollout === undefined ? {} : { rollout }) };
+    const record = { ...settings, launchId, ...(rollout === undefined ? {} : { rollout }) };
     const committed = async (): Promise<boolean> => {
       try {
         await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret);

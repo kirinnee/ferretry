@@ -481,9 +481,10 @@ describe('a pending Codex call is live only if THIS launch wrote it (every other
     },
     {
       name: 'cold resume, a new call while the old one is still unanswered',
-      because: 'fails closed: two shell calls wait, and which one a prompt asks about cannot be told',
+      because:
+        "the dead process's unanswered call is before the launch position, so it is no prompt on screen: the live call is offered",
       lines: [start('T'), context('T'), call('old'), LAUNCH, checkpoint, call('c')],
-      eligible: false,
+      eligible: true,
     },
     {
       name: 'a new turn (task_started of another id)',
