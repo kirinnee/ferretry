@@ -145,6 +145,37 @@ const MERGED_BODY = `json_set(CAST(body AS TEXT), '$.seenVia', json((SELECT json
   (SELECT DISTINCT value FROM (SELECT value FROM json_each(CAST(body AS TEXT), '$.seenVia')
     UNION ALL SELECT value FROM json_each(?))))))`;
 
+/**
+ * A send-proof key as the digest sees it: its UTF-16 code units in hex. The schema accepts ANY string, a lone surrogate
+ * included, and canonical JSON refuses one, so digesting the raw key would throw after the append had committed. This is
+ * lossless (distinct keys stay distinct) and total; the key itself is never rewritten.
+ */
+const keyUnits = (key: string): string =>
+  Array.from({ length: key.length }, (_, i) => key.charCodeAt(i).toString(16).padStart(4, '0')).join('');
+
+/**
+ * A key as the bytes SQLite holds for it: UTF-8, with a lone surrogate as its own three bytes (WTF-8), upper-case hex.
+ * A bound text parameter would turn a lone surrogate into U+FFFD and no longer match the stored key, so the stored key
+ * is compared as `hex(json_extract(...))` against this. Lossless: distinct keys give distinct bytes.
+ */
+const keyHex = (key: string): string => {
+  const bytes: number[] = [];
+  for (let i = 0; i < key.length; i++) {
+    let unit = key.charCodeAt(i);
+    const next = key.charCodeAt(i + 1);
+    if (unit >= 0xd800 && unit <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      unit = 0x10000 + ((unit - 0xd800) << 10) + (next - 0xdc00);
+      i++;
+    }
+    if (unit < 0x80) bytes.push(unit);
+    else if (unit < 0x800) bytes.push(0xc0 | (unit >> 6), 0x80 | (unit & 0x3f));
+    else if (unit < 0x10000) bytes.push(0xe0 | (unit >> 12), 0x80 | ((unit >> 6) & 0x3f), 0x80 | (unit & 0x3f));
+    else
+      bytes.push(0xf0 | (unit >> 18), 0x80 | ((unit >> 12) & 0x3f), 0x80 | ((unit >> 6) & 0x3f), 0x80 | (unit & 0x3f));
+  }
+  return bytes.map(byte => byte.toString(16).toUpperCase().padStart(2, '0')).join('');
+};
+
 function checkpointOf(saved: TailCheckpoint): Mutation {
   const { ferret } = saved;
   const statements: Statement[] = [{ sql: OPEN_VIEW, params: [ferret] }];
@@ -153,9 +184,14 @@ function checkpointOf(saved: TailCheckpoint): Mutation {
       sql: `DELETE FROM tail_pending WHERE ferret = ? AND record_id = ? AND EXISTS (
         SELECT 1 FROM tail_log l WHERE l.ferret = tail_pending.ferret AND l.record_id = tail_pending.record_id
         AND (json_type(CAST(l.body AS TEXT), '$.sent') IS NULL
-          OR (json_extract(CAST(l.body AS TEXT), '$.sent.key') = ?
+          OR (hex(json_extract(CAST(l.body AS TEXT), '$.sent.key')) = ?
             AND json_extract(CAST(l.body AS TEXT), '$.sent.via') = ?)))`,
-      params: [ferret, record.recordId, record.sent?.key ?? null, record.sent?.via ?? null],
+      params: [
+        ferret,
+        record.recordId,
+        record.sent === undefined ? null : keyHex(record.sent.key),
+        record.sent?.via ?? null,
+      ],
     });
     const params = [JSON.stringify(record.seenVia ?? []), ferret, record.recordId];
     statements.push({
@@ -174,7 +210,13 @@ function checkpointOf(saved: TailCheckpoint): Mutation {
     params: [saved.sourceOffset, ferret],
   });
   statements.push({ sql: SAVE_VIEW, params: [saved.registers, saved.cursors, ferret], returning: true });
-  const digest = requestDigest(saved);
+  const digest = requestDigest({
+    ...saved,
+    records: saved.records.map(record => ({
+      ...record,
+      ...(record.sent === undefined ? {} : { sent: { ...record.sent, key: keyUnits(record.sent.key) } }),
+    })),
+  });
   return {
     request: {
       caller: SELF_CALLER,

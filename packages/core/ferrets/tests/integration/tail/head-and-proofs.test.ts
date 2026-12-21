@@ -271,3 +271,31 @@ test('the next fresh incident recovers the committed head even without an interv
     rig.db.raw.close();
   }
 });
+
+const loneKeys = [
+  'id-\ud800',
+  'id-\udc00',
+  '\udbff\ud800-x',
+  'a\udc00\ud800b',
+  '\u{1f332}\ud800',
+  '\udc00\u{1f332}',
+  'astral-\u{1f332}',
+];
+for (const key of loneKeys) {
+  test(`a proof key with a lone surrogate (${JSON.stringify(key)}) still checkpoints and emits exactly one proof`, async () => {
+    const rig = subject(() => ({ records: [user(1)], proofs: [{ ...proofOf(1), key }] }));
+    const runtime = createTailRuntime<never>(rig.deps);
+    const heard: SendProof[] = [];
+    runtime.onProof(proof => heard.push(proof));
+    const input = { input: { source: 'protocol' as const, events: [] } };
+    try {
+      expect(await runtime.ingest(input)).toMatchObject({ ok: true, value: { stored: 1, proofs: 1 } });
+      expect(heard).toEqual([{ ...proofOf(1), key }]);
+      expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 0 });
+      expect((await runtime.ingest(input)).ok).toBe(true);
+      expect(heard).toHaveLength(1);
+    } finally {
+      rig.db.raw.close();
+    }
+  });
+}

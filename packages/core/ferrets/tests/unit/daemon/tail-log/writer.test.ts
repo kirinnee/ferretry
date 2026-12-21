@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
 import { BATCH_LIMITS, batchOf, createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
 import { MAX_BODY_BYTES } from '../../../../daemon/lib/tail-log/schema.ts';
+import { RecordSentSchema } from '../../../../contract/tail/record-fields.ts';
 import { clock, entry, ferret, logRows, sqliteDouble, until } from './support.ts';
 
 const rig = (limits = BATCH_LIMITS) => {
@@ -540,6 +541,80 @@ test('replaying clipped Unicode compares JSON values without requiring canonical
     expect((await writer.append(row)).ok).toBe(true);
     expect(await writer.append(row)).toEqual({ ok: true, value: { outcome: 'replayed', head: { epoch: 1, seq: 1 } } });
     expect(logRows(db)).toHaveLength(1);
+  } finally {
+    db.raw.close();
+  }
+});
+
+describe('a checkpoint is total over any send-proof key the schema accepts', () => {
+  const keys = [
+    'id-\ud800',
+    'id-\udc00',
+    '\udbff\ud800-x',
+    'a\udc00\ud800b',
+    'astral-\u{1f332}-\u{10ffff}',
+    '\u{1f332}\ud800',
+    '\udc00\u{1f332}',
+    'plain',
+  ];
+  for (const key of keys) {
+    test(`key ${JSON.stringify(key)} checkpoints and consumes its pending proof`, async () => {
+      const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+      try {
+        const sent = { key, via: 'transcript' as const };
+        expect(RecordSentSchema.safeParse(sent).success).toBe(true);
+        await writer.append(entry({ n: 1, body: JSON.stringify({ recordId: 'r1', text: 'x', sent }) }));
+        const result = await writer.checkpoint({
+          ferret: ferret('oak'),
+          sourceOffset: 100,
+          registers: '{}',
+          cursors: '{}',
+          records: [{ recordId: 'r1', sent }],
+        });
+        expect(result.ok).toBe(true);
+        expect(db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 0 });
+      } finally {
+        db.raw.close();
+      }
+    });
+  }
+
+  test('two keys that differ only in a lone surrogate are different requests', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      const at = (key: string) => ({
+        ferret: ferret('oak'),
+        sourceOffset: 100,
+        registers: '{}',
+        cursors: '{}',
+        records: [{ recordId: 'absent', sent: { key, via: 'transcript' as const } }],
+      });
+      expect((await writer.checkpoint(at('k\ud800'))).ok).toBe(true);
+      expect((await writer.checkpoint(at('k\udc00'))).ok).toBe(true);
+    } finally {
+      db.raw.close();
+    }
+  });
+});
+
+test('a checkpoint acknowledging a DIFFERENT lone-surrogate key preserves the pending mark', async () => {
+  const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+  try {
+    const sent = { key: 'k\ud800', via: 'transcript' as const };
+    await writer.append(entry({ n: 1, body: JSON.stringify({ recordId: 'r1', text: 'x', sent }) }));
+    const at = (key: string) => ({
+      ferret: ferret('oak'),
+      sourceOffset: 100,
+      registers: '{}',
+      cursors: '{}',
+      records: [{ recordId: 'r1', sent: { ...sent, key } }],
+    });
+    for (const other of ['k\udc00', 'k\ufffd', 'k']) {
+      expect((await writer.checkpoint(at(other))).ok).toBe(true);
+      expect(db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 1 });
+    }
+    expect((await writer.checkpoint(at(sent.key))).ok).toBe(true);
+    expect(db.raw.query('SELECT count(*) AS n FROM tail_pending').get()).toEqual({ n: 0 });
   } finally {
     db.raw.close();
   }
