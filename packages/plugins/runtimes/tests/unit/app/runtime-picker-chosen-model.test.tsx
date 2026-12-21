@@ -35,6 +35,8 @@ interface Daemon {
   readonly client: RuntimesClient;
   /** What the harness has reported running; moves the chip's observation on the next read. */
   observed: string | undefined;
+  /** When the harness last named a model (the daemon's `observedModelEvidenceAt`); moves with every fresh report. */
+  observedAt: string | undefined;
   /** Lets the held switch command finish, or fail. */
   readonly finish: (outcome: 'ok' | 'refused') => void;
 }
@@ -48,6 +50,7 @@ const daemon = (): Daemon => {
   });
   const state: Daemon = {
     observed: undefined,
+    observedAt: undefined,
     finish: outcome => release(outcome),
     client: {
       call: async (route: string) => {
@@ -60,6 +63,7 @@ const daemon = (): Daemon => {
             model: 'claude-sonnet-5',
             state: 'idle',
             ...(state.observed === undefined ? {} : { observedModel: state.observed }),
+            ...(state.observedAt === undefined ? {} : { observedModelEvidenceAt: state.observedAt }),
           });
         if (route === 'GET /v1/ferrets/:id/runtime-models') return CATALOG;
         if (route === 'POST /v1/ferrets/:id/runtime') {
@@ -163,5 +167,39 @@ describe('the model chip after a model is chosen', () => {
 
     expect(chipOf(root).textContent).toBe('Sonnet 5');
     expect(chipOf(root).hasAttribute('data-runtime-pending')).toBe(false);
+  });
+});
+
+describe('the model chip when the harness answers with the model that was already running', () => {
+  /** Sonnet observed at 10:00; Opus chosen; the harness still reports Sonnet on a later turn. */
+  const sonnetAgain = async (): Promise<{ readonly state: Daemon; readonly root: HTMLElement }> => {
+    const state = daemon();
+    state.observed = 'claude-sonnet-5';
+    state.observedAt = '2026-12-21T10:00:00.000Z';
+    const root = await chooseOpus(state);
+    state.finish('ok');
+    await settle();
+    return { state, root };
+  };
+
+  it('stays pending while the only report is the one seen when Opus was chosen', async () => {
+    const { root } = await sonnetAgain();
+    expect(chipOf(root).textContent).toBe('Opus 5');
+    expect(chipOf(root).getAttribute('data-runtime-pending')).toBe('');
+  });
+
+  it('settles on a fresh report of Sonnet: names Sonnet, no longer pending, and says Opus was asked for', async () => {
+    const { state, root } = await sonnetAgain();
+    state.observedAt = '2026-12-21T10:05:00.000Z';
+    // Opening the list reads the ferret again.
+    await interact(() => chipOf(root).click());
+    await settle();
+    await settleUntil(
+      () => !chipOf(root).hasAttribute('data-runtime-pending'),
+      () => `the chip stayed pending: ${chipOf(root).textContent ?? ''}`,
+      interact,
+    );
+    expect(chipOf(root).textContent).toBe('Sonnet 5');
+    expect(chipOf(root).title).toContain('asked for claude-opus-5 · served claude-sonnet-5');
   });
 });
