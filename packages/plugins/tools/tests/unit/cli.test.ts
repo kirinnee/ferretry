@@ -84,6 +84,8 @@ function harness(folder: PackageFolder = new FakeFolder(), pwd: string | null = 
           return runAnswer.current;
         case 'GET /v1/tools':
           return await service.list(project);
+        case 'GET /v1/tools/:tool/package':
+          return await service.packageFiles(init?.params?.tool as string, project);
         case 'GET /v1/tools/:tool':
           return await service.show(init?.params?.tool as string, project);
         case 'DELETE /v1/tools/installs/:tool/:install':
@@ -547,4 +549,34 @@ describe('fy tool update and undo', () => {
     await run('tool need', ['jq'], { why: 'a fix', update: true });
     expect(calls[0]?.init).toEqual({ body: { tool: 'jq', why: 'a fix', update: true }, timeoutMs: 240_000 });
   });
+});
+
+test('tool show --files exports only portable manifest and skill bytes', async () => {
+  const { run, out, calls } = harness();
+  await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal', secret: ['AWS_SSO_START_URL=PERSON_START'] });
+  out.length = 0;
+  expect(await run('tool show', ['aws'], { files: true })).toBe(0);
+  const exported = JSON.parse(out.join(''));
+  expect(Object.keys(exported).toSorted()).toEqual(['manifest', 'skill']);
+  expect(exported.manifest.name).toBe('aws');
+  expect(exported.skill).toEqual(skill());
+  expect(out.join('')).not.toContain('PERSON_START');
+  expect(calls.at(-1)).toEqual({ route: 'GET /v1/tools/:tool/package', init: { params: { tool: 'aws' } } });
+  await expect(world().service.packageFiles('missing')).rejects.toThrow('no tool missing');
+});
+
+test('portable package files use the selected project’s effective pin and keep the stored recipe', async () => {
+  const subject = world();
+  const original = manifest({ flake: { ref: `github:NixOS/nixpkgs/${'a'.repeat(40)}#aws`, lock: LOCK } });
+  await subject.service.add({
+    project: ID_A,
+    as: 'work',
+    package: { manifest: original, skill: skill() },
+    secrets: { AWS_SSO_START_URL: 'PERSON_START' },
+  });
+  subject.installs.files.get(ID_A)!.tools.aws!.pin = { rev: 'b'.repeat(40), lock: LOCK, version: '2' };
+  const exported = await subject.service.packageFiles('aws', ID_A);
+  expect(exported.manifest.flake.ref).toBe(`github:NixOS/nixpkgs/${'b'.repeat(40)}#aws`);
+  expect((await subject.packages.read('aws'))!.package.flake.ref).toBe(original.flake.ref);
+  await expect(subject.service.packageFiles('aws', ID_B)).rejects.toThrow('not installed');
 });

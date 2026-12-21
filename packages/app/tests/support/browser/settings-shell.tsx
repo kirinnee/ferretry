@@ -269,6 +269,7 @@ export function WithRegisteredSurfaces({
       blocked.includes(id) ? { state: 'blocked', reason: 'off' } : { state: 'allowed' },
     // No plugin's app hook is provided here: a surface that reads one (Board's, for the agenda) is drawn without it.
     appHook: (): unknown => undefined,
+    deviceSync: (): undefined => undefined,
     subscribe: () => () => undefined,
   };
   return (

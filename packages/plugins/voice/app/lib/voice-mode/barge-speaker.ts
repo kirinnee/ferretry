@@ -22,12 +22,26 @@
  *      words a TV says): the page cuts only on the daemon's tie above, and only the reply AUDIO. Two real words stay dropped, and such
  *      a turn never feeds speech-wins (`everOther`): the WORK stop stays with the machine's judge. The final judge's `me` alone (a
  *      short turn outside the reply can be the 8 s grace at a low bar, or the tail window made after the turn ended) ties nothing.
+ * 6. The WORK stop for a BARE stop word ("Stop.", "Wait", a stop word and nothing else, or under two real words) is never the page's
+ *    while locked (rule: another voice never stops the ferret's work, and the person's own stop always does): the page cuts the reply
+ *    AUDIO (item 4) and nothing more, whatever the verdict (none, `me`, `unsure`, `other`), so a verdict that is late, stale or for a
+ *    turn that has since ended can never stop work. The machine's judge owns it: a bare stop vouched at the bare-stop score goes as
+ *    stop-and-wait, sent as a SEND-NOW so it ends the active turn at once, but ONLY when a speaker reading vouches for it (`ownsWorkStop`; `SpeakerGate.vouchesStop`;
+ *    `daemon/lib/stream/conversation-send.ts`): an unverified stop goes plain and never interrupts, and with the lock not `locked` the page's own interrupt is the only one.
+ *    A SENTENCE with a stop word ("Stop, use the other file") is speech and speech wins, so it is not item 6's: the page interrupts the
+ *    work for it exactly as it did before the lock (items 4 and 5 still keep another voice's turn out). Not locked: as before the lock.
  * The turn a verdict belongs to is the snapshot's `turn`, numbered as `barge-confirm`'s `began` is.
  *
  * Pure: a snapshot or a turn's words in, a decision or the effects to carry out out. No clock is needed.
  */
 import type { SpeakerSnapshot, SpeakerVerdict, StreamSnapshot } from '../../../contract/index.ts';
-import { hasStopWord, stopsSpeech } from '../../../contract/index.ts';
+import {
+  countRealWords,
+  hasStopWord,
+  isStopWordOnly,
+  STOP_SPEECH_WORDS,
+  stopsSpeech,
+} from '../../../contract/index.ts';
 
 /** `go`: carry on as today. `wait`: not yet (hold the text). `drop`: this voice may not stop the reply. */
 export type SpeakerGate = 'go' | 'wait' | 'drop';
@@ -49,6 +63,12 @@ export interface SpeakerBarge {
   readonly holdsPause: boolean;
   /** The turn was ever judged another voice's: its words never interrupt the work (only the machine's judge does that). */
   everOther(turn: number): boolean;
+  /**
+   * Whether the WORK stop for these words is the machine's, not the page's: the lock is `locked` and the words are a stop word alone
+   * ("Stop.", "Wait", "Stop, uh") or too short to be a sentence. A sentence with a stop word in it ("Stop, use the other file") is
+   * speech, and speech wins: the page stops the work for it exactly as before the fix, on a turn no other voice opened.
+   */
+  ownsWorkStop(text: string): boolean;
 }
 
 /** How many turns' verdicts and waiting words are remembered. */
@@ -121,6 +141,8 @@ export function createSpeakerBarge(): SpeakerBarge {
       return { resume: false, release: [{ turn, text }] };
     },
     everOther: turn => others.has(turn),
+    ownsWorkStop: text =>
+      locked && hasStopWord(text) && (isStopWordOnly(text) || countRealWords(text) < STOP_SPEECH_WORDS),
     words(turn, text) {
       if (!locked) return 'go';
       const verdict = verdicts.get(turn);

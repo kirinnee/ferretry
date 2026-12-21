@@ -66,6 +66,10 @@ describe('the fleet object as a window', () => {
       summary: ferret => ferrets.get(ferretId(ferret)),
       epoch: 1,
       defer: run => void timers.push(run),
+      now: (() => {
+        let at = 0;
+        return () => (at += 300);
+      })(),
     });
     const first = sources.fleet.snapshot('fleet:rows', RESET_PAGE_BYTES);
     expect(first?.more).toBe(true);
@@ -101,6 +105,10 @@ describe('the fleet object as a window', () => {
       summary: ferret => ferrets.find(each => each.id === ferret),
       epoch: 1,
       defer: run => void timers.push(run),
+      now: (() => {
+        let at = 0;
+        return () => (at += 300);
+      })(),
     });
     const before = sources.fleet.head('fleet:rows');
     ferrets[0] = ferretSummary({ id: 'f0', state: 'stopped', title: 'renamed' });

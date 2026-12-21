@@ -118,7 +118,7 @@ describe('the command bar at v4 parity', () => {
       try {
         await tab.waitForSelector(`${BAR} [role="option"]:has-text("Fixture running")`);
         const labels = await options(tab);
-        expect(labels.slice(0, 13)).toEqual([
+        expect(labels.slice(0, 14)).toEqual([
           'Ferrets',
           'Agenda',
           'Waiting on you',
@@ -126,6 +126,7 @@ describe('the command bar at v4 parity', () => {
           'Board',
           'Projects',
           'PRs & CI',
+          'Find',
           'Sharing',
           'Subscriptions',
           'Publish skills…',

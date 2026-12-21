@@ -81,7 +81,7 @@ export type StoredVersion = z.infer<typeof StoredVersionSchema>;
 
 const StoredSharedItemSchema = z.strictObject({
   itemId: SharedRegistryItemIdSchema,
-  kind: z.enum(['skill', 'mcp']),
+  kind: z.enum(['skill', 'mcp', 'tool']),
   name: RegistryItemNameSchema,
   harness: RegistryHarnessSchema.optional(),
   /** The person wrote the summary, so a new version keeps it instead of reading the source's again. */

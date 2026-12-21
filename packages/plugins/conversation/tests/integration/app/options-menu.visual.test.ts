@@ -104,6 +104,8 @@ for (const size of WIDTHS)
           await options.focus();
           await page.keyboard.press('Space');
           await expect(options.getAttribute('aria-expanded')).resolves.toBe('true');
+          // The phone's sheet slides up: the menu is on screen when it has arrived, not at the press.
+          for (let waited = 0; waited < 5_000 && !(await menuShown(page)); waited += 50) await page.waitForTimeout(50);
           expect(await menuShown(page), 'Space opens the menu').toBe(true);
         } finally {
           await context.close();

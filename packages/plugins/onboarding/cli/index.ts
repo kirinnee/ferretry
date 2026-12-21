@@ -5,6 +5,7 @@ import { OnboardController } from './lib/controller.ts';
 import type { OnboardOutput, OnboardPrompt } from './lib/ports.ts';
 import { runDaemonSetup } from './lib/setup.ts';
 import { runMcpScan } from './lib/mcp-first-run.ts';
+import { type McpSetupDeps, runMcpImport, runMcpSignIn, runMcpStatus, runMcpTest } from './lib/mcp-setup.ts';
 import { BIN } from './lib/words.ts';
 
 /** A question is asked only where the shell's terminal can ask one: stdin and stdout both a terminal (never for a secret). */
@@ -29,8 +30,13 @@ export default implementCli(manifest, {
   build: ({ client, io }) => {
     const controller = (): OnboardController =>
       new OnboardController({ client: onboardClient(client), prompt: promptOf(io), out: outputOf(io), bin: BIN });
+    const mcp = (): McpSetupDeps => ({ client, prompt: promptOf(io), out: outputOf(io), bin: BIN });
     return {
       verbs: {
+        'onboard mcp import': () => runMcpImport(mcp()),
+        'onboard mcp status': () => runMcpStatus(mcp()),
+        'onboard mcp signin': invocation => runMcpSignIn(mcp(), invocation.args[0]),
+        'onboard mcp test': invocation => runMcpTest(mcp(), invocation.args[0]),
         onboard: invocation =>
           controller().run({
             yes: on(invocation, 'yes', 'y'),
