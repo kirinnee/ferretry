@@ -196,6 +196,7 @@ export class WardenDoneCheck {
           reviewer: false,
           waiting: false,
           finished: false,
+          pushed: false,
           liveHelpers: 0,
           pending: 'unknown',
           held: undefined,

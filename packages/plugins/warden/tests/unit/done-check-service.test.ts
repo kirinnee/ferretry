@@ -31,6 +31,7 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   reviewer: false,
   waiting: false,
   finished: false,
+  pushed: true,
   idleSince: isoFromMs(IDLE_AT),
   liveHelpers: 0,
   pending: 'none',
@@ -206,6 +207,74 @@ describe('the done check: a ferret that finished and never said so', () => {
       'stop:done:warden:auto',
     ]);
     should(w.phase('f1')).equal('told');
+  });
+
+  it('should ask, wait ten minutes, stop and tell its lead once for a builder that waits for its merge with its work pushed', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = done('f1', {
+      task: {
+        id: 'T9',
+        category: 'review',
+        prs: [{ number: 31, state: 'open', draft: false, checksAtHead: true }],
+        docLinked: false,
+        complete: true,
+      },
+    });
+
+    // Act
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    await w.look();
+    await w.look();
+
+    // Assert
+    should(w.asked).have.length(1);
+    should(w.stopCalls).eql([
+      { id: 'f1', handle: 'pane-f1', reason: 'done: its PR #31 is ready and waits for its merge, no reply in 10 min' },
+    ]);
+    should(w.told).have.length(1);
+    should(w.told[0]).containDeep({
+      cause: { kind: 'finished', fact: 'its PR #31 is ready and waits for its merge' },
+    });
+  });
+
+  it('should not stop a waiting builder that pushed nothing new but was found unpushed on the live read before the stop', async () => {
+    // Arrange: pushed when asked, work added before the stop
+    const w = world();
+    w.state.facts.f1 = done('f1', {
+      task: {
+        id: 'T9',
+        category: 'review',
+        prs: [{ number: 31, state: 'open', draft: false, checksAtHead: true }],
+        docLinked: false,
+        complete: true,
+      },
+    });
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = done('f1', {
+        pushed: false,
+        task: {
+          id: 'T9',
+          category: 'review',
+          prs: [{ number: 31, state: 'open', draft: false, checksAtHead: true }],
+          docLinked: false,
+          complete: true,
+        },
+      });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+    should(w.told).eql([]);
   });
 
   it('should ask and stop a reviewer in Review with a document linked the same way: there is no direct stop', async () => {
@@ -1121,6 +1190,43 @@ describe('what the done check never touches', () => {
     ['a ferret with no task', done('f1', { task: undefined })],
     ['a ferret whose facts could not be read', undefined],
     ['a ferret that is not a reviewer and said it is done', done('f1', { finished: true, task: undefined })],
+    [
+      'a ready PR whose work is not pushed',
+      done('f1', {
+        pushed: false,
+        task: {
+          id: 'T9',
+          category: 'review',
+          prs: [{ number: 31, state: 'open', draft: false, checksAtHead: true }],
+          docLinked: false,
+          complete: true,
+        },
+      }),
+    ],
+    [
+      'a draft PR',
+      done('f1', {
+        task: {
+          id: 'T9',
+          category: 'review',
+          prs: [{ number: 31, state: 'open', draft: true, checksAtHead: true }],
+          docLinked: false,
+          complete: true,
+        },
+      }),
+    ],
+    [
+      'a PR whose checks are not passing at its head',
+      done('f1', {
+        task: {
+          id: 'T9',
+          category: 'review',
+          prs: [{ number: 31, state: 'open', draft: false, checksAtHead: false }],
+          docLinked: false,
+          complete: true,
+        },
+      }),
+    ],
     [
       'a reviewer that said it is done and whose screen a person holds',
       done('f1', { reviewer: true, finished: true, task: undefined, held: 'someone has a terminal of it open' }),

@@ -1,4 +1,4 @@
-import type { FerretId, FerretPrompt, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretPrompt, FerretsApi, WorktreeLiveState } from '@ferretry/core-ferrets/contract';
 import { applyEvent, NO_FACTS } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { DoneCheckPorts, DoneFerret, DoneTask, WardenFocusTask, WardenSessionView } from './lib/index.ts';
@@ -8,12 +8,62 @@ import { readSends } from './stuck-ports.ts';
 
 /** What the facts read needs from the rest of the Warden. */
 export interface DoneFactsDeps {
-  readonly ferrets: Pick<FerretsApi, 'get' | 'prompt' | 'handle'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'prompt' | 'handle' | 'workFolder' | 'managedWorktrees' | 'repoWorktrees'>;
   readonly conversation: Pick<ConversationApi, 'queue' | 'sends' | 'passiveRead'>;
   /** The ferret's focus task with its lanes; `undefined` when Board is off, it has none or it could not be read. */
   focusTask(sessionId: string): Promise<WardenFocusTask | undefined>;
   /** Why a person's hands are on it, or `undefined` (the stuck ladder's own check: a check that cannot be made answers a reason). */
   held(sessionId: string): Promise<string | undefined>;
+}
+
+/**
+ * Whether Git's live state of a checkout shows its work pushed: it has an upstream, nothing ahead of it, nothing staged, unstaged,
+ * untracked or conflicted, no dirty submodule, a status that fit the read budget, and not one fact it could not establish.
+ */
+export function livePushed(live: WorktreeLiveState): boolean {
+  const { status } = live;
+  return (
+    status !== undefined &&
+    !status.truncated &&
+    !status.staged &&
+    !status.unstaged &&
+    !status.untracked &&
+    !status.conflicted &&
+    !status.dirtySubmodule &&
+    live.undetermined.length === 0 &&
+    live.upstream !== undefined &&
+    live.ahead === 0
+  );
+}
+
+/**
+ * Whether the ferret's own managed checkout shows its work pushed, read live from Ferrets: its work folder names one checkout of the
+ * registry, then Git is read for that repository and the row must list THIS ferret standing in it. Not exactly one such
+ * checkout, a listing cut short, or any read that throws or answers nothing is `false`: unknown is never "pushed".
+ */
+export async function workPushed(deps: Pick<DoneFactsDeps, 'ferrets'>, id: FerretId): Promise<boolean> {
+  try {
+    const { managedWorktrees, repoWorktrees } = deps.ferrets;
+    if (managedWorktrees === undefined || repoWorktrees === undefined) return false;
+    const folder = (await deps.ferrets.workFolder(id))?.folder;
+    const owned = (await managedWorktrees.call(deps.ferrets)).filter(
+      row => row.path === folder && row.removedAt === undefined,
+    );
+    const [own] = owned;
+    if (folder === undefined || owned.length !== 1 || own === undefined) return false;
+    const listing = await repoWorktrees.call(deps.ferrets, own.commonDirectory);
+    if (listing.truncated) return false;
+    const rows = listing.worktrees.filter(row => row.path === own.path);
+    const [row] = rows;
+    return (
+      rows.length === 1 &&
+      row !== undefined &&
+      row.ferrets?.some(ferret => ferret.id === id) === true &&
+      livePushed(row.live)
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Live ferrets started under `id`, however deep (a loop in the records ends the walk). */
@@ -52,6 +102,8 @@ export function doneTaskOf(focus: WardenFocusTask): DoneTask {
       number: pr.number,
       state: pr.state,
       mergedAtMs: instantMs(pr.mergedAt ?? undefined),
+      draft: pr.draft,
+      checksAtHead: pr.checks === 'passing' && pr.checksRevision !== undefined,
     })),
     sentBackAtMs: sentBack,
     docLinked: task.links.docs.length > 0,
@@ -135,10 +187,11 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     if (found === undefined || asked === undefined || handle === undefined) return undefined;
     const idleSince =
       found.state === 'idle' && session.state.turnState === 'your-turn' ? idleSinceOf(asked) : undefined;
-    const [pending, held, focus] = await Promise.all([
+    const [pending, held, focus, pushed] = await Promise.all([
       pendingOf(deps.conversation, id as FerretId),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
+      workPushed(deps, id as FerretId),
     ]);
     return {
       sessionId: id,
@@ -152,6 +205,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       waiting: found.waiting !== undefined,
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
+      pushed,
       ...(idleSince === undefined ? {} : { idleSince }),
       liveHelpers: liveHelpersOf(id, fleet),
       pending,

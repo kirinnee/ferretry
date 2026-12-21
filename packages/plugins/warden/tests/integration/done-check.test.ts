@@ -24,7 +24,9 @@ const IDLE_SINCE = '2026-12-20T19:50:00.000Z';
 const CREATED = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:00:00.000Z', actor: { kind: 'owner' } };
 
 interface Options {
-  readonly pr?: 'merged' | 'open' | 'none';
+  readonly pr?: 'merged' | 'open' | 'none' | 'ready';
+  /** With a ready PR: whether Git shows the ferret's work pushed (`clean`), or a commit ahead of its upstream. */
+  readonly work?: 'clean' | 'ahead';
   readonly reviewer?: boolean;
   /** It ran `fy signal done`. */
   readonly signalled?: boolean;
@@ -62,6 +64,54 @@ function world(options: Options = {}) {
     ferrets.setState(ferretId('f1'), 'idle');
   };
   ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: IDLE_SINCE });
+  if (options.work !== undefined) {
+    // Its own managed checkout, as Ferrets lists it with Git's live state.
+    const folder = '/work/project';
+    ferrets.setManagedWorktrees([
+      {
+        path: folder,
+        branch: 'work',
+        repositoryRoot: '/repo',
+        commonDirectory: '/repo/.git',
+        relativeCwd: '',
+        createdAt: START,
+        initialHead: 'c'.repeat(40),
+        branchPreexisted: false,
+      },
+    ]);
+    const quiet = {
+      staged: false,
+      unstaged: false,
+      untracked: false,
+      ignored: false,
+      conflicted: false,
+      dirtySubmodule: false,
+      truncated: false,
+    };
+    Object.assign(ferrets, {
+      repoWorktrees: async () => ({
+        commonDirectory: '/repo/.git',
+        total: 1,
+        truncated: false,
+        worktrees: [
+          {
+            path: folder,
+            main: false,
+            bare: false,
+            tracked: 'managed',
+            live: {
+              detached: false,
+              upstream: 'origin/work',
+              ahead: options.work === 'ahead' ? 1 : 0,
+              status: quiet,
+              undetermined: [],
+            },
+            ferrets: [{ id: 'f1', active: true, activity: 'idle' }],
+          },
+        ],
+      }),
+    });
+  }
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
   if (options.helper === true)
     ferrets.add({ id: ferretId('h1'), mode: 'auto', state: 'working', parent: ferretId('f1') });
@@ -72,9 +122,18 @@ function world(options: Options = {}) {
     options.pr === 'none'
       ? []
       : [
-          options.pr === 'open'
-            ? { number: 77, state: 'open' }
-            : { number: 77, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' },
+          options.pr === 'ready'
+            ? {
+                number: 77,
+                state: 'open',
+                draft: false,
+                checks: 'passing',
+                checksRevision: 'b'.repeat(40),
+                polledAt: START,
+              }
+            : options.pr === 'open'
+              ? { number: 77, state: 'open' }
+              : { number: 77, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' },
         ];
   const history =
     options.sentBack === true
@@ -240,6 +299,52 @@ describe('a ferret that finished and never said so', () => {
       should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
     });
   }
+});
+
+describe('a builder that waits for its merge', () => {
+  it('should be asked once and stopped, and its lead told once, when its one PR is ready, green and its work pushed', async () => {
+    // Arrange
+    const w = world({ pr: 'ready', work: 'clean' });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(await questions(w)).have.length(1);
+    should(w.ferrets.stops).eql([
+      { ferret: 'f1', how: 'polite', reason: 'done: its PR #77 is ready and waits for its merge, no reply in 10 min' },
+    ]);
+    should(
+      (await w.typedTo('boss')).filter(text => text.includes('its PR #77 is ready and waits for its merge')),
+    ).have.length(1);
+  });
+
+  it('should be left alone while a commit of its work is not pushed', async () => {
+    // Arrange
+    const w = world({ pr: 'ready', work: 'ahead' });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(await questions(w)).eql([]);
+    should(w.ferrets.stops).eql([]);
+  });
+
+  it('should be left alone when Ferrets cannot say where its work stands', async () => {
+    // Arrange
+    const w = world({ pr: 'ready' });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(await questions(w)).eql([]);
+    should(w.ferrets.stops).eql([]);
+  });
 });
 
 describe('a reviewer that never stops', () => {

@@ -47,6 +47,7 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   reviewer: false,
   waiting: false,
   finished: false,
+  pushed: true,
   idleSince: IDLE_SINCE,
   liveHelpers: 0,
   pending: 'none',
@@ -54,6 +55,13 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   task: task(),
   ...overrides,
 });
+
+/** A builder whose one PR is open, ready, green at its head, and whose task is in Review. */
+const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'][number]> = {}): DoneFerret =>
+  ferret({
+    task: task({ prs: [{ number: 12, state: 'open', draft: false, checksAtHead: true, ...pr }] }),
+    ...overrides,
+  });
 
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   ferret({ reviewer: true, task: task({ id: 'F2', prs: [], docLinked: true }), ...overrides });
@@ -142,7 +150,74 @@ describe('doneVerdict: the task evidence', () => {
       should(doneVerdict(subject, NOW)).have.property('refuse');
   });
 
+  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in Review', () => {
+    // Assert
+    should(doneVerdict(waiting(), NOW)).eql({
+      suspect: { key: 'F1:ready:12', text: 'its PR #12 is ready and waits for its merge' },
+    });
+  });
+
   const refused: readonly (readonly [string, DoneFerret])[] = [
+    ['a ready PR with work that is not pushed, or could not be read', waiting({ pushed: false })],
+    ['a draft PR', waiting({}, { draft: true })],
+    ['a PR whose draft state is not known', waiting({}, { draft: undefined })],
+    ['a PR whose checks are not passing at its head', waiting({}, { checksAtHead: false })],
+    ['a PR whose checks have no head to belong to', waiting({}, { checksAtHead: undefined })],
+    [
+      'a ready PR on a task that is not in Review',
+      waiting({
+        task: task({ category: 'active', prs: [{ number: 12, state: 'open', draft: false, checksAtHead: true }] }),
+      }),
+    ],
+    [
+      'two open PRs',
+      waiting({
+        task: task({
+          prs: [
+            { number: 12, state: 'open', draft: false, checksAtHead: true },
+            { number: 13, state: 'open', draft: false, checksAtHead: true },
+          ],
+        }),
+      }),
+    ],
+    [
+      'a ready PR beside a closed one',
+      waiting({
+        task: task({
+          prs: [
+            { number: 12, state: 'open', draft: false, checksAtHead: true },
+            { number: 9, state: 'closed' },
+          ],
+        }),
+      }),
+    ],
+    [
+      'a ready PR beside one of unknown state',
+      waiting({
+        task: task({
+          prs: [
+            { number: 12, state: 'open', draft: false, checksAtHead: true },
+            { number: 9, state: 'unknown' },
+          ],
+        }),
+      }),
+    ],
+    [
+      'a ready PR on a task whose history was not read in full',
+      waiting({
+        task: task({ complete: false, prs: [{ number: 12, state: 'open', draft: false, checksAtHead: true }] }),
+      }),
+    ],
+    [
+      'a reviewer whose task links a ready PR and no review',
+      reviewer({
+        task: task({
+          id: 'F2',
+          docLinked: false,
+          prs: [{ number: 12, state: 'open', draft: false, checksAtHead: true }],
+        }),
+      }),
+    ],
     [
       'a merge from before the task was last sent back',
       ferret({ task: task({ sentBackAtMs: NOW - 30 * 60_000, category: 'active' }) }),
@@ -264,6 +339,25 @@ describe('decideDone: no episode', () => {
       do: 'ask',
       episode: { phase: 'asking', launch: 'pane-1', handle: 'pane-1', key: 'F1:pr:12', idleAt: Date.parse(IDLE_SINCE) },
     });
+  });
+
+  it('should ask a builder that waits for its merge, once, the same way', () => {
+    // Assert
+    should(decideDone(waiting(), undefined, NOW, MAY)).containDeep({
+      do: 'ask',
+      episode: { phase: 'asking', key: 'F1:ready:12' },
+    });
+  });
+
+  it('should ask a builder that waits for its merge nothing when its work is not pushed', () => {
+    // Assert
+    should(decideDone(waiting({ pushed: false }), undefined, NOW, MAY)).eql({ do: 'none' });
+  });
+
+  it('should stop a builder that waits for its merge when the question was asked, ten minutes passed and it is still pushed', () => {
+    // Assert
+    should(decideDone(waiting(), episode({ key: 'F1:ready:12' }), NOW, MAY)).containDeep({ do: 'stop' });
+    should(decideDone(waiting({ pushed: false }), episode({ key: 'F1:ready:12' }), NOW, MAY)).eql({ do: 'none' });
   });
 
   it('should ask a reviewer in Review with a document linked the same way', () => {
