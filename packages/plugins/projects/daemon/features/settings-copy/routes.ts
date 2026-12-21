@@ -74,8 +74,8 @@ export const proposalPutRoute =
   };
 
 /**
- * `DELETE /v1/projects/:id/settings-proposal?receivedAt=`: the owner applied or discarded the proposal received at that
- * instant (the revision they reviewed). It is dropped only if it is still the one held: a newer proposal that arrived while
+ * `DELETE /v1/projects/:id/settings-proposal?revision=`: the owner applied or discarded the proposal with that revision (the one
+ * they reviewed). It is dropped only if it is still the one held: a newer proposal that arrived while
  * they were reading stays, and the answer is that proposal. A repeat answers the same.
  */
 export const proposalClearRoute =
@@ -83,9 +83,9 @@ export const proposalClearRoute =
   async call => {
     const id = idOf(call.params.get('id'));
     if ((await registry.find(id)) === undefined) throw new ApiError(404, `no project ${id}`, 'not-found');
-    const reviewed = SettingsProposalSchema.shape.receivedAt.safeParse(queryValue(call.request, 'receivedAt'));
+    const reviewed = SettingsProposalSchema.shape.revision.safeParse(queryValue(call.request, 'revision'));
     if (!reviewed.success)
-      throw new ApiError(400, 'name the proposal you reviewed with ?receivedAt=', 'invalid_reviewed_proposal');
+      throw new ApiError(400, 'name the proposal you reviewed with ?revision=', 'invalid_reviewed_proposal');
     if (await proposals.clear(id, reviewed.data)) await audit(call, deps, PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT, id);
     return jsonResponse({ proposal: (await proposals.get(id)) ?? null });
   };

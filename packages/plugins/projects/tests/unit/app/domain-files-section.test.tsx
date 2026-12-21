@@ -422,6 +422,7 @@ describe('the Settings screen', () => {
     const proposal = {
       from: 'laptop',
       receivedAt: '2026-12-18T10:00:00.000Z',
+      revision: '11111111-1111-4111-8111-111111111111',
       files: [{ collection: 'loop-projects', text: 'review:\n  rounds: 2\n' }],
     };
     const runtime = {

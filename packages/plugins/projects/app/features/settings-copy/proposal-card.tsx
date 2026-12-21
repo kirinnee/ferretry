@@ -87,11 +87,12 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
     setAct({ phase: 'working' });
     try {
       const results = await applyProposal(client, projectId, waiting.proposal, waiting.current);
+      // The writes have settled: the screen reads its panels again now, whether or not the clean-up below succeeds.
+      onApplied?.();
       const applied = results.every(result => result.outcome !== 'refused');
       // Only the proposal that was reviewed is dropped: a newer one that arrived while the owner read it stays, and is drawn next.
-      const newer = applied ? await clearProposal(client, projectId, waiting.proposal.receivedAt) : null;
+      const newer = applied ? await clearProposal(client, projectId, waiting.proposal.revision) : null;
       setAct({ phase: 'done', results });
-      onApplied?.();
       if (applied) {
         if (newer === null) setWaiting(null);
         else await load();
@@ -104,7 +105,7 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
     if (waiting === null) return;
     setAct({ phase: 'working' });
     try {
-      const newer = await clearProposal(client, projectId, waiting.proposal.receivedAt);
+      const newer = await clearProposal(client, projectId, waiting.proposal.revision);
       if (newer === null) {
         setWaiting(null);
         setAct({ phase: 'discarded' });

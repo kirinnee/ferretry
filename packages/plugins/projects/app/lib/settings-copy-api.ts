@@ -63,17 +63,17 @@ export const readProposal = async (client: ProjectsClient, projectId: string): P
 
 /**
  * Discards the proposal the owner reviewed (also what follows a full apply): the daemon drops it only if it is still the one
- * received at `reviewedAt`, and answers what it holds now, so a newer proposal that arrived meanwhile is kept and returned.
+ * with revision `reviewed`, and answers what it holds now, so a newer proposal that arrived meanwhile is kept and returned.
  */
 export const clearProposal = async (
   client: ProjectsClient,
   projectId: string,
-  reviewedAt: SettingsProposal['receivedAt'],
+  reviewed: SettingsProposal['revision'],
 ): Promise<SettingsProposal | null> =>
   SettingsProposalAnswerSchema.parse(
     await client.call('DELETE /v1/projects/:id/settings-proposal', {
       params: { id: projectId },
-      query: { receivedAt: reviewedAt },
+      query: { revision: reviewed },
     }),
   ).proposal;
 
