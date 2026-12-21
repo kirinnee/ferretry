@@ -339,6 +339,7 @@ good, the Board gives it a **quick path**:
    on a merge whatever the checks say (a merge with no done recorded builds the task only when green).
    **Watch-off trade-off:** when the Board's GitHub watch is OFF (`github.watch: false`), nothing will ever resolve a PR that
    was just linked and never polled, so such a PR holds no done: `fy signal done` finishes the quick task at once, as before.
+   The done reaches the Board through Ferrets' `ferret.done` hook (observe), which Ferrets tells once per launch, when `signal done` newly retires the ferret (a repeat delivery is a replay and tells nobody; a new launch can finish again); with the Board off nothing hears it.
    A PR already polled `open` still holds it.
    **An open dependency holds the done the same way**: the done is recorded (`work.doneSignalledAt`) and the task is never built or
    done while a dependency is open, so no downstream wait is freed early. A recorded done finishes only when BOTH holds clear (no

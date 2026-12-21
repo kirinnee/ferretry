@@ -2,11 +2,11 @@ import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2'
 import {
   FerretIdSchema,
   type FerretsApi,
-  type FerretStartedPayload,
   PERSON_ORIGIN,
   type StartDecideInput,
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
+import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
 import { ProjectIdSchema, type ProjectId } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -79,7 +79,7 @@ import {
   type TranscriptEvent,
 } from './lib/board/index.ts';
 import type { ArchivedBoards } from './lib/board/archived.ts';
-import { admitNamedTask, ferretStartedTask } from './lib/board/start-hooks.ts';
+import { admitNamedTask } from './lib/board/start-hooks.ts';
 import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
@@ -193,7 +193,9 @@ export interface BoardWorld {
   /** `start.decide` (Ferrets), awaited BEFORE any launch: a start naming a task is refused here when it cannot be handed over. */
   readonly startDecide: (input: StartDecideInput) => Promise<HookDecision>;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
-  readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
+  readonly ferretStarted: FerretLife['ferretStarted'];
+  /** `ferret.done` (Ferrets): the done is recorded on the ferret's task. Never rejects. */
+  readonly ferretDone: FerretLife['ferretDone'];
 }
 
 /**
@@ -556,6 +558,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     bin: 'fy',
   });
+  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log);
+
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
    * replay finds the task already past that question and moves nothing.
@@ -736,7 +740,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       askLinks.invalidate();
     },
     startDecide: async input => await admitNamedTask(ferretTasks, input),
-    ferretStarted: async started =>
-      await ferretStartedTask({ tasks: ferretTasks, ferrets, diagnostics, info: m => kernel.log.info(m) }, started),
+    ferretStarted,
+    ferretDone,
   };
 };
