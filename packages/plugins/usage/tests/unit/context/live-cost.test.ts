@@ -26,8 +26,9 @@ const foldOf = (agoSeconds: readonly number[], model = 'sonnet-x', login = 'logi
   return fold;
 };
 
-const read = (fold: FerretFold): SessionSpend => ({
-  status: 'read',
+const read = (fold: FerretFold, status: 'read' | 'partial' = 'read', note?: string): SessionSpend => ({
+  status,
+  ...(note === undefined ? {} : { note }),
   turns: fold.totals.turns,
   calls: fold.totals.calls,
   inputTokens: 0,
@@ -172,7 +173,7 @@ describe('the rolling cost of live sessions', () => {
   test('a read that holds priced calls so far counts them, and still says it is partial (a floor)', () => {
     // Arrange
     const fold = foldOf([60]);
-    const partial: SessionSpend = { ...read(fold), status: 'partial', note: 'Read 40% of its transcript so far.' };
+    const partial = read(fold, 'partial', 'Read 40% of its transcript so far.');
 
     // Act
     const cost = buildLiveCost(input([ferret('lead')], { lead: fold }, { spend: new Map([['lead', partial]]) }));
