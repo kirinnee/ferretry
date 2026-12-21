@@ -32,6 +32,51 @@ function ports(
 const what = { name: 'ssh', trustedWith: 'an SSH key' };
 
 describe('which ssh runs with a key', () => {
+  for (const name of ['ssh-agent', 'ssh-keygen']) {
+    test.each(['missing', 'lookup throws', 'binding throws', 'unbound'])(
+      `${name} retries an initially failed %s on the next approval`,
+      async failure => {
+        const w = ports({ found: `/usr/bin/${name}` });
+        let installed = false;
+        let lookups = 0;
+        const locate = programLocator(
+          { name, trustedWith: 'a private key' },
+          {
+            ...w.ports,
+            which: async () => {
+              lookups++;
+              if (!installed && failure === 'lookup throws') throw new Error('lookup failed');
+              return !installed && failure === 'missing' ? undefined : `/usr/bin/${name}`;
+            },
+            bindProgram: async program => {
+              if (!installed && failure === 'binding throws') throw new Error('binding failed');
+              return !installed && failure === 'unbound' ? undefined : await w.ports.bindProgram(program);
+            },
+          },
+        );
+        await expect(locate()).rejects.toMatchObject({ status: 403 });
+        installed = true;
+        expect((await locate()).program).toBe(`/usr/bin/${name}`);
+        expect((await locate()).program).toBe(`/usr/bin/${name}`);
+        expect(lookups).toBe(2);
+      },
+    );
+  }
+
+  test('concurrent initial refusals share one lookup and leave the next approval free to retry', async () => {
+    const w = ports();
+    let lookups = 0;
+    const locate = programLocator(what, {
+      ...w.ports,
+      which: async () => (++lookups === 1 ? undefined : '/usr/bin/ssh'),
+    });
+    const refused = await Promise.allSettled([locate(), locate()]);
+    expect(refused.map(answer => answer.status)).toEqual(['rejected', 'rejected']);
+    expect(lookups).toBe(1);
+    expect((await locate()).program).toBe('/usr/bin/ssh');
+    expect(lookups).toBe(2);
+  });
+
   test.each(['ssh-agent', 'ssh-keygen'])(
     '%s refuses an executable the kernel cannot bind before it receives a key',
     async name => {
