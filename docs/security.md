@@ -180,6 +180,15 @@ inside the app (a poisoned deploy, or a bug), it would have **full access on eve
 unlocked**, until each unlock ends — even after you close and reopen the page. It still can't copy the
 keys or add a device.
 
+## Public registry guests
+
+Anyone with a public registry's link can read and install its non-code items, without a code or sign-in.
+A guest session reaches only that registry's guest routes. It cannot reach the machine's main routes,
+member passkeys or other registries. Private and unknown registries give the same refusal. The guest
+lease ends after fifteen minutes and cannot renew; opening again checks that the registry is still public.
+Turning public off closes live guest sessions. Copies already taken stay. The relay sees the same
+fingerprint, IP addresses, timing and sizes as for a pairing link, never what the guest reads.
+
 ## Plugins from a daemon
 
 A machine can serve the client half of a plugin you added to it; the app runs it in a sealed frame that reaches only that machine's own plugin routes. The app's signed-release check does not cover it: it is trusted because the machine signed it and you approved it. Declared in full on one page: [Plugins from a daemon](security/plugins-from-a-daemon.md).
