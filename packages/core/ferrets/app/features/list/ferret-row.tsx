@@ -13,24 +13,24 @@
 
 import { PanelSlot } from '@ferretry/app';
 import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
-import { type ReactNode, useContext, useRef, useState } from 'react';
+import { type ReactNode, useContext, useRef, useState, memo } from 'react';
 import {
   FERRET_LIST_ROW_MARK_SLOT,
   type FerretListRowMarkSlotProps,
   type FerretNeedsYou,
-  type FerretSummary,
+  type ListedFerret,
 } from '../../../contract/index.ts';
 import { ferretTitles } from '../../lib/ferret-title.ts';
 import { StatusMark } from '../../lib/status-mark.tsx';
 import { RouteLink } from '../../ui.ts';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { OutdatedMark } from '../restart-outdated/outdated-mark.tsx';
-import { ferretDirectory, isPinned, isStopped } from './list-model.ts';
+import { ferretDirectory, isPinned, isStopped, linkLine } from './list-model.ts';
 import { useRowContextGesture } from './row-context-gesture.ts';
 import { RowMenuContext, type RowMenuTrigger } from './row-menu-context.ts';
 
 export interface FerretRowProps {
-  readonly ferret: FerretSummary;
+  readonly ferret: ListedFerret;
   readonly daemon: string;
   readonly active: boolean;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
@@ -49,7 +49,7 @@ export interface FerretRowProps {
 /** What a count badge says aloud: "3 open Inbox items". */
 const waitingWords = (count: number): string => `${count} open Inbox ${count === 1 ? 'item' : 'items'}`;
 
-export function FerretRow({
+function FerretRowView({
   ferret,
   daemon,
   active,
@@ -79,12 +79,13 @@ export function FerretRow({
     });
   // Right-click, the Menu key, Shift+F10 and a held finger all open the same menu; `undefined` (no provider) leaves the
   // browser's own context menu and every key alone.
-  const gesture = useRowContextGesture<FerretSummary>(
+  const gesture = useRowContextGesture<ListedFerret>(
     openMenu === undefined ? undefined : (_ferret, x, y, by) => ask(x, y, by),
     ferret,
     setPressing,
   );
   const pinned = isPinned(ferret);
+  const unreachable = linkLine(ferret, Date.now());
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
       <RouteLink
@@ -117,6 +118,11 @@ export function FerretRow({
           {needsYou === undefined || needsYou.ask === '' ? null : (
             <span className="fy-sbar__sub fy-sbar__ask" data-sbar-ask="">
               {needsYou.ask}
+            </span>
+          )}
+          {unreachable === undefined ? null : (
+            <span className="fy-sbar__sub" data-sbar-link-line="">
+              {unreachable}
             </span>
           )}
           {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
@@ -187,3 +193,27 @@ export function FerretRow({
     </li>
   );
 }
+
+/**
+ * Whether a row would draw what it drew: the ferret (the SAME object while its values are the same: `stableRows`), where it
+ * stands, what waits on the owner, and the branch. The functions it is handed are made anew on every render of the list and
+ * do the same thing each time, so only whether there is one is compared. A parent row (it holds its sub-ferrets' rows as
+ * children) always draws again: its children are made anew too.
+ */
+export function sameRow(before: FerretRowProps, after: FerretRowProps): boolean {
+  return (
+    before.children === undefined &&
+    after.children === undefined &&
+    before.ferret === after.ferret &&
+    before.daemon === after.daemon &&
+    before.active === after.active &&
+    before.needsYou === after.needsYou &&
+    before.overlayKey === after.overlayKey &&
+    (before.onPin === undefined) === (after.onPin === undefined) &&
+    (before.onNavigate === undefined) === (after.onNavigate === undefined) &&
+    before.branch?.count === after.branch?.count &&
+    before.branch?.open === after.branch?.open
+  );
+}
+
+export const FerretRow = memo(FerretRowView, sameRow);

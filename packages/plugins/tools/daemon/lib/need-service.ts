@@ -47,7 +47,8 @@ export class ToolNeedService {
     const project = folder === undefined ? undefined : await projectOfFolder(this.deps.projects, folder);
     if (project === undefined)
       return { refused: 'this ferret works in no registered project, and tools are installed per project' };
-    const found = await this.deps.packages.read(request.tool);
+    const entry = this.deps.installs.all().get(project.id)?.tools[request.tool];
+    const found = await this.deps.packages.read(request.tool, entry?.packageRevision);
     if (found === undefined)
       return {
         refused: `no tool ${request.tool} is known on this machine, so nothing can be installed: the owner adds it first (\`fy tool add <package folder> --project <project> --as <name>\`). \`fy tool ls\` lists the tools added`,
@@ -69,7 +70,7 @@ export class ToolNeedService {
       need = {
         ...asked,
         about: [...installLines(found.package), ...aboutLines(found.package)],
-        install: installApproval(found.package, await this.deps.packages.skill(request.tool)),
+        install: installApproval(found.package, await this.deps.packages.skill(request.tool, entry?.packageRevision)),
       };
     }
     const raised = await this.deps.asks.raise(need);

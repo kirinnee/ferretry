@@ -306,7 +306,7 @@ export class WardenLivenessMonitor {
       // A launch announced since the last look: the clock began then, not at this look.
       const folded = launchMs === undefined ? looked : { ...looked, anchorAt: new Date(launchMs).toISOString() };
       const lagged = late ? { ...folded, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : folded;
-      // Silence starts at the later of its last sign of life and the end of the last outage: the pick-up comes first.
+      // Silence starts at the later of its last sign of life and the end of the last outage: nothing is due the moment the network is back.
       const anchored =
         floorMs !== undefined && floorMs > Date.parse(lagged.anchorAt)
           ? { ...lagged, anchorAt: new Date(floorMs).toISOString() }

@@ -52,13 +52,19 @@ test('with several machines none is home until the person picks one, and None un
   view = await mountWith(s.model);
   expect(view.container.textContent).toContain('None chosen');
   expect((view.container.querySelector('[role="switch"]') as HTMLButtonElement).disabled).toBe(true);
-  const radios = [...view.container.querySelectorAll('input[type="radio"]')] as HTMLInputElement[];
-  expect(radios).toHaveLength(3);
-  await interact(() => radios[2]?.click());
+  // A list (one button that opens options), not a row of buttons that grows with the machine names.
+  expect(view.container.querySelector('[role="radiogroup"]')).toBeNull();
+  const current = view;
+  const pick = async (label: string): Promise<void> => {
+    await interact(() => (current.container.querySelector('[data-select-box]') as HTMLButtonElement).click());
+    const options = [...document.querySelectorAll('[role="option"]')] as HTMLElement[];
+    expect(options.map(option => option.textContent)).toEqual(['None', 'Work Mac', 'Home Linux']);
+    await interact(() => options.find(option => option.textContent === label)?.click());
+  };
+  await pick('Home Linux');
   expect(s.home.get()).toBe('b');
   expect(view.container.textContent).toContain('Home Linux may add an overlay or a layout');
-  const again = [...view.container.querySelectorAll('input[type="radio"]')] as HTMLInputElement[];
-  await interact(() => again[0]?.click());
+  await pick('None');
   expect(s.home.get()).toBeUndefined();
 });
 

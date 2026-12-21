@@ -144,3 +144,16 @@ describe('the host tools check', () => {
     expect(read('onboarding:host-tools', { tools: 'x' })).toMatchObject({ kind: 'unreadable' });
   });
 });
+
+describe('the MCP servers check', () => {
+  const list = (...from: string[]) => ({ candidates: from.map(where => ({ from: where })) });
+
+  test.each([
+    [list(), 'found', 'No MCP server here is waiting to be added.'],
+    [list('added', 'repo'), 'found', 'An MCP server is added.'],
+    [list('added', 'added'), 'found', '2 MCP servers are added.'],
+    [list('repo', 'ferret'), 'missing', 'MCP servers were found and none is added yet.'],
+  ])('%o is %s', (answer, kind, line) => {
+    expect(read('onboarding:mcp', answer)).toMatchObject({ kind, line });
+  });
+});

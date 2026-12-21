@@ -59,7 +59,7 @@ describe('the notice about Codex trusting Ferretry’s hooks', () => {
     should(w.raised).have.length(1);
     const [ask] = w.raised;
     should(ask?.ref).equal('warden:hooks-trust:work');
-    should(ask?.members).eql(['work']);
+    should(ask?.members).eql(['work|2026-12-21']);
     should(ask?.request.howToResolve).match(/press 2/u);
     should(ask?.request.notice).be.true();
     should(w.asked()).eql(['work|2026-12-21']);

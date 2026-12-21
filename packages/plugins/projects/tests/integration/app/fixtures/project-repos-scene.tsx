@@ -12,6 +12,11 @@ import { PROJECT, scripted } from '../../../unit/app/support/client.ts';
 import { projectPageRoutes } from './project-page-routes.ts';
 
 const params = new URLSearchParams(window.location.search);
+// The page draws the tab its address names (`?tab=`); this scene is about the more tab, so it opens there.
+if (!params.has('tab')) {
+  params.set('tab', 'more');
+  window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
+}
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const count = Number(params.get('repos') ?? '2');
 const clone = params.get('clone') ?? 'ok';

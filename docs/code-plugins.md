@@ -293,6 +293,25 @@ grants on every call. An added plugin never carries it: its calls stay under its
 `plugin.approved`, `plugin.rejected`, `plugin.removed` (each route's own record) and `plugin.parked` (written by Plugin Host)
 are in [audit.md](audit.md): plugin ids only, never source.
 
+## Hooks: where they are shown today
+
+A plugin may register menu rows and text changes for any target the contract names. The app draws them only where a call site exists;
+a registration for any other target is accepted and shown nowhere, and Settings › Plugins says so on that plugin's row ("not shown
+anywhere yet"). `packages/app/src/hooks/wired.ts` is the one list.
+
+| Hook            | Target                                                 | Shown today | Where                                                                              |
+| --------------- | ------------------------------------------------------ | ----------- | ---------------------------------------------------------------------------------- |
+| menu row        | `ferret`                                               | yes         | the ferret's Actions menu and its row menu, under the app's "From plugins" heading |
+| menu row        | `task`, `ask`, `page`, `terminal`, `project`, `daemon` | no          | no menu of that kind exists yet                                                    |
+| text change     | `ferret-message`                                       | yes         | the prose of a finished assistant message that has been on screen                  |
+| text change     | `agenda-text`                                          | yes         | a notice's description (open or closed), no other kind of ask                      |
+| text change     | `terminal-output`                                      | no          | needs its own design (the terminal draws coloured runs)                            |
+| overlay, layout | home machine only                                      | yes         | see the home machine contract                                                      |
+
+A plugin's text change never changes what is stored or copied (a copy of the drawing puts the original on the clipboard), is never
+applied to approval text, never reaches code, a link's address or a part (`fy-render` included), and is never run on a message still
+arriving or on a row nobody has scrolled to. A message or notice a plugin changed carries ONE line under its prose, drawn by the app ("Changed by notes", "Changed by notes and emoji", "Changed by notes and 2 more"), never inside a sentence; it is named only for a plugin that really changed a run, is not part of copied text, and takes no room while nothing changed.
+
 ## Declared gaps
 
 - **A same-user program can change scope limits through systemd at any time.** The cap protects against a runaway plugin, not an attacker already running as the same user; that needs a root-owned scope, which Ferretry does not install.

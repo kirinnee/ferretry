@@ -54,6 +54,17 @@ describe('a ferret row title', () => {
 });
 
 describe('the row menu seam', () => {
+  it('a ferret on a machine that cannot be reached says since when, quietly; one that can be reached says nothing', async () => {
+    const there = ferretSummary('a', {
+      link: { show: 'unreachable', since: '2020-01-02T03:04:00.000Z', held: 2 } as FerretSummary['link'],
+    });
+    expect((await draw(there)).querySelector('[data-sbar-link-line]')?.textContent).toMatch(
+      /^Unreachable since .*· 2 sends wait$/u,
+    );
+    await mounted?.unmount();
+    expect((await draw(ferretSummary('b'))).querySelector('[data-sbar-link-line]')).toBeNull();
+  });
+
   it('without a provider the row draws no ⋯ and leaves the browser’s right-click alone', async () => {
     const row = await draw(ferretSummary('a'));
     expect(row.hasAttribute('aria-haspopup')).toBe(false);

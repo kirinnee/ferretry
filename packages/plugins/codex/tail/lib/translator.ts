@@ -47,7 +47,7 @@ function fromRollout(
   input: Extract<TranslatorInput<never>['input'], { source: 'transcript' }>,
   cursor: string | undefined,
 ): TranslatorOutput {
-  const file = fileFingerprint(input.file);
+  const file = fileFingerprint(input.identity === undefined ? input.file : `${input.file}\0${input.identity}`);
   const held = decodeCursor(cursor);
   // The reader must continue exactly where it stopped, in the same file. Anything else means bytes were left out
   // (another rollout, a file written over from the start, a jump forward): said as a gap, never silently.
@@ -75,7 +75,7 @@ function fromRollout(
       skipped += 1;
       continue;
     }
-    const read = interpretLine(parsed, input.from + line.offset, context);
+    const read = interpretLine(parsed, input.from + line.offset, context, file);
     if (read === undefined) continue;
     context = read.context;
     records.push(...read.records);

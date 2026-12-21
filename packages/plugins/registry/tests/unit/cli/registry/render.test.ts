@@ -231,3 +231,9 @@ describe('rendering the versions of an item', () => {
     should(text).containEql('v3 · ' + AT + ' · 30 bytes\n    third');
   });
 });
+
+it('should keep non-document line breaks visibly on the same terminal line', () => {
+  const input = preview({ review: [{ label: 'Note', text: 'one\ntwo', document: false }] });
+  should(renderPreview(input)).containEql('Note: one⟨U+000A⟩two');
+  should(input.review[0]?.text).equal('one\ntwo');
+});
