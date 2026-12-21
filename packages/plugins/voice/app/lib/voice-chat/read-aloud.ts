@@ -45,6 +45,8 @@ interface ReadOptions {
   readonly restarts?: boolean;
   /** The longest the reading runs, in seconds; null for no limit. Absent: one minute. */
   readonly maxSeconds?: number | null;
+  /** Voice mode: only a `<voice>` block of the markdown is said; a reply with none says nothing. */
+  readonly voiceOnly?: boolean;
 }
 
 export interface ReadAloudDeps {
@@ -166,6 +168,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
       const rate = clampSpeechRate(options.rate ?? deps.rate?.() ?? DEFAULT_SPEECH_RATE);
       const reading = speakableSegments(markdown, {
         maxCharacters: readingCapForSeconds(rate, options.maxSeconds === undefined ? 60 : options.maxSeconds),
+        ...(options.voiceOnly === true ? { voiceOnly: true } : {}),
       });
       const segments = reading.segments.map(segment => segment.text);
       if (segments.length === 0) {

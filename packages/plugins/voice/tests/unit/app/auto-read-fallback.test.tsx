@@ -31,7 +31,8 @@ const ferret = (text: string, id = 'a1'): PickerRow => ({ id, kind: 'assistant',
 
 interface Page {
   readonly rows: readonly PickerRow[];
-  readonly turn: 'working' | 'your-turn';
+  readonly turn: 'working' | 'your-turn' | 'needs-input';
+  readonly question?: { readonly questions: readonly { readonly question: string }[] };
   readonly at: number;
   readonly active?: boolean;
 }
@@ -114,7 +115,7 @@ function rig(options: { attachMachine?: boolean; sink?: 'takes' | 'refuses' | 'n
       unsaid: lines.unsaid,
       turn: page.turn,
       turnStateAt: iso(page.at),
-      question: null,
+      question: page.question ?? null,
       sends: [],
     } satisfies AutoReadInput);
     return null;
@@ -186,4 +187,29 @@ test('sequential live failures do not hush the first machine fallback', async ()
   const queued = r.machine.spoken.filter(line => r.machine.pending.includes(line.id));
   expect(queued.map(line => line.text).join(' ')).toContain('Do not deploy');
   expect(r.machine.spoken.at(-1)?.text).toBe('The database check failed.');
+});
+
+test('a reply with no <voice> block is never spoken in voice mode: not by the live lines, not by the reading at the turn end (review 4015, round 1)', async () => {
+  const r = rig({ sink: 'real', attachMachine: true });
+  mounted = await mount(r.tree(START));
+  const ask = person('u1');
+  const result = ferret('Everything is fine. The build passed and nothing else needs your attention.');
+  await mounted.render(r.tree({ rows: [person('u0'), ask, result], turn: 'working', at: 1_000 }));
+  await mounted.render(r.tree({ rows: [person('u0'), ask, result], turn: 'your-turn', at: 10_000 }));
+  await settle();
+  expect(r.synth.spoken).toHaveLength(0);
+  expect(r.machine.spoken).toHaveLength(0);
+});
+
+test('a question the ferret waits on is spoken in voice mode only when it is inside a <voice> block (review 4015, round 1)', async () => {
+  const r = rig({ sink: 'real', attachMachine: true });
+  mounted = await mount(r.tree(START));
+  const ask = person('u1');
+  const asking = ferret('Which branch should I deploy?');
+  const question = { questions: [{ question: 'Which branch should I deploy?' }] };
+  await mounted.render(r.tree({ rows: [person('u0'), ask, asking], turn: 'working', at: 1_000 }));
+  await mounted.render(r.tree({ rows: [person('u0'), ask, asking], turn: 'needs-input', at: 10_000, question }));
+  await settle();
+  expect(r.synth.spoken).toHaveLength(0);
+  expect(r.machine.spoken).toHaveLength(0);
 });

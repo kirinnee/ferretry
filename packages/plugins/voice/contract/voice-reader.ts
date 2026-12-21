@@ -238,7 +238,8 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       );
       // A reply that was already on screen when voice mode came on: its first lines are history, and its plain text is never read.
       const underway = (pick.rows ?? []).some(row => past.has(rowKey(row)));
-      if (lines.length === 0) return underway ? '' : pick.markdown;
+      // Voice mode speaks NOTHING that is not inside a `<voice>` block: a reply with none says nothing at the turn's end either.
+      if (lines.length === 0) return '';
       const owed = lines.filter(line => !said.has(line.id) && !isHistory(line.id));
       const pending = lines.filter(line => said.get(line.id) === 'pending').map(line => line.id);
       waiting = again !== undefined && pending.length > 0 ? { ids: new Set(pending), again } : undefined;

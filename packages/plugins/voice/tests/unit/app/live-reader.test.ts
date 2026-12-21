@@ -174,10 +174,10 @@ describe('what the end-of-turn reading still has to say', () => {
   /** The reply the reading picked: one row, `a1`, whose lines are `a1#0` and `a1#1`. */
   const pick = (markdown: string, id = 'a1') => ({ markdown, rows: [{ id, text: markdown }] });
 
-  test('text nothing of which was said live is read as it stands', () => {
+  test('voice mode speaks nothing that is not inside a <voice> block: a reply with none says nothing at the turn end (review 4015, round 1)', () => {
     const reader = createLiveReader();
     expect(reader.unsaid(pick(text))).toBe(text);
-    expect(reader.unsaid(pick('No spoken lines here.'))).toBe('No spoken lines here.');
+    expect(reader.unsaid(pick('No spoken lines here.'))).toBe('');
     expect(reader.unsaid(pick(''))).toBe('');
   });
 
@@ -413,14 +413,24 @@ describe('a growing reply draft and the message that covers it (docs/reply-strea
     expect(reading).toBe('');
   });
 
-  test('the answer that never closed a line is still said once at turn end', () => {
+  test('a final answer whose block never closed is still said once at turn end; one with no block says nothing', () => {
     const reader = createLiveReader();
     reader.observe([person('u0')], LIVE);
     const ask = person('u1');
-    const text = 'The whole answer, written without a tag.';
+    const text = '<voice>The whole answer, written without a closing tag.';
     expect(hand(reader, reader.observe([person('u0'), ask, draft(text)], LIVE)).lines).toEqual([]);
     reader.observe([person('u0'), ask, covering(text)], LIVE);
     expect(reader.unsaid({ markdown: text, rows: [{ id: 'a9', speechId: 'draft:d1', text }] })).toBe(text);
+    // The reply with no <voice> block at all: voice mode speaks nothing that is not inside one (review 4015, round 1).
+    const plain = createLiveReader();
+    plain.observe([person('u0')], LIVE);
+    plain.observe([person('u0'), ask, covering('Plain words, no tag.')], LIVE);
+    expect(
+      plain.unsaid({
+        markdown: 'Plain words, no tag.',
+        rows: [{ id: 'a9', speechId: 'draft:d1', text: 'Plain words, no tag.' }],
+      }),
+    ).toBe('');
   });
 
   test('the unclosed block of the final message is the rest said at turn end, after the lines already spoken', () => {

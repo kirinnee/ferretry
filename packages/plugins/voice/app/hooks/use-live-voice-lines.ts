@@ -140,8 +140,9 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     if (active && !visible) latest.current.sink()?.quiet();
   }, [active, visible]);
 
-  const unsaid = useRef(
-    (pick: ReplyWords, again?: () => void): string => reader.current?.unsaid(pick, again) ?? pick.markdown,
+  // Voice mode off: this is the person's own Auto-read, which reads the reply whole (a reply with no `<voice>` block included).
+  const unsaid = useRef((pick: ReplyWords, again?: () => void): string =>
+    latest.current.active ? (reader.current?.unsaid(pick, again) ?? pick.markdown) : pick.markdown,
   );
   return { unsaid: unsaid.current };
 }
