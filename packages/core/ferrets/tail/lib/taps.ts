@@ -225,7 +225,6 @@ export function createTap(deps: TapDeps): Tap {
       });
       deps.onIngest();
       if (result.ok || deps.runtime.position(target) !== before) fromHere = undefined;
-      const reached = deps.runtime.position(target);
       if (!result.ok) {
         state = failed(result.error);
         return;
