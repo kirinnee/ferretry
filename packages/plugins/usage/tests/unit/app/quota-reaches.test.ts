@@ -24,10 +24,14 @@ describe('quotaChip', () => {
     expect(quotaChip({ fiveHourPercent: 10, weeklyPercent: 49 }, 50)).toBeNull();
     expect(quotaChip(null, 50)).toBeNull();
   });
-  it('keeps only the windows that reach it, so the chip names what is running out', () => {
+  it('names the ONE window that is running out most, so the chip stays tiny and of known width', () => {
     expect(quotaChip({ fiveHourPercent: 72, weeklyPercent: 31 }, 50)).toMatchObject({ fiveHourPercent: 72 });
     expect(quotaChip({ fiveHourPercent: 72, weeklyPercent: 31 }, 50)?.weeklyPercent).toBeUndefined();
     expect(quotaChip({ fiveHourPercent: 2, weeklyPercent: 88 }, 50)?.fiveHourPercent).toBeUndefined();
+    expect(quotaChip({ fiveHourPercent: 2, weeklyPercent: 88 }, 50)?.weeklyPercent).toBe(88);
+    // both high: the higher one, the 5-hour window on a tie
+    expect(quotaChip({ fiveHourPercent: 72, weeklyPercent: 88 }, 50)).toMatchObject({ weeklyPercent: 88 });
+    expect(quotaChip({ fiveHourPercent: 90, weeklyPercent: 90 }, 50)).toMatchObject({ fiveHourPercent: 90 });
   });
   it('keeps an at-limit or signed-out account whole', () => {
     expect(quotaChip({ atLimit: true, fiveHourPercent: 100 }, 50)).toMatchObject({ atLimit: true });

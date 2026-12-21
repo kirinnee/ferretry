@@ -91,112 +91,119 @@ export function FerretRow({
   const suffix = folderSuffix(ferret, groupPath);
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
-      <RouteLink
-        aria-current={active ? 'page' : undefined}
-        aria-haspopup={openMenu === undefined ? undefined : 'menu'}
-        className="fy-sbar__session"
-        data-sbar-branch={branch === undefined ? undefined : ''}
-        data-sbar-needs-you={needsYou === undefined ? undefined : ''}
-        data-sbar-pinned={isPinned(ferret) ? '' : undefined}
-        data-sbar-pressing={pressing ? '' : undefined}
-        data-sbar-session={ferret.id}
-        data-sbar-stopped={isStopped(ferret) ? '' : undefined}
-        {...gesture}
-        ref={link}
-        title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
-        to={ferretChatHref(daemon, ferret.id)}
-        {...(onNavigate === undefined ? {} : { onNavigate })}
-      >
-        <StatusMark ferret={ferret} />
-        <span className="fy-sbar__title">
-          <span className="fy-sbar__name">{title}</span>
-          {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
-              slashes reading left to right inside it. Drawn only when it is not the group's own folder. */}
-          {suffix === null ? null : (
-            <span className="fy-sbar__dir" data-sbar-dir="" title={ferret.folder}>
-              <bdi>{suffix}</bdi>
-            </span>
-          )}
-          {needsYou === undefined ? null : (
-            <span aria-label={waitingWords(needsYou.count)} className="fy-sbar__unread" data-sbar-unread="" role="img">
-              {needsYou.count}
-            </span>
-          )}
-          {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
-              tooltip), the open item itself is in the Inbox. */}
-          {needsYou === undefined || needsYou.ask === '' ? null : (
-            <span
-              aria-label={`Waiting on you: ${needsYou.ask}`}
-              className="fy-sbar__ask-mark"
-              data-sbar-ask=""
-              role="img"
-              title={needsYou.ask}
-            >
-              <CircleHelp aria-hidden="true" size={14} />
-            </span>
-          )}
-          <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
-          {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
-              `minPercent` (a tiny chip when a window runs high); below it the number lives in the info pane. */}
-          {ferret.runtime === undefined ? null : (
-            <span className="fy-sbar__marks" data-sbar-marks="">
-              <PanelSlot
-                daemon={daemon}
-                props={
-                  {
-                    ferret: ferret.id,
-                    runtime: ferret.runtime,
-                    minPercent: QUOTA_CHIP_FROM_PERCENT,
-                    ...(ferret.login === undefined ? {} : { login: ferret.login }),
-                  } satisfies FerretListRowMarkSlotProps
-                }
-                slot={FERRET_LIST_ROW_MARK_SLOT}
-                subject={ferret.id}
-              />
-            </span>
-          )}
-        </span>
-      </RouteLink>
-      {branch === undefined ? null : (
-        <button
-          aria-expanded={branch.open}
-          aria-label={`${branch.open ? 'Hide' : 'Show'} ${branch.count} sub-${branch.count === 1 ? 'ferret' : 'ferrets'} of ${title}`}
-          className="fy-sbar__branch"
-          data-sbar-branch-toggle=""
-          onClick={branch.toggle}
-          type="button"
+      <div className="fy-sbar__line">
+        <RouteLink
+          aria-current={active ? 'page' : undefined}
+          aria-haspopup={openMenu === undefined ? undefined : 'menu'}
+          className="fy-sbar__session"
+          data-sbar-branch={branch === undefined ? undefined : ''}
+          data-sbar-needs-you={needsYou === undefined ? undefined : ''}
+          data-sbar-pinned={isPinned(ferret) ? '' : undefined}
+          data-sbar-pressing={pressing ? '' : undefined}
+          data-sbar-session={ferret.id}
+          data-sbar-stopped={isStopped(ferret) ? '' : undefined}
+          {...gesture}
+          ref={link}
+          title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
+          to={ferretChatHref(daemon, ferret.id)}
+          {...(onNavigate === undefined ? {} : { onNavigate })}
         >
-          {branch.open ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}
-          <span>{branch.count}</span>
-        </button>
-      )}
-      {onPin === undefined ? null : (
-        <button
-          aria-label={`${pinned ? 'Unpin' : 'Pin'} ${title}`}
-          aria-pressed={pinned}
-          className="fy-sbar__pin"
-          data-sbar-pin=""
-          onClick={() => onPin(!pinned)}
-          type="button"
-        >
-          <Pin aria-hidden="true" size={14} />
-        </button>
-      )}
-      {openMenu === undefined ? null : (
-        <button
-          aria-haspopup="menu"
-          aria-label={`Actions for ${title}`}
-          className="fy-sbar__more"
-          data-sbar-more=""
-          onClick={event => {
-            const box = event.currentTarget.getBoundingClientRect();
-            ask(box.left, box.bottom, 'mouse');
-          }}
-          type="button"
-        >
-          ⋯
-        </button>
-      )}
+          <StatusMark ferret={ferret} />
+          <span className="fy-sbar__title">
+            <span className="fy-sbar__name">{title}</span>
+            {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
+                slashes reading left to right inside it. Drawn only when it is not the group's own folder. */}
+            {suffix === null ? null : (
+              <span className="fy-sbar__dir" data-sbar-dir="" title={ferret.folder}>
+                <bdi>{suffix}</bdi>
+              </span>
+            )}
+            {needsYou === undefined ? null : (
+              <span
+                aria-label={waitingWords(needsYou.count)}
+                className="fy-sbar__unread"
+                data-sbar-unread=""
+                role="img"
+              >
+                {needsYou.count}
+              </span>
+            )}
+            {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
+                tooltip), the open item itself is in the Inbox. */}
+            {needsYou === undefined || needsYou.ask === '' ? null : (
+              <span
+                aria-label={`Waiting on you: ${needsYou.ask}`}
+                className="fy-sbar__ask-mark"
+                data-sbar-ask=""
+                role="img"
+                title={needsYou.ask}
+              >
+                <CircleHelp aria-hidden="true" size={14} />
+              </span>
+            )}
+            <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
+            {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
+                `minPercent` (a tiny chip when a window runs high); below it the number lives in the info pane. */}
+            {ferret.runtime === undefined ? null : (
+              <span className="fy-sbar__marks" data-sbar-marks="">
+                <PanelSlot
+                  daemon={daemon}
+                  props={
+                    {
+                      ferret: ferret.id,
+                      runtime: ferret.runtime,
+                      minPercent: QUOTA_CHIP_FROM_PERCENT,
+                      ...(ferret.login === undefined ? {} : { login: ferret.login }),
+                    } satisfies FerretListRowMarkSlotProps
+                  }
+                  slot={FERRET_LIST_ROW_MARK_SLOT}
+                  subject={ferret.id}
+                />
+              </span>
+            )}
+          </span>
+        </RouteLink>
+        {branch === undefined ? null : (
+          <button
+            aria-expanded={branch.open}
+            aria-label={`${branch.open ? 'Hide' : 'Show'} ${branch.count} sub-${branch.count === 1 ? 'ferret' : 'ferrets'} of ${title}`}
+            className="fy-sbar__branch"
+            data-sbar-branch-toggle=""
+            onClick={branch.toggle}
+            type="button"
+          >
+            {branch.open ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}
+            <span>{branch.count}</span>
+          </button>
+        )}
+        {onPin === undefined ? null : (
+          <button
+            aria-label={`${pinned ? 'Unpin' : 'Pin'} ${title}`}
+            aria-pressed={pinned}
+            className="fy-sbar__pin"
+            data-sbar-pin=""
+            onClick={() => onPin(!pinned)}
+            type="button"
+          >
+            <Pin aria-hidden="true" size={14} />
+          </button>
+        )}
+        {openMenu === undefined ? null : (
+          <button
+            aria-haspopup="menu"
+            aria-label={`Actions for ${title}`}
+            className="fy-sbar__more"
+            data-sbar-more=""
+            onClick={event => {
+              const box = event.currentTarget.getBoundingClientRect();
+              ask(box.left, box.bottom, 'mouse');
+            }}
+            type="button"
+          >
+            ⋯
+          </button>
+        )}
+      </div>
       {branch?.open === true && children !== undefined ? <ul className="fy-sbar__children">{children}</ul> : null}
     </li>
   );

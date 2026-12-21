@@ -5,11 +5,15 @@
  * (the ⋯ wears a "5"), and the `ferrets.list-row-mark` slot holding the real quota readout behind the Usage plugin's own rule.
  *
  *   ?theme=<family>-<mode>
+ *   ?worst=1   the worst row there is: a pinned parent with three open sub-ferrets, a Needs-you count and its question, the
+ *              outdated mark and both quota windows high (and a long title); use it in a 320px phone's drawer
+ *   ?width=<css width> the drawer's width
  */
 import { deviceControls } from '@ferretry/app';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { WithSlotPanels } from '@ferretry/app/testing/settings-shell';
 import { createRoot } from 'react-dom/client';
+import { RowMenuContext } from '../../../../app/features/list/row-menu-context.ts';
 import { FerretListBody } from '../../../../app/features/list/ferret-list.tsx';
 import '../../../../app/features/list/ferret-list.css';
 import '../../../../app/features/restart-outdated/restart-outdated.css';
@@ -35,17 +39,29 @@ const ferret = (id: string, title: string, folder: string, login: string) => ({
   stateAt: '2026-11-14T09:30:00.000Z',
   outdated: { sections: ['settings'] },
 });
-const FERRETS = [
-  ferret('f-1', 'Fix the stuck sign-in', HOME, 'low'),
-  ferret('f-2', 'Release train', HOME, 'low'),
-  ferret('f-3', 'Queue tab two sections', `${HOME}/.worktrees/queue-tab`, 'high'),
-  ferret('f-4', 'A very long task name that must give way to the marks at the end of its one line', HOME, 'high'),
-  ferret('f-5', 'Docs sweep', HOME, 'low'),
+const worst = params.get('worst') === '1';
+// All pinned, so the parent and its sub-ferrets sit together in the Pinned group and nest (and every pin button is drawn).
+const pinned = { pinnedAt: '2026-11-14T09:00:00.000Z' };
+const WORST = [
+  { ...ferret('p', 'A parent ferret with a long task name', HOME, 'both'), ...pinned },
+  { ...ferret('c1', 'First sub-ferret', HOME, 'low'), ...pinned, parent: 'p' },
+  { ...ferret('c2', 'Second sub-ferret', HOME, 'low'), ...pinned, parent: 'p' },
+  { ...ferret('c3', 'Third sub-ferret', HOME, 'low'), ...pinned, parent: 'p' },
 ];
+const FERRETS = worst
+  ? WORST
+  : [
+      ferret('f-1', 'Fix the stuck sign-in', HOME, 'low'),
+      ferret('f-2', 'Release train', HOME, 'low'),
+      ferret('f-3', 'Queue tab two sections', `${HOME}/.worktrees/queue-tab`, 'high'),
+      ferret('f-4', 'A very long task name that must give way to the marks at the end of its one line', HOME, 'high'),
+      ferret('f-5', 'Docs sweep', HOME, 'low'),
+    ];
 const client = { call: (async () => FERRETS) as never };
 const QUOTA: Record<string, { fiveHourPercent: number; weeklyPercent: number }> = {
   low: { fiveHourPercent: 0, weeklyPercent: 0 },
   high: { fiveHourPercent: 72, weeklyPercent: 31 },
+  both: { fiveHourPercent: 72, weeklyPercent: 88 },
 };
 
 // Core never imports a plugin: this stands in for Usage's `QuotaPanel` with the same rule (nothing below `minPercent`; its own
@@ -59,12 +75,14 @@ const slots = {
       id: 'quota',
       view: (props: Record<string, unknown>) => {
         const quota = QUOTA[String(props.login)] ?? null;
-        const min = typeof props.minPercent === 'number' ? props.minPercent : 0;
         if (quota === null || (typeof props.minPercent === 'number' && !reaches(quota, props.minPercent))) return null;
         return (
           <span className="mono inline-flex shrink-0 items-center gap-1 text-meta" data-quota-mark="">
-            {quota.fiveHourPercent >= min ? <span>5h {quota.fiveHourPercent}%</span> : null}
-            {quota.weeklyPercent >= min ? <span>wk {quota.weeklyPercent}%</span> : null}
+            {quota.fiveHourPercent >= quota.weeklyPercent ? (
+              <span>5h {quota.fiveHourPercent}%</span>
+            ) : (
+              <span>wk {quota.weeklyPercent}%</span>
+            )}
           </span>
         );
       },
@@ -89,9 +107,15 @@ const scope = {
       folder === HOME || folder.startsWith(`${HOME}/`) ? { key: HOME, name: 'nitroso' } : null,
   },
 };
-const needing = new Map([
-  ['f-2', { count: 2, latestAt: '2026-11-14T09:30:00.000Z', ask: 'Which branch should this go on?' }],
-]);
+const waits = (count: number, ask: string) => ({ count, latestAt: '2026-11-14T09:30:00.000Z', ask });
+const needing = new Map(
+  worst
+    ? [
+        ['p', waits(3, 'Which branch should this go on?')],
+        ['c1', waits(1, '')],
+      ]
+    : [['f-2', waits(2, 'Which branch should this go on?')]],
+);
 const screens = [{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }];
 window.history.pushState(null, '', '/d/alpha/ferrets');
 
@@ -110,7 +134,9 @@ createRoot(document.getElementById('root') as HTMLElement).render(
           borderRight: '1px solid var(--border)',
         }}
       >
-        <FerretListBody client={client} needing={needing as never} scope={scope as never} />
+        <RowMenuContext value={() => undefined}>
+          <FerretListBody client={client} needing={needing as never} scope={scope as never} />
+        </RowMenuContext>
       </aside>
     </WithSlotPanels>
   </RouterProvider>,

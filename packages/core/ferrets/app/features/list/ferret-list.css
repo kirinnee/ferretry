@@ -311,44 +311,32 @@
     transition: none;
   }
 }
-/* The ⋯ button is drawn only where the host provides a row menu; always on a coarse pointer, on hover elsewhere. */
-.fy-sbar__more {
-  position: absolute;
-  top: 50%;
-  right: var(--gap-xs);
-  transform: translateY(-50%);
-  min-width: var(--target-min);
-  min-height: var(--target-min);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--muted);
-  opacity: 0;
+/* THE ROW'S LINE AND ITS CONTROLS. A row is its LINE (the link and the three buttons that sit at its right edge) and, under it, its
+   sub-ferrets' list. The buttons are positioned against the LINE, never the whole row, so a parent's buttons can never cover a child's
+   row, and a hover on the line (not on a child) reveals them. Each control that is drawn takes one SLOT from the right edge, in
+   the order ⋯, pin, chevron; the link reserves exactly those slots, so the title and its marks (count, question, outdated, usage)
+   always end before the controls begin and nothing is drawn under one. A slot is 24px + a step on a desktop pointer, the touch floor
+   on a phone. */
+.fy-sbar__line {
+  --sbar-slot: calc(var(--target-min) + var(--gap-xs));
+  --sbar-more: 0;
+  --sbar-pin: 0;
+  --sbar-branch: 0;
+  position: relative;
 }
-.fy-sbar__row:hover > .fy-sbar__more,
-.fy-sbar__more:focus-visible {
-  opacity: 1;
+.fy-sbar__line:has(> .fy-sbar__more) {
+  --sbar-more: 1;
 }
-@media (pointer: coarse) {
-  .fy-sbar__session {
-    min-height: var(--target-floor, 44px);
-  }
-  .fy-sbar__more {
-    min-width: var(--target-floor, 44px);
-    min-height: var(--target-floor, 44px);
-    top: 0;
-    right: 0;
-    transform: none;
-    opacity: 1;
-  }
+.fy-sbar__line:has(> .fy-sbar__pin) {
+  --sbar-pin: 1;
 }
-
-/* SUB-FERRETS, THE PIN BUTTON AND DENSITY. */
-/* A ferret with sub-ferrets: its chevron and count sit at the row's right edge, always drawn; the ⋯ and pin buttons
-   hover over the title to its left. The sub-ferrets are an indented list under the row. */
-.fy-sbar__session[data-sbar-branch] {
-  padding-right: calc(var(--target-min) + var(--gap-sm));
+.fy-sbar__line:has(> .fy-sbar__branch) {
+  --sbar-branch: 1;
 }
+.fy-sbar__line > .fy-sbar__session {
+  padding-right: calc(var(--sbar-slot) * (var(--sbar-more) + var(--sbar-pin) + var(--sbar-branch)) + var(--gap-xs));
+}
+.fy-sbar__more,
 .fy-sbar__branch,
 .fy-sbar__pin {
   position: absolute;
@@ -356,22 +344,37 @@
   display: inline-flex;
   min-width: var(--target-min);
   min-height: var(--target-min);
-  transform: translateY(-50%);
   align-items: center;
   justify-content: center;
   gap: 2px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted);
   font-size: var(--text-2xs);
+  transform: translateY(-50%);
 }
-.fy-sbar__branch {
+.fy-sbar__more {
   right: var(--gap-xs);
 }
 .fy-sbar__pin {
-  right: calc(var(--target-min) + var(--gap-sm));
+  right: calc(var(--sbar-slot) * var(--sbar-more) + var(--gap-xs));
+}
+.fy-sbar__branch {
+  right: calc(var(--sbar-slot) * (var(--sbar-more) + var(--sbar-pin)) + var(--gap-xs));
+}
+/* The ⋯ and the pin are drawn on hover (and always on a coarse pointer; a pinned ferret's pin always). */
+.fy-sbar__more,
+.fy-sbar__pin {
   opacity: 0;
+}
+.fy-sbar__line:hover > .fy-sbar__more,
+.fy-sbar__line:hover > .fy-sbar__pin,
+.fy-sbar__more:focus-visible,
+.fy-sbar__pin:focus-visible,
+.fy-sbar__pin[aria-pressed='true'] {
+  opacity: 1;
 }
 .fy-sbar__pin[aria-pressed='true'] {
   color: var(--accent);
@@ -380,17 +383,18 @@
 .fy-sbar__pin[aria-pressed='true'] svg {
   fill: currentColor;
 }
-.fy-sbar__row:hover > .fy-sbar__pin,
-.fy-sbar__pin:focus-visible,
-.fy-sbar__pin[aria-pressed='true'] {
-  opacity: 1;
-}
-/* Beats `.fy-sbar__list ul` (no padding), which would flatten the nesting. The hover rules above use `>` so a parent's
-   hover reveals its own buttons, never its sub-ferrets'. */
+/* Beats `.fy-sbar__list ul` (no padding), which would flatten the nesting. */
 .fy-sbar__list .fy-sbar__children {
   padding: 0 0 0 14px;
 }
 @media (pointer: coarse) {
+  .fy-sbar__line {
+    --sbar-slot: var(--target-floor, 44px);
+  }
+  .fy-sbar__session {
+    min-height: var(--target-floor, 44px);
+  }
+  .fy-sbar__more,
   .fy-sbar__branch,
   .fy-sbar__pin {
     min-width: var(--target-floor, 44px);
@@ -398,41 +402,45 @@
     top: 0;
     transform: none;
   }
-  .fy-sbar__branch {
+  .fy-sbar__more {
     right: 0;
   }
   .fy-sbar__pin {
-    right: var(--target-floor, 44px);
+    right: calc(var(--sbar-slot) * var(--sbar-more));
     opacity: 1;
   }
-  .fy-sbar__session[data-sbar-branch] {
-    padding-right: var(--target-floor, 44px);
+  .fy-sbar__more {
+    opacity: 1;
   }
-  /* THE TRAILING BUTTONS SIT BESIDE THE TITLE, NEVER OVER IT. Each one the row draws (the chevron, the pin, the ⋯) takes
-     one 44px slot from the right edge, in that order from the left, and the title keeps clear of all of them: a long
-     title ends in its own ellipsis before the pin, and the ⋯ is no longer hidden under the text. */
-  .fy-sbar__row {
-    --sbar-more: 0;
-    --sbar-pin: 0;
-    --sbar-branch: 0;
+  .fy-sbar__branch {
+    right: calc(var(--sbar-slot) * (var(--sbar-more) + var(--sbar-pin)));
   }
-  .fy-sbar__row:has(> .fy-sbar__more) {
-    --sbar-more: 1;
+  .fy-sbar__line > .fy-sbar__session {
+    padding-right: calc(var(--sbar-slot) * (var(--sbar-more) + var(--sbar-pin) + var(--sbar-branch)) + var(--gap-xs));
   }
-  .fy-sbar__row:has(> .fy-sbar__pin) {
-    --sbar-pin: 1;
+}
+/* WHAT FITS ON THE TITLE LINE. The line is a size container: the title keeps a readable minimum, and the optional marks give way
+   to it in order of worth: the folder name, then the usage chip (the full figures are in the ferret's own view), then the
+   question icon (the count beside it says the same). The count and the outdated mark are small and always stay. */
+.fy-sbar__title {
+  container-type: inline-size;
+}
+.fy-sbar__name {
+  min-width: min(6ch, 100%);
+}
+@container (max-width: 240px) {
+  .fy-sbar__dir {
+    display: none;
   }
-  .fy-sbar__row:has(> .fy-sbar__branch) {
-    --sbar-branch: 1;
+}
+@container (max-width: 175px) {
+  .fy-sbar__marks {
+    display: none;
   }
-  .fy-sbar__row > .fy-sbar__session {
-    padding-right: calc(var(--target-floor, 44px) * (var(--sbar-more) + var(--sbar-pin) + var(--sbar-branch)) + 4px);
-  }
-  .fy-sbar__row > .fy-sbar__pin {
-    right: calc(var(--target-floor, 44px) * var(--sbar-more));
-  }
-  .fy-sbar__row > .fy-sbar__branch {
-    right: calc(var(--target-floor, 44px) * (var(--sbar-more) + var(--sbar-pin)));
+}
+@container (max-width: 130px) {
+  .fy-sbar__ask-mark {
+    display: none;
   }
 }
 /* DENSITY (the device's `density`): full is the list as drawn above. Compact drops the folder and the marks (the title,

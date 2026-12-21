@@ -83,19 +83,20 @@ export function quotaReaches(quota: Quota | null | undefined, minPercent: number
 }
 
 /**
- * The quota a list row's chip draws at `minPercent`: only the windows that reach it ("5h 72%", not "5h 72% · wk 3%"), so the chip
- * stays tiny and names what is actually running out. `null` when nothing reaches it (`quotaReaches`).
+ * The quota a list row's chip draws at `minPercent`: the ONE window that is running out most ("5h 72%", not "5h 72% · wk 88%"), so the
+ * chip stays tiny and its width is known (the 5-hour window on a tie). `null` when nothing reaches it (`quotaReaches`).
  */
 export function quotaChip(quota: Quota | null | undefined, minPercent: number): Quota | null {
   if (!quota || !quotaReaches(quota, minPercent)) return null;
-  const keep = (percent: number | undefined): number | undefined =>
-    percent !== undefined && percent >= minPercent ? percent : undefined;
-  const five = keep(quota.fiveHourPercent);
-  const week = keep(quota.weeklyPercent);
+  const five = quota.fiveHourPercent ?? -1;
+  const week = quota.weeklyPercent ?? -1;
+  // At limit or signed out with no figure reaching it: the readout's own sentence ("at limit", "quota auth!") stands alone.
+  const fiveWins = five >= week;
   return {
     ...quota,
-    ...(five === undefined ? { fiveHourPercent: undefined, fiveHourResetAt: undefined } : {}),
-    ...(week === undefined ? { weeklyPercent: undefined, weeklyResetAt: undefined } : {}),
+    ...(fiveWins
+      ? { weeklyPercent: undefined, weeklyResetAt: undefined }
+      : { fiveHourPercent: undefined, fiveHourResetAt: undefined }),
   };
 }
 

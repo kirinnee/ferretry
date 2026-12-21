@@ -104,9 +104,9 @@ describe('the compact ferret list', () => {
             dir: row.querySelector('[data-sbar-dir]')?.textContent ?? null,
             chip: row.querySelector('[data-quota-mark]')?.textContent ?? null,
             // the vertical centre of each thing on the title line: all within a few px of one another
-            centres: [
-              ...row.querySelectorAll('.fy-sbar__name, [data-sbar-dir], [data-quota-mark], [data-sbar-unread]'),
-            ].map(node => (box(node).top + box(node).bottom) / 2),
+            centres: [...row.querySelectorAll('.fy-sbar__name, [data-sbar-dir], [data-quota-mark], [data-sbar-unread]')]
+              .filter(node => node.getClientRects().length > 0)
+              .map(node => (box(node).top + box(node).bottom) / 2),
           }));
           const badge = box(document.querySelector('[data-sbar-options-badge]') as Element);
           const list = document.querySelector('.fy-sbar__ferrets') as Element;
@@ -129,8 +129,9 @@ describe('the compact ferret list', () => {
         // At 390 as at 1280 the suffix is its whole folder name and the title still has room to read.
         const worktree = read.rows[2];
         expect(worktree?.dirCut, 'the folder name is not cut to a stub').toBe(false);
-        expect(worktree?.dirWidth ?? 0, 'the suffix has the room of its name').toBeGreaterThanOrEqual(40);
-        expect(worktree?.nameWidth ?? 0, 'the title keeps room to read').toBeGreaterThanOrEqual(60);
+        // Either it is whole (its folder name) or it is not drawn at all: never a stub. (A phone's controls take more of the line.)
+        expect(worktree?.dirWidth === 0 || (worktree?.dirWidth ?? 0) >= 40, 'the suffix is whole or hidden').toBe(true);
+        expect(worktree?.nameWidth ?? 0, 'the title keeps room to read').toBeGreaterThanOrEqual(50);
         // The path: only the worktree differs from its group (`nitroso`).
         expect(read.rows.map(row => row.dir)).toEqual([null, null, 'queue-tab', null, null]);
         // The chip: only the 72% login (f-3, f-4); the 0% ones show none.
@@ -141,6 +142,96 @@ describe('the compact ferret list', () => {
         expect(read.badge.left).toBeGreaterThanOrEqual(read.drawer.left);
         expect(read.badge.top, 'badge inside the panel at the top').toBeGreaterThanOrEqual(read.drawer.top);
         expect(read.badge.right).toBeLessThanOrEqual(read.listRight + 0.5);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+// THE WORST ROW (review of 4017): a pinned parent with three open sub-ferrets, a Needs-you count and its question, the outdated
+// mark and both quota windows high, in a 320px phone's drawer (a 266px row) and in a 280px desktop drawer.
+const WORST = [
+  { name: '320-light', width: 320, height: 700, phone: true, scheme: 'light', drawer: '' },
+  { name: '320-dark', width: 320, height: 700, phone: true, scheme: 'dark', drawer: '' },
+  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light', drawer: '&width=280px' },
+] as const;
+
+describe('the worst row', () => {
+  for (const variant of WORST) {
+    it(`${variant.name}: the controls stay on their own line, nothing overlaps them, the title keeps room`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: variant.width, height: variant.height },
+        deviceScaleFactor: variant.phone ? 2 : 1,
+        hasTouch: variant.phone,
+        isMobile: variant.phone,
+        colorScheme: variant.scheme,
+      });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&worst=1${variant.drawer}`);
+        await tab.waitForSelector('[data-sbar-session="c3"]');
+        // A fine pointer shows pin and ⋯ on hover: hover the parent so every control is drawn.
+        if (!variant.phone) await tab.hover('[data-sbar-session="p"]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `worst-${variant.name}-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const box = (node: Element) => {
+            const at = node.getBoundingClientRect();
+            return {
+              left: at.left,
+              right: at.right,
+              top: at.top,
+              bottom: at.bottom,
+              width: at.width,
+              height: at.height,
+            };
+          };
+          const parent = document.querySelector('[data-sbar-session="p"]') as Element;
+          const li = parent.closest('li') as Element;
+          const controls = [
+            ...li.querySelectorAll(
+              ':scope > [data-sbar-branch-toggle], :scope > [data-sbar-pin], :scope > [data-sbar-more]',
+            ),
+            ...li.querySelectorAll(':scope > .fy-sbar__line > button'),
+          ].map(box);
+          const marks = [...parent.querySelectorAll('.fy-sbar__title > *:not(.fy-sbar__name)')]
+            .filter(node => getComputedStyle(node).display !== 'none' && box(node).width > 0)
+            .map(box);
+          const quota = parent.querySelector('[data-quota-mark]');
+          return {
+            link: box(parent),
+            children: ['c1', 'c2', 'c3'].map(id =>
+              box(document.querySelector(`[data-sbar-session="${id}"]`) as Element),
+            ),
+            controls,
+            marks,
+            quotaShown:
+              quota !== null &&
+              getComputedStyle(quota.parentElement as Element).display !== 'none' &&
+              box(quota).width > 0,
+            name: box(parent.querySelector('.fy-sbar__name') as Element),
+          };
+        });
+        if (!asserting) return;
+        const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a): boolean =>
+          a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+        expect(read.controls.length, 'the chevron, the pin and ⋯ are drawn').toBe(3);
+        for (const control of read.controls) {
+          // (1) on the parent's OWN line, never over a sub-ferret's row
+          expect(control.top, 'a control starts inside the parent’s line').toBeGreaterThanOrEqual(read.link.top - 0.5);
+          expect(control.bottom, 'a control ends inside the parent’s line').toBeLessThanOrEqual(read.link.bottom + 0.5);
+          for (const child of read.children)
+            expect(overlaps(control, child), 'a control covers a sub-ferret row').toBe(false);
+          // (2) nothing the title line draws (count, question, outdated, quota) sits under a control
+          for (const mark of read.marks)
+            expect(overlaps(control, mark), `a mark sits under a control ${JSON.stringify({ control, mark })}`).toBe(
+              false,
+            );
+        }
+        // (3) the title stays readable; the quota gives way before it does
+        expect(read.name.width, 'the title keeps a readable width').toBeGreaterThanOrEqual(50);
       } finally {
         await context.close();
       }
