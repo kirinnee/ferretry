@@ -34,6 +34,36 @@ test('the real Gate audits names only and publishes a names-only other-device no
   }
 });
 
+test('the real Gate audits a scoped secret reveal by its full name and scope', async () => {
+  const host = await testHost({ plugins: [gate] });
+  try {
+    const values = host.provided(GatePort).ownerValues;
+    if (values === undefined) throw new Error('owner value port missing');
+    const target = {
+      kind: 'secret' as const,
+      name: 'DEPLOY_TOKEN',
+      scope: 'project' as const,
+      scopeId: 'docs-project',
+    };
+    await values.record('phone', target, 'succeeded');
+    const records = (host.state('gate').files.get('audit.jsonl') ?? '')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      event: 'secrets.revealed',
+      actor: { kind: 'device', deviceId: 'phone' },
+      subject: 'DEPLOY_TOKEN',
+      outcome: 'succeeded',
+      detail: { act: 'reveal-value', ...target },
+    });
+    expect(Object.keys(records[0].detail).sort()).toEqual(['act', 'kind', 'name', 'scope', 'scopeId']);
+  } finally {
+    await host.stop();
+  }
+});
+
 test('the real Gate shares reveal limits across devices and restores them after a daemon restart', async () => {
   const host = await testHost({ plugins: [gate] });
   let restarted: Awaited<ReturnType<typeof testHost>> | undefined;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { AUDIT, CONFIGURE, NARROW_CONFIGURE, SKIP_READ, USE } from '../../contract/index.ts';
-import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { CAPABILITIES, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import manifest from '../../manifest.ts';
 
 const routes = manifest.actions.routes;
@@ -8,8 +8,20 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes and the archive and unarchive routes", () => {
-    expect(routes).toHaveLength(65);
+  test("declares today's account, rule, secure-copy, phone-approval and owner disclosure routes", () => {
+    expect(routes).toHaveLength(67);
+  });
+  test('owner reveal and export are person-only no-store reads under fleet configure, audited by their holders', () => {
+    for (const key of ['POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export']) {
+      const read = routes.find(entry => entry.key === key);
+      expect(read).toMatchObject({
+        minimum: 'operator',
+        caller: 'person',
+        noStore: true,
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure' },
+      });
+      expect(read?.audit).toHaveProperty('skip');
+    }
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
@@ -35,6 +47,8 @@ describe('accounts manifest', () => {
     const login = routes.filter(
       entry =>
         entry.key.includes(' /v1/accounts') &&
+        entry.key !== 'POST /v1/accounts/:id/reveal' &&
+        entry.key !== 'POST /v1/accounts/export' &&
         !entry.key.includes('/sign-in-rules/') &&
         !entry.key.includes('/switch/stage'),
     );
