@@ -517,7 +517,7 @@ function ciWaitReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'ci_
     return {
       kind: 'ci_wait',
       ferret,
-      happened: `The pull request ${why.pr} of ${ferret.name} conflicts with its base, so CI never started, and ${ferret.name} is stopped.`,
+      happened: `The pull request ${why.pr} of ${ferret.name} conflicts with its base, and no CI run has been seen for its head, and ${ferret.name} is stopped.`,
       why: 'CI does not run on a pull request that conflicts with its base. The Warden told nobody else and changed nothing.',
       ...(why.base === undefined ? {} : { fromGithub: `base ${githubText(why.base)}` }),
       options: [

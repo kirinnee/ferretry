@@ -65,6 +65,7 @@ interface LeadPayload {
   readonly status?: string;
   readonly diedAt?: string;
   readonly still?: LeadStill;
+  readonly sendId?: string;
 }
 
 /** The durable delivery attempt/receipt for an incident. */
@@ -104,7 +105,8 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
       ) &&
       typeof p.unresolved === 'boolean' &&
       (p.from === undefined || typeof p.from === 'string') &&
-      (p.still === undefined || isStill(p.still))
+      (p.still === undefined || isStill(p.still)) &&
+      (p.sendId === undefined || typeof p.sendId === 'string')
         ? (p as unknown as LeadPayload)
         : undefined;
     memory[key] = {
@@ -160,6 +162,8 @@ export type LeadStill =
       readonly sha: string;
       /** The stopped builder that held it. */
       readonly holder: string;
+      /** The base branch the report quoted: a live base that differs drops it. */
+      readonly base?: string;
     };
 
 const isStill = (value: unknown): value is LeadStill =>
@@ -171,7 +175,10 @@ const isStill = (value: unknown): value is LeadStill =>
   typeof value.sha === 'string' &&
   (value.kind === 'base'
     ? typeof value.base === 'string' && typeof value.check === 'string'
-    : value.kind === 'conflict' && Number.isSafeInteger(value.pr) && typeof value.holder === 'string');
+    : value.kind === 'conflict' &&
+      Number.isSafeInteger(value.pr) &&
+      typeof value.holder === 'string' &&
+      (value.base === undefined || typeof value.base === 'string'));
 
 /** What a service asks the teller to say. */
 export interface LeadRequest {
@@ -187,6 +194,8 @@ export interface LeadRequest {
   readonly supersedesOwnerItem?: string;
   /** Checked at delivery, every attempt: not true (or not readable) then, the report is dropped and never sent. */
   readonly still?: LeadStill;
+  /** The Mailbox id to send under, when the cause already has one (another route told the same episode): else one from the cause key. */
+  readonly sendId?: string;
 }
 
 /** The quiet notice the owner gets when no ferret leads this one. */
@@ -369,6 +378,7 @@ export class WardenLeadTeller {
         sourceRef: `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey).slice(0, 40)}`,
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
         ...(request.still === undefined ? {} : { still: request.still }),
+        ...(request.sendId === undefined ? {} : { sendId: request.sendId }),
         anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
@@ -568,7 +578,7 @@ export class WardenLeadTeller {
         return 'unsent';
       }
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
-      const sendId = leadSendId(key, lead);
+      const sendId = payload.sendId ?? leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);
       if (
         await sendToLead(this.ports, {

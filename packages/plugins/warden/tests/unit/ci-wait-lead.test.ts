@@ -153,7 +153,7 @@ describe('what a lead is told about CI', () => {
       why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7' },
     });
     should(named.happened).equal(
-      'The pull request https://github.com/o/r/pull/7 of wren conflicts with its base, so CI never started, and wren is stopped.',
+      'The pull request https://github.com/o/r/pull/7 of wren conflicts with its base, and no CI run has been seen for its head, and wren is stopped.',
     );
     should(named.fromGithub).equal('base "main"');
     should(unnamed.fromGithub).be.undefined();
@@ -228,6 +228,19 @@ describe('a CI report that must still be true when it is delivered', () => {
     should(t.records()[0]?.payload?.still).eql(STILL);
   });
 
+  it('should send under the id the request names, and the one from its key when it names none', async () => {
+    const named = teller([view('child', 'boss'), view('boss')], false, true);
+    await named.tell(base({ sendId: 'warden-ci-episode' }));
+    await named.reconcile();
+    should(named.nudges.map(sent => sent.sendId)).eql(['warden-ci-episode']);
+    should(named.records()[0]?.payload?.sendId).equal('warden-ci-episode');
+
+    const plain = teller([view('child', 'boss'), view('boss')], false, true);
+    await plain.tell(base());
+    await plain.reconcile();
+    should(plain.nudges[0]?.sendId).match(/^warden-lead-[0-9a-f]{64}$/u);
+  });
+
   it('should be dropped, never sent and never put on the owner list, when the base is green, unreadable or not asked at delivery', async () => {
     for (const still of [false, 'throws', 'none'] as const) {
       const t = teller([view('child', 'boss'), view('boss')], false, still);
@@ -275,6 +288,10 @@ describe('a CI report that must still be true when it is delivered', () => {
     });
     should(parseLeadToldMemory(record(STILL)).k?.payload?.still).eql(STILL);
     should(parseLeadToldMemory(record(CONFLICT)).k?.payload?.still).eql(CONFLICT);
+    should(parseLeadToldMemory(record({ ...CONFLICT, base: 'main' })).k?.payload?.still).eql({
+      ...CONFLICT,
+      base: 'main',
+    });
     for (const damaged of [
       'x',
       { ...STILL, project: 1 },
@@ -287,7 +304,16 @@ describe('a CI report that must still be true when it is delivered', () => {
       { ...STILL, kind: 'other' },
       { ...CONFLICT, pr: 1.5 },
       { ...CONFLICT, holder: 1 },
+      { ...CONFLICT, base: 1 },
     ])
       should(parseLeadToldMemory(record(damaged)).k?.payload).be.undefined();
+    const named = record(STILL);
+    should(
+      parseLeadToldMemory({ k: { ...named.k, payload: { ...named.k.payload, sendId: 'warden-ci-x' } } }).k?.payload
+        ?.sendId,
+    ).equal('warden-ci-x');
+    should(
+      parseLeadToldMemory({ k: { ...named.k, payload: { ...named.k.payload, sendId: 1 } } }).k?.payload,
+    ).be.undefined();
   });
 });

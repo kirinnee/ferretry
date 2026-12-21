@@ -104,7 +104,7 @@ export class CiReader {
     const reading = { project: scope.project, account: scope.account };
     const [listed, checks] = await Promise.all([
       this.github.get({ ...reading, path: `${base}/actions/runs?head_sha=${sha}&per_page=${MAX_RUNS}` }),
-      this.github.get({ ...reading, path: `${base}/commits/${sha}/check-runs?per_page=100` }),
+      this.github.get({ ...reading, path: `${base}/commits/${sha}/check-runs?filter=all&per_page=100` }),
     ]);
     if (!listed.ok) return listed;
     if (!checks.ok) return checks;
@@ -156,7 +156,7 @@ export class CiReader {
       ),
       this.#listAll(
         scope,
-        `${base}/commits/${sha}/check-runs?per_page=100`,
+        `${base}/commits/${sha}/check-runs?filter=all&per_page=100`,
         'check_runs',
         'check run',
         MAX_CHECK_PAGES,

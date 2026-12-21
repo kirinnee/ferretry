@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { CiCheckTiming, CiRunsRead, CiRunsTarget } from '@ferretry/plugin-pulls/contract';
-import { encodeCiMemory, type Sample } from '../../daemon/lib/ci-waits.ts';
+import { ciSendId, encodeCiMemory, type Sample } from '../../daemon/lib/ci-waits.ts';
 import { CI_MAX_PULLS, WardenCiWaits, type CiPull, type CiWaitsPorts } from '../../daemon/lib/ci-waits-service.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
@@ -679,7 +679,7 @@ describe('a conflict that stops CI', () => {
 
     should(w.typed).have.length(1);
     should(w.typed[0]?.id).equal('worker');
-    should(w.typed[0]?.message).containEql('conflicts with its base branch, so CI has not started');
+    should(w.typed[0]?.message).containEql('conflicts with its base branch, and no CI run has been seen for its head');
     should(w.typed[0]?.message).containEql('\nFrom GitHub: base "main"');
     should(w.typed[0]?.sendId).match(/^warden-ci-[0-9a-f]{64}$/u);
     should(w.told).eql([]);
@@ -696,7 +696,9 @@ describe('a conflict that stops CI', () => {
 
     should(stale.typed[0]?.message).containEql('From GitHub: base "main"');
     should(stale.typed[0]?.message).not.containEql('stale-board-copy');
-    should(none.typed[0]?.message).containEql('conflicts with its base branch, so CI has not started');
+    should(none.typed[0]?.message).containEql(
+      'conflicts with its base branch, and no CI run has been seen for its head',
+    );
     should(none.typed[0]?.message).not.containEql('From GitHub');
   });
 
@@ -784,9 +786,33 @@ describe('a conflict that stops CI', () => {
     should(w.told[0]).eql({
       sessionId: 'worker',
       causeKey: KEY,
-      still: { kind: 'conflict', project: 'p', repo: { owner: 'o', name: 'r' }, pr: 7, sha: SHA, holder: 'worker' },
+      still: {
+        kind: 'conflict',
+        project: 'p',
+        repo: { owner: 'o', name: 'r' },
+        pr: 7,
+        sha: SHA,
+        holder: 'worker',
+        base: 'main',
+      },
+      sendId: ciSendId(KEY),
       cause: { kind: 'ci_wait', why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7', base: 'main' } },
     });
+  });
+
+  it('should tell one episode under ONE id, whichever route tells it: the builder typed, or the lead after the builder stopped', async () => {
+    const typedOne = world({ reads: conflicting() });
+    const toldOne = world({ fleet: stopped, reads: conflicting() });
+
+    await typedOne.look();
+    await toldOne.look();
+
+    should(typedOne.typed[0]?.sendId).equal(ciSendId(KEY));
+    should(toldOne.told[0]?.sendId).equal(ciSendId(KEY));
+    // Another head is another episode, so another id.
+    const moved = world({ fleet: stopped, reads: conflicting({}, [], 'b'.repeat(40)) });
+    await moved.look();
+    should(moved.told[0]?.sendId).not.equal(ciSendId(KEY));
   });
 
   it("should word a stopped builder's conflict without a base the answer does not name, and retry a telling that was not recorded", async () => {

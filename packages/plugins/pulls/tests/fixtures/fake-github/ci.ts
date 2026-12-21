@@ -121,7 +121,7 @@ export function seedCi(
     total_count: seed.runs.length,
     workflow_runs: seed.runs,
   });
-  github.set(`${BASE}/commits/${SHA}/check-runs`, {
+  github.set(`${BASE}/commits/${SHA}/check-runs?filter=all`, {
     total_count: (seed.checks ?? []).length,
     check_runs: seed.checks ?? [],
   });

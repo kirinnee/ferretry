@@ -67,7 +67,7 @@ export const stillTrueOf =
     // A builder that is live again can read its own conflict: the lead need not be told.
     const holder = fleet.find(session => session.config.id === still.holder);
     if (holder !== undefined && !isTerminalStatus(holder.state.status)) return false;
-    return conflictStands(await port.ciRuns(still.project, still.repo, { pr: still.pr }), still.sha);
+    return conflictStands(await port.ciRuns(still.project, still.repo, { pr: still.pr }), still.sha, still.base);
   };
 
 /** Pulls' own read of one head's checks (newest run per check, skipped and cancelled copies ignored); Pulls off: it did not answer. */

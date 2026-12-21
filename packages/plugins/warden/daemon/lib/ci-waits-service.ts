@@ -194,7 +194,10 @@ export class WardenCiWaits {
         pr: pull.number,
         sha: answer.sha,
         holder: pull.holder,
+        ...(base === undefined ? {} : { base }),
       },
+      // One id for the episode, whichever route tells it: the builder's, or the lead's after the builder stopped.
+      sendId: ciSendId(key),
       cause: { kind: 'ci_wait', why: { code: 'conflict', pr: pull.url, ...(base === undefined ? {} : { base }) } },
     });
     if (outcome === 'unsent') return false;

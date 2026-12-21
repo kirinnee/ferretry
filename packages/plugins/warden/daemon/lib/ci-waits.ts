@@ -204,16 +204,19 @@ export function conflictKey(
   return conflicting(answer) ? `conflict|${repo}#${number}|${answer.sha}` : undefined;
 }
 
-/** Whether a read says THAT head of the pull request still conflicts with CI not begun; another head, or any other answer, is no. */
-export const conflictStands = (read: CiRunsRead, sha: string): boolean =>
-  read.kind === 'read' && read.sha === sha && conflicting(read);
+/**
+ * Whether a read says THAT head of the pull request still conflicts with CI not begun, against the base the notice quoted;
+ * another head, another base, or any other answer, is no.
+ */
+export const conflictStands = (read: CiRunsRead, sha: string, base: string | undefined): boolean =>
+  read.kind === 'read' && read.sha === sha && read.pull?.base === base && conflicting(read);
 
 /**
  * What the ferret holding a conflicting pull request is typed. The branch name is GitHub's, so it stands on a line of its own,
  * quoted and cut, apart from the Warden's words.
  */
 export const conflictNotice = (url: string, base: string | undefined): string =>
-  `Warden notice: your pull request ${url} conflicts with its base branch, so CI has not started. ` +
+  `Warden notice: your pull request ${url} conflicts with its base branch, and no CI run has been seen for its head. ` +
   'Merge the base into your branch, resolve the conflicts and push; CI starts once you do. No reply is needed.' +
   (base === undefined ? '' : `\nFrom GitHub: base ${githubText(base)}`);
 

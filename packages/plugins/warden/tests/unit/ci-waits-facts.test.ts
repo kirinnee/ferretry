@@ -197,6 +197,14 @@ describe('whether a CI report is still true, at the moment of delivery', () => {
     should((pulls as unknown as { calls: unknown[] }).calls[0]).eql([PROJECT, repo, { pr: 7 }]);
   });
 
+  it('should be no for a conflict whose live base is not the base the notice quoted', async () => {
+    const quoted = { ...conflictStill, base: 'main' };
+    should(await stillTrueOf(answering(dirty({ base: 'main' })))(quoted, [])).be.true();
+    should(await stillTrueOf(answering(dirty({ base: 'develop' })))(quoted, [])).be.false();
+    should(await stillTrueOf(answering(dirty()))(quoted, [])).be.false();
+    should(await stillTrueOf(answering(dirty({ base: 'main' })))(conflictStill, [])).be.false();
+  });
+
   it('should be no for a conflict when the head moved, CI is running, it is clean or unknown, or the builder is live again', async () => {
     should(await stillTrueOf(answering({ ...dirty(), sha: 'c'.repeat(40) }))(conflictStill, [])).be.false();
     should(await stillTrueOf(answering(dirty({ started: true })))(conflictStill, [])).be.false();
