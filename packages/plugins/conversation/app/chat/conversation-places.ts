@@ -7,6 +7,7 @@ interface Place {
   readonly left: Version | undefined;
   readonly right: Version | undefined;
   readonly ordinal: number;
+  readonly fromRight: number | undefined;
 }
 const compare = (a: Version, b: Version): number => a.epoch - b.epoch || a.seq - b.seq;
 const keyOf = (version: Version): string => `${version.epoch}.${version.seq}`;
@@ -16,10 +17,20 @@ export function splitConversationPlaces(rows: readonly ChatLogRow[], holes: Read
   if (!rows.some(row => row.damaged !== undefined && row.damaged.version === undefined))
     return { rows, places: [] as Place[] };
   const next: (Version | undefined)[] = [];
+  const fromRight: (number | undefined)[] = [];
   let following: Version | undefined;
+  let distance = 0;
   for (let i = rows.length - 1; i >= 0; i--) {
     next[i] = following;
-    if (!holes.has(rows[i]!.id)) following = rowCoordinates(rows[i]!).version ?? following;
+    if (!holes.has(rows[i]!.id)) {
+      const version = rowCoordinates(rows[i]!).version;
+      fromRight[i] = following === undefined ? undefined : distance + 1;
+      if (version === undefined) distance++;
+      else {
+        following = version;
+        distance = 0;
+      }
+    }
   }
   const ordered: ChatLogRow[] = [],
     places: Place[] = [];
@@ -44,6 +55,7 @@ export function splitConversationPlaces(rows: readonly ChatLogRow[], holes: Read
       left,
       right,
       ordinal,
+      fromRight: fromRight[index],
     });
   }
   return { rows: ordered, places };
@@ -56,6 +68,7 @@ export function restoreConversationPlaces(
   incoming: readonly Place[],
   page: readonly ChatLogRow[],
 ) {
+  if (held.length === 0 && incoming.length === 0) return rows;
   const first = page.find(row => rowCoordinates(row).version !== undefined);
   const last = page.findLast(row => rowCoordinates(row).version !== undefined);
   const from = first === undefined ? undefined : rowCoordinates(first).version;
@@ -77,7 +90,28 @@ export function restoreConversationPlaces(
     return low !== undefined && high !== undefined && compare(from, low) <= 0 && compare(to, high) >= 0;
   };
   const places = new Map(held.filter(place => !covered(place)).map(place => [place.key, place]));
-  for (const place of incoming) places.set(place.key, place);
+  const provedIds = new Set(rows.map(row => row.id));
+  for (const place of incoming) {
+    const id = rowCoordinates(place.row).id;
+    if (id !== undefined && provedIds.has(id)) continue;
+    const match = [...places.values()].find(other => {
+      const otherId = rowCoordinates(other.row).id;
+      if (id !== undefined || otherId !== undefined) return id !== undefined && id === otherId;
+      return (
+        other.key === place.key ||
+        (other.left !== undefined &&
+          place.left !== undefined &&
+          compare(other.left, place.left) === 0 &&
+          other.ordinal === place.ordinal) ||
+        (other.right !== undefined &&
+          place.right !== undefined &&
+          compare(other.right, place.right) === 0 &&
+          other.fromRight === place.fromRight)
+      );
+    });
+    if (match === undefined) places.set(place.key, place);
+    else places.set(match.key, { ...place, key: match.key, row: { ...place.row, id: match.row.id } });
+  }
   const offsets = new Map<string, number>();
   for (const place of places.values()) {
     const { left, right } = place;
