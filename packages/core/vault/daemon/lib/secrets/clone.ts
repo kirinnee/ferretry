@@ -101,7 +101,7 @@ export class SecretCloneError extends Error {
 }
 
 /** What this machine's identity says of an offer it signed: its id, its public key (SPKI, base64url) and the signature. */
-export interface SignedCloneOffer {
+interface SignedCloneOffer {
   readonly daemonId: DaemonId;
   readonly identityKey: string;
   readonly signature: string;
