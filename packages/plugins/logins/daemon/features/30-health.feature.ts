@@ -8,6 +8,7 @@ import { type LoginsFeature, built } from './types.ts';
 /** A flow's state, as far as keeping it ready needs it. */
 const seen = (flow: HarnessLoginFlow): FlowSeen => ({
   flowId: flow.flowId,
+  ...(flow.resumed === undefined ? {} : { resumed: flow.resumed }),
   state: flow.state.startsWith('awaiting') ? 'awaiting' : (flow.state as Exclude<FlowSeen['state'], 'awaiting'>),
 });
 

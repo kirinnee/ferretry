@@ -61,6 +61,8 @@ export function askAheadAsks(api: AsksApiV2 | undefined): AskAheadAsks | undefin
 export interface FlowSeen {
   readonly flowId: string;
   readonly state: 'starting' | 'awaiting' | 'finishing' | 'complete' | 'failed';
+  /** A running sign-in borrowed from its existing caller is never ours to cancel. */
+  readonly resumed?: boolean;
 }
 
 /** The harness's own sign-in, started and watched by the machine: the existing flow of each harness, never a shared abstraction. */
@@ -99,7 +101,7 @@ export class AskAhead implements RenewalGroup {
   #open: { readonly ref: AskRef; readonly signature: string; readonly items: readonly AskItem[] } | undefined;
   readonly #buzzed = new Set<string>();
   /** The sign-in flow kept ready for each Claude login. */
-  readonly #flows = new Map<string, string>();
+  readonly #flows = new Map<string, { readonly id: string; readonly owned: boolean }>();
   readonly #warned = new Set<string>();
   #sequence = 0;
   readonly #startedAt: number;
@@ -214,10 +216,10 @@ export class AskAhead implements RenewalGroup {
       listed.flatMap(item => (item.group === 'agent' && item.loginId !== undefined ? [item.loginId] : [])),
     );
     for (const loginId of wanted) await this.#ready(flows, loginId);
-    for (const [loginId, flowId] of this.#flows) {
+    for (const [loginId, flow] of this.#flows) {
       if (wanted.has(loginId)) continue;
       this.#flows.delete(loginId);
-      await flows.cancel(flowId).catch(() => undefined);
+      if (flow.owned) await flows.cancel(flow.id).catch(() => undefined);
     }
   }
 
@@ -225,10 +227,10 @@ export class AskAhead implements RenewalGroup {
   async #ready(flows: AskAheadFlows, loginId: string): Promise<void> {
     const held = this.#flows.get(loginId);
     try {
-      const seen = held === undefined ? undefined : await flows.status(held).catch(() => undefined);
+      const seen = held === undefined ? undefined : await flows.status(held.id).catch(() => undefined);
       if (seen !== undefined && seen.state !== 'failed') return;
-      const started = await flows.start(loginId, held !== undefined);
-      this.#flows.set(loginId, started.flowId);
+      const started = await flows.start(loginId, false);
+      this.#flows.set(loginId, { id: started.flowId, owned: started.resumed !== true });
     } catch {
       this.#warnOnce(`flow:${loginId}`, 'a sign-in could not be started ahead', { login: loginId });
     }
