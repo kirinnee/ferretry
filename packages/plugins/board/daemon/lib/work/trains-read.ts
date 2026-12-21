@@ -59,17 +59,6 @@ interface Evidence {
 /** What one observation says that a train reads. */
 const stateOf = (link: PrLink): string => [link.state, link.draft, link.checks, link.checksRevision].join('|');
 
-/**
- * What a PR the board cannot settle is read as, whichever of the contradicting observations comes first: not finished, with no
- * checks and no head to belong to, so it neither satisfies a wait nor rides. It stays OPEN unless every observation agrees it is not
- * (a closed or merged PR is not resurrected by a disagreement about its checks).
- */
-const unsettled = (freshest: PrLink, same: readonly PrLink[]): PrLink => {
-  const { checksRevision: _head, ...kept } = freshest;
-  const agreed = same.every(other => other.state === freshest.state);
-  return { ...kept, state: agreed ? freshest.state : 'open', draft: true, checks: 'none' };
-};
-
 /** What one task's row of a PR keeps of its own, whatever GitHub last said of the PR. */
 const OBSERVED = [
   'state',
@@ -97,6 +86,35 @@ const observedAs = (row: PrLink, seen: PrLink): PrLink => {
   return next as unknown as PrLink;
 };
 
+/** The facts that are `null` (not absent) when a row does not know them. */
+const NULLABLE_FACTS: ReadonlySet<string> = new Set(['mergedAt', 'mergeSha', 'releasedIn']);
+
+/**
+ * The ONE state of a PR from every observation of the SAME moment, decided by those observations alone (never by which task
+ * lists first, never by what one of them carries): a fact is kept only when every observation says the same of it, else it is
+ * unknown. Observations that disagree on the state, the draft flag or the checks leave the PR OPEN, not finished, with no checks
+ * and no head to belong to, no merge and no release: so it neither satisfies a wait nor rides. CLOSED stays closed only when
+ * every observation says closed.
+ */
+const consensus = (same: readonly PrLink[]): PrLink => {
+  const [first] = same as readonly [PrLink, ...PrLink[]];
+  const next: Record<string, unknown> = { ...first };
+  for (const field of OBSERVED) {
+    if (field === 'polledAt') continue;
+    const agreed = same.every(other => JSON.stringify(other[field]) === JSON.stringify(first[field]));
+    if (agreed) continue;
+    if (NULLABLE_FACTS.has(field)) next[field] = null;
+    else delete next[field];
+  }
+  if (same.some(other => stateOf(other) !== stateOf(first))) {
+    const closed = same.every(other => other.state === 'closed');
+    for (const fact of NULLABLE_FACTS) next[fact] = null;
+    delete next.checksRevision;
+    Object.assign(next, { state: closed ? 'closed' : 'open', draft: true, checks: 'none' });
+  }
+  return next as unknown as PrLink;
+};
+
 /**
  * The freshest observation of every PR any task links, by the board's own link rule (`cachedElsewhere`: the freshest `polledAt` of a
  * task with the same repository (any case) and number). Computed over EVERY readable task, shaped or not, before anything is filtered
@@ -112,9 +130,9 @@ const evidenceOf = (index: BoardIndex): ReadonlyMap<WorkPrKey, Evidence> => {
       if (freshest === null) continue;
       const same = index.cards
         .flatMap(card => prHistory(card))
-        .filter(other => keyOf(other) === key && other.polledAt === freshest.polledAt);
+        .filter(other => other.state !== 'unknown' && keyOf(other) === key && other.polledAt === freshest.polledAt);
       const contested = same.some(other => stateOf(other) !== stateOf(freshest));
-      found.set(key, { link: contested ? unsettled(freshest, same) : freshest, contested });
+      found.set(key, { link: { ...consensus(same), url: freshest.url, repo: freshest.repo }, contested });
     }
   }
   return found;

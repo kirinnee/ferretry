@@ -138,15 +138,24 @@ export class RequestsService {
     // Refused before a topic is made for it.
     const written = expiryOf(parsed.request, 'part');
     if ('problem' in written) throw new AskRefusedError(written.problem, 'invalid');
-    // And the same round and expiry rules a new Request meets, before a topic is made or a Request joined.
-    const unfit = requestProblem(
-      { ...parsed.request, expiresAt: written.expiresAt },
-      parsed.round.action,
-      this.deps.clock.now(),
-    );
+    // A retry of a raise that already succeeded answers from its stamp, whatever the clock says now: the stored result is the answer, and
+    // the expiry it was judged by is spent. Only a NEW raise meets the round and expiry rules a new Request meets, before a topic is made
+    // or a Request joined.
+    const receipt = await this.deps.store.seen(actorOf(caller, meta.by, 'raise'), requestId);
+    const unfit =
+      receipt === undefined
+        ? requestProblem(
+            { ...parsed.request, expiresAt: written.expiresAt },
+            parsed.round.action,
+            this.deps.clock.now(),
+          )
+        : undefined;
     if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
     return await this.#keyed(parsed.request.problemKey, async () => {
-      const topic = parsed.topic ?? (await this.#topicOf(caller, parsed, requestId));
+      const topic =
+        parsed.topic ??
+        (receipt === undefined ? undefined : await this.#topicOfReceipt(receipt.result)) ??
+        (await this.#topicOf(caller, parsed, requestId));
       const agenda = this.#agendaOf(parsed, topic);
       return (await this.#createLocked(caller, agenda, meta, undefined, parsed.waiting)) as RequestRaised;
     });
@@ -165,6 +174,13 @@ export class RequestsService {
       { requestId: `${requestId}:topic` },
     );
     return made.id;
+  }
+
+  /** The topic the Request a stamped raise answered with lives on, so a replay never makes a topic of its own: `undefined` when it names none. */
+  async #topicOfReceipt(result: string): Promise<AskId | undefined> {
+    const { id } = JSON.parse(result) as Partial<RequestRaised>;
+    const row = id === undefined ? undefined : await this.deps.store.one<ObjectDb>(planObject(idNumber(id)));
+    return row?.topic_id == null ? undefined : idText(row.topic_id);
   }
 
   #agendaOf(raise: RequestRaise, topic: AskId): AgendaCreate {
@@ -193,6 +209,13 @@ export class RequestsService {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'raise');
     const digest = digestOf('agenda.create', parsed);
+    // A retry of a create or a join answers from the first one's stamp (the digest is the same for both), whatever the clock says now:
+    // what it was judged by (the expiry it named) is spent, so the stored result is checked BEFORE anything that reads the time.
+    const seen = await this.deps.store.seen(by, requestId);
+    if (seen !== undefined) {
+      if (seen.digest !== digest) throw reused(requestId);
+      return replayed(JSON.parse(seen.result) as Partial<RequestRaised>);
+    }
     // Who may set the place is decided BEFORE a join too: a ferret cannot reach a Request by naming a problem that already has one.
     const who = whoOf(by, caller);
     const refused = raiserProblem(request.place, who, caller);
@@ -208,12 +231,6 @@ export class RequestsService {
         ? undefined
         : requestProblem({ ...request, expiresAt: written.expiresAt }, action, this.deps.clock.now());
     if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
-    // A retry of a create or a join answers from the first one's stamp (the digest is the same for both).
-    const seen = await this.deps.store.seen(by, requestId);
-    if (seen !== undefined) {
-      if (seen.digest !== digest) throw reused(requestId);
-      return replayed(JSON.parse(seen.result) as Partial<RequestRaised>);
-    }
     const found = await this.#joinable(request.problemKey, who.raisedBy === 'agent' ? 'any' : 'part', who);
     if (found === undefined) {
       const made = await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey, waiter);

@@ -117,13 +117,57 @@ const boundValue = (line: string): string =>
     .replace(/^[A-Za-z][A-Za-z ]{0,24}[:=]\s*/u, '')
     .trim();
 
-/** One bound line is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". */
-const isRealLimit = (value: string): boolean =>
-  value !== '' &&
-  !NO_BOUND.test(value) &&
-  // An explicit cap is read on its own: "at most 5 minutes or until we know the answer" stops at 5 minutes whatever the rest says.
-  (CAPPED.test(value) ||
-    (!VAGUE_BOUND.test(value) && (EXPLICIT_AMOUNT.test(value) || QUANTITY.test(value) || STOP_EVENT.test(value))));
+/** A cap said the other way round: "do not exceed", "never go over", "no more than": it IS a cap, so it is read as "at most". */
+const CAP_BY_DENIAL =
+  /\b(?:(?:do(?:es)?|must|should|shall|will|can)(?:\s+not|n(?:'|’)t)|never|not)\s+(?:exceed|go\s+(?:over|past|beyond)|run\s+(?:over|past|longer\s+than)|spend\s+more\s+than|more\s+than|over|longer\s+than)\b|\bno\s+(?:more|longer|later)\s+than\b/giu;
+/** A word that takes a stated amount back: "cannot finish within 5 minutes", "we won't stop at 20 files", "without a limit". */
+const NEGATION =
+  /\b(?:cannot|can\s+not|can(?:'|’)?t|could\s+not|couldn(?:'|’)?t|won(?:'|’)?t|will\s+not|do\s+not|don(?:'|’)?t|does\s+not|doesn(?:'|’)?t|did\s+not|didn(?:'|’)?t|is\s+not|isn(?:'|’)?t|are\s+not|aren(?:'|’)?t|not|never|unable\s+to|without)\b/iu;
+/** A word that makes an amount a guess rather than a cap: "maybe 5 minutes", "may be extended", "unless it runs on". */
+const PROVISIONAL =
+  /\b(?:might|may|maybe|perhaps|possibly|probably|tentatively|provisionally|ideally|unless|extend(?:ed|s|ing)?|if\s+(?:needed|necessary|possible))\b/iu;
+/** The stated amount and the other stop are both firm only when the words say the SOONER one wins. */
+const WHICHEVER_FIRST = /\bwhichever\s+(?:\w+\s+)?(?:first|sooner|earlier)\b/iu;
+
+/**
+ * One sentence of a bound, read for what it commits to. A stated amount stops the work only when nothing in the sentence takes
+ * it back (a negation, a guess, an open-ended alternative with no sooner-wins word); anything ambiguous is NO limit, so the
+ * lead is asked.
+ */
+interface Clause {
+  /** The sentence is a real limit. */
+  readonly real: boolean;
+  /** The sentence leaves the stop open: vague words, a negation or a guess. */
+  readonly loose: boolean;
+}
+const clauseOf = (sentence: string): Clause => {
+  const text = sentence.replace(CAP_BY_DENIAL, 'at most');
+  const vague = VAGUE_BOUND.test(text);
+  const loose = vague || NEGATION.test(text) || PROVISIONAL.test(text);
+  const firm = !NEGATION.test(text) && !PROVISIONAL.test(text);
+  const capped =
+    CAPPED.test(text) || (WHICHEVER_FIRST.test(text) && (EXPLICIT_AMOUNT.test(text) || QUANTITY.test(text)));
+  const real =
+    text.trim() !== '' &&
+    !NO_BOUND.test(text.trim()) &&
+    firm &&
+    (capped || (!vague && (EXPLICIT_AMOUNT.test(text) || QUANTITY.test(text) || STOP_EVENT.test(text))));
+  return { real, loose };
+};
+
+/**
+ * One bound line is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". Every
+ * sentence that leaves the stop open must itself carry the cap ("Fifteen minutes or until we know, whichever comes first"): a cap
+ * in one sentence does not bound a later "then run as long as needed", and a cap that is denied ("we cannot finish within 5 minutes")
+ * or guessed bounds nothing.
+ */
+const isRealLimit = (value: string): boolean => {
+  const clauses = value
+    .split(/[.;!?\n]+/u)
+    .map(clauseOf)
+    .filter(clause => clause.real || clause.loose);
+  return clauses.some(clause => clause.real) && clauses.every(clause => !clause.loose || clause.real);
+};
 
 /**
  * The `Bound` section says a bound: at least one of its lines, read without list marker or label, is words that are not

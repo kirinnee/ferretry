@@ -136,3 +136,23 @@ describe('convergence keeps the file queue waiver', () => {
     expect(result.task.dependsOn).toContainEqual(waiver);
   });
 });
+
+describe('W4f round 1: the preview lists only the recorded holds that still hold', () => {
+  const fannedTo = (child: string) =>
+    joinTask(
+      'F3',
+      { stage: 'spec', discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: [child] } } },
+      { files: [] },
+    );
+
+  test('a fan-out to a legacy task on the closed lane is finished: it is not listed (the board still keeps the edge for cycle checks)', async () => {
+    const finished = joinTask('F9', {}, { work: undefined, laneId: 'closed', files: [] });
+    const report = await run([fannedTo('F9'), finished]);
+    expect(report.waits).toEqual([]);
+  });
+
+  test('a fan-out to a legacy task still open is listed', async () => {
+    const open = joinTask('F9', {}, { work: undefined, files: [] });
+    expect((await run([fannedTo('F9'), open])).waits).toEqual([{ task: 'F3', on: 'F9', reason: 'hold' }]);
+  });
+});

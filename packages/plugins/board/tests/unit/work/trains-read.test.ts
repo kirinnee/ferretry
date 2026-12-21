@@ -582,3 +582,59 @@ describe('W3f: the ONE freshest state per canonical PR is written onto the copy 
     }
   });
 });
+
+describe('W3f round 1: contradicting observations of one moment resolve by their content, never by row order', () => {
+  const NEW = '2026-12-20T10:00:00.000Z';
+  const RELEASE = { version: '1.0.0', tag: 'v1.0.0', at: NEW };
+  const MERGE = { state: 'merged' as const, mergedAt: NEW, mergeSha: 'a'.repeat(40), polledAt: NEW };
+  const held = (pr: string, until: string): unknown => [
+    pr,
+    { kind: 'waits', waits: [{ task: 'F1', on: 'F2', until }], repoWaits: [] },
+  ];
+
+  test('a merged and released row beside an open one of the same moment holds a release-after, in either listing order', async () => {
+    const merged = { ...link(2, MERGE), releasedIn: RELEASE };
+    const open = { ...link(2, { polledAt: NEW }), url: 'https://github.com/O/R/pull/2', repo: 'O/R' };
+    for (const pair of [
+      [merged, open],
+      [open, merged],
+    ] as const) {
+      const report = await read([
+        ready('F1', 1, { dependsOn: [waitOn('F2', 'release-after')] }),
+        task('F2', 'built', { links: links(null, pair[0]) }),
+        task('F3', 'triage', { links: links(null, pair[1]) }),
+      ]);
+      expect(heldWhy(report).filter(([pr]) => pr === 'o/r#1')).toEqual([held('o/r#1', 'release-after')]);
+      expect(report.trains.flatMap(train => train.prs.map(pr => pr.key))).not.toContain('o/r#1');
+    }
+  });
+
+  const buildAfter = (rows: readonly PrLink[]): Task[] => [
+    ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
+    specOf(task('F2', 'work', { links: links(null, rows[0] as PrLink) }), BUILT_CHECK_ASKS),
+    task('F3', 'triage', { links: links(null, rows[1] as PrLink) }),
+  ];
+
+  test('two rows of one moment that disagree on the checks and the head free no wait, in either listing order', async () => {
+    const green = link(2, { polledAt: NEW });
+    const other = link(2, { polledAt: NEW, checks: 'failing', checksRevision: 'c'.repeat(40) });
+    for (const rows of [
+      [green, other],
+      [other, green],
+    ] as const) {
+      const report = await read(buildAfter(rows));
+      expect(heldWhy(report).map(([pr, why]) => [pr, why.kind])).toEqual([
+        ['o/r#1', 'waits'],
+        ['o/r#2', 'building'],
+      ]);
+    }
+    const merged = [link(2, MERGE), link(2, { ...MERGE, checks: 'failing', checksRevision: 'c'.repeat(40) })] as const;
+    for (const rows of [merged, [merged[1], merged[0]] as const])
+      expect(heldWhy(await read(buildAfter(rows))).map(([, why]) => why.kind)).toContain('waits');
+  });
+
+  test('observations that agree on every fact are the PR as they say it: the wait is freed', async () => {
+    const report = await read(buildAfter([link(2, { polledAt: NEW }), link(2, { polledAt: NEW })]));
+    expect(prsOn(report)).toEqual([['o/r#2', 'o/r#1']]);
+  });
+});

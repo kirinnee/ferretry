@@ -189,6 +189,61 @@ describe('one per problem', () => {
     expect(await sentence(r.requests.raise('warden', { ...input, title: 'Other' }, meta))).toContain('already used');
   });
 
+  test('a retry of a create, a join or a raise answers from its stamp after the expiry it named has passed', async () => {
+    const raised = await raise({ key: 'k-replay' });
+    const topic = (await agenda(raised.id)).topic as string;
+    const expiry = r.iso(minutes(1));
+    const body = (key: string) =>
+      ({
+        agenda: { title: 'T', topic, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+        request: {
+          place: 'request',
+          expiresAt: expiry,
+          default: 'deny',
+          problemKey: key,
+          yes: ['allow'],
+        },
+      }) as never;
+    const raiseAgain = (waiting: string) =>
+      ({
+        title: 'T',
+        premise: 'P',
+        round: CHOICE,
+        request: { expiresAt: expiry, default: 'deny', problemKey: 'k-replay-raise', yes: ['allow'] },
+        waiting,
+      }) as never;
+    const made = await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-create' });
+    const joined = await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-join' });
+    expect(joined).toMatchObject({ id: (made as { id: string }).id, joined: true });
+    const withTopic = await r.requests.raise(
+      'warden',
+      { ...raiseAgain('f-1'), topic },
+      { requestId: 'rp-raise-topic' },
+    );
+    const bare = await r.requests.raise('warden', raiseAgain('f-2'), { requestId: 'rp-raise' });
+    r.at += minutes(2);
+    try {
+      expect(await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-create' })).toEqual(made);
+      expect(await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-join' })).toEqual(joined);
+      expect(
+        await r.requests.raise('warden', { ...raiseAgain('f-1'), topic }, { requestId: 'rp-raise-topic' }),
+      ).toEqual(withTopic);
+      expect(await r.requests.raise('warden', raiseAgain('f-2'), { requestId: 'rp-raise' })).toEqual(bare);
+      // the stamp answers only the same words: another body under the same id is still refused, and a NEW raise still meets the expiry rule
+      expect(await sentence(r.requests.create('warden', body('k-other'), { requestId: 'rp-create' }))).toContain(
+        'already used',
+      );
+      expect(await sentence(r.requests.create('warden', body('k-replay-new'), { requestId: 'rp-new' }))).toContain(
+        'expires in the future',
+      );
+      expect(await sentence(r.requests.raise('warden', raiseAgain('f-3'), { requestId: 'rp-raise-new' }))).toContain(
+        'expires in the future',
+      );
+    } finally {
+      r.at -= minutes(2);
+    }
+  });
+
   test('a yes covers a late joiner only until the Request expires', async () => {
     const first = await raise({ key: 'k-late' });
     const yes = await r.send('POST', `/v1/agendas/${first.id}/answer`, human, {

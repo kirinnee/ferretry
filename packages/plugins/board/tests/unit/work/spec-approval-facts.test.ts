@@ -224,4 +224,44 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
       expect(boundStatedIn(`## Bound\n\n${vague}\n`)).toBe(false);
     expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nFifteen minutes of reading.\n')).toBe('none');
   });
+
+  const bound = (text: string): string => `## Goal\n\nx\n\n## Bound\n\n${text}\n`;
+
+  test("E3'f round 1: a cap the text takes back is no bound, and a firm cap beside an open alternative still is", () => {
+    const denied = 'We cannot finish within 5 minutes, so run as long as needed.';
+    expect(boundStatedIn(bound(denied))).toBe(false);
+    expect(who({ kind: 'find-out' }, bound(denied))).toBe('lead');
+    const firm = 'Fifteen minutes or until we know the answer, whichever comes first.';
+    expect(boundStatedIn(bound(firm))).toBe(true);
+    expect(who({ kind: 'find-out' }, bound(firm))).toBe('none');
+  });
+
+  test("E3'f round 1: the negation table: denied, guessed, substep-only and ambiguous caps are unbounded", () => {
+    for (const unbounded of [
+      "We can't stop within 5 minutes.",
+      'Not within 5 minutes.',
+      'We never stop at 20 files.',
+      'We will not finish in two hours.',
+      'Maybe 5 minutes, may be extended.',
+      'Five minutes unless it runs on.',
+      'Perhaps two hours.',
+      'Step one takes at most 5 minutes. Then run as long as needed.',
+      '5 minutes or until we know the answer.',
+      'Up to 5 minutes. We might extend it.',
+    ])
+      expect([unbounded, boundStatedIn(bound(unbounded))]).toEqual([unbounded, false]);
+  });
+
+  test("E3'f round 1: the bounded table: caps said by denial, or beside an open alternative with a sooner-wins word", () => {
+    for (const bounded of [
+      'Do not exceed 20 minutes.',
+      'Must not run longer than two hours.',
+      'We never go over 3 rounds.',
+      'No more than 20 files; stop when the report is written.',
+      '3 rounds or until we know, whichever is sooner.',
+      'At most 5 minutes or until we know the answer, whichever comes first.',
+      '- Time: at most 20 minutes\n- Money: none',
+    ])
+      expect([bounded, boundStatedIn(bound(bounded))]).toEqual([bounded, true]);
+  });
 });

@@ -164,14 +164,13 @@ export const joinWaits = (board: JoinBoard): ReadonlyMap<string, JoinWait> =>
         };
         return [[`${task.id}:${wait.machineId ?? ''}:${row.task.id}:dependency`, wait] as const];
       }),
-      ...recordedHolds(task, board.index).map(held => {
-        const wait: JoinWait = {
-          task: task.id,
-          on: held.id,
-          kind: 'hold',
-          dangling: board.index.get(held) === undefined,
-        };
-        return [`${task.id}::${held.id}:hold`, wait] as const;
+      // The edge a closed legacy child keeps for the cycle rule is not a wait that still holds: only a child the lane-aware completion
+      // (the one the pending hold uses) does not call finished is listed, and one that cannot be read is a dangling wait.
+      ...recordedHolds(task, board.index).flatMap(held => {
+        const child = board.index.get(held);
+        if (child !== undefined && joinFinished(child, board)) return [];
+        const wait: JoinWait = { task: task.id, on: held.id, kind: 'hold', dangling: child === undefined };
+        return [[`${task.id}::${held.id}:hold`, wait] as const];
       }),
     ]),
   );
