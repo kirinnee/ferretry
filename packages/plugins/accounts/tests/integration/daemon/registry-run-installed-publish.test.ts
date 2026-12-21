@@ -13,6 +13,7 @@ let root = '',
   other = '',
   archive = '';
 const requests: { host: string; authenticated: boolean; method: string }[] = [];
+let redirectStatus: number | undefined;
 
 async function command(argv: string[], cwd: string, env: Record<string, string>) {
   const child = Bun.spawn({ cmd: argv, cwd, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
@@ -63,6 +64,8 @@ beforeAll(async () => {
       const authenticated = request.headers.get('authorization') === `Bearer ${TOKEN}`;
       requests.push({ host: request.headers.get('host') ?? '', method: request.method, authenticated });
       if (!authenticated) return Response.json({ error: 'dummy token required' }, { status: 401 });
+      if (redirectStatus !== undefined && request.headers.get('host') === registry)
+        return new Response(null, { status: redirectStatus, headers: { location: `https://${other}/redirected` } });
       if (request.method === 'PUT') {
         await request.arrayBuffer();
         return Response.json({ ok: true }, { status: 201 });
@@ -108,7 +111,7 @@ import { writeFile } from 'node:fs/promises';
 const run = SecretUseService.prototype.run;
 SecretUseService.prototype.run = async function(command, boundary) {
   if (command.env?.NPM_TOKEN_0 !== undefined) {
-    await writeFile(${JSON.stringify(join(root, 'binding.json'))}, JSON.stringify({ command: command.command.slice(0,2), program: boundary?.program }));
+    await writeFile(${JSON.stringify(join(root, 'binding.json'))}, JSON.stringify({ command: command.command.slice(0,4), program: boundary?.program }));
     command = { ...command, env: { ...command.env, NODE_EXTRA_CA_CERTS: ${JSON.stringify(cert)} } };
   }
   return await run.call(this, command, boundary);
@@ -174,9 +177,38 @@ test('an owner-approved installed-CLI publish authenticates only to the displaye
   const binding = JSON.parse(await readFile(join(root, 'binding.json'), 'utf8'));
   expect(binding.program).toBe(binding.command[0]);
   expect(binding.command[0]).toEndWith('/bin/node');
-  expect(binding.command[1]).toEndWith('/lib/node_modules/npm/bin/npm-cli.js');
+  expect(binding.command.at(-1)).toEndWith('/lib/node_modules/npm/bin/npm-cli.js');
   const reflected = await invoke(registry, ['whoami']);
   expect(reflected.code).toBe(0);
   expect(reflected.out).toContain('redacted');
   expect(reflected.out + reflected.err).not.toContain(TOKEN);
+}, 120_000);
+
+test('installed npm refuses every redirect before a dummy credential can reach another HTTPS origin', async () => {
+  if (daemon === undefined) throw new Error('fixture did not boot');
+  try {
+    for (const status of [300, 301, 302, 303, 304, 305, 306, 307, 308, 399]) {
+      redirectStatus = status;
+      const before = requests.length;
+      const published = await daemon.fy('npm-installed', [
+        'account',
+        'run',
+        'npm',
+        '--registry',
+        registry,
+        '--',
+        'publish',
+        archive,
+        '--json',
+      ]);
+      expect({ status, code: published.code }).toEqual({ status, code: 1 });
+      expect(published.out + published.err).toContain('Registry redirects are refused');
+      expect(requests.slice(before).some(r => r.host === registry && r.authenticated)).toBe(true);
+      expect(requests.slice(before).filter(r => r.host === other && r.authenticated)).toEqual([]);
+      expect(requests.slice(before).every(r => r.host === registry)).toBe(true);
+      expect(published.out + published.err).not.toContain(TOKEN);
+    }
+  } finally {
+    redirectStatus = undefined;
+  }
 }, 120_000);
