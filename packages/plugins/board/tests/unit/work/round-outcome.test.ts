@@ -252,6 +252,18 @@ describe('a trip is applied once, by its own key', () => {
     should(stored(world).work.roundTrips).deepEqual([ASK, 'loops.trip:F12:g2:1']);
   });
 
+  it('should ignore a direct old trip after more than the retained keys and an owner resume', async () => {
+    const world = workWorld([make()]);
+    await world.rounds.tripped('F12' as TaskId, trip);
+    for (let generation = 2; generation <= TRIPS_KEPT + 2; generation += 1)
+      await world.rounds.tripped('F12' as TaskId, { ...trip, ask: `loops.trip:F12:g${String(generation)}:1` });
+    await world.work.move('F12' as TaskId, { stage: 'work', reason: 'owner: more rounds' }, OWNER);
+    const before = stored(world);
+    should(await world.rounds.tripped('F12' as TaskId, trip)).deepEqual({ outcome: 'already', stage: 'work' });
+    should(stored(world)).deepEqual(before);
+    should(stored(world).work.ownerHold).be.undefined();
+  });
+
   it('should hold for the current trip when an older trip is still held, and keep only the last keys', async () => {
     const world = workWorld([make()]);
     await world.rounds.tripped('F12' as TaskId, trip);
