@@ -222,6 +222,40 @@ describe('no outer margin while the side column is closed', () => {
     });
 });
 
+describe('a page’s own icon, or the globe with its reason', () => {
+  for (const mode of MODES)
+    it(`1280-${mode}: the page that has an icon draws it, one that names none draws a globe, a too-large one says why`, async () => {
+      const { tab, close } = await open(
+        SIZES[0] as (typeof SIZES)[number],
+        mode,
+        'horizontal',
+        'instances=1&terms=1&pages=3',
+        4,
+      );
+      try {
+        const tabs = await tab.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>('[data-side-tab-row] [role="tab"]')].map(node => ({
+            text: node.textContent?.trim() ?? '',
+            icon: node.querySelector('[data-tab-favicon]') !== null,
+            glyph: node.querySelector('[data-tab-glyph]')?.getAttribute('data-tab-glyph') ?? null,
+            tip: node.getAttribute('title') ?? '',
+            height: Math.round(node.getBoundingClientRect().height),
+          })),
+        );
+        const named = (title: string) => tabs.find(item => item.text.startsWith(title));
+        expect(named('Invoice 88')?.icon, 'the page with an icon draws it').toBe(true);
+        expect(named('Grafana: latency')?.icon, 'a page with none draws the globe').toBe(false);
+        expect(named('Grafana: latency')?.glyph).toBe('browser');
+        expect(named('Claims queue')?.icon).toBe(false);
+        expect(named('Claims queue')?.tip, 'and the tooltip says why').toContain('page icon not shown: over 8 KiB');
+        for (const item of tabs) expect(item.height, 'an icon does not thicken the bar').toBeLessThanOrEqual(26);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `1280-${mode}-favicons.png`) });
+      } finally {
+        await close();
+      }
+    });
+});
+
 describe('the + menu', () => {
   for (const size of SIZES)
     for (const mode of MODES)

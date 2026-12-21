@@ -51,6 +51,7 @@ export function useWorkspaceInstanceList(
           ...(item.status === undefined ? {} : { status: item.status }),
           ...(item.glyph === undefined ? {} : { glyph: item.glyph }),
           ...(item.favicon === undefined ? {} : { favicon: item.favicon }),
+          ...(item.iconNote === undefined ? {} : { iconNote: item.iconNote }),
         },
         callbacks,
       );
