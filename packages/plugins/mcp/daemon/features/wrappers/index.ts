@@ -146,13 +146,14 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
   };
   const sweep = async (): Promise<void> => {
     if (keeping === undefined) return;
+    // Capture candidates before ANY await: even running() may return a stale launch after a replacement commits.
+    const grants = wrappers.grants();
     wrappers.heal();
     for (const [server, notice] of [...pendingBehind]) await announce(server, notice.reason).catch(() => undefined);
     const running = await keeping.running();
-    // The durable receipt is the authority even if the commit hook was missed. Promote before taking grant versions.
+    // The durable receipt is the authority even if the commit hook was missed. Promotion changes the captured version.
     const affected = new Set(running.flatMap(current => promote(current)));
     const attempts = launches.active(kernel.clock.nowMs());
-    const grants = wrappers.grants();
     const held = new Set(grants.map(grant => grant.ferret));
     const upstreams = new Map<string, string | undefined>();
     for (const server of new Set(grants.map(grant => grant.server))) {
