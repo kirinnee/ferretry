@@ -1981,18 +1981,23 @@ plan older than the update. A report that writes nothing answers `recorded: 0`.
 The browser holds a session to both machines, so it carries messages between them — and it is
 structurally unable to read what it carries.
 
-1. **The receiving machine opens an import** (`POST /v1/secrets/imports`): a one-time X25519 key pair,
-   an id and a five-minute expiry. It signs the public half with its own **daemon identity** — the
-   Ed25519 key whose fingerprint IS its daemon id, the one every paired browser pins. The private half
+1. **The receiving machine opens an import** (`POST /v1/secrets/imports`, body `{ sourceDaemonId, names }`):
+   a one-time X25519 key pair, an id and a five-minute expiry. It signs the WHOLE offer — the public half, the
+   expiry, the **source machine's daemon id, the scope (`machine`) and the exact names, in order** — with its own **daemon
+   identity**, the Ed25519 key whose fingerprint IS its daemon id, the one every paired browser pins. One live offer is
+   therefore good for one source and one selection and for nothing else. The private half
    stays in that daemon's memory and nowhere else; a restart forgets it.
 2. **The sending machine seals the chosen values** (`POST /v1/secrets/exports/:importId`). It checks the
-   offer's signature, that the key hashes to the daemon id the offer names, the expiry, and that it is
-   not being asked to copy to itself. Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
+   offer's signature, that the key hashes to the daemon id the offer names, the expiry, that it is not being
+   asked to copy to itself, that the offer names THIS machine as its source and that the names asked for are exactly
+   the offer's. An offer opened for another source or another selection is refused `offer_invalid`. **One offer seals
+   once**: the source remembers, in memory, the imports it already sealed for until the offer would have expired, and
+   claims the import before it seals, so a second request for it is refused `import_spent`. Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
    with the import id) → AES-256-GCM, with both daemon ids, the import id, the expiry and the names as
    authenticated data. It answers that bundle and nothing else.
 3. **The receiving machine opens it once** (`POST /v1/secrets/imports/:importId`) and files the values in
    its own store. The import is spent by the first attempt, success or not, so a replayed, tampered,
-   re-pointed or late bundle is refused and no bundle can be tried twice against the same key. It checks
+   re-pointed, re-selected or late bundle is refused and no bundle can be tried twice against the same key. It checks
    that every value fits before writing any: a half-copied set is worse than none. **A copy only adds**: a name it
    already holds is never written, and the answer says which names were `imported` (new here, filed at `filedAt`) and
    which were `kept`.

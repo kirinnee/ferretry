@@ -264,7 +264,9 @@ describe('the secret routes', () => {
     const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
     const target = subsystem(new MemorySecretDocuments(), targetIdentity);
     await prepare({ source: source.directory, target: target.directory });
-    const opened = await target.handlers['POST /v1/secrets/imports'](call(ownerStanding()));
+    const opened = await target.handlers['POST /v1/secrets/imports'](
+      call(ownerStanding(), openBody(sourceIdentity, names)),
+    );
     const offer = JSON.parse(opened.body) as { readonly importId: string };
     const exportPath = { importId: offer.importId };
     const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
@@ -351,9 +353,12 @@ describe('the secret routes', () => {
       governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' as const }) },
     };
     const offer = {
-      v: 1,
+      v: 2,
       importId: 'fy_secret_import_AAAAAAAAAAAAAAAAAAAAAA',
       daemonId: `fy_daemon_${'A'.repeat(43)}`,
+      sourceDaemonId: `fy_daemon_${'B'.repeat(43)}`,
+      scope: 'machine',
+      names: ['TOKEN'],
       identityKey: 'AAAA',
       publicKey: 'AAAA',
       expiresAt: '2026-01-01T00:05:00.000Z',
@@ -395,14 +400,17 @@ describe('the secret routes', () => {
     };
 
     /** A source machine and a real offer from a target, so a seal that runs produces a real bundle. */
-    async function sourceAndOffer() {
+    async function sourceAndOffer(offered: readonly string[] = ['API_KEY']) {
       const [sourceIdentity, targetIdentity] = await Promise.all([makeIdentity(), makeIdentity()]);
       const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
       const target = subsystem(new MemorySecretDocuments(), targetIdentity);
       await source.directory.put('API_KEY', TOKEN);
-      const opened = await target.handlers['POST /v1/secrets/imports'](call(ownerStanding()));
+      await source.directory.put('DB_PASSWORD', 'fake-value-db-password');
+      const opened = await target.handlers['POST /v1/secrets/imports'](
+        call(ownerStanding(), openBody(sourceIdentity, offered)),
+      );
       const offer = JSON.parse(opened.body) as { readonly importId: string };
-      const seal = (standing: ReturnType<typeof governedOn> | ReturnType<typeof ownerStanding>, names = ['API_KEY']) =>
+      const seal = (standing: ReturnType<typeof governedOn> | ReturnType<typeof ownerStanding>, names = offered) =>
         source.handlers['POST /v1/secrets/exports/:importId'](
           call(standing as never, { offer, names }, { importId: offer.importId }),
         );
@@ -502,8 +510,7 @@ describe('the secret routes', () => {
 
     it('S147 one passkey proof covers every key of a copy; a declined proof seals nothing and the next try asks again', async () => {
       // Arrange — two keys held, ONE fresh proof
-      const { source, seal } = await sourceAndOffer();
-      await source.directory.put('DB_PASSWORD', 'fake-value-db-password');
+      const { source, seal } = await sourceAndOffer(['API_KEY', 'DB_PASSWORD']);
       const proof = oneProof();
 
       // Act — one act naming both keys, then a device whose proof is gone
@@ -582,7 +589,7 @@ describe('the secret routes', () => {
 
   it('should answer identity_unavailable (503) while the kernel offers no identity to sign with', async () => {
     const { handlers } = subsystem();
-    const error = await refusal(handlers['POST /v1/secrets/imports'](call(ownerStanding())));
+    const error = await refusal(handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(undefined))));
     should(error.status).equal(503);
     should(error.code).equal('identity_unavailable');
   });
@@ -641,7 +648,9 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
     const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
     const target = subsystem(new MemorySecretDocuments(), targetIdentity);
     await source.directory.put('API_KEY', TOKEN);
-    const offer = JSON.parse((await target.handlers['POST /v1/secrets/imports'](call(ownerStanding()))).body) as {
+    const offer = JSON.parse(
+      (await target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(sourceIdentity)))).body,
+    ) as {
       readonly importId: string;
     };
     const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
@@ -667,12 +676,13 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
     const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
     const target = subsystem(new MemorySecretDocuments(), targetIdentity);
     await source.directory.put('API_KEY', TOKEN);
-    const offered = async (machine: ReturnType<typeof subsystem>) =>
-      JSON.parse((await machine.handlers['POST /v1/secrets/imports'](call(ownerStanding()))).body) as {
-        readonly importId: string;
-      };
-    const there = await offered(target);
-    const here = await offered(source);
+    const offered = async (machine: ReturnType<typeof subsystem>, from: DaemonIdentity, names = ['API_KEY']) =>
+      JSON.parse(
+        (await machine.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(from, names)))).body,
+      ) as { readonly importId: string };
+    const there = await offered(target, sourceIdentity, ['MISSING']);
+    // An offer THIS machine opened (for the target as its source): it cannot seal to itself.
+    const here = await offered(source, targetIdentity);
 
     const missing = await refusal(
       source.handlers['POST /v1/secrets/exports/:importId'](

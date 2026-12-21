@@ -41,6 +41,7 @@ import {
   type SecretImportId,
   SecretImportIdSchema,
   SecretImportOfferSchema,
+  SecretImportOpenRequestSchema,
   SecretImportResultSchema,
 } from '../../../../contract/index.ts';
 
@@ -368,8 +369,9 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
     // answers a value — the export answers ciphertext only the target opens.
     'POST /v1/secrets/imports': async (call: CallContext): Promise<ApiResponse> => {
       ownerOnly(call, 'open a secret import');
+      const request = await parseBody(call.request, SecretImportOpenRequestSchema);
       try {
-        return jsonResponse(SecretImportOfferSchema.parse(await imports.open()), 201);
+        return jsonResponse(SecretImportOfferSchema.parse(await imports.open(request)), 201);
       } catch (error) {
         return reraise(error);
       }

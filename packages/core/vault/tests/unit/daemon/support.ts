@@ -190,13 +190,17 @@ export function cloneIdentity(crypto: CloneCrypto, identity: DaemonIdentity | un
       const identityKey = toBase64Url(identity.publicKeySpki);
       const bytes = concatBytes(
         [
-          'ferretry-secret-import-offer-v1',
+          'ferretry-secret-import-offer-v2',
           String(fields.v),
           fields.importId,
           identity.daemonId,
           identityKey,
           fields.publicKey,
           fields.expiresAt,
+          fields.sourceDaemonId,
+          fields.scope,
+          String(fields.names.length),
+          ...fields.names,
         ].map(field => lengthPrefixed(utf8Bytes(field))),
       );
       return {

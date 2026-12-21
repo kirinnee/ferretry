@@ -76,7 +76,10 @@ export type PutSecretBody = z.infer<typeof PutSecretBodySchema>;
 
 // ─── copying to another machine ───────────────────────────────────────────────────────────────────────────────────
 
-export const SECRET_CLONE_SCHEMA_VERSION = 1 as const;
+export const SECRET_CLONE_SCHEMA_VERSION = 2 as const;
+
+/** Whose secrets a copy carries: the machine's own, never a project's or a ferret's. */
+export const SECRET_COPY_SCOPE = 'machine' as const;
 
 /** The target's half: opening an import, and completing one at `/:importId` (today's `SECRET_IMPORTS_PATH`). */
 export const SECRET_IMPORTS_PATH = '/v1/secrets/imports' as const;
@@ -127,17 +130,32 @@ export const SecretCloneNamesSchema = z
   .refine(names => new Set(names).size === names.length, 'each secret is named once')
   .readonly();
 
+/**
+ * What a person asks the TARGET for: an import that takes THESE secrets from THAT machine. The target signs what it is
+ * told here into the offer, so an offer is good for one source and one selection and for nothing else.
+ */
+export const SecretImportOpenRequestSchema = z.strictObject({
+  sourceDaemonId: DaemonIdSchema,
+  names: SecretCloneNamesSchema,
+});
+export type SecretImportOpenRequest = z.infer<typeof SecretImportOpenRequestSchema>;
+
 /** What the TARGET publishes about one import. Every field is public; the private half never leaves its memory. */
 export const SecretImportOfferSchema = z.strictObject({
   v: z.literal(SECRET_CLONE_SCHEMA_VERSION),
   importId: SecretImportIdSchema,
   daemonId: DaemonIdSchema,
+  /** The machine the secrets come FROM: no other machine may seal for this offer. */
+  sourceDaemonId: DaemonIdSchema,
+  scope: z.literal(SECRET_COPY_SCOPE),
+  /** The exact names, in order, the offer is for: a different selection is a different offer. */
+  names: SecretCloneNamesSchema,
   /** The target's Ed25519 daemon identity, as SubjectPublicKeyInfo DER. */
   identityKey: Base64UrlSchema,
   /** The import's one-time X25519 public key, raw. */
   publicKey: Base64UrlSchema,
   expiresAt: InstantSchema,
-  /** Ed25519 over the fields above, by `identityKey`. */
+  /** Ed25519 over EVERY field above, by `identityKey`. */
   signature: Base64UrlSchema,
 });
 export type SecretImportOffer = z.infer<typeof SecretImportOfferSchema>;
