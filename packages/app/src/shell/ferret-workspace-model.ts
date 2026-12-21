@@ -215,7 +215,7 @@ const GROUPS: readonly { readonly label: string; readonly panels: readonly strin
     label: 'Setup',
     panels: ['ferret-info', 'ferret-runtime', 'ferret-warden', 'mcp-servers', 'skills', 'instructions'],
   },
-  { label: 'Stats', panels: ['usage', 'insights'] },
+  { label: 'Stats', panels: ['usage', 'context', 'insights'] },
 ];
 const OTHER_GROUP = 'Other';
 

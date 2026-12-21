@@ -46,6 +46,7 @@ const surfaces = [
     screens: [{ id: 'insights', path: 'insights' }],
     panels: [
       { id: 'usage', slot: 'ferret.side', order: 65 },
+      { id: 'context', slot: 'ferret.side', order: 66 },
       { id: 'insights', slot: 'ferret.side', order: 70 },
     ],
   }),
@@ -325,6 +326,7 @@ describe('the frame plan', () => {
       'ferret-info',
       'ferret-runtime',
       'usage',
+      'context',
       'insights',
     ]);
     expect(plan.panels('composer.tools').map(p => p.id)).toEqual([
@@ -360,6 +362,7 @@ describe('the frame plan', () => {
       'ferret-runtime',
       'skills',
       'usage',
+      'context',
       'insights',
     ]);
   });
