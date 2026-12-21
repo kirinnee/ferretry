@@ -93,7 +93,7 @@ const reader = (options: { readonly unmasked?: boolean } = {}) =>
     now: () => 0,
   });
 
-const shownBy = async (route: 'logs' | 'log-page' | 'log-search') => {
+const shownBy = async (route: 'logs' | 'log-search') => {
   const r = reader();
   try {
     const response = await r.routes[`GET /v1/ferrets/:ferretId/${route}`](
@@ -101,11 +101,9 @@ const shownBy = async (route: 'logs' | 'log-page' | 'log-search') => {
     );
     return route === 'logs'
       ? response.body
-      : route === 'log-page'
-        ? JSON.parse(response.body).log
-        : JSON.parse(response.body)
-            .matches.map((match: { snippet: string }) => match.snippet)
-            .join('\n');
+      : JSON.parse(response.body)
+          .matches.map((match: { snippet: string }) => match.snippet)
+          .join('\n');
   } finally {
     await r.close();
   }
@@ -115,7 +113,7 @@ const shownBy = async (route: 'logs' | 'log-page' | 'log-search') => {
 const leaks = (shown: string): boolean =>
   shown.includes('fixture-secret') || shown.includes(JSON.stringify(secret).slice(1, -1));
 
-for (const route of ['logs', 'log-page', 'log-search'] as const)
+for (const route of ['logs', 'log-search'] as const)
   test(`${route} masks a secret with a quote, a backslash and a newline in a tool input, a message and a result`, async () => {
     const shown = await shownBy(route);
     expect(shown).toContain('[redacted]');

@@ -7,12 +7,17 @@ import { record } from './support.ts';
 const gap = (text: string | undefined, id = 'gap:reconnect:abc') => record(3, { recordId: id, kind: 'turn', text });
 
 describe('rowOf', () => {
+  test('every live or paged row carries its exact log version, including a gap', () => {
+    expect(rowOf(record(1)).version).toEqual({ epoch: 1, seq: 1 });
+    expect(pageOf([gap('gap:reconnect')], 1_000).rows[0]?.version).toEqual({ epoch: 1, seq: 3 });
+  });
   test('a record is a row with its id, kind, words, tool and time', () => {
     const at = InstantSchema.parse('2026-12-20T10:00:00.000Z');
     const given = record(1, { kind: 'tool-call', tool: { name: 'Bash', id: 't1' }, at });
 
     expect(rowOf(given)).toEqual({
       id: 'r1',
+      version: { epoch: 1, seq: 1 },
       kind: 'tool-call',
       text: 'words 1',
       tool: { name: 'Bash', id: 't1' },
@@ -23,6 +28,7 @@ describe('rowOf', () => {
   test('an error record is a row of its own kind with the words kept', () => {
     expect(rowOf(record(1, { kind: 'error', text: 'rate limit reached' }))).toStrictEqual({
       id: 'r1',
+      version: { epoch: 1, seq: 1 },
       kind: 'error',
       text: 'rate limit reached',
     });
@@ -33,6 +39,7 @@ describe('rowOf', () => {
     const app = { server: 's', tool: 't', resourceUri: 'ui://s/t', sha256: 'c'.repeat(64), bytes: 4 };
     expect(rowOf(record(1, { kind: 'note', text: '/clear', by: 'command', source: place }))).toStrictEqual({
       id: 'r1',
+      version: { epoch: 1, seq: 1 },
       kind: 'note',
       text: '/clear',
       by: 'command',
@@ -40,43 +47,76 @@ describe('rowOf', () => {
     });
     expect(rowOf(record(2, { kind: 'user', text: undefined, images: ['image/png'], clipped: 900 }))).toStrictEqual({
       id: 'r2',
+      version: { epoch: 1, seq: 2 },
       kind: 'user',
       images: ['image/png'],
       clippedFrom: 900,
     });
     expect(rowOf(record(3, { kind: 'tool-result', text: 'boom', failed: true, app }))).toStrictEqual({
       id: 'r3',
+      version: { epoch: 1, seq: 3 },
       kind: 'tool-result',
-      omitted: 4,
+      text: 'boom',
       failed: true,
       app,
     });
   });
 
   test('a record without words, tool or time has none of those keys', () => {
-    expect(rowOf(record(1, { text: undefined }))).toStrictEqual({ id: 'r1', kind: 'assistant-text' });
+    expect(rowOf(record(1, { text: undefined }))).toStrictEqual({
+      id: 'r1',
+      version: { epoch: 1, seq: 1 },
+      kind: 'assistant-text',
+    });
   });
 
-  test('a tool result carries no words and says how many bytes it left out', () => {
+  test('a short tool result carries all its words', () => {
     const at = InstantSchema.parse('2026-12-20T10:00:00.000Z');
     const result = record(2, { kind: 'tool-result', text: 'é'.repeat(500), tool: { name: 'Bash', id: 't1' }, at });
 
     expect(rowOf(result)).toStrictEqual({
       id: 'r2',
+      version: { epoch: 1, seq: 2 },
       kind: 'tool-result',
       tool: { name: 'Bash', id: 't1' },
       at,
-      omitted: 1000,
+      text: 'é'.repeat(500),
     });
     expect(rowOf(record(2, { kind: 'tool-result', text: '' }))).toStrictEqual({
       id: 'r2',
+      version: { epoch: 1, seq: 2 },
       kind: 'tool-result',
-      omitted: 0,
+      text: '',
     });
   });
 
+  test('a long result keeps a 2 KiB UTF-8 preview and counts only the omitted bytes', () => {
+    const text = '😀'.repeat(1_000);
+    const row = rowOf(record(2, { kind: 'tool-result', text }));
+    expect(row.text).toBe('😀'.repeat(512));
+    expect(row.omitted).toBe(4_000 - 2_048);
+    expect(row.clipped).toBeUndefined();
+  });
+
+  test('a preview boundary never cuts a UTF-8 code point', () => {
+    const row = rowOf(record(2, { kind: 'tool-result', text: 'a'.repeat(2_047) + '😀tail' }));
+    expect(row.text).toBe('a'.repeat(2_047));
+    expect(row.omitted).toBe(8);
+  });
+
+  test('a smaller page counts every byte omitted after the preview is clipped again', () => {
+    const text = '😀'.repeat(1_000);
+    const row = rowOf(record(2, { kind: 'tool-result', text }), 300);
+    expect(jsonBytes(row)).toBeLessThanOrEqual(300);
+    expect(row.omitted).toBe(new TextEncoder().encode(text).length - new TextEncoder().encode(String(row.text)).length);
+  });
+
   test('a tool result with no body at all has nothing omitted', () => {
-    expect(rowOf(record(2, { kind: 'tool-result', text: undefined }))).toStrictEqual({ id: 'r2', kind: 'tool-result' });
+    expect(rowOf(record(2, { kind: 'tool-result', text: undefined }))).toStrictEqual({
+      id: 'r2',
+      version: { epoch: 1, seq: 2 },
+      kind: 'tool-result',
+    });
   });
 
   test('a tool call keeps its words, clipped like any other row', () => {
@@ -92,9 +132,15 @@ describe('rowOf', () => {
   });
 
   test('missing records are a gap row that says why, and what stands in for them', () => {
-    expect(rowOf(gap('gap:reconnect'))).toEqual({ id: 'gap:reconnect:abc', kind: 'gap', reason: 'reconnect' });
+    expect(rowOf(gap('gap:reconnect'))).toEqual({
+      id: 'gap:reconnect:abc',
+      version: { epoch: 1, seq: 3 },
+      kind: 'gap',
+      reason: 'reconnect',
+    });
     expect(rowOf(gap('gap:too-large:r9', 'gap:too-large:abc'))).toEqual({
       id: 'gap:too-large:abc',
+      version: { epoch: 1, seq: 3 },
       kind: 'gap',
       reason: 'too-large',
       filledBy: 'r9',
@@ -103,9 +149,15 @@ describe('rowOf', () => {
 
   test('a gap stays a gap whatever sentence the tail gave it as its words: the id and the kind say it, never a token in the text', () => {
     const said = gap('the end of the earlier transcript could not be read', 'gap:source-rotated:0f3a');
-    expect(rowOf(said)).toEqual({ id: 'gap:source-rotated:0f3a', kind: 'gap', reason: 'source-rotated' });
+    expect(rowOf(said)).toEqual({
+      id: 'gap:source-rotated:0f3a',
+      version: { epoch: 1, seq: 3 },
+      kind: 'gap',
+      reason: 'source-rotated',
+    });
     expect(rowOf(gap(undefined, 'gap:reconnect:abc'))).toEqual({
       id: 'gap:reconnect:abc',
+      version: { epoch: 1, seq: 3 },
       kind: 'gap',
       reason: 'reconnect',
     });
@@ -144,6 +196,7 @@ describe('rowOf', () => {
 
     expect(rowOf(record(1, { text: undefined, tool }), 10)).toStrictEqual({
       id: 'r1',
+      version: { epoch: 1, seq: 1 },
       kind: 'assistant-text',
       tool,
     });
@@ -181,8 +234,10 @@ describe('pageOf', () => {
 
     expect(page.whole).toBe(true);
     expect(page.rows).toHaveLength(20);
-    expect(page.rows.filter(row => row.kind === 'tool-result').every(row => row.omitted === 1024 * 1024)).toBe(true);
-    expect(jsonBytes([...page.rows])).toBeLessThan(8 * 1024);
+    expect(page.rows.filter(row => row.kind === 'tool-result').every(row => row.omitted === 1024 * 1024 - 2_048)).toBe(
+      true,
+    );
+    expect(jsonBytes([...page.rows])).toBeLessThan(32 * 1024);
   });
 
   test('the newest row always fits, clipped if it must be', () => {
@@ -243,7 +298,7 @@ describe('the send proof is for the daemon only', () => {
 
   test('a row, a page of rows and the whole record leave `sent` out: no device ever gets it', () => {
     const given = record(1, { kind: 'user', text: 'hi', sent });
-    expect(rowOf(given)).toStrictEqual({ id: 'r1', kind: 'user', text: 'hi' });
+    expect(rowOf(given)).toStrictEqual({ id: 'r1', version: { epoch: 1, seq: 1 }, kind: 'user', text: 'hi' });
     const page = pageOf([given, record(2, { kind: 'user', text: 'again', sent })], 1 << 20);
     expect(JSON.stringify(page)).not.toContain('send-secret-ish-key');
     expect(JSON.stringify(page)).not.toContain('sent');

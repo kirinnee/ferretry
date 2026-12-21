@@ -135,7 +135,7 @@ describe('a secret is masked BEFORE any cut (review point 3)', () => {
   const across = (before: number, more: Partial<TailRecord> = {}) =>
     record(1, { text: `${'a'.repeat(before)}${SECRET}${'b'.repeat(200)}`, source: sourceOf(1, 0), ...more });
 
-  test('a secret that crosses the row clip, at every place near it, never appears, in a page, a read down, around or a whole record', async () => {
+  test('G163 a secret that crosses the row clip, at every place near it, never appears, in a page, a read down, around or a whole record', async () => {
     // The row's own bound is 16 KiB of JSON; the secret is slid across it, one character at a time.
     for (let before = ROW_MAX_BYTES - 260; before < ROW_MAX_BYTES + 20; before += 1) {
       const one = deps([across(before)]);

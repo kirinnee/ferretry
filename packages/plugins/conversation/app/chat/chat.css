@@ -46,25 +46,36 @@
   max-width: 100%;
   min-width: 0;
 }
+/* Settled pieces keep their DOM and interactive state. The browser skips their offscreen layout and
+   remembers each piece's measured block size (`auto`), using one message as the unseen first estimate. */
+.fy-transcript-content > .fy-transcript-piece[data-transcript-held] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 80px;
+}
 /* The rhythm is the theme's flow scale (themes.css "vertical flow"; re-tuned for a phone in the density
    ramp), so these gaps grow and shrink with the type they separate. */
-.fy-transcript-content > [data-transcript-density] {
+.fy-transcript-content > [data-transcript-density],
+.fy-transcript-piece > [data-transcript-density] {
   margin-top: var(--flow-chrome);
 }
-.fy-transcript-content > [data-transcript-density='message'] {
+.fy-transcript-content > [data-transcript-density='message'],
+.fy-transcript-piece > [data-transcript-density='message'] {
   margin-top: var(--flow-message);
 }
-.fy-transcript-content > [data-transcript-density='message'][data-transcript-turn='true'] {
+.fy-transcript-content > [data-transcript-density='message'][data-transcript-turn='true'],
+.fy-transcript-piece > [data-transcript-density='message'][data-transcript-turn='true'] {
   margin-top: var(--flow-turn);
 }
-.fy-transcript-content > [data-transcript-density='chrome'][data-transcript-after='message'] {
+.fy-transcript-content > [data-transcript-density='chrome'][data-transcript-after='message'],
+.fy-transcript-piece > [data-transcript-density='chrome'][data-transcript-after='message'] {
   margin-top: var(--flow-chrome-after);
 }
 /* The live row is its own moment, not one more tool line: it stands clear of the row above it. */
 .fy-transcript-content > .fy-live-activity {
   margin-top: var(--flow-live);
 }
-.fy-transcript-content > :first-child {
+.fy-transcript-content > :first-child,
+.fy-transcript-content > .fy-transcript-piece:first-of-type > :first-child {
   margin-top: 0;
 }
 /* AN OLDER PAGE STILL BEING READ (`transcript-staging.ts`): every row before the marker is mounted but not laid out, so
@@ -2100,7 +2111,8 @@ button.fy-receipt {
 /* A RUN OF AGENT OUTPUT names the agent once (`agentRuns`): a continuation sits close under what it
    continues, and the time of every text but the run's last appears only while the message is hovered or
    has focus, so the foot stays reachable by pointer, tap and keyboard without repeating down the page. */
-.fy-transcript-content > [data-transcript-run='continue'] {
+.fy-transcript-content > [data-transcript-run='continue'],
+.fy-transcript-piece > [data-transcript-run='continue'] {
   margin-top: var(--flow-chrome-after);
 }
 .fy-run-time .fy-receipt-line {
@@ -2300,4 +2312,18 @@ button.fy-context-ring::after {
 .fy-system-detail[data-ferretry-detail] {
   margin-bottom: 6px;
   padding-left: 20px;
+}
+
+/* A piece owns mounted rows and their state; spacers carry only the settled measured height. */
+.fy-transcript-piece {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fy-transcript-space {
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+.fy-transcript-window-anchor {
+  display: none;
 }

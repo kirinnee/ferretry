@@ -137,7 +137,7 @@ export interface SessionChatPageProps {
   readonly transcriptUnbound?: boolean;
   /** Where this ferret's reading position is kept, so Back and a reload return to it. */
   readonly readingPosition?: ChatScrollSlot;
-  /** What the top of the transcript offers, and how to load older messages (`transcript-history.ts`). */
+  /** What the top of the transcript offers, and how to load older messages (`conversation-history.ts`). */
   readonly history?: TranscriptHistoryControl;
   /** Search within the conversation — the whole transcript — and jump to a match. Absent: no search. */
   readonly conversationSearch?: ChatSearchPort;
