@@ -20,7 +20,14 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { SAVED_KEY_PARTS_MAX, SAVED_KEY_TEXT_MAX, type Scan, isSavableKey } from '../../daemon/lib/tail-rows/read.ts';
+import {
+  SAVED_KEY_PARTS_MAX,
+  SAVED_KEY_TEXT_MAX,
+  SAVED_STATE_MAX,
+  type Scan,
+  isSavableKey,
+  skipPast,
+} from '../../daemon/lib/tail-rows/read.ts';
 
 const SESSION_MAX = 400;
 // The bounds are the reader's (`read.ts`): it only ever answers a position that fits them, and this is where they are held to.
@@ -53,6 +60,11 @@ export interface ReaderState {
   readonly session?: string;
   /** Set by {@link decodeReader} only: a saved string that was not this reader's. Never encoded. */
   readonly unrecognised?: true;
+  /**
+   * Set by the tap only, on an `unrecognised` state: the checkpoint held a reader string but no incident mark (an earlier build wrote it),
+   * so none of its numbers can be built on. The next incident starts a NEW EPOCH (see {@link nextIncident}). Never encoded.
+   */
+  readonly unmarked?: true;
   /** Set by {@link decodeReader} only, on an `unrecognised` state: `incident` was read from the raw string (a safe integer) and can be built on. */
   readonly incidentKnown?: true;
 }
@@ -101,6 +113,13 @@ const later = (a: IncidentMark, b: IncidentMark): IncidentMark =>
  * up rather than take it.
  */
 export function nextIncident(held: ReaderState, high: IncidentMark, nowMs: number): IncidentMark {
+  // A reader string with no mark of the runtime's is an earlier build's (5.0 keeps no compatibility): no number of it can be trusted, a
+  // repeated clock least of all. A NEW EPOCH, above every one this state could name and above the clock, so its gap id is its own.
+  if (held.unmarked === true) {
+    const named = Math.max(high.epoch, held.epoch ?? 0) + 1;
+    const clock = Number.isSafeInteger(Math.trunc(nowMs)) ? Math.trunc(nowMs) : 0;
+    return { epoch: Math.min(Math.max(named, clock), Number.MAX_SAFE_INTEGER), incident: 1 };
+  }
   const known = held.unrecognised !== true || held.incidentKnown === true;
   const top = later(high, known ? { epoch: held.epoch ?? 0, incident: held.incident } : { epoch: 0, incident: 0 });
   const clock = known || !Number.isSafeInteger(Math.trunc(nowMs)) ? 0 : Math.trunc(nowMs);
@@ -126,6 +145,34 @@ export const encodeReader = (state: ReaderState): string =>
     ...(state.db === undefined ? {} : { d: state.db }),
     ...(state.session === undefined ? {} : { s: state.session }),
   });
+
+/**
+ * The state with positions that fit what the runtime keeps: the SERIALIZED string, not each key, is what is bounded (two keys that each
+ * pass the per-key rules can still weigh more than the limit together once their characters are JSON-escaped, and a string the runtime
+ * refuses stalls every later poll). It is judged with the room a later write of the same state needs (the marker that keeps an incident
+ * open, the largest incident and epoch numbers), so the string saved after a gap row fits too. When it would not fit, the position that
+ * weighs most is replaced by the TIME of its row alone ({@link skipPast}: after that whole millisecond), which is a few characters and
+ * one a poll can still go on from; the rows of that millisecond not yet taken are lost, so `shrunk` is true and the caller says so
+ * with a gap row, as it does for any skip. Nothing is dropped silently, and no table restarts from its first row.
+ */
+export function fitReader(state: ReaderState): { readonly state: ReaderState; readonly shrunk: boolean } {
+  const weigh = (held: ReaderState): number =>
+    encodeReader({ ...held, open: 'f'.repeat(64), incident: Number.MAX_SAFE_INTEGER, epoch: Number.MAX_SAFE_INTEGER })
+      .length;
+  let held = state;
+  let shrunk = false;
+  while (weigh(held) > SAVED_STATE_MAX) {
+    const weight = (position: Scan['messages']): number =>
+      position === undefined ? 0 : JSON.stringify(position).length;
+    const { messages, parts } = held.scan;
+    const field = weight(messages) >= weight(parts) ? 'messages' : 'parts';
+    const position = held.scan[field];
+    if (position === undefined || position.length <= 1) break;
+    held = { ...held, scan: { ...held.scan, [field]: skipPast(position[0]) } };
+    shrunk = true;
+  }
+  return { state: held, shrunk };
+}
 
 /** The state a string holds: an empty one for none (a first read), an `unrecognised` one for a string this reader did not write. */
 export function decodeReader(text: string | undefined): ReaderState {

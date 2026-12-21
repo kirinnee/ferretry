@@ -22,8 +22,18 @@ export interface SqlReader {
   exec(sql: string): void;
 }
 
-/** The exact position of one row of a timed table: its time, then its key columns in order. */
+/**
+ * The position of a timed table: the exact one of a row (its time, then its key columns in order), or a TIME ONLY (one part), which
+ * means "after the whole millisecond of that time" and names no key (see {@link skipPast}). A time-only position is never compared
+ * with a key column, so no key, whatever its text or its type, can sort on the wrong side of it.
+ */
 type ScanKey = readonly (string | number)[];
+
+/** A position that holds only a time: every row of that millisecond is behind it, every row after it is ahead. */
+const isTimeOnly = (key: ScanKey): boolean => key.length === 1;
+
+/** The saved reader state may weigh this many characters, serialized: the runtime refuses a longer one (`runtime.ts`). */
+export const SAVED_STATE_MAX = 4096;
 
 /** A saved position holds text of at most this length and at most this many parts: the reader's saved state refuses any other. */
 export const SAVED_KEY_TEXT_MAX = 400;
@@ -73,7 +83,7 @@ export type PollRead =
       readonly scan: Scan;
       /**
        * Rows were SKIPPED: a poll stopped at the cap with every row it took past the held position unsavable, so no exact position
-       * past them exists. The position then goes to the first millisecond after the last row taken (see {@link skipPast}) and the
+       * past them exists. The position then goes after the whole millisecond of the last row taken (see {@link skipPast}) and the
        * rows of that millisecond that were not taken are not read. The caller says so in the log: it is a gap, never a silent loss.
        */
       readonly skipped?: true;
@@ -85,18 +95,24 @@ const marks = (count: number): string => Array.from({ length: count }, () => '?'
 const role = (timed: RowsTimed, descriptor: RowsDescriptor): 'message' | 'part' =>
   timed === descriptor.messages ? 'message' : 'part';
 
-/** The select for one page going forward: `(time, key…) > (?, …)` when there is a position, in order, for the session. */
-function forwardSql(timed: RowsTimed, after: boolean, limit: number): string {
+/** The select for one page going forward: past the position when there is one (a row, or a whole millisecond), in order, for the session. */
+function forwardSql(timed: RowsTimed, after: false | 'row' | 'time', limit: number): string {
   const order = list([timed.time, ...timed.key]);
-  const past = after ? ` AND (${order}) > (${marks(1 + timed.key.length)})` : '';
+  const past =
+    after === false
+      ? ''
+      : after === 'time'
+        ? ` AND ${timed.time} > ?`
+        : ` AND (${order}) > (${marks(1 + timed.key.length)})`;
   return `SELECT ${list(timed.columns)} FROM ${timed.table} WHERE ${timed.session} = ? AND ${timed.time} >= ?${past} ORDER BY ${order} LIMIT ${limit}`;
 }
 
 /** The select for the overlap: the newest rows at or below the position, no older than the window, handed on oldest first. */
-function overlapSql(timed: RowsTimed, limit: number): string {
+function overlapSql(timed: RowsTimed, timeOnly: boolean, limit: number): string {
   const order = list([timed.time, ...timed.key]);
   const descending = list([timed.time, ...timed.key].map(name => `${name} DESC`));
-  return `SELECT ${list(timed.columns)} FROM ${timed.table} WHERE ${timed.session} = ? AND ${timed.time} >= ? AND (${order}) <= (${marks(1 + timed.key.length)}) ORDER BY ${descending} LIMIT ${limit}`;
+  const below = timeOnly ? `${timed.time} <= ?` : `(${order}) <= (${marks(1 + timed.key.length)})`;
+  return `SELECT ${list(timed.columns)} FROM ${timed.table} WHERE ${timed.session} = ? AND ${timed.time} >= ? AND ${below} ORDER BY ${descending} LIMIT ${limit}`;
 }
 
 /** The statements this reader can ever prepare, for a test that none names another table or `*`. */
@@ -105,11 +121,15 @@ export function statementsOf(descriptor: RowsDescriptor): readonly string[] {
   return [
     `SELECT ${list(session.columns)} FROM ${session.table} WHERE ${session.key} = ?`,
     forwardSql(messages, false, 1),
-    forwardSql(messages, true, 1),
-    overlapSql(messages, 1),
+    forwardSql(messages, 'row', 1),
+    forwardSql(messages, 'time', 1),
+    overlapSql(messages, false, 1),
+    overlapSql(messages, true, 1),
     forwardSql(parts, false, 1),
-    forwardSql(parts, true, 1),
-    overlapSql(parts, 1),
+    forwardSql(parts, 'row', 1),
+    forwardSql(parts, 'time', 1),
+    overlapSql(parts, false, 1),
+    overlapSql(parts, true, 1),
     `SELECT ${list(messages.columns)} FROM ${messages.table} WHERE ${messages.session} = ? AND ${messages.parent} IN (?)`,
     `SELECT ${list(parts.columns)} FROM ${parts.table} WHERE ${parts.session} = ? AND ${parts.parent} IN (?) ORDER BY ${list(parts.key)}`,
     'BEGIN',
@@ -122,13 +142,14 @@ const positionOf = (timed: RowsTimed, row: Record<string, unknown>): ScanKey =>
   [row[timed.time], ...timed.key.map(name => row[name])] as ScanKey;
 
 /**
- * The position that is at the first millisecond AFTER `time`, holding no key of the row: a number sorts before every text and before
- * every integer above it, so each key part is the lowest finite number and every row at or after that millisecond is past it. A time
- * that is not a finite number cannot be stepped past, so it goes to the end of every time the reader can name.
+ * The position AFTER the whole millisecond of `time`, holding no key of any row: it is compared with the time column only, so a key
+ * that sorts oddly (SQLite gives a bound number the key column's own text affinity, so a number is no safe stand-in for the lowest
+ * key) can never fall on the wrong side of it. Every row of a later millisecond is read; the rows of this one that were not taken
+ * are the gap the caller says. A time that is not a finite number cannot be stepped past, so it goes to the end of every time the
+ * reader can name.
  */
-function skipPast(timed: RowsTimed, time: unknown): ScanKey {
-  const next = typeof time === 'number' && Number.isFinite(time) ? time + 1 : Number.MAX_SAFE_INTEGER;
-  return [next, ...timed.key.map(() => -Number.MAX_VALUE)];
+export function skipPast(time: unknown): ScanKey {
+  return [typeof time === 'number' && Number.isFinite(time) ? time : Number.MAX_SAFE_INTEGER];
 }
 
 /** What one table's poll gave: its rows (overlap first, then forward), its new position, and whether the cap stopped it. */
@@ -147,7 +168,7 @@ function readTable(
   const rows: RawRow[] = [];
   if (held !== undefined) {
     const from = Math.max(0, Number(held[0]) - request.overlapMs);
-    const below = db.all(overlapSql(timed, request.overlapRows), [
+    const below = db.all(overlapSql(timed, isTimeOnly(held), request.overlapRows), [
       request.session,
       from,
       ...(held as (string | number)[]),
@@ -165,14 +186,14 @@ function readTable(
     // is stuck by it (a whole table is read again next time, bounded).
     if (savable !== held) return { rows, position: savable, truncated, skipped: false };
     if (!truncated) return { rows, position: held, truncated, skipped: false };
-    return { rows, position: skipPast(timed, last), truncated, skipped: true };
+    return { rows, position: skipPast(last), truncated, skipped: true };
   };
   let left = request.capRows;
   for (;;) {
     const take = Math.min(request.pageRows, left);
     if (take <= 0) return settle(true);
     const page = db.all(
-      forwardSql(timed, position !== undefined, take),
+      forwardSql(timed, position === undefined ? false : isTimeOnly(position) ? 'time' : 'row', take),
       position === undefined
         ? [request.session, 0]
         : [request.session, Number(position[0]), ...(position as (string | number)[])],

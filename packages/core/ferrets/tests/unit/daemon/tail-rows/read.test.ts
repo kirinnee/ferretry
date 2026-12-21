@@ -390,3 +390,50 @@ describe('a position that cannot be saved never restarts a table or stalls it', 
     w.db.close();
   });
 });
+
+/** Round 6, blocker 1: SQLite gives a bound number the key column's TEXT affinity, so a numeric stand-in for "the lowest key" sorted ABOVE every key that starts with "!". */
+describe('the skip orders correctly for every possible key (round 6)', () => {
+  const CAP = 10_000;
+  test('REAL SQLITE, the real 2,000-row overlap: 2,001 rows at t+1 whose keys begin with "!" and 2,000 rows at t+2 are ALL delivered after a skip at t', () => {
+    const w = world();
+    const insert = w.db.prepare('INSERT INTO session_message VALUES (?, ?, ?, 1, ?, ?, ?)');
+    const t = 5_000;
+    w.db.transaction(() => {
+      // 10,000 rows at t whose keys cannot be saved: the cap stops the poll with no exact position past them, so it skips.
+      for (let n = 0; n < CAP; n += 1)
+        insert.run(`${String(n).padStart(6, '0')}${'x'.repeat(401)}`, SESSION, 'assistant', t, t, '{}');
+      for (let n = 0; n < 2_001; n += 1)
+        insert.run(`!${String(n).padStart(5, '0')}`, SESSION, 'assistant', t + 1, t + 1, '{}');
+      for (let n = 0; n < 2_000; n += 1)
+        insert.run(`r${String(n).padStart(5, '0')}`, SESSION, 'assistant', t + 2, t + 2, '{}');
+    })();
+    const request: PollRequest = { ...REQUEST, capRows: CAP };
+    const delivered = new Set<string>();
+    let scan: PollRequest['scan'] = {};
+    let skipped = 0;
+    for (let n = 0; n < 8; n += 1) {
+      const read = readRows(w.reader, DESCRIPTOR, { ...request, scan });
+      if (!read.ok) throw new Error('schema');
+      for (const id of idsOf(read, 'message')) delivered.add(id);
+      scan = read.scan;
+      if (read.skipped === true) skipped += 1;
+      if (!read.truncated) break;
+    }
+    expect(skipped).toBe(1);
+    for (let n = 0; n < 2_001; n += 1) expect(delivered.has(`!${String(n).padStart(5, '0')}`)).toBe(true);
+    for (let n = 0; n < 2_000; n += 1) expect(delivered.has(`r${String(n).padStart(5, '0')}`)).toBe(true);
+    w.db.close();
+  });
+
+  test('the position a skip answers holds no key at all: a time alone, which the reader and the saved state both accept', () => {
+    const w = world();
+    const insert = w.db.prepare('INSERT INTO session_message VALUES (?, ?, ?, 1, ?, ?, ?)');
+    w.db.transaction(() => {
+      for (let n = 0; n < CAP; n += 1) insert.run(`${n}${'x'.repeat(401)}`, SESSION, 'assistant', 7, 7, '{}');
+    })();
+    const read = readRows(w.reader, DESCRIPTOR, { ...REQUEST, capRows: CAP });
+    expect(read.ok && read.skipped).toBe(true);
+    expect(read.ok && read.scan.messages).toEqual([7]);
+    w.db.close();
+  });
+});

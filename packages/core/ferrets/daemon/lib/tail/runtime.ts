@@ -32,6 +32,7 @@ import {
 } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
+import { SAVED_STATE_MAX } from '../tail-rows/read.ts';
 import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
@@ -56,7 +57,7 @@ const checkpointSchema = z.object({
       offset: offsetSchema,
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
-      reader: z.string().max(4096).optional(),
+      reader: z.string().max(SAVED_STATE_MAX).optional(),
       /** The highest incident (run, number) any gap row of this source carried: the reader's own copy can be lost, this cannot be. */
       incidents: z.object({ epoch: offsetSchema, incident: offsetSchema }).optional(),
       file: z.string().max(4096).optional(),
@@ -189,8 +190,10 @@ export interface TailRuntime<E> extends SendPort {
   cursor(source: 'protocol'): string | undefined;
   /** What the tap that reads `protocol` input last saved beside the cursor (see `SourceInput.reader`): never part of the translator's cursor. */
   reader(source: 'protocol'): string | undefined;
-  /** The highest incident (run, number) a gap row of `protocol` has carried, saved beside the reader's string and never inside it; 0, 0 before any. */
-  incidents(source: 'protocol'): { readonly epoch: number; readonly incident: number };
+  /**
+   * The highest incident (run, number) a gap row of `protocol` has carried, saved beside the reader's string and never inside it.
+   * `undefined` when the checkpoint holds none: a reader string with no mark was written by a build that did not keep one, so it is not one to build on (a run of incident numbers it used cannot be known). */
+  incidents(source: 'protocol'): { readonly epoch: number; readonly incident: number } | undefined;
   /** Who read that file ({@link TailRuntimeDeps.reads}), when the checkpoint says. */
   currentReads(): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
@@ -517,10 +520,13 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     // The highest incident taken: a new one must be strictly above it, or its gap row would have the id of an earlier one and be
     // stored as a duplicate (silently lost).
     const taken = source.source === 'protocol' ? held?.incidents : undefined;
+    // A reader string written with this ingest always carries a mark (0, 0 before any incident), so a string saved without one can only
+    // be an earlier build's and is never taken for a state to build on.
     const incidents =
       source.source === 'protocol' && source.incident !== undefined
         ? { epoch: source.epoch ?? 0, incident: source.incident }
-        : taken;
+        : (taken ??
+          (source.source === 'protocol' && source.reader !== undefined ? { epoch: 0, incident: 0 } : undefined));
     if (
       source.source === 'protocol' &&
       source.incident !== undefined &&
@@ -738,7 +744,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     },
     cursor: source => checkpoint.sources[source]?.cursor,
     reader: source => checkpoint.sources[source]?.reader,
-    incidents: source => checkpoint.sources[source]?.incidents ?? { epoch: 0, incident: 0 },
+    incidents: source => checkpoint.sources[source]?.incidents,
     currentFile: () => selectedSource()?.file,
     currentReads: () => selectedSource()?.reads,
     skipping: (file, identity) => {

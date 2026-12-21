@@ -168,7 +168,8 @@ test('the incident high-water mark is kept in the checkpoint, never goes down an
         ...(reader === undefined ? {} : { reader }),
       },
     });
-  expect(rig.runtime.incidents('protocol')).toEqual({ epoch: 0, incident: 0 });
+  // No mark before any reader string; a reader string written by this build always carries one, so a string without one is an earlier build's.
+  expect(rig.runtime.incidents('protocol')).toBeUndefined();
   expect((await lost(7, undefined, '{"v":1,"i":7}')).ok).toBe(true);
   // The reader's own string is replaced by one with no number: the mark stays.
   expect(rig.runtime.reader('protocol')).toBe('{"v":1,"i":7}');
@@ -292,4 +293,13 @@ test('an input that does not ask for it keeps waiting for company: one checkpoin
       true,
     );
   expect(rig.db.posted.length).toBe(before);
+});
+
+test('a reader string written with an ingest always carries a mark, and a protocol ingest with no reader names none (round 6)', async () => {
+  const rig = subject();
+  expect(rig.runtime.incidents('protocol')).toBeUndefined();
+  expect((await rig.runtime.ingest({ input: { source: 'protocol', events: [] } })).ok).toBe(true);
+  expect(rig.runtime.incidents('protocol')).toBeUndefined();
+  expect((await rig.runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1}' } })).ok).toBe(true);
+  expect(rig.runtime.incidents('protocol')).toEqual({ epoch: 0, incident: 0 });
 });

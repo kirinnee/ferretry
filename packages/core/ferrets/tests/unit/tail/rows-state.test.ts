@@ -3,10 +3,12 @@ import {
   EMPTY_READER,
   decodeReader,
   encodeReader,
+  fitReader,
   nextIncident,
   opaque,
   savedSession,
 } from '../../../tail/lib/rows-state.ts';
+import { SAVED_STATE_MAX } from '../../../daemon/lib/tail-rows/read.ts';
 
 const NONE = { epoch: 0, incident: 0 };
 
@@ -149,5 +151,54 @@ describe('the next incident is strictly above every one this tail used (round 5,
     expect(nextIncident(saved, next, 0)).toEqual({ epoch: 1, incident: 2 });
     const old = decodeReader(encodeReader({ scan: {}, incident: max }));
     expect(nextIncident(old, next, 0)).toEqual({ epoch: 1, incident: 2 });
+  });
+});
+
+/** Round 6, blocker 2: the SERIALIZED state is bounded, not only each key. */
+describe('a pair of positions that each pass the per-key rules but weigh too much together', () => {
+  // 400 characters each, every one JSON-escaped to six: the shape the review measured (4,833 characters).
+  const heavy = '\u0001'.repeat(400);
+  const state = {
+    scan: { messages: [10, heavy] as (string | number)[], parts: [10, heavy, 0] as (string | number)[] },
+    incident: 3,
+    db: '1:2#abcdef0123456789',
+    session: 'ses_a',
+  };
+
+  test('the encoded form of the shape really is past the limit (the premise)', () => {
+    expect(JSON.stringify({ v: 1, m: state.scan.messages, p: state.scan.parts }).length).toBeGreaterThan(
+      SAVED_STATE_MAX,
+    );
+  });
+
+  test('fitReader brings it under the limit with the room the next write needs, keeps a position every table can go on from, and says it shrank', () => {
+    const fitted = fitReader(state);
+    expect(fitted.shrunk).toBe(true);
+    const text = encodeReader({
+      ...fitted.state,
+      open: opaque('t'),
+      incident: Number.MAX_SAFE_INTEGER,
+      epoch: Number.MAX_SAFE_INTEGER,
+    });
+    expect(text.length).toBeLessThanOrEqual(SAVED_STATE_MAX);
+    const back = decodeReader(encodeReader(fitted.state));
+    expect(back.unrecognised).toBeUndefined();
+    // No table restarts: each one still has a position (the larger one is a time alone).
+    expect(back.scan.messages).toBeDefined();
+    expect(back.scan.parts).toBeDefined();
+  });
+
+  test('a state that already fits is left exactly as it is', () => {
+    const small = { scan: { messages: [9000, 'm9'], parts: [9001, 'p1', 0] }, incident: 1, session: 'ses_a' };
+    expect(fitReader(small)).toEqual({ state: small, shrunk: false });
+  });
+});
+
+describe('a checkpoint with no high-water mark (round 6, blocker 3)', () => {
+  test('an unmarked state starts a NEW EPOCH above the clock and above every epoch it could name, never a repeated incident', () => {
+    const unmarked = { scan: {}, incident: 0, unrecognised: true as const, unmarked: true as const };
+    expect(nextIncident(unmarked, NONE, 0)).toEqual({ epoch: 1, incident: 1 });
+    expect(nextIncident(unmarked, NONE, 1_700_000_000_000)).toEqual({ epoch: 1_700_000_000_000, incident: 1 });
+    expect(nextIncident(unmarked, { epoch: 4, incident: 9 }, 0)).toEqual({ epoch: 5, incident: 1 });
   });
 });

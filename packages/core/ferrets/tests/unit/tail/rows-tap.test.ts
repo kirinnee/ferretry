@@ -88,11 +88,13 @@ function rig(
     saved?: string;
     file?: string;
     /** The highest incident the runtime has taken (it keeps it beside the reader's string). */
-    high?: { epoch: number; incident: number };
+    high?: { epoch: number; incident: number } | null;
   } = {},
 ) {
   let saved: string | undefined = options.saved;
-  let high = options.high ?? { epoch: 0, incident: 0 };
+  // `null`: the checkpoint holds NO mark (a reader string an earlier build wrote).
+  let high: { epoch: number; incident: number } | undefined =
+    options.high === null ? undefined : (options.high ?? { epoch: 0, incident: 0 });
   const log: string[] = [];
   const sources = new Map<string, ReturnType<typeof source>>();
   let now = 0;
@@ -1198,5 +1200,54 @@ describe('rows the poll had to skip are said first, and the numbers only go up (
     const text = lostOf(r)[0]?.reader;
     expect(decodeReader(text).unrecognised).toBeUndefined();
     expect(decodeReader(text)).toMatchObject({ incident: 1, epoch: 1 });
+  });
+});
+
+describe('round 6: the serialized state is bounded, and a checkpoint with no mark is never built on', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+  // 400 characters each, every one JSON-escaped to six: two positions that each pass the per-key rules and weigh 4,833 together.
+  const heavy = '\u0001'.repeat(400);
+
+  test('BLOCKER 2: two positions that pass the per-key rules but weigh too much together are saved as a state the runtime accepts, with ONE gap row, and the next poll is not stalled', async () => {
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, incident: 0, db: 'obj:1', session: 'ses_a' }),
+    });
+    r.first().state.rows = [row('m6')];
+    r.first().state.scan = { messages: [10, heavy], parts: [10, heavy, 0] };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    const saved = r.ingests.at(-1)?.reader ?? '';
+    // The runtime refuses a reader string past 4,096 characters: nothing it is given is longer, so it is never refused.
+    for (const ingest of r.ingests) expect((ingest.reader ?? '').length).toBeLessThanOrEqual(4096);
+    // The larger position went to its time alone; the other one fits and is kept.
+    const scan = decodeReader(saved).scan;
+    expect([scan.messages?.length, scan.parts?.length].filter(length => length === 1)).toHaveLength(1);
+    expect(decodeReader(saved).unrecognised).toBeUndefined();
+    expect(r.tap.state()).toBe('idle');
+  });
+
+  test('BLOCKER 3: a reader string with no high-water mark (an earlier build) is unrecognised: ONE rotation gap in a NEW epoch, never incident 1 of epoch 0 again', async () => {
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, incident: 7, db: 'obj:1', session: 'ses_a' }),
+      high: null,
+    });
+    r.first().state.rows = [row('m1')];
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    // The clock is 0, so the epoch is the first one above every epoch it could name; incident 1 of THAT epoch is a gap id of its own.
+    expect(lostOf(r)[0]).toMatchObject({ epoch: 1, incident: 1 });
+    expect(lostOf(r)[0]?.cursor).toBe('');
+    // The rows are then read from the source’s first row, on the new epoch’s state.
+    expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ epoch: 1, incident: 1 });
+    expect(r.first().polls.at(0)?.scan).toEqual({});
+  });
+
+  test('BLOCKER 3: an unmarked checkpoint does not escape through a fresh read (a switch): it is rotated first', async () => {
+    const r = rig({ saved: encodeReader({ scan: {}, incident: 7 }), high: null });
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)[0]).toMatchObject({ epoch: 1, incident: 1 });
   });
 });
