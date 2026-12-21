@@ -86,7 +86,18 @@ describe('the built-in model catalogs', () => {
 
   it('should give both sign-in logins a catalog of their own', () => {
     should(Object.values(SIGN_IN_MODEL_CATALOGS).every(id => CATALOGS[id] !== undefined)).be.true();
-    should(CATALOGS.anthropic?.claude?.models.map(entry => entry.tier)).eql(['best', 'balanced', 'fast']);
+    should(CATALOGS.anthropic?.claude?.models.map(entry => entry.tier)).eql([
+      'best',
+      'best',
+      'balanced',
+      'balanced',
+      'fast',
+    ]);
+    // Opus 5.6 is the default and the Opus slot; Sonnet 5.6 is listed but the Sonnet slot stays on 5.5.
+    should(CATALOGS.anthropic?.claude?.models.filter(entry => entry.default).map(entry => entry.id)).eql([
+      'claude-opus-5-6',
+    ]);
+    should(CATALOGS.anthropic?.claude?.tiers).containEql({ opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-5' });
   });
 
   it('should refuse to build when a shipped catalog is broken', () => {
