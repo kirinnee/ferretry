@@ -375,11 +375,20 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
     if (remote === undefined)
       throw new BrowserControlError('launch_failed', machineRefusal(identity, machine, 'unknown') ?? '');
     return await (this.modes.remoteLaunches ?? this.remoteLaunches).run(identity, async ticket => {
+      // The worker was named before this launch waited for the previous browser to retire. The identity may have moved since: the
+      // recipient is the identity's CURRENT placement, read after the wait, and every later permit re-reads it, so a worker the
+      // identity has left receives no launch and no credential.
+      const placed = (): boolean => this.modes.machine?.(identity) === machine;
+      if (!placed())
+        throw new BrowserControlError(
+          'launch_failed',
+          `The browser for "${identity}" moved to another machine while its previous browser was stopping; start it again.`,
+        );
       // Mark inheritance before the first asynchronous read: a change during resolution invalidates this launch too.
       if (this.modes.remoteInherits?.(identity) !== false) ticket.inherit();
       const choice = await this.modes.remoteProxy?.(identity, machine);
       const proxy = choice === undefined ? await this.modes.proxy?.(identity) : choice.proxy;
-      const valid = (): boolean => ticket.valid() && (choice?.valid() ?? true);
+      const valid = (): boolean => placed() && ticket.valid() && (choice?.valid() ?? true);
       const stealth = await this.modes.stealth?.(proxy, identity).catch(() => undefined);
       const launch: RemoteBrowserLaunch = {
         v: REMOTE_BROWSER_LAUNCH_VERSION,
