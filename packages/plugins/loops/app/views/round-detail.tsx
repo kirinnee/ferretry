@@ -167,6 +167,7 @@ export function RoundDetailSections({
                   </>
                 )}
               </p>
+              {breaker.hold === null ? null : <p data-hold="">{breaker.hold}</p>}
               <ul className="fy-round-detail__list">
                 {breaker.choices.map(choice => (
                   <li key={choice.choice}>

@@ -10,6 +10,7 @@ import {
   readRoundLedger,
 } from '../../daemon/lib/rounds/snapshot.ts';
 import {
+  STALLED_TRIP,
   TRIP,
   CHECKPOINT,
   ROLE,
@@ -126,6 +127,17 @@ describe('E17 review probes: the authoritative round detail', () => {
         detailFacts({ run: { ...RUN, state: 'tripped', reason: null }, judgement: 'no checkpoint', round: undefined }),
       ).breaker?.askKey,
     ).toBeUndefined();
+  });
+
+  test('a stalled trip says how the owner frees the held task, a failed one says nothing of the kind', () => {
+    const stalled = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
+    );
+    expect(stalled.breaker?.hold).toContain('run `fy task stage F12 work`');
+    const failed = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'tripped', reason: 'deadline' }, decision: TRIP, askId: '^A12' }),
+    );
+    expect(failed.breaker?.hold).toBeNull();
   });
 
   test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {

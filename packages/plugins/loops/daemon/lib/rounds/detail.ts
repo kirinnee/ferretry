@@ -9,7 +9,7 @@ import {
 } from '../../../contract/index.ts';
 import type { RoundRecord } from '../round-store.ts';
 import type { NeedsLedger } from './assess.ts';
-import { tripAsk } from './breaker.ts';
+import { liftHoldWords, tripAsk } from './breaker.ts';
 import type { DesignDecision } from './design-store.ts';
 import type { PendingEntry } from './ledger.ts';
 import { currentVerdicts } from './snapshot.ts';
@@ -118,7 +118,15 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
     rulings: ledger.rulings,
     judge,
     headStatus,
-    breaker: ask === null ? null : { choices: [...ask.options], askKey: ask.key, askId: input.askId },
+    breaker:
+      ask === null
+        ? null
+        : {
+            choices: [...ask.options],
+            askKey: ask.key,
+            askId: input.askId,
+            hold: message?.type === 'trip' && message.stage === 'stalled' ? liftHoldWords(ask.task) : null,
+          },
     stepBack:
       input.stepBack === undefined
         ? null
