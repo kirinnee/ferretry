@@ -31,6 +31,12 @@ describe('the stream fields that differ between releases are inside the voice co
     expect(snapshot).toContain('"began"');
   });
 
+  test('the uplink pre-roll mark is in that hash too, so a page never sends it to a daemon that would refuse it', async () => {
+    const { UplinkPreRollSchema: _mark, ...without } = contract;
+    expect(_mark).toBeInstanceOf(z.ZodType);
+    expect(await surface(without)).not.toBe(await surface(contract));
+  });
+
   test('the contract without them (the release before) hashes differently, so the guard pauses voice between the two', async () => {
     const before = {
       ...contract,

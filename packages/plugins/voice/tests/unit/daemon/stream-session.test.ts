@@ -832,6 +832,22 @@ describe('the voice stream: malformed is fatal', () => {
     }
   });
 
+  test('the pre-roll a barge-in releases is not counted against real time, however often (review 4015, round 3)', async () => {
+    const r = await rig();
+    r.start(test_);
+    const live = uplink('clean');
+    const released = uplink('clean', { preRoll: true });
+    // Nine barge-ins, 20 s apart: real time, plus 15 kept units on top at each one. Unmarked, the ninth closed the call.
+    for (let barge = 0; barge < 20; barge += 1) {
+      for (let index = 0; index < 500; index += 1) {
+        await r.clock.advance(40);
+        r.stream.fromClient(live);
+      }
+      for (let index = 0; index < 15; index += 1) r.stream.fromClient(released);
+    }
+    expect(r.closes).toEqual([]);
+  });
+
   test('a tunnel that delivers in bursts but averages real time is never closed (owner call 2026-12-20: 1008 twice in 3 min)', async () => {
     // The measured shape of the call: three stalls (2.4 s, 1.76 s, 0.32 s) each delivered as one burst, real-time units between
     // them. The whole run is exactly real time (the phone sent one unit per 40 ms), and the busiest window holds more than the base

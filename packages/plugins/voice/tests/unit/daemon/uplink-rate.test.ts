@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { UNIT_MS } from '../../../contract/index.ts';
+import { PRE_ROLL_UNITS, UNIT_MS } from '../../../contract/index.ts';
 import { UplinkRate } from '../../../daemon/lib/stream/units.ts';
 
 /**
@@ -54,5 +54,109 @@ describe('the uplink allowance across 640 bursty deliveries', () => {
       if (at === undefined || at > 15_000) open.push(run);
     }
     expect(open).toEqual([]);
+  });
+});
+
+/**
+ * HONEST SURPLUS IS FORGIVEN (PR 4015 round 3). Under the phone's own voice the microphone sends silence in real time and keeps the
+ * last 600 ms, which a barge-in sends ON TOP: those units are marked, and audio clocks drift. Neither may ever close a call.
+ */
+interface Arrival {
+  readonly at: number;
+  readonly preRoll?: boolean;
+}
+
+/** A real-time phone for `forMs`, one unit every `everyMs`, with a marked pre-roll on top every `bargeEveryMs`. */
+function* phone(forMs: number, options: { everyMs?: number; bargeEveryMs?: number } = {}): Generator<Arrival> {
+  const { everyMs = UNIT_MS, bargeEveryMs } = options;
+  let barge = bargeEveryMs ?? Number.POSITIVE_INFINITY;
+  for (let count = 0; count * everyMs < forMs; count += 1) {
+    const at = count * everyMs;
+    if (at >= barge) {
+      barge += bargeEveryMs ?? 0;
+      for (let index = 0; index < PRE_ROLL_UNITS; index += 1) yield { at, preRoll: true };
+    }
+    yield { at };
+  }
+}
+
+/** When the first unit was refused, or `undefined` when the limiter took them all. */
+const closedAt = (units: Iterable<Arrival>): number | undefined => {
+  const rate = new UplinkRate();
+  for (const unit of units) if (!rate.admit(unit.at, unit.preRoll)) return unit.at;
+  return undefined;
+};
+
+const MINUTE = 60_000;
+
+describe('honest surplus never closes a call', () => {
+  test('a barge-in every 3 s for 20 min', () => {
+    expect(closedAt(phone(20 * MINUTE, { bargeEveryMs: 3_000 }))).toBeUndefined();
+  });
+
+  test('a barge-in every 60 s for 2 h', () => {
+    expect(closedAt(phone(120 * MINUTE, { bargeEveryMs: MINUTE }))).toBeUndefined();
+  });
+
+  test('barge-ins delivered through a tunnel that stalls, across 64 seeded runs', () => {
+    const closed: number[] = [];
+    for (let run = 0; run < 64; run += 1) {
+      const times = arrivals(run, UNIT_MS, 120_000);
+      const units = times.flatMap((at, index) =>
+        index % 75 === 74
+          ? [...Array.from({ length: PRE_ROLL_UNITS }, () => ({ at, preRoll: true })), { at }]
+          : [{ at }],
+      );
+      if (closedAt(units) !== undefined) closed.push(run);
+    }
+    expect(closed).toEqual([]);
+  });
+
+  test('an audio clock 1000 ppm fast or slow for 4 h', () => {
+    for (const ppm of [1_000, -1_000])
+      expect(closedAt(phone(240 * MINUTE, { everyMs: UNIT_MS * (1 - ppm / 1_000_000) }))).toBeUndefined();
+  });
+
+  test('a 4.8 s stall delivered as one burst, over and over for 20 min', () => {
+    const units = function* (): Generator<Arrival> {
+      for (let from = 0; from < 20 * MINUTE; from += 4_800)
+        for (let count = 0; count < 4_800 / UNIT_MS; count += 1) yield { at: from + 4_800 };
+    };
+    expect(closedAt(units())).toBeUndefined();
+  });
+});
+
+describe('a sender that is really too fast is still closed', () => {
+  test('2x within 7 s, 1.2x within 40 s, 1.05x within 10 min', () => {
+    for (const [speed, within] of [
+      [2, 7_000],
+      [1.2, 40_000],
+      [1.05, 10 * MINUTE],
+    ] as const) {
+      const at = closedAt(phone(20 * MINUTE, { everyMs: UNIT_MS / speed }));
+      expect(at).toBeDefined();
+      expect(at as number).toBeLessThanOrEqual(within);
+    }
+  });
+
+  test('marking every unit buys a quarter of real time at most: 1.5x is closed within 40 s', () => {
+    // Pre-rolls of 15 marked and 1 unmarked, the most a cheat can mark without a longer run.
+    const units = Array.from({ length: 30_000 }, (_, index) => ({
+      at: (index * UNIT_MS) / 1.5,
+      preRoll: index % (PRE_ROLL_UNITS + 1) !== PRE_ROLL_UNITS,
+    }));
+    const at = closedAt(units);
+    expect(at).toBeDefined();
+    expect(at as number).toBeLessThanOrEqual(40_000);
+  });
+
+  test('one run of marked units is free for the pre-roll size only, however long the call has been', () => {
+    const rate = new UplinkRate();
+    const forMs = 10 * MINUTE;
+    for (let at = 0; at <= forMs; at += UNIT_MS) expect(rate.admit(at)).toBe(true);
+    let admitted = 0;
+    while (admitted < 10_000 && rate.admit(forMs, true)) admitted += 1;
+    // 15 free, then the ordinary 125 of slack and the 30 that 0.2% of 10 min has forgiven.
+    expect(admitted).toBeLessThanOrEqual(PRE_ROLL_UNITS + 125 + 31);
   });
 });
