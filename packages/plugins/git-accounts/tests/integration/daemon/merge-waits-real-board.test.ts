@@ -4,10 +4,11 @@
  * The same wait, made after consent was given but before the merge was dispatched, refuses at dispatch.
  */
 import { describe, expect, test } from 'bun:test';
+import { GhRunAnswerSchema } from '../../../contract/index.ts';
 import { type PrLink, PrLinkSchema } from '../../../../board/contract/index.ts';
 import { BoardService } from '../../../../board/daemon/lib/board/service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from '../../../../board/tests/support/board.ts';
-import { readMergeOrder } from '../../../../pulls/daemon/features/merge/order.ts';
+import { readMergeHold } from '../../../../pulls/daemon/features/merge/order.ts';
 import { GhRunner } from '../../../daemon/features/gh-run/gh-runner.ts';
 import type { MergeConsentSource } from '../../../contract/index.ts';
 import { fakeCheckouts } from '../../unit/fake-checkouts.ts';
@@ -46,7 +47,7 @@ const stackedTask = () => {
 };
 
 /** The runner with the REAL gate behind `mergeOrder`: Board's service, through Pulls' reader, exactly as the daemon wires it. */
-function rig(store: MemoryBoardStore) {
+function rig(store: MemoryBoardStore, options: { readonly duringAudit?: (event: string) => void } = {}) {
   const service = new BoardService(world({ store }));
   const ran: string[][] = [];
   const dispatched: string[] = [];
@@ -90,9 +91,7 @@ function rig(store: MemoryBoardStore) {
     },
     mergeOrder: async (repo, number) => {
       reads.push(`${repo.owner}/${repo.name}#${String(number)}`);
-      return (
-        await readMergeOrder({ mergeGate: pr => service.mergeGate(pr) }, repo, number, { refuseUnreadable: true })
-      )?.words;
+      return await readMergeHold({ mergeGate: pr => service.mergeGate(pr) }, repo, number);
     },
     projects: async () =>
       [
@@ -108,6 +107,8 @@ function rig(store: MemoryBoardStore) {
       ] as never,
     workFolder: async () => '/w',
     audit: async draft => {
+      options.duringAudit?.(String(draft.event));
+      await Promise.resolve();
       audits.push({ outcome: draft.outcome, detail: draft.detail as Record<string, unknown> });
     },
   });
@@ -127,7 +128,7 @@ describe('a ferret merge reads the board gate’s task waits through the one rea
       { card: { id: 'F2' }, on: { id: 'F1' }, until: 'stack-after' },
     ]);
 
-    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('F2 waits on F1 (stack-after)') });
+    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('&F2 waits on &F1 (stack-after)') });
     expect(w.dispatched).toEqual([]);
     expect(w.ran).toEqual([]);
     expect(w.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
@@ -159,9 +160,54 @@ describe('a ferret merge reads the board gate’s task waits through the one rea
       return answer;
     };
 
-    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('F2 waits on F1 (stack-after)') });
+    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('&F2 waits on &F1 (stack-after)') });
     expect(w.reads).toHaveLength(2);
     expect(w.dispatched).toEqual([]);
+    expect(w.ran).toEqual([]);
+  });
+
+  test('a stack recorded while the merge-intent audit is pending refuses: the gate is the last thing read before the send', async () => {
+    const store = new MemoryBoardStore([lowerTask(), { ...stackedTask(), dependsOn: [] }]);
+    const w = rig(store, {
+      duringAudit: event => {
+        if (event.includes('merge')) store.cards.set('F2', stackedTask() as never);
+      },
+    });
+    expect((await w.service.mergeGate(prLink(2).url)).waits).toEqual([]);
+    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('&F2 waits on &F1 (stack-after)') });
+    // The first read, the read before the yes is spent, and the one after the audit and the consent check.
+    expect(w.reads).toHaveLength(3);
+    expect(w.ran).toEqual([]);
+    expect((await w.service.mergeGate(prLink(2).url)).waits).toHaveLength(1);
+    expect(w.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+  });
+
+  test('32 open build-after dependencies: the refusal is a valid answer, names ten and says "and 22 more"', async () => {
+    const lows = Array.from({ length: 32 }, (_, index) =>
+      boardTask({ id: `F${String(10 + index)}`, work: { kind: 'make', stage: 'work' } }),
+    );
+    const top = {
+      ...stackedTask(),
+      dependsOn: lows.map(low => ({ task: { id: low.id }, until: 'build-after', freedBy: 'merged', since: NOW })),
+    };
+    const w = rig(new MemoryBoardStore([lowerTask(), ...lows, top] as never));
+    expect((await w.service.mergeGate(prLink(2).url)).waits).toHaveLength(32);
+    const answer = await w.merge(2);
+    // The answer the route sends: it parses (a refusal is at most 1000 characters), and it points at \`fy task merge-gate\`.
+    const parsed = GhRunAnswerSchema.parse(answer);
+    expect(parsed).toEqual({ refused: expect.stringContaining('and 22 more') });
+    expect(JSON.stringify(parsed)).toContain('fy task merge-gate');
+    expect(JSON.stringify(parsed).match(/&F2 waits on/gu)).toHaveLength(10);
+    expect(w.ran).toEqual([]);
+  });
+
+  test('a gate that cannot be read is no clearance: a throwing board refuses, saying the waits could not be read', async () => {
+    const store = new MemoryBoardStore([lowerTask(), stackedTask()]);
+    const w = rig(store);
+    w.service.mergeGate = async () => {
+      throw new Error('board down');
+    };
+    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining("board's waits") });
     expect(w.ran).toEqual([]);
   });
 });

@@ -5,11 +5,13 @@
  * read of it that every merge path shares: the owner's Merge bar and merge routes here, and a ferret's `gh pr merge`
  * (through `PullsApi.mergeOrder`).
  */
-import { type BoardApi, mergeHoldWords, prUrlParts } from '@ferretry/plugin-board/contract';
-import type { RepoRef } from '../../../contract/index.ts';
+import { type BoardApi, MAX_MERGE_HOLD_LISTED, mergeHoldWords, prUrlParts } from '@ferretry/plugin-board/contract';
+import type { MergeHold, RepoRef } from '../../../contract/index.ts';
 
 /** What holds a pull request back: the sentence to say, and what it waits on (an earlier PR `owner/name#12`, or the task `F1` a wait names). */
 export interface MergeOrderRead {
+  /** `held`: the board names what it waits on. `unknown`: the board set tasks aside as unreadable, so the place cannot be told (`waitsOn` is empty). */
+  readonly kind: 'held' | 'unknown';
   readonly words: string;
   readonly waitsOn: readonly string[];
 }
@@ -40,9 +42,11 @@ export async function readMergeOrder(
   const words = mergeHoldWords(gate);
   if (words === undefined) {
     return options.refuseUnreadable === true && gate.unreadable.length > 0 && gate.unit.length === 0
-      ? { words: unknownPlaceWords(gate.unreadable.length), waitsOn: [] }
+      ? { kind: 'unknown', words: unknownPlaceWords(gate.unreadable.length), waitsOn: [] }
       : undefined;
   }
+  // The names are bounded like the sentence (`mergeHoldWords`): the owner's merge state carries at most 20, and the REFUSAL is
+  // decided from the whole gate above, never from this list.
   const waitsOn = [
     ...new Set([
       ...gate.waits.map(wait => wait.on.id as string),
@@ -51,6 +55,20 @@ export async function readMergeOrder(
         return pr === null ? wait.first : `${pr.repo}#${String(pr.number)}`;
       }),
     ]),
-  ];
-  return { words, waitsOn };
+  ].slice(0, MAX_MERGE_HOLD_LISTED);
+  return { kind: 'held', words, waitsOn };
+}
+
+/**
+ * The same read as a typed answer a merge path cannot misread: `free` (the board was read and nothing holds this pull request, or
+ * there is no board and so no tasks), `held` (what holds it) or `unknown` (the place cannot be told). A board that cannot be read
+ * REJECTS, and the caller treats that as `unknown` too: no path reads "could not look" as "free".
+ */
+export async function readMergeHold(
+  board: MergeGateReader | undefined,
+  repo: Pick<RepoRef, 'owner' | 'name'>,
+  number: number,
+): Promise<MergeHold> {
+  const read = await readMergeOrder(board, repo, number, { refuseUnreadable: true });
+  return read === undefined ? { kind: 'free' } : { kind: read.kind, words: read.words };
 }

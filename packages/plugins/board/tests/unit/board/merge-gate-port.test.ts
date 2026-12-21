@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { BoardPort, mergeHoldWords, repoWaitWords, taskWaitWords } from '../../../contract/index.ts';
+import {
+  BoardPort,
+  MAX_MERGE_HOLD_LISTED,
+  mergeHoldWords,
+  repoWaitWords,
+  taskWaitWords,
+} from '../../../contract/index.ts';
 import { boot } from '../../integration/daemon/harness.ts';
 
 /** What other plugins read before a merge: Board's merge gate through the port, and the one sentence the repo order says. */
@@ -61,23 +67,47 @@ describe('taskWaitWords and mergeHoldWords', () => {
 
   test('names the held task, the task it waits on and the kind of wait', () => {
     expect(taskWaitWords([stack])).toBe(
-      'Not yet: the board holds this pull request: F2 waits on F1 (stack-after). It merges once that wait is freed.',
+      'Not yet: the board holds this pull request: &F2 waits on &F1 (stack-after). It merges once that wait is freed.',
     );
   });
 
   test('names every wait once and says nothing when nothing waits', () => {
     expect(taskWaitWords([stack, clash, stack])).toBe(
-      'Not yet: the board holds this pull request: F2 waits on F1 (stack-after), F3 waits on F4 (shipped). It merges once those waits are freed.',
+      'Not yet: the board holds this pull request: &F2 waits on &F1 (stack-after), &F3 waits on &F4 (shipped). It merges once those waits are freed.',
     );
     expect(taskWaitWords([])).toBeUndefined();
   });
 
   test('says the task waits and the repo waits together, and nothing when neither holds', () => {
     const both = mergeHoldWords({ waits: [stack], repoWaits: [repo] });
-    expect(both).toContain('F2 waits on F1 (stack-after)');
+    expect(both).toContain('&F2 waits on &F1 (stack-after)');
     expect(both).toContain('octo/argon#12');
     expect(mergeHoldWords({ waits: [stack], repoWaits: [] })).toBe(taskWaitWords([stack]));
     expect(mergeHoldWords({ waits: [], repoWaits: [repo] })).toBe(repoWaitWords([repo]));
     expect(mergeHoldWords({ waits: [], repoWaits: [] })).toBeUndefined();
+  });
+
+  test('lists at most ten waits of each kind and says how many more, so no sentence outgrows a route’s limit', () => {
+    const waits = Array.from({ length: 12 }, (_, index) => ({
+      card: { id: 'F2' },
+      on: { id: `F${String(10 + index)}` },
+      until: 'build-after',
+    })) as never;
+    const said = taskWaitWords(waits) ?? '';
+    expect(said).toContain('&F2 waits on &F19 (build-after) and 2 more.');
+    expect(said).not.toContain('&F20');
+    const prs = Array.from({ length: 11 }, (_, index) => ({
+      first: `https://github.com/octo/argon/pull/${String(index + 1)}`,
+    }));
+    expect(repoWaitWords(prs)).toContain('octo/argon#10 and 1 more (the project');
+    // Both lists full and long names: the whole sentence is cut to 1000 characters, ending in an ellipsis.
+    const long = Array.from({ length: 10 }, (_, index) => ({
+      first: `https://github.com/some-organisation/a-very-long-repository-name-${'x'.repeat(60)}/pull/${String(index + 1)}`,
+    }));
+    const cut = mergeHoldWords({ waits, repoWaits: [...long, ...long.map(w => ({ first: `${w.first}0` }))] as never });
+    expect(cut?.length).toBeLessThanOrEqual(1000);
+    expect(cut).toContain('…');
+    expect(cut?.endsWith('lists every wait.')).toBe(true);
+    expect(MAX_MERGE_HOLD_LISTED).toBe(10);
   });
 });
