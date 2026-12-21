@@ -93,3 +93,75 @@ for (const ending of ['fence', 'detach'] as const) {
     expect(gaps).toBeGreaterThan(gapsBefore);
   });
 }
+
+for (const ending of ['fence', 'detach'] as const) {
+  test(`${ending}: a short read that returns only the lead-in never lets the retry go past the saved offset unverified`, async () => {
+    const files = memoryFiles({ sourced: true });
+    const first = line('one');
+    let shorted = false;
+    const r = tailRig({
+      files: {
+        ...files,
+        watch: () => () => {},
+        read: async (file, from, max) => {
+          const real = await files.read(file, from, max);
+          // The first data read after the checkpoint: the adapter hands back ONLY the lead-in but reports the full size; then the file
+          // is written over in place (the checkpoint line changes, the size does not) and grows by one line.
+          if (max > 0 && !shorted && real.ok && from < first.length && real.value.size > first.length) {
+            shorted = true;
+            files.truncate(FILE, line('xyz') + line('two'));
+            return { ...real, value: { ...real.value, bytes: real.value.bytes.slice(0, first.length - from) } };
+          }
+          return real;
+        },
+      },
+      translators: () => placingTranslator,
+    });
+    files.append(FILE, first);
+    await call(r.host, 'tails.attach', attach);
+    await settle();
+    expect(((await call(r.host, 'tails.fence', { ferretId: 'oak' })) as unknown as Reply).ok).toBe(true);
+    files.append(FILE, line('two'));
+    const answer = (await call(r.host, `tails.${ending}`, { ferretId: 'oak' })) as unknown as Reply;
+    await r.host.stop();
+    expect(shorted).toBe(true);
+    // The rewritten checkpoint line is read again from the start and the loss is said; nothing is certified by that pass.
+    expect(ids(r)).toContain('xyz');
+    expect(gapTexts(r)).toBeGreaterThan(0);
+    if (ending === 'fence') expect(answer.ok).toBe(false);
+    else {
+      expect(answer.value?.source).toBeUndefined();
+      expect(answer.value?.unread).toBe(true);
+    }
+  });
+}
+
+test('a read shorter than the size it reports is uncertain: the pass certifies nothing', async () => {
+  const files = memoryFiles({ sourced: true });
+  let shorted = false;
+  const r = tailRig({
+    files: {
+      ...files,
+      watch: () => () => {},
+      read: async (file, from, max) => {
+        const real = await files.read(file, from, max);
+        // Two lines are there and the size says so; the reader hands back the first only.
+        if (max > 0 && !shorted && real.ok && real.value.bytes.length > line('a').length) {
+          shorted = true;
+          return { ...real, value: { ...real.value, bytes: real.value.bytes.slice(0, line('a').length) } };
+        }
+        return real;
+      },
+    },
+    translators: () => placingTranslator,
+  });
+  files.append(FILE, '');
+  await call(r.host, 'tails.attach', attach);
+  await settle();
+  files.append(FILE, line('a') + line('b'));
+  const answer = (await call(r.host, 'tails.detach', { ferretId: 'oak' })) as unknown as Reply;
+  await r.host.stop();
+  expect(shorted).toBe(true);
+  expect(answer.value?.source).toBeUndefined();
+  expect(answer.value?.unread).toBe(true);
+});

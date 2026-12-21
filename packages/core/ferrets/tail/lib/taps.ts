@@ -133,22 +133,19 @@ export function createTap(deps: TapDeps): Tap {
   const pass = async (): Promise<void> => {
     const target = file;
     let chunk = READ_CHUNK_BYTES;
-    /** EVERY read of a pass trusts a saved offset only over the bytes before it (the file can be written over between two chunks of one pass); only a read that found the lead-in unchanged and got nothing past it goes on without it, once. */
-    let lead = true;
+    /** Reads in a row that returned only the lead-in although the file reported more. EVERY read carries the lead-in and verifies it in that same read: nothing past a saved offset is consumed unverified. */
+    let shortLead = 0;
     /** The pass already read once: with nothing left to read below the bound, only the FIRST read still looks at the saved offset. */
     let started = false;
     while (!stopped) {
-      const verify = lead;
-      lead = true;
       await bound?.ready;
       const from = fromHere ?? deps.runtime.position(target);
       const end = bound?.end;
       // A saved offset is trusted only while the last line before it is the one that was read: it is read again, with the data,
       // and compared with the digest SAVED WITH the offset (in the same record), so it holds across a switch and a restart.
       // An offset above 0 with no saved digest is not trusted at all.
-      const saved =
-        verify && from > 0 && from === deps.runtime.position(target) ? deps.runtime.proof(target) : undefined;
-      const unproved = verify && from > 0 && from === deps.runtime.position(target) && saved === undefined;
+      const saved = from > 0 && from === deps.runtime.position(target) ? deps.runtime.proof(target) : undefined;
+      const unproved = from > 0 && from === deps.runtime.position(target) && saved === undefined;
       const back = saved !== undefined && saved.length <= from ? saved.length : 0;
       if (end !== undefined && from >= end && (started || (back === 0 && !unproved))) {
         state = 'idle';
@@ -207,11 +204,23 @@ export function createTap(deps: TapDeps): Tap {
         continue;
       }
       const data = resultRead.value.bytes.subarray(back);
-      if (back > 0 && data.length === 0 && resultRead.value.size > from) {
-        // A short read: the lead-in was found unchanged but the reader gave nothing past it. Read on from here, without it.
-        lead = false;
-        continue;
+      const asked = back + Math.max(0, end === undefined ? chunk : Math.min(chunk, end - from));
+      if (resultRead.value.bytes.length < Math.min(asked, resultRead.value.size - (from - back))) {
+        // A read shorter than the size it reported (a file cut or written over while it was read): what it saw is not one state of the
+        // file, so this pass certifies nothing.
+        rebuilt = true;
+        if (data.length === 0) {
+          // Only the lead-in came back. Read again WITH the lead-in, once: the retry verifies it in its own read. A second such read ends
+          // the pass uncertified; the rest is read by the next pass.
+          shortLead += 1;
+          if (shortLead > 1) {
+            state = 'idle';
+            return;
+          }
+          continue;
+        }
       }
+      shortLead = 0;
       // A read already in flight when follow began is still the old file's read. Cap it to that switch's EOF.
       const ceiling = bound?.end;
       let bytes = ceiling === undefined ? data : data.subarray(0, Math.max(0, ceiling - from));
