@@ -1,3 +1,4 @@
+import { SecretOwnerReveal, secretRevealRoute } from './lib/secrets/owner-reveal.ts';
 import type { FerretId, SecretResolver } from '@ferretry/kernel/contract';
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
@@ -712,6 +713,7 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
+        'POST /v1/secrets/reveal': secretRevealRoute(ctx.needs.gate, new SecretOwnerReveal(store, cipher)),
         ...secretRouteHandlers({
           directory,
           references: recipes,

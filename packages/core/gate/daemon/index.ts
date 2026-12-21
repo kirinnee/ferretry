@@ -1,3 +1,7 @@
+import { OwnerRevealLedgerFile } from '../contract/owner-reveal-ledger.ts';
+import { randomBytes as ownerValueRandomBytes } from 'node:crypto';
+import { OwnerValueDisclosed, type OwnerValueSubject } from '../contract/owner-values.ts';
+import { OwnerValueStages } from './lib/owner-values.ts';
 import {
   ApiError,
   type ApiResponse,
@@ -9,6 +13,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { randomBytes } from 'node:crypto';
 import {
+  auditKind,
   AdminTokenFile,
   type AuditDraft,
   AuditLogFile,
@@ -217,7 +222,32 @@ export default implementDaemon(manifest, {
 
     const routes = gateRoutes({ audit, security });
     const grantHandlers = grantRoutes(grants);
+    const ownerValues = new OwnerValueStages({
+      now: () => kernel.clock.nowMs(),
+      newSubject: () => `rv_${ownerValueRandomBytes(12).toString('hex')}` as OwnerValueSubject,
+      takeReveal: async (device, now) => {
+        let allowed = false;
+        const written = await kernel.state.update(OwnerRevealLedgerFile, current => {
+          const reveals = (current?.reveals ?? []).filter(each => each.at > now - 3_600_000);
+          allowed = reveals.length < 10 && reveals.filter(each => each.device === device).length < 10;
+          return { format: 1 as const, reveals: allowed ? [...reveals, { device, at: now }] : reveals };
+        });
+        if (!written.ok) throw new Error('The reveal budget could not be checked. Nothing was revealed.');
+        return allowed;
+      },
+      record: async (device, target, outcome) => {
+        await record({
+          event: auditKind('secrets.revealed'),
+          actor: { kind: 'device', deviceId: device },
+          subject: target.kind === 'account' ? target.account : target.name,
+          outcome,
+          detail: { act: 'reveal-value', ...target },
+        });
+        if (outcome === 'succeeded') kernel.events.publish(OwnerValueDisclosed, { device, target });
+      },
+    });
     const gate: GateApi = {
+      ownerValues,
       audit: record,
       policy,
       knownHosts: async () => (await hostRegistry.list().catch(() => undefined))?.map(host => host.id),

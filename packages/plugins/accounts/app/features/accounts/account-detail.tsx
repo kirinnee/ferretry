@@ -1,3 +1,5 @@
+import { OwnerReveal } from '@ferretry/app/ui';
+import { RevealedAccountValueSchema } from '../../../contract/routes/reveal.ts';
 /**
  * ONE ACCOUNT: Details (username, a write-only password), 2FA keys and Sign-ins.
  *
@@ -163,11 +165,26 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
           <SecretInput className={INPUT} data-accounts-password="" disabled={busy} field={password} id={passwordId} />
           <span className="text-meta font-normal text-muted" data-accounts-password-state="">
             {account.fields.password
-              ? 'A password is saved. It is write-only: nobody can read it back, ferrets included.'
+              ? 'A password is saved. Reveal it with your passkey; ferrets cannot read it.'
               : 'No password saved.'}
           </span>
           {problem === undefined ? null : <span className="text-meta font-normal text-err">{problem}</span>}
         </label>
+        {account.fields.password ? (
+          <OwnerReveal
+            key={`${account.id}:password`}
+            title="password"
+            reveal={async () =>
+              RevealedAccountValueSchema.parse(
+                await client.call('POST /v1/accounts/:id/reveal', {
+                  params: { id: account.id },
+                  body: { field: 'password' },
+                  quiet: false,
+                }),
+              ).value
+            }
+          />
+        ) : null}
         <Refusal error={error} />
         <div className="flex flex-wrap gap-2">
           <Button
@@ -215,6 +232,30 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
         </div>
       </form>
       <AccountKindPanel account={account} busy={busy} ops={ops} />
+      <fieldset className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0" aria-label="Reveal saved fields">
+        {[
+          ...(account.note?.sealed ? [{ id: 'note', label: 'private note' }] : []),
+          ...(account.recoveryCodes === undefined ? [] : [{ id: 'recovery-codes', label: 'recovery codes' }]),
+          ...(account.factors.some(each => each.automatic) ? [{ id: 'totp-code-now', label: 'current 2FA code' }] : []),
+          ...(account.extras ?? [])
+            .filter(each => each.sealed)
+            .map(each => ({ id: `extra:${each.id}`, label: each.label })),
+        ].map(field => (
+          <OwnerReveal
+            key={`${account.id}:${field.id}`}
+            title={field.label}
+            reveal={async () =>
+              RevealedAccountValueSchema.parse(
+                await client.call('POST /v1/accounts/:id/reveal', {
+                  params: { id: account.id },
+                  body: { field: field.id },
+                  quiet: false,
+                }),
+              ).value
+            }
+          />
+        ))}
+      </fieldset>
       <AccountKeepPanel account={account} busy={busy} ops={ops} />
       {account.archived === true ? (
         <p className="m-0 text-ui text-muted" data-accounts-archived-note="">

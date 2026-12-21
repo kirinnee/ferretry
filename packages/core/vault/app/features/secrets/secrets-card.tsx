@@ -1,3 +1,4 @@
+import { OwnerReveal } from '@ferretry/app/ui';
 /**
  * Managing this daemon's secrets from a browser.
  *
@@ -35,6 +36,7 @@ import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
 
 export interface SecretsCardProps {
   readonly list: SecretList;
+  readonly onReveal?: (secret: SecretSummary) => Promise<string>;
   readonly busy?: string | null;
   readonly error?: string | null;
   readonly onPut: (name: string, value: string) => void | Promise<void>;
@@ -88,7 +90,16 @@ function WriteFailure({ error }: { readonly error: string | null }) {
   );
 }
 
-export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onKeep, onLimits }: SecretsCardProps) {
+export function SecretsCard({
+  list,
+  busy = null,
+  error = null,
+  onPut,
+  onRemove,
+  onKeep,
+  onLimits,
+  onReveal,
+}: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
   const [name, setName] = useState('');
@@ -209,6 +220,9 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
                 </span>
               )}
               <span className="ml-auto flex flex-wrap gap-2">
+                {onReveal === undefined ? null : (
+                  <OwnerReveal key={rowKey(secret)} title={secret.name} reveal={() => onReveal(secret)} />
+                )}
                 {onLimits !== undefined && (
                   <button
                     type="button"

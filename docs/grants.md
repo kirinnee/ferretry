@@ -1747,3 +1747,11 @@ through Gate's loosening hold. The app reports only on foreground use (page visi
 reconnect, from its background client, so a locked machine never prompts merely to save a reminder fact and an idle
 device does not move the prompt. A limited (`fleet.use`-only) device may report: only the prompt time moves. No
 budget reads this fact; the budget's separate `timeZone` keeps its loosening hold for every set, change or removal.
+
+## Owner reveal and export
+
+The every-caller acts `reveal-value` and `export-accounts` each require a fresh, single-use passkey
+for exactly one staged subject, even on an unlocked device and with `stepUpOnActions` off.
+Only governed paired devices holding `fleet.configure` (Accounts) or `secrets.configure` (Vault)
+qualify; host admin tokens and ferret credentials are refused before a body read. See
+[the exception's six rules](secrets.md#the-owners-reveal-and-export).

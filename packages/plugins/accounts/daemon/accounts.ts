@@ -1,3 +1,5 @@
+import { AccountReveal } from './lib/account-reveal.ts';
+import { accountRevealRoute } from './routes/reveal.ts';
 /**
  * HALF A of Accounts' daemon (rebuild unit accounts-a): accounts, sign-ins, saved logins and 2FA keys. It builds the
  * account store over the kernel's state port and the Vault's sealed store, and answers the `/v1/accounts` routes, the
@@ -240,7 +242,7 @@ export function buildAccounts(
     });
   });
 
-  const routes = accountRoutes({
+  const baseRoutes = accountRoutes({
     accounts,
     get recipes() {
       return recipes();
@@ -251,6 +253,14 @@ export function buildAccounts(
     links,
     ...(seeds === undefined ? {} : { seeds }),
   });
+
+  const routes = {
+    ...baseRoutes,
+    'POST /v1/accounts/:id/reveal': accountRevealRoute(
+      ctx.needs.gate,
+      new AccountReveal(index, sealed, cipher, () => kernel.clock.nowMs()),
+    ),
+  };
 
   /** `account_hint`: the summary only, never a value (S13, I131). A page by name is read for its address (Browsers). */
   const accountHintTool: ToolHandler = async (call, input) => {

@@ -124,6 +124,35 @@ its own sealed document of refresh tokens and client secrets), the
 alone can open — and none of them returns what it read.
 A getter added "just for testing" would delete the whole property.
 
+### The owner's reveal and export
+
+A second named, narrow exception is **the owner's reveal and export**. Only a governed paired
+device holding `secrets.configure` (Vault) or `fleet.configure` (Accounts) may call it. Host admin
+tokens, `arrivedOnHost` and all ferret/session credentials are refused before reading the body.
+Every call requires a new passkey for `reveal-value` or `export-accounts`, even on an unlocked
+device and whatever `stepUpOnActions` says. The single-use proof binds one staged subject: an
+account and field, a scoped secret name, or the exact export selection digest.
+
+Reveals are capped at ten per hour for the machine and for each device; the eleventh is refused
+in words. Each reveal or export alerts the owner's other devices with names only. Audit records
+contain device id, account id and field label (or secret name and scope), act and outcome; never
+a value, prefix, length or hash. Revoking a device ends its pending stages.
+
+Each exception has its own named holder that answers one value to its own route; it adds no
+getter to `SecretVault`, `AccountVault` or either directory. Every other route retains the
+never-opening directory. Responses use `Cache-Control: no-store`. The app keeps revealed values
+only in memory, hides them after 30 seconds, and copies only on an explicit tap; IndexedDB,
+Cache Storage and the service worker never store them. There is no CLI reveal or export verb.
+
+Account export streams Bitwarden-compatible CSV directly to the paired browser's download;
+the daemon writes no plaintext file, including temporary files. Only selected accounts and
+explicitly selected seeds/recovery codes are included, and the passkey summary names exactly
+what is included. Sealed machine-to-machine export remains a separate operation.
+
+**GAP:** the daemon cannot distinguish a phone from a laptop browser, so it cannot promise
+"not on the computer". A ferret holding the admin token could pair a fake device; today that
+same-user process can already read the key file. Review this boundary again when the sandbox lands.
+
 [Accounts](#accounts-and-sign-ins-the-store) (the former saved logins) — the input bridge's password manager — follow the
 same rule over a **separate** sealed document (`login-secrets.json`, under the same key). The route table is
 handed an `AccountDirectory` (and the saved-login `LoginDirectory` built over it), which seals and never opens;

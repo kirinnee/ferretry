@@ -279,6 +279,7 @@ export const STEP_UP_ACT_NAMES = [
   'approve-plugin',
   'approve-account-default',
   'relocate-ferret',
+  'reveal-value',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -315,6 +316,7 @@ export const STEP_UP_ACTS = {
   approvePlugin: act('approve-plugin'),
   approveAccountDefault: act('approve-account-default'),
   relocateFerret: act('relocate-ferret'),
+  revealValue: act('reveal-value'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -325,6 +327,7 @@ export const StepUpActSchema = z.enum(STEP_UP_ACT_NAMES).transform(name => polic
  * local check skips them, and each proof is bound to one staged subject.
  */
 export const STEP_UP_ACTS_EVERY_CALLER = [
+  STEP_UP_ACTS.revealValue,
   STEP_UP_ACTS.addTwoFactorKey,
   STEP_UP_ACTS.approveSignInRule,
   STEP_UP_ACTS.approvePasteRule,
@@ -352,6 +355,7 @@ const stage = <const P extends string>(prefix: P, words: string) =>
   );
 
 /** The staged subjects every-caller acts are bound to (today's stage id schemas, same prefixes). */
+export const OwnerValueSubjectSchema = stage('rv', 'owner reveal');
 export const TwoFactorStageIdSchema = stage('st', '2FA key');
 export const SignInRuleStageIdSchema = stage('srs', 'standing rule');
 export const PasteRuleStageIdSchema = stage('prs', 'paste rule');
@@ -373,6 +377,7 @@ export const PluginApprovalSubjectSchema = z.custom<`${string}@${string}`>(
 
 /** Today's `STEP_UP_SUBJECTS`: one kind of stage per every-caller act. */
 export const STEP_UP_SUBJECTS = {
+  'reveal-value': OwnerValueSubjectSchema,
   'add-2fa-key': TwoFactorStageIdSchema,
   'approve-sign-in-rule': SignInRuleStageIdSchema,
   'approve-paste-rule': PasteRuleStageIdSchema,

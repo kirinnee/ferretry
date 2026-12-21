@@ -1,5 +1,5 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { CAPABILITIES, GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountSwitchDifferences } from './contract/account-switch.ts';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
@@ -89,6 +89,17 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('POST /v1/accounts/:id/reveal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure' },
+        noStore: true,
+        audit: { skip: 'the reveal service records names and outcome only' },
+        guard: {
+          none: 'the governed owner receives one value after its subject-bound passkey; every other caller is refused',
+        },
+        naturallyIdempotent: 'every reveal requires a fresh one-use passkey; no response or receipt is retained',
+      }),
       route('GET /v1/accounts', {
         minimum: 'operator',
         caller: 'person',

@@ -81,6 +81,18 @@ export default implementDaemon(manifest, {
         'POST /v1/unlock/options': route('POST /v1/unlock/options'),
       },
       subscribers: {
+        'gate.owner-value-disclosed': async ({ device, target }) => {
+          const named = (await access.port.devices()).find(each => each.id === device);
+          const field =
+            target.kind === 'account' ? `${target.account} · ${target.field}` : `${target.name} · ${target.scope}`;
+          await access.port.buzz({
+            tag: 'owner-reveal',
+            title: 'A value was revealed',
+            body: `${named?.name ?? device} revealed ${field}`,
+            url: '/',
+            exceptDevice: device,
+          });
+        },
         // A raise, a close or a change: an ask that is a buzzing moment (a card's ask, a notice that asked for the phone) makes its one buzz.
         // A change that names no ask (machine-wide) is not a raise, so it buzzes nothing.
         'asks.v2.changed': async ({ ask }) => {
