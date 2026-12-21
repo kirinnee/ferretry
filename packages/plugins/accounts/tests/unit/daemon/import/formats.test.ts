@@ -109,6 +109,18 @@ describe('readImportFile', () => {
     ).equal('a.example.org');
   });
 
+  it('should read the username cell raw: edge whitespace, whitespace-only and hidden characters survive to be judged', () => {
+    const username = (cell: string): string | undefined =>
+      readImportFile(`name,url,username,password\nMail,a.example,"${cell}",pw-long-enough`, 5).rows[0]?.username;
+    should(username('  octo ')).equal('  octo ');
+    should(username('   ')).equal('   ');
+    should(username('\t')).equal('\t');
+    should(username('oc\u0007to')).equal('oc\u0007to');
+    should(username('octo\u200B')).equal('octo\u200B');
+    should(username('a  b')).equal('a  b');
+    should(username('')).be.undefined();
+  });
+
   it('should refuse an unknown header in words naming the formats read, without quoting the file', () => {
     const error = (() => {
       try {

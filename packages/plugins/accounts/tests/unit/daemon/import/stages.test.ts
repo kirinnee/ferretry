@@ -141,14 +141,45 @@ describe('the preview', () => {
     const { imports } = world();
     const odd = [HEADER, '"Bell\u0007 and\nbreak",odd.example,"us\u0000er",pw-odd-12345,,0,0,,'].join('\n');
     const preview = await imports.stage(odd);
-    should(preview.rows[0]).match({ name: 'Bell and break', username: 'us\u0000er', problem: 'username_unusable' });
+    should(preview.rows[0]).match({ name: 'Bell and break', problem: 'username_unusable' });
+  });
+
+  it('should never change a username silently: flag any nonempty one the store cannot keep exactly', async () => {
+    const { imports } = world();
+    for (const cell of ['  octo ', ' octo', 'octo ', '   ', '\t', 'oc\u0007to', 'octo\u200B', '\u202Eoctо']) {
+      const preview = await imports.stage([HEADER, `Mail,mail.example,"${cell}",pw-long-enough,,0,0,,`].join('\n'));
+      should([cell, preview.rows[0]?.problem]).eql([cell, 'username_unusable']);
+      should(
+        (await refusalOf(imports.commit(preview.id, { items: [{ row: 0 }], seeds: false }, () => true)))?.code,
+      ).equal('invalid_import_selection');
+      imports.cancel(preview.id);
+    }
+    const empty = await imports.stage([HEADER, 'Mail,mail.example,,pw-long-enough,,0,0,,'].join('\n'));
+    should(empty.rows[0]?.problem).be.undefined();
+    should(empty.rows[0]?.username).be.undefined();
+  });
+
+  it('should leave raw control and format characters out of a rejected username in the preview, keeping the warning', async () => {
+    const { imports } = world();
+    const hostile = '\u001B[2J\u001B]0;owned\u0007o\u202Ec\u200Bto\u0085\u2028 ';
+    const preview = await imports.stage([HEADER, `Mail,mail.example,"${hostile}",pw-long-enough,,0,0,,`].join('\n'));
+    const shown = preview.rows[0]?.username ?? '';
+    should(preview.rows[0]?.problem).equal('username_unusable');
+    should(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(shown)).be.false();
+    should(shown.length).be.belowOrEqual(256);
+    should(shown).containEql('o');
+    const long = await imports.stage(
+      [HEADER, `Mail,mail.example,"${'\u200B'.repeat(256)}",pw-long-enough,,0,0,,`].join('\n'),
+    );
+    should(long.rows[0]?.problem).equal('username_unusable');
+    should((long.rows[0]?.username ?? '').length).be.belowOrEqual(256);
   });
 
   it('should keep a username exactly as supplied, interior spaces included, and tell two spellings apart', async () => {
     const { imports, directory, index } = world();
     await directory.putAccount('SINGLE', { label: 'Single', username: 'a b', password: 'pw-old-password' });
     await directory.addSignIn('SINGLE', { place: { kind: 'site', domains: ['spaces.example'], match: [] } });
-    const preview = await imports.stage([HEADER, 'Spaces,spaces.example,"  a  b ",pw-spaces-1234,,0,0,,'].join('\n'));
+    const preview = await imports.stage([HEADER, 'Spaces,spaces.example,"a  b",pw-spaces-1234,,0,0,,'].join('\n'));
     should(preview.rows[0]?.username).equal('a  b');
     should(preview.rows[0]?.problem).be.undefined();
     should(preview.rows[0]?.duplicateOf).be.undefined();
@@ -227,6 +258,16 @@ describe('the preview', () => {
     should(await imports.list()).eql([]);
     for (let n = 0; n < IMPORT_STAGES_MAX; n += 1) await imports.stage(FILE);
     should((await refusalOf(imports.stage(FILE)))?.code).equal('import_stages_full');
+  });
+
+  it('should retain at most the cap when two stages overlap with one slot left', async () => {
+    const { imports } = world();
+    for (let n = 0; n < IMPORT_STAGES_MAX - 1; n += 1) await imports.stage(FILE);
+    const outcomes = await Promise.all(
+      [imports.stage(FILE), imports.stage(FILE)].map(async work => await refusalOf(work)),
+    );
+    should(outcomes.filter(each => each !== undefined).map(each => each?.code)).eql(['import_stages_full']);
+    should((await imports.list()).length).equal(IMPORT_STAGES_MAX);
   });
 
   it('should refuse more rows than the cap', async () => {
