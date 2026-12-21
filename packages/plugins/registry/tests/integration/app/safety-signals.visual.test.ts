@@ -127,6 +127,11 @@ for (const width of [390, 1280])
                   : kind === 'joined'
                     ? '[data-join-open-shared]'
                     : '[data-registry-download-now], [data-registry-install]';
+            if (kind === 'offers') {
+              // The note over the list is above the fold of the end picture: it gets its own.
+              await page.locator('[data-site-address]').scrollIntoViewIfNeeded();
+              await page.screenshot({ path: join(shots, `offers-top-${width}-${mode}.png`) });
+            }
             await page.locator(end).last().scrollIntoViewIfNeeded();
             if (kind === 'new' || kind === 'unknown') await expectWhole(page, '[data-registry-download-now]');
             await page.screenshot({ path: join(shots, `${kind}-end-${width}-${mode}.png`) });
