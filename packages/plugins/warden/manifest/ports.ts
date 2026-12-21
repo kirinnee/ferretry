@@ -41,6 +41,7 @@ export const uses = {
   accounts: AccountsPort,
   board: BoardPort,
   projects: ProjectsPort,
+  // The done check asks GitHub afresh (through Pulls' one client) before it stops a reviewer (off: a reviewer is never stopped).
   pulls: PullsPort,
   terminals: TerminalsPort,
   browsers: BrowsersPort,
