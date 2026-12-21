@@ -49,3 +49,32 @@ test('a source gap among many long prepared payloads stays within one record and
     f.ledger.dispose();
   }
 });
+
+test('ambiguity display updates for twenty long native reservations never become an oversized cohort write', async () => {
+  const store = new CappedStore();
+  const f = rig({ nativeKeysOnly: true }, store);
+  const text = 'Invented long native paragraph.\n'.repeat(3_000);
+  try {
+    for (let index = 0; index < 20; index += 1) {
+      await f.ledger.send({ sendId: `invented-native-${index}`, text, order: ['app-server'] });
+      f.port.settle(f.port.requests.at(-1)!, { result: 'unknown', reason: 'Invented missing native key.' });
+      await flush();
+    }
+    // This USER is a reservation only: no native send may be proved from its words.
+    f.texts.set('invented-native-record', text);
+    f.port.proof({ key: 'invented-unassigned', recordId: 'invented-native-record', via: 'transcript' });
+    await flush();
+    const sent = await f.ledger
+      .send({ sendId: 'invented-after-ambiguity', text: 'Invented distinct words.', order: ['app-server'] })
+      .then(
+        () => true,
+        () => false,
+      );
+    expect(sent).toBe(true);
+    expect(f.port.requests).toHaveLength(21);
+    expect((await store.get('invented-native-0'))?.text).toBe(text);
+    expect((await f.ledger.status('invented-native-0'))?.state).toBe('unconfirmed');
+  } finally {
+    f.ledger.dispose();
+  }
+});
