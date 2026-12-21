@@ -344,6 +344,15 @@ export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
 export type MachineSkippableStepUpAct = Exclude<StepUpAct, EveryCallerStepUpAct>;
 
+/**
+ * THE ACTS THAT RETURN A PLAINTEXT VALUE to the person (the owner's reveal and export). No build skips their passkey, and
+ * none is covered by a generic step-up or an unlock: each takes only a proof bound to its exact act and staged subject
+ * (owner rule 2026-12-17: "Passkey is ALWAYS required").
+ */
+export const STEP_UP_ACTS_RETURN_VALUE = [STEP_UP_ACTS.revealValue, STEP_UP_ACTS.exportAccounts] as const;
+export const stepUpReturnsValue = (a: StepUpAct): boolean =>
+  (STEP_UP_ACTS_RETURN_VALUE as readonly StepUpAct[]).includes(a);
+
 /** THE ACTS WHOSE PROOF IS KEPT (today's `STEP_UP_ACTS_STORED_PROOF`): only a standing sign-in rule. */
 export const STEP_UP_ACTS_STORED_PROOF = [STEP_UP_ACTS.approveSignInRule] as const;
 export type StoredProofStepUpAct = (typeof STEP_UP_ACTS_STORED_PROOF)[number];
@@ -454,6 +463,7 @@ export function cap(
   options: {
     readonly narrowing?: true;
     readonly promptsAsUse?: true;
+    readonly boundProof?: true;
     readonly act?: StepUpActRef;
   } = {},
 ): {
@@ -461,6 +471,7 @@ export function cap(
   readonly axis: CapabilityAxis;
   readonly narrowing?: true;
   readonly promptsAsUse?: true;
+  readonly boundProof?: true;
   readonly act?: StepUpActRef;
 } {
   return Object.freeze({ capability: CAPABILITIES[capability], axis, ...options });

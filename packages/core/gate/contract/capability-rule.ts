@@ -20,6 +20,8 @@ import {
  */
 export function demandNeedsStepUp(demand: CapabilityDemand): boolean {
   if (demand.narrowing === true) return false;
+  // The handler asks the subject-bound passkey itself (the owner's value reveal): never an unnamed generic one first.
+  if (demand.boundProof === true) return false;
   if (demand.axis === 'configure') return true;
   const name = coreCapabilityName(demand.capability);
   // A capability Gate does not know is asked the stricter way.
@@ -87,7 +89,7 @@ export function decideCapability(demand: CapabilityDemand, evaluation: GrantEval
   // A narrowing skips the per-act step-up, never the proven device it stood for: a governed caller with no device (the
   // admin token off the host, a remote warden) is refused as it was when it had to step up.
   if (
-    demand.narrowing === true &&
+    (demand.narrowing === true || demand.boundProof === true) &&
     evaluation.device === undefined &&
     demandNeedsStepUp({ capability: demand.capability, axis: demand.axis })
   )

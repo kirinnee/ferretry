@@ -121,6 +121,19 @@ for (const final of [OK, STEP_UP]) {
   });
 }
 
+test('a reveal whose FIRST refusal already names its act and staged subject is asked exactly one passkey', async () => {
+  const { fake, asked } = handler([true]);
+  fake.need = refusal =>
+    refusal.status === 403 ? { kind: 'step-up', actId: 'reveal-value', subject: 'rv_staged' } : undefined;
+  const bound = json({ code: 'grant_step_up_required', demand: { act: 'reveal-value', subject: 'rv_staged' } }, 403);
+  const { client, sends } = daemon([bound, OK], fake);
+  await client.start();
+  const result = await client.forPackage('board').call('POST /v1/board', { body: { title: 'x' } });
+  expect(result).toEqual({ cards: [] });
+  expect(asked.map(entry => entry.need)).toEqual([{ kind: 'step-up', actId: 'reveal-value', subject: 'rv_staged' }]);
+  expect(sends()).toHaveLength(2);
+});
+
 test('a refusal naming a different act does not get an escalation retry', async () => {
   const { fake, asked } = handler([true, true]);
   fake.need = refusal =>

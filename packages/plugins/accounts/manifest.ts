@@ -101,7 +101,7 @@ export default definePlugin({
       route('POST /v1/accounts/:id/reveal', {
         minimum: 'operator',
         caller: 'person',
-        capability: { capability: CAPABILITIES.fleet, axis: 'configure' },
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
         noStore: true,
         audit: { skip: 'the reveal service records names and outcome only' },
         guard: {

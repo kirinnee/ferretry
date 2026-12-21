@@ -30,7 +30,7 @@ import {
 } from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from '../../shell.tsx';
 import { limitsSummary, SecretLimitsDialog } from './secret-limits.tsx';
-import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
+import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE, SECRET_REVEAL_NOTE } from './secrets-api.ts';
 
 export interface SecretsCardProps {
   readonly list: SecretList;
@@ -164,10 +164,17 @@ export function SecretsCard({
       <div className="flex flex-wrap items-center gap-2">
         {/* The tab's title ("Secrets") is the Settings shell's one heading for this panel; the card draws none of its own. */}
         <KeyRound size={16} className="text-accent" aria-hidden="true" />
-        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">write-only</span>
+        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">
+          list shows no values
+        </span>
       </div>
 
       <p className="m-0 text-cell leading-base text-muted">{SECRET_PROMISE}</p>
+      {onReveal === undefined ? null : (
+        <p className="m-0 text-cell leading-base text-muted" data-testid="secrets-reveal-note">
+          {SECRET_REVEAL_NOTE}
+        </p>
+      )}
       <p className="m-0 text-meta leading-base text-faint">{SECRET_LIMIT}</p>
 
       {list.health === 'damaged' ? (
@@ -203,7 +210,7 @@ export function SecretsCard({
               {/* Not a placeholder for a value this browser holds — it holds none. */}
               <span
                 data-secret-mask=""
-                title="the value is never shown"
+                title="the list never shows the value"
                 className="mono text-ui tracking-widest text-faint"
               >
                 {SECRET_MASK}
