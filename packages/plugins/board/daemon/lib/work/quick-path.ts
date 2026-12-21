@@ -127,7 +127,7 @@ export const quickRecordDone = (
 };
 
 /** A quick task whose helper's done is recorded and is still to finish: the watcher and a settling dependency both ask it. */
-export const quickDoneRecorded = (task: Task): boolean =>
+const quickDoneRecorded = (task: Task): boolean =>
   isQuick(task) &&
   task.dropped === null &&
   task.work.doneSignalledAt !== undefined &&
