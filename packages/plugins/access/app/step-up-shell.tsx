@@ -25,10 +25,13 @@ import {
   type PromptOrigin,
 } from '@ferretry/app';
 import {
+  OwnerExportSubjectSchema,
+  OwnerValueSubjectSchema,
   PasteRuleStageIdSchema,
   SignInRuleStageIdSchema,
   STEP_UP_REQUIRED_CODE,
   STEP_UP_ACTS,
+  type StepUpAct,
   StepUpActSchema,
   StepUpRequiredBodySchema,
   TwoFactorStageIdSchema,
@@ -65,10 +68,18 @@ import { type DaemonConnection, type DaemonId, daemonConnection } from './shell-
 export const PASSKEY_UNREACHABLE =
   'This device cannot reach this machine right now, so it cannot confirm with a passkey.';
 
-/** The staged thing a bound passkey is for, re-read from the shell's plain string (today's stage id schemas). */
-const SubjectSchema = z.union([TwoFactorStageIdSchema, SignInRuleStageIdSchema, PasteRuleStageIdSchema]);
-const subjectFor = (act: unknown, subject: unknown) =>
-  (act === STEP_UP_ACTS.loosenConfig ? z.string().min(1).max(256) : SubjectSchema).safeParse(subject);
+/** Each named act accepts only its own subject; another act's stage never widens its ceremony. */
+const SUBJECTS_BY_ACT: Readonly<Partial<Record<StepUpAct, z.ZodType<string>>>> = {
+  [STEP_UP_ACTS.addTwoFactorKey]: TwoFactorStageIdSchema,
+  [STEP_UP_ACTS.approveSignInRule]: SignInRuleStageIdSchema,
+  [STEP_UP_ACTS.approvePasteRule]: PasteRuleStageIdSchema,
+  [STEP_UP_ACTS.allowProfileTargets]: PasteRuleStageIdSchema,
+  [STEP_UP_ACTS.loosenConfig]: z.string().min(1).max(256),
+  [STEP_UP_ACTS.revealValue]: OwnerValueSubjectSchema,
+  [STEP_UP_ACTS.exportAccounts]: OwnerExportSubjectSchema,
+};
+const subjectFor = (act: StepUpAct | undefined, subject: unknown) =>
+  (act === undefined ? z.never() : (SUBJECTS_BY_ACT[act] ?? z.never())).safeParse(subject);
 
 /** The refusal's machine code, read from a copy of its body; anything else reads as none. */
 const codeOf = (body: unknown): unknown =>

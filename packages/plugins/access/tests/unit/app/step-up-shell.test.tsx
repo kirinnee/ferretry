@@ -3,10 +3,12 @@
  * gates it raises, the two dialogs it mounts, and the ceremony over Access's own client by route key.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import type { PairedDaemon, PasskeyNeed, PasskeyPorts } from '@ferretry/app';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { currentInlineUnlock } from '../../../app/lib/inline-passkey-offer.ts';
+import { StepUpGate } from '../../../app/lib/step-up-gate.ts';
 import { daemonConnection, toBase64Url } from '../../../app/shell-grants.ts';
 import { accessPasskey, PASSKEY_UNREACHABLE, passkeyNeed } from '../../../app/step-up-shell.tsx';
 import { interact, mount, must } from '../../support/app/dom.ts';
@@ -206,6 +208,65 @@ describe('G95 the prompt comes from the machine on screen', () => {
 });
 
 describe('G105 one prompt, one ceremony', () => {
+  for (const [actId, act, subject] of [
+    ['reveal-value', STEP_UP_ACTS.revealValue, 'rv_0123456789abcdef01234567'],
+    ['export-accounts', STEP_UP_ACTS.exportAccounts, `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`],
+  ] as const)
+    it(`carries a ${actId} demand through the real gate and ceremony with its exact subject`, async () => {
+      const required = spyOn(StepUpGate.prototype, 'require');
+      const { provision, options } = harness();
+      const view = await mount(<provision.Prompts />);
+      try {
+        const need = passkeyNeed({
+          status: 403,
+          body: {
+            code: 'grant_step_up_required',
+            error: 'Confirm this disclosure.',
+            demand: { capability: 'fleet', axis: 'configure', act: actId, subject },
+          },
+        });
+        expect(need).toMatchObject({ kind: 'step-up', actId, subject });
+        let confirmed: boolean | undefined;
+        await interact(
+          () =>
+            void provision.handler.confirm(ONE, must(need, 'the reveal demand'), 'explicit').then(answer => {
+              confirmed = answer;
+            }),
+        );
+        await settle();
+        expect(required.mock.calls).toHaveLength(1);
+        expect(required.mock.calls[0]?.slice(3)).toEqual([act, subject]);
+        expect(dialogs(view.container)).toHaveLength(1);
+        await interact(() =>
+          must(view.container.querySelector<HTMLButtonElement>('[data-step-up-confirm]'), 'confirm').click(),
+        );
+        await settle();
+        expect(confirmed).toBe(true);
+        expect(options).toEqual([{ origin: 'https://app.example', act: actId, subject }]);
+      } finally {
+        required.mockRestore();
+        await view.unmount();
+      }
+    });
+
+  it('accepts subjects only for their named act in both refused requests and explicit asks', async () => {
+    const { provision, options } = harness();
+    for (const [actId, subject] of [
+      ['reveal-value', 'st_0123456789abcdef01234567'],
+      ['reveal-value', 'rv_bad'],
+      ['reveal-value', `ax_${'a'.repeat(64)}_${'b'.repeat(24)}`],
+      ['export-accounts', 'rv_0123456789abcdef01234567'],
+      ['export-accounts', 'ax_bad'],
+      ['add-2fa-key', 'rv_0123456789abcdef01234567'],
+      ['approve-sign-in-rule', 'prs_0123456789abcdef01234567'],
+      ['show-terminals', 'rv_0123456789abcdef01234567'],
+    ]) {
+      expect(await provision.handler.confirm(ONE, { kind: 'step-up', actId, subject }, 'explicit')).toBe(false);
+      expect(await provision.handler.ask(ONE, { actId, subject })).toBe(false);
+    }
+    expect(options).toEqual([]);
+  });
+
   it('carries the staged subject from a login refusal into its passkey challenge request', async () => {
     const { provision, options } = harness();
     const view = await mount(<provision.Prompts />);
