@@ -13,7 +13,7 @@ import {
   testClassOf,
 } from '../../../app/lib/voice-mode/link-switch.ts';
 
-const FREE = { turnInFlight: false, backlogged: false } as const;
+const FREE = { ready: true, busy: false, backlogged: false } as const;
 
 describe('the slow-link mode', () => {
   test('saver mode stays on the machine in class A whatever the link class reads (never the phone); otherwise the class decides', () => {
@@ -35,7 +35,7 @@ describe('the slow-link mode', () => {
     watch.reset();
     expect(watch.observe({ nowMs: BACKLOG_FOR_MS, ...behind })).toBe(false);
     const s = createLinkSwitch('a');
-    expect(s.boundary(CLASS_SWITCH_MS, { turnInFlight: false, backlogged: true, reading: 'a' })).toEqual({
+    expect(s.boundary(CLASS_SWITCH_MS, { ...FREE, backlogged: true, reading: 'a' })).toEqual({
       kind: 'stay',
     });
   });
@@ -72,8 +72,8 @@ describe('a call opens in one class and stays: it steps down once, after a susta
 
   test('a worse reading does not move the stream at the very next boundary: it must hold for a minute without a break', () => {
     const s = createLinkSwitch('clean');
-    expect(s.boundary(0, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
-    expect(s.boundary(STEP_DOWN_AFTER_MS - 1, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    // The timer ticks every 10 s: six failing samples (0 to 50 s) are not yet a minute; the seventh (60 s) is.
+    expect(run(s, 0, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
     expect(s.place()).toBe('clean');
     expect(s.boundary(STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
     expect(s.place()).toBe('a');
@@ -91,18 +91,40 @@ describe('a call opens in one class and stays: it steps down once, after a susta
 
   test('the backlog alone, once, never moves it; a backlog that holds past the wait does, and then only to A', () => {
     const s = createLinkSwitch('clean');
-    expect(s.boundary(0, { reading: 'clean', turnInFlight: false, backlogged: true })).toEqual({ kind: 'stay' });
-    expect(s.boundary(10_000, { reading: 'clean', turnInFlight: false, backlogged: false })).toEqual({ kind: 'stay' });
-    const sustained = run(s, 20_000, 8, { reading: 'clean', turnInFlight: false, backlogged: true });
+    expect(s.boundary(0, { reading: 'clean', ...FREE, backlogged: true })).toEqual({ kind: 'stay' });
+    expect(s.boundary(10_000, { reading: 'clean', ...FREE })).toEqual({ kind: 'stay' });
+    const sustained = run(s, 20_000, 8, { reading: 'clean', ...FREE, backlogged: true });
     expect(sustained.decision).toEqual({ kind: 'switch', to: 'a' });
     expect(sustained.at).toBe(20_000 + STEP_DOWN_AFTER_MS);
   });
 
-  test('a turn in flight neither counts toward the wait nor breaks it', () => {
+  test('two bad samples a minute apart across a busy stretch are not a sustained failure (review 4015, round 1)', () => {
     const s = createLinkSwitch('clean');
+    expect(run(s, 0, 3, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    // A turn, a reading or a live line is active at a boundary: nothing can be judged, so the wait starts over.
+    expect(s.boundary(30_000, { reading: 'a', ...FREE, busy: true })).toEqual({ kind: 'stay' });
+    expect(run(s, 40_000, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    expect(s.place()).toBe('clean');
+    // It then takes a whole minute of failing boundaries counted from the one after the busy one.
+    expect(s.boundary(40_000 + STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
+  });
+
+  test('a boundary the timer missed breaks the wait: two bad samples a minute apart with none between are not unbroken (review 4015, round 2)', () => {
+    const s = createLinkSwitch('clean', STEP_DOWN_AFTER_MS, CLASS_SWITCH_MS);
     expect(s.boundary(0, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
-    expect(s.boundary(30_000, { reading: 'a', turnInFlight: true, backlogged: false })).toEqual({ kind: 'stay' });
-    expect(s.boundary(STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
+    // The page was frozen for a minute: the next sample is the first of a new wait, not the sixtieth second of the old one.
+    expect(s.boundary(STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    expect(s.place()).toBe('clean');
+    expect(run(s, STEP_DOWN_AFTER_MS + CLASS_SWITCH_MS, 5, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    expect(s.boundary(2 * STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
+  });
+
+  test('the wait counts only from the first boundary of a ready stream (review 4015, round 1)', () => {
+    const s = createLinkSwitch('clean');
+    // The stream is still opening for the first 50 s: those boundaries start nothing.
+    expect(run(s, 0, 5, { reading: 'a', ...FREE, ready: false }).decision.kind).toBe('stay');
+    expect(run(s, 50_000, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    expect(s.boundary(50_000 + STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
   });
 
   test('it never steps back up, however long and however well the link reads afterwards', () => {
@@ -123,13 +145,15 @@ describe('a call opens in one class and stays: it steps down once, after a susta
       expect(s.boundary(each * CLASS_SWITCH_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
   });
 
-  test("the call opens clean, and only the person's always-on slow-link mode opens it in A", () => {
+  test("the call opens clean, a detector-chosen slow-link mode included: it is no choice of the person's (review 4015, round 1)", () => {
     let mode: LinkMode = 'normal';
     const withdraw = publishLinkMode({ linkMode: () => mode, subscribe: () => () => undefined });
     try {
       expect(openingPlace()).toBe('clean');
       mode = 'saver';
-      expect(openingPlace()).toBe('a');
+      expect(openingPlace()).toBe('clean');
+      // The same reading still counts as a failed sample once the stream is up.
+      expect(currentPlace()).toBe('a');
     } finally {
       withdraw();
     }

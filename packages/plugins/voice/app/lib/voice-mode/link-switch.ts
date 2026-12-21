@@ -7,16 +7,20 @@
  *  - The link's class (clean / A / B) is perf PR 11's `currentLinkClass`, read from Connections' port; this file adds NO threshold
  *    of its own. VOICE MODE HAS NO PHONE ENGINE (r11 S3, owner 2026-12-12): a slow link, a bad link and a backlog all end in class
  *    A, never in a hand-off to this phone's own speech. Pure: time and readings are given, so a suite drives it without a clock.
- *  - IT OPENS CLEAN. Only the person's own "always on" slow-link mode (`saver`) opens in A: a single reading of the detector at
- *    the instant of a (re)open is a flap, not a verdict.
- *  - IT STEPS DOWN ONLY WHEN THE LINK HAS FAILED TO CARRY the stream for {@link STEP_DOWN_AFTER_MS} without a break: every timer
+ *  - IT OPENS CLEAN. Only a slow-link mode the person chose for good would open in A, and there is none today (Connections' mode
+ *    is always the detector's: no switch forces it), so every call opens clean: a single reading of the detector at the instant
+ *    of a (re)open is a flap, not a verdict, and a detector-chosen saver is no choice of the person's.
+ *  - IT STEPS DOWN ONLY WHEN THE LINK HAS FAILED TO CARRY the stream for {@link STEP_DOWN_AFTER_MS} without a break: EVERY timer
  *    boundary in that time the detector read worse than clean, or the backlog trigger (units sent minus units the machine has
- *    looked at, while it is idle, above ~2 s of audio for ~5 s) said the stream was not being carried. One boundary that reads
- *    well starts the wait over; the 2 s backlog alone is never enough.
+ *    looked at, while it is idle, above ~2 s of audio for ~5 s) said the stream was not being carried. A boundary that reads
+ *    well starts the wait over, and so does one where nothing can be judged: the stream is not ready yet (the clean stream has
+ *    not told its state), a turn, the reading or a live line is active, the ferret's own turn is working, or the timer missed a
+ *    boundary (a gap past 1.5 intervals). The wait is counted only from the first boundary of a
+ *    ready, idle stream; the 2 s backlog alone is never enough.
  *  - A CLASS CHANGES ONLY ON A FIXED TIMER BOUNDARY ({@link CLASS_SWITCH_MS}), never when a turn ends, so a relay sees streams open
- *    and close on a clock and learns nothing of when the person stopped talking. A turn in flight at a boundary is settled first
- *    (it neither counts nor resets the wait), and the panel then waits for the machine's voice to be silent before it reopens:
- *    NEVER MID-REPLY (declared residual: PLAN privacy table).
+ *    and close on a clock and learns nothing of when the person stopped talking. A busy boundary breaks the wait (above), and the
+ *    panel then waits for the machine's voice to be silent before it reopens: NEVER MID-REPLY (declared residual: PLAN privacy
+ *    table).
  *  - NEVER BACK UP. A call that stepped down says so on screen ({@link SLOW_LINK_NOTE}) and stays in A until it ends.
  */
 import { currentLinkClass, type DeviceLinkClass } from '@ferretry/app';
@@ -48,10 +52,11 @@ export const currentPlace = (): StreamPlace =>
   linkModePort().linkMode() === 'saver' ? 'a' : placeOf(currentLinkClass());
 
 /**
- * The class a voice-mode call OPENS in: clean, unless the person turned the slow-link mode on for good (`saver`). The detector's
- * reading at that instant is not asked: it decides nothing until it has held for {@link STEP_DOWN_AFTER_MS}.
+ * The class a voice-mode call OPENS in: clean. The detector's reading at that instant is not asked (it decides nothing until it has
+ * held for {@link STEP_DOWN_AFTER_MS}), and `saver` is the detector's own verdict, never a choice of the person's: Connections has
+ * no switch that forces it, so no setting of theirs could open a call in A. When one exists, it opens here and nowhere else.
  */
-export const openingPlace = (): StreamPlace => (linkModePort().linkMode() === 'saver' ? 'a' : 'clean');
+export const openingPlace = (): StreamPlace => 'clean';
 
 /**
  * When a machine stream may change class, where the link says it should be, the class it opens in and how long the link must have
@@ -116,8 +121,10 @@ const RANK: Readonly<Record<StreamPlace, number>> = { a: 1, clean: 2 };
 export interface BoundaryInput {
   /** Where the link says the stream should be (`currentPlace()`). */
   readonly reading: StreamPlace;
-  /** Whether the machine has a turn in flight. */
-  readonly turnInFlight: boolean;
+  /** The stream is ready: it has told its state, so the boundary is a reading of the stream itself (not of a stream still opening). */
+  readonly ready: boolean;
+  /** A turn is in flight, or the machine's voice is sounding (the reading, a live line): nothing can be judged, and nothing may be switched. */
+  readonly busy: boolean;
   /** The backlog trigger has fired. */
   readonly backlogged: boolean;
 }
@@ -129,18 +136,24 @@ export interface BoundaryInput {
 export function createLinkSwitch(
   start: StreamPlace,
   downAfterMs: number = STEP_DOWN_AFTER_MS,
+  everyMs: number = CLASS_SWITCH_MS,
 ): {
   readonly place: () => StreamPlace;
   boundary(now: number, input: BoundaryInput): Decision;
 } {
   let place = start;
   let failingSince: number | undefined;
+  let lastAt: number | undefined;
   return {
     place: () => place,
     boundary(now, input) {
-      // A turn in flight settles first: it neither counts toward the wait nor breaks it (the next boundary asks again).
-      if (input.turnInFlight || place === 'a') return { kind: 'stay' };
-      if (!input.backlogged && RANK[input.reading] >= RANK[place]) {
+      // A boundary the timer missed (a hidden tab, a frozen page: the gap passes 1.5 intervals) leaves nothing known about the link in
+      // between, so two bad samples either side of it are never one unbroken failure: the wait starts over.
+      if (lastAt !== undefined && now - lastAt > everyMs * 1.5) failingSince = undefined;
+      lastAt = now;
+      if (place === 'a') return { kind: 'stay' };
+      // Every boundary of the wait must say the link failed: a stream not ready or busy says nothing, so the wait starts over.
+      if (!input.ready || input.busy || (!input.backlogged && RANK[input.reading] >= RANK[place])) {
         failingSince = undefined;
         return { kind: 'stay' };
       }

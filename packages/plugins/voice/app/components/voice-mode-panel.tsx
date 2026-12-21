@@ -388,8 +388,7 @@ function VoiceModeSession({
     barge: bargeRef,
   });
 
-  // The stream opens in its class and stays there; only a link that has failed to carry it for a sustained time steps it down, once,
-  // and never while the machine's voice is sounding or a turn is open (`use-class-switch.ts`).
+  // The stream opens in its class and stays; only a sustained failure of a ready, idle stream steps it down, once (`use-class-switch.ts`).
   const { streamClass, steppedDown, classNow } = useClassSwitch({
     classSwitch,
     switchWaitMs,
@@ -397,6 +396,8 @@ function VoiceModeSession({
     scanned,
     machineVoice,
     inFlight,
+    ready: !reconnecting && scanned !== undefined && state !== 'loading',
+    ferretWorking: turn?.live === true && turn.state === 'working',
   });
   /** What the stream effect last ran for: its cleanup tells a class switch (same session, new class) from the person leaving. */
   const place = useRef({ session, streamClass });

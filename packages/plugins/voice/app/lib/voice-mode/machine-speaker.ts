@@ -124,7 +124,12 @@ interface Line extends Piece {
 }
 
 interface Reading {
-  readonly onEvent: (event: SpeakerEvent) => void;
+  /** Who is told what became of it: a restart that goes on from where this reading is hands it to the newer request. */
+  onEvent: (event: SpeakerEvent) => void;
+  /** The words it was asked to say, by caption: a restart that only adds to them is appended, never said again. */
+  segments: readonly string[];
+  /** The reply this reading is of (`SpeakRequest.key`), when it said. */
+  readonly key: string | undefined;
   /** What is still to be handed to the machine, in order. */
   todo: Piece[];
   /** The stream the lines below were handed to. */
@@ -298,6 +303,8 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     }
     const reading: Reading = {
       onEvent,
+      segments: request.segments,
+      key: request.key,
       todo,
       via: undefined,
       lines: new Map(),
@@ -362,11 +369,31 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     speak(request: SpeakRequest, onEvent) {
       // A reading asked for while another is being said waits behind it, whole: nothing is hushed for it.
       if (current === null) begin(request, onEvent);
-      else if (request.restarts === true) {
-        // The same reply's unsaid words, asked for again with the lines being said: it takes the place of the one being said (which
-        // is hushed: all of it is in this one), ahead of what was queued behind it.
-        queued.unshift({ request, onEvent });
-        finish(current, { type: 'stopped' }, 'flush');
+      else if (request.restarts === true && current.key === request.key) {
+        const kept = current.segments;
+        if (request.segments.length >= kept.length && kept.every((text, index) => request.segments[index] === text)) {
+          // The same reply's words, asked for again with more of them: what is being said goes on, from the first block not yet heard.
+          // Nothing already handed to the machine is handed over twice; the new blocks follow it, and the newer request is told the rest.
+          const extra = request.segments
+            .slice(kept.length)
+            .flatMap((text, offset) => (text.trim() === '' ? [] : [{ caption: kept.length + offset, start: 0, text }]));
+          current.todo.push(...extra);
+          current.segments = request.segments;
+          current.onEvent = onEvent;
+        } else {
+          // Other words of the same reply: they take the place of the one being said (hushed), ahead of what was queued behind it.
+          queued.unshift({ request, onEvent });
+          finish(current, { type: 'stopped' }, 'flush');
+        }
+      } else if (
+        request.restarts === true &&
+        request.key !== undefined &&
+        queued.some(each => each.request.key === request.key)
+      ) {
+        // The same reply, asked for again while it still waits behind another reading: it takes the queued one's place, and what is
+        // being said is not hushed for it (nothing of this reply was said yet, so nothing is said twice).
+        const at = queued.findIndex(each => each.request.key === request.key);
+        queued[at] = { request, onEvent };
       } else queued.push({ request, onEvent });
     },
     stop(reason) {
