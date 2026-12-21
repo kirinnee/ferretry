@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ExportAccountsRequestSchema } from '../../../contract/routes/export.ts';
 import { AccountDirectory, LoginStoreLock } from '../../../daemon/lib/accounts.ts';
-import { AccountExport, BITWARDEN_CSV_COLUMNS } from '../../../daemon/lib/account-export.ts';
+import { AccountExport } from '../../../daemon/lib/account-export.ts';
 import { CLOCK, FakeSecretCipher, MemoryLoginIndex, MemorySecretDocuments, plantSeed, SEED } from './support.ts';
 
 async function world() {
@@ -74,7 +74,9 @@ test('only picked accounts are exported, quoted for Bitwarden; seeds and recover
   const { holder, opened, index } = await world();
   const csv = await holder.export(selection(['WORK']));
   const rows = csvRows(csv);
-  expect(rows[0]?.join(',')).toBe(BITWARDEN_CSV_COLUMNS);
+  expect(rows[0]?.join(',')).toBe(
+    'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp',
+  );
   expect(rows).toHaveLength(2);
   expect(rows[1]?.[3]).toBe('Work, "quoted"');
   expect(rows[1]?.[4]).toBe('first line\nsecond line');

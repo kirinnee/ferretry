@@ -55,3 +55,32 @@ test('the real Gate shares reveal limits across devices and restores them after 
     await host.stop();
   }
 });
+
+test('the real export stage digest is kept out of audit and notifications; records contain selected names and flags only', async () => {
+  const host = await testHost({ plugins: [gate] });
+  try {
+    const values = host.provided(GatePort).ownerValues;
+    if (values === undefined) throw new Error('owner value port missing');
+    const target = { kind: 'export' as const, accounts: ['OTHER', 'WORK'], seeds: true, recoveryCodes: false };
+    const subject = values.stage('phone', target);
+    expect(subject).toMatch(/^ax_[0-9a-f]{64}_[0-9a-f]{24}$/u);
+    await values.record('phone', target, 'succeeded');
+    const log = host.state('gate').files.get('audit.jsonl') ?? '';
+    const records = log
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(records.map(record => record.subject)).toEqual(['OTHER', 'WORK']);
+    expect(records.map(record => record.detail)).toEqual([
+      { act: 'export-accounts', seeds: true, recoveryCodes: false },
+      { act: 'export-accounts', seeds: true, recoveryCodes: false },
+    ]);
+    expect(log).not.toContain(subject);
+    expect(log).not.toMatch(/digest|prefix|length|hash/u);
+    expect(host.published.filter(event => event.event === 'gate.owner-value-disclosed')).toEqual([
+      { event: 'gate.owner-value-disclosed', payload: { device: 'phone', target } },
+    ]);
+  } finally {
+    await host.stop();
+  }
+});

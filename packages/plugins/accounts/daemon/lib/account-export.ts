@@ -5,7 +5,7 @@ import type { LoginIndexStore, LoginStoreLock } from './accounts.ts';
 import type { SecretCipherPort, SecretDocumentStore } from './seal.ts';
 
 /** Bitwarden's documented individual-vault header: https://bitwarden.com/help/condition-bitwarden-import/ */
-export const BITWARDEN_CSV_COLUMNS =
+const BITWARDEN_CSV_COLUMNS =
   'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp';
 const row = (cells: readonly string[]) => cells.map(cell => `"${cell.replaceAll('"', '""')}"`).join(',');
 
