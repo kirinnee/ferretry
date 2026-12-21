@@ -2,6 +2,14 @@ import type { FerretId } from '../../../contract/index.ts';
 import { LineageIndex, type LineageRow } from '../../../daemon/lib/registry/lineage-index.ts';
 import type { LineageCursor } from '../../../daemon/lib/registry/lineage-store.ts';
 
+/** A lineage page as the store answers it when SQL fetched `rows` and every one decoded. */
+export function lineagePage(rows: readonly LineageRow[]) {
+  return {
+    ok: true as const,
+    value: { rows, fetched: rows.length, ...(rows.length === 0 ? {} : { last: rows[rows.length - 1]!.id as string }) },
+  };
+}
+
 /** The lineage store whose `due` is the index's own order: the in-memory twin of the sql the worker runs. */
 function memoryLineageStore(index: LineageIndex) {
   return {
