@@ -154,3 +154,35 @@ describe('a ferret with no binding', () => {
     expect(texts(await readers.transcript.read(pane))).toContain('pane answer');
   });
 });
+
+describe('the file the Tail reads for a ferret, by its own route and never both', () => {
+  const withRecordFile = (): AcpApi =>
+    ({
+      ...(runnerApi as unknown as Record<string, unknown>),
+      recordFile: async (ferret: string) => (ferret === runner ? '/runner/record.jsonl' : undefined),
+      written: async () => undefined,
+    }) as unknown as AcpApi;
+
+  test('a bound ferret reads its own events file, even with an ACP runner present', async () => {
+    const { readers, sessions } = await world(withRecordFile());
+    const stamp = await sessions.stamp(pane);
+    expect(stamp).toBeDefined();
+    const tail = await readers.tailFile(pane);
+    expect(tail).toEqual({ file: stamp?.file ?? '' });
+    expect(tail?.file.endsWith(`${SESSION}/events.jsonl`)).toBe(true);
+  });
+
+  test('a ferret with no binding and no session of its own has no file to tail', async () => {
+    const { readers } = await world(undefined);
+    expect(await readers.tailFile(runner)).toBeUndefined();
+  });
+
+  test('an unbound ferret on the ACP runner reads the runner record and can wait for its writes', async () => {
+    const { readers } = await world(withRecordFile());
+    const tail = await readers.tailFile(runner);
+    expect(tail?.file).toBe('/runner/record.jsonl');
+    await expect(tail && 'settled' in tail ? tail.settled() : undefined).resolves.toBeUndefined();
+    // A runner that has no record for the ferret says nothing.
+    expect(await readers.tailFile('f-other' as FerretId)).toBeUndefined();
+  });
+});

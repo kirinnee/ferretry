@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import {
   chmodSync,
@@ -187,6 +187,34 @@ describe('the serving end over a real WAL database', () => {
     const read = ask(s, w.file, 'poll');
     expect(JSON.stringify(read)).not.toContain('TOKEN-NOT-READ');
     expect(readdirSync(w.folder).filter(name => name.includes('credential'))).toEqual([]);
+    w.db.close();
+  });
+
+  test('the identity of a name is its device and inode with no link followed, and a name that is not there has none', () => {
+    const w = owner();
+    const info = lstatSync(w.file, { bigint: true });
+    expect(sqliteRows.identityOf(w.file)).toBe(`${info.dev}:${info.ino}`);
+    expect(sqliteRows.identityOf(join(w.folder, 'not-there.db'))).toBeUndefined();
+    w.db.close();
+  });
+
+  test('a handle whose first statement fails is closed before the failure reaches the caller', () => {
+    const w = owner();
+    const closes = spyOn(Database.prototype, 'close');
+    const exec = spyOn(Database.prototype, 'exec').mockImplementationOnce(() => {
+      throw new Error('the pragma was refused');
+    });
+    try {
+      expect(() => sqliteRows.open(w.file)).toThrow('the pragma was refused');
+      expect(closes).toHaveBeenCalledTimes(1);
+    } finally {
+      exec.mockRestore();
+      closes.mockRestore();
+    }
+    // The file is not held: a later open works.
+    const again = sqliteRows.open(w.file);
+    expect(typeof again.dataVersion()).toBe('number');
+    again.close();
     w.db.close();
   });
 
