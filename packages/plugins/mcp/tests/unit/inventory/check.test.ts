@@ -376,7 +376,7 @@ describe('McpCheckService', () => {
     ).deepEqual({ PATH: '/bin', HOME: '/h' });
   });
 
-  it('should start a project command in the project folder', async () => {
+  it('should keep a place-only project command in the project folder', async () => {
     // Arrange — approve `lint` so it may run.
     const w = inventoryWorld();
     const home = w.documents.files.get('/fy/fleet/homes/claude-work-id/.claude.json') as {

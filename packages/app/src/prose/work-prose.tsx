@@ -6,7 +6,7 @@ import {
 } from '../references/reference-surface.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
 import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
-import { type ProseTerm, ProseView } from './prose-view.tsx';
+import { type ProseProps, type ProseTerm, ProseView } from './prose-view.tsx';
 import { deviceHeights, heightKey, type RenderedHeights, textKey } from './rendered-height.ts';
 
 /**
@@ -55,6 +55,7 @@ export function WorkProse({
   terms,
   docKey,
   heights = deviceHeights,
+  postProcessing,
 }: {
   readonly text: string;
   readonly className?: string;
@@ -64,6 +65,8 @@ export function WorkProse({
   readonly docKey?: string;
   /** Where this device remembers heights. Absent: the browser's own storage. */
   readonly heights?: RenderedHeights;
+  /** Plugins that asked to post-process this kind of text may change how it is drawn (never what is stored or copied). Absent: none. */
+  readonly postProcessing?: ProseProps['postProcessing'];
 }) {
   const inherited = useReferenceSurface();
   const daemon = useViewPlace()?.daemon;
@@ -86,6 +89,7 @@ export function WorkProse({
           <ProseView
             className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
             {...(terms === undefined ? {} : { terms })}
+            {...(postProcessing === undefined ? {} : { postProcessing })}
             text={text}
           />
         </ReferenceSurfaceProvider>

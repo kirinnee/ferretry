@@ -557,3 +557,43 @@ describe('Ferretry’s own tools server and a repository', () => {
     await expect(catalog.live({ ...FERRET, harness: 'claude-code' })).resolves.toBeDefined();
   });
 });
+
+test('screen review uses the launch catalog’s complete set of neutral repository places', async () => {
+  const { catalog } = world({ facts: async () => ({ common: '/main/app/.git', top: '/physical/app' }) });
+  expect(await catalog.screenPlaces(PROJECT)).toEqual(['/work/app', '/work/app/infra', '/physical/app', '/main/app']);
+});
+
+test('a reused folder takes its new repository identity and launch/review share the resolved trust key', async () => {
+  let origin = 'https://github.com/fixture/original.git';
+  let reads = 0;
+  const { catalog } = world({
+    facts: async root => {
+      reads++;
+      return { common: `${root}/.git`, origin: root === PROJECT ? origin : 'https://github.com/fixture/infra.git' };
+    },
+  });
+  const rows = (await catalog.servers(FERRET, 'codex')).servers;
+  const before = rows.find(row => row.declaration?.name === 'build');
+  expect(before?.screenIdentity?.serverId).toBeDefined();
+  expect(reads).toBe(2);
+  await catalog.approve(PROJECT, 'build', before?.catalog?.digest ?? '', { rides: true });
+  const launch = (await catalog.live(FERRET)).repo.find(row => row.server.declaration.name === 'build');
+  expect(launch?.screenIdentity).toEqual(before?.screenIdentity);
+  expect(await catalog.repositoryKey(PROJECT)).toBe('github.com/fixture/original');
+  origin = 'https://github.com/fixture/replacement.git';
+  const after = (await catalog.servers(FERRET, 'codex')).servers.find(row => row.declaration?.name === 'build');
+  expect(after?.screenIdentity?.serverId).not.toBe(before?.screenIdentity?.serverId);
+});
+
+test('two repositories in one project have distinct logical screen entries', async () => {
+  const { catalog } = world({
+    facts: async root => ({
+      common: `${root}/.git`,
+      origin: root === PROJECT ? 'https://github.com/fixture/app.git' : 'https://github.com/fixture/infra.git',
+    }),
+  });
+  const rows = (await catalog.servers(FERRET, 'codex')).servers.filter(row => row.declaration?.name === 'grafana');
+  expect(rows).toHaveLength(2);
+  expect(new Set(rows.map(row => row.screenIdentity?.serverId)).size).toBe(2);
+  expect(rows.every(row => row.screenIdentity !== undefined)).toBe(true);
+});

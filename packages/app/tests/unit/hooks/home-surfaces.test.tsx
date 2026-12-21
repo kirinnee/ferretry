@@ -314,7 +314,10 @@ test("every overlay box carries the app's own line naming the plugin, and Hide r
     </ShellContext.Provider>,
   );
   const lines = [...view.container.querySelectorAll('[data-overlay-attribution]')].map(node => node.textContent);
-  expect(lines).toEqual(['From plugin notesHide', 'From plugin notesHide']);
+  expect(lines).toEqual(['notes· from pluginHide', 'notes· from pluginHide']);
+  // The name comes first, in its own element, and the words around it are the part that gives way when there is no room.
+  const names = [...view.container.querySelectorAll('[data-overlay-plugin]')].map(node => node.textContent);
+  expect(names).toEqual(['notes', 'notes']);
   // The plugin's content sits below the app's line, never beside or above it.
   const box = view.container.querySelector('[data-plugin-overlay="notes.one"]') as HTMLElement;
   expect(box.firstElementChild?.getAttribute('data-overlay-attribution')).toBe('');
