@@ -24,3 +24,4 @@ summary: Declared gaps in the security model, one row each.
 | An alias made inside the home's internal roots on such a disk is not closed (they are exempt, as for a budget)                | [kernel fence](../design/kernel-fence.md#folders-that-change-their-inode-number) |
 | Public HTTPS reads may reach this machine's own public address on port 443                                                    | [public HTTPS reads](../public-web.md)                                           |
 | The hosted relay cannot tell a public-registry guest from a device, so a link holder can use up its arrival window and bytes  | [registry](../registry.md)                                                       |
+| A public-registry guest's connection spends its address's ordinary 30-a-minute allowance, as any caller's does (unchanged)    | [registry](../registry.md)                                                       |

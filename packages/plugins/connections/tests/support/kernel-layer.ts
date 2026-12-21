@@ -13,6 +13,7 @@ import {
   decodeFrame,
   deviceAuthMessage,
   encodeFrame,
+  memberAuthMessage,
   FRAME_KINDS,
   openChannel,
   SESSION_PROTOCOL_ID,
@@ -28,14 +29,17 @@ import {
 
 const sessionCrypto = new WebCryptoSessionCrypto();
 
-/** A `device` mode over an in-memory key table. */
-class MemoryDeviceMode implements SessionMode {
-  readonly principalKind = 'device' as const;
+/** A `device` (holder named by `deviceId`) or `member` (named by `keyId`) mode over an in-memory key table. */
+class MemoryKeyMode implements SessionMode {
   readonly keys = new Map<string, string>();
+  constructor(
+    readonly principalKind: 'device' | 'member',
+    private readonly field: 'deviceId' | 'keyId',
+  ) {}
   async holder(proof: ModeProof) {
-    const deviceId = (proof.body as { deviceId: string }).deviceId;
-    const key = this.keys.get(deviceId);
-    return key === undefined ? undefined : { holder: deviceId as HolderId, key };
+    const id = (proof.body as Record<string, string>)[this.field] ?? '';
+    const key = this.keys.get(id);
+    return key === undefined ? undefined : { holder: id as HolderId, key };
   }
   watch(): () => void {
     return () => undefined;
@@ -65,29 +69,32 @@ export interface RealSessionLayer {
   readonly daemonId: string;
   /** Pairs a device with the mode, then runs hs1 → hs2 and a signed `auth` record over `link`, as a browser would. */
   proveDevice(link: CarrierLink, sessionId: SessionId): Promise<void>;
+  /** The same as {@link proveDevice} for a member: a signed `member` record, which a carrier cannot tell from a device's. */
+  proveMember(link: CarrierLink, sessionId: SessionId): Promise<void>;
   /** Runs hs1 → hs2 and sends the sealed keyless `guest` claim for registry `public` over `link`, as a browser would. */
   claimGuest(link: CarrierLink, sessionId: SessionId): Promise<void>;
 }
 
 export async function realSessionLayer(): Promise<RealSessionLayer> {
   const identity = await testIdentity();
-  const device = new MemoryDeviceMode();
+  const device = new MemoryKeyMode('device', 'deviceId');
+  const member = new MemoryKeyMode('member', 'keyId');
   const guestMode = new PublicGuestMode();
   const layer = createSessionLayer({
     crypto: sessionCrypto,
     identity: identity.key,
-    modes: key => (key === 'device' ? device : key === 'guest' ? guestMode : undefined),
+    modes: key => (key === 'device' ? device : key === 'member' ? member : key === 'guest' ? guestMode : undefined),
     dispatch: async request => jsonResponse({ path: request.path }),
     sockets: { upgrade: async () => ({ outcome: 'unclaimed' }), reauthorize: () => true },
     // Timers never fire: no deadline, lease or renewal interferes with the admission under test.
     clock: { nowMs: () => Date.parse('2026-11-07T09:00:00.000Z'), after: () => () => undefined },
   });
   let devices = 0;
-  const proveDevice = async (link: CarrierLink, sessionId: SessionId): Promise<void> => {
+  const proveHolder = async (link: CarrierLink, sessionId: SessionId, kind: 'device' | 'member'): Promise<void> => {
     devices += 1;
     const key = await sessionCrypto.generateDeviceKey();
-    const deviceId = `fy_device_id_${String(devices).padEnd(22, 'x')}`;
-    device.keys.set(deviceId, toBase64Url(key.publicKeySpki));
+    const deviceId = `fy_${kind}_id_${String(devices).padEnd(22, 'x')}`;
+    (kind === 'device' ? device : member).keys.set(deviceId, toBase64Url(key.publicKeySpki));
     const appSession = toBase64Url(sessionCrypto.randomBytes(16));
     const pending = await startClientHandshake(sessionCrypto, sessionId, identity.daemonId);
     link.inbound(
@@ -106,12 +113,20 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
     const proof = await signDeviceProof(
       sessionCrypto,
       sessionCrypto.deviceKeyHandle(key.privateKey),
-      deviceAuthMessage(done.keys.transcriptHash, 'auth', deviceId, appSession),
+      kind === 'device'
+        ? deviceAuthMessage(done.keys.transcriptHash, 'auth', deviceId, appSession)
+        : memberAuthMessage(done.keys.transcriptHash, deviceId, appSession),
     );
     const sealed = await sealRecord(
       sessionCrypto,
       openChannel(sessionId, done.keys, 'client'),
-      utf8Bytes(JSON.stringify({ t: 'auth', protocol: SESSION_PROTOCOL_ID, deviceId, appSession, proof })),
+      utf8Bytes(
+        JSON.stringify(
+          kind === 'device'
+            ? { t: 'auth', protocol: SESSION_PROTOCOL_ID, deviceId, appSession, proof }
+            : { t: 'member', protocol: SESSION_PROTOCOL_ID, keyId: deviceId, appSession, proof },
+        ),
+      ),
     );
     if (!sealed.ok) throw new Error(sealed.reason);
     const before = layer.report().preCredential;
@@ -123,6 +138,8 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
       throw new Error(`the device proof was not accepted: ${layer.report().lastRefusal ?? 'no refusal reported'}`);
     await settle();
   };
+  const proveDevice = (link: CarrierLink, sessionId: SessionId) => proveHolder(link, sessionId, 'device');
+  const proveMember = (link: CarrierLink, sessionId: SessionId) => proveHolder(link, sessionId, 'member');
   const claimGuest = async (link: CarrierLink, sessionId: SessionId): Promise<void> => {
     const appSession = toBase64Url(sessionCrypto.randomBytes(16));
     const pending = await startClientHandshake(sessionCrypto, sessionId, identity.daemonId);
@@ -155,7 +172,7 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
     }
     await settle();
   };
-  return { layer, daemonId: identity.daemonId, proveDevice, claimGuest };
+  return { layer, daemonId: identity.daemonId, proveDevice, proveMember, claimGuest };
 }
 
 /** Pulls from the browser's side of `link` until the daemon's handshake frame arrives. */

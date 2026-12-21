@@ -1223,23 +1223,23 @@ A guest session belongs to one registry and reads only these three routes:
 A private registry and an unknown one give the same refusal. Guests cannot read a second registry,
 use member passkeys or reach the main API. Members cannot use guest routes.
 
-**A stranger cannot crowd out the owner or the members on this machine.** Guests have a pool of their own on each
+**What a guest can and cannot take on this machine's own carriers.** Guests have a pool of their own on each
 carrier: at most 4 at once on the direct and tunnel carriers and 2 on the relay. A newer guest ends the oldest. A guest
-is never reported as proved, so its socket stays evictable. A socket's mode is only known from its first sealed record,
-so the direct and tunnel carriers charge an upgrade to the shared per-address window first — and the guest claim then
-checks the **guest window FIRST**, before the kernel does any guest admission work or seats it. An address whose guest
-budget is spent is closed right there, **refunded the shared charge** (the shared window a paired device or a member uses is
-left exactly as it was) and charged to a third window of its own instead: at most 120 refused guest handshakes an address
-may have in a minute, after which its further upgrades are refused at the door. That third window is the one bound on
-what refused guest handshakes cost, and it is the declared residual: an attacker who spends 30 guest and 120 refused
-handshakes in one minute from one address (or IPv6 /64) can still make that address's next upgrade `429` for the
-rest of the minute — about five times the work the old shared window asked, and still bounded. A refused guest displaces no
-seated guest _at admission_: the carrier-wide check that runs before the kernel seats a guest can already have ended
-the oldest guest if the carrier was full when the upgrade arrived. A guest the carrier lets through is held on its own bounds instead of the
-unproven ones: at most 2 per address (a third ends that address's oldest), its upgrade counted against a guest budget of
-its own and not the shared per-address budget, and the oldest guest ended before a full carrier refuses a newcomer. So a
-paired device or a member behind the same NAT or proxy as guests is still let in, whether the guests are within their
-budget or not. Every per-address bound keys an IPv6 address by its /64, on the direct carrier as on the tunnel. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
+is never reported as proved, so its socket stays evictable. **A guest budget never refuses an upgrade.** A socket's mode
+is only known from its first sealed record, so the direct and tunnel carriers admit every upgrade by the checks they
+always had (a per-address allowance of 30 a minute, 2 sockets per address that have not yet said who they are, and the
+carrier's total) and know nothing about guests there. Only when the first record says "guest" does the carrier apply
+guest bounds, and only to that guest: an address (an IPv6 /64 counts as one) is admitted at most 10 guests a minute and
+holds at most 2 at once, and a guest past either has its own socket closed at that moment, which hands its slot back.
+Past that, the guest is refused before the kernel does any admission work or seats it, so a refused guest displaces no
+seated guest. An admitted guest stops counting as one of the address's 2 not-yet-identified sockets, and a full carrier
+ends its oldest guest before it refuses anyone. **What this does not do:** a guest's upgrade is charged to its address's
+30-a-minute allowance exactly as any other arrival's is, admitted or refused. Someone holding the link who makes 30
+connections in a minute from one address can therefore use up that address's allowance, and a paired device or a member
+behind the same NAT or proxy is then refused at the upgrade until the minute ends. That was already true of any caller
+at that address before guests existed, and this change leaves it as it was (the allowance is keyed by the address
+itself, not its /64). What it does guarantee: guests alone never exceed 10 admitted a minute and 2 held, so a few
+guests, or a full guest window, leave the rest of that allowance to the others. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
 the app opens a new one when it needs one.
 
 **Declared gap: the hosted relay cannot tell a guest from anyone else.** The relay worker assigns a slot and charges its

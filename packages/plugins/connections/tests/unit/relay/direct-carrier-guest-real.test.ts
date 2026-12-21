@@ -16,8 +16,7 @@ import { decodeFrame, FRAME_KINDS } from '@ferretry/kernel/wire';
 import { type RealSessionLayer, realSessionLayer, settle } from '../../support/kernel-layer.ts';
 import { openKernelSession } from '../../../daemon/index.ts';
 import {
-  DIRECT_REFUSED_GUESTS_PER_PEER,
-  DIRECT_UPGRADES_PER_PEER,
+  DIRECT_GUESTS_PER_PEER,
   type DirectSession,
   EVICTED_REASON,
 } from '../../../daemon/lib/relay/direct-carrier.ts';
@@ -92,13 +91,21 @@ async function rig() {
     await fx.claimGuest(socket.link(), socket.sessionId);
     return socket;
   };
+  /** A socket that has arrived and then sends its guest claim. */
+  const claim = (socket: Socket) => fx.claimGuest(socket.link(), socket.sessionId);
   /** A real paired device (or member: the carrier cannot tell them apart before the proof). */
   const device = async (peer: string, carrier: string): Promise<Socket> => {
     const socket = await arrive(peer, carrier);
     await fx.proveDevice(socket.link(), socket.sessionId);
     return socket;
   };
-  return { fx, route, arrive, guest, device };
+  /** A real member: signs a `member` record, which a carrier cannot tell from a device's. */
+  const member = async (peer: string, carrier: string): Promise<Socket> => {
+    const socket = await arrive(peer, carrier);
+    await fx.proveMember(socket.link(), socket.sessionId);
+    return socket;
+  };
+  return { fx, route, arrive, guest, device, member, claim };
 }
 
 const ADDRESSES = [
@@ -106,40 +113,54 @@ const ADDRESSES = [
   { label: 'one IPv6 /64', peer: (n: number) => `2001:db8:1:2::${n + 1}`, other: '2001:db8:1:3::1' },
 ] as const;
 
-describe('real guests never take a device its address allows, on direct and tunnel', () => {
+describe('real guests never cost a device or a member its upgrade, on direct and tunnel', () => {
   for (const carrier of ['direct', 'tunnel'])
     for (const address of ADDRESSES)
-      test(`${carrier}, ${address.label}: guests exhaust their OWN budget and the owner's device and a member still connect`, async () => {
-        const { route, arrive, guest, device } = await rig();
-        // The guests' own budget, spent by real claims; then guests the budget refuses (each refused claim is real).
-        for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) {
+      test(`${carrier}, ${address.label}: with the guest window full and guests refused, a device and a member still connect and work`, async () => {
+        const { route, guest, device, member } = await rig();
+        // The guest window, spent by real claims; the seated guests may be ended by newer ones (the per-address pool).
+        for (let index = 0; index < DIRECT_GUESTS_PER_PEER; index += 1) {
           const seated = await guest(address.peer(index), carrier);
           expect(seated.closed === undefined || seated.closed.reason === EVICTED_REASON).toBe(true);
         }
-        for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) {
+        // Then guests the window refuses: each ARRIVED (its upgrade was admitted) and is closed at its first record.
+        for (let index = DIRECT_GUESTS_PER_PEER; index < 2 * DIRECT_GUESTS_PER_PEER; index += 1) {
           const refused = await guest(address.peer(index), carrier);
           expect(refused.closed).toEqual({ code: 4429, reason: EVICTED_REASON });
         }
-        // The same address (and, for IPv6, the same /64): a paired device and a member still connect and prove — no 429.
-        const owner = await device(address.peer(1), carrier);
-        const member = await device(address.peer(2), carrier);
+        // The same address (for IPv6, the same /64): a paired device and a member upgrade, prove and are served.
+        const owner = await device(address.peer(100), carrier);
+        const peer = await member(address.peer(101), carrier);
         expect(owner.closed).toBeUndefined();
-        expect(member.closed).toBeUndefined();
-        // A third arrival is still admitted too: the shared window holds only what unclassified and proved sockets spent.
-        expect((await arrive(address.peer(3), carrier)).closed).toBeUndefined();
+        expect(peer.closed).toBeUndefined();
         // Another address was never involved.
-        expect((await arrive(address.other, carrier)).closed).toBeUndefined();
+        expect((await device(address.other, carrier)).closed).toBeUndefined();
         route.stop();
       });
 
-  test('the cost of refused guest handshakes is still bounded: past its own refused budget an address is refused at the door', async () => {
-    const { route, guest, arrive } = await rig();
+  test('a guest the budget refuses arrived first: the refusal comes with its first record, never at the upgrade', async () => {
+    const { route, arrive, guest, claim } = await rig();
     const nat = '203.0.113.9';
-    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) await guest(nat, 'direct');
-    for (let index = 0; index < DIRECT_REFUSED_GUESTS_PER_PEER; index += 1) await guest(nat, 'direct');
+    for (let index = 0; index < DIRECT_GUESTS_PER_PEER; index += 1) await guest(nat, 'direct');
+    const over = await arrive(nat, 'direct');
+    expect(over.closed).toBeUndefined();
+    await claim(over);
+    expect(over.closed).toEqual({ code: 4429, reason: EVICTED_REASON });
+    route.stop();
+  });
+
+  test('refused guests never hold more than the per-address socket cap', async () => {
+    const { route, arrive, guest, claim } = await rig();
+    const nat = '203.0.113.9';
+    for (let index = 0; index < DIRECT_GUESTS_PER_PEER; index += 1) await guest(nat, 'direct');
+    // Two sockets that have not yet said what they are fill the address; a third is stopped by the cap that was always there.
+    const first = await arrive(nat, 'direct');
+    await arrive(nat, 'direct');
     await expect(arrive(nat, 'direct')).rejects.toMatchObject({ status: 429 });
-    // The tunnel keeps its own counters.
-    expect((await arrive(nat, 'tunnel')).closed).toBeUndefined();
+    // The first turns out a refused guest: its socket closes and the slot comes back.
+    await claim(first);
+    expect(first.closed).toEqual({ code: 4429, reason: EVICTED_REASON });
+    expect((await arrive(nat, 'direct')).closed).toBeUndefined();
     await settle();
     route.stop();
   });
