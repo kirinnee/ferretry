@@ -17,6 +17,7 @@ import { gitAccountsProvides } from './provides.ts';
 import { SigningAgents } from './adapters/signing-agent.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
+import { SignedOutNotices } from './features/signed-out/notices.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
 import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
@@ -181,6 +182,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         ghLocator(locatorPorts),
         (id, work) => locks.run(id, work),
       );
+      const signedOut = new SignedOutNotices({
+        asks: () => asks.current(),
+        book,
+        now: () => kernel.clock.now(),
+        warn: message => kernel.log.warn(message),
+      });
+      service.watchSignIn((id, refused) => void signedOut.changed(id, refused));
       const tokens = new TokenConnect({
         http,
         book,
@@ -269,6 +277,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
       const boot = async (): Promise<void> => {
+        await service.restore();
+        await signedOut.reconcile();
         const accounts = await service.list();
         const gpgOwn = accounts.filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing));
         // Leftover agents first, so a warmed agent never meets (or is mistaken for) one an earlier run left behind.
@@ -355,7 +365,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           },
           'projects.accounts-changed': projectsMoved,
           'projects.changed': projectsMoved,
-          'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
+          'git-accounts.removed': payload => {
+            void signedOut.reconcile();
+            void backup.accountGone((payload as { id: string }).id);
+          },
         },
         beforeListen: async () => {
           // A change made while the daemon was off is caught up a minute after it starts.

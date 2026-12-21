@@ -43,8 +43,9 @@ const providerOfId = (id: GitAccountId): GitProvider => {
 };
 
 export class GitAccountsService {
-  /** Accounts GitHub answered 401 to since they were last connected: read live, never stored. */
+  /** Accounts GitHub answered 401 to since they last worked: read live; {@link restore} brings back a recorded one. */
   readonly #refused = new Set<GitAccountId>();
+  #signInChanged: (id: GitAccountId, refused: boolean) => void = () => undefined;
 
   constructor(
     private readonly book: AccountBook,
@@ -65,18 +66,34 @@ export class GitAccountsService {
 
   async list(): Promise<readonly GitAccount[]> {
     return (await this.book.list()).map(account =>
-      this.#refused.has(account.id) ? { ...account, needsReconnect: true as const } : account,
+      this.#refused.has(account.id) || account.signedOut !== undefined
+        ? { ...account, needsReconnect: true as const }
+        : account,
     );
+  }
+
+  /** Hears every time GitHub starts refusing an account, or accepts it again. */
+  watchSignIn(heard: (id: GitAccountId, refused: boolean) => void): void {
+    this.#signInChanged = heard;
+  }
+
+  /** At start: the accounts recorded as signed out are still refused until GitHub says otherwise. */
+  async restore(): Promise<void> {
+    for (const account of await this.book.list()) if (account.signedOut !== undefined) this.#refused.add(account.id);
   }
 
   /** A new token or sign-in was stored for this account: forget that GitHub refused the old one. */
   accepted(id: GitAccountId): void {
     this.#refused.delete(id);
+    this.#signInChanged(id, false);
   }
 
+  /** Only a 401 is a refusal of the credential, and only a good answer takes it back. */
   #noteStatus(id: GitAccountId, status: number): void {
-    if (status === 401) this.#refused.add(id);
-    else if (status < 400) this.#refused.delete(id);
+    if (status === 401 && !this.#refused.has(id)) {
+      this.#refused.add(id);
+      this.#signInChanged(id, true);
+    } else if (status < 400 && this.#refused.delete(id)) this.#signInChanged(id, false);
   }
 
   find(id: GitAccountId): Promise<GitAccount | undefined> {

@@ -124,6 +124,32 @@ export class AccountBook {
     if (!found) throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
   }
 
+  /** GitHub refused this account: kept with the instant of the first refusal. */
+  async markSignedOut(id: GitAccountId, at: string): Promise<void> {
+    await this.#change(id, account =>
+      account.signedOut === undefined ? { ...account, signedOut: { at, told: false } } : account,
+    );
+  }
+
+  async markSignedOutTold(id: GitAccountId): Promise<void> {
+    await this.#change(id, account =>
+      account.signedOut === undefined ? account : { ...account, signedOut: { ...account.signedOut, told: true } },
+    );
+  }
+
+  async markSignedIn(id: GitAccountId): Promise<void> {
+    await this.#change(id, ({ signedOut: _over, ...account }) => account);
+  }
+
+  /** Rewrites one account's record; an account that is gone is left alone. */
+  async #change(id: GitAccountId, change: (account: GitAccount) => GitAccount): Promise<void> {
+    const done = await this.state.update(GitAccountsState, current => ({
+      format: 1 as const,
+      accounts: (current?.accounts ?? []).map(account => (account.id === id ? change(account) : account)),
+    }));
+    if (!done.ok) throw new ApiError(500, 'the Git accounts file could not be written', 'store_damaged');
+  }
+
   /** The token, for the one caller that puts it on a request to the provider's API. Never returned from a route. */
   async token(id: GitAccountId): Promise<string | undefined> {
     return await this.tokens.get(id as SealedName);
