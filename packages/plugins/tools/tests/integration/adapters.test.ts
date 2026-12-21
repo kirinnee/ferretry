@@ -118,7 +118,7 @@ describe('quiet recovery of a lost output root', () => {
         packages: { read: async () => ({ package: pkg, skillFiles: 1 }) },
         installs: { all: () => new Map([['project', { tools: { aws: entry } }]]) },
         programs,
-        environment: async () => ({ ok: true as const, env: undefined }),
+        environment: async () => ({ ok: true as const, env: { names: [] } as never }),
         spawn: {
           run: async (program: string, args: readonly string[]) => {
             const child = Bun.spawn([program, ...args], { stdout: 'pipe', stderr: 'pipe' });
