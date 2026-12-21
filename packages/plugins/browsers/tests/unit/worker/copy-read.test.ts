@@ -79,6 +79,7 @@ function page(
                 if (method === 'Runtime.releaseObject') return {};
                 if (method !== 'Runtime.callFunctionOn' || options.readFails) throw new Error('read failed');
                 reads++;
+                if (typeof args.functionDeclaration !== 'string') throw new Error('no isolated read');
                 const fn = runInNewContext('(' + args.functionDeclaration + ')', {
                   document: doc,
                   location: { origin: docOrigin },

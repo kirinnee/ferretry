@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import type { BrowsersApi } from '../../../contract/port.ts';
+import type { BrowserCopyAnswer, BrowsersApi } from '../../../contract/port.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import { SealedGate } from '../../../daemon/sealed/gate.ts';
 import { SealedPages } from '../../../daemon/sealed/page-guards.ts';
@@ -123,7 +123,7 @@ afterAll(async () => {
 const NOTHING = { seal: () => undefined };
 
 /** Drive the actual Vault save request after capture. A refused capture cannot make a live copy or write a secret. */
-async function save(read: BrowserCopyRead) {
+async function save(read: BrowserCopyRead | BrowserCopyAnswer) {
   const w = vaultWorld({ withSealed: true, facts: { kind: 'secret', name: 'TOKEN', exists: false } });
   if (read.ok) w.copy({ from: { kind: 'browser', origin: read.frameOrigin } }, read.value);
   const outcome = await (async () => {
@@ -136,7 +136,7 @@ async function save(read: BrowserCopyRead) {
   );
   return { w, outcome };
 }
-async function refusesSave(read: BrowserCopyRead): Promise<void> {
+async function refusesSave(read: BrowserCopyRead | BrowserCopyAnswer): Promise<void> {
   const { w, outcome } = await save(read);
   should(outcome).equal('refused');
   should(w.writes).eql([]);
