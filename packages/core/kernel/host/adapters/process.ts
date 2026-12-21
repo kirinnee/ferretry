@@ -475,8 +475,10 @@ export function bunSpawn(
         clearTimeout(deadline);
         clearTimeout(hardKill);
         aborter?.removeEventListener('abort', end);
-        // A deadline, cap or abort leaves nothing of the group behind, even a grandchild that holds no pipe.
-        if (ended) child.kill('SIGKILL');
+        // A deadline, cap or abort leaves nothing of the group behind, even a grandchild that holds no pipe. A SEALED child
+        // (it holds a caller's secrets in its environment) gets the same after a normal exit: a descendant it left running
+        // inherited those secrets, and the group is empty (the kill finds nothing) when it left none.
+        if (ended || options?.sealed === true) child.kill('SIGKILL');
       }
     },
   };

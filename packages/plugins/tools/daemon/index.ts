@@ -130,7 +130,7 @@ export default implementDaemon(manifest, {
     const watch = new TimeLeftWatch({
       installs,
       packages,
-      run: async command => await runCommand(command),
+      run: async (command, expectedPackage) => await runCommand(command, expectedPackage),
       nowMs: () => kernel.clock.nowMs(),
       log: line => kernel.log.info(line),
     });

@@ -147,7 +147,8 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
       quiet.deps,
       command({ ferret: 'f1', quiet: true, cwd: '/fenced' as never, timeoutMs: 99_999_999 }),
     );
-    expect(quiet.logs).toEqual(['Tools: ran aws · work (exit 0)']);
+    // A background run says nothing in the daemon's log: it runs every minute, and its caller names a change.
+    expect(quiet.logs).toEqual([]);
     expect(quiet.spawned[0]?.options).toMatchObject({ cwd: '/fenced' });
     expect(quiet.spawned[0]?.options['timeout']).toBe(milliseconds(MAX_RUN_MS));
     const bare = probe();
@@ -290,6 +291,24 @@ describe('a run during a build', () => {
     );
     expect(world.spawned).toEqual([]);
     expect(world.permitted).toEqual([]);
+  });
+
+  test('a build under way is a pause a background reader can wait out; a build that failed is not', async () => {
+    const building = await runToolCommand(probe({ locate: { ok: false, state: 'building' } }).deps, command());
+    expect(building).toMatchObject({ ran: false, transient: true });
+    const failed = await runToolCommand(
+      probe({ locate: { ok: false, state: 'failed', sentence: 'no such program' } }).deps,
+      command(),
+    );
+    expect(failed.ran).toBe(false);
+    expect(failed).not.toHaveProperty('transient');
+  });
+
+  test('a signal named by the caller reaches the child, and a quiet run does not log the older version it falls back to', async () => {
+    const stop = new AbortController();
+    const world = probe();
+    await runToolCommand(world.deps, { ...command(), quiet: true, signal: stop.signal });
+    expect(world.spawned[0]?.options['signal']).toBe(stop.signal);
   });
 });
 
@@ -626,7 +645,11 @@ test('a concurrent package replacement never pairs old bindings with the newly s
     return result;
   };
   const result = await runToolCommand(p.deps, command());
-  expect(result).toEqual({ ran: false, refused: 'aws · work changed while this run was prepared; run it again' });
+  expect(result).toEqual({
+    ran: false,
+    refused: 'aws · work changed while this run was prepared; run it again',
+    transient: true,
+  });
   expect(p.asked).toEqual([]);
   expect(p.spawned).toEqual([]);
 });

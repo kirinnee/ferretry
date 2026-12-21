@@ -533,7 +533,8 @@ export default implementDaemon(manifest, {
           renewable: connection.renewable,
         })),
       // Tool installs: when each sign-in ends, names and instants only (Tools' time-left runner).
-      tools: async () => (await ctx.uses.tools.current()?.credentialTimes()) ?? [],
+      tools: async () =>
+        ((await ctx.uses.tools.current()?.credentialTimes()) ?? []).map(time => ({ ...time, kind: 'tool' as const })),
       read: async () => {
         const read = await kernel.state.read(MCP_EVENING_STATE);
         if (!read.ok) throw new Error('The evening sign-in ledger could not be read; no new ask was raised.');

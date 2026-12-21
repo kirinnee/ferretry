@@ -195,6 +195,7 @@ describe('the time-left runner on a real host', () => {
     const host = await boot();
     await addAws(host);
     await built(host);
+    const before = logs.length;
     await tools().refreshTimeLeft();
     const [row] = await signIns(host);
     expect(row.timeLeft).toMatchObject({ kind: 'left', via: 'script' });
@@ -204,9 +205,8 @@ describe('the time-left runner on a real host', () => {
     expect(row.timeLeft.secondsLeft).toBeGreaterThan(VALUE.length - 10);
     expect(JSON.stringify(row)).not.toContain(VALUE);
     expect(logs.join('\n')).not.toContain(VALUE);
-    // Quiet: it names no ferret, only the tool and install.
-    expect(logs.join('\n')).toContain('Tools: ran aws · work (exit 0)');
-    expect(logs.join('\n')).not.toMatch(/Tools: ferret /u);
+    // Quiet: a check every minute writes no line per run, and names no ferret.
+    expect(logs.slice(before).join('\n')).not.toMatch(/Tools: (ran|ferret) /u);
   }, 60_000);
 
   test('what a script prints that is not a count of seconds is refused: recorded as "could not read time left" and never echoed, logged or stored', async () => {
@@ -229,25 +229,53 @@ describe('the time-left runner on a real host', () => {
     }
   }, 120_000);
 
-  test('an install whose package has no script is counted from its sign-in and its rule, and the evening list reads what ends before morning', async () => {
+  test('a script that exits normally leaves none of its own children running, and what it printed still counts', async () => {
+    const pids = join(root, 'pid');
+    await script('aws2', 'exit 0');
+    // A background child that holds no pipe: it would outlive the script, with the install's secret in its environment.
+    await script('aws-time-left', `sleep 60 >/dev/null 2>&1 </dev/null &\necho $! > ${pids}\necho 600`);
+    const host = await boot();
+    await addAws(host);
+    await built(host);
+    await tools().refreshTimeLeft();
+    const [row] = await signIns(host);
+    expect(row.timeLeft).toMatchObject({ kind: 'left', via: 'script' });
+    const pid = Number((await Bun.file(pids).text()).trim());
+    expect(pid).toBeGreaterThan(1);
+    for (let tries = 0; tries < 100; tries += 1) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    process.kill(pid, 'SIGKILL');
+    throw new Error('the script’s child is still running');
+  }, 60_000);
+
+  test('an install with no script has no time to count unless a person signed in, and the evening list names nothing for it', async () => {
     await script('aws2', 'exit 0');
     const host = await boot();
+    // Nothing to sign in to (setup none), and one that renews itself: neither has a sign-in date to count from, at any hour.
     await addAws(host, { timeLeft: undefined });
     await addAws(host, { name: 'argo', selfMaintaining: true, timeLeft: undefined, flake: manifest().flake }, 'ci');
     await tools().refreshTimeLeft();
     const rows = await signIns(host);
     expect(rows.map((row: { name: string }) => row.name)).toEqual(['argo · ci', 'aws · work']);
-    for (const row of rows) {
-      expect(row.timeLeft).toMatchObject({ kind: 'left', via: 'rule' });
-      // Signed in just now, every 12 h.
-      expect(row.timeLeft.secondsLeft).toBeGreaterThan(12 * 3600 - 120);
-      expect(row.timeLeft.secondsLeft).toBeLessThanOrEqual(12 * 3600);
-    }
-    const times = (await tools().credentialTimes()) ?? [];
-    expect(times.map(time => [time.name, time.renewable])).toEqual([
-      ['argo · ci', true],
-      ['aws · work', false],
-    ]);
-    expect(JSON.stringify(times)).not.toContain('$');
+    for (const row of rows) expect(row.timeLeft).toEqual({ kind: 'unknown' });
+    expect(await tools().credentialTimes()).toEqual([]);
+  }, 60_000);
+
+  test('a script that cannot be read reaches the evening list as could not read time left, with no time and nothing it printed', async () => {
+    await script('aws2', 'exit 0');
+    await script('aws-time-left', `echo ${STRAY}`);
+    const host = await boot();
+    await addAws(host);
+    await built(host);
+    await tools().refreshTimeLeft();
+    const times = await tools().credentialTimes();
+    expect(times).toEqual([{ id: `${PROJECT.id}/aws/work`, name: 'aws · work', renewable: false, unreadable: true }]);
+    expect(JSON.stringify(times)).not.toContain(STRAY);
   }, 60_000);
 });

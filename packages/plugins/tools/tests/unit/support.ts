@@ -192,15 +192,17 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
   /** Set by a test that updates: `ToolUpdates` itself. */
   const moves: { current?: ToolMoves } = {};
   /** The time-left runner over the same files; `run` is what a test says a script printed (default: nothing could be run). */
-  const script: { run: (command: ToolCommand) => Promise<ToolCommandResult> } = {
+  const script: { run: (command: ToolCommand, expectedPackage?: ToolPackage) => Promise<ToolCommandResult> } = {
     run: async () => ({ ran: false, refused: 'not run in this test' }),
   };
+  /** The kernel's clock as the runner reads it; a test moves it. */
+  const clock = { ms: Date.parse(NOW) };
   const logs: string[] = [];
   const watch = new TimeLeftWatch({
     installs,
     packages,
-    run: async command => await script.run(command),
-    nowMs: () => Date.parse(NOW),
+    run: async (command, expectedPackage) => await script.run(command, expectedPackage),
+    nowMs: () => clock.ms,
     log: line => logs.push(line),
   });
   const service = new ToolsService({
@@ -223,7 +225,17 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
       now: () => NOW,
       watch: () => watch,
     }) as unknown as AnsweringService;
-  return { packages, installs, moves, restart, watch, script, logs, service: service as unknown as AnsweringService };
+  return {
+    packages,
+    installs,
+    moves,
+    restart,
+    watch,
+    script,
+    clock,
+    logs,
+    service: service as unknown as AnsweringService,
+  };
 }
 
 export const addRequest = (over: Record<string, unknown> = {}) =>

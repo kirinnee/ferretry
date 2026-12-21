@@ -2,19 +2,27 @@ import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
-/** Metadata only. Tool installs can supply this same seam when their sign-in store lands. */
+/** Metadata only. Tool installs supply this same seam (Tools' time-left runner), never their credential. */
 export interface OvernightCredential {
   readonly id: string;
   readonly name: string;
   readonly expiresAt?: string;
   readonly renewable: boolean;
+  /** Where the row leads: an MCP connection (the default) or a tool install. */
+  readonly kind?: 'mcp' | 'tool';
+  /** Its time left could not be read: listed with no time to name (or the last good one), self-maintaining or not. */
+  readonly unreadable?: true;
 }
 
 export const EveningRowSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
-  expiresAt: InstantSchema,
-  ends: z.string().min(1),
+  /** Absent only on a row whose time left could not be read and has no earlier reading. */
+  expiresAt: InstantSchema.optional(),
+  ends: z.string().min(1).optional(),
+  /** Absent: an MCP connection. */
+  kind: z.enum(['mcp', 'tool']).optional(),
+  unreadable: z.literal(true).optional(),
 });
 export const EveningSnapshotSchema = z.strictObject({
   day: z.iso.date(),

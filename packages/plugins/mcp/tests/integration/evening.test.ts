@@ -100,6 +100,7 @@ test('a tool install whose sign-in ends before morning joins the evening ask thr
             { id: 'p/aws/work', name: 'aws · work', expiresAt: after(3), renewable: false },
             { id: 'p/argo/ci', name: 'argo · ci', expiresAt: after(3), renewable: true },
             { id: 'p/aws/home', name: 'aws · home', expiresAt: after(30), renewable: false },
+            { id: 'p/argo/bad', name: 'argo · bad', renewable: false, unreadable: true },
           ];
         },
       } as never,
@@ -112,9 +113,14 @@ test('a tool install whose sign-in ends before morning joins the evening ask thr
     expect(rows).toHaveLength(1);
     const ask = await asks.show(rows[0]!.id);
     // 04:59 UTC is 8:59 PM Pacific: three hours on is 11:59 PM, before 9 AM; thirty hours on is not tonight.
-    expect(ask?.title).toBe('Sign in before bed: aws · work ends 11:59 PM');
+    expect(ask?.title).toBe('Sign in before bed: aws · work ends 11:59 PM (+1)');
     expect(seen.length).toBeGreaterThan(0);
-    expect(JSON.parse(ask?.context ?? '{}').rows.map((row: { id: string }) => row.id)).toEqual(['p/aws/work']);
+    expect(JSON.parse(ask?.context ?? '{}').rows.map((row: { id: string }) => row.id)).toEqual([
+      'p/aws/work',
+      'p/argo/bad',
+    ]);
+    // Every tool row says it is a tool, so the list opens Project tools for it.
+    expect(JSON.parse(ask?.context ?? '{}').rows.map((row: { kind?: string }) => row.kind)).toEqual(['tool', 'tool']);
   } finally {
     await h.stop();
   }
