@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { projectGroup } from '@ferretry/core-ferrets/contract';
-import { activeProjectFerrets, type FerretRow, projectFerrets } from '../../../app/lib/ferrets.ts';
+import { activeProjectFerrets, type FerretRow, ferretOpening, projectFerrets } from '../../../app/lib/ferrets.ts';
 
 const row = (id: string, folder: string, stateAt: string, state: FerretRow['state'] = 'working'): FerretRow => ({
   id,
@@ -13,6 +13,44 @@ const row = (id: string, folder: string, stateAt: string, state: FerretRow['stat
 
 const REGISTRY = { id: '11111111-1111-4111-8111-111111111111', path: '/work/registry' };
 const OTHER = { id: '22222222-2222-4222-8222-222222222222', path: '/work/other' };
+
+describe('ferretOpening: which ferret opens a project file, and the path it is given', () => {
+  const project = { id: REGISTRY.id, path: '/work/app', extraRepos: [{ path: '/elsewhere/attached' }] };
+  const worktrees = `/home/k/app-worktrees/${projectGroup(project)}/feature`;
+  const ferrets = [
+    row('web', '/work/app/packages/web', '2026-08-05T00:00:00.000Z'),
+    row('attached', '/elsewhere/attached', '2026-08-04T00:00:00.000Z'),
+    row('managed', worktrees, '2026-08-03T00:00:00.000Z'),
+    row('root', '/work/app/', '2026-08-01T00:00:00.000Z'),
+  ];
+  const opening = (file: string) => {
+    const found = ferretOpening(project.path, file, ferrets);
+    return found === undefined ? undefined : [found.ferret.id, found.path];
+  };
+
+  test('a ferret in a NESTED folder is given the path relative to its own folder, not the project’s', () => {
+    // The old behaviour sent 'packages/web/README.md', which the ferret reads as /work/app/packages/web/packages/web/README.md.
+    expect(opening('packages/web/README.md')).toEqual(['web', 'README.md']);
+    expect(opening('packages/web/src/a/b.ts')).toEqual(['web', 'src/a/b.ts']);
+  });
+
+  test('a file outside the nested ferret’s folder goes to a ferret that contains it, with the project-relative path', () => {
+    expect(opening('packages/api/index.ts')).toEqual(['root', 'packages/api/index.ts']);
+    // A sibling folder that merely shares a name prefix is not inside it.
+    expect(opening('packages/web-extra/x.ts')).toEqual(['root', 'packages/web-extra/x.ts']);
+  });
+
+  test('an attached repository’s ferret and a managed worktree’s ferret hold other files and are never used', () => {
+    const only = ferrets.filter(ferret => ferret.id === 'attached' || ferret.id === 'managed');
+    expect(ferretOpening(project.path, 'README.md', only)).toBeUndefined();
+    expect(ferretOpening(project.path, 'packages/web/README.md', only)).toBeUndefined();
+  });
+
+  test('nothing opens when no ferret’s folder contains the file, or there is no ferret', () => {
+    expect(ferretOpening(project.path, 'README.md', [ferrets[0] as FerretRow])).toBeUndefined();
+    expect(ferretOpening(project.path, 'README.md', [])).toBeUndefined();
+  });
+});
 
 describe('project detail model', () => {
   test('derives the project’s ferret set from the daemon’s membership, newest change first', () => {

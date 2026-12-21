@@ -41,6 +41,36 @@ export const projectFerrets = (
     .filter(ferret => projectHoldingFolder(projects, ferret.folder)?.id === project.id)
     .toSorted((left, right) => (Date.parse(right.stateAt) || 0) - (Date.parse(left.stateAt) || 0));
 
+/** A ferret that can show a project file: the ferret, and the file's path relative to ITS folder (what `?file=` names). */
+export interface FerretOpening {
+  readonly ferret: FerretRow;
+  readonly path: string;
+}
+
+const trimmed = (folder: string): string => folder.replace(/\/+$/u, '');
+
+/**
+ * The ferret that can open a project file, and where the file is for it. The finder names a file by its path under the PROJECT
+ * folder, but a ferret's file view reads paths under the ferret's own folder: a ferret working in `/work/app/packages/web`
+ * opens `/work/app/packages/web/README.md` as `README.md`, not as `packages/web/README.md`. So the first ferret (in the order
+ * given, newest first) whose folder CONTAINS the file wins, and the path is rebased to its folder. A ferret whose folder is
+ * elsewhere (an attached repository, a managed worktree, a sibling folder) holds a different file and is never used; with none
+ * that contains it the answer is `undefined` and the caller falls back to its finder or copy behaviour.
+ */
+export const ferretOpening = (
+  projectFolder: string,
+  relativePath: string,
+  ferrets: readonly FerretRow[],
+): FerretOpening | undefined => {
+  const file = `${trimmed(projectFolder)}/${relativePath}`;
+  for (const ferret of ferrets) {
+    const root = trimmed(ferret.folder);
+    if (root !== '' && file.startsWith(`${root}/`) && file.length > root.length + 1)
+      return { ferret, path: file.slice(root.length + 1) };
+  }
+  return undefined;
+};
+
 /** Active means a ferret that is not stopped. */
 export const activeProjectFerrets = (ferrets: readonly FerretRow[]): readonly FerretRow[] =>
   ferrets.filter(ferret => ferret.state !== 'stopped');

@@ -120,7 +120,7 @@ function ProjectDetailView({
             client={client}
             daemon={daemon}
             project={project}
-            ferret={reading === 'ready' || reading === 'stale' ? (set[0] ?? null) : null}
+            ferrets={reading === 'ready' || reading === 'stale' ? set : []}
             onNavigate={onNavigate}
           />
         )}
