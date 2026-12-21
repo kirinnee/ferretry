@@ -37,7 +37,7 @@ const session = (
   state: 'working',
   status: 'read',
   windows: windows(1_240_000, 18_450_000, 96_300_000),
-  total: { usdMicros: 143_020_000, unpricedCalls: 0 },
+  total: { usdMicros: 143_020_000, calls: 9, unpricedCalls: 0 },
   ...patch,
 });
 
@@ -57,6 +57,7 @@ const cost = (sessions: LiveCost['sessions'], total: LiveCost['windows'], why?: 
     pending: sessions.filter(s => s.status === 'pending').length,
     unreadable: 0,
     omitted: 0,
+    notAsked: 0,
     ...(why === undefined ? {} : { why }),
   },
 });

@@ -11,10 +11,10 @@
  * from the registry's `parent` links, never from a request.
  */
 import { z } from 'zod';
-import type { FerretIngestEvidence, FerretLiveRead } from '../../../contract/index.ts';
+import type { FerretIngestEvidence, FerretLiveRead, FerretMoveRecord } from '../../../contract/index.ts';
 import { PrChecksSchema, PrStateSchema } from './board.ts';
 import { InstantSchema, PositiveIntegerSchema } from './common.ts';
-import type { SessionConfig, SessionState, SessionView } from './session.ts';
+import { type SessionConfig, SessionConfigSchema, type SessionState, type SessionView } from './session.ts';
 import { SessionStatusSchema } from './session-base.ts';
 
 /** The longest a row's last line may be, in characters (code points, so an emoji is one), ellipsis included. */
@@ -162,4 +162,14 @@ export function liveRead(evidence: FerretIngestEvidence | undefined): FerretLive
     contextWindow: evidence?.contextWindow ?? null,
     contextTokens: evidence?.contextTokens ?? null,
   };
+}
+
+/**
+ * The moves a session's config document records, oldest first (`FerretsApi.moveHistory`): where it left, where it went and
+ * when. `undefined` when the document does not parse (`FerretsApi` then says PARTIAL, never "never moved"); a session that
+ * never moved has none.
+ */
+export function moveHistory(config: unknown): readonly FerretMoveRecord[] | undefined {
+  const parsed = SessionConfigSchema.pick({ moves: true }).safeParse(config);
+  return parsed.success ? (parsed.data.moves ?? []).map(({ from, to, at }) => ({ from, to, at })) : undefined;
 }

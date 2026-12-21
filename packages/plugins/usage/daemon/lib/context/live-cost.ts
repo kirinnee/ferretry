@@ -9,11 +9,40 @@ import {
   type LiveCost,
   type SessionSpend,
 } from '../../../contract/index.ts';
-import type { FerretFold } from './fold-state.ts';
-import { rollWindows } from './rolling.ts';
+import { type FerretFold, UNKNOWN_LOGIN } from './fold-state.ts';
+import { rollByLogin, rollWindows } from './rolling.ts';
 
 /** The most sessions one answer lists (the busiest first); every sum still counts the rest. Set here and nowhere else. */
 export const LIVE_COST_LISTED = 500;
+
+/**
+ * WHO IS IN AN ANSWER, in the order they are asked for: the ferrets the caller may read, only those at or under `under`, the
+ * requested root first, then the ones running, then the most recently active. The cap on how many are asked for is applied to
+ * THIS list, so a requested ferret (a card open on a new one) is never cut by older ferrets that are not in its scope.
+ */
+export function liveCostScope(input: Pick<LiveCostInput, 'ferrets' | 'mayRead' | 'under'>): FerretSummary[] {
+  const byId = new Map(input.ferrets.map(ferret => [ferret.id as string, ferret]));
+  const isUnder = (start: string, root: string): boolean => {
+    let current: string | undefined = start;
+    for (let depth = 0; current !== undefined && depth < 64; depth += 1) {
+      if (current === root) return true;
+      current = byId.get(current)?.parent as string | undefined;
+    }
+    return false;
+  };
+  const running = (ferret: FerretSummary): number => (ferret.state === 'stopped' ? 1 : 0);
+  const recency = (ferret: FerretSummary): string => String(ferret.stateAt ?? '');
+  return input.ferrets
+    .filter(ferret => input.mayRead(ferret.id as string))
+    .filter(ferret => input.under === undefined || isUnder(ferret.id as string, input.under))
+    .sort(
+      (a, b) =>
+        Number(b.id === input.under) - Number(a.id === input.under) ||
+        running(a) - running(b) ||
+        (recency(a) < recency(b) ? 1 : recency(a) > recency(b) ? -1 : 0) ||
+        ((a.id as string) < (b.id as string) ? -1 : 1),
+    );
+}
 
 export interface LiveCostInput {
   /** The live ferrets (the registry's list): who exists, who leads whom, which login each runs on. */
@@ -29,6 +58,8 @@ export interface LiveCostInput {
   readonly mayRead: (ferret: string) => boolean;
   /** Only this ferret and everything below it. */
   readonly under?: string;
+  /** At most this many of the scope are counted (the ones the reader was asked for); the rest are `coverage.notAsked`. */
+  readonly askLimit?: number;
 }
 
 const zero = (): CostFigure => ({ usdMicros: 0, calls: 0, unpricedCalls: 0 });
@@ -41,6 +72,10 @@ const add = (into: CostFigure, from: CostFigure): void => {
 const addWindows = (into: CostWindows, from: CostWindows): void => {
   for (const key of COST_WINDOW_KEYS) add(into[key], from[key]);
 };
+
+/** The row a login's calls go in: its name, or the one explicit bucket for calls whose login could not be told. */
+const loginRowOf = (login: string): [id: string, label: string] =>
+  login === UNKNOWN_LOGIN ? ['(none)', 'no sign-in recorded for these calls'] : [login, login];
 
 /** Busiest first: the day's priced cost, then its calls, then the name, so the order never depends on read order. */
 const busiest = <T extends { id: string; windows: CostWindows }>(a: T, b: T): number =>
@@ -64,14 +99,6 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     }
     return current;
   };
-  const isUnder = (start: string, root: string): boolean => {
-    let current: string | undefined = start;
-    for (let depth = 0; current !== undefined && depth < 64; depth += 1) {
-      if (current === root) return true;
-      current = byId.get(current)?.parent as string | undefined;
-    }
-    return false;
-  };
 
   const sessions: CostSession[] = [];
   const leads = new Map<string, CostRow>();
@@ -90,9 +117,11 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     return row;
   };
 
-  for (const ferret of input.ferrets) {
+  const scope = liveCostScope(input);
+  const asked = scope.slice(0, input.askLimit ?? scope.length);
+  const notAsked = scope.length - asked.length;
+  for (const ferret of asked) {
     const key = ferret.id as string;
-    if (!input.mayRead(key) || (input.under !== undefined && !isUnder(key, input.under))) continue;
     const spend = input.spend.get(key) ?? {
       status: 'pending' as const,
       note: 'Not read yet: it was not asked for.',
@@ -106,9 +135,7 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     else coverage[spend.status] += 1;
 
     const leadRow = rowOf(leads, lead, byId.get(lead)?.name ?? lead);
-    const loginRow = rowOf(logins, login ?? '(none)', login ?? 'no login recorded');
     leadRow.sessions += 1;
-    loginRow.sessions += 1;
     if (figures !== undefined) {
       truncated ||= figures.truncated;
       const rolled = rollWindows(figures.windows, input.nowMs);
@@ -119,9 +146,13 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
           add(modelRow.windows[window], figure);
         }
       for (const model of rolled['7d'].keys()) rowOf(models, model, model).sessions += 1;
+      // A call is charged to the login it RAN on, which a move can make not the one the session is on now.
+      const byLogin = rollByLogin(figures.windows, input.nowMs);
+      for (const window of COST_WINDOW_KEYS)
+        for (const [name, figure] of byLogin[window]) add(rowOf(logins, ...loginRowOf(name)).windows[window], figure);
+      for (const name of byLogin['7d'].keys()) rowOf(logins, ...loginRowOf(name)).sessions += 1;
     }
     addWindows(leadRow.windows, own);
-    addWindows(loginRow.windows, own);
     addWindows(windows, own);
     sessions.push({
       id: ferret.id,
@@ -134,18 +165,26 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
       windows: own,
       total:
         spend.status === 'read' || spend.status === 'partial'
-          ? { usdMicros: spend.cost.usdMicros, unpricedCalls: spend.cost.unpricedCalls }
+          ? { usdMicros: spend.cost.usdMicros, calls: spend.calls, unpricedCalls: spend.cost.unpricedCalls }
           : null,
     });
   }
 
-  const listed = [...sessions].sort(busiest).slice(0, LIVE_COST_LISTED);
+  // The requested root is always listed, first; the rest are the busiest.
+  const listed = [...sessions]
+    .sort((a, b) => Number(String(b.id) === input.under) - Number(String(a.id) === input.under) || busiest(a, b))
+    .slice(0, LIVE_COST_LISTED);
   const omitted = sessions.length - listed.length;
   const missing = coverage.pending + coverage.unreadable;
   const why = [
-    missing === 0
+    coverage.sessions > 0 && coverage.read === 0
+      ? `Nothing could be stated yet: none of the ${String(coverage.sessions)} sessions has been read (${String(coverage.pending)} not read yet, ${String(coverage.unreadable)} cannot be read). A zero here would be a guess, so there is no figure; ask again in a few seconds.`
+      : missing === 0
+        ? undefined
+        : `${String(missing)} of ${String(coverage.sessions)} sessions are not read yet or cannot be read; their cost is not in these totals.`,
+    notAsked === 0
       ? undefined
-      : `${String(missing)} of ${String(coverage.sessions)} sessions are not read yet or cannot be read; their cost is not in these totals.`,
+      : `${String(notAsked)} more sessions in scope were not asked for (the daemon keeps the figures of at most ${String(input.askLimit ?? 0)}); their cost is not in these totals.`,
     truncated ? 'A session made more calls than the week of detail it keeps, so its week may be a floor.' : undefined,
   ]
     .filter(part => part !== undefined)
@@ -160,6 +199,6 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     leads: [...leads.values()].sort(busiest),
     logins: [...logins.values()].sort(busiest),
     models: [...models.values()].sort(busiest),
-    coverage: { ...coverage, omitted, ...(why === '' ? {} : { why }) },
+    coverage: { ...coverage, omitted, notAsked, ...(why === '' ? {} : { why }) },
   };
 }

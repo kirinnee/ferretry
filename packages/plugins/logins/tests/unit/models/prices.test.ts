@@ -70,7 +70,7 @@ describe('modelPriceCatalogs for the models the fleet runs', () => {
         should(price?.source).startWith('https://');
       });
 
-  it('should price GPT-6.3 Astra at the list price models.dev states for it', () => {
+  it('should price GPT-6.3 Astra at the list price the OpenAI pricing page states for it', () => {
     // Act
     const price = priceOf('openai', 'codex', 'gpt-6.3-astra');
 
@@ -80,7 +80,33 @@ describe('modelPriceCatalogs for the models the fleet runs', () => {
       output: 40,
       cacheRead: 0.4,
       cacheWrite: 10,
-      source: 'https://models.dev/api.json',
+      source: 'https://developers.openai.com/api/docs/pricing',
     });
   });
+});
+
+/** GPT-6 requests above 272 000 input tokens (cache included) are priced whole at a higher rate: the page says so for each. */
+describe('modelPriceCatalogs: GPT-6 long-context prices', () => {
+  const catalogs = modelPriceCatalogs(builtInModelCatalogs());
+  const priceOf = (id: string) =>
+    catalogs.find(entry => entry.id === 'openai')?.codex?.models.find(model => model.id === id)?.price;
+
+  it('should price GPT-6.3 Astra above 272 000 input tokens at 16 / 60 with its cache at 0.8 / 20', () => {
+    should(priceOf('gpt-6.3-astra')).containDeep({
+      input: 8,
+      output: 40,
+      cacheRead: 0.4,
+      cacheWrite: 10,
+      longContext: { above: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 },
+      source: 'https://developers.openai.com/api/docs/pricing',
+    });
+  });
+
+  for (const id of ['gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-luna'])
+    it(`should state ${id}'s long-context tier, at more than its short price for both input and output`, () => {
+      const price = priceOf(id);
+      should(price?.longContext?.above).equal(272_000);
+      should(price?.longContext?.input).be.above(price?.input ?? Infinity);
+      should(price?.longContext?.output).be.above(price?.output ?? Infinity);
+    });
 });

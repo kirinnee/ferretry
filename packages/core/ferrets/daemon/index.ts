@@ -31,6 +31,7 @@ import {
   FerretStarted,
   FerretFiles,
   type FerretIngestEvidence,
+  type FerretMoveRecord,
   type FerretRecord,
   type FerretState,
   FerretsChanged,
@@ -111,7 +112,7 @@ import { HistoryEventSource } from './modules/fleet-events.ts';
 import { folderLister } from './lib/ferrets/folder-listing.ts';
 import { callerIsAgent } from './lib/ferrets/launch-origin.ts';
 import { SessionConfigSchema, SessionStateSchema } from './lib/protocol/session.ts';
-import { displayModel, ingestEvidence } from './lib/protocol/session-subtree.ts';
+import { displayModel, ingestEvidence, moveHistory } from './lib/protocol/session-subtree.ts';
 import { livePaneLimits } from './lib/ferrets/pane-limits.ts';
 import { promptOf } from './lib/ferrets/prompt.ts';
 import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-snapshot-store.ts';
@@ -951,6 +952,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return config.success && state.success ? ingestEvidence(config.data, state.data) : undefined;
   };
 
+  /** A ferret's moves from its session document, oldest first; `undefined` when it is unknown or the document will not parse. */
+  const moveHistoryOf = async (ferret: FerretId): Promise<readonly FerretMoveRecord[] | undefined> => {
+    if (registry.summary(ferret) === undefined) return undefined;
+    return moveHistory(await sessionStore.readConfig(ferret as unknown as SessionId).catch(() => undefined));
+  };
+
   /** The ferret an id or a name addresses; a name two ferrets hold on one footing addresses none. */
   const resolveFerret = (reference: string): FerretId | undefined => {
     const resolution = addressOf(reference);
@@ -1176,6 +1183,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           mayTouch: (caller, target) => registry.mayTouch(caller, target),
         }),
         ingestEvidence: ingestEvidenceOf,
+        moveHistory: moveHistoryOf,
         // What live panes prove about their logins, read from the session documents each time and kept nowhere.
         paneLimits: async () =>
           await livePaneLimits({

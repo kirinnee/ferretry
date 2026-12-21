@@ -1,5 +1,5 @@
 /**
- * `GET /v1/usage/cost[?lead=<ferret>]` — what live sessions cost over the last hour, day and week (the rolling sums), per
+ * `GET /v1/usage/cost[?under=<ferret>]` — what live sessions cost over the last hour, day and week (the rolling sums), per
  * session, per lead (with all its helpers: the pack), per login and per model.
  *
  * EVERY NUMBER IS AN API-EQUIVALENT ESTIMATE: the session's tokens priced at the model catalogs' list prices (the operator's
@@ -55,7 +55,7 @@ export const CostSessionSchema = z.strictObject({
   note: z.string().optional(),
   windows: CostWindowsSchema,
   /** Its whole run so far (every call it made), when its transcript has been read. */
-  total: z.strictObject({ usdMicros: Count, unpricedCalls: Count }).nullable(),
+  total: z.strictObject({ usdMicros: Count, calls: Count, unpricedCalls: Count }).nullable(),
 });
 export type CostSession = z.infer<typeof CostSessionSchema>;
 
@@ -78,6 +78,11 @@ export const LiveCostSchema = z.strictObject({
     unreadable: Count,
     /** Sessions left out of `sessions` to bound the answer (idle ones first); every total still counts them. */
     omitted: Count,
+    /**
+     * Sessions in scope that were never asked for, because the daemon keeps the figures of at most 2 000 sessions (the ones
+     * running now, then the most recently active first; a requested root is always asked for). Their cost is NOT in any total.
+     */
+    notAsked: Count,
     why: z.string().optional(),
   }),
 });
@@ -86,3 +91,48 @@ export type LiveCost = z.infer<typeof LiveCostSchema>;
 /** The sentence every reader shows beside a cost from here. */
 export const LIVE_COST_NOTE =
   'An API-equivalent estimate: each call’s tokens at list prices, not a bill. A call with no price is counted apart and its cost is left out.';
+
+// ── how a figure is worded: one rule for every reader ──────────────────────────────────────────────────────────────────────
+
+/**
+ * What a figure IS, so no reader has to guess from a dollar amount: `none` (no call ran: a real, measured nothing),
+ * `priced` (every call had a price), `floor` (some had none: the dollars are at least that much) and `unpriced` (calls ran
+ * and not one had a price: there is NO dollar figure, and printing $0 would say the opposite of what is known).
+ */
+export type FigureKind = 'none' | 'priced' | 'floor' | 'unpriced';
+export const figureKind = (figure: Pick<CostFigure, 'calls' | 'unpricedCalls'>): FigureKind =>
+  figure.calls === 0
+    ? 'none'
+    : figure.unpricedCalls >= figure.calls
+      ? 'unpriced'
+      : figure.unpricedCalls > 0
+        ? 'floor'
+        : 'priced';
+
+/** Sessions the totals do not include: not read yet, unreadable, or never asked for (past the daemon's cap). */
+export const sessionsMissing = (coverage: LiveCost['coverage']): number =>
+  coverage.pending + coverage.unreadable + coverage.notAsked;
+
+/** No session has been read at all: every total is empty because nothing was looked at, not because nothing was spent. */
+export const nothingRead = (coverage: LiveCost['coverage']): boolean => coverage.sessions > 0 && coverage.read === 0;
+
+/**
+ * A figure in words. `coverage` is given for a TOTAL (a sum over sessions) and left out for one session's own figure. `detail`
+ * adds how much of a floor was priced, for a place with room (a line, a card; a table cell has a footnote).
+ */
+export function costWords(
+  figure: CostFigure,
+  coverage: LiveCost['coverage'] | undefined,
+  usd: (micros: number) => string,
+  detail = false,
+): string {
+  if (coverage !== undefined && nothingRead(coverage))
+    return coverage.unreadable === coverage.sessions ? 'not readable' : 'not read yet';
+  const kind = figureKind(figure);
+  if (kind === 'unpriced')
+    return detail ? `no price for these ${String(figure.calls)} calls` : `unpriced (${String(figure.calls)})`;
+  const floor = kind === 'floor' || (coverage !== undefined && sessionsMissing(coverage) > 0);
+  const priced = figure.calls - figure.unpricedCalls;
+  const parts = detail && kind === 'floor' ? ` (${String(priced)} of ${String(figure.calls)} calls priced)` : '';
+  return `~${usd(figure.usdMicros)}${floor ? '*' : ''}${parts}`;
+}

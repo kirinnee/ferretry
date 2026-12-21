@@ -2,7 +2,7 @@ import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import { ApiError, jsonResponse, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
 import { ferretReach } from '../../contract/index.ts';
-import { buildLiveCost, type LiveCostInput } from '../lib/context/live-cost.ts';
+import { buildLiveCost, type LiveCostInput, liveCostScope } from '../lib/context/live-cost.ts';
 import { SPEND_LIMITS, type SessionSpendReader } from '../lib/context/session-spend.ts';
 
 /**
@@ -25,10 +25,16 @@ export function costHandler(
     );
     if (under !== undefined && !mayRead(under))
       throw new ApiError(403, 'a ferret reads the cost of its own lineage only', 'forbidden');
-    const readable = (await ferrets.list()).filter(ferret => mayRead(ferret.id)).slice(0, SPEND_LIMITS.kept);
+    const all = (await ferrets.list()).filter(ferret => mayRead(ferret.id));
+    // The scope first, THEN the cap: a ferret asked for by name is never cut by older ferrets outside its scope.
+    const asked = liveCostScope({ ferrets: all, mayRead, ...(under === undefined ? {} : { under }) }).slice(
+      0,
+      SPEND_LIMITS.kept,
+    );
     const input: LiveCostInput = {
-      ferrets: readable,
-      spend: reader.spend(readable.map(ferret => ferret.id)),
+      ferrets: all,
+      askLimit: SPEND_LIMITS.kept,
+      spend: reader.spend(asked.map(ferret => ferret.id)),
       windowsOf: session => reader.windowsOf(session),
       nowMs: nowMs(),
       mayRead,

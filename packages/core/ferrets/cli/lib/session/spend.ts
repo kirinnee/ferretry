@@ -5,12 +5,22 @@ import { z } from 'zod';
  *
  * Usage OWNS that wire (`packages/plugins/usage/contract/cost.ts`); Ferrets must not depend on a plugin's contract, so this
  * reads only the few fields it prints and ignores the rest. A daemon without Usage, or one that cannot answer, gives
- * `undefined` and the status shows no spend line: a detail line is never a failure, and a number is never made up.
+ * `undefined` and the status shows no spend line: a detail line is never a failure, and a number is never made up. A figure
+ * that is not there is SAID, never printed as $0 (the same words as `fy usage spend` and the Info card).
  */
-const FigureSchema = z.object({ usdMicros: z.number(), unpricedCalls: z.number() });
+const FigureSchema = z.object({ usdMicros: z.number(), calls: z.number(), unpricedCalls: z.number() });
 const WindowsSchema = z.object({ '1h': FigureSchema, '24h': FigureSchema, '7d': FigureSchema });
+const CoverageSchema = z.object({
+  sessions: z.number(),
+  read: z.number(),
+  pending: z.number(),
+  unreadable: z.number(),
+  notAsked: z.number(),
+  why: z.string().optional(),
+});
 export const SpendReadSchema = z.object({
   windows: WindowsSchema,
+  coverage: CoverageSchema,
   sessions: z.array(
     z.object({
       id: z.string(),
@@ -23,22 +33,55 @@ export const SpendReadSchema = z.object({
 });
 export type SpendRead = z.infer<typeof SpendReadSchema>;
 type Figure = z.infer<typeof FigureSchema>;
+type Coverage = z.infer<typeof CoverageSchema>;
 
 /** Said beside every spend figure: an estimate at list prices, never a bill. */
 const SPEND_ESTIMATE = 'API-equivalent estimate at list prices, not a bill';
-const SPEND_FLOOR = '* some calls had no price, so that figure is a floor';
+const SPEND_FLOOR = '* a floor: some calls had no price, or some sessions are not counted yet';
+const SPEND_UNPRICED = 'unpriced (n): n calls ran and none had a price, so there is no figure (not $0)';
 
 const dollars = (micros: number): string =>
   `$${(micros / 1_000_000).toFixed(micros >= 10_000_000 ? 2 : micros >= 100_000 ? 3 : 4)}`;
 
-/** `~$0.123`; the `~` marks an estimate, a trailing `*` says some calls had no price. */
-export const spendCell = (figure: Figure): string =>
-  `~${dollars(figure.usdMicros)}${figure.unpricedCalls > 0 ? '*' : ''}`;
+const kindOf = (figure: Figure): 'none' | 'priced' | 'floor' | 'unpriced' =>
+  figure.calls === 0
+    ? 'none'
+    : figure.unpricedCalls >= figure.calls
+      ? 'unpriced'
+      : figure.unpricedCalls > 0
+        ? 'floor'
+        : 'priced';
 
-const hasFloor = (figures: readonly Figure[]): boolean => figures.some(figure => figure.unpricedCalls > 0);
+const missing = (coverage: Coverage): number => coverage.pending + coverage.unreadable + coverage.notAsked;
+const nothingRead = (coverage: Coverage): boolean => coverage.sessions > 0 && coverage.read === 0;
 
-const windowsText = (windows: SpendRead['windows']): string =>
-  (['1h', '24h', '7d'] as const).map(key => `${key} ${spendCell(windows[key])}`).join(' · ');
+/**
+ * `~$0.123`: the `~` marks an estimate, a trailing `*` a floor (some calls had no price, or — for a total, given `coverage` —
+ * some session is not counted yet), `unpriced (n)` calls with no price at all, `not read yet` a total when nothing was read.
+ * The same rule as Usage's `costWords`, which Ferrets may not import.
+ */
+export function spendCell(figure: Figure, coverage?: Coverage, detail = false): string {
+  if (coverage !== undefined && nothingRead(coverage))
+    return coverage.unreadable === coverage.sessions ? 'not readable' : 'not read yet';
+  const kind = kindOf(figure);
+  if (kind === 'unpriced')
+    return detail ? `no price for these ${String(figure.calls)} calls` : `unpriced (${String(figure.calls)})`;
+  const floor = kind === 'floor' || (coverage !== undefined && missing(coverage) > 0);
+  const priced =
+    detail && kind === 'floor'
+      ? ` (${String(figure.calls - figure.unpricedCalls)} of ${String(figure.calls)} calls priced)`
+      : '';
+  return `~${dollars(figure.usdMicros)}${floor ? '*' : ''}${priced}`;
+}
+
+const windowsText = (windows: SpendRead['windows'], coverage?: Coverage): string =>
+  (['1h', '24h', '7d'] as const).map(key => `${key} ${spendCell(windows[key], coverage)}`).join(' · ');
+
+const footnotes = (figures: readonly Figure[], coverage: Coverage | undefined): string[] => {
+  const kinds = new Set(figures.map(kindOf));
+  const floor = kinds.has('floor') || (coverage !== undefined && !nothingRead(coverage) && missing(coverage) > 0);
+  return [...(floor ? [SPEND_FLOOR] : []), ...(kinds.has('unpriced') ? [SPEND_UNPRICED] : [])];
+};
 
 /** The detail lines `fy status <id>` adds: the session's rolling spend and, when it leads helpers, the pack's. */
 export function statusSpendLines(read: SpendRead, id: string): string[] {
@@ -50,8 +93,19 @@ export function statusSpendLines(read: SpendRead, id: string): string[] {
     `spend (${SPEND_ESTIMATE}): ${windowsText(own.windows)}${own.total === null ? '' : ` · run so far ${spendCell(own.total)}`}`,
   ];
   const helpers = read.sessions.length - 1;
-  if (helpers > 0) lines.push(`pack spend (it and ${String(helpers)} below it): ${windowsText(read.windows)}`);
-  if (hasFloor([...Object.values(own.windows), ...Object.values(read.windows)])) lines.push(SPEND_FLOOR);
+  if (helpers > 0)
+    lines.push(`pack spend (it and ${String(helpers)} below it): ${windowsText(read.windows, read.coverage)}`);
+  if (read.coverage.why !== undefined && (helpers > 0 || missing(read.coverage) > 0)) lines.push(read.coverage.why);
+  lines.push(
+    ...footnotes(
+      [
+        ...Object.values(own.windows),
+        ...(own.total === null ? [] : [own.total]),
+        ...(helpers > 0 ? Object.values(read.windows) : []),
+      ],
+      helpers > 0 ? read.coverage : undefined,
+    ),
+  );
   return lines;
 }
 
@@ -63,8 +117,11 @@ export function subtreeSpendCell(read: SpendRead, id: string): string {
   return `${spendCell(own.windows['1h'])} / ${spendCell(own.windows['24h'])}`;
 }
 
-/** The line under the table that says what SPEND is (an estimate), and that `*` is a floor when one shows. */
+/** The line under the table that says what SPEND is (an estimate), and what `*` and `unpriced` mean when one shows. */
 export const subtreeSpendNote = (read: SpendRead): string => {
-  const floor = hasFloor(read.sessions.flatMap(session => [session.windows['1h'], session.windows['24h']]));
-  return `SPEND is the last hour / day, an ${SPEND_ESTIMATE}${floor ? `; ${SPEND_FLOOR}` : ''}; fy usage spend --under <id> has the week.`;
+  const shown = read.sessions
+    .filter(session => session.status === 'read' || session.status === 'partial')
+    .flatMap(session => [session.windows['1h'], session.windows['24h']]);
+  const notes = footnotes(shown, undefined);
+  return `SPEND is the last hour / day, an ${SPEND_ESTIMATE}${notes.map(note => `; ${note}`).join('')}; fy usage spend --under <id> has the week.`;
 };

@@ -25,7 +25,7 @@ const COST: LiveCost = {
       state: 'working',
       status: 'read',
       windows: windows(123_400, 2_000_000, 12_000_000),
-      total: { usdMicros: 14_000_000, unpricedCalls: 0 },
+      total: { usdMicros: 14_000_000, calls: 9, unpricedCalls: 0 },
     },
     {
       id: 'finch' as never,
@@ -42,7 +42,15 @@ const COST: LiveCost = {
   leads: [row('wren', windows(123_400, 2_000_000, 12_000_000), 2)],
   logins: [row('claude-a', windows(123_400, 2_000_000, 12_000_000))],
   models: [row('gpt-6.2-sol', windows(100, 200, 300, 4))],
-  coverage: { sessions: 2, read: 1, pending: 1, unreadable: 0, omitted: 0, why: '1 of 2 sessions are not read yet.' },
+  coverage: {
+    sessions: 2,
+    read: 1,
+    pending: 1,
+    unreadable: 0,
+    omitted: 0,
+    notAsked: 0,
+    why: '1 of 2 sessions are not read yet.',
+  },
 };
 
 describe('a cost cell', () => {
@@ -73,7 +81,7 @@ describe('the live cost table', () => {
     expect(text).toContain('finch');
     expect(text).toContain('Not read yet: queued.');
     expect(text).toContain('1 of 2 sessions are not read yet.');
-    expect(text).toContain('* some calls had no price');
+    expect(text).toContain('* a floor: some calls had no price');
   });
 
   test('says how many quieter sessions are not listed, and that the totals count them', () => {
@@ -82,8 +90,63 @@ describe('the live cost table', () => {
   });
 
   test('is one summary line for fy usage', () => {
-    expect(liveCostSummary(COST)).toBe(
+    expect(liveCostSummary({ ...COST, coverage: { ...COST.coverage, read: 2, pending: 0 } })).toBe(
       'Live sessions (API-equivalent estimate): 1h ~$0.123 · 24h ~$2.000 · 7d ~$12.00 — `fy usage spend` for the breakdown',
     );
+  });
+});
+
+describe('a number that is not there is never printed as zero', () => {
+  const empty = windows(0, 0, 0);
+  const cold: LiveCost = {
+    ...COST,
+    windows: { '1h': win(0, 0), '24h': win(0, 0), '7d': win(0, 0) },
+    sessions: [],
+    leads: [],
+    logins: [],
+    models: [],
+    coverage: {
+      sessions: 3,
+      read: 0,
+      pending: 3,
+      unreadable: 0,
+      omitted: 0,
+      notAsked: 0,
+      why: 'Nothing could be stated yet: none of the 3 sessions has been read.',
+    },
+  };
+
+  test('says nothing has been read yet, with the reason, instead of three zero-dollar estimates', () => {
+    // Act
+    const text = renderLiveCost(cold).join('\n');
+
+    // Assert
+    expect(text).toContain('not read yet');
+    expect(text).not.toContain('$0');
+    expect(text).toContain('Nothing could be stated yet');
+    expect(liveCostSummary(cold)).toContain('1h not read yet');
+    expect(liveCostSummary(cold)).not.toContain('$');
+  });
+
+  test('says unpriced, and how many calls, when calls ran and none could be priced', () => {
+    // Arrange
+    const none = { '1h': win(0, 3, 3), '24h': win(0, 5, 5), '7d': win(0, 9, 9) };
+
+    // Act
+    const text = renderLiveCost({ ...COST, windows: none, leads: [row('wren', none)], models: [], logins: [] }).join(
+      '\n',
+    );
+
+    // Assert
+    expect(text).toContain('unpriced (3)');
+    expect(text).toContain('unpriced (9)');
+    expect(text).toContain('none had a price in the catalog, so there is no figure; it is not $0');
+  });
+
+  test('keeps a marked floor where only some calls were priced, and for a total with a session missing', () => {
+    expect(costCell(win(500_000, 4, 1))).toBe('~$0.500*');
+    expect(costCell(win(500_000, 4), { ...COST.coverage, pending: 1 })).toBe('~$0.500*');
+    expect(costCell(empty['1h'], { ...COST.coverage, pending: 1 })).toBe('~$0.0000*');
+    expect(renderLiveCost(COST).join('\n')).toContain('some sessions are not counted yet');
   });
 });

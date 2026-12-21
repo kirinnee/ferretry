@@ -19,7 +19,13 @@ export const KEPT_PENDING_CALLS = 256;
 export const WINDOW_BUCKET_MS = 15 * 60_000;
 /** How far back a fold remembers what it spent (the longest rolling window). */
 export const WINDOW_SPAN_MS = 7 * 24 * 60 * 60_000;
-/** Cells (bucket x model) kept; past it the OLDEST go and `windowsTruncated` says so. */
+/**
+ * THE ONE EDGE of a rolling window: the start of the first bucket that holds any part of "the last `spanMs` before `nowMs`".
+ * The fold prunes with it and the reader sums with it, so what the reader counts is never something the fold dropped.
+ */
+export const windowFloor = (nowMs: number, spanMs: number): number =>
+  Math.floor((nowMs - spanMs) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS;
+/** Cells (bucket x login x model) kept; past it the OLDEST go and `windowsTruncated` says so. */
 export const KEPT_WINDOW_KEYS = 1_024;
 /** Candidate items one turn keeps while it is open; the row shows the largest few. */
 export const KEPT_ITEMS = 8;
@@ -61,6 +67,8 @@ export interface CallContribution {
   readonly between: { compaction: boolean; settingsChanged: boolean };
   readonly writeKnown: boolean;
   readonly turn: number;
+  /** The login it ran on, fixed when it was first read: a repeated record of the request is booked where the first was. */
+  readonly login: string;
   readonly history: boolean;
   readonly input: number;
   readonly cacheRead: number;
@@ -68,6 +76,31 @@ export interface CallContribution {
   readonly output: number;
   readonly costMicros: number | undefined;
   readonly costWhy: string | undefined;
+}
+
+/**
+ * WHICH SIGN-IN A CALL RAN ON, as the session's move history says: who it ran on before its first move (or all along when it
+ * never moved) and each move, oldest first — from `at` on it runs on `to`. A same-harness move resumes the SAME conversation
+ * under another login, so a call is booked to the login in force at its own time, never to the one the session is on now.
+ */
+export interface LoginTimeline {
+  readonly first: string | undefined;
+  readonly moves: readonly { readonly at: number; readonly to: string }[];
+}
+
+/** The login a call is booked to when none is known (the history could not be read): its own bucket, never a guess. */
+export const UNKNOWN_LOGIN = '';
+
+/** The login in force at an instant; `UNKNOWN_LOGIN` without a timeline. A call AT a move's time ran on the login it went to. */
+export function loginAt(timeline: LoginTimeline | undefined, at: number): string {
+  if (timeline === undefined) return UNKNOWN_LOGIN;
+  let login = timeline.first ?? UNKNOWN_LOGIN;
+  for (const move of timeline.moves) {
+    if (move.at > at) break;
+    login = move.to;
+  }
+  // The key of a window cell joins its parts with a bar, so a bar in a name can never split one.
+  return login.replaceAll('|', '/');
 }
 
 /** What the calls of one model in one bucket cost: priced micros, and the calls that had no price (never a 0). */
@@ -149,10 +182,12 @@ export interface FerretFold {
   carriedCalls: number;
   hasUnnamedUsage: boolean;
   requests: Record<string, CallContribution>;
-  /** What was spent, by `<bucket start ms>|<model identity>`: the rolling sums read these. Bounded by KEPT_WINDOW_KEYS. */
+  /** What was spent, by `<bucket start ms>|<login>|<model identity>`: the rolling sums read these. Bounded by KEPT_WINDOW_KEYS. */
   windows: Record<string, WindowCell>;
   /** The oldest cells were dropped to stay within KEPT_WINDOW_KEYS: the longest window may be a floor. */
   windowsTruncated: boolean;
+  /** The login timeline this fold's calls were booked with: a different one may mean it has to be read again. */
+  attributedWith: { readonly first: string | undefined; readonly moves: number; readonly known: boolean } | undefined;
   canonicalBytes: number;
   accountingOverflow: boolean;
   sawStarted: boolean;
@@ -247,6 +282,7 @@ export const emptyFold = (): FerretFold => ({
   requests: {},
   windows: {},
   windowsTruncated: false,
+  attributedWith: undefined,
   canonicalBytes: 2,
   accountingOverflow: false,
   sawStarted: false,

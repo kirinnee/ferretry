@@ -6,6 +6,7 @@ import {
   type TurnDraft,
   WINDOW_BUCKET_MS,
   WINDOW_SPAN_MS,
+  windowFloor,
 } from './fold-state.ts';
 
 /** Exact request identities may consume half the per-fold memory budget. Exceeding it refuses money, never evicts an id. */
@@ -56,10 +57,10 @@ function apply(figures: Figures, call: CallContribution, sign: 1 | -1): void {
   figures.costWhy = Object.keys(figures.priceReasons)[0]?.slice('reason:'.length);
 }
 
-/** The model a window cell is kept under: its comparable identity, or a fixed word for a call that names none. */
+/** The cell a call is kept in: its 15-minute bucket, the login it ran on and its model (comparable identity, or a fixed word for none). */
 const UNNAMED_MODEL = '(no model named)';
 const windowKey = (call: CallContribution): string =>
-  `${String(Math.floor(call.at / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS)}|${normalizeAnalyticsModelIdentity(call.model)?.modelId ?? UNNAMED_MODEL}`;
+  `${String(Math.floor(call.at / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS)}|${call.login}|${normalizeAnalyticsModelIdentity(call.model)?.modelId ?? UNNAMED_MODEL}`;
 
 /**
  * Adds (or takes back) one call in its bucket; a call with no readable time is in the totals but in no window. Returns
@@ -80,12 +81,17 @@ function applyWindow(fold: FerretFold, call: CallContribution, sign: 1 | -1): bo
   return existing === undefined && sign === 1;
 }
 
-/** Keeps a week of buckets, and at most KEPT_WINDOW_KEYS cells (the oldest go first, and the fold says so). */
-function pruneWindows(fold: FerretFold): void {
+/**
+ * Keeps a week of buckets, and at most KEPT_WINDOW_KEYS cells (the oldest go first, and the fold says so). The week's edge is
+ * `windowFloor`, the very rule the reader sums with, taken at the newest instant seen: a reader's "now" is never earlier, so
+ * a cell it could still count is never dropped here.
+ */
+function pruneWindows(fold: FerretFold, latestAt: number): void {
   const bucketOf = (key: string): number => Number(key.slice(0, key.indexOf('|')));
-  const newest = Math.max(fold.lastAt ?? 0, ...Object.keys(fold.windows).map(bucketOf));
+  const newest = Math.max(fold.lastAt ?? 0, latestAt);
+  const floor = windowFloor(newest, WINDOW_SPAN_MS);
   const keys = Object.keys(fold.windows).sort((a, b) => bucketOf(a) - bucketOf(b));
-  for (const key of keys) if (bucketOf(key) < newest - WINDOW_SPAN_MS) delete fold.windows[key];
+  for (const key of keys) if (bucketOf(key) < floor) delete fold.windows[key];
   const kept = Object.keys(fold.windows).sort((a, b) => bucketOf(a) - bucketOf(b));
   for (const key of kept.slice(0, Math.max(0, kept.length - KEPT_WINDOW_KEYS))) {
     delete fold.windows[key];
@@ -103,7 +109,7 @@ export function accountCall(fold: FerretFold, next: CallContribution, previous?:
   apply(fold.totals, next, 1);
   if (turn !== undefined) apply(turn, next, 1);
   if (previous !== undefined) applyWindow(fold, previous, -1);
-  if (applyWindow(fold, next, 1)) pruneWindows(fold);
+  if (applyWindow(fold, next, 1)) pruneWindows(fold, next.at);
   for (const key of ['fixed', 'fileReads', 'toolResults', 'messages'] as const)
     fold.sources[key] +=
       (next.history || next.uncertain ? 0 : next.sources[key]) -

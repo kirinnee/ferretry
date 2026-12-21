@@ -100,3 +100,45 @@ describe('the cost windows a fold keeps, per 15-minute bucket and model', () => 
     expect(wide.windowsTruncated).toBe(true);
   });
 });
+
+describe('the week boundary: one rule for what is kept and what is read', () => {
+  test('a call still inside the seven days is kept when the latest call is part-way into its bucket', () => {
+    // Arrange: the latest call is 10 minutes into a bucket; the first call is 7 d - 7 min before it: inside the week, in the
+    // first bucket the reader counts (the reader rounds the edge OUT to the bucket).
+    const latest = 7 * 24 * HOUR + 10 * MINUTE;
+    const fold = run([usage(3 * MINUTE, { messageId: 'edge' }), usage(latest, { messageId: 'latest' })]);
+
+    // Act
+    const rolled = rollWindows(fold.windows, nowAt(latest))['7d'];
+
+    // Assert
+    expect(rolled.get('sonnet-x')).toEqual({ usdMicros: 2 * CALL, calls: 2, unpricedCalls: 0 });
+  });
+
+  test('a bucket wholly before the reader’s edge is dropped', () => {
+    // Arrange: the call is in the bucket just before the reader's first bucket.
+    const latest = 7 * 24 * HOUR + 10 * MINUTE;
+    const fold = run([usage(-MINUTE, { messageId: 'out' }), usage(latest, { messageId: 'latest' })]);
+
+    // Act
+    const rolled = rollWindows(fold.windows, nowAt(latest))['7d'];
+
+    // Assert: the old call is in neither the cells nor the sum
+    expect(rolled.get('sonnet-x')).toEqual({ usdMicros: CALL, calls: 1, unpricedCalls: 0 });
+    expect(Object.keys(fold.windows)).toHaveLength(1);
+  });
+
+  test('prune and read share one edge for every offset inside a bucket', () => {
+    for (let offset = 0; offset < 15; offset += 1) {
+      // Arrange: the first call is at the very start of the first bucket the reader keeps.
+      const latest = 7 * 24 * HOUR + offset * MINUTE + 59;
+      const fold = run([usage(0, { messageId: 'first' }), usage(latest, { messageId: 'latest' })]);
+
+      // Act
+      const rolled = rollWindows(fold.windows, nowAt(latest))['7d'].get('sonnet-x');
+
+      // Assert
+      expect(rolled?.calls).toBe(2);
+    }
+  });
+});

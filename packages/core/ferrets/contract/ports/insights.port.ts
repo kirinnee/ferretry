@@ -12,6 +12,16 @@ export interface AutoResumeReport {
 }
 
 /**
+ * One move of a ferret onto another runtime, as its session document recorded it: the runtime (what Usage calls its login) it
+ * left, the one it went to, and when. Names and an instant only.
+ */
+export interface FerretMoveRecord {
+  readonly from: string;
+  readonly to: string;
+  readonly at: Instant;
+}
+
+/**
  * What a ferret's own documents say about it that the insights index needs and its transcript cannot give (today's
  * `createAnalyticsCandidateSource`): the model the operator SELECTED (never the one the harness observed, which is
  * transcript evidence), the daemon's send counter, and the readings its state recorded. Every member is `null` when the
@@ -77,6 +87,13 @@ export interface InsightsApi {
    * Optional, so it is additive: absent reads as no evidence beyond the summary.
    */
   ingestEvidence?(ferret: FerretId): Promise<FerretIngestEvidence | undefined>;
+  /**
+   * Every move this ferret made onto another runtime, oldest first (its session document's `moves`), so a reader can say which
+   * login a request ran on: the one it left up to a move's `at`, the one it went to after. `[]` is a ferret that never moved;
+   * `undefined` means PARTIAL — the ferret is unknown or its document cannot be read — and is never read as "never moved".
+   * Optional, so it is additive: a Ferrets that keeps no history reads as none.
+   */
+  moveHistory?(ferret: FerretId): Promise<readonly FerretMoveRecord[] | undefined>;
   /**
    * What a ferret spent, turn by turn, read through ITS harness (`Harness.usage`; Ferrets owns which harness a ferret
    * runs, so Usage never reaches one). Token counts only, never transcript text. `undefined` means PARTIAL: the ferret is

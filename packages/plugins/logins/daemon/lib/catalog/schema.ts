@@ -64,6 +64,20 @@ const UsdPerMillionSchema = z
  * `cacheWrite1h`; every other maker charges one `cacheWrite`. `reasoning` is stated only where it
  * differs from `output`: every maker these catalogs price bills reasoning (thinking) tokens as output.
  */
+/**
+ * The price of a request above a size, when the maker charges more for one (OpenAI: GPT-6 requests over 272,000 input tokens,
+ * cached input included, are priced WHOLE at these rates, input and output). Not for Anthropic, whose cache writes are priced
+ * by lifetime.
+ */
+const CatalogLongContextSchema = z.strictObject({
+  /** The request is long when its input tokens (new, cache read and cache write together) exceed this. */
+  above: z.number().int().positive(),
+  input: UsdPerMillionSchema,
+  output: UsdPerMillionSchema,
+  cacheRead: UsdPerMillionSchema,
+  cacheWrite: UsdPerMillionSchema.optional(),
+});
+
 export const CatalogPriceSchema = z
   .strictObject({
     provider: AnalyticsPricingProviderSchema,
@@ -74,6 +88,7 @@ export const CatalogPriceSchema = z
     cacheWrite5m: UsdPerMillionSchema.optional(),
     cacheWrite1h: UsdPerMillionSchema.optional(),
     reasoning: UsdPerMillionSchema.optional(),
+    longContext: CatalogLongContextSchema.optional(),
     /** The provider's own pricing page, where these numbers were read: https, no credential, no fragment. */
     source: AnalyticsPricingSourceUrlSchema,
     /** When they were read there. */
@@ -97,6 +112,14 @@ export const CatalogPriceSchema = z
         message: `a ${price.provider} price states one cacheWrite; only Anthropic splits cache writes by lifetime`,
         input: price,
         path: ['cacheWrite5m'],
+      });
+    }
+    if (price.provider === 'anthropic' && price.longContext !== undefined) {
+      ctx.issues.push({
+        code: 'custom',
+        message: 'an anthropic price has no long-context tier: its cache writes are priced by lifetime',
+        input: price.longContext,
+        path: ['longContext'],
       });
     }
     if (price.provider === 'anthropic' && price.cacheWrite !== undefined) {

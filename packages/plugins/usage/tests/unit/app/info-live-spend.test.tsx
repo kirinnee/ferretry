@@ -6,7 +6,11 @@ import { FerretUsageInfoPanel } from '../../../app/shell/info-usage.tsx';
 import { rawResponse, rawRow } from './support/analytics-rows.ts';
 import { fakeClient } from './support/client.ts';
 
-const fig = (usdMicros: number, unpricedCalls = 0) => ({ usdMicros, calls: 1, unpricedCalls });
+const fig = (usdMicros: number, unpricedCalls = 0) => ({
+  usdMicros,
+  calls: unpricedCalls === 0 ? 1 : 4,
+  unpricedCalls,
+});
 const windows = (hour: number, day: number, week: number, unpriced = 0) => ({
   '1h': fig(hour, unpriced),
   '24h': fig(day, unpriced),
@@ -20,7 +24,7 @@ const own = (patch: Partial<LiveCost['sessions'][number]> = {}): LiveCost['sessi
   state: 'working',
   status: 'read',
   windows: windows(120_000, 1_500_000, 9_000_000),
-  total: { usdMicros: 14_000_000, unpricedCalls: 0 },
+  total: { usdMicros: 14_000_000, calls: 9, unpricedCalls: 0 },
   ...patch,
 });
 const cost = (sessions: LiveCost['sessions'], extra: Partial<LiveCost> = {}): LiveCost => ({
@@ -33,7 +37,7 @@ const cost = (sessions: LiveCost['sessions'], extra: Partial<LiveCost> = {}): Li
   leads: [],
   logins: [],
   models: [],
-  coverage: { sessions: sessions.length, read: sessions.length, pending: 0, unreadable: 0, omitted: 0 },
+  coverage: { sessions: sessions.length, read: sessions.length, pending: 0, unreadable: 0, omitted: 0, notAsked: 0 },
   ...extra,
 });
 
@@ -75,8 +79,8 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
 
   it('marks a figure with unpriced calls as a floor', async () => {
     const { text } = await shown(cost([own({ windows: windows(120_000, 1_500_000, 9_000_000, 2) })]));
-    expect(text).toContain('~$0.12*');
-    expect(text).toContain('* some calls had no price, so that figure is a floor.');
+    expect(text).toContain('~$0.12* (2 of 4 calls priced)');
+    expect(text).toContain('* a floor: some calls had no price, or some sessions are not counted yet.');
   });
 
   it('says why there is no number for a ferret not read yet, never a zero', async () => {
@@ -91,5 +95,36 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
     const { text } = await shown(undefined);
     expect(text).toContain('not available from this machine');
     expect(text).toContain('Turns');
+  });
+
+  it('says there is no figure, never $0, when calls ran and none could be priced', async () => {
+    const none = { usdMicros: 0, calls: 5, unpricedCalls: 5 };
+    const { text } = await shown(
+      cost([own({ windows: { '1h': none, '24h': none, '7d': none }, total: none })], {
+        windows: { '1h': none, '24h': none, '7d': none },
+      }),
+    );
+    expect(text).toContain('no price for these 5 calls');
+    expect(text).toContain('Unpriced: calls ran and none had a price in the catalog');
+    expect(text).not.toContain('~$0');
+  });
+
+  it('marks the helpers’ total as a floor, and says why, while a helper is not read yet', async () => {
+    const { text } = await shown(
+      cost([own(), own({ id: 'f2' as never, name: 'kid', status: 'pending', total: null })], {
+        windows: windows(300_000, 2_000_000, 12_000_000),
+        coverage: {
+          sessions: 2,
+          read: 1,
+          pending: 1,
+          unreadable: 0,
+          omitted: 0,
+          notAsked: 0,
+          why: '1 of 2 sessions are not read yet or cannot be read; their cost is not in these totals.',
+        },
+      }),
+    );
+    expect(text).toContain('~$2.00*');
+    expect(text).toContain('their cost is not in these totals');
   });
 });

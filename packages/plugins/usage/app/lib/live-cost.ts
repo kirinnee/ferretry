@@ -5,7 +5,7 @@
  * `pending` with a sentence, never a 0, and a daemon that cannot answer is `unavailable`, which the card says in words.
  */
 import { useEffect, useState } from 'react';
-import { type CostFigure, type CostSession, type LiveCost, LiveCostSchema } from '../../contract/index.ts';
+import { type CostFigure, type CostSession, costWords, type LiveCost, LiveCostSchema } from '../../contract/index.ts';
 import { usdText } from '../features/context/format.ts';
 import type { UsageClient } from '../shell.ts';
 
@@ -27,9 +27,12 @@ const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortS
     }),
   );
 
-/** `~$0.12`, with a `*` when some calls had no price (a floor): the `~` marks every figure as an estimate. */
-export const spendText = (figure: Pick<CostFigure, 'usdMicros' | 'unpricedCalls'>): string =>
-  `~${usdText(figure.usdMicros)}${figure.unpricedCalls > 0 ? '*' : ''}`;
+/**
+ * `~$0.12`: the `~` marks every figure as an estimate, a `*` a floor (some calls had no price, or — for a total, given its
+ * `coverage` — some session is not counted yet), `unpriced (n)` calls with no price at all, never $0. One rule for every reader.
+ */
+export const spendText = (figure: CostFigure, coverage?: LiveCost['coverage'], detail = false): string =>
+  costWords(figure, coverage, usdText, detail);
 
 export function useLiveSpend(client: UsageClient, subject: string | undefined): LiveSpend {
   const [spend, setSpend] = useState<LiveSpend>({ kind: 'loading' });

@@ -112,7 +112,31 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
             image: null,
             tool: null,
           },
-          source: { kind: 'model_catalog', catalog: catalog.id, sourceUrl: price.source },
+          source: {
+            kind: 'model_catalog',
+            catalog: catalog.id,
+            sourceUrl: price.source,
+            ...(price.longContext === undefined
+              ? {}
+              : {
+                  longContext: {
+                    aboveInputTokens: price.longContext.above,
+                    rates: {
+                      input: micros(price.longContext.input),
+                      output: micros(price.longContext.output),
+                      cachedInput: micros(price.longContext.cacheRead),
+                      cacheWrite:
+                        price.longContext.cacheWrite === undefined ? null : micros(price.longContext.cacheWrite),
+                      cacheWrite5m: null,
+                      cacheWrite1h: null,
+                      // The same rule as the short price: reasoning is billed as output unless a price says otherwise.
+                      reasoning: micros(price.longContext.output),
+                      image: null,
+                      tool: null,
+                    },
+                  },
+                }),
+          },
           validFrom: MODEL_CATALOG_PRICE_VALID_FROM,
           validThrough: null,
           verifiedAt: `${price.verified}T00:00:00.000Z`,

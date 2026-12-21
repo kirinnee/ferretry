@@ -17,15 +17,24 @@ import type { SubtreeView } from '../../../../contract/index.ts';
 import { capturedPresenter } from './controller-doubles.ts';
 import { sessionView } from './session-fixtures.ts';
 
-const fig = (usdMicros: number, unpricedCalls = 0) => ({ usdMicros, unpricedCalls });
+const fig = (usdMicros: number, unpricedCalls = 0) => ({
+  usdMicros,
+  calls: unpricedCalls === 0 ? 1 : 4,
+  unpricedCalls,
+});
 const windows = (hour: number, day: number, week: number, unpriced = 0) => ({
   '1h': fig(hour, unpriced),
   '24h': fig(day, unpriced),
   '7d': fig(week, unpriced),
 });
 
+const COVERED = { sessions: 3, read: 2, pending: 1, unreadable: 0, notAsked: 0 };
 const READ: SpendRead = {
   windows: windows(300_000, 2_000_000, 12_000_000, 2),
+  coverage: {
+    ...COVERED,
+    why: '1 of 3 sessions are not read yet or cannot be read; their cost is not in these totals.',
+  },
   sessions: [
     { id: 'lead', status: 'read', windows: windows(200_000, 1_500_000, 9_000_000), total: fig(14_000_000) },
     { id: 'kid', status: 'read', windows: windows(100_000, 500_000, 3_000_000, 2), total: fig(1_000_000, 2) },
@@ -39,6 +48,7 @@ describe('a spend figure', () => {
     expect(spendCell(fig(1_200))).toBe('~$0.0012');
     expect(spendCell(fig(12_000_000))).toBe('~$12.00');
     expect(spendCell(fig(500_000, 3))).toBe('~$0.500*');
+    expect(spendCell(fig(500_000, 3), undefined, true)).toBe('~$0.500* (1 of 4 calls priced)');
   });
 });
 
@@ -49,7 +59,7 @@ describe('the spend lines of fy status <id>', () => {
       'spend (API-equivalent estimate at list prices, not a bill): 1h ~$0.200 · 24h ~$1.500 · 7d ~$9.000 · run so far ~$14.00',
     );
     expect(lines[1]).toBe('pack spend (it and 2 below it): 1h ~$0.300* · 24h ~$2.000* · 7d ~$12.00*');
-    expect(lines).toContain('* some calls had no price, so that figure is a floor');
+    expect(lines).toContain('* a floor: some calls had no price, or some sessions are not counted yet');
   });
 
   test('say why there is no number for a session not read yet, and print nothing for one it does not know', () => {
@@ -138,5 +148,41 @@ describe('the client reading spend', () => {
       }).spend('lead'),
     ).toBeUndefined();
     expect(await clientOf(async () => ({ nope: true })).spend('lead')).toBeUndefined();
+  });
+});
+
+describe('a figure that is not there is said, never printed as $0', () => {
+  const none = { usdMicros: 0, calls: 5, unpricedCalls: 5 };
+  const cold: SpendRead = {
+    windows: windows(0, 0, 0),
+    coverage: { sessions: 2, read: 0, pending: 2, unreadable: 0, notAsked: 0, why: 'Nothing could be stated yet.' },
+    sessions: [
+      { id: 'lead', status: 'pending', note: 'Not read yet: queued.', windows: windows(0, 0, 0), total: null },
+      { id: 'kid', status: 'pending', windows: windows(0, 0, 0), total: null },
+    ],
+  };
+
+  test('says not read yet for a pack when nothing has been read', () => {
+    expect(spendCell(fig(0), cold.coverage)).toBe('not read yet');
+    expect(statusSpendLines(cold, 'lead')).toEqual(['spend: not counted yet (Not read yet: queued.)']);
+  });
+
+  test('says unpriced, with how many calls, when calls ran and none had a price', () => {
+    const unpriced: SpendRead = {
+      windows: { '1h': none, '24h': none, '7d': none },
+      coverage: { ...COVERED, read: 3, pending: 0 },
+      sessions: [{ id: 'lead', status: 'read', windows: { '1h': none, '24h': none, '7d': none }, total: none }],
+    };
+    const lines = statusSpendLines(unpriced, 'lead').join('\n');
+    expect(lines).toContain('1h unpriced (5)');
+    expect(lines).toContain('run so far unpriced (5)');
+    expect(lines).not.toContain('~$0');
+    expect(lines).toContain('unpriced (n): n calls ran and none had a price');
+  });
+
+  test('marks the pack as a floor, and gives the coverage sentence, while a helper is not read', () => {
+    const pack = statusSpendLines({ ...READ, windows: windows(300_000, 2_000_000, 12_000_000) }, 'lead').join('\n');
+    expect(pack).toContain('pack spend (it and 2 below it): 1h ~$0.300* · 24h ~$2.000* · 7d ~$12.00*');
+    expect(pack).toContain('their cost is not in these totals');
   });
 });

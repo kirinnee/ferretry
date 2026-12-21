@@ -1,4 +1,5 @@
-import { type FerretFold, WINDOW_BUCKET_MS } from './fold-state.ts';
+import type { FerretFold } from './fold-state.ts';
+import { windowFloor } from './fold-state.ts';
 
 /** The rolling windows, shortest first. A window is "the last N" counted back from now, rounded out to whole 15-minute buckets. */
 const ROLLING_WINDOWS = [
@@ -15,27 +16,47 @@ export interface Rolled {
   unpricedCalls: number;
 }
 
-/**
- * Sums a fold's cost cells into each rolling window, by model. A cell is in a window when its 15-minute bucket starts at or
- * after the bucket that holds the window's start, so the edge is rounded OUT by up to one bucket (never in). Pure.
- */
-export function rollWindows(
+/** One cell of a fold's windows, its key taken apart: `<bucket start ms>|<login>|<model>` (a login holds no bar). */
+function cellOf(key: string): { bucket: number; login: string; model: string } {
+  const first = key.indexOf('|');
+  const second = key.indexOf('|', first + 1);
+  return { bucket: Number(key.slice(0, first)), login: key.slice(first + 1, second), model: key.slice(second + 1) };
+}
+
+/** Sums the cells in each rolling window under whatever `by` names (the model, or the login the call ran on). */
+function roll(
   windows: FerretFold['windows'],
   nowMs: number,
+  by: (cell: { login: string; model: string }) => string,
 ): Record<RollingKey, ReadonlyMap<string, Rolled>> {
   const out: Record<RollingKey, Map<string, Rolled>> = { '1h': new Map(), '24h': new Map(), '7d': new Map() };
   for (const [key, cell] of Object.entries(windows)) {
-    const split = key.indexOf('|');
-    const bucket = Number(key.slice(0, split));
-    const model = key.slice(split + 1);
-    for (const { key: name, ms } of ROLLING_WINDOWS) {
-      if (bucket < Math.floor((nowMs - ms) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS || bucket > nowMs) continue;
-      const total = out[name].get(model) ?? { usdMicros: 0, calls: 0, unpricedCalls: 0 };
+    const parts = cellOf(key);
+    const name = by(parts);
+    for (const { key: window, ms } of ROLLING_WINDOWS) {
+      if (parts.bucket < windowFloor(nowMs, ms) || parts.bucket > nowMs) continue;
+      const total = out[window].get(name) ?? { usdMicros: 0, calls: 0, unpricedCalls: 0 };
       total.usdMicros += cell.micros;
       total.calls += cell.calls;
       total.unpricedCalls += cell.unpricedCalls;
-      out[name].set(model, total);
+      out[window].set(name, total);
     }
   }
   return out;
 }
+
+/**
+ * Sums a fold's cost cells into each rolling window, by model. A cell is in a window when its 15-minute bucket starts at or
+ * after the bucket that holds the window's start (`windowFloor`, the rule the fold prunes with), so the edge is rounded OUT by
+ * up to one bucket (never in). Pure.
+ */
+export const rollWindows = (
+  windows: FerretFold['windows'],
+  nowMs: number,
+): Record<RollingKey, ReadonlyMap<string, Rolled>> => roll(windows, nowMs, cell => cell.model);
+
+/** The same windows by the login each call ran on (`''`: the history could not be read, so it is not guessed). */
+export const rollByLogin = (
+  windows: FerretFold['windows'],
+  nowMs: number,
+): Record<RollingKey, ReadonlyMap<string, Rolled>> => roll(windows, nowMs, cell => cell.login);

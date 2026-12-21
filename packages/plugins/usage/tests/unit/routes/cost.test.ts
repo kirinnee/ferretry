@@ -118,3 +118,80 @@ describe('GET /v1/usage/cost', () => {
     expect(asked[0]).toHaveLength(SPEND_LIMITS.kept);
   });
 });
+
+describe('the fleet cap applies after the scope, never before it', () => {
+  const crowd = (extra: FerretSummary[]) => [
+    ...Array.from({ length: SPEND_LIMITS.kept + 25 }, (_, index) => summary(`old${String(index)}`)),
+    ...extra,
+  ];
+  const fresh = (list: readonly FerretSummary[]) => {
+    const asked: string[][] = [];
+    const handler = costHandler(
+      { list: async () => list, mayTouch: () => true },
+      {
+        spend: sessions => (
+          asked.push([...sessions]),
+          new Map(
+            sessions.map(session => [
+              session,
+              {
+                status: 'read' as const,
+                turns: 1,
+                calls: 1,
+                inputTokens: 0,
+                cachedInputTokens: 0,
+                outputTokens: 0,
+                cost: { usdMicros: 6_000, unpricedCalls: 0 },
+              },
+            ]),
+          )
+        ),
+        windowsOf: () => ({ windows: fold.windows, truncated: false }),
+      },
+      () => T0 + 60_000,
+    );
+    return { handler, asked };
+  };
+
+  test('asks for a requested ferret that is newer than the first 2 000, and for its helper, and for nothing else', async () => {
+    // Arrange: 2 025 older ferrets, then the one the card is open on (and its helper), registered last.
+    const { handler, asked } = fresh(crowd([summary('target'), summary('target-helper', 'target')]));
+
+    // Act
+    const body = LiveCostSchema.parse(JSON.parse((await handler(callOf({ under: 'target' }))).body));
+
+    // Assert
+    expect(asked[0]?.sort()).toEqual(['target', 'target-helper']);
+    expect(body.sessions.map(row => String(row.id))).toEqual(['target', 'target-helper']);
+    expect(body.coverage.notAsked).toBe(0);
+    expect(body.windows['1h'].calls).toBe(2);
+  });
+
+  test('asks for no more than it keeps, and says how many in scope it could not ask for', async () => {
+    // Arrange: no scope, so the cap does apply — the root asked for must still be inside it.
+    const { handler, asked } = fresh(crowd([summary('target')]));
+
+    // Act
+    const body = LiveCostSchema.parse(JSON.parse((await handler(callOf({}))).body));
+
+    // Assert: input truncation (not asked) is reported apart from display truncation (not listed)
+    expect(asked[0]).toHaveLength(SPEND_LIMITS.kept);
+    expect(body.coverage.notAsked).toBe(26);
+    expect(body.coverage.why).toContain('26');
+    expect(body.coverage.omitted).toBe(SPEND_LIMITS.kept - 500);
+  });
+
+  test('keeps the requested root among the listed rows even when it is the quietest of a large pack', async () => {
+    // Arrange: a lead with 600 helpers that all cost the same as it does; the root must still be listed first.
+    const helpers = Array.from({ length: 600 }, (_, index) => summary(`h${String(index)}`, 'target'));
+    const { handler } = fresh([summary('target'), ...helpers]);
+
+    // Act
+    const body = LiveCostSchema.parse(JSON.parse((await handler(callOf({ under: 'target' }))).body));
+
+    // Assert
+    expect(String(body.sessions[0]?.id)).toBe('target');
+    expect(body.sessions).toHaveLength(500);
+    expect(body.coverage.omitted).toBe(101);
+  });
+});

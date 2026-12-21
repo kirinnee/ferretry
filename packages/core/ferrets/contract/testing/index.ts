@@ -76,6 +76,7 @@ import {
 import type {
   AutoResumeReport,
   FerretIngestEvidence,
+  FerretMoveRecord,
   FerretPaneLimit,
   FerretRuntimeRecord,
   FerretRuntimeRename,
@@ -1262,6 +1263,7 @@ export class FakeFerrets implements FerretsApi {
   }
   readonly #unreadable = new Set<FerretId>();
   readonly #evidence = new Map<FerretId, FerretIngestEvidence>();
+  readonly #moves = new Map<FerretId, readonly FerretMoveRecord[]>();
   /** TEST ONLY: what one ferret's own documents say for the insights index (its selected model, its send counter). */
   setIngestEvidence(ferret: FerretId, evidence: Partial<FerretIngestEvidence>): void {
     this.#evidence.set(ferret, {
@@ -1276,6 +1278,14 @@ export class FakeFerrets implements FerretsApi {
   }
   async ingestEvidence(ferret: FerretId): Promise<FerretIngestEvidence | undefined> {
     return this.#evidence.get(ferret);
+  }
+  /** TEST ONLY: the moves one ferret's session document records, oldest first. */
+  setMoveHistory(ferret: FerretId, moves: readonly FerretMoveRecord[]): void {
+    this.#moves.set(ferret, moves);
+  }
+  async moveHistory(ferret: FerretId): Promise<readonly FerretMoveRecord[] | undefined> {
+    if (!this.#ferrets.has(ferret) || this.#unreadable.has(ferret)) return undefined;
+    return this.#moves.get(ferret) ?? [];
   }
   async turnUsage(ferret: FerretId, since?: Instant): Promise<readonly TurnUsage[] | undefined> {
     if (!this.#ferrets.has(ferret) || this.#unreadable.has(ferret)) return undefined;

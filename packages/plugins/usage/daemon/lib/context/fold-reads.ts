@@ -2,7 +2,14 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
 import type { Result } from '@ferretry/std';
 import type { AnalyticsPricingRate, ContextMember } from '../../../contract/index.ts';
-import { emptyFold, type FerretFold, type FoldSnapshot, hasIncompleteUsage, snapshotFold } from './fold-state.ts';
+import {
+  emptyFold,
+  type FerretFold,
+  type FoldSnapshot,
+  hasIncompleteUsage,
+  type LoginTimeline,
+  snapshotFold,
+} from './fold-state.ts';
 import { foldEvents } from './turn-fold.ts';
 
 /** The one bounded, disposable in-memory cache shared by both consumers. */
@@ -20,9 +27,34 @@ export interface FoldReadsDeps {
     options: ContextEventsOptions,
   ) => Promise<Result<ContextEventPage, ConversationRefusal>>;
   readonly store: FoldStore;
+  /**
+   * Who the ferret ran on, and when it moved (`undefined`: the history could not be read). Absent means no attribution is
+   * offered at all: every call is then booked to the unknown login.
+   */
+  readonly logins?: (ferret: FerretId) => Promise<LoginTimeline | undefined>;
   readonly nowMs: () => number;
   readonly yieldToLoop: () => Promise<void>;
   readonly pageBytes: number;
+}
+
+type Attribution = NonNullable<FerretFold['attributedWith']>;
+const attributionOf = (timeline: LoginTimeline | undefined): Attribution => ({
+  first: timeline?.first,
+  moves: timeline?.moves.length ?? 0,
+  known: timeline !== undefined,
+});
+
+/**
+ * Whether what a fold already counted was booked to logins that the history now says are wrong: it was booked without a
+ * history and there is one now (or the other way round), its first login changed, a move vanished, or a move it had not seen
+ * falls at or before the newest call it holds. A move later than every call it holds changes nothing already counted.
+ */
+function bookedWrongly(fold: FerretFold, timeline: LoginTimeline | undefined): boolean {
+  const before = fold.attributedWith;
+  if (before === undefined) return false;
+  const now = attributionOf(timeline);
+  if (before.known !== now.known || before.first !== now.first || now.moves < before.moves) return true;
+  return (timeline?.moves ?? []).slice(before.moves).some(move => move.at <= (fold.lastAt ?? Number.POSITIVE_INFINITY));
 }
 
 const refusalSentence = (refusal: ConversationRefusal): string => {
@@ -124,6 +156,12 @@ export class FoldReads {
   ): Promise<MutableRead> {
     if (fresh) this.forget(ferret);
     let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
+    const timeline = await this.deps.logins?.(ferret).catch(() => undefined);
+    if (fold.offset > 0 && bookedWrongly(fold, timeline)) {
+      // Its calls were booked to the wrong logins: read the transcript again from the start, with the history now known.
+      this.deps.store.remove?.(ferret);
+      fold = emptyFold();
+    }
     const stalledAt = this.#stalled.get(ferret);
     const backoff = !fresh && stalledAt !== undefined && this.deps.nowMs() - stalledAt.at < STALLED_RETRY_MS;
     const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
@@ -180,7 +218,8 @@ export class FoldReads {
       fold.spendFromOffset = read.spendFromOffset;
       fold.ownerCreatedAt = read.ownerCreatedAt;
       fold.incompleteUsage ||= read.incompleteUsage === true;
-      foldEvents(fold, read.events, catalog);
+      fold.attributedWith = attributionOf(timeline);
+      foldEvents(fold, read.events, catalog, timeline);
       const moved = read.end - read.from;
       budget.bytes -= moved;
       progressed ||= moved > 0;

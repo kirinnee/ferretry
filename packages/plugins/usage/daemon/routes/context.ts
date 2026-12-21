@@ -49,7 +49,7 @@ export function contextHandler(
  */
 export function buildContext(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'moveHistory'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
 }): {
@@ -68,11 +68,23 @@ export function buildContext(deps: {
       throw new ApiError(503, 'Conversation offers no per-turn transcript read on this daemon.', 'plugin_unavailable');
     return await conversation.events(ferret, options);
   };
+  // Who each call ran on: the login the ferret started on, then each move (Ferrets' `moveHistory`). A Ferrets that keeps no
+  // history reads as a ferret that never moved; one that cannot read it books its calls to an explicit unknown login.
+  const logins: NonNullable<FoldReadsDeps['logins']> = async ferret => {
+    const moves = ferrets.moveHistory === undefined ? [] : await ferrets.moveHistory(ferret);
+    if (moves === undefined) return undefined;
+    const first = moves[0]?.from ?? (await ferrets.get(ferret))?.login;
+    return {
+      first,
+      moves: moves.map(move => ({ at: Date.parse(move.at), to: move.to })).filter(move => Number.isFinite(move.at)),
+    };
+  };
   // ONE reader of folds for the view of every caller and for the background reader of session spend: one fold per
   // ferret, so the two can only ever show the same number.
   const reads = new FoldReads({
     events,
     store,
+    logins,
     nowMs,
     yieldToLoop,
     pageBytes: CONTEXT_LIMITS.pageBytes,

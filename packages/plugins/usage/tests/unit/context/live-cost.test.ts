@@ -15,12 +15,13 @@ const ferret = (name: string, extra: Partial<FerretSummary> = {}): FerretSummary
   ({ id: id(name), name: `${name}-name`, state: 'working', login: 'login-a', ...extra }) as unknown as FerretSummary;
 
 /** A fold whose calls ran at the given seconds before NOW. */
-const foldOf = (agoSeconds: readonly number[], model = 'sonnet-x'): FerretFold => {
+const foldOf = (agoSeconds: readonly number[], model = 'sonnet-x', login = 'login-a'): FerretFold => {
   const fold = emptyFold();
   foldEvents(
     fold,
     agoSeconds.map((ago, index) => usage(10 * HOUR - ago, { messageId: `m${String(index)}`, model })),
     CATALOG,
+    { first: login, moves: [] },
   );
   return fold;
 };
@@ -57,8 +58,8 @@ describe('the rolling cost of live sessions', () => {
   ];
   const folds = {
     lead: foldOf([60]),
-    'helper-1': foldOf([30 * 60, 5 * HOUR]),
-    grand: foldOf([20], 'opus-x'),
+    'helper-1': foldOf([30 * 60, 5 * HOUR], 'sonnet-x', 'login-b'),
+    grand: foldOf([20], 'opus-x', 'login-b'),
     other: foldOf([2 * HOUR]),
   };
 
@@ -183,5 +184,30 @@ describe('the rolling cost of live sessions', () => {
 
     // Assert
     expect(cost.coverage.why).toContain('week');
+  });
+
+  test('says nothing could be stated when no session has been read, and carries each run’s call count', () => {
+    // Act
+    const cold = buildLiveCost({ ...input([ferret('a'), ferret('b')], {}), spend: new Map() });
+    const warm = buildLiveCost(input([ferret('a')], { a: foldOf([60, 120]) }));
+
+    // Assert
+    expect(cold.coverage).toMatchObject({ sessions: 2, read: 0, pending: 2, notAsked: 0 });
+    expect(cold.coverage.why).toContain('Nothing could be stated yet');
+    expect(warm.sessions[0]?.total).toEqual({ usdMicros: 2 * CALL, calls: 2, unpricedCalls: 0 });
+  });
+
+  test('counts the sessions in scope it was not allowed to ask for, apart from the ones it did not list', () => {
+    // Act
+    const many = Array.from({ length: 5 }, (_, index) => ferret(`s${String(index)}`));
+    const cost = buildLiveCost({
+      ...input(many, Object.fromEntries(many.map(f => [f.id as string, foldOf([60])]))),
+      askLimit: 3,
+    });
+
+    // Assert
+    expect(cost.sessions).toHaveLength(3);
+    expect(cost.coverage).toMatchObject({ sessions: 3, notAsked: 2, omitted: 0 });
+    expect(cost.coverage.why).toContain('2 more sessions in scope were not asked for');
   });
 });

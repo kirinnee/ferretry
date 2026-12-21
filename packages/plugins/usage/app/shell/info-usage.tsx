@@ -12,7 +12,7 @@ import { useFerretWorkspace, useOptionalRouter } from '@ferretry/app';
 import { Loading, RouteLink } from '@ferretry/app/ui';
 import { type FerretLiveRead, FerretLiveReadSchema } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
-import type { AnalyticsRawSession } from '../../contract/index.ts';
+import { type AnalyticsRawSession, figureKind, sessionsMissing } from '../../contract/index.ts';
 import { fetchSessionAnalytics } from '../features/analytics/analytics-api.ts';
 import { costGapReason } from '../features/analytics/analytics-cost-gaps.ts';
 import { formatTokens, formatUsd } from '../features/analytics/analytics-overview.ts';
@@ -185,10 +185,16 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
         </Row>
       </>
     );
-  const isFloor = [...Object.values(own.windows), ...Object.values(cost.windows)].some(
-    figure => figure.unpricedCalls > 0,
-  );
-  const floor = isFloor ? 'Some calls had no price, so a figure marked * is a floor.' : cost.note;
+  const shown = [
+    ...Object.values(own.windows),
+    ...Object.values(cost.windows),
+    ...(own.total === null ? [] : [own.total]),
+  ];
+  const kinds = new Set(shown.map(figureKind));
+  const isFloor = kinds.has('floor') || sessionsMissing(cost.coverage) > 0;
+  const floor = isFloor
+    ? 'Some calls had no price or some sessions are not counted yet, so a figure marked * is a floor.'
+    : cost.note;
   const pack = cost.sessions.length > 1 ? cost.windows : null;
   return (
     <>
@@ -201,12 +207,12 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
         ] as const
       ).map(([label, key]) => (
         <Row key={key} label={label} hint={floor}>
-          <span className="mono tabular-nums">{spendText(own.windows[key])}</span>
+          <span className="mono tabular-nums">{spendText(own.windows[key], undefined, true)}</span>
         </Row>
       ))}
       {own.total === null ? null : (
         <Row label="Run so far" hint={floor}>
-          <span className="mono tabular-nums">{spendText(own.total)}</span>
+          <span className="mono tabular-nums">{spendText(own.total, undefined, true)}</span>
         </Row>
       )}
       {pack === null ? null : (
@@ -214,12 +220,19 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
           label="With helpers"
           hint={`${cost.note} Last day, this ferret and ${String(cost.sessions.length - 1)} below it.`}
         >
-          <span className="mono tabular-nums">{spendText(pack['24h'])}</span>
+          <span className="mono tabular-nums">{spendText(pack['24h'], cost.coverage)}</span>
           <Muted>last day</Muted>
         </Row>
       )}
       {isFloor ? (
-        <p className="m-0 text-meta text-muted">* some calls had no price, so that figure is a floor.</p>
+        <p className="m-0 text-meta text-muted">
+          * a floor: some calls had no price, or some sessions are not counted yet.
+        </p>
+      ) : null}
+      {kinds.has('unpriced') ? (
+        <p className="m-0 text-meta text-muted">
+          Unpriced: calls ran and none had a price in the catalog, so there is no figure, and it is not zero.
+        </p>
       ) : null}
       {cost.coverage.why === undefined ? null : <p className="m-0 text-meta text-muted">{cost.coverage.why}</p>}
     </>

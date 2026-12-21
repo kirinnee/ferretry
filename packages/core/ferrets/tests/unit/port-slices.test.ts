@@ -26,6 +26,7 @@ import type {
   FerretFolderListing,
   FerretHarness,
   FerretIngestEvidence,
+  FerretMoveRecord,
   FerretPaneLimit,
   FerretPrompt,
   FerretRuntimeRecord,
@@ -105,6 +106,7 @@ interface FerretsApiAtBase {
   lastAutoResume?(): Promise<AutoResumeReport | null>;
   displayModel?(ferret: FerretId): Promise<string | undefined>;
   ingestEvidence?(ferret: FerretId): Promise<FerretIngestEvidence | undefined>;
+  moveHistory?(ferret: FerretId): Promise<readonly FerretMoveRecord[] | undefined>;
   turnUsage(ferret: FerretId, since?: Instant): Promise<readonly TurnUsage[] | undefined>;
   harness?(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined>;
   turns?(ferret: FerretId, caller?: FerretId): Promise<FerretTurns | undefined>;
