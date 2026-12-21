@@ -1,5 +1,6 @@
 import { isRecordedHarnessKey, type LaunchPart, type LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import type { SharedTree } from '@ferretry/kernel/contract';
+import type { LaunchTools } from './service.ts';
 import { type ToolWrapper, wrapperInstruction } from './shims.ts';
 
 const PLUGIN = 'tools';
@@ -37,13 +38,8 @@ export function toolWrapperParts(folder: string, wrappers: readonly ToolWrapper[
 }
 
 export interface ToolLaunchDeps {
-  /** The tools a ferret working in this folder starts with (its project's installs). */
-  readonly toolsFor: (folder: string) => Promise<readonly string[]>;
-  readonly tree: (tool: string, folder: string) => Promise<SharedTree | undefined>;
-  /** The wrappers for this folder's project, or `undefined` when it is in none. */
-  readonly wrappersFor: (
-    folder: string,
-  ) => Promise<{ readonly project: string; readonly wrappers: readonly ToolWrapper[] } | undefined>;
+  /** What this folder's project gives a launch, from ONE snapshot (its tools, their skills and wrappers), or `undefined` outside every project. */
+  readonly launchFor: (folder: string) => Promise<LaunchTools | undefined>;
   /** Writes exactly these wrappers into the project's folder and answers it. */
   readonly publish: (project: string, wrappers: readonly ToolWrapper[]) => Promise<string>;
   readonly warn: (sentence: string) => void;
@@ -52,16 +48,16 @@ export interface ToolLaunchDeps {
 /**
  * The `launch.parts` source: an ADDITION to a launch, never a condition of it. A store that cannot hand a skill over, or a
  * folder that cannot take the wrappers, starts the ferret without them and says so once, in words that carry no path or value.
+ * The project is asked ONCE: the skills, the wrappers and the folder they are published to are one answer.
  */
 export function toolLaunchSource(deps: ToolLaunchDeps): LaunchPartSource {
   return {
     parts: async spec => {
       try {
-        const skills = await toolSkillParts(spec.harness, await deps.toolsFor(spec.folder), tool =>
-          deps.tree(tool, spec.folder),
-        );
-        const found = await deps.wrappersFor(spec.folder);
-        if (found === undefined || found.wrappers.length === 0) return skills;
+        const found = await deps.launchFor(spec.folder);
+        if (found === undefined) return [];
+        const skills = await toolSkillParts(spec.harness, found.tools, found.tree);
+        if (found.wrappers.length === 0) return skills;
         return [...skills, ...toolWrapperParts(await deps.publish(found.project, found.wrappers), found.wrappers)];
       } catch (error) {
         deps.warn(
