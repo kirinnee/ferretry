@@ -97,7 +97,7 @@ export function OwnerReveal({ title, reveal }: { readonly title: string; readonl
             hidden={!visible}
             readOnly
             aria-label="Revealed value"
-            autoComplete="off"
+            autoComplete="current-password"
             spellCheck={false}
             className="mono min-h-[6rem] w-full resize-none rounded-control border border-border bg-surface p-3 text-ui text-fg"
           />

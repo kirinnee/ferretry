@@ -43,6 +43,7 @@ test('the value is fetched only after confirmation and Copy only on a tap; Hide 
   await interact(() => button('Confirm').click());
   expect(reads).toBe(1);
   expect(box().value).toBe('synthetic-private-value');
+  expect(box().autocomplete).toBe('current-password');
   expect(box().outerHTML).not.toContain('synthetic-private-value');
   expect(copied).toEqual([]);
   await interact(() => button('Copy').click());
