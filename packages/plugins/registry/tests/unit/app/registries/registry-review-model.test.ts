@@ -61,6 +61,15 @@ describe('markers', () => {
 });
 
 describe('reviewRows', () => {
+  it('counts content lines without adding a line for the closing newline', () => {
+    for (const [text, lines] of [
+      ['one\n', 1],
+      ['one\ntwo\n', 2],
+      ['one\n\n', 2],
+      ['', 0],
+    ] as const)
+      should(reviewRows([{ label: 'Skill file SKILL.md', text, document: true }])[0]).containEql({ lines });
+  });
   it('turns skill files into file rows and the rest into lines', () => {
     const rows = reviewRows([
       { label: 'Skill file SKILL.md', text: 'one\ntwo', document: true },

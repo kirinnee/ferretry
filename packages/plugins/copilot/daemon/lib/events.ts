@@ -11,13 +11,13 @@ import { z } from 'zod';
  */
 const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
 const count = z.number().finite().nonnegative();
-const line = z.object({
+export const EventLineSchema = z.object({
   id: z.string().min(1),
   type: z.string().min(1),
   timestamp: z.string().refine(value => Number.isFinite(Date.parse(value))),
   data: z.record(z.string(), z.unknown()).default({}),
 });
-type EventLine = z.infer<typeof line>;
+export type EventLine = z.infer<typeof EventLineSchema>;
 
 /** The events of one file, in order. A line that is not a complete, well-shaped event is left out. */
 export function decodeEvents(source: string): readonly EventLine[] {
@@ -31,7 +31,7 @@ export function decodeEvents(source: string): readonly EventLine[] {
     } catch {
       continue;
     }
-    const parsed = line.safeParse(json);
+    const parsed = EventLineSchema.safeParse(json);
     if (!parsed.success || seen.has(parsed.data.id)) continue;
     seen.add(parsed.data.id);
     events.push(parsed.data);
@@ -105,7 +105,7 @@ const usageRecord = (event: EventLine): Record<string, unknown> | undefined => {
 };
 
 /** One event as a model call's figures, or `undefined` when it is not a usage event or its figures are not well-formed. */
-const reported = (event: EventLine): Omit<TurnUsage, 'turn'> | undefined => {
+export const reported = (event: EventLine): Omit<TurnUsage, 'turn'> | undefined => {
   const data =
     event.type === 'assistant.usage'
       ? event.data

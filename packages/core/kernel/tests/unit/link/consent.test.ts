@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { type ConsentPlaces, type ConsentStore, hostOffer } from '../../../host/link/lib/consent.ts';
+import {
+  allowedFolder,
+  type ConsentPlaces,
+  type ConsentStore,
+  hostOffer,
+  stopOrders,
+} from '../../../host/link/lib/consent.ts';
 import { runTailsConsent, type TailsConsentPorts } from '../../../host/link/lib/tails-consent.ts';
 
 const FORBIDDEN = ['/home/box/.ferretry', '/home/box/.claude'];
@@ -9,6 +15,8 @@ const DAEMON = 'daemon-one';
 function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', '/srv/work']) {
   const there = new Set([...folders, ...FORBIDDEN]);
   const links = new Map<string, string>();
+  /** Set to put another folder at a path. */
+  const identities = new Map<string, string>();
   let text: string | undefined;
   let unsafe: string | undefined;
   const said: string[] = [];
@@ -46,6 +54,7 @@ function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', 
       const real = links.get(path) ?? path;
       return there.has(real) ? real : undefined;
     },
+    identity: async path => (there.has(path) ? (identities.get(path) ?? `id:${path}`) : undefined),
     forbidden: [...FORBIDDEN, '/home/box/.codex'],
   };
   const ports = (...args: string[]): TailsConsentPorts => ({
@@ -68,6 +77,7 @@ function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', 
     places,
     there,
     links,
+    identities,
     said,
     text: () => text,
     put: (next: string) => {
@@ -169,7 +179,7 @@ describe('allowing a folder on a linked machine', () => {
     await disk.run(...allow('/srv/work'));
     disk.places.forbidden.push('/srv/work/.claude');
     expect((await disk.offer()).folders).toEqual([]);
-    expect((await disk.run('allowed')).said).toContain('moved or gone');
+    expect((await disk.run('allowed')).said).toContain('moved, replaced or gone');
   });
 
   test('refuses a harness this host cannot run, a name that reads as anything else, and a name already used', async () => {
@@ -212,7 +222,7 @@ describe('taking a folder back', () => {
     await disk.run(...allow('/home/box/work'));
     disk.there.delete('/home/box/work');
     expect((await disk.offer()).folders).toEqual([]);
-    expect((await disk.run('allowed')).said).toContain('moved or gone');
+    expect((await disk.run('allowed')).said).toContain('moved, replaced or gone');
     expect((await disk.run('deny', '/home/box/work')).code).toBe(0);
   });
 
@@ -400,5 +410,89 @@ describe('words the commands do not take', () => {
     expect(done.code).toBe(64);
     expect(done.said).toContain('Usage: fyd tails allow');
     expect(disk.text()).toBeUndefined();
+  });
+});
+
+describe('the folder a start is checked against', () => {
+  const look = async (disk: ReturnType<typeof box>, name = 'work') =>
+    await allowedFolder(disk.store, disk.places, DAEMON, name);
+
+  test('is the one allowed, as it is now', async () => {
+    const disk = box();
+    await disk.run(...allow('/srv/work', '--auto'));
+    expect(await look(disk)).toEqual({
+      path: '/srv/work',
+      identity: 'id:/srv/work',
+      harness: ['claude-code'],
+      auto: true,
+    });
+  });
+
+  test('is refused once another folder is at its path, though the path is the same; allowing it again takes it', async () => {
+    const disk = box();
+    await disk.run(...allow('/srv/work'));
+    disk.identities.set('/srv/work', 'another');
+    expect(await look(disk)).toEqual({
+      refused: 'work is not the folder that was allowed: allow it again on that machine',
+    });
+    expect((await disk.offer()).folders).toEqual([]);
+    await disk.run(...allow('/srv/work'));
+    expect(await look(disk)).toMatchObject({ identity: 'another' });
+  });
+
+  test('is refused for a list written before folders were told apart', async () => {
+    const disk = box();
+    disk.put(
+      JSON.stringify({
+        version: 1,
+        daemonId: DAEMON,
+        folders: [{ name: 'work', path: '/srv/work', harness: ['claude-code'], auto: false }],
+      }),
+    );
+    expect(await look(disk)).toMatchObject({ refused: expect.stringContaining('allow it again') });
+  });
+
+  test('is refused by a name never allowed, a list that cannot be trusted and a list for another daemon', async () => {
+    const disk = box();
+    expect(await look(disk, 'nothing')).toEqual({ refused: 'no folder named nothing is allowed on that machine' });
+    await disk.run(...allow('/srv/work'));
+    expect(await allowedFolder(disk.store, disk.places, 'daemon-two', 'work')).toMatchObject({
+      refused: expect.stringContaining('another daemon'),
+    });
+    disk.distrust('allow.json is not private');
+    expect(await look(disk)).toEqual({ refused: 'allow.json is not private' });
+  });
+});
+
+describe('`deny --stop`', () => {
+  const orders = async (disk: ReturnType<typeof box>) => await stopOrders(disk.store, DAEMON);
+
+  test('takes the folder back and asks for its ferrets to be stopped; a plain deny asks for nothing', async () => {
+    const disk = box();
+    await disk.run(...allow('/srv/work'));
+    await disk.run(...allow('/home/box/work', '--name', 'second'));
+    expect((await disk.run('deny', 'second')).said).toContain('keep running: add --stop');
+    expect(await orders(disk)).toEqual([]);
+    expect((await disk.run('deny', 'work', '--stop')).said).toContain('are stopped by the linked host');
+    expect(await orders(disk)).toEqual(['work']);
+  });
+
+  test('works after a plain deny, is asked once however often it is typed, and allowing the name again takes it out', async () => {
+    const disk = box();
+    await disk.run(...allow('/srv/work'));
+    await disk.run('deny', 'work');
+    for (let times = 0; times < 2; times += 1) expect((await disk.run('deny', 'work', '--stop')).code).toBe(0);
+    expect(await orders(disk)).toEqual(['work']);
+    await disk.run(...allow('/srv/work'));
+    expect(await orders(disk)).toEqual([]);
+  });
+
+  test('refuses a word that names no folder and could not, and a list that cannot be read asks nothing', async () => {
+    const disk = box();
+    expect((await disk.run('deny', 'Not A Name', '--stop')).code).toBe(64);
+    await disk.run(...allow('/srv/work'));
+    await disk.run('deny', 'work', '--stop');
+    disk.distrust('allow.json is not private');
+    expect(await orders(disk)).toEqual([]);
   });
 });

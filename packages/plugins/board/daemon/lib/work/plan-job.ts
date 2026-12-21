@@ -82,6 +82,7 @@ const followed = (first: JobReport, second: JobReport): JobReport => ({
 const merged = (first: DispatchReport, second: DispatchReport): DispatchReport => ({
   ...(second.held === undefined ? (first.held === undefined ? {} : { held: first.held }) : { held: second.held }),
   started: [...first.started, ...second.started],
+  continued: [...first.continued, ...second.continued],
   resumed: [...first.resumed, ...second.resumed],
   ordered: [...first.ordered, ...second.ordered],
   stopped: [...first.stopped, ...second.stopped],

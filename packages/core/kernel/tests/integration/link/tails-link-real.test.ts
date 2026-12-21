@@ -89,6 +89,12 @@ describe('the real ports of `fyd tails link`', () => {
     expect(ports.build).toMatch(/^[0-9a-f]{64}$/u);
   });
 
+  test('read consent under FY_HOME at each call: nothing allowed yet is a refusal, and nothing to stop', async () => {
+    const consent = realTailsLinkPorts([], REGISTRY).consent;
+    expect(await consent?.folder('daemon-one', 'work')).toEqual({ refused: expect.any(String) });
+    expect(await consent?.stops('daemon-one')).toEqual([]);
+  });
+
   test('dial reaches a daemon that answers and says nothing when none does; say writes to stderr; a signal stops the host', async () => {
     // Arrange
     const server = Bun.serve({

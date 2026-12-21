@@ -23,22 +23,22 @@ export async function buildAhead(deps: BuildAheadDeps): Promise<void> {
   const wanted: ToolFlake[] = [];
   // A package that cannot be read says nothing about what its programs are for, so then nothing is let go.
   let whole = true;
-  for (const tool of new Set(installed.map(([tool]) => tool))) {
+  const prepared = new Set<string>();
+  for (const [tool, entry] of installed) {
     try {
-      const found = await deps.packages.read(tool);
+      const found = await deps.packages.read(tool, entry.packageRevision);
       if (found === undefined) {
         whole = false;
         continue;
       }
       // Each project's own flake, and the one an undo would go back to. `prepare` builds one flake once.
-      const flakes = installed
-        .filter(([name]) => name === tool)
-        .flatMap(([, entry]) => {
-          const { current, before } = projectFlakes(found.package, entry);
-          return before === undefined ? [current] : [current, before];
-        });
+      const { current, before } = projectFlakes(found.package, entry);
+      const flakes = before === undefined ? [current] : [current, before];
       // Projects that run the same flake start it once.
-      for (const flake of new Map(flakes.map(one => [`${one.ref}\0${one.lock}`, one])).values()) {
+      for (const flake of flakes) {
+        const key = `${flake.ref}\0${flake.lock}\0${binOf(found.package)}`;
+        if (prepared.has(key)) continue;
+        prepared.add(key);
         wanted.push(flake);
         deps.programs.prepare(flake, binOf(found.package));
       }

@@ -3,7 +3,7 @@ import type { Clock, SocketDownstream } from '@ferretry/kernel/contract';
 import type { ReplySpeakerApi, SpeakerEmbedder, VoiceEngineApi } from '../../../contract/index.ts';
 import type { AnnouncedPart } from './announce.ts';
 import type { ContextPart } from './correct.ts';
-import type { SendMessage } from './deliver.ts';
+import type { SendMessage } from './send-now.ts';
 import type { KeptEntry } from './kept.ts';
 import type { KeywordPort } from './keyword-spotter.ts';
 import type { CodecPort } from './opus.ts';

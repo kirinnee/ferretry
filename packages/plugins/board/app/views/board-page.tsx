@@ -69,6 +69,11 @@ export interface BoardPageProps {
    * "All tasks" to widen it; a ferret or "All cards" choice in the URL always wins.
    */
   readonly origin?: FerretScope | null;
+  /**
+   * The project this page is pinned to (a project's own Board tab). Its query names that project from the first render and
+   * whatever the address says, no project picker or "only this project" control is drawn, and "Clear" keeps it.
+   */
+  readonly pinProject?: BoardProjectId | null;
 }
 
 const NO_MACHINES: readonly BoardMachine[] = [];
@@ -120,17 +125,19 @@ export function BoardPage({
   openCard: openTask = null,
   phone = false,
   origin = null,
+  pinProject = null,
 }: BoardPageProps) {
   const params = useMemo(() => new URLSearchParams(search), [search]);
   // The ferret the page opens on: the chat's, unless the URL names a ferret or asked for every task.
   const scopeFerret = origin?.ferret ?? null;
   const defaultScoped = scopeFerret !== null && params.get('cards') !== 'all' && params.get('ferret') === null;
   const filterSearch = useMemo(() => {
-    if (!defaultScoped) return search;
+    if (!defaultScoped && pinProject === null) return search;
     const next = new URLSearchParams(search);
-    next.set('ferret', scopeFerret);
+    if (defaultScoped) next.set('ferret', scopeFerret);
+    if (pinProject !== null) next.set('project', pinProject);
     return next.toString();
-  }, [defaultScoped, scopeFerret, search]);
+  }, [defaultScoped, pinProject, scopeFerret, search]);
   const view = parseBoardView(params.get('view'));
   const window = parseSummaryWindow(params.get('window'));
   const archive = view === 'archive';
@@ -340,9 +347,13 @@ export function BoardPage({
     };
   }, [highlight, model]);
 
-  const projectFocus = useMemo<BoardProjectFocus>(
-    () => ({ projectId: filters.project, onFocus: project => setFilters({ ...filters, project }) }),
-    [filters, setFilters],
+  // Pinned to a project, nothing on the page can widen or move it: no "only this project" control is drawn.
+  const projectFocus = useMemo<BoardProjectFocus | undefined>(
+    () =>
+      pinProject === null
+        ? { projectId: filters.project, onFocus: project => setFilters({ ...filters, project }) }
+        : undefined,
+    [filters, pinProject, setFilters],
   );
   const hideClosed = filters.state === 'open';
   // Every board read is a Work board (the nine lanes): its last lane is Done, and the header says so.
@@ -381,6 +392,7 @@ export function BoardPage({
             choices={choices}
             filters={filters}
             onChange={next => setFilters(next)}
+            pinnedProject={pinProject}
             quietFerret={scopeFerret}
             splitsAgents={model.splitsAgents}
           />
@@ -408,6 +420,7 @@ export function BoardPage({
             defaultOpen={false}
             filters={filters}
             onChange={next => setFilters(next)}
+            pinnedProject={pinProject}
             quietFerret={scopeFerret}
             splitsAgents={model.splitsAgents}
           />

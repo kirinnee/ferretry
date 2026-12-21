@@ -28,6 +28,7 @@ import {
   NO_ISSUES,
   notListedWords,
 } from './model.ts';
+import { landOnIssues } from '../list/list-url.ts';
 import { useIssues } from './use-issues.ts';
 
 interface Shared {
@@ -169,7 +170,12 @@ export function IssuesSection({ client, ...shared }: IssuesSectionProps) {
     );
   if (reading.answer.repos.length === 0) return null;
   return (
-    <section aria-label="Issues" className="grid grid-cols-[minmax(0,1fr)] gap-xs" data-issues={shared.project}>
+    <section
+      aria-label="Issues"
+      className="grid grid-cols-[minmax(0,1fr)] gap-xs"
+      data-issues={shared.project}
+      ref={landOnIssues}
+    >
       <h3 className="m-0 text-ui font-semibold text-fg">Issues</h3>
       {reading.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">

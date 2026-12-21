@@ -187,4 +187,37 @@ describe('VersionedObjects', () => {
     expect(objects.head('t:b')).toBeDefined();
     expect(objects.has('t:b')).toBe(true);
   });
+
+  test('resync gives a follower a record that is not the next version (so it is answered with a reset), moved or not, and a resumer none it can use', () => {
+    const { documents, objects } = world();
+    documents.set('t:a', { n: 1 });
+    const first = must(objects.head('t:a'));
+    const heard: SyncRecord[] = [];
+    objects.follow('t:a', record => heard.push(record));
+    objects.resync('t:a');
+    expect(heard).toHaveLength(1);
+    expect(must(heard[0]).version).toEqual({ epoch: 7, seq: first.seq + 2 });
+    expect(must(heard[0]).change).toEqual({ op: 'patch', patch: [{ op: 'add', path: '', value: { n: 1 } }] });
+    // A device resuming from before the burned version cannot be handed records: the engine answers it with a reset.
+    expect(objects.since('t:a', first, 10)).toBeUndefined();
+    expect(objects.snapshot('t:a', 1000)).toEqual({ version: must(objects.head('t:a')), page: { n: 1 }, more: false });
+    // The document moved as well: the one record carries the new document.
+    documents.set('t:a', { n: 2 });
+    objects.resync('t:a');
+    expect(must(heard[1]).change).toEqual({ op: 'patch', patch: [{ op: 'add', path: '', value: { n: 2 } }] });
+  });
+
+  test('resync of a document that is gone forgets it, and of one nobody holds does nothing', () => {
+    const { documents, objects } = world();
+    objects.resync('t:none');
+    expect(objects.has('t:none')).toBe(false);
+    documents.set('t:a', { n: 1 });
+    objects.head('t:a');
+    const heard: SyncRecord[] = [];
+    objects.follow('t:a', record => heard.push(record));
+    documents.delete('t:a');
+    objects.resync('t:a');
+    expect(objects.has('t:a')).toBe(false);
+    expect(must(heard[0]).change).toEqual({ op: 'patch', patch: [{ op: 'remove', path: '' }] });
+  });
 });

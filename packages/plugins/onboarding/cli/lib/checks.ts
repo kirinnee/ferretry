@@ -93,6 +93,30 @@ const hostToolsCheck: StepCheck = {
   },
 };
 
+const McpServersSchema = Loose({ candidates: z.array(Loose({ from: z.string() })) });
+
+/** The MCP servers this machine declares: added ones are found, ones not yet added are the command that adds them. */
+const mcpCheck: StepCheck = {
+  route: 'GET /v1/mcp/servers/adopt',
+  read(answer, bin) {
+    const parsed = McpServersSchema.safeParse(answer);
+    if (!parsed.success) return unreadable(parsed.error);
+    const added = parsed.data.candidates.filter(server => server.from === 'added').length;
+    if (added > 0)
+      return {
+        kind: 'found',
+        line: added === 1 ? 'An MCP server is added.' : `${String(added)} MCP servers are added.`,
+      };
+    return parsed.data.candidates.length === 0
+      ? { kind: 'found', line: 'No MCP server here is waiting to be added.' }
+      : {
+          kind: 'missing',
+          line: 'MCP servers were found and none is added yet.',
+          remedy: `Run \`${bin} onboard mcp import\` to pick which to add.`,
+        };
+  },
+};
+
 export const STEP_CHECKS: Readonly<Record<string, StepCheck>> = {
   'claude-code:harness': harnessCheck('GET /v1/claude-code/update', 'Claude Code'),
   'codex:harness': harnessCheck('GET /v1/codex/update', 'Codex'),
@@ -134,6 +158,7 @@ export const STEP_CHECKS: Readonly<Record<string, StepCheck>> = {
     },
   },
   'onboarding:host-tools': hostToolsCheck,
+  'onboarding:mcp': mcpCheck,
   'shells:nix': {
     route: 'GET /v1/shells/nix',
     read(answer) {

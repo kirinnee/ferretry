@@ -333,3 +333,238 @@ describe('the MCP check transports', () => {
     should(failure.message).match(/another host/u);
   });
 });
+
+/** A screen resource is read through the daemon's own transport, including the MCP Apps capability. */
+function screenAnswer(message: { id?: number; method: string }): unknown {
+  if (message.id === undefined) return undefined;
+  let result: unknown;
+  if (message.method === 'initialize')
+    result = { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'fixture' } };
+  else if (message.method === 'tools/list')
+    result = {
+      tools: [
+        { name: 'show', _meta: { ui: { resourceUri: 'ui://chart' } } },
+        { name: 'refresh', _meta: { ui: { visibility: ['app'] } } },
+        { name: 'model_only', _meta: { ui: { visibility: ['model'] } } },
+      ],
+    };
+  else if (message.method === 'resources/list') result = { resources: [{ uri: 'ui://chart', name: 'Chart' }] };
+  else if (message.method === 'resources/read')
+    result = {
+      contents: [
+        {
+          uri: 'ui://chart',
+          mimeType: 'text/html;profile=mcp-app',
+          blob: Buffer.from('\uFEFF<h1>Chart</h1>').toString('base64'),
+        },
+      ],
+    };
+  else throw new Error('A review must never call a tool.');
+  return { jsonrpc: '2.0', id: message.id, result };
+}
+
+it('reads screens over the real stdio transport, retaining exact UTF-8 bytes and every app-visible tool', async () => {
+  const file = await script(`const answer=${screenAnswer.toString()}; let buffer=''; process.stdin.on('data',chunk=>{
+    buffer+=chunk; const lines=buffer.split('\\n'); buffer=lines.pop();
+    for(const line of lines){if(!line.trim())continue;const message=JSON.parse(line);const reply=answer(message);if(reply)process.stdout.write(JSON.stringify(reply)+'\\n');}
+  });`);
+  const result = await probe.probe(
+    { transport: 'stdio', command: process.execPath, args: [file], env: {}, purpose: 'screens' },
+    deadline(),
+  );
+  should(result.screens).deepEqual([
+    { uri: 'ui://chart', name: 'Chart', html: '\uFEFF<h1>Chart</h1>', tools: ['show', 'refresh'], network: false },
+  ]);
+});
+
+it('reads screens over the real HTTP transport and advertises an empty app host', async () => {
+  let capability: unknown;
+  const origin = serve(async request => {
+    const message = (await request.json()) as { id?: number; method: string; params?: { capabilities?: unknown } };
+    if (message.method === 'initialize') capability = message.params?.capabilities;
+    const reply = screenAnswer(message);
+    return new Response(reply === undefined ? '' : JSON.stringify(reply), {
+      status: reply === undefined ? 202 : 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  const result = await probe.probe(
+    { transport: 'http', url: `${origin}/mcp`, headers: {}, purpose: 'screens' },
+    deadline(),
+  );
+  should(result.screens?.[0]?.html).equal('\uFEFF<h1>Chart</h1>');
+  should(capability).deepEqual({
+    extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } },
+  });
+});
+
+it('reads screens over the real legacy SSE transport', async () => {
+  let push: ((text: string) => void) | undefined;
+  const origin = serve(async request => {
+    if (request.method === 'GET') {
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            push = text => controller.enqueue(new TextEncoder().encode(text));
+            push('event: endpoint\ndata: /messages\n\n');
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    }
+    const reply = screenAnswer((await request.json()) as Rpc);
+    if (reply !== undefined) queueMicrotask(() => push?.(`event: message\ndata: ${JSON.stringify(reply)}\n\n`));
+    return new Response('Accepted', { status: 202 });
+  });
+  const result = await probe.probe(
+    { transport: 'sse', url: `${origin}/sse`, headers: {}, purpose: 'screens' },
+    deadline(),
+  );
+  should(result.screens?.[0]?.html).equal('\uFEFF<h1>Chart</h1>');
+});
+
+it('stops a screen read at its raw byte budget before parsing an unbounded stdio response', async () => {
+  const file = await script(`process.stdout.write('x'.repeat(17*1024*1024)); process.stdin.resume();`);
+  const failure = await failureOf(
+    probe.probe(
+      { transport: 'stdio', command: process.execPath, args: [file], env: {}, purpose: 'screens' },
+      deadline(),
+    ),
+  );
+  should(failure.kind).equal('protocol');
+  should(failure.message).match(/byte limit/u);
+});
+
+it('stops a screen read at its raw byte budget before accumulating an unbounded SSE response', async () => {
+  const origin = serve(
+    () =>
+      new Response('x'.repeat(17 * 1024 * 1024), {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  );
+  const failure = await failureOf(
+    probe.probe({ transport: 'sse', url: `${origin}/sse`, headers: {}, purpose: 'screens' }, deadline(20_000)),
+  );
+  should(failure.kind).equal('protocol');
+  should(failure.message).match(/byte limit/u);
+});
+
+it('counts bounded whitespace lines against the total stdio screen-read byte budget', async () => {
+  const file = await script(`process.stdout.write((' '.repeat(64*1024)+'\\n').repeat(273)); process.stdin.resume();`);
+  const failure = await failureOf(
+    probe.probe(
+      { transport: 'stdio', command: process.execPath, args: [file], env: {}, purpose: 'screens' },
+      deadline(20_000),
+    ),
+  );
+  should(failure.kind).equal('protocol');
+  should(failure.message).equal('The screen review response exceeded its byte limit.');
+});
+
+it('counts bounded empty SSE events against the total screen-read byte budget', async () => {
+  const origin = serve(
+    () =>
+      new Response(`${' '.repeat(64 * 1024)}\n\n`.repeat(273), {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  );
+  const failure = await failureOf(
+    probe.probe({ transport: 'sse', url: `${origin}/sse`, headers: {}, purpose: 'screens' }, deadline(20_000)),
+  );
+  should(failure.kind).equal('protocol');
+  should(failure.message).equal('The screen review response exceeded its byte limit.');
+});
+
+it('refuses a server offering 100,000 notices before retaining an unbounded review queue', async () => {
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => {
+      let sent = 0;
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (sent >= 100_000) {
+              controller.close();
+              return;
+            }
+            const lines = Array.from({ length: 64 }, () => {
+              sent++;
+              return 'data: {"jsonrpc":"2.0","method":"notifications/progress"}\n\n';
+            }).join('');
+            controller.enqueue(new TextEncoder().encode(lines));
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    },
+  });
+  try {
+    await should(
+      new TransportMcpProbe(realPorts).probe(
+        { transport: 'http', url: server.url.origin, headers: {}, purpose: 'screens' },
+        deadline(),
+      ),
+    ).be.rejectedWith(/too many unrelated messages/);
+  } finally {
+    server.stop(true);
+  }
+});
+
+it('assembles a JSON screen exchange arriving in literal one-byte body pieces', async () => {
+  const fragmented = new TransportMcpProbe({
+    ...realPorts,
+    fetch: {
+      request: async (_url, init) => {
+        const request = JSON.parse(init?.body as string);
+        const reply = screenAnswer(request);
+        if (reply === undefined) return new Response(null, { status: 202 });
+        const raw = JSON.stringify(reply);
+        const text =
+          request.method === 'initialize' ? raw.replace('"fixture"', JSON.stringify('f'.repeat(64 * 1024))) : raw;
+        const bytes = new TextEncoder().encode(text);
+        let at = 0;
+        return new Response(
+          new ReadableStream({
+            pull(controller) {
+              if (at === bytes.length) {
+                controller.close();
+                return;
+              }
+              controller.enqueue(bytes.subarray(at, ++at));
+            },
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        );
+      },
+    },
+  });
+  const answer = await fragmented.probe(
+    { transport: 'http', url: 'https://fragmented.example.invalid/mcp', headers: {}, purpose: 'screens' },
+    deadline(),
+  );
+  should(answer.screens?.[0]?.html).equal('\uFEFF<h1>Chart</h1>');
+});
+
+for (const format of ['application/json', 'text/event-stream'])
+  it(`ordinary Check accepts 500 unrelated notices before its ${format} answer`, async () => {
+    const origin = serve(async request => {
+      const message = (await request.json()) as Rpc;
+      const reply = answer(message);
+      if (reply === undefined) return new Response(null, { status: 202 });
+      const notices =
+        message.method === 'initialize'
+          ? Array.from({ length: 500 }, (_, value) => ({
+              jsonrpc: '2.0',
+              method: 'notifications/progress',
+              params: { value },
+            }))
+          : [];
+      if (format === 'application/json') return Response.json([...notices, reply]);
+      return new Response([...notices, reply].map(value => `data: ${JSON.stringify(value)}\n\n`).join(''), {
+        headers: { 'content-type': format },
+      });
+    });
+    const result = await probe.probe({ transport: 'http', url: origin, headers: {} }, deadline());
+    should(result).deepEqual({ serverName: 'fake', tools: ['first', 'second', 'third'] });
+  });

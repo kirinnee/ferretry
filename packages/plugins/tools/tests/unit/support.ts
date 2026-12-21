@@ -9,6 +9,7 @@ import {
 } from '../../daemon/lib/ports.ts';
 import { ToolsService } from '../../daemon/lib/service.ts';
 import type { ToolMoves } from '../../daemon/lib/project-change.ts';
+import { installApproval } from '../../daemon/lib/need-install.ts';
 
 /**
  * The service as most tests use it: an act answers its own result. An act the writer HOLDS answers `{ held, sentence }` at run
@@ -60,11 +61,23 @@ export const PROJECTS: readonly KnownProject[] = [
 ];
 
 class FakePackages implements PackageFiles {
+  constructor(private readonly installs: FakeInstalls) {}
   readonly stored = new Map<string, { package: ToolPackage; skill: readonly SkillFile[] }>();
+  readonly archived = new Map<string, { package: ToolPackage; skill: readonly SkillFile[] }>();
+  readonly replacements = new Map<
+    string,
+    {
+      project: string;
+      revision: string;
+      before: { package: ToolPackage; skill: readonly SkillFile[] };
+      after: { package: ToolPackage; skill: readonly SkillFile[] };
+    }
+  >();
+  failSettle = false;
   readonly shared: string[] = [];
   failPut = false;
-  async read(tool: string) {
-    const found = this.stored.get(tool);
+  async read(tool: string, revision?: string) {
+    const found = this.#selected(tool, revision);
     return found === undefined ? undefined : { package: found.package, skillFiles: found.skill.length };
   }
   async list() {
@@ -76,13 +89,51 @@ class FakePackages implements PackageFiles {
   }
   async remove(tool: string) {
     this.stored.delete(tool);
+    this.replacements.delete(tool);
   }
-  async skill(tool: string) {
-    return this.stored.get(tool)?.skill ?? [];
+  async skill(tool: string, revision?: string) {
+    return this.#selected(tool, revision)?.skill ?? [];
   }
-  async tree(tool: string) {
+  #selected(tool: string, revision?: string) {
+    if (revision !== undefined) return this.archived.get(`${tool}/${revision}`);
+    const replacement = this.replacements.get(tool);
+    return replacement === undefined
+      ? this.stored.get(tool)
+      : this.installs.files.get(replacement.project)?.tools[tool]?.packageRevision === replacement.revision
+        ? replacement.after
+        : replacement.before;
+  }
+  async stageReplacement(project: string, pkg: ToolPackage, files: readonly SkillFile[]) {
+    if (this.failPut) throw new Error('disk full');
+    const before = this.#selected(pkg.name, this.installs.files.get(project)?.tools[pkg.name]?.packageRevision);
+    if (before === undefined) throw new Error('no package');
+    const revision = installApproval(pkg, files).packageHash;
+    this.archived.set(
+      `${pkg.name}/${installApproval(before.package, before.skill).packageHash}`,
+      structuredClone(before),
+    );
+    this.archived.set(`${pkg.name}/${revision}`, { package: structuredClone(pkg), skill: structuredClone(files) });
+    this.replacements.set(pkg.name, {
+      project,
+      revision,
+      before: structuredClone(before),
+      after: { package: structuredClone(pkg), skill: structuredClone(files) },
+    });
+    return revision;
+  }
+  async settleReplacement(tool: string) {
+    const replacement = this.replacements.get(tool);
+    if (replacement !== undefined && this.failSettle) throw new Error('process stopped before settling');
+    if (replacement === undefined || this.installs.held(replacement.project)) return;
+    this.stored.set(tool, this.#selected(tool)!);
+    this.replacements.delete(tool);
+  }
+  async replacementProject(tool: string) {
+    return this.replacements.get(tool)?.project;
+  }
+  async tree(tool: string, revision?: string) {
     this.shared.push(tool);
-    return this.stored.has(tool) ? ({ shared: tool } as never) : undefined;
+    return this.#selected(tool, revision) !== undefined ? ({ shared: tool } as never) : undefined;
   }
 }
 
@@ -129,8 +180,8 @@ class FakeInstalls implements InstallFiles {
 }
 
 export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
-  const packages = new FakePackages();
   const installs = new FakeInstalls();
+  const packages = new FakePackages(installs);
   /** Set by a test that updates: `ToolUpdates` itself. */
   const moves: { current?: ToolMoves } = {};
   const service = new ToolsService({

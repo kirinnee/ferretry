@@ -81,6 +81,11 @@ export const ToolListAnswerSchema = z.strictObject({
 });
 export type ToolListAnswer = z.infer<typeof ToolListAnswerSchema>;
 
+export const ToolPackageFilesSchema = z.strictObject({
+  manifest: ToolPackageSchema,
+  skill: z.array(SkillFileSchema).max(200),
+});
+
 export const ToolShowAnswerSchema = z.strictObject({
   package: ToolPackageSummarySchema,
   installs: z.array(ToolInstallRowSchema),
