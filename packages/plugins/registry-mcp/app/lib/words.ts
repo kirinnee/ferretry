@@ -4,7 +4,8 @@ import type { McpRegistryStatus } from '../../contract/index.ts';
 export const ROW_TITLE = 'MCP Registry';
 
 /** Before the person says yes: what it is, and what it costs. */
-export const BEFORE_ADDING = 'Public list. Not signed by a person. First download about 90 MB, then small updates.';
+export const BEFORE_ADDING =
+  'Public list of MCP servers. Not signed by a person. First download about 90 MB, then small updates. It lists what it installs, not what it does.';
 
 export const ADD_LABEL = 'Add';
 export const REMOVE_LABEL = 'Remove';

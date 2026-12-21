@@ -38,6 +38,8 @@ import {
 } from './registry-install-model.ts';
 import { applyRegistryInstall } from './registry-installs-api.ts';
 import { MarkedText } from './registry-review-view.tsx';
+import { registryItemKindLabel } from '../../../contract/words.ts';
+import { WILL_INSTALL_LINE } from '../../../contract/wire/registry-site.ts';
 import { openPublicItem, previewPublicItem } from './public-installs-api.ts';
 import { previewDownload } from './link-open-api.ts';
 import {
@@ -240,10 +242,16 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
                   />
                   <span className="min-w-0 break-words text-cell">
                     <strong>{item.name}</strong>
+                    <span className="block text-meta text-muted" data-public-item-kind="">
+                      {registryItemKindLabel(item.kind)}
+                    </span>
                     <span className="block text-meta text-muted">{item.summary}</span>
                   </span>
                 </label>
               ))}
+              <p className="m-0 text-cell font-semibold text-warn" data-will-install-line="">
+                {WILL_INSTALL_LINE}
+              </p>
             </fieldset>
           ) : null}
           {entry?.kind === 'plugin' ? (
@@ -412,9 +420,9 @@ export function PublicReview({
       serial.current += 1;
     };
   }, [run]);
-  const install = async (): Promise<void> => {
+  const install = async (beforeWait = false): Promise<void> => {
     if (preview === null || applying.current) return;
-    const request = installRequest(preview, picks);
+    const request = installRequest(preview, picks, beforeWait);
     if (request === null) return;
     applying.current = true;
     setBusy(true);
@@ -526,7 +534,7 @@ export function PublicReview({
               )}
               busy={busy}
               busyLabel={applying.current ? 'Installing…' : 'Reading…'}
-              onInstall={() => void install()}
+              onInstall={beforeWait => void install(beforeWait)}
               showExpiry={!('openedId' in locator)}
               beforeInstall={
                 isMcp ? (

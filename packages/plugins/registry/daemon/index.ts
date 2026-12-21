@@ -374,6 +374,7 @@ export default implementDaemon(manifest, {
       ...registrySiteRoutes({
         list: async () => await sites.list(),
         add: async address => await sites.add(address),
+        offers: async address => await sites.offers(address),
         remove: async id => {
           await sites.remove(id);
         },

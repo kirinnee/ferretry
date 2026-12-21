@@ -52,6 +52,11 @@ const active = (source: RegistryFindSource): boolean => {
     return false;
   }
 };
+/** A list's date as the one spelling the wire takes, or nothing when it is not a date. */
+const instantOf = (value: string | undefined): string | undefined => {
+  const at = value === undefined ? Number.NaN : Date.parse(value);
+  return Number.isNaN(at) ? undefined : new Date(at).toISOString();
+};
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 
 export class RegistryPublicIntake implements RegistryPublicReader {
@@ -220,6 +225,7 @@ export class RegistryPublicIntake implements RegistryPublicReader {
       item,
       provenance,
       ...(queryOmitted ? { queryOmitted: true } : {}),
+      ...(instantOf(read.publishedAt) === undefined ? {} : { publishedAt: instantOf(read.publishedAt) }),
       review: [...registryItemReview(item), ...read.review, ...notices, ...(queryOmitted ? [sourceQueryNotice()] : [])],
     };
   }

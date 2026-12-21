@@ -70,6 +70,7 @@ describe('the MCP Registry row in "Add a registry"', () => {
     expect(q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')).toBe('off');
     expect(document.body.textContent).toContain('MCP Registry');
     expect(q('[data-add-list-line]')?.textContent).toBe(BEFORE_ADDING);
+    expect(BEFORE_ADDING).toContain('It lists what it installs, not what it does.');
     expect(q('[data-add-list-add]')).not.toBeNull();
     expect(q('[data-add-list-remove]')).toBeNull();
     await view.unmount();
