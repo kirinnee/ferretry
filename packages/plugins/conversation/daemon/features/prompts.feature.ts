@@ -31,6 +31,7 @@ export default {
           const live = (await ferrets.list({ live: true })).map(ferret => ({
             id: ferret.id,
             name: ferret.name,
+            unnamed: ferret.unnamed,
             state: ferret.state,
           }));
           const known = new Set<string>(live.map(ferret => ferret.id));
@@ -39,7 +40,9 @@ export default {
           return [
             ...live,
             ...ended.flatMap(ferret =>
-              ferret === undefined ? [] : [{ id: ferret.id, name: ferret.name, state: ferret.state }],
+              ferret === undefined
+                ? []
+                : [{ id: ferret.id, name: ferret.name, unnamed: ferret.unnamed, state: ferret.state }],
             ),
           ];
         };

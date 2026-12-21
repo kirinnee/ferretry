@@ -281,6 +281,12 @@ export type FerretWorking = z.infer<typeof FerretWorkingSchema>;
  * without its launch-time `baseline`.
  */
 export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handle: true }).extend({
+  /**
+   * Present (`true`) only when no callsign and no title could be made into a name, so `name` is the ferret's own id (cut to
+   * the 64 characters a name may hold). A reader that speaks of the ferret to a person says it has no name, never that id or
+   * a piece of it; comparing `name` with `id` cannot tell, because a long id is cut.
+   */
+  unnamed: z.literal(true).optional(),
   /** Permanent read-only source stub, derived from a separate fence; the original record is kept untouched. */
   movedTo: z
     .strictObject({ daemonId: z.string().min(1), ferretId: z.string().min(1), machine: z.string().min(1) })

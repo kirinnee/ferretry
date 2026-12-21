@@ -35,6 +35,7 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
         kind: input.kind,
         subject: input.title,
         why: input.why,
+        howToResolve: input.howToResolve,
         context: input.context,
         ferret: input.from,
         urgency: input.urgency,
@@ -76,6 +77,7 @@ interface Draft {
   readonly kind: string;
   readonly subject: string;
   readonly why: string;
+  readonly howToResolve: string | undefined;
   readonly context: string | undefined;
   readonly ferret: string | undefined;
   readonly urgency: number | undefined;
@@ -133,7 +135,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]).toMatchObject({
       kind: 'task',
       subject: 'A ferret is waiting on a permission prompt',
-      why: 'Answer it in its console; this closes by itself when the wait ends.',
+      why: 'Answer it in its console.',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
       urgency: 2,
@@ -160,8 +162,9 @@ describe('a ferret parked on a prompt', () => {
 
     expect(asks.raises).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
-      subject: 'zelda is waiting on a dialog',
-      why: 'Answer it in its console; this closes by itself when the wait ends.',
+      subject: 'Zelda is waiting on a dialog',
+      why: 'Answer it in its console.',
+      howToResolve: 'Nothing to answer here; it closes by itself when the wait ends.',
       context: 'Dialog: Hooks need review',
       ferret: id,
     });
@@ -169,6 +172,43 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]?.why).not.toContain(id);
     // The kind rides in the entry, so Asks' chat panel can tell a dialog or permission card from a pane's own words.
     expect(asks.raises[0]?.entry).toMatch(/^p:dialog:[0-9a-f]{40}$/u);
+  });
+
+  test('says the display form of a callsign: "Derron", never "derron"', async () => {
+    const { prompts, asks } = harness();
+
+    await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', name: 'derron', state: 'idle' }]);
+
+    expect(asks.raises[0]?.subject).toBe('Derron is waiting on a permission prompt');
+  });
+
+  test('a ferret with no callsign and no usable title (its name is its id) is "A ferret", never the id', async () => {
+    const { prompts, asks } = harness();
+    const id = 'mxkpfrbl-1dcb94eb';
+
+    await prompts.sweep([{ id, name: id, unnamed: true, state: 'idle' }]);
+
+    expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
+    expect(JSON.stringify(asks.raises[0]?.subject)).not.toContain(id);
+  });
+
+  test('a long id (Ferrets cuts a name to 64 characters) is no name either: "A ferret", never a piece of the id', async () => {
+    for (const length of [64, 65, 120]) {
+      const { prompts, asks } = harness();
+      const id = `a${'b'.repeat(length - 1)}`;
+
+      await prompts.sweep([{ id, name: id.slice(0, 64), unnamed: true, state: 'idle' }]);
+
+      expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
+    }
+  });
+
+  test('a ferret named from its title is called by that name, even a name that looks like an id', async () => {
+    const { prompts, asks } = harness();
+
+    await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', name: 'Fix Dialog', state: 'idle' }]);
+
+    expect(asks.raises[0]?.subject).toBe('Fix Dialog is waiting on a permission prompt');
   });
 
   test('falls back to "A ferret" when the roster carries no name, never the id', async () => {

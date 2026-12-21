@@ -36,6 +36,7 @@ import {
   digestOf,
   findRows,
   fitRow,
+  harnessPromptFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
@@ -508,6 +509,7 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(raiser === undefined ? {} : { raiser }),
             at,
             ...(summary === undefined ? {} : { summary }),
+            ...harnessPromptFlag(full.raisedBy, full.raiseKey),
           });
         }),
       query,
