@@ -23,11 +23,13 @@ class Store extends MemoryStore {
     return true;
   }
 }
-function world(store = new Store(), typed = false) {
+function world(store = new Store(), typed = false, earlyGap = false) {
   const upstream = rig();
   upstream.ledger.dispose();
   const clock = fixedClock();
-  const rows: TailRecord[] = [];
+  const rows: TailRecord[] = earlyGap
+    ? [{ recordId: 'gap:invented-start', kind: 'turn', version: { epoch: 1, seq: 1 } }]
+    : [];
   const listeners = new Set<(event: TailEvent) => void>();
   const view: FerretTailView = {
     all: () => rows,
@@ -181,6 +183,37 @@ function world(store = new Store(), typed = false) {
     },
   };
 }
+
+test('a gap present during typed graph construction is durably retained before recovery can infer absence', async () => {
+  const store = new Store();
+  const at = fixedClock().now();
+  await store.put({
+    sendId: 'invented-open',
+    text: 'Invented words.',
+    words: wordKey('Invented words.'),
+    order: ['typed'],
+    attempts: [
+      {
+        n: 1,
+        channel: 'typed',
+        phase: 'unknown',
+        at,
+        handedAt: at,
+        handedOrder: 1,
+        processIdentity: 'invented-process',
+      },
+    ],
+  });
+  const w = world(store, true, true);
+  try {
+    await w.session.recover();
+    await flush();
+    expect(store.sourceGapThrough).toBeGreaterThanOrEqual(1);
+    expect(w.upstream.port.requests).toHaveLength(0);
+  } finally {
+    w.session.dispose();
+  }
+});
 
 test('native execution composes durable prepare/hand, immutable full text, exact proof and public projection', async () => {
   const w = world();

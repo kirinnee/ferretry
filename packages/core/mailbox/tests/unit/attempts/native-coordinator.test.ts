@@ -82,7 +82,7 @@ function world(harnessName = 'codex') {
     deliveryChannel: async () => 'app-server' as const,
     processIdentity: async () => await processRead(),
   };
-  let harnessRead = async () => harness;
+  let harnessRead = async (): Promise<typeof harness | undefined> => harness;
   const ferrets = {
     get: async () => ({ id, harness: harnessName, ...(remote ? { machine: 'invented-other-host' } : {}) }),
     harness: async () => await harnessRead(),
@@ -178,8 +178,249 @@ function world(harnessName = 'codex') {
     hangHarness: () => {
       harnessRead = async () => await new Promise<typeof harness>(() => {});
     },
+    noHarness: () => {
+      harnessRead = async () => undefined;
+    },
   };
 }
+
+test('a remote ferret cannot enter ordinary Mailbox acceptance or resume a local untyped row', async () => {
+  const w = world();
+  w.remote();
+  const c = w.create();
+  try {
+    await expect(c.acceptMailbox(w.id, w.row('invented-new'))).rejects.toThrow('cannot use the local send path');
+    w.rows.push(w.row('invented-held', { owner: 'mailbox', untyped: true }));
+    await c.trackerRows(w.id, w.rows);
+    await w.clock.advance(0);
+    await flush();
+    expect(w.resumed).toEqual([]);
+    expect(w.rows[0]?.untyped).toBe(true);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('an ordinary resume that declines retains its place instead of releasing the next row', async () => {
+  const w = world();
+  const resumed: string[] = [];
+  const c = w.create({
+    resume: async (_id, sendId) => {
+      resumed.push(sendId);
+      return undefined;
+    },
+  });
+  try {
+    w.rows.push(
+      w.row('invented-first', { owner: 'mailbox', untyped: true }),
+      w.row('invented-second', { owner: 'mailbox', untyped: true }),
+    );
+    await c.trackerRows(w.id, w.rows);
+    await w.clock.advance(0);
+    await flush();
+    expect(resumed).toEqual(['invented-first']);
+    expect(w.rows.every(row => row.untyped)).toBe(true);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('unreadable open and failed entry reads are unknown to owned acts, and cannot grant Retry', async () => {
+  const w = world();
+  w.broken();
+  const c = w.create();
+  try {
+    expect(await c.inspect(w.id, 'invented-missing', async value => value.checked)).toBe(false);
+    await expect(c.admitRetry(w.id, 'invented-missing')).rejects.toThrow('no longer grants');
+    const readable = w.create({ open: async () => w.store });
+    const get = w.store.get.bind(w.store);
+    w.store.get = async () => {
+      throw new Error('invented entry read failure');
+    };
+    try {
+      expect(await readable.inspect(w.id, 'invented-missing', async value => value.checked)).toBe(false);
+    } finally {
+      w.store.get = get;
+      readable.dispose();
+    }
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a missing live harness declines admission without a physical hand', async () => {
+  const w = world();
+  w.noHarness();
+  const c = w.create();
+  try {
+    expect(await c.offer(w.id, w.row('invented-no-harness'))).toBeUndefined();
+    expect(w.rows).toEqual([]);
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a recovery read failure disposes the incomplete graph and leaves ordinary acceptance available', async () => {
+  const w = world();
+  w.store.snapshot = async () => {
+    throw new Error('invented recovery read failure');
+  };
+  const c = w.create();
+  try {
+    expect(await c.offer(w.id, w.row('invented-recovery'))).toBeUndefined();
+    expect(w.requests).toEqual([]);
+    expect(w.rows).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('forget while a graph open fails handles the rejection without retaining a delivery listener', async () => {
+  const w = world();
+  let fail!: (error: Error) => void;
+  const c = w.create({
+    open: async () =>
+      await new Promise<Store>((_resolve, reject) => {
+        fail = reject;
+      }),
+  });
+  try {
+    const offer = c.offer(w.id, w.row('invented-opening'));
+    await flush();
+    c.forget(w.id);
+    fail(new Error('invented open failure after forget'));
+    expect(await offer).toBeUndefined();
+    expect(w.requests).toEqual([]);
+    expect(w.port.listeners()).toBe(0);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('an exact late alias for an already canonical Main receipt reaches the publication callback', async () => {
+  const w = world();
+  w.rows.push(
+    w.row('invented-delivered', {
+      owner: 'tail',
+      fate: 'delivered',
+      evidence: {
+        key: 'invented-canonical',
+        harness: 'codex',
+        kind: 'response_item',
+        proof: 'normal-user-record',
+        observedAt: w.clock.now(),
+        shapeVersion: 1,
+        matchedTurn: 0,
+        tier: 'queue-file-id',
+      },
+    }),
+  );
+  const c = w.create();
+  try {
+    await c.trackerRows(w.id, w.rows);
+    w.port.proof({ key: 'invented-late-alias', recordId: 'invented-canonical', via: 'protocol-echo' });
+    await flush();
+    await w.clock.advance(0);
+    await flush();
+    expect(w.aliases).toEqual(['invented-late-alias']);
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('forget during recovery prevents a newly completed graph from ever handing bytes', async () => {
+  const w = world();
+  let entered!: () => void;
+  let release!: () => void;
+  const reading = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const snapshot = w.store.snapshot.bind(w.store);
+  w.store.snapshot = async () => {
+    entered();
+    await held;
+    return await snapshot();
+  };
+  const c = w.create();
+  try {
+    const offer = c.offer(w.id, w.row('invented-recovering'));
+    await reading;
+    c.forget(w.id);
+    release();
+    expect(await offer).toBeUndefined();
+    expect(w.requests).toEqual([]);
+    expect(w.port.listeners()).toBe(0);
+  } finally {
+    release();
+    c.dispose();
+  }
+});
+
+for (const phase of ['prepared', 'acked'] as const)
+  test(`a refused later send returns at its place behind an older Tail ${phase} row`, async () => {
+    const w = world();
+    w.noIdentity();
+    w.rows.push(w.row('invented-older', { owner: 'tail' }), w.row('invented-refused', { owner: 'tail' }));
+    await w.store.put({
+      sendId: 'invented-older',
+      order: ['app-server'],
+      text: 'Invented older words.',
+      attempts: [{ n: 1, channel: 'app-server', phase, at: w.clock.now(), key: 'invented-older-key' }],
+    });
+    await w.store.put({
+      sendId: 'invented-refused',
+      order: ['app-server'],
+      projectionPending: true,
+      attempts: [{ n: 1, channel: 'app-server', phase: 'refused', at: w.clock.now() }],
+    });
+    const c = w.create();
+    try {
+      await c.trackerRows(w.id, w.rows);
+      await w.clock.advance(0);
+      await flush();
+      expect(w.rows[1]?.owner).toBe('mailbox');
+      expect(w.resumed).toEqual(phase === 'acked' ? ['invented-refused'] : []);
+      expect(w.requests).toEqual([]);
+    } finally {
+      c.dispose();
+    }
+  });
+
+test('a refused send also remains behind an earlier untouched Mailbox row', async () => {
+  const w = world();
+  const resumed: string[] = [];
+  w.rows.push(
+    w.row('invented-older-mailbox', { owner: 'mailbox', untyped: true }),
+    w.row('invented-refused', { owner: 'tail' }),
+  );
+  await w.store.put({
+    sendId: 'invented-refused',
+    order: ['app-server'],
+    projectionPending: true,
+    attempts: [{ n: 1, channel: 'app-server', phase: 'refused', at: w.clock.now() }],
+  });
+  const c = w.create({
+    resume: async (_id, sendId) => {
+      resumed.push(sendId);
+      return undefined;
+    },
+  });
+  try {
+    await c.trackerRows(w.id, w.rows);
+    await w.clock.advance(0);
+    await flush();
+    expect(w.rows[1]?.owner).toBe('mailbox');
+    expect(resumed).not.toContain('invented-refused');
+    expect(w.requests).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
 
 test('a native admission accepts one durable Tail owner and repeated offers never hand twice', async () => {
   const w = world();

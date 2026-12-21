@@ -94,3 +94,27 @@ test('the one-second bound releases admission, and a late answer cannot change i
   await Promise.resolve();
   expect(await reading).toBeUndefined();
 });
+
+test('an already elapsed deadline cancels its returned timer and never reads the launch', async () => {
+  let reads = 0;
+  let cancelled = 0;
+  const result = await readDeliveryChannel(
+    {
+      deliveryChannel: async () => {
+        reads += 1;
+        return 'typed';
+      },
+    },
+    {
+      after: (_delay, fire) => {
+        fire();
+        return () => {
+          cancelled += 1;
+        };
+      },
+    },
+  );
+  expect(result).toBeUndefined();
+  expect(reads).toBe(0);
+  expect(cancelled).toBe(1);
+});

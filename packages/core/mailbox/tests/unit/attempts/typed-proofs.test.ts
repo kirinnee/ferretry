@@ -13,6 +13,20 @@ const record = (patch: Partial<TailRecord> = {}): TailRecord => ({
   source: { via: 'transcript', identity: '0123456789abcdef', offset: 42, length: 123 },
   ...patch,
 });
+
+test('a failed word-receipt consumer cannot discard another consumers canonical proof', () => {
+  const w = world();
+  const stop = w.proofs.port.onProof(() => {
+    throw new Error('invented consumer failure');
+  });
+  try {
+    w.push(record());
+    expect(w.seen).toEqual([{ key: 'invented-record', recordId: 'invented-record', via: 'transcript' }]);
+  } finally {
+    stop();
+    w.proofs.dispose();
+  }
+});
 function world(initial: TailRecord[] = []) {
   const upstream = rig();
   upstream.ledger.dispose();

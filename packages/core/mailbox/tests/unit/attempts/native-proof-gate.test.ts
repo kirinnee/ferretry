@@ -65,6 +65,24 @@ test('a ferret with only Mailbox rows retains its ordinary matcher', () => {
   expect(nativeProofGate(query([legacy]), snapshot())).toBeUndefined();
 });
 
+test('complete Codex keyed records retain the canonical response-item proof and key alias', () => {
+  const channel = { ...legacy, path: 'channel' as const };
+  const keyed = user('invented-codex-record', { sent: { key: channel.sendId, via: 'protocol-echo' } });
+  const result = nativeProofGate(query([tail, channel], []), { ...snapshot([keyed]), harness: 'codex' })!;
+  expect(result.delivered.get(channel.sendId)).toMatchObject({
+    evidence: { key: keyed.recordId, kind: 'response_item' },
+    aliases: [channel.sendId],
+  });
+});
+
+test('an untrusted word record with no old-reader input holds the ordinary matcher off', () => {
+  const result = nativeProofGate(query([tail, legacy], []), {
+    ...snapshot([user('invented-untrusted')]),
+    wordsUntrusted: 1,
+  })!;
+  expect(result.delivered.get(legacy.sendId)).toBeNull();
+});
+
 test('an unanswered native candidate keeps every compatible word record away from the Mailbox', () => {
   const result = nativeProofGate(query(), snapshot([user('invented-one'), user('invented-two')], [entry]))!;
   expect(result.delivered.get('legacy')).toBeNull();

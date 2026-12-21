@@ -188,3 +188,41 @@ test('contradictory existing children never select one or mint another', async (
   expect(w.minted()).toBe(0);
   expect(w.submissions()).toBe(0);
 });
+
+test('a cancelled or uncertain queue child keeps its own fate and never borrows the original evidence', async () => {
+  const w = world();
+  const child = await w.create().retry(w.id, 'invented-original', true);
+  if (child?.kind !== 'queue') throw new Error('invented queue child missing');
+  for (const [state, fate] of [
+    ['cancelled', 'cancelled'],
+    ['failed', 'unaccounted'],
+    ['unconfirmed', 'unaccounted'],
+  ] as const) {
+    const view = retryChildView({ kind: 'queue', message: { ...child.message, state } });
+    expect(view.fate).toBe(fate);
+    expect(view.evidence).toBeUndefined();
+    expect(view.sendId).toBe(child.message.id);
+  }
+});
+
+test('a fresh admission that changed the owner cannot mint or submit a retry', async () => {
+  const w = world();
+  let minted = 0;
+  let submitted = 0;
+  const retry = new RetrySends({
+    ledger: { list: async () => w.rows },
+    queue: w.queue,
+    serial: new KeyedSerialExecutor(),
+    mint: () => {
+      minted += 1;
+      return 'invented-child';
+    },
+    admit: async () => ({ ...w.rows[0]!, owner: 'mailbox' }),
+    submit: async () => {
+      submitted += 1;
+    },
+  });
+  await expect(retry.retry(w.id, 'invented-original', true)).rejects.toThrow('no longer grants');
+  expect(minted).toBe(0);
+  expect(submitted).toBe(0);
+});

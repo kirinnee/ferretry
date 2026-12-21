@@ -11,7 +11,7 @@ import {
 import { nativePublication } from '../../../daemon/lib/attempts/native-publication.ts';
 import type { SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 
-function world(harness = 'claude-code') {
+function world(harness = 'claude-code', available = true) {
   const ferret = parseSessionId('invented-recipient');
   const at = instantFromEpochMs(1_800_000_000_000);
   let row: LedgerRecord = {
@@ -43,7 +43,7 @@ function world(harness = 'claude-code') {
   } as unknown as SendLedger;
   const publisher = nativePublication({
     ledger,
-    ferrets: { get: async () => ({ harness }) } as unknown as Pick<FerretsApi, 'get'>,
+    ferrets: { get: async () => (available ? { harness } : undefined) } as unknown as Pick<FerretsApi, 'get'>,
     claude: {
       received: () => {
         trace.push('received');
@@ -102,6 +102,13 @@ test('native publication uses only the committed canonical id and clears the MCP
   const writes = w.patches.length;
   await w.publisher.alias(w.ferret, { recordId: 'invented-canonical', key: 'invented-late-key', via: 'transcript' });
   expect(w.patches).toHaveLength(writes);
+});
+
+test('a disappeared receipt owner grants no delivered fate and does not clear the channel', async () => {
+  const w = world('claude-code', false);
+  await expect(w.publisher.project(w.ferret, w.entry('proven'), w.context)).rejects.toThrow('canonical receipt owner');
+  expect(w.row().fate).toBe('accepted');
+  expect(w.trace).toEqual([]);
 });
 
 test('the actual Claude plugin key publishes evidence with its recorded family', async () => {
