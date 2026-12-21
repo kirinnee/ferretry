@@ -15,7 +15,7 @@
  * - the passkeys-changed signal and pairing's purge: Access's `DevicesChanged` subscriber is the one live path.
  */
 import { gateAuditSink } from './adapters/gate-audit.ts';
-import { homeProfileOfFerret, stampedProjectOfFerret, workFolderOf } from './adapters/pending-reads.ts';
+import { boardProjectOf, homeProfileOfFerret, stampedProjectOfFerret, workFolderOf } from './adapters/pending-reads.ts';
 import { machineName } from './adapters/host.ts';
 import { PhoneApprovalAuditAdapter } from './adapters/phone-approval/audit.ts';
 import { AsksPhoneApprovalNotifier } from './adapters/phone-approval/notifier.ts';
@@ -32,6 +32,7 @@ import type manifest from '../manifest.ts';
 import { FilePasteRuleStore, FileSignInRuleStore, kernelStateDocument } from './adapters/index.ts';
 import type { AccountsCore } from './accounts.ts';
 import { type HalfB, halfB } from './half-b.ts';
+import type { ProjectId } from '@ferretry/plugin-projects/contract';
 import { LoginEntryError } from './lib/accounts.ts';
 import { holdsOwner } from './lib/owner-hold.ts';
 import type { AuditSink } from './lib/local-ports.ts';
@@ -42,6 +43,7 @@ import { SignInGrantLedger } from './lib/sign-in-grants/ledger.ts';
 import { RuleSignInGrants } from './lib/sign-in-grants/rules.ts';
 import type { SignInGrantSource } from './lib/sign-in-grants/source.ts';
 import {
+  CopyAccountSaves,
   PageCopyRecords,
   PasteRuleService,
   PasteRuleStages,
@@ -142,7 +144,29 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     guards: new BrowsersCopyGuards(browsersNow),
   });
   const secureCopyHook = new SecureCopyHook(copies, pasteRules, browsersNow);
+  // A copy saved onto an account (W2-4b): the owner's one Save, then Accounts writes it through its own seal path.
+  const accountSaves = new CopyAccountSaves({
+    clock: isoClock,
+    copies,
+    directory: accounts,
+    projectOf: async ferret => {
+      const id = await boardProjectOf(ctx.uses.board, ferret);
+      const projects = ctx.uses.projects.current();
+      if (id === undefined || id === 'unfiled' || projects === undefined) return undefined;
+      const found = await projects.find(id as ProjectId).catch(() => undefined);
+      return found === undefined
+        ? undefined
+        : {
+            accounts: found.accounts ?? [],
+            profile: await homeProfileOfFerret(ctx.uses.board, ctx.uses.projects, ferret),
+          };
+    },
+    switchOf: core.switchOf,
+    asks,
+    audit,
+  });
   const tools = secureCopyTools({
+    accountSaves,
     copies,
     vault: vaultNow,
     browsers: browsersNow,
@@ -353,6 +377,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     phone,
     deviceCodes,
     copies,
+    accountSaves,
     secureCopyHook,
     secureCopyTools: tools,
     proposalTools: proposalTools({ recipes, redact, links: core.links }),

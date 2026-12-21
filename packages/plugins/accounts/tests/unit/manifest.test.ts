@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { AUDIT, CONFIGURE, NARROW_CONFIGURE, SKIP_READ, USE } from '../../contract/index.ts';
-import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { AUDIT, CONFIGURE, CONFIGURE_PROMPTS_AS_USE, NARROW_CONFIGURE, SKIP_READ, USE } from '../../contract/index.ts';
+import {
+  CAPABILITY_NAMES,
+  type CapabilityGrants,
+  decideCapability,
+  type GrantEvaluation,
+  STEP_UP_ACTS,
+} from '@ferretry/core-gate/contract';
 import manifest from '../../manifest.ts';
 
 const routes = manifest.actions.routes;
@@ -8,8 +14,8 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes and the archive and unarchive routes", () => {
-    expect(routes).toHaveLength(65);
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route and the four copy-save routes", () => {
+    expect(routes).toHaveLength(73);
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
@@ -36,7 +42,8 @@ describe('accounts manifest', () => {
       entry =>
         entry.key.includes(' /v1/accounts') &&
         !entry.key.includes('/sign-in-rules/') &&
-        !entry.key.includes('/switch/stage'),
+        !entry.key.includes('/switch/stage') &&
+        !entry.key.includes('/switch/codes'),
     );
     expect(login.length).toBeGreaterThan(20);
     const list = login.find(entry => entry.key === 'GET /v1/accounts');
@@ -48,7 +55,9 @@ describe('accounts manifest', () => {
         expect(entry.audit).toEqual(SKIP_READ);
       } else {
         // A change: secrets configure (the default's line may narrow), and a kept secrets.changed record.
-        expect(oneOf(entry.capability, [CONFIGURE.secrets, NARROW_CONFIGURE.secrets])).toBe(true);
+        expect(
+          oneOf(entry.capability, [CONFIGURE.secrets, NARROW_CONFIGURE.secrets, CONFIGURE_PROMPTS_AS_USE.secrets]),
+        ).toBe(true);
         expect(entry.audit).toEqual({ record: AUDIT.secretsChanged });
       }
     }
@@ -99,5 +108,29 @@ describe('accounts manifest: where each account lives (G4 U8)', () => {
       capability: CONFIGURE.secrets,
       audit: { record: AUDIT.secretsChanged },
     });
+  });
+
+  test('W4-1a making a password asks a passkey only where a plain use would: a paired owner device with per-act confirmation off is not refused, one with it on still is (rule: promptsAsUse, capability-rule.ts)', () => {
+    const generate = routes.find(entry => entry.key === 'POST /v1/accounts/:id/password/generate');
+    const demand = generate?.capability;
+    if (demand === undefined) throw new Error('the generate route declares no capability');
+    expect(demand.axis).toBe('configure');
+    const all = Object.fromEntries(
+      CAPABILITY_NAMES.map(name => [name, { use: true, configure: true }]),
+    ) as CapabilityGrants;
+    const device = (useAsksStepUp: boolean, configure = true): GrantEvaluation => ({
+      grants: all,
+      governed: true,
+      hostLocal: false,
+      stepUp: false, // the device holds NO proof
+      useAsksStepUp,
+      device: { ...all, secrets: { use: true, configure } } as CapabilityGrants,
+    });
+    expect(decideCapability(demand, device(false)).allowed).toBe(true);
+    expect(decideCapability(demand, device(true))).toEqual({ allowed: false, refusal: 'step-up-required' });
+    // The grant itself is never waived: a device without secrets.configure is refused, whatever it prompts.
+    expect(decideCapability(demand, device(false, false))).toEqual({ allowed: false, refusal: 'device-not-granted' });
+    // A plain configure of the same capability still asks, as before.
+    expect(decideCapability(CONFIGURE.secrets, device(false))).toEqual({ allowed: false, refusal: 'step-up-required' });
   });
 });

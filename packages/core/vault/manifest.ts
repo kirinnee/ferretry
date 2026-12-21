@@ -6,6 +6,7 @@ import type { ConfigDef } from '@ferretry/kernel/contract';
 import { definePlugin, renderer, route, settingsTab, tool, verb } from '@ferretry/kernel/manifest';
 import {
   ChildEnvironmentPort,
+  EveryTerminalFile,
   HoldsChanged,
   InputAnswersCursorFile,
   InputHoldsPort,
@@ -75,6 +76,7 @@ export default definePlugin({
    * `which` is for one thing: proving which file a secret's program limit is compared with (`kernel.paths.bindProgram`).
    */
   permissions: { spawn: ['*'], network: ['*'], which: true },
+  doctor: ['vault-key'],
   needs: { gate: GatePort, asks: AsksPortV2 },
   actions: {
     routes: [
@@ -157,6 +159,26 @@ export default definePlugin({
         noStore: true,
         audit: audit('secrets.changed'),
         guard: { none: 'answers the name it removed' },
+      }),
+      route('PUT /v1/secrets/:name/every-terminal', {
+        naturallyIdempotent: 'it marks the named secret; marking one that is already marked leaves the same mark',
+        minimum: 'operator',
+        caller: 'person',
+        // ON loosens: every ferret can read a marked secret, so the handler claims a passkey proved for this act from a governed device.
+        capability: cap('secrets', 'configure'),
+        noStore: true,
+        audit: audit('secrets.changed'),
+        guard: { none: 'answers a name and a flag; a value is never carried' },
+      }),
+      route('DELETE /v1/secrets/:name/every-terminal', {
+        naturallyIdempotent: 'it unmarks the named secret; unmarking one that is not marked leaves it unmarked',
+        minimum: 'operator',
+        caller: 'person',
+        // OFF tightens, so it is free.
+        capability: cap('secrets', 'configure'),
+        noStore: true,
+        audit: audit('secrets.changed'),
+        guard: { none: 'answers a name and a flag; a value is never carried' },
       }),
       route('POST /v1/secrets/:name/keep', {
         naturallyIdempotent: 'keeping a ferret secret that is already kept leaves it kept',
@@ -303,7 +325,15 @@ export default definePlugin({
   data: {
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast Gate, Asks and Ferrets use for a typed config def
     config: [VaultConfigFile as ConfigDef<any>, VaultLimitsFile as ConfigDef<any>],
-    state: [VaultFile, VaultKeyFile, MintsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
+    state: [
+      VaultFile,
+      VaultKeyFile,
+      MintsFile,
+      EveryTerminalFile,
+      InputRequestFiles,
+      InputAnswersCursorFile,
+      ScriptRecordFile,
+    ],
     publishes: [SecretsChanged, HoldsChanged],
     subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },

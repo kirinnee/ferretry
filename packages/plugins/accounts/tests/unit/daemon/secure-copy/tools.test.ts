@@ -31,6 +31,8 @@ interface Options {
   readonly state?: 'delivered' | 'pending';
   /** The page the daemon saw the copy on (`describe`'s `from.origin`); absent is a command copy. */
   readonly origin?: string;
+  /** The owner-saved account destination; absent, a paste onto an account is not available. */
+  readonly accountSaves?: { raise: (ferret: string, name: string, to: unknown) => Promise<string> };
 }
 
 /** The four tools over a real copy service, a recording Vault reach and a switch the case sets. */
@@ -70,6 +72,7 @@ function world(options: Options = {}) {
         audits.push(entry);
       },
     },
+    ...(options.accountSaves === undefined ? {} : { accountSaves: options.accountSaves as never }),
   });
   const run = async (tool: ToolHandler, input: unknown) => await tool(FERRET, input as never);
   return { tools, raises, run, audits };
@@ -246,5 +249,40 @@ describe('secure_paste into the secret store at a scope (docs/secure-copy.md ›
       .and.containEql('platform.openai.com');
     should(JSON.stringify([asked, audits])).not.containEql(SENTINEL);
     should(asked.data).eql({ request: 'req-1', delivered: false });
+  });
+});
+
+describe('a paste onto an account', () => {
+  const account = (to: Record<string, unknown> = {}) => PASTE({ kind: 'account', ...to });
+
+  it('should hand the owner-saved destination the ferret, the copy and the place, raising no input request', async () => {
+    const calls: unknown[] = [];
+    const { tools, raises, run, audits } = world({
+      accountSaves: {
+        raise: async (ferret, name, to) => {
+          calls.push([ferret, name, to]);
+          return 'Asked the owner to save sealed:token as API key on Acme (cs_1).';
+        },
+      },
+    });
+
+    const asked = await run(tools.secure_paste, account({ account: 'ACME', field: 'Live key' }));
+
+    should(asked.isError).not.equal(true);
+    should(asked.text).containEql('Asked the owner');
+    should(calls).eql([['F1', 'token', { kind: 'account', account: 'ACME', field: 'Live key' }]]);
+    should(raises).eql([]);
+    should(JSON.stringify(audits)).containEql('"to":"account"').and.containEql('ACME').and.not.containEql(SENTINEL);
+  });
+
+  it('should refuse when Terminals is off, when the daemon has no such destination, or when a name rides with an account', async () => {
+    const off = world({ mayControl: false, accountSaves: { raise: async () => 'x' } });
+    should((await off.run(off.tools.secure_paste, account())).text).equal(agentControlRefusal('terminal'));
+    const none = world();
+    should((await none.run(none.tools.secure_paste, account())).text).containEql('not available');
+    const both = world({ accountSaves: { raise: async () => 'x' } });
+    const refused = await both.run(both.tools.secure_paste, account({ account: 'ACME', name: 'Acme' }));
+    should(refused.isError).equal(true);
+    should(refused.text).containEql('leave it out');
   });
 });

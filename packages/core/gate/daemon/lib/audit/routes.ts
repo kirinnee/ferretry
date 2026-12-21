@@ -298,6 +298,23 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     responseNames: 'name',
     detail: { action: 'limits' },
   },
+  // "In every terminal" (docs/secrets.md): the name only, never a value. The mark's own record is the name and the action.
+  {
+    method: 'PUT',
+    path: '/v1/secrets/:name/every-terminal',
+    event: 'secrets.changed',
+    subject: 'name',
+    responseNames: 'name',
+    detail: { action: 'every-terminal-on' },
+  },
+  {
+    method: 'DELETE',
+    path: '/v1/secrets/:name/every-terminal',
+    event: 'secrets.changed',
+    subject: 'name',
+    responseNames: 'name',
+    detail: { action: 'every-terminal-off' },
+  },
   {
     method: 'POST',
     path: '/v1/secrets/:name/keep',

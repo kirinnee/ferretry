@@ -13,6 +13,8 @@ import {
   MintedExchangeRequestSchema,
   MintsFile,
   CredentialPlacementSchema,
+  EVERY_TERMINAL_READER,
+  EveryTerminalFile,
   type OutboundHttpRequest,
   OutboundHttpRequestSchema,
   RedactionSources,
@@ -37,6 +39,10 @@ import { kernelSealedFiles } from './adapters/secrets/kernel-sealed-files.ts';
 import { KernelSecretChildRunner } from './adapters/secrets/kernel-secret-child-runner.ts';
 import { FileSecretDocumentStore } from './adapters/secrets/file-secret-document-store.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
+import { keychainFinder } from './adapters/secrets/keychain-finder.ts';
+import { placedKeyFiles } from './adapters/secrets/placed-key-files.ts';
+import { KeyPlacement } from './lib/secrets/key-placement.ts';
+import { keyDoctor } from './lib/secrets/key-doctor.ts';
 import { FileSecretKey, WebCryptoSecretCipher } from './adapters/secrets/webcrypto-secret-cipher.ts';
 import { buildInputs } from './inputs.ts';
 import type { AccountId, TwoFactorId } from './lib/inputs/borrowed.ts';
@@ -46,7 +52,8 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
-import { admitUse, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
+import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
+import { admitUse, hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -106,7 +113,19 @@ const PHONE_APPROVAL_RAISERS: readonly string[] = ['browsers', 'terminals'];
 export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
-    const files = kernelSealedFiles(kernel.state);
+    const sealedFiles = kernelSealedFiles(kernel.state);
+    // Where the key rests (a keychain where there is one, the file otherwise): the store, the cipher and every sealed
+    // document read "the key file" through this and follow the key with no change of their own.
+    const placement = new KeyPlacement({
+      files: sealedFiles,
+      hasSealedDocuments: () => key.hasSealedDocuments(),
+      keychain: keychainFinder({
+        paths: kernel.paths,
+        spawn: kernel.spawn,
+        daemonId: kernel.identity.daemonId,
+      }),
+    });
+    const files = placedKeyFiles(sealedFiles, placement);
     const store = new FileSecretDocumentStore(files);
     const key = new FileSecretKey(files);
     const cipher = new WebCryptoSecretCipher(key);
@@ -150,15 +169,15 @@ export default implementDaemon(manifest, {
       const provider = ctx.hooks.provider(SecretScopes, 'ferrets');
       return provider === 'unavailable' ? undefined : await provider.projectOf(ferret);
     };
-    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded, projectOf });
+    // Each secret's own limits (docs/secrets.md › Per-secret limits): `config/vault-limits/<NAME>.yaml`, never the sealed vault.
+    const limits = new ConfigSecretLimits(kernel.config);
+    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded, projectOf, limits });
     // The operator's `secretEnvironment` recipes are `config/vault.yaml` (`VaultConfigFile`), read on every use so an
     // edit lands without a restart; the one adapter is both the recipe source and the listing's references, so the two
     // never disagree. GAP (for the lead): the fleet accounts' references (Accounts' and Logins' code) are not offered
     // by those ports yet, so the listing shows the recipes' only.
     const recipes = new ConfigSecretRecipes(() => kernel.config.file(VaultConfigFile)?.secretEnvironment ?? {});
-    // Each secret's own limits (docs/secrets.md › Per-secret limits): `config/vault-limits/<NAME>.yaml`, never the sealed vault.
-    // A refusal is recorded in the security log by NAME: the secret, what was refused and which limit; never a value.
-    const limits = new ConfigSecretLimits(kernel.config);
+    // A refusal of a limit is recorded in the security log by NAME: the secret, what was refused and which limit; never a value.
     const limitRefusals: LimitRefusals = {
       refused: event => {
         void ctx.needs.gate
@@ -192,6 +211,46 @@ export default implementDaemon(manifest, {
         if (!done.ok) throw new Error('the mint ledger could not be written');
       },
     });
+    // The names the owner marked "In every terminal": their own file, read afresh at every use (never a value).
+    const everyTerminal = new EveryTerminalMarks(
+      {
+        read: async () => {
+          const read = await kernel.state.read(EveryTerminalFile);
+          if (!read.ok) throw new Error('the every-terminal marks could not be read');
+          return read.value;
+        },
+        update: async change => {
+          const done = await kernel.state.update(EveryTerminalFile, current =>
+            change(current ?? { format: 1, names: [] }),
+          );
+          if (!done.ok) throw new Error('the every-terminal marks could not be written');
+        },
+        // A damaged file is removed (which clears the damage note) and a fresh empty document written in its place.
+        reset: async () => {
+          await kernel.state.remove(EveryTerminalFile);
+          await kernel.state.write(EveryTerminalFile, { format: 1, names: [] });
+        },
+      },
+      // A mark names a MACHINE secret: a stored scoped key (a hand-edited marks file) is never opened, so no scope is read.
+      async name => (isPlainName(name) ? await vault.openEntry(name) : undefined),
+      // A terminal is an unrestricted shell: a secret with ANY limit (or limits that cannot be read) is never given to one.
+      name => hasAnyLimit(limits, name),
+      // Said once per name, by name, never a value: the open still goes ahead without it (docs/secrets.md › In every terminal).
+      // ONE bounded record PER name (a secret name is at most 64 characters, so a batch never overflows a field and each
+      // pause is its own row in the journal, never folded into another's).
+      names => {
+        for (const name of names)
+          void ctx.needs.gate
+            .audit({
+              event: auditKind('secrets.used'),
+              actor: { kind: 'host' },
+              subject: name,
+              outcome: 'refused',
+              detail: { action: 'every-terminal-paused', name, why: 'has limits' },
+            })
+            .catch(() => undefined);
+      },
+    );
     const authorizer = new OutboundProviderAuthorizer(
       vault,
       new KernelOutboundTransport(kernel.fetch, kernel.clock),
@@ -357,6 +416,8 @@ export default implementDaemon(manifest, {
         return written.kind;
       },
       remove: async name => {
+        // A removed secret takes its "In every terminal" mark with it (first: a failed removal then only tightens).
+        await everyTerminal.forget(name);
         const removed = await directory.remove(name);
         if (removed) changed();
         return removed;
@@ -430,6 +491,35 @@ export default implementDaemon(manifest, {
         holdScrollback: (ferret, value, marker) => values.holdScrollback(ferret, value, marker),
         scrollbackFull: (ferret, marker) => values.scrollbackFull(ferret, marker),
       },
+    };
+
+    /**
+     * "In every terminal": the marked secrets as one open's environment, for Terminals alone. The security log gets one
+     * record per open that carried any (the NAMES, never a value); a refusal is logged too, naming the secret that
+     * could not be had. A log that cannot be written never decides the open.
+     */
+    const everyTerminalEnvironment: NonNullable<VaultApi['everyTerminalEnvironment']> = async () => {
+      // The FINAL check comes first and nothing is awaited after it: the record below says what was actually delivered, so a
+      // name the check withheld gets only its pause record (said by the check itself) and never a `succeeded` one.
+      const outcome = everyTerminal.settle(await everyTerminal.environment());
+      const names = outcome.ok
+        ? Object.keys(outcome.value)
+        : outcome.error.kind === 'missing'
+          ? [outcome.error.name]
+          : [];
+      // One bounded record per name given (a refusal with no name is one record of its own). Written without being awaited,
+      // so a slow or failing log neither decides the open nor lets a limit saved meanwhile outlast the final check.
+      for (const name of outcome.ok ? names : names.length > 0 ? names : [undefined])
+        void ctx.needs.gate
+          .audit({
+            event: auditKind('secrets.used'),
+            actor: { kind: 'host' },
+            subject: name ?? 'every-terminal',
+            outcome: outcome.ok ? 'succeeded' : 'refused',
+            detail: { action: 'every-terminal', ...(name === undefined ? {} : { name }) },
+          })
+          .catch(() => undefined);
+      return outcome;
     };
 
     /** The names a runtime's profile references, from Runtimes (the hook's one provider); none when it is off or fails. */
@@ -578,6 +668,8 @@ export default implementDaemon(manifest, {
         ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
+        // Terminals alone opens terminals and jobs, so it alone is handed the marked secrets' environment.
+        ...(needer.id === EVERY_TERMINAL_READER ? { everyTerminalEnvironment } : {}),
         ...(needer.id === PHONE_APPROVAL_LOOKER
           ? { pushNumber, observeTerminal, terminalLook, tainted, inputOpen }
           : {}),
@@ -711,6 +803,7 @@ export default implementDaemon(manifest, {
     };
 
     return {
+      doctor: { 'vault-key': keyDoctor(() => placement.report()) },
       routes: {
         ...secretRouteHandlers({
           directory,
@@ -718,6 +811,7 @@ export default implementDaemon(manifest, {
           uses,
           imports,
           exports,
+          everyTerminal,
           limits,
           changed,
           callerFor,

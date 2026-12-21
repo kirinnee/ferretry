@@ -1,3 +1,4 @@
+import type { FinishOptions } from './finish-options.ts';
 import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import {
   type AccountId,
@@ -35,6 +36,7 @@ import {
   type InputTarget,
   type InputTargetFacts,
   strongestSensitivity,
+  pageHostOf,
 } from '../../../contract/index.ts';
 import {
   INPUT_ERROR_CODES,
@@ -192,7 +194,9 @@ interface Held {
    * ({@link InputRequestService.pageMovedBy}): the site's own redraw or redirect, or a ferret. Once `ferret`, always.
    */
   movedBy?: PageMovedBy;
-  /** The card's title as raised, so a fresh card for a code the site did not accept reads the same. */
+  /** Where a secure copy was saved, as the ferret is told once it is (the secret's name and place; never a value). */
+  saved?: string;
+  /** The card’s title as raised, so a fresh card for a code the site did not accept reads the same. */
   readonly title?: string;
   /** The target's key for saved logins (`sudo@kirin-box`), from what the DAEMON saw; never from the agent. */
   matchKey?: string;
@@ -1892,6 +1896,8 @@ export class InputRequestService {
       // The owner's card is older than the request (it was redrawn since): nothing is wrong with the target, so
       // nothing is counted; the card reads the request again and the owner checks it before sending.
       if (body.observedDigest !== request.observedDigest) throw targetRebound(request.target.kind);
+      // A paste into the store may be saved under another name or scope than the card showed: that place, or the request's.
+      const target = body.place === undefined ? request.target : placedTarget(request, pasted, body.place);
       // The fields a saved account fills with a one-time code the DAEMON makes from one of its 2FA keys.
       const codeFields =
         body.entry === undefined
@@ -1909,10 +1915,13 @@ export class InputRequestService {
           ? undefined
           : await this.guardOffered(held, body.entry, body.signIn, typed, codeFields.length > 0, body.factor);
       const submitted = body.submit && request.submit !== 'agent';
-      const looked = await this.deps.target.observe(request.sessionId, request.target, request.fields.map(pointerOf));
+      const looked = await this.deps.target.observe(request.sessionId, target, request.fields.map(pointerOf));
+      // The same place under another spelling (the default scope picked by name) is no edit; any other place saves NEW or nothing.
+      const moved = target !== request.target && !samePlaceFacts(looked, request.observed);
+      if (moved) refuseEditedPlace(looked);
       const seen =
-        looked.ok && digestFacts(looked.facts) === request.observedDigest
-          ? looked
+        moved || (looked.ok && digestFacts(looked.facts) === request.observedDigest)
+          ? (looked as Extract<ObserveResult, { readonly ok: true }>)
           : await this.lookAgain(held, looked, grant !== undefined);
       if (codeFields.length > 0) this.guardCodeTarget(held, seen, codeFields);
       // A fill under a grant: every check holds again on what was just seen, before anything is opened or typed.
@@ -1927,7 +1936,7 @@ export class InputRequestService {
         const text = typed.get(field.id) ?? (await this.fill(field, body.entry as LoginEntryId, factor));
         values.push({ field: field.id, text });
       }
-      held.names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
+      held.names = [...new Set([...held.names, target.key, ...(seen.names ?? [])])];
       // Checked again at the write, AFTER any saved value was opened (so a saved login still fills the role the owner
       // chose): a code field now going into a password is held, masked and recorded as a secret. Never back.
       const fields = observedAs(
@@ -1991,7 +2000,7 @@ export class InputRequestService {
                   throw new Error(COPY_ENDED);
                 }
                 // Bound to the capture this card is for, so the protection can never reopen another one under the name.
-                sealed.protect(request.sessionId, pasted, request.target, where, request.source?.capturedAt);
+                sealed.protect(request.sessionId, pasted, target, where, request.source?.capturedAt);
               } catch (error) {
                 if (lost.copy) throw error;
                 unprotected.sentence =
@@ -2001,10 +2010,20 @@ export class InputRequestService {
                 throw error;
               }
             };
+      // The page a copy saved into the store was read on: that host is the new secret's only host (docs/secure-copy.md). Only a
+      // copy from a command has none; a browser or clipboard copy whose origin the daemon did not observe whole, or whose
+      // origin is opaque, saves nothing and the card says so.
+      const savesToStore = pasted !== undefined && request.target.kind === 'secret';
+      const fromCommand = request.source?.from.kind === 'command';
+      const limitHost = savesToStore && !fromCommand ? pageHostOf(request.source?.from.origin) : undefined;
+      if (savesToStore && !fromCommand && limitHost === undefined) {
+        await this.finish(held, 'refused', 'interrupted', undefined, { closeCard: true, tellAgent: true });
+        throw new InputRequestError('unavailable', NO_PAGE_HOST);
+      }
       // The copy's end seen inside that same turn (secure-clip-1 fix2, R4): discarded, expired or captured again since it was opened.
       const lost = { copy: false };
       const outcome: TypeResult = await this.deps.target
-        .type(request.sessionId, request.target, values, submitted, seen.facts, {
+        .type(request.sessionId, target, values, submitted, seen.facts, {
           // A code left visible on the strength of a proven code program is typed only while one still holds it.
           codeProgram: seen.codeProgram === true && fields.some(field => field.sensitivity === 'code'),
           ...(by.kind === 'rule' && held.pastedInto !== undefined ? { profileProgram: held.pastedInto } : {}),
@@ -2022,7 +2041,7 @@ export class InputRequestService {
                     lost.copy = true;
                     return COPY_ENDED;
                   }
-                  const sentence = await this.deps.sealed?.refusal?.(request.sessionId, pasted, request.target);
+                  const sentence = await this.deps.sealed?.refusal?.(request.sessionId, pasted, target);
                   if (sentence !== undefined) takeover.sentence = sentence;
                   return sentence;
                 },
@@ -2030,6 +2049,10 @@ export class InputRequestService {
           // Asked again inside the target's own turn: a write that waited in the page's queue may find the line gone.
           ...(grant === undefined ? {} : { proceed: () => grant.held() }),
           ...(protect === undefined ? {} : { protect }),
+          // A copy read on a page is saved as a NEW secret limited to that page's host; a limit that cannot be set saves nothing.
+          ...(limitHost === undefined
+            ? {}
+            : { limitToHost: limitHost, notSaved: (sentence: string) => (unprotected.sentence = sentence) }),
           // A standing rule's terminal fill: the reader proved again before Enter, and a refused guard said as such.
           ...(grant !== undefined && by.kind === 'sign-in-rule' && request.target.kind === 'terminal'
             ? { reprove: true }
@@ -2040,10 +2063,16 @@ export class InputRequestService {
       wrote?.(outcome);
       if (lost.copy && outcome !== 'typed' && outcome !== 'uncertain') {
         // Refused inside the target's turn: the copy ended after it was opened. Nothing was typed; no value is returned.
-        await this.finish(held, 'cancelled', 'copy_gone', undefined, { closeCard: true, tellAgent: true });
+        await this.finish(held, 'cancelled', 'copy_gone', undefined, {
+          closeCard: true,
+          tellAgent: true,
+          restoration: unprotected.sentence,
+        });
         throw new InputRequestError(
           'gone',
-          `${copyHandle(pasted as string)} was discarded or expired, so there is nothing to paste`,
+          // A held hand-back of narrowed host limits (notSaved) is said too: the copy ending must not hide it.
+          `${copyHandle(pasted as string)} was discarded or expired, so there is nothing to paste` +
+            (unprotected.sentence === undefined ? '' : ` ${unprotected.sentence}`),
           INPUT_ERROR_CODES.gone,
         );
       }
@@ -2053,7 +2082,7 @@ export class InputRequestService {
         throw new InputRequestError('conflict', takeover.sentence, 'taken_over');
       }
       if (unprotected.sentence !== undefined) {
-        // Nothing was typed: the protection could not be installed first. The card ends with the sentence.
+        // Nothing was typed: the protection could not be installed first (or the new secret's host limit could not be set). The card ends with the sentence.
         await this.finish(held, 'refused', 'interrupted', undefined, { closeCard: true, tellAgent: true });
         throw new InputRequestError('unavailable', unprotected.sentence);
       }
@@ -2128,7 +2157,8 @@ export class InputRequestService {
       if (body.entry !== undefined && fields.some(field => !typed.has(field.id) && field.sensitivity !== 'plain'))
         await this.deps.logins?.delivered?.(body.entry as LoginEntryId, seen.facts, deliveredAt).catch(() => undefined);
       if (clear !== undefined) grant?.typed(clear, clearMs, holdNames(request, held.names));
-      if (pasted !== undefined) this.deps.sealed?.used(request.sessionId, pasted, request.target);
+      if (pasted !== undefined) this.deps.sealed?.used(request.sessionId, pasted, target);
+      if (seen.facts.kind === 'secret') held.saved = savedWords(seen.facts);
       await stored(false);
       const saved =
         body.save === undefined || kept === undefined ? undefined : await this.save(held, body.save, kept, by);
@@ -2144,6 +2174,9 @@ export class InputRequestService {
         // EXHAUSTIVE, no default (secrev-1271 L1a): a new actor kind fails typecheck in observerByOf until it is mapped,
         // instead of reaching the observer as the owner's own tap and qualifying a sign-in for a standing rule.
         observerByOf(by),
+        // At least one landed password came from this account, even if the owner supplied another secret field.
+        // Explicitly saving a successfully delivered password also belongs to the saved account.
+        saved?.ok === true || request.fields.some(field => field.sensitivity === 'secret' && !typed.has(field.id)),
       );
       const made = codeFields.length > 0 && factor !== undefined ? factor : undefined;
       // A code card is one whose every field is a one-time code, made by Ferretry or typed by the owner.
@@ -2328,6 +2361,7 @@ export class InputRequestService {
     login: LoginEntryId | undefined,
     tapped: SignInId | undefined,
     filledBy: LoginDelivery['by'],
+    accountPassword: boolean,
   ): Promise<void> {
     const observer = this.deps.observer;
     const { request } = held;
@@ -2359,6 +2393,7 @@ export class InputRequestService {
         since: Date.parse(request.raisedAt),
         deliveredAt,
         by: filledBy,
+        accountPassword,
       });
     } catch {
       // A fact not kept is a fact not kept: the delivery already happened.
@@ -2762,24 +2797,7 @@ export class InputRequestService {
     state: 'delivered' | 'refused' | 'expired' | 'cancelled',
     reason: InputReason | undefined,
     by: InputActor | undefined,
-    options: {
-      closeCard: boolean;
-      tellAgent: boolean;
-      submitted?: boolean;
-      uncertain?: boolean;
-      /** The saved login the value was typed from. */
-      entry?: LoginEntryId;
-      /** Whether "Save as" kept the typed value. */
-      saved?: boolean;
-      /** The value was a secure copy, pasted. */
-      sealed?: boolean;
-      /** It ended because the target kept changing under the card, not because it became another target. */
-      unsettled?: boolean;
-      /** The 2FA key a code the daemon made and typed came from. */
-      factor?: TwoFactorId;
-      /** The sign-in a standing rule filled. */
-      signIn?: SignInId;
-    },
+    options: FinishOptions,
   ): Promise<void> {
     // The request ends here: the ferret reads it as it is from now on.
     delete held.agentSees;
@@ -2852,7 +2870,8 @@ export class InputRequestService {
         request.agendaItemId,
         // A rule fill closes in a tap fill's words: every ferret reads every agenda, so naming the rule there would let
         // ferrets list which places have one (C26). The owner's input card says it, from `preapproval`.
-        noteOf(state, reason, request.target.kind, options.unsettled === true),
+        noteOf(state, reason, request.target.kind, options.unsettled === true) +
+          (options.restoration === undefined ? '' : ` ${options.restoration}`),
       );
     if (options.tellAgent)
       await this.deps.notifier.tell(
@@ -2864,7 +2883,7 @@ export class InputRequestService {
           held.reason ?? reason,
           options.uncertain === true || held.reason === 'outcome_unknown',
           options.unsettled === true,
-        ),
+        ) + (options.restoration === undefined ? '' : ` ${options.restoration}`),
       );
   }
 
@@ -2898,6 +2917,7 @@ export class InputRequestService {
         ? {}
         : { submitted: request.outcome.submitted, source: request.outcome.source }),
       ...(held.reason === 'outcome_unknown' ? { reason: held.reason, note: OUTCOME_UNKNOWN_AGENT_NOTE } : {}),
+      ...(request.state === 'delivered' && held.saved !== undefined ? { note: held.saved } : {}),
       ...(pending && page?.challenge !== undefined
         ? {
             note: `The page is showing a captcha: hand it to the owner with browser_ask_owner ("complete the captcha") and wait; never try to solve it. ${request.agendaItemId} waits for the owner too.`,
@@ -3008,6 +3028,56 @@ function targetChanged(kind: InputTarget['kind']): InputRequestError {
 }
 
 /** The target changed under the card but is the same target: the card was redrawn and nothing was counted. */
+/**
+ * The target a paste is SAVED at when the owner edited the card's name or scope (`body.place`): the request's own secret
+ * target with that name and scope. Only a secure copy into the secret store may be moved; the project and the ferret are
+ * never named here, the store resolves them from who asked.
+ */
+function placedTarget(
+  request: InputRequest,
+  pasted: string | undefined,
+  place: NonNullable<InputDeliverBody['place']>,
+): InputTarget {
+  if (pasted === undefined || request.target.kind !== 'secret')
+    throw new InputRequestError(
+      'bad_request',
+      'only a secure copy saved into the secret store has a name and scope to change',
+    );
+  const scope = place.scope ?? request.target.scope;
+  return { kind: 'secret', key: place.name ?? request.target.key, ...(scope === undefined ? {} : { scope }) };
+}
+
+/** Whether the look at an edited place found the very place the card showed (so nothing was edited at all). */
+function samePlaceFacts(looked: ObserveResult, shown: InputTargetFacts | undefined): boolean {
+  return (
+    looked.ok &&
+    looked.facts.kind === 'secret' &&
+    shown?.kind === 'secret' &&
+    looked.facts.name === shown.name &&
+    looked.facts.scope === shown.scope &&
+    looked.facts.scopeId === shown.scopeId
+  );
+}
+
+/** An edited place saves a NEW secret or nothing: a place that cannot be seen, or already holds a value, is refused in words. */
+function refuseEditedPlace(looked: ObserveResult): void {
+  if (!looked.ok)
+    throw new InputRequestError(
+      'bad_request',
+      `${looked.sentence ?? 'Ferretry could not look at that place'}. Nothing was saved`,
+    );
+  if (looked.facts.kind === 'secret' && looked.facts.exists)
+    throw new InputRequestError(
+      'bad_request',
+      `the secret ${looked.facts.name}${scopeWords(looked.facts)} already holds a value: a changed name or scope saves a new secret and never replaces one. Pick another name. Nothing was saved`,
+    );
+}
+
+/** Where a saved copy is told to the ferret: the name and place, never a value. */
+function savedWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }>): string {
+  return `Saved as the secret ${facts.name}${scopeWords(facts)}.`;
+}
+
 function targetRebound(kind: InputTarget['kind']): InputRequestError {
   return new InputRequestError(
     'conflict',
@@ -3036,6 +3106,9 @@ function hostOf(origin: string): string {
     return origin;
   }
 }
+
+const NO_PAGE_HOST =
+  'Ferretry could not establish which page this copy came from, so nothing was saved (a saved page copy is limited to its page)';
 
 /** The field a raise names, as the card holds it before the daemon has looked: labelled, no risk yet. */
 function cardField(field: InputFieldRaise): InputRequestField {

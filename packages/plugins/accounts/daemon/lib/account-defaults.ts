@@ -99,7 +99,10 @@ export class AccountSwitchIsNever extends Error {
 export interface SwitchRulePort {
   state(
     account: AccountId,
-  ): { readonly kind: 'auto' } | { readonly kind: 'paused'; readonly because: SignInRuleSuspension } | undefined;
+  ):
+    | { readonly kind: 'auto'; readonly codes: boolean }
+    | { readonly kind: 'paused'; readonly because: SignInRuleSuspension }
+    | undefined;
   /** Ends the account's rule at once (no passkey: it only takes away). Rejects when it cannot. */
   retire(account: AccountId): Promise<void>;
 }
@@ -286,7 +289,18 @@ export class AccountDefaults {
         return [];
       }),
     );
-    return { switches, ...(Object.keys(paused).length === 0 ? {} : { paused }) };
+    // Codes made here: read from the rule only (never a file field), and only while the switch itself reads Use automatically.
+    const codes = Object.fromEntries(
+      handles.flatMap(handle => {
+        const rule = this.#rules?.state(handle);
+        return switches[handle] === 'auto' && rule?.kind === 'auto' && rule.codes ? [[handle, true as const]] : [];
+      }),
+    );
+    return {
+      switches,
+      ...(Object.keys(paused).length === 0 ? {} : { paused }),
+      ...(Object.keys(codes).length === 0 ? {} : { codes }),
+    };
   }
 
   /**

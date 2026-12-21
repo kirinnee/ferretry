@@ -9,6 +9,9 @@
  * module scope and every function takes the client it speaks through.
  */
 import {
+  EVERY_TERMINAL_PAUSED,
+  EVERY_TERMINAL_WARNING,
+  EveryTerminalAnswerSchema,
   PutSecretBodySchema,
   RemovedSecretSchema,
   type PutSecretLimitsBody,
@@ -25,6 +28,8 @@ import type { VaultClient } from '../../shell.tsx';
 const LIST_ROUTE = 'GET /v1/secrets';
 const PUT_ROUTE = 'POST /v1/secrets';
 const REMOVE_ROUTE = 'DELETE /v1/secrets/:name';
+const EVERY_TERMINAL_ON = 'PUT /v1/secrets/:name/every-terminal';
+const EVERY_TERMINAL_OFF = 'DELETE /v1/secrets/:name/every-terminal';
 const KEEP_ROUTE = 'POST /v1/secrets/:name/keep';
 const LIMITS_ROUTE = 'PUT /v1/secrets/:name/limits';
 
@@ -62,6 +67,18 @@ export async function putSecretLimits(
     await client.call(LIMITS_ROUTE, { params: { name: key }, body: PutSecretLimitsBodySchema.parse(body) }),
   );
 }
+
+/**
+ * Marks a secret "In every terminal", or takes the mark off. Turning it ON asks a governed device for a passkey (the plugin
+ * client carries the prompt); turning it OFF asks nothing. Neither answers a value.
+ */
+export async function setEveryTerminal(client: VaultClient, name: string, on: boolean): Promise<void> {
+  EveryTerminalAnswerSchema.parse(await client.call(on ? EVERY_TERMINAL_ON : EVERY_TERMINAL_OFF, { params: { name } }));
+}
+
+/** Said beside every "In every terminal" switch, verbatim from the design: the owner reads it BEFORE turning one on. */
+export const EVERY_TERMINAL_LABEL = 'In every terminal';
+export { EVERY_TERMINAL_PAUSED, EVERY_TERMINAL_WARNING };
 
 /**
  * What the screen renders for a value. It is a constant rather than a length-derived run of dots: the length of a
