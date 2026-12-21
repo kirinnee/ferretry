@@ -36,6 +36,7 @@ import {
   isLocalPasteChord,
   isRemoteCompositionKey,
   type RemoteViewportMode,
+  remoteScaleForDevice,
   remoteViewportForContainer,
 } from '../../lib/remote-browser.ts';
 import { BrowserChallengeBanner, shownChallenge } from './browser-challenge-banner.tsx';
@@ -75,6 +76,8 @@ const REMOTE_BROWSER_RESIZE_DEBOUNCE_MS = 250;
 
 /** The hosted pane's phone text field: focusable and in the page, but no row of the bar's (the display's own sink is the same). */
 const HIDDEN_TYPE_FIELD = 'pointer-events-none absolute size-px resize-none overflow-hidden border-0 p-0 opacity-0';
+
+const defaultDevicePixelRatio = (): number => (typeof window === 'undefined' ? 1 : window.devicePixelRatio);
 
 const defaultObserveSize: RemoteBrowserSizeObserver = (element, onResize) => {
   // A runtime without ResizeObserver cannot report a container box at all. The
@@ -170,6 +173,8 @@ export interface RemoteBrowserPaneProps {
   readonly onStateChange?: (state: RemoteBrowserPaneState) => void;
   readonly onHumanActivity?: (kind: RemoteHumanActivity) => void;
   readonly resizeDebounceMs?: number;
+  /** This screen's device pixel ratio (a phone's is 2 or 3); read again whenever the box is judged. */
+  readonly devicePixelRatio?: () => number;
   readonly pollIntervalMs?: number;
   readonly transport?: RemoteBrowserTransport;
   readonly schedule?: RemoteBrowserScheduler;
@@ -191,6 +196,7 @@ export function RemoteBrowserPane({
   onStateChange,
   onHumanActivity,
   resizeDebounceMs = REMOTE_BROWSER_RESIZE_DEBOUNCE_MS,
+  devicePixelRatio = defaultDevicePixelRatio,
   pollIntervalMs,
   transport,
   schedule,
@@ -280,7 +286,10 @@ export function RemoteBrowserPane({
     const consider = (size: RemoteContainerSize): void => {
       const viewport = remoteViewportForContainer(size.width, size.height, viewportMode);
       if (viewport === null) return;
-      const key = `${viewport.width}x${viewport.height}`;
+      // THE SCREEN IN CONTROL DECIDES: only the active pane sizes the page, and it sends its own size and sharpness together, so the page is
+      // drawn for whoever is using it. A change of either (a rotation, a window moved to another display, browser zoom) is one resize; no change is none.
+      const scale = remoteScaleForDevice(devicePixelRatio());
+      const key = `${viewport.width}x${viewport.height}@${String(scale)}`;
       // A box that is back to the size the page already has (the keyboard went down again) drops a resize still waiting for the shrunken one.
       cancelPending?.();
       cancelPending = null;
@@ -292,7 +301,12 @@ export function RemoteBrowserPane({
         // keyboard press made the page jump and flicker. The next box after the keyboard is down is judged as usual.
         if (keyboardOpenRef.current) return;
         lastViewportRef.current = key;
-        runAction({ action: 'resize', width: viewport.width, height: viewport.height });
+        runAction({
+          action: 'resize',
+          width: viewport.width,
+          height: viewport.height,
+          ...(scale > 1 ? { scale } : {}),
+        });
       }, resizeDebounceMs);
     };
     considerRef.current = consider;
@@ -307,7 +321,7 @@ export function RemoteBrowserPane({
       cancelPending?.();
       considerRef.current = null;
     };
-  }, [delay, isActive, observeSize, resizeDebounceMs, runAction, running, viewportMode]);
+  }, [delay, devicePixelRatio, isActive, observeSize, resizeDebounceMs, runAction, running, viewportMode]);
 
   // The hold ended (the keyboard went down): judge the newest box, which a dropped resize or a tab switch may have left unsent.
   useEffect(() => {

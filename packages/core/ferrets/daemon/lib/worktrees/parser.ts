@@ -48,7 +48,8 @@ export function parseWorktreeStatus(raw: string, truncated = false): WorktreeSta
       continue;
     }
     if (record.startsWith('! ')) {
-      ignored = true;
+      // `fy rm`'s own trash at the checkout's root is Ferretry's, never the person's ignored content.
+      if (!record.slice(2).startsWith('.fy-trash/')) ignored = true;
       continue;
     }
     if (record.startsWith('u ')) {

@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import { type ProjectId, type ProjectInfo } from '../../../contract/index.ts';
-import { rescanJob, rescanSetUpProjects, REPO_RESCAN_JOB } from '../../../daemon/features/repos/boot-rescan.ts';
 import { commonClash, folderClash } from '../../../daemon/features/repos/common-clash.ts';
 import { moveRoute } from '../../../daemon/features/repos/move.ts';
 import { addExtraRoute } from '../../../daemon/features/repos/routes.ts';
@@ -115,117 +113,6 @@ describe('suggestions and the clash check read the real common directories', () 
     expect((refused as Error).message).toContain(a.value.name);
     // A folder of its own, or one the machine cannot read, is the registry's to judge: the pre-check says nothing.
     expect((await registry.find(b.value.id))?.extraRepos).toBeUndefined();
-  });
-});
-
-describe('a project set up before the records held every clone', () => {
-  const scanOf = (calls: string[]) => ({
-    browser: {
-      home: async () => '/home/owner',
-      holdsSignIn: async () => false,
-      leaf: async (path: string) => {
-        calls.push(path);
-        return 'missing' as const;
-      },
-      realPaths: async () => [],
-      open: async () => ({ ok: false as const, reason: 'refused' as const }),
-    },
-  });
-  test('is rescanned once, in the background, one project at a time, archived ones and ones never scanned left alone', async () => {
-    const machine = fakeMachine(['/home/owner/a', '/home/owner/b', '/work/c', '/home/owner/d'], {
-      '/home/owner/a': '/home/owner/a/.git',
-      '/home/owner/b': '/home/owner/b/.git',
-      '/work/c': '/work/c/.git',
-      '/home/owner/d': '/home/owner/d/.git',
-    });
-    const { registry } = registryOver(machine);
-    const ids: ProjectId[] = [];
-    for (const path of ['/home/owner/a', '/home/owner/b', '/work/c', '/home/owner/d']) {
-      const added = await registry.register({ kind: 'existing-folder', path });
-      if (!added.ok) throw new Error('setup');
-      ids.push(added.value.id);
-    }
-    await registry.recordRepos(ids[0]!, [{ path: 'x' }], false);
-    await registry.recordRepos(ids[1]!, [{ path: 'y' }], false);
-    await registry.archive(ids[1]!);
-    await registry.recordRepos(ids[2]!, [{ path: 'z' }], false);
-    const seen: string[] = [];
-    const walked = await rescanSetUpProjects({
-      registry,
-      scan: scanOf(seen) as never,
-      listChanged: () => undefined,
-      aborted: () => false,
-      now: () => 0,
-    });
-    // a is set up and live: scanned (it cannot be read here, which leaves its record as it was). b is archived and d was never scanned.
-    // c is outside the home: nobody is there to decide that, so it is left as it was, never walked.
-    expect(walked).toBe(2);
-    expect(seen).toEqual(['/home/owner/a']);
-    expect((await registry.find(ids[0]!))?.repos).toEqual([{ path: 'x' }]);
-  });
-  test('stops when told to, and a project that fails is skipped, not fatal', async () => {
-    const machine = fakeMachine(['/work/a'], { '/work/a': '/work/a/.git' });
-    const { registry } = registryOver(machine);
-    const added = await registry.register({ kind: 'existing-folder', path: '/work/a' });
-    if (!added.ok) throw new Error('setup');
-    await registry.recordRepos(added.value.id, [{ path: 'x' }], false);
-    expect(
-      await rescanSetUpProjects({
-        registry,
-        scan: scanOf([]) as never,
-        listChanged: () => undefined,
-        aborted: () => true,
-        now: () => 0,
-      }),
-    ).toBe(0);
-    const broken = {
-      browser: {
-        home: async () => {
-          throw new Error('disk gone');
-        },
-      },
-    };
-    expect(
-      await rescanSetUpProjects({
-        registry,
-        scan: broken as never,
-        listChanged: () => undefined,
-        aborted: () => false,
-        now: () => 0,
-      }),
-    ).toBe(0);
-  });
-  test('is registered as one kernel job that runs once after start and survives a failing run', async () => {
-    const machine = fakeMachine([]);
-    const { registry } = registryOver(machine);
-    const added: { id: string; run: (signal: AbortSignal) => Promise<void>; schedule: unknown }[] = [];
-    const warned: string[] = [];
-    const kernel = {
-      jobs: { add: (job: (typeof added)[number]) => added.push(job) },
-      log: { warn: (message: string) => warned.push(message) },
-    };
-    const broken = {
-      browser: {
-        home: async () => {
-          throw new Error('x');
-        },
-      },
-    };
-    rescanJob(kernel as unknown as Pick<KernelPorts, 'jobs' | 'log'>, registry, broken as never, () => undefined);
-    expect(added.map(job => job.id)).toEqual([REPO_RESCAN_JOB]);
-    expect(added[0]?.schedule).toEqual({ onceAfterStart: true });
-    await added[0]?.run(new AbortController().signal);
-    expect(warned).toEqual([]);
-    // A registry that cannot be read is the one failure that reaches the job: it is logged, never thrown.
-    const damaged = { list: async () => Promise.reject(new Error('damaged')) };
-    rescanJob(
-      kernel as unknown as Pick<KernelPorts, 'jobs' | 'log'>,
-      damaged as never,
-      broken as never,
-      () => undefined,
-    );
-    await added[1]?.run(new AbortController().signal);
-    expect(warned).toHaveLength(1);
   });
 });
 

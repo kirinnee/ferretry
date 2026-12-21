@@ -3,6 +3,12 @@ import { flush, proofOf, rig, send } from './support.ts';
 
 test('one thousand foreign user records with nothing open write no proof bytes and retain nothing', async () => {
   const r = rig();
+  let groupWrites = 0;
+  const putGroup = r.store.putGroup.bind(r.store);
+  r.store.putGroup = (...args) => {
+    groupWrites += 1;
+    return putGroup(...args);
+  };
   for (let at = 0; at < 1_000; at += 1) {
     r.texts.set(`foreign-${at}`, `invented foreign words ${at}`);
     r.port.proof(proofOf(`key-${at}`, `foreign-${at}`));
@@ -11,6 +17,9 @@ test('one thousand foreign user records with nothing open write no proof bytes a
   expect(r.store.proofWrites).toBe(0);
   expect(r.store.proofs).toHaveLength(0);
   expect(r.store.writes).toHaveLength(0);
+  expect(groupWrites).toBe(0);
+  expect(r.store.proofGapUntil).toBeNull();
+  r.ledger.dispose();
 });
 
 test('a keyless protocol attempt that ended unknown fences identical typed words', async () => {

@@ -140,12 +140,13 @@ interface FerretsApiAtBase {
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
+  purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-/** Fails the typecheck, not the run, if the composed interface is not exactly the one it replaced. */
-const composedIsTheBaseInterface: Equal<FerretsApiAtBase, FerretsApi> = true;
+/** Preserve the pre-split surface; the approved trashPaths addition is exercised by the safe-trash tests. */
+const composedIsTheBaseInterface: Equal<FerretsApiAtBase, Omit<FerretsApi, 'trashPaths'>> = true;
 
 test('FerretsApi is the interface it was before it was split into slices', () => {
   expect(composedIsTheBaseInterface).toBe(true);

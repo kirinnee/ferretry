@@ -845,6 +845,25 @@ describe('the machine agent browser — a person and an agent at once', () => {
     should(status.viewport).deepEqual({ width: 400, height: 300 });
   });
 
+  it('should keep the scale a screen asked for in the status, lowered to the pixel cap and never below 1', async () => {
+    // Arrange
+    const { service } = harness();
+    await service.act('s1', { action: 'new-page' });
+
+    // Act
+    await service.act('s1', { action: 'resize', width: 390, height: 700, scale: 2 });
+    const phone = (await service.status('s1')).viewport;
+    await service.act('s1', { action: 'resize', width: 1920, height: 1200, scale: 3 });
+    const desktop = (await service.status('s1')).viewport;
+    await service.act('s1', { action: 'resize', width: 400, height: 300 });
+    const plain = (await service.status('s1')).viewport;
+
+    // Assert
+    should(phone).deepEqual({ width: 390, height: 700, scale: 2 });
+    should(desktop).deepEqual({ width: 1920, height: 1200 });
+    should(plain).deepEqual({ width: 400, height: 300 });
+  });
+
   it('should close a viewed page, end its stream, and fall back to the session’s next page', async () => {
     // Arrange
     const { service } = harness();

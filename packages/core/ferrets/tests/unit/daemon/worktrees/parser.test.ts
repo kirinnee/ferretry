@@ -112,4 +112,15 @@ describe('worktree parsers', () => {
       truncated: false,
     });
   });
+
+  it("should not count fy rm's own ignored trash at the checkout root as ignored content", () => {
+    const status = (...records: string[]) => parseWorktreeStatus(records.join('\0').concat('\0')).ignored;
+    should(status('! .fy-trash/', '! .fy-trash/.gitignore', '! .fy-trash/1-a/x')).equal(false);
+    should(status('! .fy-trash/', '! build/')).equal(true);
+    should(status('! sub/.fy-trash/')).equal(true);
+    should(status('! .fy-trash-other/')).equal(true);
+    should(status('? .fy-trash/x')).equal(false);
+    should(parseWorktreeStatus('? .fy-trash/x\0').untracked).equal(true);
+    should(parseWorktreeStatus('1 A. N... 000000 100644 100644 aaa bbb .fy-trash/x\0').staged).equal(true);
+  });
 });
