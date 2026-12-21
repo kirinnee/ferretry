@@ -47,7 +47,8 @@ import {
   roleLabel,
 } from './registries-model.ts';
 import { PublishSkillsSheet } from './publish-skills-sheet.tsx';
-import { ShareSheet } from './share-sheet.tsx';
+import { ShareChoiceSheet } from './share-choice-sheet.tsx';
+import { DownloadLinksList } from './download-links-list.tsx';
 import { VersionsSheet } from './versions-sheet.tsx';
 
 export interface RegistrySurfaceProps {
@@ -123,6 +124,7 @@ export function RegistrySurface({
   const routed = useDaemonClient();
   const createClient: RegistryClientFactory = injected ?? routed;
   const [openId, setOpenId] = useState<string | null>(null);
+  const [linksRevision, setLinksRevision] = useState(0);
   const detail = openId !== null;
   const { read, reload } = useRegistry(connection, createClient, detail);
 
@@ -154,13 +156,19 @@ export function RegistrySurface({
           saveFile={saveFile}
           {...(loadMachineSkills === undefined ? {} : { loadMachineSkills })}
           onBack={() => setOpenId(null)}
-          onChanged={reload}
+          onChanged={() => {
+            reload();
+            setLinksRevision(n => n + 1);
+          }}
           onDeleted={() => {
             setOpenId(null);
             reload();
           }}
         />
       )}
+      {read.kind === 'ready' ? (
+        <DownloadLinksList connection={connection} createClient={createClient} revision={linksRevision} />
+      ) : null}
     </section>
   );
 }
@@ -249,6 +257,7 @@ function RegistryDetail({
   const [publishing, setPublishing] = useState<OwnedRegistryItem | null>(null);
   const [versionsOf, setVersionsOf] = useState<OwnedRegistryItem | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [sharingItem, setSharingItem] = useState<OwnedRegistryItem | null>(null);
   const [picking, setPicking] = useState(false);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -379,7 +388,7 @@ function RegistryDetail({
           </Button>
           <Button type="button" size="sm" disabled={busy} onClick={() => setSharing(true)} data-registry-share="">
             <Share2 size={16} aria-hidden="true" />
-            Invite people…
+            Share…
           </Button>
           {menu.length === 0 ? null : (
             <Button
@@ -410,6 +419,7 @@ function RegistryDetail({
             busy={busy}
             confirming={typeof confirm === 'object' && confirm !== null && confirm.withdraw === item.itemId}
             onPublish={() => setPublishing(item)}
+            onShare={() => setSharingItem(item)}
             onVersions={features.versions ? () => setVersionsOf(item) : undefined}
             onAskWithdraw={() => setConfirm({ withdraw: item.itemId })}
             onCancel={() => setConfirm(null)}
@@ -492,15 +502,29 @@ function RegistryDetail({
         />
       ) : null}
       {sharing ? (
-        <ShareSheet
+        <ShareChoiceSheet
           connection={connection}
           createClient={createClient}
-          registry={registry}
-          registries={registries}
+          label={registry.name}
+          registries={[registry]}
+          allRegistries={registries}
           onClose={() => setSharing(false)}
+          onChanged={onChanged}
         />
       ) : null}
-      {publishing === null ? null : (
+      {sharingItem === null ? null : (
+        <ShareChoiceSheet
+          connection={connection}
+          createClient={createClient}
+          label={sharingItem.name}
+          selection={{ itemId: sharingItem.itemId, version: sharingItem.current ?? latestVersion(sharingItem) }}
+          registries={[registry]}
+          allRegistries={registries}
+          onClose={() => setSharingItem(null)}
+          onChanged={onChanged}
+        />
+      )}
+      {publishing === null || publishing.source.kind === 'tool' ? null : (
         <AddToRegistrySheet
           connection={connection}
           createClient={createClient}
@@ -603,6 +627,7 @@ function ItemRow({
   busy,
   confirming,
   onPublish,
+  onShare,
   onVersions,
   onAskWithdraw,
   onCancel,
@@ -612,6 +637,7 @@ function ItemRow({
   readonly busy: boolean;
   readonly confirming: boolean;
   readonly onPublish: () => void;
+  readonly onShare: () => void;
   /** Present only when the machine advertises versions. */
   readonly onVersions: (() => void) | undefined;
   readonly onAskWithdraw: () => void;
@@ -627,9 +653,7 @@ function ItemRow({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
         <span className="min-w-0 flex-1 break-all font-mono text-cell text-fg">{item.name}</span>
-        <span className="fy-info-chip" data-tone="muted">
-          {registryItemKindLabel(item.kind)}
-        </span>
+        <span className="text-meta text-faint">{registryItemKindLabel(item.kind)}</span>
         <span className="text-meta text-faint">Version {latestVersion(item)}</span>
       </div>
       <p className="m-0 break-words text-meta text-muted">{item.summary}</p>
@@ -649,7 +673,9 @@ function ItemRow({
         </p>
       )}
       <details className="text-meta text-muted">
-        <summary className="cursor-pointer select-none">{plural(item.versions.length, 'version')}</summary>
+        <summary className="content-center cursor-pointer select-none">
+          {plural(item.versions.length, 'version')}
+        </summary>
         <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
           {item.versions.map(version => (
             <li key={version.version} className="break-all" data-registry-version={version.version}>
@@ -658,7 +684,14 @@ function ItemRow({
           ))}
         </ul>
       </details>
-      {state?.canPublish === true ? (
+      {item.kind === 'tool' && !withdrawn ? (
+        <div className="flex min-w-0 flex-col items-start gap-xs" data-registry-tool-update="">
+          <p className="m-0 text-meta font-semibold text-fg">Publish update</p>
+          <p className="m-0 text-meta text-muted">
+            Prepare a new source file with your ferret, then run <code>fy registry add</code>.
+          </p>
+        </div>
+      ) : state?.canPublish === true ? (
         <div className="flex min-w-0 flex-col items-start gap-xs">
           <p className="m-0 text-meta text-muted">{PUBLISH_COPY_NOTE}</p>
           <Button
@@ -673,13 +706,26 @@ function ItemRow({
           </Button>
         </div>
       ) : null}
-      {onVersions === undefined || withdrawn ? null : (
-        <div>
+      <div className="flex min-w-0 flex-wrap gap-xs" data-registry-item-actions="">
+        {withdrawn || (item.kind !== 'skill' && item.kind !== 'mcp') ? null : (
+          <Button type="button" size="sm" disabled={busy} onClick={onShare} data-registry-item-share={item.name}>
+            <Share2 size={16} aria-hidden="true" />
+            Share…
+          </Button>
+        )}
+
+        {onVersions === undefined || withdrawn ? null : (
           <Button type="button" size="sm" variant="ghost" onClick={onVersions} data-registry-versions={item.name}>
             Versions…
           </Button>
-        </div>
-      )}
+        )}
+
+        {withdrawn || confirming ? null : (
+          <Button type="button" size="sm" disabled={busy} onClick={onAskWithdraw} data-registry-withdraw={item.name}>
+            Withdraw…
+          </Button>
+        )}
+      </div>
       {withdrawn ? null : confirming ? (
         <div
           className="flex min-w-0 flex-col items-start gap-xs"
@@ -698,13 +744,7 @@ function ItemRow({
             </Button>
           </div>
         </div>
-      ) : (
-        <div>
-          <Button type="button" size="sm" disabled={busy} onClick={onAskWithdraw} data-registry-withdraw={item.name}>
-            Withdraw…
-          </Button>
-        </div>
-      )}
+      ) : null}
     </li>
   );
 }

@@ -2,6 +2,7 @@ import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { codecOverThread, type CodecPort, type OpusThread } from '../lib/stream/opus.ts';
 import { type VoiceStreamDeps, voiceStreamAccept } from '../lib/stream/accept.ts';
 import { ContextFeed, recentMessages } from '../lib/stream/context-feed.ts';
+import { conversationSend } from '../lib/stream/conversation-send.ts';
 import { StreamRegistry } from '../lib/stream/registry.ts';
 import { type VoiceFeature, built } from './types.ts';
 
@@ -19,15 +20,7 @@ export default {
     const registry = new StreamRegistry();
     const send: VoiceStreamDeps['send'] = () => {
       const conversation = f.daemon.uses.conversation.current();
-      if (conversation === undefined) return undefined;
-      return async (ferretId, message, sendId) => {
-        const sent = await conversation.send(
-          ferretId as Parameters<typeof conversation.send>[0],
-          { kind: 'owner' },
-          { message, sendId },
-        );
-        return sent.ok ? { ok: true } : { ok: false, code: 'send_refused' };
-      };
+      return conversation === undefined ? undefined : conversationSend(conversation);
     };
     const resolveFerret: VoiceStreamDeps['resolveFerret'] = async reference => {
       const address = await ferrets.resolve(reference);

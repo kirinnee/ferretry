@@ -52,6 +52,7 @@ export class NixPrograms implements ToolPrograms {
       link(flake: ToolFlake): Promise<string>;
       built(flake: ToolFlake, out: string): Promise<void>;
       forgotten(flake: ToolFlake): void;
+      settled?(flake: ToolFlake): void;
     },
   ) {}
 
@@ -114,6 +115,7 @@ export class NixPrograms implements ToolPrograms {
         else this.#failed.set(key, built.sentence);
         this.#running -= 1;
         this.#drain();
+        this.kept?.settled?.(flake);
       });
       return true;
     });

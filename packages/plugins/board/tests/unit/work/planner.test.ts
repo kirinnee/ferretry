@@ -1246,3 +1246,50 @@ test('capacity writes still require triage and report its absence', async () => 
   expect(report.refused).toEqual([{ task: 'F2', why: 'it has no triage record to read its moves from' }]);
   expect(stageOf(r, 'F2')).toBe('work');
 });
+
+describe('one agent per unit (W1): every ready unit gets its agent up to the caps, and a unit’s next step goes to its own agent', () => {
+  const claim = (id: string, files: string[], work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
+    ...named(id, { kind: 'find-out', ...work }),
+    files,
+    ...over,
+  });
+  const cap = (running: number) => ({
+    capacity: { defaultProject: { maxRunning: running }, machine: { maxRunning: running } },
+  });
+
+  test('N ready disjoint units start N agents up to the cap, the rest wait for a place', async () => {
+    const tasks = [claim('F1', ['a']), claim('F2', ['b']), claim('F3', ['c']), claim('F4', ['d'])];
+    const roomy = await rig(tasks, cap(8), { dispatching: true }).planner.preview();
+    expect(roomy.plan?.assign.map(each => each.card)).toEqual(['F1', 'F2', 'F3', 'F4']);
+    const tight = await rig(tasks, cap(2), { dispatching: true }).planner.preview();
+    expect(tight.plan?.assign.map(each => each.card)).toEqual(['F1', 'F2']);
+    expect(tight.plan?.stalled.map(each => each.card)).toEqual(['F3', 'F4']);
+  });
+
+  test('two ready steps of ONE unit start ONE agent: the second waits for the first, with the unit code', async () => {
+    const r = rig([claim('F1', ['a']), claim('F2', ['a'])], cap(8), { dispatching: true });
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+    expect(report.plan?.stalled).toEqual([{ card: 'F2', code: 'unit', why: expect.stringContaining('&F1') }]);
+  });
+
+  test('the unit’s idle agent takes the next step: no new ferret and no new place, even with one place in all', async () => {
+    const r = rig(
+      [claim('F1', ['a'], { stage: 'built' }, { assignee: 'h1' }), claim('F2', ['a']), claim('F3', ['z'])],
+      cap(1),
+      { dispatching: true },
+    );
+    r.set.live.add('h1');
+    const report = await r.planner.preview();
+    // the agent already holds the one place: F2 is handed to it and needs none, F3 (another unit) waits for a place
+    expect(report.continues).toEqual([{ task: 'F2', ferret: 'h1' }]);
+    expect(report.plan?.assign).toEqual([]);
+    expect(report.plan?.stalled.map(each => each.card)).toEqual(['F3']);
+  });
+
+  test('with dispatch off the plan is the plain reading: both steps of a unit are assigned, and nothing continues', async () => {
+    const report = await rig([claim('F1', ['a']), claim('F2', ['a'])], cap(8)).planner.preview();
+    expect(report.plan?.assign.map(each => each.card)).toEqual(['F1', 'F2']);
+    expect(report.continues).toEqual([]);
+  });
+});

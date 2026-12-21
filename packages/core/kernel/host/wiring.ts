@@ -1,4 +1,6 @@
 import type { Manifest } from '../manifest/types.ts';
+import { httpsWebIO } from './public-web/adapters/https.ts';
+import { publicWeb } from './public-web/lib/get.ts';
 import { systemClock } from './adapters/clock.ts';
 import { nodeFs } from './adapters/node-fs.ts';
 import { homedir, hostname } from 'node:os';
@@ -9,6 +11,7 @@ import { scratchPort } from './scratch.ts';
 import { nodeHostFacts } from './adapters/host-facts.ts';
 import { nodeSelfCounters } from './adapters/self-counters.ts';
 import { machinePressure } from './adapters/machine-pressure.ts';
+import { diskFreeFraction } from './disk-pressure.ts';
 import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/file-events.ts';
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
 import { procIoPressure } from './adapters/proc-io-pressure.ts';
@@ -32,7 +35,7 @@ import {
 import { UpgradeTracker } from './state/upgrade.ts';
 import type { SlowJsonRead } from './state/readers.ts';
 import type { PrivatePin } from './state/state-port.ts';
-import type { Clock, Log, StateDamage } from '../contract/ports.ts';
+import type { Clock, HostFactsPort, Log, StateDamage } from '../contract/ports.ts';
 import type { StateUpgradeRuntime, UpgradeEvent } from './state/upgrade.ts';
 import type { ConfigDef } from '../contract/define.ts';
 
@@ -195,9 +198,15 @@ export function configService(
 }
 
 /** The disk reader and, when the limit is above 0, the watchdog thread (started when the host asks, one per boot). */
-function loopHealthFor(clock: Clock, watchdogLimitMs: number): NonNullable<HostAdapters['loopHealth']> {
+function loopHealthFor(
+  clock: Clock,
+  watchdogLimitMs: number,
+  home: string,
+  facts: HostFactsPort,
+): NonNullable<HostAdapters['loopHealth']> {
   return {
     pressure: machinePressure,
+    disk: () => diskFreeFraction(facts, home),
     ioPressure: procIoPressure(clock),
     ...(watchdogLimitMs > 0
       ? { watchdog: () => workerLoopWatchdog({ limitMs: watchdogLimitMs, nowMs: clock.nowMs, prefix: 'fyd ' }) }
@@ -231,6 +240,7 @@ export function realAdapters(
   const log = scopedLog(logSink, 'kernel');
   const stateFs = createNodeHostFs();
   const fileEvents = nodeFileEvents(clock);
+  const hostFacts = nodeHostFacts({ launchGuard: launchGuardFor({ home }), neutralLaunch: neutralLaunchFactsFor() });
   return {
     clock,
     logSink,
@@ -252,6 +262,7 @@ export function realAdapters(
       transcriptRoots: harnessTranscriptRoots(homedir(), home),
     }),
     fetch: globalFetch(),
+    publicWeb: publicWeb(httpsWebIO(clock)),
     workers: bunWorkers(),
     websocket: bunWebSockets(),
     hostname: () => hostname(),
@@ -263,10 +274,10 @@ export function realAdapters(
     executable: nodeExecutableProbe,
     pinner: platformRootPinner(),
     scratch: scratchPort(),
-    hostFacts: nodeHostFacts({ launchGuard: launchGuardFor({ home }), neutralLaunch: neutralLaunchFactsFor() }),
+    hostFacts,
     ...(options.loopHealth === undefined
       ? {}
-      : { loopHealth: loopHealthFor(clock, options.loopHealth.watchdogLimitMs) }),
+      : { loopHealth: loopHealthFor(clock, options.loopHealth.watchdogLimitMs, home, hostFacts) }),
     selfCounters: nodeSelfCounters(),
     // Today's Codex stopper's table: `/proc` on Linux, the kernel's own `ps` (system folders, then PATH) elsewhere.
     processTable: hostProcessTable({

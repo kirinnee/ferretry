@@ -3,7 +3,9 @@
  * policy; the owner's call 2026-12-20: "the voice keeps changing"). The stream opens in its class and stays there. Only a link that
  * has failed to carry it for a sustained time decides a step down to class A, once, and never back up.
  *
- * The timer boundary only DECIDES. The stream is closed and reopened once the machine has looked at every unit sent by then and no
+ * The timer's boundary is a sample of the link and only counts when the stream is READY (it has told its state) and nothing is
+ * active (no turn, no reading, no live line): a sample taken at any other time breaks the wait, so two bad samples a minute
+ * apart across a busy turn are not a sustained failure. It only DECIDES. The stream is closed and reopened once the machine has looked at every unit sent by then and no
  * line of its voice is playing or waiting (the reading, the live lines, a turn in flight), because ending a stream drops audio the
  * machine has not reached and cuts a line mid-word: NEVER MID-REPLY. That wait is bounded by `switchWaitMs`; past it the switch is
  * given up (never the audio) and the wait for a sustained failure starts over.
@@ -24,10 +26,14 @@ interface ClassSwitchInput {
   readonly machineVoice: boolean;
   /** A turn of the person's is open on the machine. */
   readonly inFlight: boolean;
+  /** The open stream has told its state (a healthy snapshot, not a reconnect): until then no boundary counts. */
+  readonly ready: boolean;
+  /** The ferret's own turn is working (the chat's live reading): the clean stream is never closed during it. */
+  readonly ferretWorking: boolean;
 }
 
 export function useClassSwitch(input: ClassSwitchInput) {
-  const { classSwitch, switchWaitMs, unitsSent, scanned, machineVoice, inFlight } = input;
+  const { classSwitch, switchWaitMs, unitsSent, scanned, machineVoice, inFlight, ready, ferretWorking } = input;
   const [streamClass, setStreamClass] = useState<LinkClass>(classSwitch.start);
   /** A step down the boundary decided on, waiting for the units already sent to be looked at. */
   const [pending, setPending] = useState<{ readonly to: LinkClass; readonly owed: number } | null>(null);
@@ -39,14 +45,18 @@ export function useClassSwitch(input: ClassSwitchInput) {
   const classNow = useRef({ inFlight: false, backlogged: false });
   const sentNow = useRef(unitsSent);
   sentNow.current = unitsSent;
+  /** What the boundary samples: the stream is ready, and the machine's voice or a turn is active. */
+  const sample = useRef({ ready, busy: false });
+  sample.current = { ready, busy: machineVoice || inFlight || ferretWorking };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` only restarts the switcher, so it forgets a switch that was given up.
   useEffect(() => {
-    const switcher = createLinkSwitch(streamClass, classSwitch.downAfterMs);
+    const switcher = createLinkSwitch(streamClass, classSwitch.downAfterMs, classSwitch.everyMs);
     const timer = setInterval(() => {
       const decision = switcher.boundary(Date.now(), {
         reading: classSwitch.place(),
-        turnInFlight: classNow.current.inFlight,
+        ready: sample.current.ready,
+        busy: sample.current.busy || classNow.current.inFlight,
         backlogged: classNow.current.backlogged,
       });
       if (decision.kind === 'switch') setPending({ to: decision.to, owed: sentNow.current() });
@@ -58,7 +68,8 @@ export function useClassSwitch(input: ClassSwitchInput) {
     pending !== null &&
     (pending.owed === 0 || (scanned !== undefined && scanned >= pending.owed)) &&
     !machineVoice &&
-    !inFlight;
+    !inFlight &&
+    !ferretWorking;
   useEffect(() => {
     if (pending === null || !drained) return;
     setStreamClass(pending.to);

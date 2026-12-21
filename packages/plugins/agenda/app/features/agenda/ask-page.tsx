@@ -10,7 +10,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAsk } from '../../hooks/use-ask.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { type AskAnswer, askAnswers, skipBody, snoozeBody } from '../../lib/ask-answer.ts';
+import { type AskAnswer, askAnswers, descriptionTextTarget, skipBody, snoozeBody } from '../../lib/ask-answer.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
@@ -227,7 +227,13 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       {shown === undefined ? null : (
         <AskReferences ferret={subject.from} runtime={runtime}>
           <section className="fy-ask-page__section" data-ask-why="">
-            <WorkProse docKey={`agenda:${id}:why`} text={shown.why} />
+            <WorkProse
+              docKey={`agenda:${id}:why`}
+              // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
+              // an option, an answer or the record of what was approved is drawn exactly as written).
+              {...(descriptionTextTarget(shown.type) === undefined ? {} : { postProcessing: 'agenda-text' as const })}
+              text={shown.why}
+            />
           </section>
         </AskReferences>
       )}

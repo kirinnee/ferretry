@@ -63,7 +63,7 @@ import {
   type TurnWatch,
   type WatchedTurn,
 } from '../lib/voice-chat/auto-read.ts';
-import { readOptionsOf } from '../lib/voice-chat/live-settings.ts';
+import { type LiveVoiceSettings, readOptionsOf } from '../lib/voice-chat/live-settings.ts';
 import type { StopReason } from '../lib/voice-chat/ports.ts';
 import { IDLE } from '../lib/voice-chat/read-aloud.ts';
 import {
@@ -145,6 +145,12 @@ interface SendToken {
   readonly sendId: string | null;
 }
 
+/** What one reading is started with: the person's voice settings, and in voice mode (`forced`) ONLY a `<voice>` block is said. */
+const readOptions = (current: { readonly settings: LiveVoiceSettings; readonly forced?: boolean }) => ({
+  ...readOptionsOf(current.settings),
+  ...(current.forced === true ? { voiceOnly: true } : {}),
+});
+
 const parseInstant = (value: string | undefined): number | null => {
   if (value === undefined) return null;
   const at = Date.parse(value);
@@ -221,7 +227,7 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
         const words = unfinished ? `${before.words}\n\n${owed}` : owed;
         mine.current = pick.key;
         fallback.current = { key: pick.key, words };
-        controller.read(pick.key, words, { ...readOptionsOf(current.settings), restarts: unfinished });
+        controller.read(pick.key, words, { ...readOptions(current), restarts: unfinished });
       };
       return latest.current.unsaid?.(pick, again) ?? pick.markdown;
     },
@@ -272,7 +278,7 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
           } else {
             asked.current = { turnAt, words: next.markdown };
             mine.current = next.key;
-            controller.read(next.key, next.markdown, readOptionsOf(current.settings));
+            controller.read(next.key, next.markdown, readOptions(current));
             return;
           }
         }
@@ -299,7 +305,7 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
         fallback.current = step.fire.outcome === 'needs-input' ? null : { key: pick.key, words };
         if (step.fire.outcome === 'needs-input')
           asked.current = { turnAt: parseInstant(current.turnStateAt), words: pick.markdown };
-        controller.read(pick.key, words, readOptionsOf(current.settings));
+        controller.read(pick.key, words, readOptions(current));
         return;
       }
     }
@@ -324,7 +330,7 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
           if (words === '') return;
           mine.current = pick.key;
           fallback.current = { key: pick.key, words };
-          controller.read(pick.key, words, readOptionsOf(current.settings));
+          controller.read(pick.key, words, readOptions(current));
         }
       }
       return;

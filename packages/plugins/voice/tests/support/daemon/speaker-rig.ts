@@ -9,6 +9,7 @@ import {
   decodeDownlinkUnit,
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
+import type { SendOptions } from '../../../daemon/lib/stream/send-now.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from './stream-codec.ts';
@@ -97,7 +98,11 @@ export async function rig(
     spotter?: StreamParts['spotter'];
     decode?: () => Promise<void>;
     /** What the ferret's mailbox answers (default: accepted); every attempt is recorded in `sentIds` first. */
-    send?: (message: string, sendId: string) => Promise<{ ok: true } | { ok: false; code: string }>;
+    send?: (
+      message: string,
+      sendId: string,
+      sendOptions?: SendOptions,
+    ) => Promise<{ ok: true } | { ok: false; code: string }>;
     mayChat?: () => boolean;
     /** The speaker print kept across reopens of one voice-mode session (`speaker/keep.ts`): a suite shares one between rigs. */
     prints?: StreamParts['prints'];
@@ -156,10 +161,10 @@ export async function rig(
     downstream,
     streamId: 'spk123',
     nonce: () => `${(counter++).toString(16).padStart(16, '0')}`.replace(/^0{16}$/u, '0000000000000001'),
-    send: async (_ferretId, message, sendId) => {
+    send: async (_ferretId, message, sendId, sendOptions) => {
       sentIds.push(sendId);
       if (control.refuseSend) return { ok: false, code: 'send_failed' };
-      const answer = (await options.send?.(message, sendId)) ?? { ok: true as const };
+      const answer = (await options.send?.(message, sendId, sendOptions)) ?? { ok: true as const };
       if (answer.ok) {
         sent.push(message);
         sendIds.push(sendId);

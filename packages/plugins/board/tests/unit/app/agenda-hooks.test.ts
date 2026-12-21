@@ -108,8 +108,14 @@ const read = async (answer: TaskAnswer, id: string): Promise<void> => {
 };
 
 describe('the hooks Board provides to Agenda', () => {
-  it('provides exactly the three Agenda offers, by name', () => {
-    expect(Object.keys(hooks).sort()).toEqual(['agenda.card-answer', 'agenda.card-reference', 'agenda.lane-proposal']);
+  it('provides exactly the three Agenda offers and the two Projects asks for, by name', () => {
+    expect(Object.keys(hooks).sort()).toEqual([
+      'agenda.card-answer',
+      'agenda.card-reference',
+      'agenda.lane-proposal',
+      'projects.board',
+      'projects.needs-asks',
+    ]);
   });
 });
 

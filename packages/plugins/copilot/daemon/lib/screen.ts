@@ -145,3 +145,18 @@ export function copilotStartFailure(screen: string): string | undefined {
   if (TRUST.test(screen)) return 'GitHub Copilot is asking whether to trust this folder; answer it in the terminal.';
   return undefined;
 }
+
+/**
+ * What the footer of an already-masked look at a Copilot 1.0 screen says of the turn, from its last drawn line alone (the Tail has
+ * text, no cursor): `working` while a turn runs, `idle` for a footer this file knows as an idle composer's, and `undefined` for
+ * anything else (a dialog, a start-up screen, a footer not yet seen), which says nothing either way.
+ */
+export function copilotFooter(look: string): 'working' | 'idle' | undefined {
+  const footer = look
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .findLast(line => line.trim() !== '');
+  if (footer === undefined) return undefined;
+  if (WORKING.test(footer)) return 'working';
+  return IDLE_FOOTER.test(footer) ? 'idle' : undefined;
+}

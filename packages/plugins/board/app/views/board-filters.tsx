@@ -40,12 +40,18 @@ export interface BoardFiltersProps {
   readonly quietFerret?: string | null;
   /** Whether the daemons tell human cards from agent cards: the "Show private" filter is offered only then. */
   readonly splitsAgents?: boolean;
+  /**
+   * The project the page is pinned to (a project's own Board tab): no project picker is offered, the pin is not an advanced
+   * filter so it is not counted, and "Clear" keeps it. Absent: the board's own screen, every project.
+   */
+  readonly pinnedProject?: BoardProjectId | null;
 }
 
 /** What "Clear" resets: every filter, but not the choice of seeing agent tasks (that is a view, not a filter). */
-const cleared = (filters: BoardFilters): BoardFilters => ({
+const cleared = (filters: BoardFilters, pinned: BoardProjectId | null): BoardFilters => ({
   ...NO_BOARD_FILTERS,
   agents: filters.agents,
+  project: pinned,
 });
 
 /**
@@ -112,8 +118,12 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
 
 const label = (names: Readonly<Record<string, string>>, value: string): string => names[value] ?? value;
 
-const countedFilters = (filters: BoardFilters, quietFerret: string | null): number =>
-  activeFilterCount(filters.ferret !== null && filters.ferret === quietFerret ? { ...filters, ferret: null } : filters);
+const countedFilters = (filters: BoardFilters, quietFerret: string | null, pinned: BoardProjectId | null): number =>
+  activeFilterCount({
+    ...filters,
+    ...(filters.ferret !== null && filters.ferret === quietFerret ? { ferret: null } : {}),
+    ...(pinned !== null && filters.project === pinned ? { project: null } : {}),
+  });
 
 interface SelectProps {
   readonly name: string;
@@ -218,23 +228,27 @@ interface FieldsProps {
   readonly onChange: (next: BoardFilters) => void;
   readonly choices: BoardFilterChoices;
   readonly archive: boolean;
+  /** The project the page is pinned to: its picker is not drawn. */
+  readonly pinned: BoardProjectId | null;
 }
 
 /** Every filter control, as one run of fields; the bar lays them in a row and the phone sheet in a column. */
-function BoardFilterFields({ filters, onChange, choices, archive }: FieldsProps) {
+function BoardFilterFields({ filters, onChange, choices, archive, pinned }: FieldsProps) {
   const set = (patch: Partial<BoardFilters>): void => onChange({ ...filters, ...patch });
   const laneChoices =
     filters.lane === null || choices.lanes.includes(filters.lane) ? choices.lanes : [...choices.lanes, filters.lane];
   return (
     <>
-      <FilterSelect
-        any="All projects"
-        name="project"
-        onPick={value => set({ project: value as BoardProjectId | null })}
-        options={choices.projects.map(project => ({ value: project.id, label: project.name }))}
-        title="Project"
-        value={filters.project ?? ''}
-      />
+      {pinned === null ? (
+        <FilterSelect
+          any="All projects"
+          name="project"
+          onPick={value => set({ project: value as BoardProjectId | null })}
+          options={choices.projects.map(project => ({ value: project.id, label: project.name }))}
+          title="Project"
+          value={filters.project ?? ''}
+        />
+      ) : null}
       {choices.machines.length > 1 ? (
         <FilterSelect
           any="All machines"
@@ -325,9 +339,10 @@ export function BoardFilterBar({
   archive = false,
   quietFerret = null,
   splitsAgents = false,
+  pinnedProject = null,
 }: BoardFiltersProps) {
   const [open, setOpen] = useState(defaultOpen);
-  const count = countedFilters(filters, quietFerret);
+  const count = countedFilters(filters, quietFerret, pinnedProject);
   return (
     <div className="fy-board-filters" data-open={open ? '' : undefined}>
       <div className="fy-board-filters__bar">
@@ -343,7 +358,11 @@ export function BoardFilterBar({
         </button>
         {splitsAgents ? <InternalToggle filters={filters} onChange={onChange} /> : null}
         {count > 0 ? (
-          <button className="fy-board-filters__clear" onClick={() => onChange(cleared(filters))} type="button">
+          <button
+            className="fy-board-filters__clear"
+            onClick={() => onChange(cleared(filters, pinnedProject))}
+            type="button"
+          >
             <X aria-hidden="true" size={11} />
             Clear
           </button>
@@ -351,7 +370,13 @@ export function BoardFilterBar({
       </div>
       {open ? (
         <div className="fy-board-filters__row">
-          <BoardFilterFields archive={archive} choices={choices} filters={filters} onChange={onChange} />
+          <BoardFilterFields
+            archive={archive}
+            choices={choices}
+            filters={filters}
+            onChange={onChange}
+            pinned={pinnedProject}
+          />
         </div>
       ) : null}
     </div>
@@ -370,9 +395,10 @@ export function BoardFilterSheet({
   archive = false,
   quietFerret = null,
   splitsAgents = false,
+  pinnedProject = null,
 }: Omit<BoardFiltersProps, 'defaultOpen'>) {
   const [open, setOpen] = useState(false);
-  const count = countedFilters(filters, quietFerret);
+  const count = countedFilters(filters, quietFerret, pinnedProject);
   const titleId = useId();
   return (
     <div className="fy-board-filters" data-sheet="">
@@ -390,7 +416,11 @@ export function BoardFilterSheet({
           {count > 0 ? <span className="fy-board-filters__n">{count}</span> : null}
         </button>
         {count > 0 ? (
-          <button className="fy-board-filters__clear" onClick={() => onChange(cleared(filters))} type="button">
+          <button
+            className="fy-board-filters__clear"
+            onClick={() => onChange(cleared(filters, pinnedProject))}
+            type="button"
+          >
             <X aria-hidden="true" size={12} />
             Clear
           </button>
@@ -409,11 +439,22 @@ export function BoardFilterSheet({
         </h2>
         <div className="fy-board-filter-sheet__fields">
           {splitsAgents ? <InternalToggle filters={filters} onChange={onChange} /> : null}
-          <BoardFilterFields archive={archive} choices={choices} filters={filters} onChange={onChange} />
+          <BoardFilterFields
+            archive={archive}
+            choices={choices}
+            filters={filters}
+            onChange={onChange}
+            pinned={pinnedProject}
+          />
         </div>
         <div className="fy-board-filter-sheet__actions">
           {count > 0 ? (
-            <button className="kt-btn" data-variant="ghost" onClick={() => onChange(cleared(filters))} type="button">
+            <button
+              className="kt-btn"
+              data-variant="ghost"
+              onClick={() => onChange(cleared(filters, pinnedProject))}
+              type="button"
+            >
               Clear all
             </button>
           ) : null}

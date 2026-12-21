@@ -37,7 +37,7 @@ const SENT = 50;
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
   replyUnit({ nonce: NONCE, reply: 'ready', ...patch }, 'clean');
 
-function rig(options: { readonly flapping?: boolean } = {}) {
+function rig(options: { readonly flapping?: boolean; readonly working?: boolean } = {}) {
   const starts: Record<string, unknown>[] = [];
   const closes: (number | undefined)[] = [];
   /** Every control the device said upstream (`end` is the person leaving voice mode). */
@@ -105,7 +105,7 @@ function rig(options: { readonly flapping?: boolean } = {}) {
         ferretId="ferret-1"
         switchWaitMs={WAIT_MS}
         store={store}
-        turn={{ state: 'your-turn', live: true }}
+        turn={{ state: options.working === true ? 'working' : 'your-turn', live: true }}
       />
     </ReadAloudProvider>
   );
@@ -241,6 +241,52 @@ describe('a call stays in its class: only a sustained failure steps it down, onc
     expect(r.starts).toHaveLength(2);
     expect(r.closes).toEqual([1001]);
     expect(r.sentence()).toContain(SLOW_LINK_NOTE);
+  });
+
+  test('RED→GREEN (review 4015, round 1): the wait counts only once the stream is ready, not while it is still opening', async () => {
+    const r = rig();
+    mounted = await mount(r.tree());
+    await interact(() => r.store.start('ferret-1', 'desk'));
+    await r.open(); // the socket is open, but the machine has told nothing yet
+    r.linkReads('a');
+    await pass(DOWN_AFTER_MS * 4); // the link "failed" for several waits while the stream was not even up
+    expect(r.closes).toEqual([]);
+    await r.frame({ scanned: 0 }); // now it is ready: the wait starts here
+    await pass(BOUNDARY_MS);
+    expect(r.closes).toEqual([]);
+    await until(() => r.closes.length === 1, 'a whole wait of failing boundaries after the stream was ready');
+    expect(r.closes).toEqual([1001]);
+  });
+
+  test('RED→GREEN (review 4015, round 1): a busy stretch breaks the wait: bad samples either side of it are not sustained', async () => {
+    const r = rig();
+    await begin(r);
+    await r.frame({ scanned: SENT });
+    r.linkReads('a');
+    await pass(BOUNDARY_MS * 1.5); // one failing sample...
+    r.playFor(60_000);
+    await interact(
+      () =>
+        void r.store
+          .live('ferret-1')
+          ?.say({ id: 'Looking at the build.', text: 'Looking at the build.', kind: 'first' }, () => undefined),
+    );
+    await pass(DOWN_AFTER_MS * 2); // ...a reply sounds while the link keeps reading bad...
+    r.playFor(0);
+    await interact(() => r.store.live('ferret-1')?.quiet());
+    await pass(BOUNDARY_MS); // ...and the first idle sample after it is again only one bad sample
+    expect(r.closes).toEqual([]);
+    await until(() => r.closes.length === 1, 'a whole wait of idle failing boundaries after the reply');
+  });
+
+  test("RED→GREEN (review 4015, round 2): the clean stream is never closed while the ferret's own turn is working, however idle the microphone and speaker are", async () => {
+    const r = rig({ working: true });
+    await begin(r);
+    await r.frame({ scanned: SENT });
+    r.linkReads('a');
+    await pass(WAIT_MS * 2 + BOUNDARY_MS * 6);
+    expect(r.closes).toEqual([]);
+    expect(r.starts).toHaveLength(1);
   });
 
   test('while a reply is sounding the stream is not reopened, however long the link has failed', async () => {

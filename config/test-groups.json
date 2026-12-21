@@ -27,6 +27,21 @@
       ]
     },
     {
+      "name": "ferrets-daemon",
+      "prefixes": [
+        "packages/core/ferrets/tests/unit/daemon/",
+        "packages/core/ferrets/tests/unit/tail/data-unreadable-gap.test.ts"
+      ]
+    },
+    {
+      "name": "ferrets",
+      "prefixes": ["packages/core/ferrets/"]
+    },
+    {
+      "name": "app",
+      "prefixes": ["packages/app/"]
+    },
+    {
       "name": "everything-else",
       "prefixes": ["packages/"]
     }

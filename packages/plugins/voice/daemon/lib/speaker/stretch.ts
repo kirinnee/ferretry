@@ -96,20 +96,11 @@ export class TurnAudio {
   }
 }
 
-/** The level of audio in dB relative to full scale (RMS of samples in [-1, 1]); silence is -120. */
-export function levelDb(samples: Float32Array): number {
-  if (samples.length === 0) return -120;
-  let sum = 0;
-  for (const value of samples) sum += value * value;
-  const rms = Math.sqrt(sum / samples.length);
-  return rms > 1e-6 ? 20 * Math.log10(rms) : -120;
-}
-
 /**
  * Stage 2's audio from the windows in so far: the caller's windows as one stretch, the last `stageTwoMaxSeconds` of it. No
  * samples when it is too short to compare (the short-turn rules judge it), and nothing when there is no caller window at all.
  */
-export function stretchOf(
+export function callerStretch(
   windows: readonly ScoredWindow[],
   audio: TurnAudio,
   totalMs: number,
@@ -118,4 +109,13 @@ export function stretchOf(
   if (ranges.length === 0) return undefined;
   const seconds = rangesSeconds(ranges);
   return seconds < SPEAKER_THRESHOLDS.stageTwoMidSeconds ? { seconds } : { seconds, samples: audio.cut(ranges) };
+}
+
+/** The level of audio in dB relative to full scale (RMS of samples in [-1, 1]); silence is -120. */
+export function levelDb(samples: Float32Array): number {
+  if (samples.length === 0) return -120;
+  let sum = 0;
+  for (const value of samples) sum += value * value;
+  const rms = Math.sqrt(sum / samples.length);
+  return rms > 1e-6 ? 20 * Math.log10(rms) : -120;
 }

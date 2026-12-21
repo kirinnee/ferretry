@@ -43,6 +43,13 @@ const mcpInstallPanel = (client: PluginClient): AppComponent<PanelProps> =>
     ((await loadAddSkills()).createMcpInstallPanel as (client: PluginClient) => AppComponent<PanelProps>)(client),
   );
 
+const loadFind = (): Promise<Record<string, unknown>> => import('./views/find-views.tsx');
+
+const findScreen = (client: PluginClient): AppComponent<ScreenProps> =>
+  lazyComponent<ScreenProps>(async () =>
+    ((await loadFind()).createFindScreen as (client: PluginClient) => AppComponent<ScreenProps>)(client),
+  );
+
 const sharingScreen = (client: PluginClient): AppComponent<ScreenProps> =>
   lazyComponent<ScreenProps>(async () =>
     ((await loadViews()).createSharingScreen as (client: PluginClient) => AppComponent<ScreenProps>)(client),
@@ -79,6 +86,7 @@ export default provideToShell(
     build: ({ client }) => ({
       screens: {
         sharing: sharingScreen(client),
+        find: findScreen(client),
         'add-skills': addSkillsScreen(client),
         // `join` and `shared` are daemon-less: the shell draws them from `shell.daemonless`, never from a machine's half.
         join: daemonlessPlaceholder,
