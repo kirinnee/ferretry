@@ -1,101 +1,175 @@
 /**
- * THE WATCH (design: machine › Case 6): the daemon notices that a sweep has made no progress for two minutes and starts it
- * anew. THE RULE: never two sweeps that act. So the order is fixed: the old run is FENCED first (every port and act it
- * touches refuses from then on), and only when that worked a new sweep starts on a fresh chain. A run that cannot be
- * fenced is never replaced: one plain machine notice says so.
+ * THE WATCH (design: machine › Case 6): the daemon only WATCHES Warden's sweep and says so when it is stuck. It never cancels,
+ * replaces or restarts a sweep: a hung Warden is REPORTED, not restarted, and the owner restarts the daemon if it stays.
  *
- * The same thing hanging again and again is not helped by trying harder: after three restarts in a row with not one
- * finished sweep in between, the restarts stop, one machine notice says so, and the next try is thirty minutes later.
+ * Progress is a completed step: a page or a ferret the sweep finished with ({@link SweepPulse.step}), or an intentional wait it
+ * announced first ({@link SweepPulse.wait}: the revive wave gap). A step that began and never ended is not progress. A sweep with
+ * no progress for five minutes is ONE owner notice under a standing key, raised again at the next look if the write failed or took
+ * too long, and closed only once a sweep has completed successfully afterwards.
  */
 import type { MachineAgendaPort } from './machine-notices.ts';
-import type { Run } from './sweep-fence.ts';
+import { pacificClockOf } from './time.ts';
 
-/** No sign of life for this long on the monotonic clock = stuck. */
-export const SWEEP_STUCK_MS = 2 * 60_000;
+/** No completed step for this long, in a sweep that is running, is "no progress". */
+export const SWEEP_QUIET_MS = 5 * 60_000;
 
-/** Restarts in a row, without a finished sweep between them, before the watch stops. */
-export const SWEEP_RESTARTS_IN_A_ROW = 3;
-
-/** How long the watch waits after giving up before it tries once more. */
-export const SWEEP_RETRY_AFTER_MS = 30 * 60_000;
+/** How long one notice write may hold a look: a slow agenda never holds the watch. */
+export const SWEEP_NOTICE_TIMEOUT_MS = 5_000;
 
 export const SWEEP_STUCK_REF = 'warden:sweep-stuck';
 
+/** What the sweep's own code reports, and what the watch reads, on a monotonic clock. */
+export class SweepPulse {
+  private sweeping = false;
+  private lastStepMs: number;
+  private waitUntilMs = 0;
+  private completed = 0;
+
+  constructor(private readonly monotonicMs: () => number) {
+    this.lastStepMs = monotonicMs();
+  }
+
+  /** A sweep starts. */
+  begin(): void {
+    this.sweeping = true;
+    this.lastStepMs = this.monotonicMs();
+    this.waitUntilMs = 0;
+  }
+
+  /** A sweep ends; only one that ended without failing counts as a finished sweep. */
+  end(succeeded: boolean): void {
+    this.sweeping = false;
+    if (succeeded) this.completed += 1;
+  }
+
+  /** A step completed. */
+  step(): void {
+    this.lastStepMs = this.monotonicMs();
+  }
+
+  /** An intentional wait of `ms` is about to begin: the sweep is quiet on purpose until it is over. */
+  wait(ms: number): void {
+    this.waitUntilMs = Math.max(this.waitUntilMs, this.monotonicMs() + ms);
+  }
+
+  /** How long the running sweep has gone without progress; `undefined` when no sweep is running. */
+  quietMs(): number | undefined {
+    if (!this.sweeping) return undefined;
+    return Math.max(0, this.monotonicMs() - Math.max(this.lastStepMs, this.waitUntilMs));
+  }
+
+  /** Sweeps that have completed successfully since the daemon started. */
+  finished(): number {
+    return this.completed;
+  }
+
+  /** `work`, with a step reported when it SETTLES (never when it starts). */
+  completing<A extends unknown[], R>(work: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+    return async (...args) => {
+      try {
+        return await work(...args);
+      } finally {
+        this.step();
+      }
+    };
+  }
+
+  /**
+   * The same object, with a step reported when each of its functions SETTLES (never when it starts). Objects it holds are wrapped as
+   * they are read; a wrapped function keeps its own `this`. Nothing is refused, cancelled or replaced.
+   */
+  stepping<T extends object>(target: T): T {
+    return new Proxy(target, {
+      get: (object, key) => {
+        const member: unknown = Reflect.get(object, key, object);
+        if (typeof member === 'function') {
+          return (...args: unknown[]) => {
+            const result: unknown = (member as (...given: unknown[]) => unknown).apply(object, args);
+            return result instanceof Promise ? result.finally(() => this.step()) : result;
+          };
+        }
+        return typeof member === 'object' && member !== null && isPlain(member) ? this.stepping(member) : member;
+      },
+    });
+  }
+}
+
+/** An object whose members are looked at through the wrapper: not an array, a collection, a promise or a date. */
+const isPlain = (value: object): boolean =>
+  !Array.isArray(value) &&
+  !(value instanceof Map) &&
+  !(value instanceof Set) &&
+  !(value instanceof Promise) &&
+  !(value instanceof Date);
+
 export interface SweepWatchPorts {
-  stuck(quietMs: number): readonly Run[];
-  revoke(runs: readonly Run[]): boolean;
-  /** Revoked runs still in the air. */
-  waiting(): number;
-  finished(): number;
-  /** Starts a new sweep on a fresh chain. */
-  restart(): void;
+  pulse: Pick<SweepPulse, 'quietMs' | 'finished'>;
   notices: MachineAgendaPort;
-  /** Whether the feature is still armed: asked before every act and write, so nothing new happens once disarming starts. */
+  /** Whether the feature is still armed: asked right before every notice write, so nothing is written once disarming starts. */
   armed(): boolean;
-  monotonicMs(): number;
+  nowMs(): number;
+  after(ms: number, action: () => void): () => void;
   journal(type: string, data: Readonly<Record<string, string | number | boolean>>): void;
 }
 
 export class SweepWatch {
-  private restarts = 0;
-  private finishedSeen = 0;
-  private holdUntilMs: number | undefined;
-  private noticeUp = false;
+  /** How many sweeps had finished when the notice went up; `undefined` while there is none. */
+  private raisedAfter: number | undefined;
 
   constructor(private readonly ports: SweepWatchPorts) {}
 
   async look(): Promise<void> {
-    const finished = this.ports.finished();
-    if (!this.ports.armed()) return;
-    if (finished !== this.finishedSeen) {
-      // A sweep finished since the last look: the thing that hung is over, and what was said about it is over too.
-      this.finishedSeen = finished;
-      this.restarts = 0;
-      this.holdUntilMs = undefined;
-      if (this.noticeUp) await this.settle();
-    }
-    if (!this.ports.armed()) return;
-    const stuck = this.ports.stuck(SWEEP_STUCK_MS);
-    if (stuck.length === 0) return;
-    const now = this.ports.monotonicMs();
-    if (this.holdUntilMs !== undefined && now < this.holdUntilMs) return;
-    if (this.restarts >= SWEEP_RESTARTS_IN_A_ROW && this.holdUntilMs === undefined) {
-      this.holdUntilMs = now + SWEEP_RETRY_AFTER_MS;
-      await this.say('Warden restarted its sweep three times and it hung every time. It will try again in 30 minutes.');
+    if (this.raisedAfter !== undefined) {
+      if (this.ports.pulse.finished() <= this.raisedAfter) return;
+      const closed = await this.write(async () => {
+        await this.ports.notices.resolve(SWEEP_STUCK_REF, 'A sweep completed.');
+      });
+      if (closed) {
+        this.raisedAfter = undefined;
+        this.ports.journal('warden.sweep_stuck_closed', {});
+      } else this.ports.journal('warden.sweep_stuck_close_failed', {});
       return;
     }
-    // Fenced FIRST: a sweep that cannot be fenced is not replaced, because the old one could still act beside the new one.
-    if (!this.ports.armed()) return;
-    if (!this.ports.revoke(stuck)) {
-      await this.say(
-        'Warden’s sweep has stopped making progress and could not be stopped safely, so it was not restarted.',
+    const quietMs = this.ports.pulse.quietMs();
+    if (quietMs === undefined || quietMs < SWEEP_QUIET_MS) return;
+    const finished = this.ports.pulse.finished();
+    const since = pacificClockOf(this.ports.nowMs() - quietMs);
+    const minutes = SWEEP_QUIET_MS / 60_000;
+    const raised = await this.write(async () => {
+      await this.ports.notices.raiseOrUpdate(
+        SWEEP_STUCK_REF,
+        {
+          title: 'Warden has made no progress',
+          subject: `Warden has made no progress for ${minutes} min since ${since}; restart the daemon if it stays.`,
+          why: `A Warden sweep has not finished a single step for ${minutes} minutes. A hung Warden is reported, not restarted: nothing was cancelled or replaced.`,
+          howToResolve:
+            'Restart the daemon if it stays stuck. This closes by itself once a later sweep completes successfully.',
+          notice: true,
+        },
+        [SWEEP_STUCK_REF],
       );
-      return;
-    }
-    this.holdUntilMs = undefined;
-    this.restarts += 1;
-    this.ports.journal('warden.sweep_restarted', { restarts: this.restarts, oldRunsWaiting: this.ports.waiting() });
-    this.ports.restart();
+    });
+    if (raised) {
+      this.raisedAfter = finished;
+      this.ports.journal('warden.sweep_stuck_raised', { quietMs });
+    } else this.ports.journal('warden.sweep_stuck_raise_failed', {});
   }
 
-  private async say(why: string): Promise<void> {
-    if (this.noticeUp || !this.ports.armed()) return;
-    this.noticeUp = true;
-    await this.ports.notices.raiseOrUpdate(
-      SWEEP_STUCK_REF,
-      {
-        title: 'Warden’s sweep is stuck',
-        subject: 'Warden’s sweep stopped making progress',
-        why: `${why} ${this.ports.waiting()} old run(s) are still waiting beside it.`,
-        howToResolve: 'Nothing to answer. This clears by itself when a sweep finishes.',
-        notice: true,
-      },
-      [SWEEP_STUCK_REF],
+  /** One notice write: asked armed right before it, and given a short time. A write that fails or is late is tried again at the next look. */
+  private async write(work: () => Promise<void>): Promise<boolean> {
+    if (!this.ports.armed()) return false;
+    let cancel: (() => void) | undefined;
+    const late = new Promise<false>(resolve => {
+      cancel = this.ports.after(SWEEP_NOTICE_TIMEOUT_MS, () => resolve(false));
+    });
+    const done = work().then(
+      () => true as const,
+      () => false as const,
     );
-  }
-
-  private async settle(): Promise<void> {
-    this.noticeUp = false;
-    await this.ports.notices.resolve(SWEEP_STUCK_REF, 'A sweep finished.');
+    try {
+      return await Promise.race([done, late]);
+    } finally {
+      cancel?.();
+    }
   }
 }

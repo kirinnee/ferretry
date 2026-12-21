@@ -2,69 +2,53 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import feature from '../../daemon/features/220-sweep-watch.feature.ts';
 import type { WardenContext } from '../../daemon/features/shared.ts';
-import { SweepFence } from '../../daemon/lib/sweep-fence.ts';
+import { SweepPulse } from '../../daemon/lib/sweep-watch.ts';
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 40; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 
-/** A fence whose stuck sweep takes a moment to be revoked, so a look can be held in flight and counted. */
 function world() {
   let now = 0;
-  const fence = new SweepFence(() => now);
-  const restarts = { count: 0 };
+  const pulse = new SweepPulse(() => now);
+  const writes: string[] = [];
   const held: { release?: () => void; gate?: Promise<void> } = {};
   let tick: (() => void) | undefined;
+  let cancels = 0;
   const context = {
-    host: { monotonicMs: () => now },
     kernel: {
       clock: {
         every: (_interval: number, callback: () => void) => {
           tick = callback;
-          return () => undefined;
+          return () => {
+            cancels += 1;
+          };
         },
+        after: () => () => undefined,
+        nowMs: () => now,
       },
       log: { warn: () => undefined },
     },
-    fence: new Proxy(fence, {
-      get: (target, key) => {
-        if (key === 'stuck')
-          return (quiet: number) => {
-            looks.count += 1;
-            return target.stuck(quiet);
-          };
-        if (key === 'finished')
-          return () => {
-            return target.finished();
-          };
-        const member: unknown = Reflect.get(target, key, target);
-        return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
-      },
-    }),
+    pulse,
     machineNotices: {
       raiseOrUpdate: async () => {
+        writes.push('raise');
         await held.gate;
       },
-      resolve: async () => undefined,
+      resolve: async () => void writes.push('resolve'),
     },
-    late: {
-      loop: {
-        restart: () => {
-          restarts.count += 1;
-        },
-      },
-    },
+    late: {},
   } as unknown as WardenContext;
-  const looks = { count: 0 };
   const contribution = feature.register(context);
   const stop = { value: false };
-  contribution.arm!(() => stop.value);
+  const armed = contribution.arm!(() => stop.value);
   return {
-    fence,
-    restarts,
-    looks,
+    pulse,
+    writes,
     held,
     stop,
+    armed,
+    cancels: () => cancels,
     tick: () => tick!(),
     advance: (ms: number) => {
       now += ms;
@@ -75,32 +59,34 @@ function world() {
 describe('the sweep watch feature', () => {
   it('should look one at a time: a tick while the last look still runs is skipped', async () => {
     const w = world();
-    // A run that cannot be fenced (already settled) makes the watch say so, and that raise is held in flight.
-    const run = w.fence.begin('sweep');
-    w.advance(3 * 60_000);
-    run.settled = true;
+    w.pulse.begin();
+    w.advance(6 * 60_000);
     w.held.gate = new Promise<void>(resolve => {
       w.held.release = resolve;
     });
     w.tick();
     await flush();
-    const looks = w.looks.count;
     w.tick();
     w.tick();
     await flush();
-    should(w.looks.count).equal(looks);
+    should(w.writes).eql(['raise']);
     w.held.release!();
     await flush();
+    w.pulse.end(true);
     w.tick();
     await flush();
-    should(w.looks.count).be.above(looks);
+    should(w.writes).eql(['raise', 'resolve']);
   });
 
-  it('should not look at all once disarmed', async () => {
+  it('should not look at all once disarmed, and cancel its timer', async () => {
     const w = world();
+    w.pulse.begin();
+    w.advance(6 * 60_000);
     w.stop.value = true;
     w.tick();
     await flush();
-    should(w.looks.count).equal(0);
+    should(w.writes).eql([]);
+    w.armed.stopTick?.();
+    should(w.cancels()).equal(1);
   });
 });

@@ -37,7 +37,7 @@ import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
-import { SweepFence } from '../lib/sweep-fence.ts';
+import { SweepPulse } from '../lib/sweep-watch.ts';
 import { MachineReadingNotice } from '../lib/machine-load-notice.ts';
 import type { WardenHost } from '../subsystem-types.ts';
 
@@ -112,8 +112,8 @@ export interface WardenBindings {
 
 export function createWardenShared(host: WardenHost) {
   const late = {} as WardenBindings;
-  // The fence of the sweep chain (`lib/sweep-fence.ts`): a replaced sweep refuses every port and act it touches.
-  const fence = new SweepFence(host.monotonicMs ?? stopwatch.monotonicMs);
+  // What the sweep reports as it goes (`lib/sweep-watch.ts`): the watch reads it, nothing in the sweep depends on it.
+  const pulse = new SweepPulse(host.monotonicMs ?? stopwatch.monotonicMs);
 
   const { kernel, ferrets, conversation, asks } = host;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -265,7 +265,7 @@ export function createWardenShared(host: WardenHost) {
     ownerHeld,
     ladderHeld,
     boundedHold,
-    fence,
+    pulse,
     currentConfig,
     bootId: () => bootId,
     late,

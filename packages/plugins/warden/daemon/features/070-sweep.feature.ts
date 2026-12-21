@@ -30,7 +30,7 @@ function register({
   configStore,
   naming,
   browsers,
-  fence,
+  pulse,
   remedies,
   fleetNow,
   currentConfig,
@@ -50,7 +50,7 @@ function register({
   | 'configStore'
   | 'naming'
   | 'browsers'
-  | 'fence'
+  | 'pulse'
   | 'remedies'
   | 'fleetNow'
   | 'currentConfig'
@@ -86,8 +86,8 @@ function register({
         });
   };
   const service = new WardenSweepService(
-    // Every port of the sweep is guarded: a sweep that was replaced refuses them all, and a live one is seen making progress.
-    fence.guarded({
+    // Each step the sweep finishes is reported to the watch as it settles; nothing is refused or cancelled.
+    pulse.stepping({
       investigationsHeld: late.investigationsHeld,
       orphans: {
         // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed

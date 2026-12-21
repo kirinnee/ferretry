@@ -12,9 +12,9 @@ function register({
   kernel,
   asks,
   nowMs,
-  fence,
+  pulse,
   late,
-}: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs' | 'fence'> & {
+}: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs' | 'pulse'> & {
   readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'syncMachineReading'>;
 }) {
   // A flag is announced when it first appears (not on every sweep that still sees it).
@@ -49,11 +49,18 @@ function register({
   const loop = new WardenSweepLoop(
     {
       run: async options => {
-        await late.syncMachineReading();
-        const view = await late.service.run(options);
-        void drainLeadReports();
-        announce(view);
-        return view;
+        pulse.begin();
+        try {
+          await late.syncMachineReading();
+          const view = await late.service.run(options);
+          void drainLeadReports();
+          announce(view);
+          pulse.end(true);
+          return view;
+        } catch (error) {
+          pulse.end(false);
+          throw error;
+        }
       },
       intervalMs: async () => await late.service.intervalMs(),
     },
@@ -62,7 +69,6 @@ function register({
       after: (delayMs, action) => kernel.clock.after(milliseconds(delayMs), action),
       nowMs,
     },
-    fence,
   );
 
   return {

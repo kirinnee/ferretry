@@ -1,235 +1,278 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { MachineAgendaPort, MachineRaise } from '../../daemon/lib/machine-notices.ts';
-import { SweepFence } from '../../daemon/lib/sweep-fence.ts';
+import type { MachineRaise } from '../../daemon/lib/machine-notices.ts';
 import {
-  SWEEP_RESTARTS_IN_A_ROW,
-  SWEEP_RETRY_AFTER_MS,
-  SWEEP_STUCK_MS,
+  SWEEP_NOTICE_TIMEOUT_MS,
+  SWEEP_QUIET_MS,
   SWEEP_STUCK_REF,
+  SweepPulse,
   SweepWatch,
 } from '../../daemon/lib/sweep-watch.ts';
-import { WardenSweepLoop, type WardenScheduler } from '../../daemon/lib/runtime.ts';
 
-const never = new Promise<never>(() => undefined);
+const MIN = 60_000;
+// 2026-12-21 14:00 Pacific (22:00 UTC), PST.
+const WALL = Date.parse('2026-12-21T22:00:00.000Z');
 
-function world(options: { readonly canFence?: boolean } = {}) {
-  let now = 0;
+function world() {
+  const clock = { mono: 1_000, wall: WALL };
+  const pulse = new SweepPulse(() => clock.mono);
+  const writes: string[] = [];
+  const raised: MachineRaise[] = [];
+  const fail = { raise: false, resolve: false, hang: false };
+  const timers: { at: number; action: () => void; live: boolean }[] = [];
   const state = { armed: true };
-  const fence = new SweepFence(() => now);
-  const raised: { ref: string; request: MachineRaise }[] = [];
-  const resolved: string[] = [];
   const journal: string[] = [];
-  const notices: MachineAgendaPort = {
-    raiseOrUpdate: async (ref, request) => void raised.push({ ref, request }),
-    resolve: async ref => void resolved.push(ref),
-  };
-  const sweeps = { started: 0, hang: true };
-  const scheduler: WardenScheduler = { every: () => () => undefined, after: () => () => undefined, nowMs: () => now };
-  const loop = new WardenSweepLoop<string>(
-    {
-      run: async () => {
-        sweeps.started += 1;
-        if (sweeps.hang) await never;
-        return 'done';
-      },
-      intervalMs: async () => 60_000,
-    },
-    scheduler,
-    fence,
-  );
   const watch = new SweepWatch({
-    stuck: quiet => fence.stuck(quiet),
-    revoke: runs => (options.canFence === false ? false : fence.revoke(runs)),
-    waiting: () => fence.waiting(),
-    finished: () => fence.finished(),
-    restart: () => loop.restart(),
-    notices,
+    pulse,
+    notices: {
+      raiseOrUpdate: async (ref, request) => {
+        if (fail.hang) return await new Promise<never>(() => undefined);
+        if (fail.raise) throw new Error('the agenda refused');
+        writes.push(`raise ${ref}`);
+        raised.push(request);
+      },
+      resolve: async ref => {
+        if (fail.resolve) throw new Error('the agenda refused');
+        writes.push(`resolve ${ref}`);
+      },
+    },
     armed: () => state.armed,
-    monotonicMs: () => now,
+    nowMs: () => clock.wall,
+    after: (ms, action) => {
+      const timer = { at: clock.mono + ms, action, live: true };
+      timers.push(timer);
+      return () => {
+        timer.live = false;
+      };
+    },
     journal: type => void journal.push(type),
   });
-  const settle = async (): Promise<void> => {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
+  const advance = (ms: number): void => {
+    clock.mono += ms;
+    clock.wall += ms;
   };
-  return {
-    fence,
-    loop,
-    watch,
-    raised,
-    resolved,
-    journal,
-    sweeps,
-    state,
-    advance: (ms: number) => {
-      now += ms;
-    },
-    settle,
+  const fire = (): void => {
+    for (const timer of timers) if (timer.live && timer.at <= clock.mono) timer.action();
   };
+  return { pulse, watch, writes, raised, fail, state, journal, advance, fire, clock };
 }
 
-describe('the sweep watch', () => {
-  it('should leave a sweep alone that has been quiet for less than two minutes', async () => {
+describe('the sweep pulse', () => {
+  it('should read no quiet time while no sweep runs, and the time since the last completed step while one does', () => {
     const w = world();
-    void w.loop.run(false);
-    await w.settle();
-    w.advance(SWEEP_STUCK_MS - 1);
-    await w.watch.look();
-    should(w.sweeps.started).equal(1);
-    should(w.journal).eql([]);
+    should(w.pulse.quietMs()).be.undefined();
+    w.pulse.begin();
+    w.advance(3 * MIN);
+    should(w.pulse.quietMs()).equal(3 * MIN);
+    w.pulse.step();
+    should(w.pulse.quietMs()).equal(0);
   });
 
-  it('should fence the old sweep, then start ONE new sweep on a fresh chain, whose acts the old one can no longer match', async () => {
+  it('should count a step when its call settles, never when it starts, and keep the call’s own answer', async () => {
     const w = world();
-    void w.loop.run(false);
-    await w.settle();
-    w.advance(SWEEP_STUCK_MS);
-    w.sweeps.hang = false;
-    await w.watch.look();
-    await w.settle();
-    should(w.sweeps.started).equal(2);
-    should(w.journal).eql(['warden.sweep_restarted']);
-    should(w.fence.waiting()).equal(1);
-    let ran = false;
-    await w.loop.exclusive(async () => {
-      ran = true;
-    });
-    // A task asked for after the restart does not wait behind the hung run.
-    should(ran).be.true();
-  });
-
-  it('should refuse every port for the old run once it is replaced, while the new one runs', async () => {
-    const w = world();
-    const ports = w.fence.guarded({ act: async () => 'acted' });
-    const outcome: string[] = [];
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    w.sweeps.hang = false;
-    const loop = new WardenSweepLoop<string>(
-      {
-        run: async () => {
-          await ports.act();
-          await gate;
-          try {
-            await ports.act();
-            outcome.push('acted again');
-          } catch {
-            outcome.push('refused');
-          }
-          return 'x';
-        },
-        intervalMs: async () => 1,
-      },
-      { every: () => () => undefined, after: () => () => undefined, nowMs: () => 0 },
-      w.fence,
+    w.pulse.begin();
+    w.advance(4 * MIN);
+    let release: (() => void) | undefined;
+    const slow = w.pulse.completing(
+      async (a: number) =>
+        await new Promise<number>(resolve => {
+          release = () => resolve(a + 1);
+        }),
     );
-    void loop.run(false);
-    await w.settle();
-    w.advance(SWEEP_STUCK_MS);
-    should(w.fence.revoke(w.fence.stuck(SWEEP_STUCK_MS))).be.true();
-    release();
-    await w.settle();
-    should(outcome).eql(['refused']);
+    const pending = slow(1);
+    should(w.pulse.quietMs()).equal(4 * MIN);
+    release?.();
+    should(await pending).equal(2);
+    should(w.pulse.quietMs()).equal(0);
   });
 
-  it('should do nothing at all while disarmed: no fence, no restart, no notice', async () => {
+  it('should count a failed step as a step too, and rethrow', async () => {
     const w = world();
-    void w.loop.run(false);
-    await w.settle();
-    w.advance(SWEEP_STUCK_MS);
-    w.state.armed = false;
-    await w.watch.look();
-    await w.settle();
-    should(w.sweeps.started).equal(1);
-    should(w.fence.waiting()).equal(0);
-    should(w.journal).eql([]);
-    should(w.raised).eql([]);
+    w.pulse.begin();
+    w.advance(MIN);
+    await should(
+      w.pulse.completing(async () => {
+        throw new Error('no');
+      })(),
+    ).rejectedWith('no');
+    should(w.pulse.quietMs()).equal(0);
   });
 
-  it('should say nothing once disarmed, even when the sweep cannot be fenced', async () => {
-    const w = world({ canFence: false });
-    void w.loop.run(false);
-    await w.settle();
-    w.advance(SWEEP_STUCK_MS);
-    w.state.armed = false;
-    await w.watch.look();
-    should(w.raised).eql([]);
+  it('should be quiet on purpose through an announced wait, and count the quiet again after it', () => {
+    const w = world();
+    w.pulse.begin();
+    w.pulse.wait(10 * MIN);
+    w.advance(9 * MIN);
+    should(w.pulse.quietMs()).equal(0);
+    w.advance(3 * MIN);
+    should(w.pulse.quietMs()).equal(2 * MIN);
   });
 
-  it('should not close what it said once disarmed', async () => {
-    const w = world({ canFence: false });
-    void w.loop.run(false);
-    await w.settle();
-    w.advance(SWEEP_STUCK_MS);
+  it('should report a step of every function of the object it wraps, nested ones included, without changing what they answer', async () => {
+    const w = world();
+    w.pulse.begin();
+    const inner = { n: 3, read: async () => 'inner', list: [1, 2] };
+    const wrapped = w.pulse.stepping({
+      plain: () => 'sync',
+      deep: inner,
+      later: async function (this: { tag: string }) {
+        return this.tag;
+      },
+      tag: 'self',
+      when: new Date(0),
+    });
+    w.advance(2 * MIN);
+    should(wrapped.plain()).equal('sync');
+    should(w.pulse.quietMs()).equal(2 * MIN);
+    should(await wrapped.deep.read()).equal('inner');
+    should(w.pulse.quietMs()).equal(0);
+    should(wrapped.deep.n).equal(3);
+    should(wrapped.deep.list).eql([1, 2]);
+    should(wrapped.when).equal(wrapped.when);
+    w.advance(MIN);
+    should(await (wrapped.later as () => Promise<string>)()).be.a.String();
+    should(w.pulse.quietMs()).equal(0);
+  });
+
+  it('should count only a sweep that ended without failing as finished', () => {
+    const w = world();
+    w.pulse.begin();
+    w.pulse.end(false);
+    should(w.pulse.finished()).equal(0);
+    w.pulse.begin();
+    w.pulse.end(true);
+    should(w.pulse.finished()).equal(1);
+  });
+});
+
+describe('the sweep watch', () => {
+  it('should say nothing while a sweep keeps making progress, or while none runs', async () => {
+    const w = world();
     await w.watch.look();
-    should(w.raised).have.length(1);
+    w.pulse.begin();
+    for (let i = 0; i < 6; i += 1) {
+      w.advance(SWEEP_QUIET_MS - MIN);
+      w.pulse.step();
+      await w.watch.look();
+    }
+    should(w.writes).eql([]);
+  });
+
+  it('should raise ONE notice at five quiet minutes, with the time it began in Pacific, and never again while it stands', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS - 1);
+    await w.watch.look();
+    should(w.writes).eql([]);
+    w.advance(1);
+    await w.watch.look();
+    await w.watch.look();
+    w.advance(10 * MIN);
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`]);
+    should(w.raised[0]?.subject).equal(
+      'Warden has made no progress for 5 min since 14:00 PST; restart the daemon if it stays.',
+    );
+    should(w.raised[0]?.why).match(/reported, not restarted/u);
+    should(w.raised[0]?.notice).be.true();
+  });
+
+  it('should not count an announced wait as quiet', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.pulse.wait(20 * MIN);
+    w.advance(20 * MIN);
+    await w.watch.look();
+    should(w.writes).eql([]);
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    should(w.writes).have.length(1);
+  });
+
+  it('should raise again at the next look when the write failed', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    w.fail.raise = true;
+    await w.watch.look();
+    should(w.writes).eql([]);
+    should(w.journal).eql(['warden.sweep_stuck_raise_failed']);
+    w.fail.raise = false;
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`]);
+  });
+
+  it('should not hold a look past its short timeout when the write hangs, and try again at the next look', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    w.fail.hang = true;
+    const look = w.watch.look();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await look;
+    should(w.journal).eql(['warden.sweep_stuck_raise_failed']);
+    w.fail.hang = false;
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`]);
+  });
+
+  it('should close the notice only after a sweep COMPLETES, never because progress resumed or a sweep failed', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    w.pulse.step();
+    await w.watch.look();
+    w.pulse.end(false);
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`]);
+    w.pulse.begin();
+    w.pulse.end(true);
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`, `resolve ${SWEEP_STUCK_REF}`]);
+    should(w.journal.at(-1)).equal('warden.sweep_stuck_closed');
+  });
+
+  it('should keep the notice and try to close it again at the next look when the close failed', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    w.pulse.end(true);
+    w.fail.resolve = true;
+    await w.watch.look();
+    should(w.journal.at(-1)).equal('warden.sweep_stuck_close_failed');
+    w.fail.resolve = false;
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`, `resolve ${SWEEP_STUCK_REF}`]);
+  });
+
+  it('should raise a new notice when the sweep hangs again after the first one closed', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    w.pulse.end(true);
+    await w.watch.look();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`, `resolve ${SWEEP_STUCK_REF}`, `raise ${SWEEP_STUCK_REF}`]);
+  });
+
+  it('should write nothing once disarming has started: not the notice, not its close', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
     w.state.armed = false;
-    // A sweep finishes: armed, the watch would close what it said; disarmed, it writes nothing.
-    await w.fence.run(w.fence.begin('sweep'), async () => 'done');
     await w.watch.look();
-    should(w.resolved).eql([]);
+    should(w.writes).eql([]);
     w.state.armed = true;
     await w.watch.look();
-    should(w.resolved).eql([SWEEP_STUCK_REF]);
-  });
-
-  it('should restart nothing and say so once when the old sweep cannot be fenced', async () => {
-    const w = world({ canFence: false });
-    void w.loop.run(false);
-    await w.settle();
-    w.advance(SWEEP_STUCK_MS);
+    w.pulse.end(true);
+    w.state.armed = false;
     await w.watch.look();
-    await w.watch.look();
-    should(w.sweeps.started).equal(1);
-    should(w.raised.length).equal(1);
-    should(w.raised[0]?.ref).equal(SWEEP_STUCK_REF);
-    should(w.raised[0]?.request.why).match(/could not be stopped safely/u);
-  });
-
-  it('should stop after three restarts in a row, say so once, and try again thirty minutes later', async () => {
-    const w = world();
-    void w.loop.run(false);
-    await w.settle();
-    for (let i = 0; i < SWEEP_RESTARTS_IN_A_ROW; i++) {
-      w.advance(SWEEP_STUCK_MS);
-      await w.watch.look();
-      await w.settle();
-    }
-    should(w.sweeps.started).equal(1 + SWEEP_RESTARTS_IN_A_ROW);
-    w.advance(SWEEP_STUCK_MS);
-    await w.watch.look();
-    await w.watch.look();
-    should(w.sweeps.started).equal(1 + SWEEP_RESTARTS_IN_A_ROW);
-    should(w.raised.length).equal(1);
-    should(w.raised[0]?.request.why).match(/three times/u);
-    w.advance(SWEEP_RETRY_AFTER_MS);
-    await w.watch.look();
-    await w.settle();
-    should(w.sweeps.started).equal(2 + SWEEP_RESTARTS_IN_A_ROW);
-    w.advance(SWEEP_STUCK_MS);
-    await w.watch.look();
-    should(w.raised.length).equal(1);
-  });
-
-  it('should forget the count and close the notice once a sweep finishes', async () => {
-    const w = world();
-    void w.loop.run(false);
-    await w.settle();
-    for (let i = 0; i < SWEEP_RESTARTS_IN_A_ROW; i++) {
-      w.advance(SWEEP_STUCK_MS);
-      await w.watch.look();
-      await w.settle();
-    }
-    w.advance(SWEEP_STUCK_MS);
-    await w.watch.look();
-    should(w.raised.length).equal(1);
-    w.sweeps.hang = false;
-    w.advance(SWEEP_RETRY_AFTER_MS);
-    await w.watch.look();
-    await w.settle();
-    await w.watch.look();
-    should(w.resolved).eql([SWEEP_STUCK_REF]);
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`]);
   });
 });
