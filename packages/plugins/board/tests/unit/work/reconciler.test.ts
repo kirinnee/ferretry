@@ -594,10 +594,16 @@ describe('r1 GPT 1: an effect re-checks what it stands on, after the last await 
   test('a carrier a Board write made busy while the hand-over was decided is sent nothing', async () => {
     const tasks = [...unit(), child('F8', {}, { files: ['z.ts'] })];
     const world = buildWorld({ tasks, live: LIVE, caps: { project: 4, machine: 8 } });
-    during(world, 'record', () => {
-      const row = world.store.cards.get('F8') as Task;
-      world.store.cards.set('F8', { ...row, assignee: 'h-pre' });
-    });
+    // the carrier's own held-tasks read is the last thing the admission reads about the carrier (the task is read after it)
+    during(
+      world,
+      'record',
+      () => {
+        const row = world.store.cards.get('F8') as Task;
+        world.store.cards.set('F8', { ...row, assignee: 'h-pre' });
+      },
+      'store.ferretPage',
+    );
     await world.run();
     expect(callsOf(world, 'send')).toEqual([]);
   });
@@ -683,7 +689,9 @@ describe('R9: an open start owns the ferret ITS key launched, and no other helpe
       live: { lead: undefined },
       caps: { project: 4, machine: 8 },
     });
-    crashOnceAfter(world, 'start');
+    // the process dies at the commit's write: the launch was recorded, nothing was assigned
+    world.knobs.fault = name =>
+      name === 'write' && (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) > 0 ? 'before' : 'none';
     await world.run();
     const own = world.minted.get('work:F2:1') as string;
     expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret: own }]);
