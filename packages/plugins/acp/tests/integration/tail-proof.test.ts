@@ -144,6 +144,32 @@ const READERS = [
 ] as const;
 
 describe('the ACP record file through the real Tail host', () => {
+  test('shutdown during a held salt save starts no child after the save completes', async () => {
+    const runner = await runnerWorld();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const write = runner.state.write.bind(runner.state);
+    runner.state.write = async (...args) => {
+      if (args[0] === ACP_TOOL_IDS) {
+        entered.resolve();
+        await release.promise;
+      }
+      await write(...args);
+    };
+    try {
+      const starting = runner.runner.start(await runner.spec());
+      await entered.promise;
+      await runner.runner.shutdown();
+      release.resolve();
+      expect((await starting).ok).toBe(false);
+      expect(runner.started()).toEqual([]);
+    } finally {
+      release.resolve();
+      await runner.runner.shutdown();
+      await runner.done();
+    }
+  });
+
   test('a new salt is durable before spawn; a lost or unreadable saved salt is replaced with an explicit pairing gap', async () => {
     const runner = await runnerWorld();
     const writing = Promise.withResolvers<void>();

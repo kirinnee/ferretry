@@ -366,7 +366,7 @@ export class AcpRunner implements Runner, AcpApi {
     }
     // Durable BEFORE spawn: the child can emit immediately, including during resume. A failed save starts no child.
     const toolIds = await this.deps.transcripts.toolIds(spec.ferret).catch(() => undefined);
-    if (toolIds === undefined) return err('unavailable');
+    if (toolIds === undefined || this.#closing) return err('unavailable');
     // Snapshot what spawn will receive: Placement owns only the trusted wrapper before the approved command.
     const placedCommand = Object.freeze([...placed.value]);
     const [program, ...args] = placedCommand;
