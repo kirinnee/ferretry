@@ -134,6 +134,7 @@ import { RegistryRefusal } from './refusal.ts';
 import type { SkillTreePort } from './skill-source.ts';
 import { UndoLedger } from './undo-ledger.ts';
 export interface SharedRegistryDeps {
+  readonly guests?: { closeRegistry(registryId: string): void };
   readonly documents: RegistryDocumentStore;
   readonly blobs: RegistryBlobStore;
   readonly skillTree: SkillTreePort;
@@ -583,8 +584,53 @@ export class SharedRegistryService {
       const identity = await this.#identity();
       const document = await this.#writable();
       const patched = withRegistryPatch(document, registryId, request, instant(this.deps.now()));
-      const next = request.role === 'default' ? withDefault(patched, registryId) : patched;
+      const rolePatched = request.role === 'default' ? withDefault(patched, registryId) : patched;
+      const next =
+        request.visibility === 'members'
+          ? {
+              ...rolePatched,
+              registries: rolePatched.registries.map(registry =>
+                registry.id === registryId ? { ...registry, visibility: 'members' as const } : registry,
+              ),
+            }
+          : rolePatched;
       if (next !== document) await this.#commit(next);
+      if (request.visibility === 'members') this.deps.guests?.closeRegistry(registryId);
+      return await this.#owned(next, findRegistry(next, registryId), identity);
+    });
+  }
+
+  readonly #publicIds = new Set<string>();
+  #documentGeneration = 0;
+
+  publicRegistryNow(registryId: string): boolean {
+    return this.#publicIds.has(registryId);
+  }
+
+  #rememberPublic(document: RegistryDocument): void {
+    this.#publicIds.clear();
+    for (const registry of document.registries) if (registry.visibility === 'public') this.#publicIds.add(registry.id);
+  }
+
+  async publicRegistry(registryId: string): Promise<boolean> {
+    return (await this.#document()).registries.some(
+      registry => registry.id === registryId && registry.visibility === 'public',
+    );
+  }
+
+  setVisibility(registryId: string, visibility: 'members' | 'public'): Promise<OwnedRegistry> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const registry = findRegistry(document, registryId);
+      const next = {
+        ...document,
+        registries: document.registries.map(current =>
+          current.id === registryId ? { ...current, visibility } : current,
+        ),
+      };
+      if (registry.visibility !== visibility) await this.#commit(next);
+      if (visibility === 'members') this.deps.guests?.closeRegistry(registryId);
       return await this.#owned(next, findRegistry(next, registryId), identity);
     });
   }
@@ -596,6 +642,7 @@ export class SharedRegistryService {
       // exists, never holding a name for one that is gone.
       await this.deps.membership?.forgetRegistry(registryId);
       await this.#commit(next);
+      this.deps.guests?.closeRegistry(registryId);
       return { registryId };
     });
   }
@@ -1195,6 +1242,41 @@ export class SharedRegistryService {
     return parsed.data;
   }
 
+  async #public(registryId: string, itemId?: string): Promise<RegistryDocument> {
+    const document = await this.#document();
+    const registry = document.registries.find(
+      registry => registry.id === registryId && registry.visibility === 'public',
+    );
+    if (registry === undefined) throw new RegistryRefusal('registry_unknown', 'there is no such registry');
+    if (itemId !== undefined && document.items.find(item => item.itemId === itemId)?.kind === 'plugin')
+      throw new RegistryRefusal('item_unknown', 'this registry does not offer that');
+    return document;
+  }
+
+  publicManifest(registryId: string): Promise<SignedRegistryManifest> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#public(registryId);
+      const chosen = new Set(document.items.filter(item => item.kind !== 'plugin').map(item => item.itemId));
+      return await this.#signedManifest(document, identity, findRegistry(document, registryId), chosen);
+    });
+  }
+
+  async publicVersionsRevision(registryId: string, itemId: string): Promise<number> {
+    await this.#public(registryId, itemId);
+    return await this.versionsRevision(registryId, itemId);
+  }
+
+  async publicVersions(registryId: string, itemId: string): Promise<SignedRegistryItemVersions> {
+    await this.#public(registryId, itemId);
+    return await this.signedVersions(registryId, itemId);
+  }
+
+  async publicItem(registryId: string, itemId: string, version: number): Promise<SharedRegistryItem> {
+    await this.#public(registryId, itemId);
+    return await this.frozenItem(registryId, itemId, version);
+  }
+
   // ── What a member reads ────────────────────────────────────────────────────────────────────────
 
   /** The registry's signed manifest as it stands, made exactly as an export makes it. */
@@ -1354,6 +1436,8 @@ export class SharedRegistryService {
         'That change would leave the registries file inconsistent, so nothing was saved.',
       );
     await this.deps.documents.write(next);
+    this.#documentGeneration += 1;
+    this.#rememberPublic(next);
   }
 
   #serially<T>(run: () => Promise<T>): Promise<T> {
@@ -1366,7 +1450,10 @@ export class SharedRegistryService {
    * The document for a read: what the file holds, or the empty document when nobody has written one.
    */
   async #document(): Promise<RegistryDocument> {
-    return (await this.deps.documents.read()) ?? EMPTY_REGISTRIES_DOCUMENT;
+    const generation = this.#documentGeneration;
+    const document = (await this.deps.documents.read()) ?? EMPTY_REGISTRIES_DOCUMENT;
+    if (generation === this.#documentGeneration) this.#rememberPublic(document);
+    return document;
   }
 
   async #writable(): Promise<RegistryDocument> {

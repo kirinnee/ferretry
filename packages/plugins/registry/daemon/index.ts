@@ -77,6 +77,7 @@ import { RegistryApprovedReaders } from './lib/registry-installs/approved-reader
 import { RegistryInstallStateSchema, EMPTY_REGISTRY_INSTALL_STATE } from './lib/registry-installs/store.ts';
 import { EMPTY_FIRST_SEEN, FirstSeenStateSchema } from './lib/registry-installs/first-seen.ts';
 import { RegistryInstallPrefsStateSchema, EMPTY_REGISTRY_INSTALL_PREFS } from './lib/registry-installs/prefs.ts';
+import { registryPublicRoutes } from './lib/routes/registry-public.ts';
 import { sharedRegistryRoutes } from './lib/routes/shared-registries.ts';
 import { registryMemberRoutes } from './lib/routes/registry-members.ts';
 import { registryLinkRoutes } from './lib/routes/registry-links.ts';
@@ -424,6 +425,19 @@ export default implementDaemon(manifest, {
       ...linkOpenRoutes(installs),
       ...registryFindRoutes(find),
       ...sharedRegistryRoutes({ registries }),
+      ...registryPublicRoutes({
+        registries,
+        audit,
+        target: () => {
+          const connection = facts();
+          return shareLinkTarget(
+            connection?.advertisement,
+            kernel.identity.daemonId,
+            APP_ORIGIN,
+            connection?.discoveredRelayUrl,
+          );
+        },
+      }),
       ...registryMemberRoutes({ members }),
       ...registryLinkRoutes({ links }),
       ...registryInstallRoutes(installs),
