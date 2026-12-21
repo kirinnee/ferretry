@@ -13,9 +13,9 @@ import { FailureLine } from '../registries/registry-parts.tsx';
 import type { SharedBrowse, SharedController } from './shared-controller.ts';
 
 /** Said on the join page itself, before admission: nothing about the catalog is visible yet. */
-export const OFFERS_AFTER_JOIN = 'The list appears after you join';
-export const OFFERS_LOADING = 'Reading what it offers…';
-export const OFFERS_UNREADABLE = 'The list could not be read just now. Open it from Subscriptions.';
+const OFFERS_AFTER_JOIN = 'The list appears after you join';
+const OFFERS_LOADING = 'Reading what it offers…';
+const OFFERS_UNREADABLE = 'The list could not be read just now. Open it from Subscriptions.';
 /** The most entries drawn per registry; the rest are counted. */
 const SHOWN = 25;
 
