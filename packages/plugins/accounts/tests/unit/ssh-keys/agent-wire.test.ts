@@ -109,5 +109,9 @@ describe('OpenSSH constrained identity interoperability', () => {
       expect(() => constrainedIdentity(bad, restriction)).toThrow();
     const x25519 = generateKeyPairSync('x25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     expect(() => constrainedIdentity(x25519, restriction)).toThrow('cannot be loaded');
+    const unsupportedCurve = generateKeyPairSync('ec', { namedCurve: 'secp256k1' })
+      .privateKey.export({ type: 'pkcs8', format: 'pem' })
+      .toString();
+    expect(() => constrainedIdentity(unsupportedCurve, restriction)).toThrow('cannot be loaded');
   });
 });

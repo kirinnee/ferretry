@@ -89,6 +89,69 @@ const get = (w: ReturnType<typeof world>, grant = lease) =>
   w.agents.forGrant(grant, server, 'ssh-ed25519 public', async () => 'private');
 
 describe('one destination-constrained agent per live SSH grant', () => {
+  test('a grant with less than one second remaining refuses without loading a key', async () => {
+    const w = world();
+    await expect(get(w, { ...lease, expiresAt: 500 })).rejects.toThrow();
+    expect(w.loads).toEqual([]);
+    expect(w.starts).toEqual([]);
+  });
+
+  test('a grant that drops below one second while its process starts also refuses', async () => {
+    let now = 0;
+    let loaded = false;
+    const w = world({
+      clock: { nowMs: () => now, after: () => () => undefined },
+      spawn: {
+        start: () => {
+          now = 9_500;
+          return {
+            pid: 42,
+            stdout: new ReadableStream({ start: c => c.close() }),
+            stderr: new ReadableStream({ start: c => c.close() }),
+            exited: Promise.resolve(0),
+            kill: () => undefined,
+          } as never;
+        },
+      },
+      load: async () => {
+        loaded = true;
+      },
+    });
+    await expect(get(w)).rejects.toThrow();
+    expect(loaded).toBe(false);
+  });
+
+  test('a failed marker-version probe is unknown, and a failing cleanup or audit never returns key material', async () => {
+    const unknown = world({
+      markerKnown: async () => {
+        throw new Error('version unavailable');
+      },
+    });
+    await get(unknown);
+    await unknown.agents.stopAll();
+    expect(unknown.audits.at(-1)).toMatchObject({ signatures: 'unknown' });
+    const cleanup = world({
+      createFolder: async () => ({
+        path: '/run/cleanup',
+        publish: async () => undefined,
+        destroy: async () => {
+          throw new Error('gone');
+        },
+      }),
+    });
+    await get(cleanup);
+    await cleanup.agents.stopAll();
+    const refused = world({
+      load: async () => {
+        throw new Error('load failed');
+      },
+      audit: async () => {
+        throw new Error('audit failed');
+      },
+    });
+    await expect(get(refused)).rejects.toThrow('verified destination-constrained');
+  });
+
   test('a peer mismatch refuses before any key is read, audits names only and stops the child', async () => {
     const w = world({
       load: async () => {
