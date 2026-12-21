@@ -124,13 +124,13 @@ beforeAll(async () => {
     `import { SecretUseService } from ${JSON.stringify(useModule)};
 import { readFile, writeFile } from 'node:fs/promises';
 const run = SecretUseService.prototype.run;
-SecretUseService.prototype.run = async function(command, boundary) {
+SecretUseService.prototype.run = async function(command, caller, noted, boundary) {
   if (command.env?.NPM_TOKEN_0 !== undefined) {
     await writeFile(${JSON.stringify(join(root, 'binding.json'))}, JSON.stringify({ command: command.command.slice(0,4), program: boundary?.program }));
     if (command.command[1] === '--require') await writeFile(${JSON.stringify(join(root, 'transport.cjs'))}, await readFile(command.command[2]));
     command = { ...command, env: { ...command.env, NODE_EXTRA_CA_CERTS: ${JSON.stringify(cert)} } };
   }
-  return await run.call(this, command, boundary);
+  return await run.call(this, command, caller, noted, boundary);
 };
 `,
   );

@@ -206,6 +206,8 @@ describe('a secret limited to programs, through the composed Vault', () => {
         bind: {
           asked,
           bindProgram: async path => {
+            // Keychain discovery shares this port after merge-up; this fixture proves only the npm binding.
+            if (path !== npm) return undefined;
             asked.push(path);
             return { program: node, args: [script], check: { argv: [], expected: '' }, verify: async () => true };
           },
