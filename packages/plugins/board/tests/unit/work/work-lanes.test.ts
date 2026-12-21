@@ -15,6 +15,8 @@ import {
   specApproved,
   provenRecorded,
   workBlockerDone,
+  linkedUnder,
+  prCoversSpec,
 } from '../../../contract/index.ts';
 import { workBlock } from '../../support/work.ts';
 
@@ -222,5 +224,23 @@ describe('the effective stage of a task parked or stalled', () => {
 
   test('a parked task that ended unbuilt never frees a wait', () => {
     expect(workBlockerDone({ work: workBlock({ stage: 'failed', resumeTo: 'built' }) }, 'shipped', false)).toBe(false);
+  });
+});
+
+describe('the spec version a PR covers', () => {
+  const stored = (version: number) => workBlock({ spec: { version, bytes: 0 } });
+  test('a PR is linked under the version that stands, and under none when the task has no spec', () => {
+    expect(linkedUnder(stored(3))).toEqual({ specVersion: 3 });
+    expect(linkedUnder(workBlock())).toEqual({});
+    expect(linkedUnder(undefined)).toEqual({});
+  });
+  test('it covers only that version: a link made before versions were kept reads as version 1', () => {
+    expect(prCoversSpec({ specVersion: 2 }, stored(2))).toBe(true);
+    expect(prCoversSpec({ specVersion: 1 }, stored(2))).toBe(false);
+    expect(prCoversSpec({}, stored(1))).toBe(true);
+    expect(prCoversSpec({}, stored(2))).toBe(false);
+    // A task with no spec has no version to cover.
+    expect(prCoversSpec({ specVersion: 5 }, workBlock())).toBe(true);
+    expect(prCoversSpec({}, undefined)).toBe(true);
   });
 });

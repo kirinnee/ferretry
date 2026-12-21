@@ -11,8 +11,10 @@ import type { WorkTask } from './to-scheduler.ts';
 
 /** The name of one start of one task: the same name twice is ONE ferret (the F0 crash-safe start), the next hand-over is a new one. */
 export const startKeyOf = (
-  task: Pick<Task, 'id'> & { readonly work?: { readonly starts?: number | undefined } },
-): string => `work:${task.id}:${task.work?.starts ?? 0}`;
+  task: Pick<Task, 'id'> & {
+    readonly work?: { readonly starts?: number | undefined; readonly startGeneration?: number | undefined };
+  },
+): string => `work:${task.id}:${task.work?.startGeneration ?? task.work?.starts ?? 0}`;
 
 /**
  * The first turn of a helper the scheduler starts. STABLE for a start key: the task's id and how to read it, and nothing that
@@ -29,6 +31,12 @@ export const scheduledBrief = (task: Pick<Task, 'id'>, bin: string): string => {
     `The daemon assigned ${ref} to you. \`${bin} task note\` adds progress, and \`${bin} signal done\` ends it.`,
   ].join('\n');
 };
+
+/**
+ * Whether a refused start is TERMINAL for its key: Ferrets says the request id already started a ferret that is gone, or one whose launch never
+ * ran, and that "a new request id" is needed. Matched on that sentence (Ferrets' own wording), so a transient refusal keeps its key.
+ */
+export const isTerminalStart = (error: string): boolean => /use a new request id/u.test(error);
 
 /** The ferret's title for a start: the task's ref, never its title (which can change before a replay). */
 export const scheduledTitle = (task: Pick<Task, 'id'>): string => `Work ${formatTaskRef({ id: task.id })}`;

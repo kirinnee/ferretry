@@ -31,6 +31,7 @@ import { effectiveAssignee } from './authority.ts';
 import { blockedBy, taskCategory } from './graph.ts';
 import { MAX_LINEAGE_DEPTH } from './lineage.ts';
 import type { ActivityDeriver, ActivityInputs, BoardClock, TaskActivityFacts } from './ports.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 
 /**
  * A ferret's state as the board reads it: Ferrets' four states (`FerretState`). `stopped` is the one a ferret never
@@ -192,7 +193,7 @@ const ownTouch = (task: Task, focused: readonly FerretLiveness[]): Touch | null 
   let touch: Touch | null = null;
   for (const event of task.history)
     touch = latest(touch, { at: event.at, by: event.actor.kind === 'ferret' ? event.actor.ferret : null });
-  for (const pr of task.links.prs) if (pr.mergedAt !== null) touch = latest(touch, { at: pr.mergedAt, by: null });
+  for (const pr of prHistory(task)) if (pr.mergedAt !== null) touch = latest(touch, { at: pr.mergedAt, by: null });
   for (const session of focused) {
     const at = strongSignalAt(session);
     if (at !== undefined) touch = latest(touch, { at, by: session.id });
