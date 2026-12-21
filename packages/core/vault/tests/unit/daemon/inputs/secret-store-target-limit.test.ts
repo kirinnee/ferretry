@@ -40,16 +40,18 @@ function limitsFake(
   } = {},
 ) {
   const set: { key: string; body: PutSecretLimitsBody }[] = [];
+  let current: readonly string[] = options.hosts ?? [];
   const limits: SecretLimitsSource & SecretLimitsAdmin = {
     of: (): LimitsAnswer =>
       options.unreadable === true
         ? { kind: 'unreadable' }
-        : { kind: 'limits', limits: { hosts: options.hosts ?? [], programs: [] } },
+        : { kind: 'limits', limits: { hosts: current, programs: [] } },
     view: () => [],
     set: async (key, body) => {
       order.push(`limit ${key}`);
       set.push({ key, body });
       if (options.outcome === 'refused') return { kind: 'refused', message: 'no' };
+      current = [...(body.hosts ?? [])];
       return {
         kind: 'set',
         result: {
@@ -183,6 +185,65 @@ describe('a secret saved from a page', () => {
 
     should(result).equal('guard_refused');
     should(order).eql([`limit ${NAME}`]);
+  });
+
+  it('should leave an EXISTING secret with the hosts it had when its replacement is refused after the limit write', async () => {
+    for (const prior of [[], ['api.openai.com', HOST]] as const) {
+      const order: string[] = [];
+      let ended = false;
+      const { limits, set } = limitsFake(order, { hosts: prior });
+      const slow = {
+        ...limits,
+        set: async (key: string, body: PutSecretLimitsBody) => {
+          ended = true; // the copy ends while the config write is pending
+          return await limits.set(key, body);
+        },
+      };
+      const result = await new SecretStoreTarget(store(order, [NAME]), undefined, slow).type(
+        SESSION,
+        INTO,
+        [{ field: 'value', text: TOKEN }],
+        false,
+        { ...NEW, exists: true },
+        { limitToHost: HOST, refuse: async () => (ended ? 'the copy ended' : undefined) },
+      );
+
+      should(result).equal('guard_refused');
+      should(order.filter(step => step.startsWith('put'))).eql([]);
+      should(limits.of(NAME)).eql({ kind: 'limits', limits: { hosts: prior, programs: [] } });
+      should(set.map(each => each.body.hosts)).eql([[HOST], [...prior]]);
+    }
+  });
+
+  it('should say so when the narrowed hosts cannot be put back', async () => {
+    const order: string[] = [];
+    let ended = false;
+    const { limits } = limitsFake(order, { hosts: ['api.openai.com', HOST] });
+    let calls = 0;
+    const told: string[] = [];
+    const held = {
+      ...limits,
+      set: async (key: string, body: PutSecretLimitsBody) => {
+        ended = true;
+        const out = await limits.set(key, body);
+        calls += 1;
+        return calls === 1 || out.kind !== 'set' ? out : { ...out, result: { ...out.result, held: ['wider'] } };
+      },
+    };
+    await new SecretStoreTarget(store(order, [NAME]), undefined, held).type(
+      SESSION,
+      INTO,
+      [{ field: 'value', text: TOKEN }],
+      false,
+      { ...NEW, exists: true },
+      {
+        limitToHost: HOST,
+        refuse: async () => (ended ? 'ended' : undefined),
+        notSaved: sentence => told.push(sentence),
+      },
+    );
+
+    should(told.some(sentence => sentence.includes('could not be put back'))).equal(true);
   });
 
   it('should save nothing, and say why, when the limits cannot be read or set', async () => {

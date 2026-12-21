@@ -25,6 +25,10 @@ function page(
     readonly element?: FakeElement;
     readonly frame?: string | null;
     readonly url?: string;
+    /** What the page's own `self.origin` answers; absent: the address's origin (an ordinary document). */
+    readonly pageOrigin?: unknown;
+    /** What the element's document's `self.origin` answers; absent: the frame address's origin. */
+    readonly frameDocOrigin?: unknown;
     readonly count?: number | Error;
     readonly handle?: 'none' | Error;
   } = {},
@@ -39,7 +43,15 @@ function page(
   const handle: CopyHandle = {
     ownerFrame: async () =>
       options.frame === null ? null : { url: () => options.frame ?? 'https://github.com/settings' },
-    evaluate: async (read, argument) => read(node, argument),
+    evaluate: async (read, argument) => {
+      const found = read(node, argument) as { origin?: unknown } | null;
+      if (found === null) return found;
+      const frameUrl = options.frame ?? 'https://github.com/settings';
+      return {
+        ...found,
+        origin: 'frameDocOrigin' in options ? options.frameDocOrigin : new URL(frameUrl).origin,
+      } as never;
+    },
     dispose: async () => void disposed.push(true),
   };
   const locator: CopyLocator = {
@@ -58,7 +70,10 @@ function page(
       asked.push(selector);
       return locator;
     },
-    url: () => options.url ?? 'https://github.com/settings/tokens/new',
+    evaluate: (async () =>
+      'pageOrigin' in options
+        ? options.pageOrigin
+        : new URL(options.url ?? 'https://github.com/settings/tokens/new').origin) as never,
   };
   return { subject, asked, disposed };
 }
@@ -110,6 +125,20 @@ describe('reading a page element for a secure copy', () => {
     const read = await readCopyElement(subject, DOCUMENT, REF, 'text');
 
     should(read).match({ ok: true, origin: 'https://github.com', frameOrigin: 'https://auth.example' });
+  });
+
+  it("should answer the browser's security origin of the element's document, never an address-derived or clipped one", async () => {
+    const opaque = page({ frame: 'https://sandbox.example/x', frameDocOrigin: 'null', pageOrigin: 'null' });
+    const missing = page({ frameDocOrigin: undefined, pageOrigin: undefined });
+    const overlong = 'https://' + 'a'.repeat(300) + '.example';
+    const long = page({ frameDocOrigin: overlong, pageOrigin: overlong });
+
+    for (const each of [opaque, missing, long])
+      should(await readCopyElement(each.subject, DOCUMENT, REF, 'text')).match({
+        ok: true,
+        origin: 'null',
+        frameOrigin: 'null',
+      });
   });
 
   it('should say missing for an element that is not there, a handle it cannot hold, or no frame', async () => {

@@ -1,12 +1,12 @@
 import { type BrowserElementTarget } from '../../contract/wire/target.ts';
 import { COPY_VALUE_MAX_BYTES, type CopyElementPart } from '../pages/copy-contracts.ts';
 import type { BrowserCopyRead } from '../pages/copy-contracts.ts';
-import { originOfUrl } from '../target/lib/fields.ts';
+import { documentOrigin } from '../target/lib/fields.ts';
 import { browserSelectorOf } from '../pages/page-acts.ts';
 
 /** The slice of an element handle a copy read uses: its frame, one read inside the page, and letting it go. */
 export interface CopyHandle {
-  ownerFrame(): Promise<{ url(): string } | null>;
+  ownerFrame(): Promise<object | null>;
   evaluate<R, A>(read: (element: unknown, argument: A) => R, argument: A): Promise<R>;
   dispose(): Promise<void>;
 }
@@ -20,7 +20,8 @@ export interface CopyLocator {
 /** The page a copy is read from: Playwright's view of it. */
 export interface CopyablePage {
   locator(selector: string): CopyLocator;
-  url(): string;
+  /** One read inside the page's main document (Playwright's `page.evaluate`). */
+  evaluate<R>(read: () => R): Promise<R>;
 }
 
 /** How long the element may take to be found before the read says it is missing. */
@@ -42,7 +43,7 @@ export async function readCopyElement(
   attribute?: string,
 ): Promise<BrowserCopyRead> {
   const { navigationId } = await document();
-  const origin = originOfUrl(page.url());
+  const origin = documentOrigin(await page.evaluate(readOrigin).catch(() => undefined));
   let handle: CopyHandle | null;
   try {
     const element = page.locator(browserSelectorOf(target)).first();
@@ -55,12 +56,12 @@ export async function readCopyElement(
   try {
     const frame = await handle.ownerFrame();
     if (frame === null) return { ok: false, reason: 'missing' };
-    const frameOrigin = originOfUrl(frame.url());
     const found = await handle.evaluate(readPart, {
       part,
       attribute: attribute ?? '',
       limit: COPY_VALUE_MAX_BYTES + 1,
     });
+    const frameOrigin = documentOrigin(found?.origin);
     const value = found?.text;
     if (typeof value !== 'string' || value === '') return { ok: false, reason: 'empty' };
     if ((await document()).navigationId !== navigationId) return { ok: false, reason: 'changed' };
@@ -84,7 +85,7 @@ export async function readCopyElement(
 function readPart(
   element: unknown,
   { part, attribute, limit }: { readonly part: CopyElementPart; readonly attribute: string; readonly limit: number },
-): { readonly text: string; readonly editable: boolean } | null {
+): { readonly text: string; readonly editable: boolean; readonly origin: unknown } | null {
   const node = element as {
     innerText?: string;
     textContent?: string | null;
@@ -100,5 +101,12 @@ function readPart(
           ? node.value
           : null
         : (node.innerText ?? node.textContent ?? null);
-  return text === null ? null : { text: text.slice(0, limit), editable: node.isContentEditable === true };
+  // The security origin of the SAME document the value is read from, in the same call.
+  const origin = (globalThis as { origin?: unknown }).origin;
+  return text === null ? null : { text: text.slice(0, limit), editable: node.isContentEditable === true, origin };
+}
+
+/** Runs IN the page: the main document's security origin. */
+function readOrigin(): unknown {
+  return (globalThis as { origin?: unknown }).origin;
 }

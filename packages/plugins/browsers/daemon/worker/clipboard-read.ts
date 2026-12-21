@@ -1,5 +1,5 @@
 import { COPY_VALUE_MAX_BYTES, type BrowserClipboardRead } from '../pages/copy-contracts.ts';
-import { originOfUrl } from '../target/lib/fields.ts';
+import { documentOrigin } from '../target/lib/fields.ts';
 
 /**
  * THE WORKER'S OWN CLIPBOARD READER (docs/secure-copy.md, "Capturing").
@@ -22,7 +22,8 @@ export interface ClipboardHelper {
 
 /** The page the clipboard is read for: its address, to say whose value it was. */
 export interface ClipboardPage {
-  url(): string;
+  /** One read inside the page's main document (Playwright's `page.evaluate`). */
+  evaluate<R>(read: () => R): Promise<R>;
 }
 
 /**
@@ -35,7 +36,7 @@ export async function readClipboardOf(
   helper: ClipboardHelper,
 ): Promise<BrowserClipboardRead> {
   const { navigationId } = await document();
-  const origin = originOfUrl(page.url());
+  const origin = documentOrigin(await page.evaluate(readOrigin).catch(() => undefined));
   let text = '';
   let failure: unknown;
   let failed = false;
@@ -62,6 +63,11 @@ export async function readClipboardOf(
   );
   if (now !== navigationId) return { ok: false, reason: 'changed', ...kept };
   return { ok: true, value: text, origin, frameOrigin: origin, navigationId, ...kept };
+}
+
+/** Runs IN the page: the document's security origin. */
+function readOrigin(): unknown {
+  return (globalThis as { origin?: unknown }).origin;
 }
 
 /** The made-up origin the helper page lives at: a reserved name, never a real site. */

@@ -73,12 +73,13 @@ export class SecretStoreTarget implements InputTargetPort {
     // The place the owner was shown is the place it is written: anything else types nothing.
     if (!placed.ok || !sameScope(scopeFacts(placed.target), expected)) return 'target_changed';
     let outcome: Awaited<ReturnType<SecretStoreDirectory['putIf']>>;
+    const narrowed: { key?: string; before?: readonly string[] } = {};
+    const key = scopedKey(placed.target, target.key);
     try {
-      const key = scopedKey(placed.target, target.key);
       outcome = await this.directory.putIf(key, only.text, expected.exists, async () => {
         const taken = await options?.refuse?.();
         if (taken !== undefined) return taken;
-        const sentence = await this.limit(key, options?.limitToHost);
+        const sentence = await this.limit(key, options?.limitToHost, narrowed);
         if (sentence !== undefined) {
           options?.notSaved?.(sentence);
           return sentence;
@@ -91,6 +92,9 @@ export class SecretStoreTarget implements InputTargetPort {
       // It failed while writing: the value may or may not be there.
       return 'uncertain';
     }
+    // The limit and the value go together: a replacement that was refused (or did not land) hands the existing secret back the
+    // hosts it had, so a copy that ended mid-write never leaves it narrowed.
+    if (outcome !== 'stored') await this.restore(narrowed, options);
     // A full or unreadable store refused before writing anything: nothing is there, so nothing is uncertain.
     if (outcome === 'refused') return 'guard_refused';
     return outcome === 'stored' ? 'typed' : outcome === 'changed' ? 'target_changed' : 'target_gone';
@@ -103,7 +107,11 @@ export class SecretStoreTarget implements InputTargetPort {
    * that does not hold it cannot be narrowed to it and refuses the save, as does a limits service that is absent,
    * unreadable or throws. A sentence refuses the save; nothing is written.
    */
-  private async limit(key: string, host: string | undefined): Promise<string | undefined> {
+  private async limit(
+    key: string,
+    host: string | undefined,
+    narrowed: { key?: string; before?: readonly string[] },
+  ): Promise<string | undefined> {
     if (host === undefined) return undefined;
     if (this.limits === undefined) return LIMIT_UNAVAILABLE;
     const want = host.toLowerCase();
@@ -113,6 +121,8 @@ export class SecretStoreTarget implements InputTargetPort {
       const hosts = known.limits.hosts;
       if (hosts.length === 1 && hosts[0]?.toLowerCase() === want) return undefined;
       if (hosts.length > 0 && !hosts.some(listed => listed.toLowerCase() === want)) return LIMIT_CANNOT_NARROW;
+      narrowed.key = key;
+      narrowed.before = [...hosts];
       const set = await this.limits.set(key, { hosts: [want] });
       return set.kind === 'set' &&
         set.result.held.length === 0 &&
@@ -122,6 +132,20 @@ export class SecretStoreTarget implements InputTargetPort {
         : LIMIT_NOT_SET;
     } catch {
       return LIMIT_NOT_SET;
+    }
+  }
+
+  /** Puts back the hosts a refused save had narrowed. A widening is the owner's to confirm, so a held one is said, never hidden. */
+  private async restore(
+    narrowed: { key?: string; before?: readonly string[] },
+    options: TypeOptions | undefined,
+  ): Promise<void> {
+    if (this.limits === undefined || narrowed.key === undefined || narrowed.before === undefined) return;
+    try {
+      const back = await this.limits.set(narrowed.key, { hosts: [...narrowed.before] });
+      if (back.kind !== 'set' || back.result.held.length > 0) options?.notSaved?.(LIMIT_NOT_RESTORED);
+    } catch {
+      options?.notSaved?.(LIMIT_NOT_RESTORED);
     }
   }
 
@@ -150,6 +174,8 @@ const LIMIT_UNREADABLE =
 const LIMIT_CANNOT_NARROW =
   "this name's host limit does not allow the page this copy came from, so nothing was saved (change its limit in Settings, or pick another name)";
 const LIMIT_UNAVAILABLE = 'the host limit cannot be set right now, so nothing was saved';
+const LIMIT_NOT_RESTORED =
+  "nothing was saved, but this name's host limit was narrowed and could not be put back (check it in Settings)";
 const LIMIT_NOT_SET = "the new secret's host limit could not be set, so nothing was saved";
 
 /** The scope a card's facts carry: nothing for the machine, so a machine secret's facts are exactly what they were. */

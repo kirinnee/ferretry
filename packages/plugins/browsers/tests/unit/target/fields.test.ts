@@ -10,6 +10,7 @@ import {
   isSecureUrl,
   observeInputFields,
   originOfUrl,
+  documentOrigin,
   PLAYWRIGHT_REACHED_VERSION,
   playwrightNodeOf,
   refindInputFields,
@@ -395,6 +396,23 @@ describe('inputFieldAttributes', () => {
     should(inputFieldAttributes({ nodeName: 'INPUT', attributes: [] }, '')).eql({ tag: 'input' });
     should(inputFieldAttributes({ nodeName: 'INPUT', attributes: [] }, '   ')).eql({ tag: 'input' });
     should(inputFieldAttributes({ nodeName: 'INPUT', attributes: [] }, undefined)).eql({ tag: 'input' });
+  });
+});
+
+describe('documentOrigin', () => {
+  it('keeps a whole http(s) security origin and answers null for anything else, never clipping', () => {
+    should(documentOrigin('https://a.example:8443')).equal('https://a.example:8443');
+    should(documentOrigin('http://localhost:3000')).equal('http://localhost:3000');
+    for (const bad of [
+      undefined,
+      7,
+      '',
+      'null',
+      'file://',
+      'https://a.example/path',
+      'https://' + 'a'.repeat(300) + '.example',
+    ])
+      should(documentOrigin(bad)).equal('null');
   });
 });
 
