@@ -91,6 +91,32 @@ describe('foldControl', () => {
   it('another kind is added after, and each keeps the caller that asked for it', () => {
     expect(foldControl([haiku], fast)).toEqual([haiku, fast]);
   });
+
+  describe('the model stays BEFORE the effort and fast mode, whatever order they were asked in', () => {
+    const effort = controlsOf({ effort: 'high' }, 'e', SPLIT)[0]!;
+    it('a new model folded onto a pending effort goes in front of it', () => {
+      expect(foldControl([effort], haiku)).toEqual([haiku, effort]);
+    });
+    it('and in front of a pending fast switch as well', () => {
+      expect(foldControl([effort, fast], haiku)).toEqual([haiku, effort, fast]);
+    });
+    it('a Claude model-and-effort request landing on a pending effort applies model then the NEW effort', () => {
+      const asked = controlsOf({ model: 'haiku', effort: 'low' }, 'n', SPLIT);
+      const folded = asked.reduce(foldControl, [effort] as readonly (typeof effort)[]);
+      expect(folded.map(control => control.request)).toEqual([
+        { action: 'model', model: 'haiku' },
+        { action: 'effort', effort: 'low' },
+      ]);
+    });
+    it('a model that carries its effort (Codex) replaces a pending effort: it must not win over the newer one', () => {
+      const [together] = controlsOf({ model: 'haiku', effort: 'low' }, 'n', BY);
+      expect(foldControl([effort, fast], together!)).toEqual([together, fast]);
+    });
+    it('a model that carries its effort replaces a queued model in place and drops a pending effort behind it', () => {
+      const [together] = controlsOf({ model: 'sonnet', effort: 'low' }, 'n', BY);
+      expect(foldControl([haiku, effort], together!)).toEqual([together]);
+    });
+  });
 });
 
 describe('changeOf and wordsOf', () => {

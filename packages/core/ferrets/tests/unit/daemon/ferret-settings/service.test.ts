@@ -11,6 +11,8 @@ class Rig {
   busy = false;
   /** Failures to answer with, per request action (the harness's reason). */
   refuse = new Map<string, RuntimeControlError>();
+  /** Failures only at APPLY time (the pane or the picker fails; the dry-run check had passed). */
+  applyRefuse = new Map<string, RuntimeControlError>();
   readonly controlled: Array<{
     caller: FerretId | undefined;
     target: FerretId;
@@ -32,6 +34,8 @@ class Rig {
   onCheck: (() => Promise<void>) | undefined;
   onBusy: (() => Promise<void>) | undefined;
   readonly held: Array<{ ferret: FerretId; caller: FerretId | undefined; what: { fast: true } }> = [];
+  /** Events whose history write is rejected (a disk that will not take the row). */
+  journalRejects = new Set<string>();
   /** The rows the settings flow wrote, without the per-request audit row. */
   rows(): Rig['journal'] {
     return this.journal.filter(row => row.event !== 'control.settings_requested');
@@ -41,7 +45,7 @@ class Rig {
     return {
       resolve: async reference => (['f1', 'f2', 'f3'].includes(reference) ? (reference as FerretId) : undefined),
       control: async (caller, target, request, requestId) => {
-        const refused = this.refuse.get(request.action);
+        const refused = this.refuse.get(request.action) ?? this.applyRefuse.get(request.action);
         if (refused !== undefined) throw refused;
         if (this.busy || this.busyFor > 0) {
           if (this.busyFor > 0) this.busyFor -= 1;
@@ -60,6 +64,7 @@ class Rig {
         this.checked.push(request);
       },
       journal: async (ferret, event, data) => {
+        if (this.journalRejects.has(event)) throw new Error('the history is not writable');
         this.journal.push({ ferret, event, data });
       },
       combinesEffort: async () => this.combine,
@@ -555,6 +560,148 @@ describe('FerretSettingsService: review round 1', () => {
         ['control.settings_requested', 'applied'],
         ['control.settings_requested', 'held'],
       ]);
+    });
+  });
+});
+
+describe('FerretSettingsService: review round 2', () => {
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  describe('Claude: the model is always attempted before the effort', () => {
+    beforeEach(() => {
+      rig.combine = false;
+    });
+
+    it('an effort already pending, then a model-and-effort change: model first, then the NEW effort', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { effort: 'high' }, 'r1');
+      await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r2');
+      rig.busy = false;
+      await service.turnEnded(SELF);
+      expect(rig.controlled.map(c => c.request)).toEqual([
+        { action: 'model', model: 'haiku' },
+        { action: 'effort', effort: 'low' },
+      ]);
+    });
+
+    it('a model that then fails is attempted FIRST: the effort is never applied to the old model', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { effort: 'high' }, 'r1');
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r2');
+      rig.busy = false;
+      rig.refuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
+      await service.turnEnded(SELF);
+      expect(rig.controlled).toEqual([]);
+      expect(rig.rows().map(row => [row.event, row.data.change])).toEqual([
+        ['control.settings_failed', { model: 'haiku', effort: 'high' }],
+      ]);
+    });
+  });
+
+  describe('Codex: a model that carries its effort is not overridden by an older pending effort', () => {
+    it('applies the one picker drive with the newer effort, and nothing after it', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { effort: 'high' }, 'r1');
+      await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r2');
+      rig.busy = false;
+      await service.turnEnded(SELF);
+      expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'model', model: 'haiku', effort: 'low' }]);
+    });
+  });
+
+  describe('a receipt is what actually happened to THAT request', () => {
+    it('an older queued control that fails drops a new request behind it: the new request fails, never "applied"', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      rig.busy = false;
+      rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
+      await expect(service.change(undefined, 'f1', { fast: false }, 'r2')).rejects.toMatchObject({
+        failure: 'failed',
+        message: expect.stringContaining('the picker did not take it'),
+      });
+      expect(rig.controlled).toEqual([]);
+      // The older ask's failure is its own caller's, in the history: the new request is not journalled as applied.
+      expect(rig.rows().map(row => [row.event, row.data.by])).toEqual([['control.settings_failed', 'f1']]);
+    });
+
+    it('says so in words that name the earlier failure, so the caller knows what to fix', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      rig.busy = false;
+      rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
+      const failure = await service.change(undefined, 'f1', { effort: 'low' }, 'r2').catch((error: unknown) => error);
+      expect(String((failure as Error).message)).toContain('earlier');
+    });
+
+    it('a request that is only partly applied before a busy pane reports exactly what is left', async () => {
+      const ports = rig.ports();
+      let calls = 0;
+      service = new FerretSettingsService({
+        ...ports,
+        control: async (...args) => {
+          calls += 1;
+          // r1's model applies; r2's fast switch then finds the pane busy, and so does the second look.
+          if (calls === 2 || calls === 3) throw new RuntimeControlError('busy', 'busy');
+          await ports.control(...args);
+        },
+      });
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      rig.busy = false;
+      calls = 0;
+      const receipt = await service.change(undefined, 'f1', { fast: false }, 'r2');
+      expect(receipt.outcome).toBe('queued');
+      expect(receipt.change).toEqual({ fast: false });
+      expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
+    });
+  });
+
+  describe('busy work goes back before the history is touched', () => {
+    it('a history write that is rejected loses nothing: the rest still applies', async () => {
+      rig.combine = false;
+      const ports = rig.ports();
+      let calls = 0;
+      service = new FerretSettingsService({
+        ...ports,
+        control: async (...args) => {
+          calls += 1;
+          // The model applies; the effort behind it finds the pane busy once.
+          if (calls === 2) throw new RuntimeControlError('busy', 'busy');
+          await ports.control(...args);
+        },
+      });
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+      rig.busy = false;
+      calls = 0;
+      rig.journalRejects.add('control.settings_applied');
+      await service.turnEnded(SELF);
+      expect(rig.controlled.map(c => c.request.action)).toEqual(['model', 'effort']);
+      expect(rig.warned.some(message => message.includes('journal'))).toBe(true);
+    });
+
+    it('a failure row that cannot be written is warned about, and the queue is still emptied', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      rig.busy = false;
+      rig.refuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
+      rig.journalRejects.add('control.settings_failed');
+      await service.turnEnded(SELF);
+      rig.refuse.clear();
+      await service.turnEnded(SELF);
+      expect(rig.controlled).toEqual([]);
+      expect(rig.warned.some(message => message.includes('journal'))).toBe(true);
+    });
+
+    it('an applied change whose history row is rejected is still reported applied to the one who asked', async () => {
+      rig.journalRejects.add('control.settings_applied');
+      const receipt = await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+      expect(receipt.outcome).toBe('applied');
     });
   });
 });

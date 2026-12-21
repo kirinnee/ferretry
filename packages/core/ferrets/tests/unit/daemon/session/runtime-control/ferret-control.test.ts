@@ -134,6 +134,8 @@ interface World {
   readonly journal: { readonly event: string; readonly data: Readonly<Record<string, unknown>> }[];
   readonly quarantines: RuntimeQuarantinePatch[];
   readonly stopped: FerretId[];
+  /** The owner notices raised for a ferret's ask to turn fast mode on. */
+  readonly held: { readonly ferret: FerretId; readonly caller: FerretId | undefined }[];
   readonly switched: { planned: unknown[]; built: number };
   readonly views: { reads: number };
   screen: Screen;
@@ -158,6 +160,7 @@ const world = (
     journal: [],
     quarantines: [],
     stopped: [],
+    held: [],
     switched: { planned: [], built: 0 },
     views: { reads: 0 },
     screen: IDLE,
@@ -197,6 +200,9 @@ const world = (
     },
     clock: { now: () => NOW },
     sleeper: { sleep: async () => undefined },
+    holdFastOn: async (ferret, caller) => {
+      state.held.push({ ferret, caller });
+    },
     clientName: 'fy',
   };
   state.control = new FerretRuntimeControl(deps);
@@ -586,6 +592,57 @@ describe('checking a change before it is queued', () => {
     should(
       ((await refusal(world({ offers: false }).control.check(undefined, 's1', FAST))) as RuntimeControlError).failure,
     ).equal('unsupported');
+  });
+});
+
+describe('spend: fast mode ON is the owner’s, at the one boundary every path goes through', () => {
+  const FAST_ON: RuntimeControlRequest = { action: 'fast', fast: true };
+  const FAST_OFF: RuntimeControlRequest = { action: 'fast', fast: false };
+  const PLAN = { kind: 'inject', command: '/fast', claimsOutcome: true } as const;
+
+  it('holds a ferret’s ask for fast ON (the settings door, the tool and the Runtimes write route alike): nothing is typed, the owner is told', async () => {
+    const w = world({ switchOptions: { plan: PLAN } });
+    const refused = await refusal(w.control.control(FERRET, 's1', FAST_ON, 'request-1'));
+    should(refused).be.instanceOf(RuntimeControlError);
+    should((refused as RuntimeControlError).failure).equal('refused');
+    should((refused as RuntimeControlError).message).match(/owner/u);
+    should((refused as RuntimeControlError).message).match(/fy ferret fast on --ferret s1/u);
+    should(w.typed).eql([]);
+    should(w.held).eql([{ ferret: FERRET, caller: FERRET }]);
+  });
+
+  it('holds it before the harness is asked anything: no plan, no ledger entry, no journal row', async () => {
+    const w = world({ switchOptions: { plan: PLAN } });
+    await refusal(w.control.control(FERRET, 's1', FAST_ON, 'request-1'));
+    should(w.switched.planned).eql([]);
+    should(w.journal).eql([]);
+  });
+
+  it('still refuses a stranger first, in the 403 words, and tells the owner nothing', async () => {
+    const w = world({ switchOptions: { plan: PLAN } });
+    const refused = await refusal(w.control.control(STRANGER, 's1', FAST_ON, 'request-1'));
+    should((refused as ApiError).status).equal(403);
+    should(w.held).eql([]);
+  });
+
+  it('lets a ferret turn fast mode OFF directly', async () => {
+    const w = world({ switchOptions: { plan: PLAN } });
+    await w.control.control(FERRET, 's1', FAST_OFF, 'request-1');
+    should(w.typed).eql(['/fast']);
+    should(w.held).eql([]);
+  });
+
+  it('lets the owner (no ferret behind the call) turn it on, as before', async () => {
+    const w = world({ switchOptions: { plan: PLAN } });
+    await w.control.control(undefined, 's1', FAST_ON, 'request-1');
+    should(w.typed.length).be.above(0);
+    should(w.held).eql([]);
+  });
+
+  it('does not hold a dry run: checking a ferret’s fast ON asks the harness only', async () => {
+    const w = world({ switchOptions: { plan: PLAN } });
+    await w.control.check(FERRET, 's1', FAST_ON);
+    should(w.held).eql([]);
   });
 });
 
