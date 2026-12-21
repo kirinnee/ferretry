@@ -75,7 +75,11 @@ beforeAll(async () => {
   };
   surfaces = generated.generated.surfaces;
   appVersion = generated.generated.appVersion;
-  daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, { version: appVersion, seed: seedFerret });
+  daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, {
+    version: appVersion,
+    seed: seedFerret,
+    tailHost: true,
+  });
   // The passkey unlock is the device's step-up, not what this file tests: the owner turns it off at the machine.
   await turnUnlockOffAtTheMachine(daemon);
   session = await openApp(daemon, { surfaces, appVersion }, { grants: 'full', sync: true });
