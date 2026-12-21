@@ -13,7 +13,6 @@ import { pickSignIn } from '../../../lib/sign-in-tool/pick.ts';
 import type { RegistryAuthority } from './authority.ts';
 import { npmrcText, npmTokenVariable } from './files.ts';
 import { refusedArgument } from './guard.ts';
-import { npmTransportGuard } from './transport.ts';
 
 export interface RegistryProgram {
   readonly path: string;
@@ -35,6 +34,7 @@ export interface RegistryRunDeps {
   readonly token: (account: AccountId) => Promise<string>;
   readonly program: (tool: RegistryTool) => Promise<RegistryProgram | undefined>;
   readonly archive: (absolute: string) => Promise<Uint8Array | undefined>;
+  readonly transport: (registry: string) => string;
   readonly folder: () => Promise<RunFolder>;
   /** Vault's existing use executor: opaque child environment, bounded output and scoped redaction. */
   readonly use: (
@@ -90,7 +90,7 @@ export class RegistryRunService {
       }
       await folder.writeFile('npmrc', npmrcText(registry, npmTokenVariable(0)), 0o600);
       await folder.writeFile('global-npmrc', '', 0o600);
-      await folder.writeFile('transport.cjs', npmTransportGuard(registry), 0o600);
+      await folder.writeFile('transport.cjs', this.deps.transport(registry), 0o600);
       if (authorization.lease.registry !== registry || !(await authorization.lease.check()))
         return refused('The registry approval changed or ended, so nothing ran.');
       const token = await this.deps.token(signIn.account).catch(() => undefined);
