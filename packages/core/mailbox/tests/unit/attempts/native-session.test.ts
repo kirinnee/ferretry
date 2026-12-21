@@ -436,7 +436,7 @@ for (const finish of ['new-send', 'dispose'] as const)
     }
   });
 
-test('a proved later Claude typed message closes the old same-source claim without an invented record runner identity', async () => {
+test('a source-only USER after a FIFO marker leaves the later equal-word send honestly unconfirmed', async () => {
   const w = world(undefined, true);
   try {
     w.user('Invented prior history.');
@@ -455,14 +455,18 @@ test('a proved later Claude typed message closes the old same-source claim witho
     w.upstream.port.settle(w.upstream.port.requests[2]!, { result: 'acked' });
     w.user('Invented continue.');
     await flush();
-    expect((await w.store.get('invented-new-continue'))?.attempts[0]?.phase).toBe('proven');
+    expect((await w.store.get('invented-new-continue'))?.attempts[0]?.phase).not.toBe('proven');
+    await w.clock.advance(1001);
+    await flush();
+    expect((await w.store.get('invented-new-continue'))?.attempts[0]?.phase).toBe('unconfirmed');
+    expect(w.upstream.port.requests).toHaveLength(3);
     expect((await w.store.get('invented-lost-old'))?.attempts[0]?.phase).toBe('unconfirmed');
   } finally {
     w.session.dispose();
   }
 });
 
-test('the real positive own-words probe before a new process hand separates its later sourced USER without a guessed runner field', async () => {
+test('a real positive own-words probe cannot assign a source-only USER to its runner; the later send stays unconfirmed', async () => {
   const w = world(undefined, true);
   try {
     w.user('Invented old-process history.');
@@ -482,7 +486,11 @@ test('the real positive own-words probe before a new process hand separates its 
     await w.clock.advance(1);
     w.user('Invented continue.', 'fedcba9876543210');
     await flush();
-    expect((await w.store.get('invented-after-process'))?.attempts[0]?.phase).toBe('proven');
+    expect((await w.store.get('invented-after-process'))?.attempts[0]?.phase).not.toBe('proven');
+    await w.clock.advance(1001);
+    await flush();
+    expect((await w.store.get('invented-after-process'))?.attempts[0]?.phase).toBe('unconfirmed');
+    expect(w.upstream.port.requests).toHaveLength(2);
     expect((await w.store.get('invented-before-process'))?.attempts[0]?.phase).toBe('unconfirmed');
   } finally {
     w.session.dispose();
