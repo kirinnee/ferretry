@@ -38,7 +38,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { changedFiles, git } from './changed-files.ts';
 import { importsAndOpaqueOf, resolveSpecifier } from '../gen/lib/imports.ts';
 import type { Workspace } from '../gen/lib/workspace.ts';
-import { declarationOf, readersOf, repoFiles, resolveDeclaration } from './scope-readers.ts';
+import { declarationAbove, declarationOf, readersOf, repoFiles, resolveDeclaration } from './scope-readers.ts';
 
 // The PR's own diff is read by `changed-files.ts` (the one-folder check reads it too); kept exported from here.
 export { changedFiles };
@@ -345,6 +345,7 @@ export async function readGraph(
   //     the package that owns it. It cannot name a `..` through its hole, which no source here does.
   const fatal: string[] = [];
   const opaque = new Map<string, string>();
+  const files = repoFiles(root);
   for (const file of walk(root, 'packages')) {
     const kind = sourceKind(file);
     if (kind === undefined) continue;
@@ -355,7 +356,7 @@ export async function readGraph(
     const from = packages.find(pkg => pkg.name === owner.name) as PackageNode;
     // A platform package's tests always run, so what they import decides nothing; its own code decides who is a hub.
     if (/(^|\/)tests\/|\.test\.tsx?$/.test(file) && (!includeTests || !isPlugin(from))) continue;
-    const found = kind === 'css' ? cssImports(ws, abs) : sourceImports(ws, abs);
+    const found = kind === 'css' ? cssImports(ws, abs) : sourceImports(ws, abs, files);
     for (const problem of found.fatal) fatal.push(`${file}: ${problem}`);
     for (const target of found.targets) edge(from.name, target);
     if (found.opaque.length > 0) {
@@ -372,7 +373,6 @@ export async function readGraph(
   // (or `all`: always kept); an undeclared test that may read outside its temp folders is always kept.
   const readers = new Map<string, string>();
   const problems: string[] = [];
-  const files = repoFiles(root);
   const cache = new Map();
   for (const file of includeTests ? files : []) {
     if (!/^packages\/plugins\/[^/]+\/.*\.test\.tsx?$/.test(file)) continue;
@@ -405,7 +405,9 @@ export async function checkDeclarations(root: string): Promise<string[]> {
   const files = repoFiles(root);
   const problems: string[] = [];
   for (const file of files) {
-    if (!/\.test\.tsx?$/.test(file)) continue;
+    // A declaration sits in a test file or above one computed `import()` of any source file of a package.
+    if (!file.startsWith('packages/') || sourceKind(file) !== 'code' || /(^|\/)(node_modules|generated)\//.test(file))
+      continue;
     const declaration = declarationOf(readFileSync(join(root, file), 'utf8'));
     if (declaration === undefined) continue;
     for (const problem of resolveDeclaration(ws, files, declaration).problems)
@@ -448,7 +450,7 @@ function place(
 }
 
 /** A `.ts`/`.tsx`/`.js`/`.mjs`/`.cjs`/`.jsx` file, through the same module-record pass the import checks use. */
-function sourceImports(ws: Workspace, file: string): Found {
+function sourceImports(ws: Workspace, file: string, repo: readonly string[]): Found {
   let result: ReturnType<typeof importsAndOpaqueOf>;
   try {
     result = importsAndOpaqueOf(ws, file);
@@ -467,6 +469,18 @@ function sourceImports(ws: Workspace, file: string): Found {
     // A computed import that reaches only plugin manifests says so on the line above it. A change to a plugin
     // manifest is FULL (it is a graph source), so such an import needs no edge.
     if (lines.slice(Math.max(0, op.line - 3), op.line - 1).some(line => MANIFESTS_MARKER.test(line))) continue;
+    // A computed import that names its inputs (`// scope-deps: <item>, ...` on the line above it, the same declaration a
+    // test carries) is a set of ordinary edges, and `self` (an installed library, the package's own files) is none. A
+    // declaration that names nothing that exists, or `all`, leaves it a doubt.
+    const declaration = declarationAbove(lines, op.line);
+    if (declaration !== undefined) {
+      const resolved = resolveDeclaration(ws, repo, declaration);
+      for (const problem of resolved.problems) found.fatal.push(`line ${declaration.line}: scope-deps ${problem}`);
+      if (!resolved.all) {
+        found.targets.push(...resolved.packages);
+        continue;
+      }
+    }
     // `\`./views/${name}.tsx\``: everything before the first hole, when it is a relative path.
     const prefix = /^`(\.{1,2}\/[^`$]*)\$\{/.exec(op.text)?.[1];
     const owner = prefix === undefined ? undefined : ws.ownerOf(resolve(dirname(file), prefix));

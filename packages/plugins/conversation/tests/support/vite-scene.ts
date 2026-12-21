@@ -32,6 +32,8 @@ interface ViteBuild {
 
 const viteOfTheShell = async (): Promise<ViteBuild> => {
   const shell = fileURLToPath(import.meta.resolve('@ferretry/app/testing'));
+  // Builds the app shell with the shell's own Vite.
+  // scope-deps: @ferretry/app
   return (await import(createRequire(shell).resolve('vite'))) as ViteBuild;
 };
 

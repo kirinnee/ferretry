@@ -29,6 +29,8 @@ const onDisk = async (): Promise<readonly ScenarioFile[]> => {
     const id = name.slice(0, -SUFFIX.length);
     try {
       // A query keeps this import apart from the one bun's own runner makes of the same file.
+      // Its own scenarios folder.
+      // scope-deps: self
       const declared = await collectScenarios(async () => await import(`${join(SCENARIOS, name)}?collect`));
       files.push({ id, declared });
     } catch (error) {

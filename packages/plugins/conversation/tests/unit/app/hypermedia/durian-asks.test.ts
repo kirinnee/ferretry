@@ -22,6 +22,8 @@ const source = (path: string): string => readFileSync(join(root, path), 'utf8');
 interface DocumentModule {
   readonly DocumentView: (props: Record<string, unknown>) => ReactNode;
 }
+// An installed library (durian-hypermedia, in node_modules), not a workspace file.
+// scope-deps: self
 const { DocumentView } = (await import(['durian-hypermedia', 'react', 'document'].join('/'))) as DocumentModule;
 
 const PAGE = [

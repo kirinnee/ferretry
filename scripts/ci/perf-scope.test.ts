@@ -478,6 +478,12 @@ test('a perf file with a computed import, an unresolvable import or a source-tre
   fx.write('packages/std/src/views/one.ts', 'export {};\n');
   fx.write('packages/std/src/loader.ts', 'export const load = (name: string) => import(`./views/${name}.ts`);\n');
   fx.write('packages/std/src/dynamic.ts', 'export const load = (name: string) => import(name);\n');
+  const declaredLoader = (declaration: string): string =>
+    `export const load = (name: string) => {\n  ${declaration}\n  return import(name);\n};\n`;
+  fx.write('packages/std/src/declared-self.ts', declaredLoader('// scope-deps: self'));
+  fx.write('packages/std/src/declared-path.ts', declaredLoader('// scope-deps: packages/std/src/views/one.ts'));
+  fx.write('packages/std/src/declared-all.ts', declaredLoader('// scope-deps: all'));
+  fx.write('packages/std/src/declared-wrong.ts', declaredLoader('// scope-deps: packages/std/src/none.ts'));
   fx.write(
     'packages/plugins/a/tests/support/reader.ts',
     "import { readFileSync } from 'node:fs';\nexport const text = readFileSync('/etc/hostname', 'utf8');\n",
@@ -493,6 +499,14 @@ test('a perf file with a computed import, an unresolvable import or a source-tre
   );
   perf('computed', "import '../../../../std/src/dynamic.ts';");
   perf('missing', "import '../gone.ts';");
+  fx.write('packages/std/src/typed.d.ts', 'export type T = string;\n');
+  fx.write('packages/std/src/job.ts', 'export {};\n');
+  perf('declaration', "import type { T } from '../../../../std/src/typed';");
+  perf('vite-suffix', "import '../../../../std/src/job.ts?worker&url';");
+  perf('computed-self', "import '../../../../std/src/declared-self.ts';");
+  perf('computed-path', "import '../../../../std/src/declared-path.ts';");
+  perf('computed-all', "import '../../../../std/src/declared-all.ts';");
+  perf('computed-wrong', "import '../../../../std/src/declared-wrong.ts';");
   perf('reads', "import '../support/reader.ts';");
   perf('plain', "import '../../../../std/src/index.ts';");
   perf('declared-all', "import '../../../../std/src/index.ts';\n// scope-deps: all");
@@ -506,6 +520,19 @@ test('a perf file with a computed import, an unresolvable import or a source-tre
   expect(byName.get('folder')?.visited.has('packages/std/src/views/one.ts')).toBe(true);
   expect(byName.get('computed')?.always).toContain('has no literal specifier');
   expect(byName.get('missing')?.always).toContain('resolves to no file');
+  // A `./x` that lands on `x.d.ts` and a Vite `?worker&url` suffix are the files they name: reached, and no doubt.
+  expect(byName.get('declaration')?.always).toBeUndefined();
+  expect(byName.get('declaration')?.visited.has('packages/std/src/typed.d.ts')).toBe(true);
+  expect(byName.get('vite-suffix')?.always).toBeUndefined();
+  expect(byName.get('vite-suffix')?.visited.has('packages/std/src/job.ts')).toBe(true);
+  // A computed import that declares its inputs is no doubt: `self` reaches nothing, a path reaches the file it names;
+  // `all` and a declaration that names nothing stay doubts.
+  expect(byName.get('computed-self')?.always).toBeUndefined();
+  expect(byName.get('computed-path')?.always).toBeUndefined();
+  expect(byName.get('computed-path')?.visited.has('packages/std/src/views/one.ts')).toBe(true);
+  expect(byName.get('computed-self')?.visited.has('packages/std/src/views/one.ts')).toBe(false);
+  expect(byName.get('computed-all')?.always).toContain('declares scope-deps: all');
+  expect(byName.get('computed-wrong')?.always).toContain('matches no file or folder');
   expect(byName.get('reads')?.always).toContain('reads the source tree');
   expect(byName.get('plain')?.always).toBeUndefined();
   expect(byName.get('declared-all')?.always).toContain('scope-deps: all');

@@ -16,6 +16,8 @@ const packageRoot = import.meta.dir;
 const conversationRoot = resolve(packageRoot, '../../../../conversation');
 const hypermediaCss = async (): Promise<string> => {
   const root = dirname(createRequire(join(conversationRoot, 'package.json')).resolve('durian-hypermedia/package.json'));
+  // An installed library (durian-hypermedia, in node_modules), not a workspace file.
+  // scope-deps: self
   const { buildCss } = (await import(join(root, 'scripts/build-css.ts'))) as { buildCss: () => string };
   return `${buildCss()}\n${await readFile(join(conversationRoot, 'app/hypermedia/dh-theme.css'), 'utf8')}`;
 };

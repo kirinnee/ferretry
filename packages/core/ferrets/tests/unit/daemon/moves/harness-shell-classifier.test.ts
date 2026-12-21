@@ -23,6 +23,7 @@ async function declaredVerbLines(): Promise<ReadonlySet<string>> {
   const lines = new Set<string>();
   for (const pattern of ['core/*/manifest.ts', 'plugins/*/manifest.ts']) {
     for await (const file of new Bun.Glob(pattern).scan({ cwd: packages, absolute: true })) {
+      // scope-deps: manifests
       const manifest = (await import(file)).default as {
         readonly actions?: {
           readonly cli?: readonly { readonly verb: string; readonly options?: readonly { readonly flag: string }[] }[];

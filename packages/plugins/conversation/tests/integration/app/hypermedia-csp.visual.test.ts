@@ -55,6 +55,8 @@ const FIXTURES: { readonly name: string; readonly file: string }[] = [];
 
 /** Durian's `build-css.ts`, run the way the app's Vite plugin runs it (the package ships no `dist/`). */
 const durianCss = async (): Promise<string> => {
+  // An installed library (durian-hypermedia, in node_modules), not a workspace file.
+  // scope-deps: self
   const { buildCss } = (await import(join(durianRoot, 'scripts/build-css.ts'))) as { buildCss: () => string };
   return buildCss();
 };

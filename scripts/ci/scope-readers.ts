@@ -31,7 +31,9 @@
  *   A declaration ADDS EDGES or keeps the test; it never only silences a warning. `checkDeclarations` fails (before
  *   any filtering, on every run) when an item names nothing that exists, is not a plain repo path, or the test file
  *   does not parse. The old `// scope-deps: manifests` marker above a computed `import()` is a different thing and is
- *   skipped here.
+ *   skipped here. The same items, on one of the two lines above a COMPUTED `import()` in any source file, declare that
+ *   import's inputs (`declarationAbove`): `self` (an installed library, the package's own files) adds nothing, the other
+ *   items add the same edges.
  *
  *   Declared GAPs: a spawned process or a production function that reads a path the test built from a plain string is
  *   not seen (the strings are not source-tree anchors); put such a test's inputs in a declaration when you write it.
@@ -568,13 +570,27 @@ export interface Resolved {
   readonly all: boolean;
   /** Absolute paths (or package names) the declaration names; empty for `self`. */
   readonly packages: readonly string[];
+  /** The repo-relative files a path or glob item matches (a package-name item adds none): the file-level reach. */
+  readonly files: readonly string[];
   readonly problems: readonly string[];
+}
+
+/**
+ * The `// scope-deps:` declaration of ONE computed `import()`: the two lines above it (a comment may sit on the line before
+ * a wrapped call). The old `manifests` marker is not a declaration here (it has its own reader), and a computed import with
+ * no declaration stays what it was: a doubt.
+ */
+export function declarationAbove(lines: readonly string[], line: number): Declaration | undefined {
+  const window = lines.slice(Math.max(0, line - 3), line - 1);
+  const found = declarationOf(window.join('\n'));
+  return found === undefined ? undefined : { items: found.items, line: Math.max(0, line - 3) + found.line };
 }
 
 /** Resolves a declaration against the repository. A name that matches nothing is a problem. */
 export function resolveDeclaration(ws: Workspace, files: readonly string[], declaration: Declaration): Resolved {
   let all = false;
   const packages = new Set<string>();
+  const matched = new Set<string>();
   const problems: string[] = [];
   const names = new Map(ws.packages.map(pkg => [pkg.name, pkg] as const));
   for (const item of declaration.items) {
@@ -597,10 +613,11 @@ export function resolveDeclaration(ws: Workspace, files: readonly string[], decl
       );
       if (matches.length === 0) problems.push(`${JSON.stringify(item)} matches no file or folder`);
       for (const match of matches) {
+        matched.add(match);
         const owner = ws.ownerOf(join(ws.root, match));
         if (owner !== undefined) packages.add(owner.name);
       }
     }
   }
-  return { all, packages: [...packages], problems };
+  return { all, packages: [...packages], files: [...matched], problems };
 }

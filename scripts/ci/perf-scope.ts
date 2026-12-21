@@ -43,7 +43,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { importsAndOpaqueOf } from '../gen/lib/imports.ts';
 import type { Workspace, WorkspacePackage } from '../gen/lib/workspace.ts';
 import { changedFiles } from './changed-files.ts';
-import { declarationOf, readersOf, repoFiles, resolveDeclaration } from './scope-readers.ts';
+import { declarationAbove, declarationOf, readersOf, repoFiles, resolveDeclaration } from './scope-readers.ts';
 import { cleanPath, gate, isPlugin, type PackageNode, readGraph, type ScopeInput, selectScope } from './scope.ts';
 
 /** What the scope knows about one perf test file. */
@@ -204,11 +204,13 @@ const MANIFESTS_MARKER = /^\s*\/\/\s*scope-deps:\s*manifests\s*$/;
 
 /** The file a relative specifier lands on (extension and index resolution as Bun does it), or undefined. */
 function resolveFile(from: string, specifier: string): string | undefined {
-  const base = resolve(dirname(from), specifier);
+  // A Vite suffix (`./worker.ts?worker&url`, `?raw`) names the same file; a declaration file (`./x` -> `x.d.ts`) is the one
+  // TypeScript picks for a module that has no source of its own.
+  const base = resolve(dirname(from), specifier.replace(/\?.*$/, ''));
   const stripped = base.replace(/\.[cm]?js$/, '');
   for (const candidate of [
     base,
-    ...['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'].map(ext => base + ext),
+    ...['.ts', '.tsx', '.d.ts', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'].map(ext => base + ext),
     ...(stripped === base ? [] : ['.ts', '.tsx', '.mts', '.cts'].map(ext => stripped + ext)),
     ...['index.ts', 'index.tsx', 'index.js'].map(name => join(base, name)),
   ])
@@ -261,6 +263,14 @@ function filesUnder(folder: string): string[] {
   return out;
 }
 
+const repoFileCache = new Map<string, readonly string[]>();
+/** The repository's files, listed once per root (a declaration resolves paths and globs against them). */
+const repoFilesOf = (root: string): readonly string[] => {
+  let listed = repoFileCache.get(root);
+  if (listed === undefined) repoFileCache.set(root, (listed = repoFiles(root)));
+  return listed;
+};
+
 /** What one file imports, before anything is followed. */
 interface Direct {
   /** The files it imports, in any package (code is followed; anything else is a leaf). */
@@ -285,6 +295,24 @@ function directOf(ws: Workspace, file: string, memo: Map<string, Direct>): Direc
         .some(line => MANIFESTS_MARKER.test(line))
     )
       continue;
+    // A computed import that names its inputs (`// scope-deps: <item>, ...` above it, scope.ts's declaration): a path or glob
+    // item lands on the files it matches, a package item on every file of that package, `self` on nothing. `all`, or a
+    // declaration that names nothing that exists, leaves it a doubt.
+    const declaration = declarationAbove(sourceLines(file), op.line);
+    if (declaration !== undefined) {
+      const resolved = resolveDeclaration(ws, repoFilesOf(ws.root), declaration);
+      if (resolved.problems.length > 0) always ??= `${where}:${declaration.line}: scope-deps ${resolved.problems[0]}`;
+      else if (resolved.all) always ??= `${where}:${declaration.line}: declares scope-deps: all`;
+      else {
+        for (const match of resolved.files) files.add(join(ws.root, match));
+        // Only an item that IS a package name takes the whole package; a path item takes the files it matched.
+        for (const item of declaration.items) {
+          const pkg = ws.byName(item);
+          if (pkg !== undefined) for (const under of filesUnder(pkg.dir)) files.add(under);
+        }
+        continue;
+      }
+    }
     // `./views/${name}.tsx`: everything before the first hole is a relative folder, so the import lands under it.
     const prefix = /^`(\.{1,2}\/[^`$]*)\$\{/.exec(op.text)?.[1];
     const folder =

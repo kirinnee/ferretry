@@ -337,7 +337,9 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
     like `@ferretry/plugin-x`. A file that does not parse, or a relative import that leaves the repository, makes the run FULL and the
     log says which file and line. A **computed** `import(x)` makes its package depend on everything (it runs whenever any plugin changes;
     in a platform package it makes every plugin a hub, so FULL), unless the line above it says `// scope-deps: manifests` (it loads
-    plugin manifests only, and a changed plugin manifest is FULL); a template with a relative prefix (`` `./views/${name}.tsx` ``) lands
+    plugin manifests only, and a changed plugin manifest is FULL) or names its inputs (`// scope-deps: <item>, ...` on one of the two lines above it,
+    the same checked items a test declares: `self` for an installed library or the package's own files, a package, a path or a glob; `all` and an
+    item that names nothing stay doubts, and `scope.ts check` fails on the latter); a template with a relative prefix (`` `./views/${name}.tsx` ``) lands
     under that prefix. Dependents are followed transitively **between plugins**. They are never followed through a platform package,
     since every plugin depends on the kernel and the app; instead a plugin that a platform package depends on is a **hub**
     (today `connections`, `runtimes`, `conversation`, ...) and a change that reaches one is FULL. Selecting every plugin is FULL too.
@@ -1048,6 +1050,32 @@ CI compares it.
 
 **Accountability and a cost guard, not a security boundary.** An agent can type a trailer by hand. What a false proof hides is
 caught by the Ready run (unit, lint, typecheck) or by the train.
+
+## Affected selection and the node proof
+
+**`scripts/ci/affected.ts` selects unit test files; integration, SIT and script tests stay full.** A unit test runs when its
+import or runner-preload closure holds a changed file, when its checked `// scope-deps:` declaration names one, or
+when it has a doubt it cannot resolve. It is built on the same pieces as the Quick and perf scopes (`perf-scope.ts`'s `reachOf`,
+`scope-readers.ts`, the `scope-deps` declaration), so a computed `import()` must declare its inputs (see "Changed-plugin scope")
+or the test always runs.
+
+- **Fail closed.** No merge-base, an empty diff, a path that is not plain, package dependency declarations, `ports-pending`, unknown
+  package-local inputs, runner/build configuration, workflows, generator changes and repository tooling changes run the whole suite.
+  Package location alone does not make a config or asset safe to scope. The output says why.
+- **Generated inputs.** Every package source change counts as a change of every `generated/` file a test reaches. Registries use
+  discovered entries, import graphs and source content as well as manifests. This conservative invalidation also covers deleted
+  or renamed entries whose import edges disappeared from the current generated output.
+- **Unit tier readers.** A unit test that may read the source tree (`scope-readers.ts`, helpers included) always runs. Declarations
+  add inputs; they never erase reader uncertainty, including an inline `scope-deps: self` on a computed import. Paths on the inert
+  list still select readers and import doubts. All integration and SIT tests run until file reads, build entries, worker URLs and
+  child-process inputs can be represented completely.
+- **Script tests always run** (3.7% of the suite): the repository's own tools read and spawn the whole tree.
+- **Who uses it.** `scripts/ci/node-proof.sh --base <ref>` is what a tree node proves on a test server: it reads the selection once,
+  then runs each tier's selected files (the unit and integration tiers one bun process per test group, SIT in process), checks that
+  bun ran every file it was handed, and reports every tier (fail-late). The One Folder, composition and size-churn rules stay in `node-proof-folder.sh`, run beside it. GitHub's Quick, the root runs and `task ci:prove` still use
+  `scope.ts` and the full sets.
+- **One proved tree.** Both selector and proof require the requested head tree to match the checkout and reject staged or unstaged
+  tracked changes. A ref alias for the same tree is accepted. A mismatched checkout cannot produce a node proof.
 
 ## Release gating
 
