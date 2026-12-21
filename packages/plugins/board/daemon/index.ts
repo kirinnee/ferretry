@@ -145,7 +145,7 @@ export default implementDaemon(manifest, {
       },
       laneSets: world.laneSets,
       orphanedCards: world.orphanedCards,
-      cardWaits: async () => cardWaits(await service.sweepBoard()),
+      cardWaits: async () => await cardWaits(await service.sweepBoard(), id => world.store.get(id)),
       focusOf: world.focusCard,
       create: async (by, request) => await settle(async () => (await service.create(request, callerOf(by))).card),
       act: async (by, id, request) => await settle(async () => (await acting.act(id, request, callerOf(by))).card),
