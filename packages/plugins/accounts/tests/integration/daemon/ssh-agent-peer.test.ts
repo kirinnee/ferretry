@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createServer } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { loadGrantKey } from '../../../daemon/adapters/ssh-grant-agent.ts';
 
@@ -10,6 +12,47 @@ afterEach(async () => {
 });
 
 describe('the key loader authenticates the receiving agent before opening a key', () => {
+  test('a replaced socket is refused against the actual agent pid before the Vault is opened', async () => {
+    const dir = await mkdtemp(`${tmpdir()}/agent-replaced-`);
+    clean.push(async () => await rm(dir, { recursive: true, force: true }));
+    const path = `${dir}/agent.sock`;
+    const agent = spawn('ssh-agent', ['-D', '-a', path], { stdio: 'ignore' });
+    const exited = new Promise<void>((resolve, reject) => {
+      agent.once('exit', () => resolve());
+      agent.once('error', reject);
+    });
+    clean.push(async () => {
+      agent.kill('SIGTERM');
+      await exited;
+    });
+    for (let attempt = 0; attempt < 100 && !existsSync(path); attempt++)
+      await new Promise(resolve => setTimeout(resolve, 20));
+    expect(existsSync(path)).toBe(true);
+    await unlink(path);
+    let received = 0;
+    const replacement = createServer(socket =>
+      socket.on('data', bytes => {
+        received += bytes.length;
+      }),
+    );
+    await new Promise<void>(resolve => replacement.listen(path, resolve));
+    clean.push(async () => await new Promise<void>(resolve => replacement.close(() => resolve())));
+    let opened = false;
+    await expect(
+      loadGrantKey(
+        path,
+        agent.pid as number,
+        async () => {
+          opened = true;
+          return 'not-opened';
+        },
+        { user: 'deploy', host: 'box.example', hostKeys: [], lifetimeSeconds: 1 },
+      ),
+    ).rejects.toThrow('agent peer');
+    expect(opened).toBe(false);
+    expect(received).toBe(0);
+  });
+
   test('a socket whose peer is not the spawned agent receives no key and the vault stays sealed', async () => {
     const dir = await mkdtemp(`${tmpdir()}/agent-peer-`);
     clean.push(async () => await rm(dir, { recursive: true, force: true }));
