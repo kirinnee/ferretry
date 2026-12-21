@@ -123,6 +123,10 @@ describe('public registry app', () => {
           await open('owner', 'public');
           await tab.locator('[data-public-chip]').waitFor();
           await capture(tab, `${name}-owner-public`);
+          await tab.locator('[data-registry-open]').click();
+          await tab.locator('[data-registry-detail] [data-public-chip]').waitFor();
+          await capture(tab, `${name}-owner-public-detail`);
+          await tab.locator('[data-registry-back]').click();
           await tab.locator('[data-public-control] button').click();
           await tab.getByRole('button', { name: 'Make public…', exact: true }).waitFor();
           await capture(tab, `${name}-public-stopped`);

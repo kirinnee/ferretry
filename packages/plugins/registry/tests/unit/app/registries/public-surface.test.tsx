@@ -29,3 +29,23 @@ it('offers public sharing on every owner row and stops a public registry without
   expect(fake.calls.filter(call => call.method === 'PUT')).toHaveLength(1);
   await view.unmount();
 });
+
+it('keeps the Public chip and stop action on the registry detail view', async () => {
+  const registry = { ...ownedRegistry(), visibility: 'public' as const };
+  const fake = fakeClient({
+    'GET /v1/registries': () => ({ registries: [registry] }),
+    'GET /v1/registries?sourceState=1': () => ({ registries: [registry] }),
+    'GET /v1/registry-links': () => ({ links: [] }),
+  });
+  const view = await mount(
+    <RegistrySurface connection={daemonConnection({ daemonId: 'alpha' })} createClient={fake.factory} />,
+  );
+  await settle();
+  await click(document.querySelector('[data-registry-open]'));
+  await settle();
+  expect(document.querySelector('[data-registry-detail] [data-public-chip]')?.textContent).toBe('Public');
+  expect(document.querySelector('[data-registry-detail] [data-public-control]')?.textContent).toContain(
+    'Stop sharing publicly',
+  );
+  await view.unmount();
+});

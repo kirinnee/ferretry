@@ -196,3 +196,36 @@ it('keeps the offline warning when another subscription answers the same registr
   expect(live.rows).toHaveLength(fixture.entries.length);
   expect(live.lists.some(list => list.note !== undefined)).toBe(true);
 });
+
+it('keeps an unavailable public item out of the review sheet', async () => {
+  const fixture = await sharedItemFixture();
+  const { members } = fakeMembers({ list: async () => [] });
+  const sub = {
+    kind: 'guest' as const,
+    daemonId: fixture.identity.daemonId,
+    daemonUrl: 'https://publisher.example.test',
+    registryId: fixture.view.registryId,
+    ownLabel: 'Public skills',
+    followedAt: '2026-12-21T16:00:00Z',
+  };
+  const guests = {
+    list: async () => [sub],
+    browse: async () => ({ kind: 'ok' as const, value: fixture.view }),
+    openItem: async () => ({
+      kind: 'failed' as const,
+      problem: { kind: 'gone' as const, sentence: 'This registry is not available.' },
+    }),
+  };
+  const opened = await openSharedItem(
+    members,
+    {
+      sheet: 'shared-item',
+      publisher: sub.daemonId,
+      registryId: sub.registryId,
+      itemId: fixture.skill.itemId,
+      version: 1,
+    },
+    guests,
+  );
+  expect(opened).toEqual({ kind: 'sentence', sentence: 'This registry is not available.' });
+});

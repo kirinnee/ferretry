@@ -59,6 +59,7 @@ let registry = ownedRegistry({
 });
 const client = fakeClient({
   'GET /v1/registries': () => ({ registries: [registry] }),
+  'GET /v1/registries?sourceState=1': () => ({ registries: [registry] }),
   'GET /v1/registry-links': () => ({ links: [] }),
   [`PUT /v1/registries/${registry.id}/visibility`]: body => {
     if (params.get('state') === 'publish-failed') throw new Error('Use your passkey to make this registry public.');
