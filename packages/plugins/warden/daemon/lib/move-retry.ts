@@ -41,16 +41,33 @@ const stableEpisode = (subject: AutoMoveSubject): string | undefined =>
 const episodeStem = (subject: Pick<AutoMoveSubject, 'trigger' | 'agent'>): string =>
   `${subject.trigger}|${subject.agent}|`;
 
-/** Whether a stored episode key is THIS episode of the subject (a reset-less one is the one standing since its first instant). */
-export const sameEpisode = (key: string, subject: AutoMoveSubject): boolean => {
-  const stable = stableEpisode(subject);
-  return stable === undefined ? key.startsWith(`${episodeStem(subject)}since:`) : key === episodeStem(subject) + stable;
+/** The reset time a stored record stands on: the one its key names, else the one it saw first. */
+const recordReset = (record: Pick<FailedMoves, 'key' | 'reset'>): number | undefined => {
+  const named = /\|r(\d+)$/.exec(record.key)?.[1];
+  return named === undefined ? record.reset : Number(named);
 };
+
+/**
+ * Whether a stored record is THIS episode of the subject. A sign-in is its own number. A limit is one episode from the
+ * moment it began: learning its reset time (or losing sight of it) does not end it — only a DIFFERENT known reset does.
+ */
+export const sameEpisode = (record: Pick<FailedMoves, 'key' | 'reset'>, subject: AutoMoveSubject): boolean => {
+  if (!record.key.startsWith(episodeStem(subject))) return false;
+  if (subject.trigger === 'login_ended') return record.key === episodeStem(subject) + stableEpisode(subject);
+  const known = recordReset(record);
+  return known === undefined || subject.resetAt === undefined || known === subject.resetAt;
+};
+
+/** A record that began without a reset time keeps the first one it sees, so a later DIFFERENT one is told apart. */
+const withReset = (record: FailedMoves, subject: AutoMoveSubject): FailedMoves =>
+  record.reset !== undefined || subject.resetAt === undefined || recordReset(record) !== undefined
+    ? record
+    : { ...record, reset: subject.resetAt };
 
 /** The record of this episode: `undefined` when the ferret has none yet, or it is of an earlier one. */
 const episodeOf = (memory: AutoMoveMemory, subject: AutoMoveSubject): FailedMoves | undefined => {
   const failed = sessionMemory(memory, subject.id).failedMoves;
-  return failed !== undefined && sameEpisode(failed.key, subject) ? failed : undefined;
+  return failed !== undefined && sameEpisode(failed, subject) ? failed : undefined;
 };
 
 /** The key of this episode's record: the standing one, else the one the first write persists (never computed at report time). */
@@ -65,20 +82,26 @@ export const episodeKeyOf = (memory: AutoMoveMemory, subject: AutoMoveSubject): 
 export const hasEpisode = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
   episodeOf(memory, subject) !== undefined;
 
-/** The logins a move off this login failed onto in this episode, the oldest failure first. */
+/** The logins (their credential ids) a move off this login failed onto in this episode, the oldest failure first. */
 export function failedTargets(memory: AutoMoveMemory, subject: AutoMoveSubject): readonly string[] {
   return episodeOf(memory, subject)?.to ?? [];
 }
+
+type Login = { readonly wrapper: string; readonly credential: { readonly id: string } };
+
+/** Where this login stands in the failures: its place, or -1 for one that has not failed. A stored wrapper (an older ledger) counts too. */
+const failedAt = (failed: readonly string[], runtime: Login): number =>
+  failed.findIndex(tried => tried === runtime.credential.id || tried === runtime.wrapper);
+
+/** Whether a move onto this runtime already failed this episode: by its LOGIN, however many wrappers reach it. */
+export const hasFailed = (failed: readonly string[], runtime: Login): boolean => failedAt(failed, runtime) >= 0;
 
 /**
  * The ready logins in the order to try them: one that has not failed this ferret first, in the order given; then the
  * ones that have, the longest ago first. Nothing is ever dropped, so a passing outage is tried again.
  */
-export function untriedFirst<T extends { readonly wrapper: string }>(
-  ready: readonly T[],
-  failed: readonly string[],
-): readonly T[] {
-  return ready.toSorted((left, right) => failed.indexOf(left.wrapper) - failed.indexOf(right.wrapper));
+export function untriedFirst<T extends Login>(ready: readonly T[], failed: readonly string[]): readonly T[] {
+  return ready.toSorted((left, right) => failedAt(failed, left) - failedAt(failed, right));
 }
 
 /** The longest pause between two tries of one ferret's move. */
@@ -88,11 +111,13 @@ const MAX_PAUSE_MS = 60 * 60_000;
 export function failedOnto(
   memory: AutoMoveMemory,
   subject: AutoMoveSubject,
-  target: string,
+  /** The runtime the move failed onto: the LOGIN is remembered, so two wrappers of one login are one failure. */
+  target: Login,
   nowMs: number,
   config: WardenConfig,
 ): AutoMoveMemory {
   const same = episodeOf(memory, subject);
+  const login = target.credential.id;
   const key = keyOf(memory, subject, nowMs);
   const count = (same?.count ?? 0) + 1;
   const base = sweepIntervalMs(config);
@@ -100,37 +125,41 @@ export function failedOnto(
   return withSession(memory, subject.id, entry => ({
     ...entry,
     held: autoMoveHoldKey(subject, 'retry'),
-    failedMoves: { ...same, key, to: [...(same?.to.filter(tried => tried !== target) ?? []), target], count },
-    retry: { key: autoMoveHoldKey(subject, 'retry'), after: nowMs + pause, to: target },
+    failedMoves: withReset(
+      {
+        ...same,
+        key,
+        to: [...(same?.to.filter(tried => tried !== login && tried !== target.wrapper) ?? []), login],
+        count,
+      },
+      subject,
+    ),
+    retry: { key: autoMoveHoldKey(subject, 'retry'), after: nowMs + pause, to: target.wrapper },
   }));
 }
 
-const flagged = (memory: AutoMoveMemory, subject: AutoMoveSubject, flag: 'told' | 'reported'): boolean =>
-  episodeOf(memory, subject)?.[flag] === true;
-
-/** Whether the owner already heard, this episode, that no login is left (by either failure path). */
+/** Whether the owner already heard, this episode, that no login is left (by either failure path; a login that ended: it was listed). */
 export const exhaustedTold = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
-  flagged(memory, subject, 'told');
-
-/** Whether the lead was already handed this episode's one report (the lead call confirmed it). */
-export const exhaustedReported = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
-  flagged(memory, subject, 'reported');
+  episodeOf(memory, subject)?.told === true;
 
 /**
- * Remember, in a ledger write, that this episode exists, or that its owner was told / its lead handed the report. The
- * episode's key (and, with no reset time, its first instant) is fixed by the first write that holds it.
+ * Remember, in a ledger write, that this episode exists, or that its owner was told. The episode's key (and, with no
+ * reset time, its first instant) is fixed by the first write that holds it.
  */
 export function markExhausted(
   memory: AutoMoveMemory,
   subject: AutoMoveSubject,
-  flag: 'told' | 'reported' | undefined,
+  told: boolean,
   nowMs: number,
 ): AutoMoveMemory {
   const same = episodeOf(memory, subject);
   const key = keyOf(memory, subject, nowMs);
   return withSession(memory, subject.id, entry => ({
     ...entry,
-    failedMoves: { ...(same ?? { key, to: [], count: 0 }), ...(flag === undefined ? {} : { [flag]: true }) },
+    failedMoves: withReset(
+      { ...(same ?? { key, to: [], count: 0 }), ...(told ? { told: true as const } : {}) },
+      subject,
+    ),
   }));
 }
 

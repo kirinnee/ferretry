@@ -54,7 +54,7 @@ export function settle(
       session.failedMoves !== undefined &&
       (subject === undefined
         ? keepEnded && session.failedMoves.key.startsWith('login_ended|')
-        : sameEpisode(session.failedMoves.key, subject));
+        : sameEpisode(session.failedMoves, subject));
     // Only a live-confirmed departure clears this cache; Asks preserves the owner's No across stays.
     const proposedStill =
       session.proposed !== undefined &&

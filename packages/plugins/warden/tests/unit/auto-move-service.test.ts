@@ -2984,17 +2984,17 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     // A login disappears: no target is ready, in the same limit episode.
     alone = true;
     await before.sweep(NOW + 3 * HOUR);
-    should(before.recorded.leads).have.length(1);
+    should(new Set(before.recorded.leads.map(request => request.causeKey)).size).equal(1);
 
     // The daemon restarts from the persisted ledger and the logins are back, still failing.
     const after = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), { ledger: before.ledger() });
     await after.sweep(NOW + 6 * HOUR);
     await after.sweep(NOW + 12 * HOUR);
-    should(after.recorded.leads).be.empty();
+    should(after.recorded.leads.every(request => request.causeKey === before.recorded.leads[0]?.causeKey)).equal(true);
     should(after.recorded.notices).be.empty();
   });
 
-  it('retries a lead report its outbox could not take, then reports it once', async () => {
+  it('hands the lead the same report every sweep, so an outbox that could not take it (or gave up and recovered) is asked again, and never marks it reported', async () => {
     let outbox: LeadOutcome = 'unsent';
     const two = facts({
       runtimes: [runtime('claude-a'), runtime('claude-b')],
@@ -3009,18 +3009,19 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     });
     await it_.sweep();
     should(it_.recorded.leads).have.length(1);
-    should(it_.ledger().sessions.s1?.failedMoves?.reported).be.undefined();
 
     outbox = 'pending';
     await it_.sweep(NOW + 20 * MINUTE);
-    should(it_.recorded.leads).have.length(2);
-    should(it_.recorded.leads[1]?.causeKey).equal(it_.recorded.leads[0]?.causeKey);
-    should(it_.ledger().sessions.s1?.failedMoves?.reported).equal(true);
-
+    // The outbox later resolved it without delivery and says 'already' on every replay: the Warden asks again each sweep.
+    outbox = 'already';
     await it_.sweep(NOW + 3 * HOUR);
     await it_.sweep(NOW + 9 * HOUR);
-    should(it_.recorded.leads).have.length(2);
+
+    should(it_.recorded.leads).have.length(4);
+    should(new Set(it_.recorded.leads.map(request => request.causeKey)).size).equal(1);
+    should(it_.ledger().sessions.s1?.failedMoves).not.have.property('reported');
     should(it_.recorded.notices).have.length(1);
+    should(it_.listed).have.length(1);
   });
 
   it('reports a failed try to the lead only once no login is left, one report an episode', async () => {
@@ -3032,7 +3033,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(it_.recorded.leads).have.length(1);
 
     for (let hour = 1; hour <= 4; hour++) await it_.sweep(NOW + 20 * MINUTE + hour * 2 * HOUR);
-    should(it_.recorded.leads).have.length(1);
+    should(new Set(it_.recorded.leads.map(request => request.causeKey)).size).equal(1);
   });
 
   it('hands the lead its exhausted report for the lead ALONE, so the outbox never tells the owner a second time', async () => {
@@ -3063,6 +3064,51 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(it_.recorded.leads).have.length(2);
     should(it_.recorded.leads[1]?.causeKey).not.equal(it_.recorded.leads[0]?.causeKey);
     should(it_.ledger().sessions.s1?.failedMoves?.key).containEql(String(second));
+  });
+
+  it('keeps the failed logins when the limit then publishes its reset time (the same episode)', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper']));
+    await it_.sweepAt(undefined);
+    should(it_.attempted).deepEqual(['claude-b-wrapper']);
+
+    // The reset time appears for the still-limited ferret: B failed, C is ready, so the next try is C, never B again.
+    await it_.sweepAt(NOW + 5 * HOUR, NOW + 20 * MINUTE);
+
+    should(it_.attempted).deepEqual(['claude-b-wrapper', 'claude-c-wrapper']);
+  });
+
+  it('keeps the pause too when the reset time appears, and starts a new episode only for a different reset', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
+    await it_.sweepAt(undefined);
+    await it_.sweepAt(NOW + 5 * HOUR, NOW + 20 * MINUTE);
+    should(it_.ledger().sessions.s1?.failedMoves?.count).equal(2);
+    should(it_.recorded.notices).have.length(1);
+
+    // A DIFFERENT known reset is a later limit: its own record.
+    await it_.sweepAt(NOW + 10 * HOUR, NOW + 6 * HOUR);
+    should(it_.ledger().sessions.s1?.failedMoves?.count).equal(1);
+  });
+
+  it('tries a login once, not once per wrapper that reaches it, before another ready login', async () => {
+    const shared = facts({
+      runtimes: [
+        runtime('claude-a'),
+        runtime('claude-b'),
+        runtime('claude-b2', { credential: { id: 'claude-b-login', store: 'ferretry' } }),
+        runtime('claude-c'),
+      ],
+      credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map((id, index) =>
+        credential(id, { allowAutoMove: true, usage: { fiveHour: { usedPercent: 10 * index }, weekly: {} } }),
+      ),
+      tools: [tool('claude', true)],
+    });
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-b2-wrapper']), { facts: async () => shared });
+    await it_.sweep();
+    await it_.sweep(NOW + 20 * MINUTE);
+
+    should(it_.attempted).have.length(2);
+    should(it_.attempted[0]).startWith('claude-b');
+    should(it_.attempted[1]).equal('claude-c-wrapper');
   });
 
   it('keeps the owner notice unstamped when Asks refuses it, and tries again on the next sweep', async () => {
@@ -3106,8 +3152,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
       sessions: {
         ...(seen as AutoMoveMemory).sessions,
         s1: (() => {
-          const { reported: _reported, ...rest } = (seen as AutoMoveMemory).sessions.s1?.failedMoves ?? ({} as never);
-          return { ...(seen as AutoMoveMemory).sessions.s1!, failedMoves: rest as never };
+          return { ...(seen as AutoMoveMemory).sessions.s1! };
         })(),
       },
     };

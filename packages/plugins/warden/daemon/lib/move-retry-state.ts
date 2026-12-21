@@ -6,15 +6,15 @@ export const MoveRetrySchema = z.object({
   /** The login a move just failed onto: an owner's Yes to ANOTHER login does not wait out this pause. */
   to: z.string().optional(),
 });
-/** The logins a move off `key`'s login failed onto in this episode, the oldest failure first. */
+/** The logins (credential ids; an older ledger may hold wrappers) a move off `key`'s login failed onto, the oldest first. */
 export const FailedMovesSchema = z.object({
   key: z.string(),
   to: z.array(z.string()),
   count: z.number(),
-  /** The owner was told that no login is left to try: said once an episode. */
+  /** The limit's reset time once it was known: a key made before it was known (`since:`) stays this episode when it appears. */
+  reset: z.number().optional(),
+  /** The owner was told that no login is left to try (for a login that ended: listed): said once an episode. */
   told: z.literal(true).optional(),
-  /** The lead was handed this episode's one report that no login could take it: set only once the lead call confirmed. */
-  reported: z.literal(true).optional(),
 });
 export const LaunchReadHoldSchema = z.object({
   key: z.string(),

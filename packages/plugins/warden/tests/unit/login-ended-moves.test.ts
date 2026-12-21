@@ -1243,7 +1243,7 @@ describe('a login_ended move that fails', () => {
 
     // Assert: the login's end is Logins' one item, so the owner hears nothing per ferret, and the lead one report.
     should(r.notices).be.empty();
-    should(r.leads).have.length(1);
+    should(new Set(r.leads.map(request => request.causeKey)).size).equal(1);
     should(r.leads[0]?.leadOnly).equal(true);
   });
 });
