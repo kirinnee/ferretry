@@ -38,7 +38,7 @@ import {
   type WorkBlock,
   workLaneOfTask,
 } from '../../../contract/index.ts';
-import { quickStart } from '../work/quick-path.ts';
+import { quickStart, quickStartRefusal } from '../work/quick-path.ts';
 import { stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
 import {
   type BoardCaller,
@@ -53,7 +53,7 @@ import {
 import { queueHolds, settleClashes } from './clash-queue.ts';
 import { writesDependencyGraph } from './working-index.ts';
 import { BoardError } from './errors.ts';
-import { type BoardIndex, parentLoop } from './graph.ts';
+import { type BoardIndex, blockedBy, parentLoop } from './graph.ts';
 import {
   blockCycle,
   freeDependency,
@@ -733,7 +733,11 @@ const applyOne = (
         assignee: claimer,
       };
       // A claim is work starting: a task nobody triaged takes the quick path (the smallest true triage, then work).
-      const quick = quickStart(claimed, context.now);
+      // The same dependency rule as an explicit move to work: a task that waits on something is not claimed (nothing is written).
+      const waiting = blockedBy(claimed, context.index).map(ref => ({ ref }));
+      const refused = quickStartRefusal(claimed, context.now, waiting);
+      if (refused !== null) throw new BoardError(refused.code, refused.message);
+      const quick = quickStart(claimed, context.now, waiting);
       return {
         task:
           quick === null

@@ -47,7 +47,8 @@ import {
   requireStanding,
   withEvent,
 } from './task-actions.ts';
-import { quickFinish, quickRecordDone } from '../work/quick-path.ts';
+import { waitingOn } from '../work/dependencies.ts';
+import { mayFreeRecordedDone, quickDoneAwaiting, quickFinish, quickRecordDone } from '../work/quick-path.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
@@ -55,7 +56,7 @@ import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
-import { BoardIndex, taskCategory } from './graph.ts';
+import { BoardIndex, blockedBy, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
 import { requireLicence } from './licence.ts';
 import { decideAskedBy } from './origin.ts';
@@ -644,29 +645,37 @@ export class BoardService {
     if (focus === null || (focus.machineId !== undefined && focus.machineId !== machineId)) return null;
     const caller: BoardCaller = { kind: 'ferret', ferret };
     let before: Task | undefined;
-    const outcome = await this.ports.store.write<SignalDoneOutcome | null>(focus.id, async current => {
-      before = current;
-      if (current === undefined) return { task: null, result: null };
-      await refuseArchived(this.ports.archived, current.projectId);
-      const context = await this.context(current, caller);
-      const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
-      // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it.
-      let finished = noted;
-      const watching = this.ports.githubWatching?.() ?? true;
-      // A done that arrives while a PR of it is still open is recorded, not lost: the merge or close of its last PR finishes it.
-      const recorded = quickRecordDone(noted, context.now, watching);
-      if (recorded !== null) finished = { ...finished, work: recorded };
-      for (const step of quickFinish(noted, context.now, watching) ?? [])
-        finished = withEvent(
-          { ...finished, work: step.work, laneId: step.lane },
-          { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
-          context,
-        );
-      return { task: requireValidTask(finished), result: { task: finished } };
+    // A quick task's done is admitted like a stage move to done: it reads the STORED clash waits, so it takes the dependency section
+    // every queue-dependent admission takes, and settles first when a write there left the queue owed.
+    const outcome = await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+      await this.settlePending(follow);
+      const written = await this.ports.store.write<SignalDoneOutcome | null>(focus.id, async current => {
+        before = current;
+        if (current === undefined) return { task: null, result: null };
+        await refuseArchived(this.ports.archived, current.projectId);
+        const context = await this.context(current, caller);
+        const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
+        // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it,
+        // when nothing holds it: no open PR AND no open dependency (the same `blocked-by` an explicit move to built or done meets).
+        let finished = noted;
+        const watching = this.ports.githubWatching?.() ?? true;
+        const waiting = blockedBy(noted, context.index).map(ref => ({ ref }));
+        // A done that arrives while a PR or a dependency of it is still open is recorded, not lost: it finishes when both clear.
+        const recorded = quickRecordDone(noted, context.now, watching, waiting);
+        if (recorded !== null) finished = { ...finished, work: recorded };
+        for (const step of quickFinish(noted, context.now, watching, waiting) ?? [])
+          finished = withEvent(
+            { ...finished, work: step.work, laneId: step.lane },
+            { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
+            context,
+          );
+        return { task: requireValidTask(finished), result: { task: finished } };
+      });
+      // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
+      if (written !== null && queueMoved(before, written.task)) await this.settleBoard(follow);
+      return written;
     });
     if (outcome === null) return null;
-    // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
-    if (queueMoved(before, outcome.task)) await this.settleAfterWrite();
     await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
   }
@@ -700,18 +709,22 @@ export class BoardService {
         undefined,
         inSection,
       );
-    const written = writesDependencyGraph(request)
-      ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
-          const done = await write(undefined, true);
-          // The queue's invariant holds for every task the write reaches, inside the same section.
-          if (!replayed && done.outcome.task !== null && queueMoved(done.card, done.outcome.task)) {
-            await this.settleBoard(follow);
-          }
-          return done;
-        })
-      : request.action === 'adopt'
-        ? await this.holdingAdopters(id, caller, write)
-        : await write();
+    // A claim may start a task nobody triaged (the quick path), which the stage rules admit against the STORED waits: it takes the section too.
+    const claiming = request.action === 'claim';
+    const written =
+      writesDependencyGraph(request) || claiming
+        ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+            if (claiming) await this.settlePending(follow);
+            const done = await write(undefined, true);
+            // The queue's invariant holds for every task the write reaches, inside the same section.
+            if (!replayed && done.outcome.task !== null && queueMoved(done.card, done.outcome.task)) {
+              await this.settleBoard(follow);
+            }
+            return done;
+          })
+        : request.action === 'adopt'
+          ? await this.holdingAdopters(id, caller, write)
+          : await write();
     if (replayed) return await this.view(id);
     const { card: task, outcome } = written;
     if (request.action === 'focus') {
@@ -1213,6 +1226,56 @@ export class BoardService {
       await this.ports.changes
         .changed(session, { projectId, taskIds: [task.id] })
         .catch((error: unknown) => this.warn(`could not publish board.changed for ${formatTaskRef(task)}`, error));
+    }
+    await this.finishRecordedDones(task);
+  }
+
+  /**
+   * A quick task's recorded done finishes when BOTH its holds clear (its dependencies and its open PRs), so a write that may have
+   * settled a dependency, or the task's own dependency, asks the quick tasks owing a done whether they are free now. Each is
+   * judged inside its own write, in the dependency section, by the same rule `signalDone` applies; a task that finishes is told like
+   * any write, so a chain of them follows. It never fails the write that asked.
+   */
+  private async finishRecordedDones(settled: Task): Promise<void> {
+    if (!mayFreeRecordedDone(settled)) return;
+    try {
+      const watching = this.ports.githubWatching?.() ?? true;
+      const around = await this.ports.store.neighbourhood(settled.id);
+      for (const owing of quickDoneAwaiting(settled, around)) {
+        const finished = await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+          await this.settlePending(follow);
+          let before: Task | undefined;
+          const written = await this.write<Task | null>(
+            owing.id,
+            async current => {
+              before = current;
+              if (current === undefined || (await isArchivedBoard(this.ports.archived, current.projectId)))
+                return { task: null, result: null };
+              const now = this.ports.clock.now();
+              const steps = quickFinish(current, now, watching, await waitingOn(current, this.ports));
+              if (steps === null || steps.length === 0) return { task: null, result: null };
+              const context = { now, actor: await actorOf({ kind: 'daemon' }, this.ports.names) };
+              let next = current;
+              for (const step of steps)
+                next = withEvent(
+                  { ...next, work: step.work, laneId: step.lane },
+                  { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
+                  context,
+                );
+              const stored = requireValidTask(next);
+              return { task: stored, result: stored };
+            },
+            undefined,
+            { archived: 'maintain' },
+            true,
+          );
+          if (written !== null && queueMoved(before, written)) await this.settleBoard(follow);
+          return written;
+        });
+        if (finished !== null) await this.afterWrite({ kind: 'daemon' }, finished, [finished.projectId]);
+      }
+    } catch (error) {
+      this.warn(`could not finish the recorded done of a task waiting on ${formatTaskRef(settled)}`, error);
     }
   }
 
