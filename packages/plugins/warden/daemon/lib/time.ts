@@ -61,3 +61,16 @@ export function pacificDayOf(ms: number): string {
 export function isoFromMs(value: number): string {
   return new Date(value).toISOString();
 }
+
+const PACIFIC_CLOCK = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZoneName: 'short',
+});
+
+/** The time of day the owner reads, in Pacific: `14:05 PST`. */
+export function pacificClockOf(ms: number): string {
+  return PACIFIC_CLOCK.format(new Date(ms));
+}
