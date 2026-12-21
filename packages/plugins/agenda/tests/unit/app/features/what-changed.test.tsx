@@ -6,7 +6,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
-import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { askWorld, full, page, row, type AskWorld } from '../../../support/app/ask-world.ts';
 import { WhatChanged } from '../../../../app/features/changes/what-changed.tsx';
 import { click, mountShell, Shell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -267,28 +266,45 @@ describe('one object at a time', () => {
     expect(root.querySelector('[data-change="premise"]')?.textContent).not.toContain('Premise v1');
   });
 
-  it('a page that stays mounted through its first rewrite shows the control, a premise-only rewrite included', async () => {
+  /** One page held open on a topic written once, rewritten while it stays mounted; `rows` is what the open list holds meanwhile. */
+  const keptOpen = async (rows: ReturnType<typeof row>[], why: readonly [string, string] = ['Premise', 'Premise']) => {
     let rewritten = false;
-    const w = askWorld({ '': page([row(1, { type: 'topic', summary: 'Premise v1' })]) });
-    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise v1', summary: 'Premise v1', version: 1 });
+    const w = askWorld({ '': page(rows) });
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: why[0], version: 1 });
     w.daemon.routes = {
       'GET /v1/topics/:id': () =>
         rewritten
           ? { etag: 'A1.v2', previous: STAMP, topic: topic('Premise v2') }
-          : { etag: 'A1.v1', topic: topic('Premise v1') },
-      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: 'A1.v2', topic: topic('Premise v1') }),
+          : { etag: 'A1.v1', topic: topic('Premise') },
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: 'A1.v2', topic: topic('Premise') }),
     };
     const table = tableOf(w);
     mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
     const root = mounted.container;
     expect(control(root)).toBeNull();
-
-    // A rewrite of the premise alone: the title, state and time of the row stay, its summary (the premise's clip) moves.
     rewritten = true;
-    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise v2', summary: 'Premise v2', version: 2 });
-    w.daemon.pages[''] = page([row(1, { type: 'topic', summary: 'Premise v2' })]);
-    await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, AGENDA_QUERY);
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: why[1], version: 2 });
+    w.changed();
     await spin();
+    return root;
+  };
+
+  it('a first rewrite whose list summary is identical (a premise past the clip) shows the control', async () => {
+    const lead = 'a'.repeat(170);
+    const root = await keptOpen(
+      [row(1, { type: 'topic', summary: lead.slice(0, 160) })],
+      [`${lead} old ending`, `${lead} new ending`],
+    );
+    expect(control(root)?.textContent).toBe('What changed');
+  });
+
+  it('a first rewrite of the tabs or context alone, with the row untouched, shows the control', async () => {
+    const root = await keptOpen([row(1, { type: 'topic', summary: 'Premise' })]);
+    expect(control(root)?.textContent).toBe('What changed');
+  });
+
+  it('a first rewrite of a page whose ask is absent from the open list shows the control', async () => {
+    const root = await keptOpen([]);
     expect(control(root)?.textContent).toBe('What changed');
   });
 

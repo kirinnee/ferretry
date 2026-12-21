@@ -294,7 +294,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
           key={`${subject.type}:${subject.id}`}
           kind={subject.type}
           runtime={runtime}
-          version={`${subject.at}:${subject.summary ?? ''}:${shown === undefined ? '' : String(shown.version)}`}
+          version={shown === undefined ? '' : String(shown.version)}
         />
       ) : null}
     </main>

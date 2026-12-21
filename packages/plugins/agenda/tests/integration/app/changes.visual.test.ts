@@ -68,9 +68,13 @@ describe('What changed on a page that stays open', () => {
       try {
         await page.goto(`${origin}/?theme=studio-light&kind=${kind}&rewrite=1`);
         await page.waitForSelector('.fy-ask-page__title');
-        await page.waitForTimeout(500);
+        await page.waitForSelector('html[data-settled-v1]', { state: 'attached' });
+        // Two frames: what the settled read set has been drawn.
+        await page.evaluate(
+          () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
         expect(await page.locator('[data-what-changed] button').count(), 'written once: no control').toBe(0);
-        await page.evaluate(() => (window as unknown as { fyRewrite: () => Promise<void> }).fyRewrite());
+        await page.evaluate(() => (window as unknown as { fyRewrite: () => void }).fyRewrite());
         await page.waitForSelector('[data-what-changed] button', { timeout: 10_000 });
         await page.click('[data-what-changed] button');
         await page.waitForSelector('.fy-changes__group');

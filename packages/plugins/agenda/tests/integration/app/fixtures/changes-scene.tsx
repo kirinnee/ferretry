@@ -113,7 +113,7 @@ const answerFor = (route: string): unknown => {
       return {
         v: 1,
         entity: 'ask',
-        rows: params.get('rewrite') === '1' ? [row(written === 1 ? 'Once.' : 'Rewritten.')] : [],
+        rows: params.get('rewrite') === '1' ? [row('Once.')] : [],
         next: null,
         version: written,
         indexedAt: new Date().toISOString(),
@@ -121,10 +121,22 @@ const answerFor = (route: string): unknown => {
   }
 };
 
+/** The listeners of `asks.v2.changed`: `fyRewrite` is the machine saying an ask was rewritten. */
+const heard = new Set<() => void>();
 const client = {
-  call: async (route: string) => answerFor(route),
+  call: async (route: string) => {
+    const answer = answerFor(route);
+    // The SETTLED signal: the stamp of the version written once was read and answered ("no previous version"), so a test that
+    // asserts "no control" asserts it of a page that has finished reading, not of one still reading.
+    if (written === 1 && (route === 'GET /v1/topics/:id' || route === 'GET /v1/agendas/:id'))
+      document.documentElement.dataset.settledV1 = '';
+    return answer;
+  },
   conditional: async (route: string) => ({ status: 200, etag: '"x"', body: answerFor(route) }),
-  subscribe: () => () => undefined,
+  subscribe: (_event: unknown, listener: () => void) => {
+    heard.add(listener);
+    return () => void heard.delete(listener);
+  },
 };
 const runtime = {
   client,
@@ -137,9 +149,10 @@ const runtime = {
 } as unknown as AgendaRuntime;
 
 Object.assign(window, {
-  fyRewrite: async (): Promise<void> => {
+  // A rewrite that leaves the list row exactly as it was (its title, time and summary): only the event says it happened.
+  fyRewrite: (): void => {
     written = 2;
-    await runtime.store.read(runtime.connection.daemonId, runtime.client, AGENDA_QUERY);
+    for (const listener of [...heard]) listener();
   },
 });
 
