@@ -32,6 +32,7 @@ import {
   MCP_READ_MODELS,
   MCP_WRAPPER_CONFIG,
   MCP_WORDS,
+  McpFerretsBehind,
   McpHarnessTrust,
   McpPort,
   McpServerAdded,
@@ -496,7 +497,7 @@ export default definePlugin({
     ],
     config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
-    publishes: [McpSignInChanged, McpServerAdded, McpScreensChanged],
+    publishes: [McpSignInChanged, McpServerAdded, McpScreensChanged, McpFerretsBehind],
     // A ferret that ended no longer holds a wrapper credential.
     subscribes: [FerretsChanged],
   },

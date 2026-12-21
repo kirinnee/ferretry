@@ -7,6 +7,7 @@
  * THE CONTROL CHANNEL is the child's own stdin (daemon → wrapper) and stdout (wrapper → daemon), one JSON object per
  * line. It is the only place the upstream token travels: never the child's argv, environment or a file.
  */
+import { defineEvent } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /** The program the daemon starts as `fyd --plugin-child mcp-wrapper` (a declared worker of this plugin). */
@@ -83,3 +84,27 @@ export const MCP_WRAPPER_CRASH_LIMIT = { crashes: 3, windowMs: 10 * 60_000 } as 
 
 /** The wrapper asks for a new token after this share of the time the token has left. */
 export const MCP_WRAPPER_RENEW_SHARE = 0.8;
+
+/** How often the daemon checks that every grant still belongs to a running ferret that still binds its server. */
+export const MCP_WRAPPER_SWEEP_MS = 30_000;
+
+/** A grant ends within this long of its ferret stopping, moving or the server being signed out, even if the event that said so was dropped (two sweeps). */
+export const MCP_WRAPPER_GRANT_END_BOUND_MS = 60_000;
+
+/**
+ * Running ferrets whose launch would bind this server now but hold no live grant for it, so they cannot call it until
+ * they restart (docs/mcp-oauth.md › A ferret that outlives its token). MCP publishes it when a sign-in FINISHES (not a
+ * renewal), a parked wrapper comes back, or a wrapper had to move port; Warden may restart each AUTONOMOUS ferret at a
+ * quiet moment. Names and ids only: never a token, a credential or an address.
+ */
+export const McpFerretsBehind = defineEvent(
+  'mcp.ferrets-behind',
+  z.strictObject({
+    /** The server's component name. */
+    server: z.string().min(1).max(256),
+    /** Why the ferrets are behind: the sign-in finished, a parked wrapper came back, or the wrapper moved to a new port. */
+    reason: z.enum(['signed-in', 'unparked', 'moved']),
+    /** The ferrets (ids) that hold no live grant for it. */
+    ferrets: z.array(z.string().min(1).max(256)).min(1).max(1024),
+  }),
+);
