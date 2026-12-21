@@ -196,10 +196,11 @@ describe('the account switch governs it', () => {
     expect(await off.use.plan('ferret-a', ['deploy@box.example'])).toEqual({ kind: 'refused', message: 'asks is off' });
   });
 
-  test('Use automatically, if an account ever reads it, asks nothing', async () => {
+  test('a website’s automatic permission never replaces the SSH owner grant', async () => {
     const t = await setup({ switchOf: { DEPLOY: 'auto' }, verdict: { kind: 'asked', ask: 'x' } });
-    await ok(t.use.plan('ferret-a', ['deploy@box.example']));
-    expect(t.needs).toEqual([]);
+    expect(await t.use.plan('ferret-a', ['deploy@box.example'])).toMatchObject({ kind: 'refused' });
+    expect(t.needs).toHaveLength(1);
+    expect(t.started).toEqual([]);
   });
 
   test('two accounts for one server: the first the owner has not set to Never serves it', async () => {

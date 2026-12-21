@@ -183,6 +183,16 @@ describe('servers and their host keys', () => {
 });
 
 describe('the store’s own rules', () => {
+  test('an SSH key account cannot receive a website sign-in or its automatic rule', async () => {
+    const { world } = await withKey();
+    expect(
+      await refusal(
+        world.directory.addSignIn('DEPLOY', { place: { kind: 'site', domains: ['box.example'], match: [] } }),
+      ),
+    ).toBe('invalid_change');
+    expect((await world.directory.listAll()).signIns).toEqual([]);
+  });
+
   test('a key’s seal is the account’s own: an index that points one account at another’s seal is damaged', async () => {
     const { world } = await withKey();
     const [handle, account] = Object.entries(world.index.accounts.accounts)[0] as [string, never];
