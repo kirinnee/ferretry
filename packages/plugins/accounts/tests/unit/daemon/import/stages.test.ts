@@ -1,6 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { IMPORT_MAX_ROWS, IMPORT_STAGES_MAX, IMPORT_TTL_MS, type ImportId } from '../../../../contract/routes/index.ts';
+import {
+  IMPORT_MAX_BYTES,
+  IMPORT_MAX_ROWS,
+  IMPORT_STAGES_MAX,
+  IMPORT_TTL_MS,
+  type ImportId,
+} from '../../../../contract/routes/index.ts';
 import { AccountDirectory, AccountVault, LoginStoreLock } from '../lib.ts';
 import { CLOCK, FakeSecretCipher, MemoryLoginIndex, MemorySecretDocuments } from '../support.ts';
 import {
@@ -69,6 +75,26 @@ const refusalOf = async (work: Promise<unknown>): Promise<ImportRefused | undefi
   )) as ImportRefused | undefined;
 
 describe('the preview', () => {
+  it('should enforce the byte cap even for a direct service caller', async () => {
+    const { imports } = world();
+    should((await refusalOf(imports.stage('x'.repeat(IMPORT_MAX_BYTES + 1))))?.status).equal(413);
+    should(await imports.list()).eql([]);
+  });
+
+  it('should drop the held bytes and cancel their expiry if the account listing fails during staging', async () => {
+    let cancelled = 0;
+    const { imports, directory } = world({
+      schedule: () => () => {
+        cancelled += 1;
+      },
+    });
+    directory.keyedList = async () => {
+      throw new Error('the account directory is unavailable');
+    };
+    await should(imports.stage(FILE)).be.rejectedWith('the account directory is unavailable');
+    should(cancelled).equal(1);
+    should(await imports.list()).eql([]);
+  });
   it('should flag every unusable field without showing its value or silently truncating a save', async () => {
     const { imports } = world();
     for (const [line, problem] of [

@@ -82,7 +82,7 @@ for (const look of LOOKS)
   for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
       describe(`the import panel: ${look.name} ${viewport.name} ${scheme}`, () => {
-        for (const state of ['door', 'chooser', 'preview'] as const)
+        for (const state of ['door', 'chooser', 'preview', 'resumed'] as const)
           it(state, async () => {
             const context = await browser.newContext({
               viewport: { width: viewport.width, height: viewport.height },
@@ -111,12 +111,14 @@ for (const look of LOOKS)
               await page.waitForSelector('[data-accounts-import-open]');
               await page.evaluate(async () => await document.fonts.ready);
               if (state !== 'door') await page.locator('[data-accounts-import-open]').click();
-              if (state === 'preview') {
-                await page.locator('[data-accounts-import-file]').setInputFiles({
-                  name: 'export.csv',
-                  mimeType: 'text/csv',
-                  buffer: Buffer.from('Title,Url,Username,Password\nx,y.example,u,pw-synthetic-1'),
-                });
+              if (state === 'preview' || state === 'resumed') {
+                if (state === 'resumed') await page.locator('[data-accounts-import-resume]').click();
+                else
+                  await page.locator('[data-accounts-import-file]').setInputFiles({
+                    name: 'export.csv',
+                    mimeType: 'text/csv',
+                    buffer: Buffer.from('Title,Url,Username,Password\nx,y.example,u,pw-synthetic-1'),
+                  });
                 await page.waitForSelector('[data-accounts-import-rows]');
                 expect(await page.locator('[data-accounts-import-tick]').count()).toBe(4);
                 await page.locator('[data-accounts-import-seeds]').click();
