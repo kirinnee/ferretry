@@ -566,6 +566,8 @@ try {
   assert.equal(loggedIdentity.proved, 'true', loggedIdentity.stdout);
   assert.equal(loggedIdentity.proof, runUrl);
   assert.deepEqual(loggedIdentity.calls, ['pulls', 'statuses', 'run', 'jobs', 'log']);
+  const verdictJobs = (f: Fixture) =>
+    (f.jobs as [{ jobs: [{ run_id: number; conclusion: string; steps: unknown[] }] }])[0].jobs;
   for (const [name, change] of [
     ['missing Full CI job', (f: Fixture) => (f.jobs = [{ jobs: [] }])],
     ['failed jobs read', (f: Fixture) => f.failing.push('jobs')],
@@ -589,16 +591,10 @@ try {
       'env echoed after the step',
       (f: Fixture) => (f.jobLog = `##[endgroup]\n${verdictLog().split('\n').slice(1).join('\n')}`),
     ],
-    [
-      'duplicate Full CI job',
-      (f: Fixture) => (f.jobs as { jobs: unknown[] }[])[0].jobs.push((f.jobs as { jobs: unknown[] }[])[0].jobs[0]),
-    ],
-    ['wrong job run', (f: Fixture) => ((f.jobs as { jobs: { run_id: number }[] }[])[0].jobs[0].run_id = 9999)],
-    [
-      'failed Full CI job',
-      (f: Fixture) => ((f.jobs as { jobs: { conclusion: string }[] }[])[0].jobs[0].conclusion = 'failure'),
-    ],
-    ['missing verdict step', (f: Fixture) => ((f.jobs as { jobs: { steps: unknown[] }[] }[])[0].jobs[0].steps = [])],
+    ['duplicate Full CI job', (f: Fixture) => verdictJobs(f).push(verdictJobs(f)[0])],
+    ['wrong job run', (f: Fixture) => (verdictJobs(f)[0].run_id = 9999)],
+    ['failed Full CI job', (f: Fixture) => (verdictJobs(f)[0].conclusion = 'failure')],
+    ['missing verdict step', (f: Fixture) => (verdictJobs(f)[0].steps = [])],
   ] as const) {
     const fixture = emptyAssociations();
     change(fixture);
