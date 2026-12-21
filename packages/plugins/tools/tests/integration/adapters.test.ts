@@ -665,20 +665,23 @@ describe('what nix says about a flake, for an update', () => {
   });
 
   test('a build’s state: unknown, building, ready; a failure is remembered until one succeeds', async () => {
-    const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
     const { spawn } = spawnOf([said('', 1), said(`${store}/x\n`)]);
     const programs = programsOf(spawn as never);
+    // A build settles in the background; a fixed 5 ms sleep lost that race on a loaded server (train 16, l2-b).
+    const settle = async (from: string) => {
+      for (let tries = 0; tries < 200 && programs.state(FLAKE).state === from; tries++) await Bun.sleep(25);
+    };
     expect(programs.state(FLAKE)).toEqual({ state: 'unknown' });
     programs.prepare(FLAKE, 'aws');
     expect(programs.state(FLAKE)).toEqual({ state: 'building' });
-    await settle();
+    await settle('building');
     expect(programs.state(FLAKE)).toMatchObject({
       state: 'failed',
       sentence: expect.stringContaining('did not build'),
     });
     programs.prepare(FLAKE, 'aws');
     expect(programs.state(FLAKE).state).toBe('failed');
-    await settle();
+    await settle('failed'); // the failure stays shown while the retry builds
     expect(programs.state(FLAKE)).toEqual({ state: 'ready' });
   });
 });

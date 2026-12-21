@@ -26,6 +26,7 @@ route	POST /v1/registry/public/open	added	RG-5: bounded metadata for selecting a
 route	GET /v1/registry-sites	added	new in 5.0: the marketplace sites (a static site or git repository serving the official MCP registry list) this machine reads for Find, by host, with their state; no route of today's to copy
 route	POST /v1/registry-sites	added	new in 5.0: adds one marketplace site by address after reading its first page once through the guarded public reader; a person's act; no route of today's to copy
 route	DELETE /v1/registry-sites/:id	added	new in 5.0: removes one marketplace site, so its rows leave Find; a person's act; no route of today's to copy
+route	POST /v1/registry-sites/offers	added	new in 5.0 (RG-15): the will-install list, what an address offers from its first page, read once through the guarded public reader and kept nowhere, shown before a person adds the site; a person's act; no route of today's to copy
 route	POST /v1/registry-site/preview	added	new in 5.0: every file of a site made from a registry's MCP items plus its signed export, in full and unwritten; the terminal or the app writes exactly those bytes; no route of today's to copy
 route	POST /v1/registry-installs/machine/link-preview	added	R-share-B: person-only bounded review of a verified held copy; MCP stored switched off through the ordinary installer.
 route	POST /v1/registry-installs/project/link-preview	added	R-share-B: caller-bound signed link skill review under filesystem.use; ordinary apply transaction.
@@ -33,3 +34,7 @@ route	POST /v1/registry-installs/runtime/link-preview	added	R-share-B: caller-bo
 route	POST /v1/registry/links/open	added	R-share-B: verify browser-delivered signed bytes and hold for this caller; no fragment or fetch credential.
 route	POST /v1/registry/links/resume	added	R-share-B: resume this caller's held copy after reload without another store fetch.
 route	GET /v1/registry/links/ready	added	R-share-B: authenticated readiness and intake-support check before a browser spends a one-time download.
+route	GET /v1/registry-pulls	added	RG-16: the publishers this machine blocks, read under fleet.use (a ferret may read, never change).
+route	POST /v1/registry-pulls/withdrawn	added	RG-16: a person hands the machine a publisher's signed list; the machine checks the signature itself and marks withdrawn installs, parking a withdrawn code plugin. It only stops things, so fleet.use; recorded as fleet.configured.
+route	POST /v1/registry-pulls/blocked	added	RG-16: a person blocks a publisher's code plugins; fleet.configure with the same fresh passkey as installing a code plugin.
+route	DELETE /v1/registry-pulls/blocked/:publisher	added	RG-16: a person lifts a block, which lets code run again; fleet.configure with the same fresh passkey as installing a code plugin.

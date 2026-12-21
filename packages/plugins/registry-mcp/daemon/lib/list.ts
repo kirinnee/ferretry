@@ -20,8 +20,19 @@
  *   older rows; a list not read for three hours is called late.
  */
 import { readCappedText } from '@ferretry/std';
-import type { RegistryFindEntry, RegistryFindSource, RegistryFindSourcePage } from '@ferretry/plugin-registry/contract';
-import { MCP_REGISTRY_MAX_ROWS, type McpRegistryCachedRow, type McpRegistryStatus } from '../../contract/index.ts';
+import {
+  HIDDEN_IN_LINE,
+  type RegistryFindEntry,
+  type RegistryFindSource,
+  type RegistryFindSourcePage,
+} from '@ferretry/plugin-registry/contract';
+import {
+  MCP_REGISTRY_MAX_ROWS,
+  MCP_REGISTRY_OFFERS_SHOWN,
+  type McpRegistryCachedRow,
+  type McpRegistryOffers,
+  type McpRegistryStatus,
+} from '../../contract/index.ts';
 import { mcpRegistryPageUrl, readMcpRegistryPage } from './api.ts';
 import { type CacheMeta, type CacheStore, RowStore } from './rows.ts';
 import { mcpRegistryReader } from './public-setup.ts';
@@ -146,6 +157,38 @@ export class McpRegistryList implements RegistryFindSource {
     // Added, and nothing read yet: the first read is the next thing Find does.
     if (this.#building !== undefined || this.#meta === undefined) return { added: true, state: 'reading', rows };
     return { added: true, state: 'on', rows, ...readAt };
+  }
+
+  /**
+   * What the list offers today, from one small first page, before the person adds it. It reads through the same guarded
+   * request as a real read but keeps nothing and changes nothing: a look that fails is not a failed read, and it never
+   * makes the next real read wait. While the registry has asked to be left alone it asks nothing.
+   */
+  async offers(signal?: AbortSignal): Promise<McpRegistryOffers> {
+    const unavailable = (sentence: string): McpRegistryOffers => ({ state: 'unavailable', sentence });
+    if (this.#deps.now() < this.#notBefore) return unavailable('The MCP Registry asked to be left alone for a while.');
+    try {
+      const page = await this.#fetch(
+        mcpRegistryPageUrl({ limit: MCP_REGISTRY_OFFERS_SHOWN }),
+        signal === undefined ? this.#stop.signal : AbortSignal.any([signal, this.#stop.signal]),
+        false,
+      );
+      const named = page.changes.flatMap(change =>
+        change.kind === 'row' && !HIDDEN_IN_LINE.test(change.row[0]) ? [change.row] : [],
+      );
+      return {
+        state: 'read',
+        offers: named.slice(0, MCP_REGISTRY_OFFERS_SHOWN).map(([name, , version]) => ({
+          name,
+          ...(version === '' ? {} : { version }),
+        })),
+        more: page.next !== undefined,
+      };
+    } catch (error) {
+      return unavailable(
+        error instanceof McpRegistryReadFailed ? error.message : 'The MCP Registry could not be read just now.',
+      );
+    }
   }
 
   /** A new activation (the person added the list): every read of the one before is over. Nothing of it survives. */
@@ -327,7 +370,8 @@ export class McpRegistryList implements RegistryFindSource {
     return { entries: rows.map(entryOf), ...(next === undefined ? {} : { next }) };
   }
 
-  async #fetch(url: string, signal: AbortSignal) {
+  /** One page from the registry. A real read (`remember`) also notes when the registry asked to be left alone. */
+  async #fetch(url: string, signal: AbortSignal, remember = true) {
     let response: Response;
     try {
       response = await this.#deps.request(url, {
@@ -338,13 +382,13 @@ export class McpRegistryList implements RegistryFindSource {
         signal: AbortSignal.any([signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]),
       });
     } catch {
-      this.#notBefore = Math.max(this.#notBefore, this.#deps.now() + FAILED_WAIT_MS);
+      if (remember) this.#notBefore = Math.max(this.#notBefore, this.#deps.now() + FAILED_WAIT_MS);
       throw new McpRegistryReadFailed('The MCP Registry could not be reached.');
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       const wait = retryAfterMs(response.headers.get('retry-after'), this.#deps.now());
-      if (response.status === 429 || response.status === 503 || wait !== undefined)
+      if (remember && (response.status === 429 || response.status === 503 || wait !== undefined))
         this.#notBefore = this.#deps.now() + (wait ?? REFUSED_WAIT_MS);
       throw new McpRegistryReadFailed(`The MCP Registry answered ${String(response.status)}.`);
     }

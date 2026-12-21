@@ -14,7 +14,7 @@ export async function pluginRemoval(
     readonly approvals: ApprovalRecord;
     readonly copies: ApprovedCopies;
     readonly origins: PluginOrigins;
-    readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan' | 'mutate'>;
+    readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan' | 'mutate' | 'discardHold'>;
     readonly sha256: Sha256;
   },
   owns: () => Promise<boolean> = async () => true,
@@ -39,6 +39,10 @@ export async function pluginRemoval(
   let touched = false;
   let sourceTaken = false;
   return {
+    /** The registry wrote the removal down: only now can nothing restore the plugin, so its hold goes. */
+    async committed() {
+      if (touched) await deps.host.discardHold(id);
+    },
     async apply() {
       if (!(await owns())) return;
       if (files !== undefined || approved !== undefined)

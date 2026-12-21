@@ -37,6 +37,46 @@ function world(
 }
 const code = async (work: Promise<unknown>) => ((await work.catch((error: unknown) => error)) as SiteRefusal).code;
 
+describe('what a site offers, before it is added', () => {
+  test('reads the first page once and keeps nothing', async () => {
+    const { service, written, asked, changes } = world({
+      answers: { [LIST_URL]: page([serverLine('io.example/a'), serverLine('io.example/b', '2.0.0')], 'p2') },
+    });
+    const offers = await service.offers('https://market.example.org');
+    expect(offers).toMatchObject({
+      name: 'market.example.org',
+      address: LIST_URL,
+      added: false,
+      total: 2,
+      more: true,
+      offers: [
+        { name: 'io.example/a', kind: 'mcp', version: '1.0.0' },
+        { name: 'io.example/b', kind: 'mcp', version: '2.0.0' },
+      ],
+    });
+    expect(asked.map(call => call.url)).toEqual([LIST_URL]);
+    expect(written).toEqual([]);
+    expect(changes()).toBe(0);
+    expect(service.lists()).toHaveLength(0);
+  });
+  test('names at most 25 and counts them all, leaves out a name with hidden characters, and says a site already added is', async () => {
+    const lines = Array.from({ length: 30 }, (_, index) => serverLine(`io.example/s${index}`));
+    const { service } = world({ answers: { [LIST_URL]: page([...lines, serverLine('io.example/\u202eevil')]) } });
+    const before = await service.offers('https://market.example.org');
+    expect(before.offers).toHaveLength(25);
+    expect(before.total).toBe(30);
+    expect(before.more).toBe(false);
+    expect(JSON.stringify(before)).not.toContain('evil');
+    await service.add('https://market.example.org');
+    expect((await service.offers('https://market.example.org')).added).toBe(true);
+  });
+  test('a refused address or an unreadable site says why, as adding does', async () => {
+    const { service } = world({ answers: {} });
+    await expect(service.offers('http://x.example')).rejects.toBeInstanceOf(SiteAddressRefused);
+    await expect(service.offers('https://market.example.org')).rejects.toBeInstanceOf(SiteReadFailed);
+  });
+});
+
 describe('the sites this machine reads', () => {
   test('adding reads the first page once, keeps the address as accepted, and tells Find', async () => {
     const { service, written, asked, changes } = world();

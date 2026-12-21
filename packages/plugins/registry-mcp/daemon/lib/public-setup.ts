@@ -11,7 +11,12 @@ import { MCP_REGISTRY_URL } from '../../contract/index.ts';
 
 const Entry = z.object({
   server: ServerJsonSchema,
-  _meta: z.object({ 'io.modelcontextprotocol.registry/official': z.object({ status: z.string().max(4096) }) }),
+  _meta: z.object({
+    'io.modelcontextprotocol.registry/official': z.object({
+      status: z.string().max(4096),
+      publishedAt: z.iso.datetime({ offset: true }).optional().catch(undefined),
+    }),
+  }),
 });
 
 const no = (sentence: string): RegistryFindRead => ({ kind: 'cannot-express', sentence });
@@ -36,6 +41,7 @@ export function parseMcpRegistrySetup(bytes: Uint8Array): RegistryFindRead {
     const parsed = Entry.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
     if (!parsed.success) return no('This entry cannot be read as one ordinary MCP setup.');
     const { server, _meta: meta } = parsed.data;
+    const published = meta['io.modelcontextprotocol.registry/official'].publishedAt;
     if (meta['io.modelcontextprotocol.registry/official'].status !== 'active')
       return { kind: 'gone', sentence: 'This version is no longer active, so it cannot be installed.' };
     let url: string;
@@ -55,6 +61,7 @@ export function parseMcpRegistrySetup(bytes: Uint8Array): RegistryFindRead {
       itemName: `${base}-${suffix}`,
       setup: read.setup,
       source: { url, namespace: server.name, revision: server.version },
+      ...(published === undefined ? {} : { publishedAt: published }),
       review: read.review,
     };
   } catch {
