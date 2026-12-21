@@ -5,6 +5,10 @@ import {
   DONE_MAX_ASKS_PER_LOOK,
   DONE_MAX_STOPS_PER_LOOK,
   DONE_REPLY_MS,
+  DONE_IDLE_MS,
+  DONE_REVIEW_REPLY_MS,
+  DONE_REVIEW_WITHIN_MS,
+  DONE_TICK_MS,
   DONE_STOP_ATTEMPTS,
   WardenDoneCheck,
   type DoneCheckPorts,
@@ -20,6 +24,7 @@ import { session } from './sweep-harness.ts';
 const START = Date.parse('2026-12-20T20:00:00.000Z');
 const MIN = 60_000;
 const IDLE_AT = START - 15 * MIN;
+const HEAD = 'a'.repeat(40);
 
 const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   sessionId: id,
@@ -28,8 +33,15 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   handle: `pane-${id}`,
   state: 'idle',
   mode: 'auto',
+  reviewer: false,
   waiting: false,
   finished: false,
+  work: 'pushed',
+  // Its verdict on PR 40 at the head GitHub names, originated two minutes before its turn ended, in a launch that began an hour
+  // earlier (a reviewer's report).
+  reports: [{ text: '40 r1: READY @aaaaaaaaaa', originatedAtMs: IDLE_AT - 2 * MIN - 1000 }],
+  launchStartMs: IDLE_AT - 60 * MIN,
+  pull: { number: 40, state: 'open', headSha: HEAD },
   idleSince: isoFromMs(IDLE_AT),
   liveHelpers: 0,
   pending: 'none',
@@ -75,6 +87,8 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     fleetFails: false,
     memoryFails: false,
     auditFails: false,
+    /** Whether the fresh read of its composer proves it empty. */
+    composerEmpty: true,
     /** The roster the fresh read answers; `undefined` is an incomplete one. */
     roster: 'complete' as 'complete' | 'incomplete' | 'throws',
     /** Whether the internet is definitely down right now. */
@@ -108,6 +122,7 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
       return held;
     },
     idleSince: async id => state.facts[id]?.idleSince,
+    composerEmpty: async () => state.composerEmpty,
     ask: async (id, message) => {
       if (state.askFails) throw new Error('refused');
       asked.push(`${id}:${message}`);
@@ -209,6 +224,158 @@ describe('the done check: a ferret that finished and never said so', () => {
       'stop:done:warden:auto',
     ]);
     should(w.phase('f1')).equal('told');
+  });
+
+  it('should ask and stop a reviewer in a working lane the same way: there is no direct stop', async () => {
+    // Arrange
+    const w = world();
+    // It went idle exactly five minutes before the first look
+    w.state.facts.f1 = done('f1', {
+      reviewer: true,
+      idleSince: isoFromMs(START - DONE_IDLE_MS),
+      task: { id: 'T2', category: 'active', prs: [{ number: 40, state: 'open' }] },
+    });
+
+    // Act
+    await w.look();
+    const stopsBeforeQuestion = w.stopCalls.length;
+    w.advance(DONE_REVIEW_WITHIN_MS - DONE_TICK_MS - DONE_IDLE_MS - 1);
+    await w.look();
+    const stoppedBeforeTheWindow = w.stopped.length;
+    w.advance(1);
+    await w.look();
+
+    // Assert: case 6 is asked at five minutes idle and stopped one look short of ten minutes from idle
+    should(stopsBeforeQuestion).equal(0);
+    should(stoppedBeforeTheWindow).equal(0);
+    should(w.asked).have.length(1);
+    should(w.stopped).eql(['f1']);
+    should(w.told[0]).containDeep({
+      cause: {
+        kind: 'finished',
+        fact: 'its review of PR #40 is in: it sent its lead a verdict for the PR’s current head',
+      },
+    });
+  });
+
+  it('should stop a reviewer within ten minutes of going idle however far into a minute it went idle', async () => {
+    // Arrange: the done check ticks once a minute (the instants START + k minutes); the reviewer goes idle 0, 30 and 59 s after one
+    for (const offsetMs of [0, 30_000, 59_000]) {
+      const idleAt = START + offsetMs;
+      const w = world();
+      w.state.facts.f1 = done('f1', {
+        reviewer: true,
+        idleSince: isoFromMs(idleAt),
+        task: { id: 'T2', category: 'active', prs: [{ number: 40, state: 'open' }] },
+      });
+
+      // Act: tick until it is stopped
+      let stoppedAt: number | undefined;
+      for (let tick = 0; tick <= 20 && stoppedAt === undefined; tick++) {
+        w.state.now = START + tick * MIN;
+        await w.look();
+        if (w.stopped.length > 0) stoppedAt = w.state.now;
+      }
+
+      // Assert: asked once, and stopped no later than ten minutes after it went idle
+      should(w.asked).have.length(1);
+      should(stoppedAt).be.a.Number();
+      should((stoppedAt ?? Infinity) - idleAt).belowOrEqual(10 * MIN);
+    }
+  });
+
+  it('should stop a reviewer whose verdict originated in its launch however late it was delivered, even after it went idle', async () => {
+    // Arrange: sent before and after it went idle: only its own origin is read
+    for (const originatedAtMs of [IDLE_AT - MIN, IDLE_AT + 30_000, IDLE_AT + 4 * MIN]) {
+      const w = world();
+      w.state.facts.f1 = done('f1', {
+        reviewer: true,
+        reports: [{ text: '40: READY @aaaaaaaaaa', originatedAtMs }],
+        task: { id: 'T2', category: 'active', prs: [{ number: 40, state: 'open' }] },
+      });
+
+      // Act
+      await w.look();
+      w.advance(DONE_REVIEW_REPLY_MS);
+      await w.look();
+
+      // Assert
+      should(w.asked).have.length(1);
+      should(w.stopped).eql(['f1']);
+    }
+  });
+
+  it('should ask and stop a reviewer that has no checkout of its own', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = done('f1', {
+      reviewer: true,
+      work: 'none',
+      task: { id: 'T2', category: 'active', prs: [{ number: 40, state: 'open' }] },
+    });
+
+    // Act
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    await w.look();
+
+    // Assert
+    should(w.asked).have.length(1);
+    should(w.stopped).eql(['f1']);
+  });
+
+  for (const [name, change] of [
+    [
+      'a push to its PR after the question (GitHub names another head)',
+      { pull: { number: 40, state: 'open', headSha: 'c'.repeat(40) } },
+    ],
+    ['GitHub no longer naming its PR', { pull: undefined }],
+    ['its PR closed', { pull: { number: 40, state: 'closed', headSha: HEAD } }],
+    ['its verdict no longer being of the current launch', { launchStartMs: IDLE_AT - MIN }],
+  ] as const)
+    it(`should not stop a reviewer asked once its verdict stopped holding: ${name}`, async () => {
+      // Arrange
+      const w = world();
+      w.state.facts.f1 = done('f1', {
+        reviewer: true,
+        task: { id: 'T2', category: 'active', prs: [{ number: 40, state: 'open' }] },
+      });
+      await w.look();
+
+      // Act
+      w.state.facts.f1 = done('f1', {
+        reviewer: true,
+        task: { id: 'T2', category: 'active', prs: [{ number: 40, state: 'open' }] },
+        ...change,
+      });
+      w.advance(DONE_REPLY_MS);
+      await w.look();
+
+      // Assert
+      should(w.asked).have.length(1);
+      should(w.stopped).eql([]);
+    });
+
+  it('should never stop a builder waiting on a server run that answers "still working", whatever it does after', async () => {
+    // Arrange: asked; it replies (a new turn ends later), and sits idle again for hours
+    const w = await asked();
+
+    // Act
+    w.advance(2 * MIN);
+    w.state.facts.f1 = done('f1', { idleSince: isoFromMs(w.state.now - MIN) });
+    w.state.sessions = [view('f1', { at: w.state.now - MIN })];
+    await w.look();
+    for (let hour = 0; hour < 3; hour += 1) {
+      w.advance(60 * MIN);
+      w.state.facts.f1 = done('f1', { idleSince: isoFromMs(w.state.now - 59 * MIN) });
+      await w.look();
+    }
+
+    // Assert: asked once, the episode ended on its reply, nothing was stopped or told, and it is never asked again
+    should(w.asked).have.length(1);
+    should(w.stopCalls).eql([]);
+    should(w.told).eql([]);
+    should(w.phase('f1')).equal('answered');
   });
 
   it('should cancel the episode when the ferret replies, and never ask or stop it for that fact again', async () => {
@@ -891,6 +1058,235 @@ describe('the done check: state', () => {
   });
 });
 
+const MOVED = 'b'.repeat(40);
+const READY_PR = { number: 31, state: 'open' as const };
+/** GitHub's own answer, read with the facts: this PR, open, not a draft, green at HEAD. */
+const LIVE = { number: 31, state: 'open', headSha: HEAD, draft: false, ci: 'passing' } as const;
+/** Its READY verdict for PR 31 at HEAD, delivered two minutes before its turn ended. */
+const READY_REPORT = {
+  text: '31 r1: READY @aaaaaaaaaa',
+  originatedAtMs: IDLE_AT - 2 * MIN - 1000,
+};
+const ready = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
+  done('f1', {
+    work: 'pushed',
+    workHead: HEAD,
+    pull: LIVE,
+    reports: [READY_REPORT],
+    task: { id: 'T9', category: 'shipped', prs: [READY_PR] },
+    ...overrides,
+  });
+
+describe('the done check: a builder that waits for its merge', () => {
+  it('should ask, wait ten minutes, stop and tell its lead once, with its work pushed and on the head the checks passed at', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+
+    // Act
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    await w.look();
+    await w.look();
+
+    // Assert
+    should(w.asked).have.length(1);
+    should(w.stopCalls).eql([
+      { id: 'f1', handle: 'pane-f1', reason: 'done: its PR #31 is ready and waits for its merge, no reply in 10 min' },
+    ]);
+    should(w.told).have.length(1);
+    should(w.told[0]).containDeep({ cause: { kind: 'finished', fact: 'its PR #31 is ready and waits for its merge' } });
+    should(JSON.stringify(w.state.memory.f1)).containEql(HEAD);
+  });
+
+  it('should not stop it when it pushed again after the question: the new head is another fact', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready({ workHead: MOVED, pull: { ...LIVE, headSha: MOVED } });
+
+    // Act
+    await w.look();
+
+    // Assert: nothing was tried, nothing was said
+    should(w.stopCalls).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when its checkout moved off the checked head inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ workHead: MOVED });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert: tried, and refused inside the queue's own check
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when somebody else advanced the PR on GitHub after the question, the checkout and Board’s snapshot still at the old head', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+
+    // Act: the stop's own read of GitHub names a newer head
+    w.state.facts.f1 = ready({ pull: { ...LIVE, headSha: MOVED } });
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when GitHub moves the PR inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ pull: { ...LIVE, headSha: MOVED } });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+  });
+
+  it('should not stop it when its work turns unpushed inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ work: 'unproven', workHead: undefined });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+  });
+
+  it('should not stop it when GitHub says, inside the stop’s last read, that its PR was converted to a draft', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ pull: { ...LIVE, draft: true } });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+  });
+
+  it('should not stop it when GitHub’s checks stop passing, or cannot be read in full, inside the stop’s last read', async () => {
+    for (const ci of ['failing', undefined] as const) {
+      // Arrange
+      const w = world();
+      w.state.facts.f1 = ready();
+      await w.look();
+      w.advance(DONE_REPLY_MS);
+      w.state.facts.f1 = ready();
+      let reads = 0;
+      w.state.beforeFacts = () => {
+        if (++reads !== 2) return;
+        w.state.facts.f1 = ready({ pull: { ...LIVE, ci } });
+      };
+
+      // Act
+      await w.look();
+
+      // Assert
+      should(w.stopped).eql([]);
+    }
+  });
+});
+
+describe('the done check: the composer fence', () => {
+  const reviewed = (w: ReturnType<typeof world>) => {
+    w.state.facts.f1 = done('f1', { reviewer: true, task: REVIEW });
+  };
+
+  it('should not type the question into a composer that is not provably empty, and ask again once it is', async () => {
+    // Arrange
+    const w = world();
+    reviewed(w);
+    w.state.composerEmpty = false;
+
+    // Act
+    await w.look();
+    const askedBlocked = [...w.asked];
+    w.state.composerEmpty = true;
+    await w.look();
+
+    // Assert
+    should(askedBlocked).eql([]);
+    should(w.asked).have.length(1);
+  });
+
+  it('should not stop a ferret whose composer holds unsent words at the very last read, and stop once it is empty', async () => {
+    // Arrange
+    const w = world();
+    reviewed(w);
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.beforeConfirm = () => {
+      w.state.composerEmpty = false;
+    };
+
+    // Act
+    await w.look();
+    const stoppedWhileTyped = [...w.stopped];
+    w.state.beforeConfirm = undefined;
+    w.state.composerEmpty = true;
+    w.advance(5 * MIN);
+    await w.look();
+
+    // Assert
+    should(stoppedWhileTyped).eql([]);
+    should(w.told).have.length(1);
+    should(w.stopped).eql(['f1']);
+  });
+});
+
 describe('the done check: pace', () => {
   it('should ask at most the budget of ferrets in one look, and the rest on the next ones', async () => {
     // Arrange
@@ -928,6 +1324,12 @@ describe('the done check: pace', () => {
   });
 });
 
+const REVIEW = {
+  id: 'T2',
+  category: 'active',
+  prs: [{ number: 40, state: 'open' }],
+} as const;
+
 describe('what the done check never touches', () => {
   const never: readonly (readonly [string, DoneFerret | undefined])[] = [
     ['a ferret the owner started (interactive)', done('f1', { mode: 'interactive' })],
@@ -945,6 +1347,75 @@ describe('what the done check never touches', () => {
     ],
     ['a ferret with no task', done('f1', { task: undefined })],
     ['a ferret whose facts could not be read', undefined],
+    ['a ferret that said it is done', done('f1', { finished: true, task: undefined })],
+    ['a ready PR whose work is not pushed', ready({ work: 'unproven', workHead: undefined })],
+    ['a ready PR with no checkout of its own to prove pushed', ready({ work: 'none', workHead: undefined })],
+    ['a PR GitHub says is a draft', ready({ pull: { ...LIVE, draft: true } })],
+    ['a PR GitHub does not say is ready (draft flag missing)', ready({ pull: { ...LIVE, draft: undefined } })],
+    ['a PR whose checks do not read in full', ready({ pull: { ...LIVE, ci: undefined } })],
+    [
+      'a builder that only sent a progress update',
+      ready({ reports: [{ ...READY_REPORT, text: 'External test still running' }] }),
+    ],
+    ['a PR GitHub was not asked about, or did not answer for', ready({ pull: undefined })],
+    ['a builder that reported nothing to its lead', ready({ reports: [] })],
+    ['a builder that said NOT READY', ready({ reports: [{ ...READY_REPORT, text: '31: NOT READY @aaaaaaaaaa' }] })],
+    [
+      'a reviewer whose screen a person holds',
+      done('f1', { reviewer: true, held: 'someone has a terminal of it open', task: REVIEW }),
+    ],
+    ['a reviewer with a message waiting', done('f1', { reviewer: true, pending: 'some', task: REVIEW })],
+    ['an interactive reviewer', done('f1', { reviewer: true, mode: 'interactive', task: REVIEW })],
+    ['a reviewer with a live helper', done('f1', { reviewer: true, liveHelpers: 1, task: REVIEW })],
+    [
+      'a reviewer whose checkout is dirty, ahead or unread',
+      done('f1', { reviewer: true, work: 'unproven', task: REVIEW }),
+    ],
+    [
+      'a reviewer whose PR is unknown',
+      done('f1', { reviewer: true, task: { ...REVIEW, prs: [{ number: 40, state: 'unknown' }] } }),
+    ],
+    [
+      'a reviewer whose PR is closed',
+      done('f1', { reviewer: true, task: { ...REVIEW, prs: [{ number: 40, state: 'closed' }] } }),
+    ],
+    ['a reviewer that sent its lead no report', done('f1', { reviewer: true, reports: [], task: REVIEW })],
+    [
+      'a reviewer whose lead’s ledger could not be read',
+      done('f1', { reviewer: true, reports: undefined, task: REVIEW }),
+    ],
+    [
+      'a reviewer that only sent its lead a progress update',
+      done('f1', {
+        reviewer: true,
+        reports: [{ text: 'Still running external tests. No verdict yet.', originatedAtMs: IDLE_AT - 3 * MIN }],
+        task: REVIEW,
+      }),
+    ],
+    [
+      'a relaunched reviewer whose only verdict is of its previous launch',
+      done('f1', {
+        reviewer: true,
+        reports: [{ text: '40: READY @aaaaaaaaaa', originatedAtMs: IDLE_AT - 3 * MIN }],
+        launchStartMs: IDLE_AT - 2 * MIN,
+        task: REVIEW,
+      }),
+    ],
+    [
+      'a reviewer whose launch could not be dated',
+      done('f1', { reviewer: true, launchStartMs: undefined, task: REVIEW }),
+    ],
+    [
+      'a reviewer whose verdict names an older head',
+      done('f1', {
+        reviewer: true,
+        reports: [{ text: '40: READY @bbbbbbbbbb', originatedAtMs: IDLE_AT - 3 * MIN }],
+        task: REVIEW,
+      }),
+    ],
+    ['a reviewer whose PR GitHub did not name just now', done('f1', { reviewer: true, pull: undefined, task: REVIEW })],
+    ['a reviewer with no PR to review', done('f1', { reviewer: true, task: { ...REVIEW, prs: [] } })],
+    ['a reviewer whose task is not started', done('f1', { reviewer: true, task: { ...REVIEW, category: 'backlog' } })],
   ];
   for (const [name, facts] of never) {
     it(`should leave ${name} untouched, however long it idles`, async () => {
