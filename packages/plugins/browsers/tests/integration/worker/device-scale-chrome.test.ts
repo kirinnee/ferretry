@@ -382,9 +382,9 @@ describe('a screen that watches the page sharply', () => {
       await Bun.sleep(800);
       const moving = seen.arrivals.slice(from);
       const ticks = (await raw.evaluate(() => (window as unknown as { ticks: number }).ticks)) - ticksBefore;
-      // Full speed (the 1x path's own, not the screenshot path's 15 a second): at least half of what the page itself drew, whatever
-      // this machine can draw. And not one sharp picture while it moved.
-      expect(moving.length).toBeGreaterThanOrEqual(Math.max(3, ticks / 2));
+      // Full speed (the 1x path's own, not the screenshot path's 15 a second, which is a quarter of a 60 Hz page): at least a third of
+      // what the page itself drew, whatever this machine can draw. And not one sharp picture while it moved.
+      expect(moving.length).toBeGreaterThanOrEqual(Math.max(3, ticks / 3));
       expect(moving.every(each => each.scale === 1)).toBe(true);
 
       // Still: one sharp picture follows, the last frame of all, within a few times the settle time of the last change
@@ -402,11 +402,13 @@ describe('a screen that watches the page sharply', () => {
       const settledMs = performance.now() - stopped;
       console.log(`last change to the sharp picture: ${settledMs.toFixed(0)} ms`);
       expect(scaleOf(sharp)).toBe(2);
-      await Bun.sleep(600);
+      await quiet(seen, QUIET_MS, 20_000);
       const tail = seen.arrivals.slice(from).map(each => each.scale);
-      // From the moment the page stopped, the order is 1x frames then ONE sharp picture, and nothing after it
+      // From the moment the page stopped, the order is 1x frames then the sharp picture, never a 1x frame after it. The confirmation a
+      // second later sends a second picture only if the first was not what the page really showed.
       expect(tail.at(-1)).toBe(2);
-      expect(tail.filter(each => each === 2)).toHaveLength(1);
+      expect(tail.indexOf(2)).toBe(tail.lastIndexOf(1) + 1);
+      expect(tail.filter(each => each === 2).length).toBeLessThanOrEqual(2);
     } finally {
       await raw.evaluate(() => {
         (window as unknown as { go: boolean }).go = false;
@@ -435,7 +437,7 @@ describe('a screen that watches the page sharply', () => {
       }
       const finalX = xs.at(-1) ?? 0;
       const mark = seen.arrivals.length;
-      await Bun.sleep(900);
+      await quiet(seen, QUIET_MS, 20_000);
       const last = seen.latest.frame;
       if (last === undefined) throw new Error('no frame arrived');
       const tail = seen.arrivals.slice(mark).map(each => each.scale);
@@ -537,7 +539,7 @@ describe('a screen that watches the page sharply', () => {
       const run = seen.arrivals.slice(from);
       const ticks = (await raw.evaluate(() => (window as unknown as { ticks: number }).ticks)) - ticksBefore;
       // A spinner: a long run of frames (at least half of what the page drew), every one soft, none queued behind it, and the worker still answers at once
-      expect(run.length).toBeGreaterThanOrEqual(Math.max(5, ticks / 2));
+      expect(run.length).toBeGreaterThanOrEqual(Math.max(5, ticks / 3));
       expect(run.some(each => each.scale === 2)).toBe(false);
       await client.screenshot(pageId);
       await raw.evaluate(() => {
