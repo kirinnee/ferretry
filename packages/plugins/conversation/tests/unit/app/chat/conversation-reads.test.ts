@@ -56,3 +56,10 @@ test('WHOLE retains the row version and shortened-text mark, and refuses a diffe
   wrong = true;
   await expect(readConversationRecord(client, 'f', row.id)).rejects.toThrow('another conversation record');
 });
+
+test('WHOLE accepts the final read cap mark from the tail-page contract', async () => {
+  const client = fakeClient({
+    'GET /v1/ferrets/:ferretId/conversation-rows/:recordId': () => ({ row: { ...row, shortened: true } }),
+  });
+  expect((await readConversationRecord(client, 'f', row.id)).row.shortened).toBe(true);
+});

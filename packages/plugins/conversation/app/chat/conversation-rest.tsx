@@ -48,6 +48,8 @@ export function RecordRest({ id }: { readonly id: string | undefined }) {
             Try again
           </button>
         </>
+      ) : state?.kind === 'limited' ? (
+        <>The full-record read reached its size limit.</>
       ) : state?.kind === 'shortened' ? (
         <>The log shortened this record; its full text was {state.length} bytes.</>
       ) : (

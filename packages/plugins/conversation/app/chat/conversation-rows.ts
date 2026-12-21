@@ -28,6 +28,7 @@ export const ChatLogRowSchema = z.strictObject({
   by: RecordFieldsSchema.shape.by,
   clippedFrom: RecordFieldsSchema.shape.clipped,
   clipped: z.literal(true).optional(),
+  shortened: z.literal(true).optional(),
   omitted: count.optional(),
   reason: z.enum(['reconnect', 'too-large', 'source-rotated', 'unreadable']).optional(),
   filledBy: z.string().optional(),
@@ -151,7 +152,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
       id: row.id,
       text,
       version: row.version,
-      ...(row.clipped === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
+      ...(row.clipped === true || row.shortened === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
       ...(row.source?.identity === undefined ? {} : { sourceIdentity: row.source.identity }),
       ...at,
       ...offset,
@@ -169,7 +170,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
         if (pointer !== undefined && !isHandoffRead({ use }, pointer)) pointer = undefined;
         const call: MutableCall = {
           key: row.id,
-          ...(row.clipped === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
+          ...(row.clipped === true || row.shortened === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
           use,
           ...(id === undefined ? {} : { callId: id }),
           ...(row.at === undefined ? {} : { ts: row.at }),
@@ -185,7 +186,11 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
           text,
           ...(row.failed === true ? { isError: true } : {}),
           ...(row.images === undefined ? {} : { images: imagesOf(row) }),
-          ...(row.omitted === undefined ? {} : { omitted: row.omitted, recordId: row.id }),
+          ...(row.omitted === undefined
+            ? row.shortened === true
+              ? { recordId: row.id }
+              : {}
+            : { omitted: row.omitted, recordId: row.id }),
         };
         if (call !== undefined) {
           if (!metadataOnly) call.result = result;

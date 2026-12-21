@@ -102,3 +102,9 @@ test('a rest indicator leaving cannot cancel a queued result still held by a mou
     await Promise.all([...active, pending]);
   }
 });
+
+test('a capped whole result keeps a visible read-limit state', async () => {
+  const bodies = new ConversationBodies(async () => ({ row: { ...row, clipped: undefined, shortened: true } }));
+  await bodies.load(row);
+  expect(bodies.get().states.get(row.id)?.kind).toBe('limited');
+});

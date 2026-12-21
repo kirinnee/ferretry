@@ -3,6 +3,7 @@ import type { ChatLogRow } from './conversation-rows.ts';
 export type BodyReadState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'limited' }
   | { readonly kind: 'shortened'; readonly length: number };
 interface WholeAnswer {
   readonly row: ChatLogRow;
@@ -88,6 +89,7 @@ export class ConversationBodies {
         states.delete(row.id);
         const length = answer.row.clippedFrom;
         if (length !== undefined) states.set(row.id, { kind: 'shortened', length });
+        if (answer.row.shortened === true) states.set(row.id, { kind: 'limited' });
         this.#say(records, states);
       })
       .catch((reason: unknown) => {
