@@ -255,7 +255,11 @@ for (const mode of ['light', 'dark'] as const)
 
           // The status line is right under the row and the whole composer is one row and one line.
           expect((m.model as Box).top - row.bottom, 'the status line hugs the row').toBeLessThanOrEqual(10);
-          expect((m.form as Box).height, 'row plus one status line').toBeLessThan(row.height + 32);
+          if (size.phone)
+            expect((m.form as Box).height, 'row plus one 44px status line and its 4px gap').toBeLessThanOrEqual(
+              row.height + 48,
+            );
+          else expect((m.form as Box).height, 'row plus one status line').toBeLessThan(row.height + 32);
 
           if (size.phone) expectTouchFloor(m);
           expectUnclipped(m, size);
