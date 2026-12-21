@@ -16,7 +16,13 @@ import {
   RegistryInstallSummarySchema,
   RegistryParts,
 } from '../contract/index.ts';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState, RegistrySites } from '../contract/storage.ts';
+import {
+  RegistryLinkKeys,
+  RegistryInstallPrefs,
+  RegistryFirstSeen,
+  RegistryFindIndexState,
+  RegistrySites,
+} from '../contract/storage.ts';
 import { RegistryConfigFile, MEMBER_UNLOCK_DAYS } from '../contract/config.ts';
 import {
   documentStore,
@@ -27,6 +33,7 @@ import {
   registriesDamage,
   installsDamage,
   sitesDamage,
+  firstSeenDamage,
 } from './adapters/state.ts';
 import { itemProviders } from './adapters/items.ts';
 import { FIND_INDEX_WORKER_URL, findIndexClient } from './adapters/find/index-client.ts';
@@ -67,6 +74,7 @@ import { machineInventory } from './lib/registry-installs/safety.ts';
 import { RegistryPartInstalls } from './lib/registry-installs/parts.ts';
 import { RegistryApprovedReaders } from './lib/registry-installs/approved-readers.ts';
 import { RegistryInstallStateSchema, EMPTY_REGISTRY_INSTALL_STATE } from './lib/registry-installs/store.ts';
+import { EMPTY_FIRST_SEEN, FirstSeenStateSchema } from './lib/registry-installs/first-seen.ts';
 import { RegistryInstallPrefsStateSchema, EMPTY_REGISTRY_INSTALL_PREFS } from './lib/registry-installs/prefs.ts';
 import { sharedRegistryRoutes } from './lib/routes/shared-registries.ts';
 import { registryMemberRoutes } from './lib/routes/registry-members.ts';
@@ -304,6 +312,13 @@ export default implementDaemon(manifest, {
         RegistryInstallPrefsStateSchema,
         EMPTY_REGISTRY_INSTALL_PREFS,
         installsDamage('preference', 'preferences'),
+      ),
+      firstSeen: documentStore(
+        kernel.state,
+        RegistryFirstSeen,
+        FirstSeenStateSchema,
+        EMPTY_FIRST_SEEN,
+        firstSeenDamage,
       ),
       projectRoots: providers.projectRoots,
       mcpFiles: providers.mcpFiles,

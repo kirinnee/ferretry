@@ -88,7 +88,8 @@ import {
 } from '../project-mcp-document.ts';
 import { type EditedHashes, editedView, editedWords, hasEdits, NO_EDITS, sameEdits } from './edited.ts';
 import { conservativeChanges } from './conservative-changes.ts';
-import { safetySignals, type InventoryItem } from './safety.ts';
+import { observationKeyOf, safetySignals, type InventoryItem } from './safety.ts';
+import { FirstSeenLedger, type FirstSeenStore } from './first-seen.ts';
 import {
   mcpAsInstalled,
   setupOfProjectEntry,
@@ -129,6 +130,11 @@ export interface RegistryInstallServiceDeps {
   readonly store: RegistryInstallStore;
   /** Stay and skip: what the person chose about future versions. Apart from the store, which stays at version 1. */
   readonly prefs: RegistryInstallPrefsStore;
+  /**
+   * When this daemon first saw an item nobody dated (its own state file): the 3-day wait counts from there, so it ends.
+   * Absent means every look is a first look.
+   */
+  readonly firstSeen?: FirstSeenStore;
   readonly parts?: RegistryPartInstalls;
   readonly publicReader?: RegistryPublicReader;
   /** Registered targets, independent of Skills and MCP being enabled. */
@@ -234,6 +240,7 @@ const UNBOUND_NOTE = (placeholder: string): string =>
 export class RegistryInstallService {
   readonly #previews: RegistryPreviews;
   readonly #openedLinks: RegistryOpenedLinks;
+  readonly #firstSeen: FirstSeenLedger | undefined;
   /** Applies and removes take turns: each reads the state, writes files, and writes the state back. */
   #turn: Promise<unknown> = Promise.resolve();
 
@@ -243,6 +250,7 @@ export class RegistryInstallService {
   ) {
     this.#previews = previews;
     this.#openedLinks = new RegistryOpenedLinks(deps);
+    this.#firstSeen = deps.firstSeen === undefined ? undefined : new FirstSeenLedger(deps.firstSeen);
   }
 
   /** The live committed source; reading it never exposes a provider's staged writes. */
@@ -520,14 +528,20 @@ export class RegistryInstallService {
       parts?.parts.some(part => part.view.trustedSourceOnly === true)
     )
       refuse('registry_not_installable', 'This part requires a trusted source; install it from a registry you joined.');
+    // A signed export reached through the public door keeps the public wait: the door decides, not the signature.
+    const throughPublicDoor = provenance.source === 'registry' && publicDoor !== undefined;
+    const observation = observationKeyOf(provenance, throughPublicDoor, publishedAt);
     const signals = safetySignals({
       provenance,
       itemKind: item.kind,
       installed: state.installs,
       inventory: await this.#inventory(),
-      // A signed export reached through the public door keeps the public wait: the door decides, not the signature.
-      publicDoor: provenance.source === 'registry' && publicDoor !== undefined,
+      publicDoor: throughPublicDoor,
       publishedAt,
+      // An undated public item waits 3 days from when THIS daemon first saw that exact source, item, version and digest.
+      ...(observation === undefined || this.#firstSeen === undefined
+        ? {}
+        : { firstSeenAt: await this.#firstSeen.observe(await this.#hash(observation), this.deps.now()) }),
       now: this.deps.now(),
     });
     const placeholders = [

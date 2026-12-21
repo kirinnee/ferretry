@@ -72,6 +72,42 @@ export interface InventoryItem {
   readonly name: string;
 }
 
+/**
+ * The exact source, item, version and digest of an item whose age nobody vouches for, as one string: what this daemon's
+ * first look is recorded under. `undefined` when the item does not wait (not public) or a source dated it.
+ */
+export function observationKeyOf(
+  provenance: RegistryProvenance,
+  publicDoor: boolean,
+  publishedAt: string | undefined,
+): string | undefined {
+  const ageSource = ageSourceOf(provenance, publicDoor);
+  if (ageSource !== 'public' || (!publicDoor && publishedAt !== undefined)) return undefined;
+  return JSON.stringify(
+    provenance.source === 'public'
+      ? [
+          'public',
+          provenance.sourceKey,
+          provenance.url,
+          provenance.namespace,
+          provenance.revision,
+          provenance.kind,
+          provenance.name,
+          provenance.digest,
+        ]
+      : [
+          'registry',
+          provenance.publisher,
+          provenance.registryId,
+          provenance.itemId,
+          provenance.kind,
+          provenance.name,
+          provenance.version,
+          provenance.digest,
+        ],
+  );
+}
+
 export interface SafetySignals {
   /** When the offered version was published, when its source says so. */
   readonly publishedAt?: string;
@@ -91,18 +127,21 @@ export function safetySignals(input: {
   readonly publishedAt: string | undefined;
   /** It came through the public door as a signed export: the signer's dates are the signer's own word, so they are ignored. */
   readonly publicDoor?: boolean;
+  /** When this daemon first saw this exact undated item (epoch ms): the wait counts from here. */
+  readonly firstSeenAt?: number;
   readonly now: number;
 }): SafetySignals {
   const { provenance, now } = input;
   const publicDoor = input.publicDoor === true;
   const publishedAt = publicDoor ? undefined : input.publishedAt;
   const ageSource = ageSourceOf(provenance, publicDoor);
-  const waitsUntil = waitFor(ageSource, publishedAt, now);
+  const waitsUntil = waitFor(ageSource, publishedAt, now, input.firstSeenAt);
   const candidate: KnownItem = { kind: input.itemKind, name: knownName(provenance), origin: originOf(provenance) };
-  const explained = new Set(input.installed.map(record => record.provenance.name));
+  // A receipt explains an inventory entry of the SAME kind and name only: an MCP setup never hides a skill of that name.
+  const explained = new Set(input.installed.map(record => `${knownKind(record.provenance)}:${record.provenance.name}`));
   const known: readonly KnownItem[] = [
     ...input.installed.map(knownFromRecord),
-    ...(input.inventory ?? []).filter(item => !explained.has(item.name)),
+    ...(input.inventory ?? []).filter(item => !explained.has(`${item.kind}:${item.name}`)),
   ];
   const warnings: RegistryInstallWarning[] = [
     ...(publishedAt !== undefined && isBrandNew(publishedAt, now)

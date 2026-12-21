@@ -410,8 +410,12 @@ Computed by this machine's daemon at preview, from pure functions in `contract/w
   **"Age unknown"** and a missing date is **never** treated as old. Under 3 days old (`NEW_PUBLIC_ITEM_WAIT_DAYS`, one
   constant) the age line is yellow and a `brand-new` warning is added.
 - **The wait.** The **intake door** decides, not the signature: an item reached through the public door as a public
-  list, a marketplace site or a signed public export waits when it is under 3 days old **or its age is unknown** (an
-  unknown age is treated as just published). The preview carries `waitsUntil`, the install button says when it
+  list, a marketplace site or a signed public export waits when it is under 3 days old **or its age is unknown**. An
+  unknown age counts from **this daemon's first look**: the first time it saw that exact source, item, version and
+  digest (`<FY_HOME>/state/first-seen.json`, `0600`; keys are SHA-256 hex, at most 2,000 entries, none kept past 90
+  days, the oldest dropped first). The same unchanged item previewed again after 3 days opens normally; a new version
+  or digest is a new key and starts a new wait. The shown age stays **"Age unknown"** (the first look is when we
+  saw it, never when it was published), and a file that cannot be read only restarts waits, never shortens one. The preview carries `waitsUntil`, the install button says when it
   opens, and **Download now** applies with `installBeforeWait: true` and the same confirm and passkey as any install.
   An apply without it, before that time, is refused `registry_waiting` (409), nothing is installed, and the held review
   stays. Joined registries and private download links never wait. A direct one-item address (a GitHub folder, a bare
@@ -426,7 +430,11 @@ Computed by this machine's daemon at preview, from pure functions in `contract/w
   `postgresql`, `-mcp`, `-server`) is not a near miss. At most 3 flags.
 - **Tells a ferret to run things.** The scan covers every skill file, including the skills carried inside a tool
   bundle (read in the bundle preview), and counts `fy` among the commands. A negated mention ("never use curl") is not
-  an ask.
+  an ask, but a ban covers only its own action: "Never use curl, but visit https://…" and
+  "Without signing in, visit https://…" still warn, because "without …" is an introductory phrase that ends at its
+  comma and a ", but" / ", instead" starts a new request. The comparison reads a receipt and an inventory entry as the
+  same thing only when **kind and name** both match, so an MCP setup named `linear-tracker` never hides a skill of that
+  name.
 - **The will-install list.** Shown wherever a list is added: the built-in MCP Registry's row (its kind and the line,
   before Add), a marketplace site (its first page read once through `POST /v1/registry-sites/offers`, nothing kept,
   labelled "A first look at what this site lists today; it can change." because adding reads the site again), a source

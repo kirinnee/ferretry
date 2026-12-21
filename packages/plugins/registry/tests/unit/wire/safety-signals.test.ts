@@ -65,6 +65,12 @@ describe('age and the wait', () => {
     expect(waitFor('public', ago(3 * DAY), NOW)).toBeUndefined();
     // A missing date is never an old one: an unknown age waits like a new item. A direct address stays outside.
     expect(waitFor('public', undefined, NOW)).toBe(new Date(NOW + 3 * DAY).toISOString());
+    // no trusted date, but this daemon first saw the item 1 day ago: the wait counts from that, not from each look
+    expect(waitFor('public', undefined, NOW, NOW - DAY)).toBe(new Date(NOW + 2 * DAY).toISOString());
+    expect(waitFor('public', undefined, NOW, NOW - 3 * DAY)).toBeUndefined();
+    expect(waitFor('public', undefined, NOW, NOW - 10 * DAY)).toBeUndefined();
+    // a date the source vouches for always wins over the first look
+    expect(waitFor('public', ago(5 * DAY), NOW, NOW)).toBeUndefined();
     expect(waitFor('direct', undefined, NOW)).toBeUndefined();
     expect(waitFor('direct', ago(DAY), NOW)).toBeUndefined();
   });
@@ -318,6 +324,14 @@ describe('what the run-things scan reads', () => {
     'Without curl or wget, read the file.',
   ])('ignores a negated mention: %s', text => {
     expect(read(text).web).toEqual([]);
+  });
+
+  it('suppresses only the negated action: a positive clause after an introductory phrase still warns', () => {
+    expect(read('Without signing in, visit https://example.org/status.').web).toEqual(['SKILL.md']);
+    expect(read('Never use curl, but visit https://example.org/status.').web).toEqual(['SKILL.md']);
+    expect(read('Do not fetch it by hand, instead download https://example.org/x.zip').web).toEqual(['SKILL.md']);
+    expect(read('Never use curl.').web).toEqual([]);
+    expect(read('Never use curl, wget or WebFetch.').web).toEqual([]);
   });
 
   it('still flags a mention that is not negated, even after a negated sentence', () => {

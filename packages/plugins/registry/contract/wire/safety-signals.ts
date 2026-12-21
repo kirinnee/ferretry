@@ -53,11 +53,19 @@ export const AGE_UNKNOWN = 'Age unknown';
 
 /**
  * When a waiting item opens, or `undefined` when it does not wait (any source but public, or old enough). A public item
- * with NO trusted date is treated as just published: a missing date is never an old one.
+ * with NO trusted date is treated as published when this daemon FIRST saw it (`firstSeenAt`, epoch ms), or just now when
+ * it has not seen it before: a missing date is never an old one, but the wait still ends. A date the source vouches for
+ * always wins over the first look.
  */
-export function waitFor(source: AgeSource, publishedAt: string | undefined, now: number): string | undefined {
+export function waitFor(
+  source: AgeSource,
+  publishedAt: string | undefined,
+  now: number,
+  firstSeenAt?: number,
+): string | undefined {
   if (source !== 'public') return undefined;
-  const opens = (publishedAt === undefined ? now : instant(publishedAt)) + NEW_PUBLIC_ITEM_WAIT_MS;
+  const start = publishedAt === undefined ? Math.min(firstSeenAt ?? now, now) : instant(publishedAt);
+  const opens = start + NEW_PUBLIC_ITEM_WAIT_MS;
   return opens > now ? new Date(opens).toISOString() : undefined;
 }
 
@@ -310,9 +318,13 @@ const asksToRun = (text: string): boolean => {
     );
 };
 
-/** "Never use curl", "do not fetch https://…": the rest of that sentence is a ban, not a request. */
+/**
+ * What a ban covers: "Never use curl", "do not fetch https://…" bans the rest of that sentence, up to a turn like ", but"
+ * or ", instead". "Without …" is an introductory phrase: it covers only itself, up to the comma, so the request that
+ * follows ("Without signing in, visit https://…") is still read.
+ */
 const NEGATED_SPAN =
-  /\b(?:never|do not|don['’]t|must not|should not|shouldn['’]t|cannot|can['’]t|avoid|without)\b[^.\n;]*/giu;
+  /\b(?:never|do not|don['’]t|must not|should not|shouldn['’]t|cannot|can['’]t|avoid)\b(?:(?!,\s*(?:but|instead|then|otherwise)\b)[^.\n;])*|\bwithout\b[^.,:\n;]*/giu;
 
 const asksForWeb = (text: string): boolean => {
   const asked = text.replace(NEGATED_SPAN, '');

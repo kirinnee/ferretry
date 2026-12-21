@@ -6,7 +6,13 @@ import { siteRoutesDeclaration } from './manifest/sites.ts';
 import { linkOpenRoutesDeclaration } from './manifest/link-open.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState, RegistrySites } from './contract/storage.ts';
+import {
+  RegistryLinkKeys,
+  RegistryInstallPrefs,
+  RegistryFirstSeen,
+  RegistryFindIndexState,
+  RegistrySites,
+} from './contract/storage.ts';
 import { RegistryConfigFile } from './contract/config.ts';
 import { defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, memberRoute, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -936,6 +942,7 @@ export default definePlugin({
       defineState({ name: 'member-unlocks', path: 'member-unlocks.json', store: 'json', format: 1 }),
       defineState({ name: 'installs', path: 'installs.json', store: 'json', format: 1 }),
       RegistryInstallPrefs,
+      RegistryFirstSeen,
       RegistryFindIndexState,
     ],
     readModels: ['installs'],

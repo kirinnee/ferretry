@@ -274,7 +274,11 @@ beforeAll(async () => {
 });
 
 /** A public reader that reads one skill by https like the real one, then says it was published at `publishedAt`. */
-const dated = (publishedAt: string | undefined, direct = false): RegistryPublicReader => {
+const dated = (
+  publishedAt: string | undefined,
+  direct = false,
+  body = '# Notes\nSummarise the diff.',
+): RegistryPublicReader => {
   const intake = new RegistryPublicIntake({
     crypto,
     web: {
@@ -282,7 +286,7 @@ const dated = (publishedAt: string | undefined, direct = false): RegistryPublicR
         url,
         status: 200,
         headers: { 'content-type': 'text/plain' },
-        body: new TextEncoder().encode('# Notes\nSummarise the diff.'),
+        body: new TextEncoder().encode(body),
       }),
     },
     list: () => undefined,
@@ -440,4 +444,83 @@ test('the machine inventory is every skill and MCP server it declares, by kind a
     },
   };
   expect(await machineInventory(off, mcp)).toEqual([{ kind: 'mcp', name: 'weather' }]);
+});
+
+const preview = (r: ReturnType<typeof rig>) =>
+  r.service.previewPublic('project', { public: locator, target: projectTarget() });
+
+test('an undated public item previewed again after its 3 days opens normally; the age stays unknown', async () => {
+  const r = rig({ publicReader: dated(undefined) });
+  const first = await preview(r);
+  expect(first.waitsUntil).toBe('2026-11-03T10:00:00.000Z');
+  // 2 days later it is the same wait, counted from the first look (not restarted)
+  r.clock.now += 2 * DAY;
+  const second = await preview(r);
+  expect(second.waitsUntil).toBe('2026-11-03T10:00:00.000Z');
+  // past 3 days from the FIRST look: no wait, still "age unknown" (no publication date invented)
+  r.clock.now += DAY + 60_000;
+  const third = await preview(r);
+  expect(third.waitsUntil).toBeUndefined();
+  expect(third.publishedAt).toBeUndefined();
+  expect(third.warnings.map(warning => warning.code)).not.toContain('brand-new');
+  const installed = await r.service.apply('project', { previewId: third.previewId, secretBindings: {} }, GOVERNANCE);
+  expect(installed.install.installId).toBeDefined();
+});
+
+test('a new digest or a new version of an undated public item starts its own wait', async () => {
+  const r = rig({ publicReader: dated(undefined) });
+  await preview(r);
+  r.clock.now += 4 * DAY;
+  expect((await preview(r)).waitsUntil).toBeUndefined();
+  const changed = rig({ publicReader: dated(undefined, false, '# Notes\nSummarise the diff, then push it.') });
+  changed.firstSeen.state = r.firstSeen.state;
+  changed.clock.now = r.clock.now;
+  const fresh = await changed.service.previewPublic('project', { public: locator, target: projectTarget() });
+  expect(fresh.waitsUntil).toBe(new Date(r.clock.now + 3 * DAY).toISOString());
+});
+
+test('a public signed export keeps its first look too: a new version waits, the same one does not after 3 days', async () => {
+  const exported = (itemVersion: number): RegistryPublicReader => ({
+    read: async () => {
+      const { target: _target, ...signedRequest } = await request(
+        alice,
+        skillItem(alice.daemonId, { itemVersion }),
+        projectTarget(),
+      );
+      return { kind: 'registry', signed: signedRequest, fetchedFrom: 'https://example.org/export.json' };
+    },
+  });
+  const r = rig({ publicReader: exported(1) });
+  const first = await preview(r);
+  expect(first.waitsUntil).toBe('2026-11-03T10:00:00.000Z');
+  r.clock.now += 3 * DAY + 60_000;
+  expect((await preview(r)).waitsUntil).toBeUndefined();
+  const v2 = rig({ publicReader: exported(2) });
+  v2.firstSeen.state = r.firstSeen.state;
+  v2.clock.now = r.clock.now;
+  const next = await v2.service.previewPublic('project', { public: locator, target: projectTarget() });
+  expect(next.waitsUntil).toBe(new Date(r.clock.now + 3 * DAY).toISOString());
+});
+
+test('an unreadable first-seen file never blocks a review: the item just waits the full time', async () => {
+  const r = rig({ publicReader: dated(undefined) });
+  r.firstSeen.read = async () => {
+    throw new Error('damaged');
+  };
+  expect((await preview(r)).waitsUntil).toBe('2026-11-03T10:00:00.000Z');
+});
+
+test('an MCP setup receipt never hides a skill of the same name from the comparison', () => {
+  const mcpReceipt = record(signed('linear-tracker'));
+  const found = safetySignals({
+    provenance: { ...signed('linear-trackr', 'fy_daemon_mallory'), kind: 'skill' } as RegistryProvenance,
+    itemKind: 'skill',
+    installed: [mcpReceipt],
+    inventory: [{ kind: 'skill', name: 'linear-tracker' }],
+    publishedAt: undefined,
+    now: NOW,
+  });
+  expect(found.warnings).toEqual([
+    { code: 'looks-like-another', text: 'Looks like linear-tracker, which you already have.' },
+  ]);
 });
