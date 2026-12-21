@@ -171,3 +171,28 @@ it('allows a refused member to open a followed public registry and refuses a mis
   const missing = await openSharedItem(members, { ...target, itemId: 'missing' }, guests);
   expect(missing).toMatchObject({ kind: 'sentence', sentence: 'That registry no longer lists this item.' });
 });
+
+it('keeps the offline warning when another subscription answers the same registry live', async () => {
+  const fixture = await sharedItemFixture();
+  const { members } = fakeMembers({
+    list: async () => [
+      { daemonId: 'one', ownLabel: 'Online', status: 'active' } as never,
+      { daemonId: 'slow', ownLabel: 'Offline', status: 'active' } as never,
+    ],
+    browse: async sub =>
+      sub.daemonId === 'slow' ? await new Promise(() => {}) : { kind: 'ok', value: fixture.browse },
+    savedBrowse: async () => ({ kind: 'ok', value: { registries: [{ ...fixture.view, offline: true }] } }),
+  });
+  const live = await readLive(members, {
+    now: () => 0,
+    timeoutMs: 1,
+    guests: {
+      list: async () => [],
+      browse: async () => {
+        throw new Error('not followed');
+      },
+    },
+  });
+  expect(live.rows).toHaveLength(fixture.entries.length);
+  expect(live.lists.some(list => list.note !== undefined)).toBe(true);
+});

@@ -354,7 +354,6 @@ function capLive(read: LiveRead): LiveRead {
   }
   // The note goes on every list that lost rows, and on no other.
   const lists = read.lists
-    .filter((list, index, all) => all.findIndex(one => one.id === list.id) === index)
     .slice(0, REGISTRY_FIND_MAX_LISTS)
     .map(list => (cut.has(list.id) && list.note === undefined ? { ...list, note: LIVE_CUT_NOTE } : list));
   return { rows, lists };
@@ -484,7 +483,7 @@ export function mergeLists(
   const chips = [
     ...machine,
     ...live.filter(list => list.state === 'ready' && !known.has(list.id) && !list.id.startsWith('member:')),
-  ];
+  ].filter((list, index, all) => all.findIndex(one => one.id === list.id) === index);
   const lines = [...machine, ...live.filter(list => list.state !== 'ready' || list.note !== undefined)];
   return { chips: chips.slice(0, REGISTRY_FIND_MAX_LISTS), lines };
 }
