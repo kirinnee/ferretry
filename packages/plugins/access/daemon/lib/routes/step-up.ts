@@ -353,7 +353,13 @@ export function stepUpRoutes(
               ? undefined
               : ownerValues?.subjectOf(body.subject, device, body.act);
           if (bound === undefined)
-            return errorResponse(404, 'That reveal expired or was already used.', 'stage_not_found');
+            return errorResponse(
+              404,
+              body.act === STEP_UP_ACTS.exportAccounts
+                ? 'That export expired or was already used.'
+                : 'That reveal expired or was already used.',
+              'stage_not_found',
+            );
           return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>
             StepUpOptionsSchema.parse(value),
           );

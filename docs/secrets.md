@@ -131,11 +131,13 @@ tokens, `arrivedOnHost` and all ferret/session credentials are refused before re
 Every call requires a new passkey for `reveal-value` or `export-accounts`, even on an unlocked
 device and whatever `stepUpOnActions` says, **in every build**: a try or preview build, which asks no passkey for
 anything else, still asks this one. The route asks no unnamed step-up first: the browser is asked exactly one passkey,
-the one bound to the staged reveal. The single-use proof binds one staged subject: an
+the one bound to the staged reveal or export. The single-use proof binds one staged subject: an
 account and field, a scoped secret name, or the exact export selection digest.
 
-Reveals are capped at ten per hour for the machine and for each device; the eleventh is refused
-in words. An attempt that claimed its proof also uses a slot if opening the value fails. Each reveal or export alerts the owner's other devices with names only. Audit records
+Reveals and exports share ONE hourly ledger, capped at ten for the machine and for each device; the eleventh is
+refused in words. An export hands over every selected account at once, so it spends one slot, and it is refused,
+nothing exported, when the ledger is full or cannot be read or written (fail closed), exactly like a reveal. The slot
+is committed before any value is opened, so an attempt that claimed its proof also uses a slot if opening the value fails. Each reveal or export alerts the owner's other devices with names only. Audit records
 contain device id, account id and field label (or secret name and scope), act and outcome; never
 a value, prefix, length or hash. Revoking a device ends its pending stages.
 
@@ -145,8 +147,9 @@ never-opening directory. Responses use `Cache-Control: no-store`. The app keeps 
 only in memory, hides them after 30 seconds, and copies only on an explicit tap; IndexedDB,
 Cache Storage and the service worker never store them. There is no CLI reveal or export verb.
 
-Account export sends Bitwarden-compatible CSV directly to the paired browser's download;
-the daemon writes no plaintext file, including temporary files. Only selected accounts and
+Account export sends Bitwarden-compatible CSV directly to the paired browser's download as one buffered
+response: the browser saves the file only after it has received all of it, and the app revokes its Blob URL.
+The daemon writes no plaintext file, including temporary files. Only selected accounts and
 explicitly selected seeds/recovery codes are included, and the passkey summary names exactly
 what is included. Sealed machine-to-machine export remains a separate operation.
 
@@ -3370,5 +3373,6 @@ in `login_totp`, further seeds go in custom fields, and opted-in recovery codes 
 
 CSV quoting preserves values, including formula-leading strings: this is a password-manager import
 file, not a spreadsheet. Once downloaded, the plaintext file belongs to the owner and the app cannot
-erase it. The export is audited per selected account by name and inclusion flags, never by value
-or selection digest, and the owner's other devices are alerted.
+erase it. The export spends one slot of the same ten-per-hour ledger a reveal spends, before the holder opens anything, and is
+refused if that ledger is full or unreadable. The export is audited per selected account by name and inclusion flags,
+never by value or selection digest, and the owner's other devices are alerted.

@@ -24,7 +24,7 @@ test('export subjects bind the exact selection digest and a one-use nonce', () =
   expect(stepUpSkippableAtMachine(STEP_UP_ACTS.exportAccounts)).toBe(false);
 });
 
-test('an export proof takes only its staged selection once, even unlocked, and never spends a reveal slot', async () => {
+test('an export proof takes only its staged selection once, even unlocked, and spends one slot of the shared reveal ledger', async () => {
   let sequence = 0,
     revealSlots = 0,
     proof = '';
@@ -33,7 +33,7 @@ test('an export proof takes only its staged selection once, even unlocked, and n
     newSubject: selected => ownerValueSubject(selected, (++sequence).toString(16).padStart(24, '0')),
     takeReveal: async () => {
       revealSlots++;
-      return false;
+      return true;
     },
     record: async () => {},
   });
@@ -54,7 +54,7 @@ test('an export proof takes only its staged selection once, even unlocked, and n
   expect((await claimOwnerValue(call, stages, 'phone', { ...target, seeds: true }, 'fleet'))?.status).toBe(403);
   expect(await claimOwnerValue(call, stages, 'phone', target, 'fleet')).toBeUndefined();
   expect((await claimOwnerValue(call, stages, 'phone', target, 'fleet'))?.status).toBe(403);
-  expect(revealSlots).toBe(0);
+  expect(revealSlots).toBe(1);
   const pending = stages.stage('phone', target);
   stages.revoke('phone');
   expect(stages.subjectOf(pending, 'phone', STEP_UP_ACTS.exportAccounts)).toBeUndefined();

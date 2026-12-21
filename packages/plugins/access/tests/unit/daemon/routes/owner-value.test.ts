@@ -137,3 +137,18 @@ test('an export without a live stage provider receives no passkey options', asyn
   });
   expect(JSON.parse(answer.body).code).toBe('stage_not_found');
 });
+
+test('an export passkey asked for a missing or expired stage names the export, not a reveal', async () => {
+  const service = { stepUpOptions: async () => ({ ok: false, refusal: 'no-passkey' }) } as unknown as StepUpService;
+  const routes = stepUpRoutes(service, undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+    subjectOf: () => undefined,
+  });
+  const body = JSON.stringify({
+    origin: 'https://app.example.test',
+    act: 'export-accounts',
+    subject: `ax_${'1'.repeat(64)}_${'2'.repeat(24)}`,
+  });
+  const gone = await respond(routes, 'POST /v1/step-up/options', { body, device: phone });
+  expect([gone.status, JSON.parse(gone.body).code]).toEqual([404, 'stage_not_found']);
+  expect(JSON.parse(gone.body).error).toContain('That export expired');
+});
