@@ -237,7 +237,7 @@ export class FileTranscriptReads
       const tail = await readTranscriptTail(where.source, where.token, ferret, limit, DEFAULT_MAX_STEP_BYTES).catch(
         () => undefined,
       );
-      return tail === undefined ? { kind: 'unreadable' } : { kind: 'read', ...tail };
+      return tail === undefined ? { kind: 'unreadable' } : { kind: 'read', ...tail, file: where.token };
     }
     return await this.#tail(ferret, where, limit);
   }
@@ -257,7 +257,9 @@ export class FileTranscriptReads
     const events = await this.#tails.tail(ferret, where.token, limit, fingerprint, async () => await read());
     if (events === undefined) return { kind: 'unreadable' };
     const conversation = await this.#conversation(ferret, where);
-    return conversation === undefined ? { kind: 'read', events } : { kind: 'read', events, conversation };
+    return conversation === undefined
+      ? { kind: 'read', events, file: where.token }
+      : { kind: 'read', events, conversation, file: where.token };
   }
 
   /**

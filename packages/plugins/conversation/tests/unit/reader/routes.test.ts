@@ -166,7 +166,7 @@ describe('the transcript image route with a real handle', () => {
             {},
             {},
             {
-              handle: `0123456789abcdef@${transcript.handle(0)}`,
+              handle: transcript.handle(0).replace('0123456789abcdef', 'fedcba9876543210'),
             },
           ),
         ),
@@ -179,10 +179,10 @@ describe('the transcript image route with a real handle', () => {
     });
     expect(transcript.reads).toBe(0);
   });
-  test('G162 a dotted handle (offset.length.ordinal) is served and its answer passes the download schema', async () => {
+  test('G162 a file-bound handle (identity@offset.length.ordinal) is served and its answer passes the download schema', async () => {
     const transcript = new MemoryTranscript([claudeText(1), claudeUserImage(2, [pngBase64()])]);
     const handle = transcript.handle(1, 0);
-    expect(handle).toMatch(/^\d+\.\d+\.\d+$/u);
+    expect(handle).toMatch(/^[a-f0-9]{16}@\d+\.\d+\.\d+$/u);
     const routes = readerRoutes({
       reads: {} as never,
       images: transcript.reader(),

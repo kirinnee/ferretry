@@ -71,10 +71,13 @@ const CALL = logRow(1, 'tool-call', JSON.stringify({ quarter: 'Q3' }), {
 const ASK = logRow(2, 'note', 'Asked to allow: chart: show_chart', { by: 'harness' });
 const STARTED = logRow(3, 'tool-result', 'in_progress', { tool: { id: 'c1', name: 'chart__show_chart' } });
 const RESULT = logRow(4, 'tool-result', 'The chart has three bars.', { tool: { id: 'c1', name: 'chart__show_chart' } });
-const APP = logRow(5, 'tool-result', 'App from chart: show_chart', {
-  tool: { id: 'c1', name: 'chart__show_chart' },
-  app: REF,
-});
+const APP = {
+  ...logRow(5, 'tool-result', '', {
+    tool: { id: 'c1', name: 'chart__show_chart' },
+    app: REF,
+  }),
+  text: undefined,
+};
 const LOG = [CALL, ASK, STARTED, RESULT, APP];
 
 const newPage = async (): Promise<Page> => {
@@ -218,10 +221,7 @@ describe('MCP App mounted in the chat', () => {
         log: [
           CALL,
           RESULT,
-          logRow(6, 'tool-result', 'App from chart: show_chart', {
-            tool: { id: 'c9', name: 'chart__show_chart' },
-            app: REF,
-          }),
+          { ...APP, id: 'invented:6', version: { epoch: 1, seq: 6 }, tool: { id: 'c9', name: 'chart__show_chart' } },
         ],
       });
       const frame = await ready(page);

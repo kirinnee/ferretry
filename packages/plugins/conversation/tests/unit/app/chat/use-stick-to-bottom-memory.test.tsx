@@ -588,3 +588,18 @@ describe('reader input', () => {
     expect(isDetached(view)).toBe(true);
   });
 });
+
+it('a window blur without a transcript gesture cannot turn layout drift into reader intent', async () => {
+  const probe = freshProbe();
+  const box: Box = { scrollHeight: 1000, clientHeight: 400 };
+  view = await mount(<Surface box={box} probe={probe} />);
+  const viewport = viewportOf(view);
+  await interact(() => {
+    window.dispatchEvent(new Event('blur'));
+    viewport.scrollTop -= 4;
+    api(probe).onScroll();
+  });
+  expect(api(probe).following.current).toBe(true);
+  await interact(() => api(probe).layoutChanged());
+  expect(viewport.scrollTop).toBe(1000);
+});

@@ -87,7 +87,7 @@ class Disk {
 
   put(lines: readonly string[]): void {
     this.#opened += 1;
-    this.#current = { token: `file-${String(this.#opened)}`, bytes: bytesOf(lines) };
+    this.#current = { token: this.#opened.toString(16).padStart(16, '0'), bytes: bytesOf(lines) };
   }
 
   clear(): void {
@@ -211,7 +211,7 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     disk.put(conversation());
     const { routes } = reader(disk);
     const logs = (await routes[LOGS](call())).body;
-    const handle = /\[fy-image ([0-9.]+) /u.exec(logs)?.[1];
+    const handle = /\[fy-image ([a-f0-9]{16}@[0-9.]+) /u.exec(logs)?.[1];
     expect(handle).toBeDefined();
 
     const served = await routes[IMAGE](call({}, { handle: handle as string }));
