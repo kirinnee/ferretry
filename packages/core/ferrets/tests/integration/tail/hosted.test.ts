@@ -63,6 +63,7 @@ describe('the Tail host program', () => {
         'tails.attach',
         'tails.delivered',
         'tails.detach',
+        'tails.fence',
         'tails.look',
         'tails.page',
         'tails.read',
