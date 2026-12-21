@@ -1,158 +1,46 @@
-/** What a `Link` header says about the next page: nothing, a path to follow, or a header or `next` link that cannot be followed. */
+/** What a `Link` header says about the next page: nothing, a path to follow, or a header that cannot be trusted. */
 export type NextPage =
   | { readonly kind: 'none' }
   | { readonly kind: 'next'; readonly path: string }
   | { readonly kind: 'bad' };
 
-/** One link of a `Link` header (RFC 8288 §3): its target as written, and the relation types its FIRST `rel` parameter names. */
-interface LinkValue {
-  readonly target: string;
-  readonly rels: readonly string[];
-}
-
-/** RFC 9110 `tchar`: what a token (a parameter's name, or an unquoted value) is made of. */
-const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
-
-/** The only origin a `Link` header read here may name: the request's own (`api.github.com`, over https). */
-const ORIGIN = 'https://api.github.com';
-const BASE = `${ORIGIN}/`;
-const SCHEME = /^[A-Za-z][A-Za-z0-9+.\-]*:/u;
-
 /**
- * RFC 3986 `URI-reference` character set: unreserved, reserved and percent-escaped octets only (so no space, control character,
- * non-ASCII, `"`, `<`, `>`, backslash, `^`, backtick, `{`, `|` or `}`, no `%` without two hex digits, at most one `#`), and NO
- * `[` or `]`: §3.2.2 allows them only around an IP literal in the authority, and the one authority allowed here has none.
+ * EXACTLY what GitHub's REST API sends, and nothing else: an `https://api.github.com/` target (path characters, then an
+ * optional query; no `@`, no brackets, no `#`, no whitespace) and `; rel="<next|prev|first|last>"` with one space. This is an
+ * allowlist, not a URI validator: a legal-but-unusual spelling (another case, extra spaces, a bare or other relation, another
+ * parameter) is refused the same as a malformed one.
  */
-const URI_CHARACTERS = /^(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/?#]|%[0-9A-Fa-f]{2})*$/u;
-const hasUriCharacters = (text: string): boolean => URI_CHARACTERS.test(text) && text.split('#').length <= 2;
+const ELEMENT =
+  /^<(https:\/\/api\.github\.com\/[A-Za-z0-9/._~%!$&'()*+,;=:-]*(?:\?[A-Za-z0-9/._~%!$&'()*+,;=:?-]*)?)>; rel="(next|prev|first|last)"$/u;
 
-/**
- * A link target is acceptable only when the WHATWG URL parser (resolved against the request URL) accepts it, it names the request's
- * own origin with no credentials, and the parser's serialisation is the target as written: a target the parser would repair
- * (default port, dot segments, host case, a missing path) is refused rather than guessed at.
- */
-function isSameOriginTarget(target: string): boolean {
-  if (!hasUriCharacters(target)) return false;
-  let url: URL;
-  try {
-    url = new URL(target, BASE);
-  } catch {
-    return false;
+/** Each relation's target, or `undefined` when any element is anything but GitHub's own spelling (or a relation repeats). */
+function parse(header: string): ReadonlyMap<string, string> | undefined {
+  const targets = new Map<string, string>();
+  // A target holds no space, so `, ` only ever separates elements.
+  for (const element of header.split(', ')) {
+    const match = ELEMENT.exec(element);
+    const target = match?.[1];
+    const rel = match?.[2];
+    if (target === undefined || rel === undefined || targets.has(rel)) return undefined;
+    // Second check, by the URL parser: the same origin, and the target survives it unchanged (no dot segments, no repairs).
+    const url = new URL(target);
+    if (url.protocol !== 'https:' || url.host !== 'api.github.com' || url.href !== target) return undefined;
+    targets.set(rel, target);
   }
-  if (url.origin !== ORIGIN || url.username !== '' || url.password !== '') return false;
-  const written = SCHEME.test(target)
-    ? target
-    : target.startsWith('//')
-      ? `https:${target}`
-      : target.startsWith('/')
-        ? `${ORIGIN}${target}`
-        : `${BASE}${target}`;
-  return url.href === written;
-}
-
-/** RFC 8288 §3.3 `relation-type`: a registered one (`reg-rel-type`: a lowercase letter, then lowercase letters, digits, `.` and `-`) or an absolute URI. */
-const REG_REL_TYPE = /^[a-z][a-z0-9.-]*$/u;
-const isRelationType = (rel: string): boolean =>
-  REG_REL_TYPE.test(rel) || (SCHEME.test(rel) && hasUriCharacters(rel) && URL.canParse(rel));
-
-const isOws = (char: string | undefined): boolean => char === ' ' || char === '\t';
-
-/**
- * Parse a `Link` header the way RFC 8288 §3 writes it: `<target>` then any number of `;` parameters, each a token with an
- * optional `=` and a token or a quoted string, spaces and tabs allowed around the `;` and the `=`, the links separated by `,`.
- * `rel` is read from the FIRST `rel` parameter of a link (later ones are ignored, §3.3), bare or quoted, and may name several
- * relation types separated by spaces. Every link-value must be whole (§3.1, §3.3): a target that is valid, on api.github.com and
- * lossless through the WHATWG URL parser, and a `rel` that names at least one relation, each a valid relation type (RFC 8288
- * §3.3). Anything the grammar does not allow, and any link-value without a `rel`, with an invalid or foreign target or with an
- * invalid relation type (even of another relation), is `undefined`: a header that is not entirely understood is never partly believed.
- */
-function parseLinks(header: string): readonly LinkValue[] | undefined {
-  const links: LinkValue[] = [];
-  let at = 0;
-  const skip = (): void => {
-    while (isOws(header[at])) at += 1;
-  };
-  for (;;) {
-    skip();
-    // `#rule` lists tolerate empty elements: `a, , b`.
-    while (header[at] === ',') {
-      at += 1;
-      skip();
-    }
-    if (at >= header.length) return links;
-    if (header[at] !== '<') return undefined;
-    const close = header.indexOf('>', at + 1);
-    if (close < 0) return undefined;
-    const target = header.slice(at + 1, close);
-    if (!isSameOriginTarget(target)) return undefined;
-    at = close + 1;
-    let rels: readonly string[] | undefined;
-    for (;;) {
-      skip();
-      if (at >= header.length || header[at] === ',') break;
-      if (header[at] !== ';') return undefined;
-      at += 1;
-      skip();
-      const nameStart = at;
-      while (at < header.length && TOKEN.test(header[at] ?? '')) at += 1;
-      const name = header.slice(nameStart, at).toLowerCase();
-      if (name === '') return undefined;
-      skip();
-      let value: string | undefined;
-      if (header[at] === '=') {
-        at += 1;
-        skip();
-        if (header[at] === '"') {
-          at += 1;
-          let text = '';
-          for (;;) {
-            const char = header[at];
-            if (char === undefined) return undefined;
-            at += 1;
-            if (char === '"') break;
-            if (char === '\\') {
-              const escaped = header[at];
-              if (escaped === undefined) return undefined;
-              text += escaped;
-              at += 1;
-            } else text += char;
-          }
-          value = text;
-        } else {
-          const start = at;
-          while (at < header.length && TOKEN.test(header[at] ?? '')) at += 1;
-          value = header.slice(start, at);
-          if (value === '') return undefined;
-        }
-      }
-      if (name === 'rel' && rels === undefined)
-        rels = (value ?? '')
-          .split(/[ \t]+/u)
-          .filter(each => each !== '')
-          .map(each => each.toLowerCase());
-    }
-    // §3.3: `rel` is REQUIRED, and names at least one relation type.
-    if (rels === undefined || rels.length === 0 || !rels.every(isRelationType)) return undefined;
-    links.push({ target, rels });
-  }
+  return targets;
 }
 
 /**
- * The `next` page of a `Link` header on `api.github.com`, read per RFC 8288. A header that does not parse, more than one
- * `next` link, a target that is not an absolute `https://api.github.com` URL without credentials (any link, whatever its relation), or a
- * `next` link that is relative is `bad` (a list that
- * still links a page this reader cannot follow is not whole); no `next` link is `none`.
+ * The `next` page of a `Link` header on `api.github.com`. A header that is not, element for element, GitHub's own spelling
+ * (or names a relation twice) is `bad`: a list whose links are not understood is not known to be whole. No `next` is `none`.
  */
 export function nextPage(link: string | undefined): NextPage {
   if (link === undefined) return { kind: 'none' };
-  const links = parseLinks(link);
-  if (links === undefined) return { kind: 'bad' };
-  const [only, another] = links.filter(each => each.rels.includes('next'));
-  if (only === undefined) return { kind: 'none' };
-  if (another !== undefined) return { kind: 'bad' };
-  // Every target is already known to be on api.github.com (`parseLinks`); a next link must also be absolute, never relative.
-  if (!URL.canParse(only.target)) return { kind: 'bad' };
-  const url = new URL(only.target);
+  const targets = parse(link);
+  if (targets === undefined) return { kind: 'bad' };
+  const next = targets.get('next');
+  if (next === undefined) return { kind: 'none' };
+  const url = new URL(next);
   return { kind: 'next', path: `${url.pathname}${url.search}` };
 }
 

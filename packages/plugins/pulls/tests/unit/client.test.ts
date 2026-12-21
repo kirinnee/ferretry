@@ -6,6 +6,7 @@ import { PULLS_CACHE, PULLS_CODES } from '../../contract/index.ts';
 import { RateBudget } from '../../daemon/adapters/github/budget.ts';
 import { GithubClient } from '../../daemon/adapters/github/client.ts';
 import { nextPagePath } from '../../daemon/adapters/github/link.ts';
+import { REFUSED } from '../fixtures/link-headers.ts';
 import { PullsCache } from '../../daemon/lib/cache/store.ts';
 import { FAKE_ACCOUNT, FakeGithub } from '../fixtures/fake-github/index.ts';
 
@@ -211,6 +212,7 @@ describe('paging', () => {
     expect(nextPagePath('<https://user:pw@api.github.com/x>; rel="next"')).toBeUndefined();
     expect(nextPagePath('<https://api.github.com/x?page=1>; rel="prev"')).toBeUndefined();
     expect(nextPagePath('<not a url>; rel="next"')).toBeUndefined();
+    for (const link of REFUSED) expect([link, nextPagePath(link)]).toEqual([link, undefined]);
     expect(nextPagePath(undefined)).toBeUndefined();
   });
 });
