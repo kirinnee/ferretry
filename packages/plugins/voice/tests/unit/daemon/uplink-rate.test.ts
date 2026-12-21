@@ -147,6 +147,11 @@ describe('a pre-roll never spends the catch-up slack', () => {
     expect(closedAt(held(phone(20 * MINUTE, { bargeEveryMs: 2_000 }), 4_800))).toBeUndefined();
   });
 
+  test('a stall at the start just short of a silent phone, delivered as one burst', () => {
+    // Round 6: the clock starts at the first arrival, so a 4.98 s opening stall delivers 125 units with no real time behind them.
+    expect(closedAt(held(phone(MINUTE), 4_980))).toBeUndefined();
+  });
+
   test('a 4.8 s stall at the start, then barge-ins at 11, 13 and 15 s that a slowdown delivers within 0.6 s of each other', () => {
     // Round 5: what is sent from 11 s to 15 s arrives, in order, between 14.44 s and 15 s.
     const late = (at: number): number => (at < 11_000 || at > 15_000 ? at : 14_440 + (at - 11_000) * 0.14);
@@ -200,7 +205,7 @@ describe('a sender that is really too fast is still closed', () => {
     for (let at = 0; at <= forMs; at += UNIT_MS) expect(rate.admit(at)).toBe(true);
     let admitted = 0;
     while (admitted < 10_000 && rate.admit(forMs, true)) admitted += 1;
-    // 15 free, then the ordinary 125 of slack and the 30 that 0.2% of 10 min has forgiven.
-    expect(admitted).toBeLessThanOrEqual(PRE_ROLL_UNITS + 125 + 31);
+    // 15 free, then the ordinary 150 of slack and the 30 that 0.2% of 10 min has forgiven.
+    expect(admitted).toBeLessThanOrEqual(PRE_ROLL_UNITS + 150 + 31);
   });
 });
