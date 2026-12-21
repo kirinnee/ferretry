@@ -139,7 +139,7 @@ describe('one dialog wait is one Inbox item, through the real Warden registratio
     await w.look(4);
 
     // Assert
-    should((await w.inbox()).sort()).eql(['conversation', 'warden']);
+    should([...(await w.inbox())].sort()).eql(['conversation', 'warden']);
     w.stop();
   });
 
