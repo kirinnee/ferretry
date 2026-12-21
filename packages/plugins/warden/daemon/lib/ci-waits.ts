@@ -140,6 +140,8 @@ export interface CiWait {
   readonly key: string;
   readonly runMs: number;
   readonly usualMs: number;
+  /** When GitHub says the hung run started: the run a report names (a re-run of the check is another run). */
+  readonly start?: string;
 }
 
 /**
@@ -174,7 +176,14 @@ export function waitsOf(
       const usual = usualOf(samples, 'run');
       const ran = now - Date.parse(check.start);
       if (usual !== undefined && usual > 0 && ran >= HUNG_FACTOR * usual)
-        waits.push({ kind: 'hung', check: check.name, key: key('hung'), runMs: ran, usualMs: usual });
+        waits.push({
+          kind: 'hung',
+          check: check.name,
+          key: key('hung'),
+          runMs: ran,
+          usualMs: usual,
+          start: check.start,
+        });
     } else if (check.status === 'queued') {
       // A queued check GitHub gave no creation time has no wait to measure.
       if (check.createdAt === undefined) continue;

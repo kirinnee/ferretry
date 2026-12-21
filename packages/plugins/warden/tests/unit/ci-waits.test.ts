@@ -95,7 +95,14 @@ describe('a check that waits (by the clock of GitHub only)', () => {
   it('should call a running check hung at twice its usual time, and not a millisecond before', () => {
     should(waits(running('integration'), clock(20 * MIN - 1))).eql([]);
     should(waits(running('integration'), clock(20 * MIN))).eql([
-      { kind: 'hung', check: 'integration', key: `hung|o/r#7|${SHA}|integration`, runMs: 20 * MIN, usualMs: 10 * MIN },
+      {
+        kind: 'hung',
+        check: 'integration',
+        key: `hung|o/r#7|${SHA}|integration`,
+        runMs: 20 * MIN,
+        usualMs: 10 * MIN,
+        start: at(0),
+      },
     ]);
   });
 

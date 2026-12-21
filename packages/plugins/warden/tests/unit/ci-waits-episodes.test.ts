@@ -408,3 +408,48 @@ describe('one episode is told at most once, to anyone, by the Mailbox (4057 r6â€
     should(m.mailbox.committed.map(each => each.ferret)).eql(['worker']);
   });
 });
+
+describe('a lead report about a run, a base or a holder that changed during the look is never sent (r15)', () => {
+  it('should not commit a hung notice when the original attempt finished and a rerun just started', async () => {
+    const m = machine();
+    m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': samples(10 * MIN) }, told: [] });
+    m.state.reads['pr:7'] = {
+      kind: 'read',
+      sha: SHA,
+      checks: [check('integration', 'running', { start: clock(0).start, live: true }), clock(25 * MIN)],
+    };
+    m.state.duringLook = () => {
+      m.state.reads['pr:7'] = {
+        kind: 'read',
+        sha: SHA,
+        checks: [check('integration', 'running', { attempt: 2, runs: 2, start: clock(25 * MIN).end }), clock(26 * MIN)],
+      };
+    };
+    await m.look();
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
+  });
+
+  it('should not commit a broken-base notice after all three qualifying PRs leave the board', async () => {
+    const m = machine();
+    m.state.pulls = [7, 8, 9].map(id => pull(id));
+    const baseSha = 'b'.repeat(40);
+    const failed = (sha: string): CiRunsRead => ({ kind: 'read', sha, checks: [check('unit', 'failed')] });
+    m.state.reads = { 'pr:7': failed(SHA), 'pr:8': failed(SHA), 'pr:9': failed(SHA), 'branch:main': failed(baseSha) };
+    m.state.duringLook = () => {
+      m.state.pulls = [];
+    };
+    await m.look();
+    should(m.mailbox.count(ciEpisode(`base|o/r|main|${baseSha}|unit`))).equal(0);
+  });
+
+  it('should not commit a conflict report about the former holder after the PR is reassigned to a running builder', async () => {
+    const m = machine();
+    m.stop('worker');
+    m.state.fleet.push(view('new-builder', 'chief'));
+    m.state.duringLook = () => {
+      m.state.pulls = [pull(7, 'new-builder')];
+    };
+    await m.look();
+    should(m.mailbox.count(ciEpisode(CONFLICT))).equal(0);
+  });
+});

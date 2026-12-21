@@ -113,10 +113,30 @@ const quiet = (key: string): string => `quiet|${key}`;
 export class WardenCiWaits {
   constructor(private readonly ports: CiWaitsPorts) {}
 
-  /** Whether the board's open cards still link this pull request (read afresh; one that cannot be read is no). */
+  /**
+   * Whether `check` still fails widely: on enough of the pull requests that failed it, each still on the board's open cards and
+   * read again. One that left the board, went green or did not answer no longer counts.
+   */
+  private async stillWidely(entries: readonly Failing[], check: string): Promise<boolean> {
+    const board = await this.ports.pulls();
+    if (board === undefined) return false;
+    const fresh: ReadonlySet<string>[] = [];
+    for (const { pull } of entries.filter(entry => entry.names.has(check))) {
+      if (!board.pulls.some(each => repoOf(each) === repoOf(pull) && each.number === pull.number)) continue;
+      const again = await this.ports.ciRuns(pull, { pr: pull.number });
+      if (again.kind === 'read') fresh.push(failedNames(again.checks));
+    }
+    return widelyFailing(fresh).includes(check);
+  }
+
+  /**
+   * Whether the board's open cards still link this pull request, held by the SAME ferret (read afresh; a board that cannot be
+   * read is no): a report about a holder whose pull request went to another ferret is stale.
+   */
   private async onBoard(pull: CiPull): Promise<boolean> {
     const board = await this.ports.pulls();
-    const same = (each: CiPull): boolean => repoOf(each) === repoOf(pull) && each.number === pull.number;
+    const same = (each: CiPull): boolean =>
+      repoOf(each) === repoOf(pull) && each.number === pull.number && each.holder === pull.holder;
     return board !== undefined && board.pulls.some(same);
   }
 
@@ -268,7 +288,15 @@ export class WardenCiWaits {
         return (
           again.kind === 'read' &&
           again.sha === wait.key.split('|')[2] &&
-          again.checks.some(each => each.name === wait.check && each.status === 'running') &&
+          // The SAME run, still the only one of its name: a re-run (another attempt, a new start) is not what was measured.
+          again.checks.some(
+            each =>
+              each.name === wait.check &&
+              each.status === 'running' &&
+              each.runs === 1 &&
+              each.start !== undefined &&
+              each.start === wait.start,
+          ) &&
           (await this.onBoard(pull))
         );
       },
@@ -346,8 +374,10 @@ export class WardenCiWaits {
       sessionId,
       episode: ciEpisode(key),
       cause: { kind: 'ci_wait', why: { code: 'base_broken', check, repo: repoOf(pull), base, since } },
-      // Still the same base head, still failing that check.
-      still: async () => failsOnBase(await this.ports.ciRuns(pull, { branch: base }), check, sha),
+      // Still failing that check on enough of the pull requests the board links now (read again), and on the same base head.
+      still: async () =>
+        (await this.stillWidely(entries, check)) &&
+        failsOnBase(await this.ports.ciRuns(pull, { branch: base }), check, sha),
     });
     if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
     return sent;
