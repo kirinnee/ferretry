@@ -4,7 +4,7 @@ import { materializeSkills } from '@ferretry/core-ferrets/contract';
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { seconds } from '@ferretry/std';
 import { tomlDocument, tomlTables } from '../../lib/index.ts';
-import { mcpPartsForSettings, settingsDocument } from '../../lib/settings.ts';
+import { mcpPartsForSettings, settingsDocument, settingsForLaunch } from '../../lib/settings.ts';
 import type { SettingsItem } from '../../../contract/index.ts';
 import { CODEX_CONFIG_DEFAULTS } from '../../lib/fixed-layer.ts';
 import { CODEX_FACTS } from '../../lib/facts.ts';
@@ -53,14 +53,8 @@ export function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, Sett
 }
 
 /** The ferret's home: where it is, and what is written into it before a launch. */
-export const homePart: HarnessPart<'homeFor' | 'prepareHome'> = ({
-  kernel,
-  linked,
-  settingsForLaunch,
-  homeOf,
-  ensureHome,
-  poolHistory,
-}) => {
+export const homePart: HarnessPart<'homeFor' | 'prepareHome'> = context => {
+  const { kernel, linked, homeOf, ensureHome, poolHistory } = context;
   /** Said once: a composition without a configuration port writes no settings item into any home. */
   let saidNoSettings = false;
 
@@ -101,7 +95,7 @@ export const homePart: HarnessPart<'homeFor' | 'prepareHome'> = ({
       await materializeSkills(root, spec.parts, CODEX_OWNED_SKILLS);
       const files: FencedPath[] = [];
       // ONE read of this plugin's own settings items per home written (`config/codex/settings/`).
-      const items = await settingsForLaunch(spec);
+      const items = await settingsForLaunch(context, spec);
       if (kernel.config === undefined && !saidNoSettings) {
         saidNoSettings = true;
         kernel.log.warn(

@@ -26,6 +26,7 @@ import { realClock } from './ports.ts';
 import { ensureInternalRootBases, rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { selectEverything, selectSettings } from './selected.ts';
+import { settingsOmittedNames } from '../../daemon/lib/settings.ts';
 
 /** ONE body, registered by two tiers: `lib/settings.ts` (unit ledger) and the harness adapter (integration ledger). */
 export function harnessHomeCases(): void {
@@ -52,7 +53,6 @@ export function harnessHomeCases(): void {
       readonly warned?: string[];
       readonly selected?: Parameters<typeof codexHarness>[0]['selected'];
       readonly fs?: ReturnType<typeof nodeFs>;
-      readonly mcpSettingsOmitted?: Parameters<typeof codexHarness>[0]['mcpSettingsOmitted'];
     } = {},
   ) {
     const roots = rootsPortFor(
@@ -63,7 +63,6 @@ export function harnessHomeCases(): void {
     );
     const state = new Map<string, unknown>();
     const harness = codexHarness({
-      ...(options.mcpSettingsOmitted === undefined ? {} : { mcpSettingsOmitted: options.mcpSettingsOmitted }),
       selected: options.selected ?? selectEverything,
       kernel: {
         roots,
@@ -384,12 +383,8 @@ export function harnessHomeCases(): void {
         ],
       ]);
       const warned: string[] = [];
-      const reports: string[][] = [];
       const { harness } = build(items, {
         warned,
-        mcpSettingsOmitted: (_ferret, names) => {
-          reports.push([...names]);
-        },
       });
       const home = await harness.homeFor('f2' as FerretId);
       const launch: LaunchSpec = {
@@ -409,7 +404,9 @@ export function harnessHomeCases(): void {
       items.set('work', { settings: {}, flags: ['-c', 'model="next-launch-model"'] });
       const run = recording();
       expect((await harness.start(launch, run.runner, ENV)).ok).toBe(true);
-      expect(Bun.TOML.parse(await readFile(join(home, 'config.toml'), 'utf8')).mcp_servers).toEqual({
+      expect(
+        (Bun.TOML.parse(await readFile(join(home, 'config.toml'), 'utf8')) as Record<string, unknown>).mcp_servers,
+      ).toEqual({
         'grafana-wrapped': { command: '/usr/bin/true' },
         grafana: { url: 'http://localhost.invalid/', enabled: false },
       });
@@ -418,13 +415,13 @@ export function harnessHomeCases(): void {
       expect(argv).not.toContain('-cmodel="next-launch-model"');
       expect(JSON.stringify(argv)).not.toContain('/w/fake');
       expect(warned.filter(message => message.includes('settings own their names'))).toHaveLength(1);
-      expect(reports).toEqual([['grafana-wrapped']]);
+      expect([...settingsOmittedNames(harness, 'f2')]).toEqual(['grafana-wrapped']);
       const next = { ...launch, parts: [...launch.parts] };
       await harness.prepareHome(next);
       const resumed = recording();
       expect((await harness.resume(next, resumed.runner, ENV, 'thread')).ok).toBe(true);
       expect(JSON.stringify(resumed.commands[0]?.command)).toContain('/w/fake');
-      expect(reports).toEqual([['grafana-wrapped'], []]);
+      expect([...settingsOmittedNames(harness, 'f2')]).toEqual([]);
     });
 
     test('m7 a composition without a configuration port says once that no settings item reaches a home', async () => {

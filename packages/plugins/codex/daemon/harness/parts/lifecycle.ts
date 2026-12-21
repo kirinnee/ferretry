@@ -19,7 +19,13 @@ import {
   remoteAddress,
 } from '../../lib/app-server/launch.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
-import { mcpPartsForSettings, settingsDocument, settingsFlags } from '../../lib/settings.ts';
+import {
+  finishLaunchSettings,
+  mcpPartsForSettings,
+  settingsDocument,
+  settingsFlags,
+  settingsForLaunch,
+} from '../../lib/settings.ts';
 import {
   CODEX_LAUNCH_SETTINGS,
   type CodexLaunchSettingsRecord,
@@ -61,18 +67,8 @@ type ChildEnvironment = RunSpec['env'];
 type LaunchChannel = NonNullable<CodexLaunchSettingsRecord['channel']>;
 
 /** Starting, resuming and stopping a ferret through whichever runner Ferrets hands over. */
-export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
-  kernel,
-  locate,
-  probe,
-  permissionModeNow,
-  settingsForLaunch,
-  hooksNow,
-  rollouts,
-  ensureHome,
-  poolHistory,
-  options,
-}) => {
+export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context => {
+  const { kernel, locate, probe, permissionModeNow, hooksNow, rollouts, ensureHome, poolHistory, options } = context;
   /**
    * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
    * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
@@ -86,7 +82,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     channel: LaunchChannel,
     resume?: string,
   ): Promise<readonly string[]> => {
-    const items = await settingsForLaunch(spec);
+    const items = await settingsForLaunch(context, spec);
     // Priority is the paid tier: it goes on the argv only for a model the held catalog says has it. `false` (the default
     // tier) costs nothing extra, so it is passed as asked.
     const fast =
@@ -212,7 +208,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   ): Promise<void> => {
     const settings = codexLaunchSettingsRecord(
       permissionMode,
-      await settingsForLaunch(spec),
+      await settingsForLaunch(context, spec),
       await hooksNow(spec.runtime),
       spec.runtime,
       sqlite,
@@ -234,8 +230,20 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   };
 
   return {
-    start: async (spec, runner, env) => await launch(spec, runner, env),
-    resume: async (spec, runner, env, harnessConversation) => await launch(spec, runner, env, harnessConversation),
+    start: async (spec, runner, env) => {
+      try {
+        return await launch(spec, runner, env);
+      } finally {
+        finishLaunchSettings(context, spec);
+      }
+    },
+    resume: async (spec, runner, env, harnessConversation) => {
+      try {
+        return await launch(spec, runner, env, harnessConversation);
+      } finally {
+        finishLaunchSettings(context, spec);
+      }
+    },
 
     async stop(ferret: FerretId, handle: RunnerHandle, runner: Runner, how: 'polite' | 'now'): Promise<void> {
       try {

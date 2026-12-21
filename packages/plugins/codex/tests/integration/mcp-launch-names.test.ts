@@ -63,7 +63,7 @@ test('the registered Codex contribution reserves only effective runtime settings
         yieldsTo: 'settings',
       },
     ],
-  } as LaunchSpec;
+  } as unknown as LaunchSpec;
   await harness.prepareHome(launch);
   await harness.prepareHome(launch);
   expect([...(source.omittedNames?.('codex', ferret) ?? [])]).toEqual(['grafana-wrapped']);

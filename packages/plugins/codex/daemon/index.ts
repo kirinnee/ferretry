@@ -52,7 +52,7 @@ import { codexRuntimesKit } from './lib/runtimes-kit/index.ts';
 import { codexInstallKit } from './lib/runtimes-kit/install.ts';
 import { codexProjectApprovals } from './lib/project-approvals.ts';
 import { codexSettingsPut } from './features/host-import/index.ts';
-import { selectedSettings, settingsMcpNames } from './lib/settings.ts';
+import { selectedSettings, settingsMcpNames, settingsOmittedNames } from './lib/settings.ts';
 
 /** The one job that reads the held catalog: once at boot, then each time a fast start finds it missing or stale. */
 const CATALOG_JOB = 'codex-fast-catalog';
@@ -260,12 +260,8 @@ export default implementDaemon(manifest, {
     });
     kernel.lifecycle.onStop(() => protocolThreads.close());
 
-    const omittedMcpNames = new Map<string, ReadonlySet<string>>();
     const harness = codexHarness({
       kernel,
-      mcpSettingsOmitted: (ferret, names) => {
-        omittedMcpNames.set(ferret, names);
-      },
       protocol: {
         threads: protocolThreads,
         liveReplies: () => liveRepliesOn(kernel),
@@ -330,8 +326,8 @@ export default implementDaemon(manifest, {
           {
             id: 'codex',
             item: {
-              omittedNames: (harness: string, ferret: string) =>
-                harness === 'codex' ? (omittedMcpNames.get(ferret) ?? new Set<string>()) : new Set<string>(),
+              omittedNames: (key: string, ferret: string) =>
+                key === 'codex' ? settingsOmittedNames(harness, ferret) : new Set<string>(),
               reservedNames: async (harness: string, runtime: string | undefined) => {
                 if (harness !== 'codex') return new Set<string>();
                 const { settings } = await selectedComponents(ctx.uses.runtimes.current(), runtime);

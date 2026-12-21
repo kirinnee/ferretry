@@ -32,7 +32,7 @@ test('settings snapshots isolate concurrent launches, survive copied specs and l
       { kind: 'mcp', name: 'alias', config: { url: 'http://localhost/w/fake' }, yieldsTo: 'settings' },
       { kind: 'instruction', id: 'i', text: 'hello' },
     ],
-  } as LaunchSpec;
+  } as unknown as LaunchSpec;
   const old = await snapshot(first);
   (items.get('work')?.settings.mcp_servers as Record<string, unknown>).alias = { command: 'changed' };
   expect(await snapshot({ ...first })).toBe(old);
@@ -62,7 +62,7 @@ test('a repository wrapper yields to settings added after name reservation in ho
   const items: ReadonlyMap<string, SettingsItem> = new Map([
     ['work', { settings: { mcp_servers: { 'grafana-wrapped': { command: '/usr/bin/true' } } } }],
   ]);
-  const home = Bun.TOML.parse(configDocument({ parts } as LaunchSpec, items));
+  const home = Bun.TOML.parse(configDocument({ parts } as LaunchSpec, items)) as Record<string, unknown>;
   expect(home.mcp_servers).toEqual({
     'grafana-wrapped': { command: '/usr/bin/true' },
     grafana: { url: 'http://localhost.invalid/', enabled: false },
@@ -91,7 +91,9 @@ test("yielding checks settings flags and disabled tables; an unmarked part keeps
   const unmarked: readonly LaunchPart[] = [
     { kind: 'mcp', name: 'disabled', config: { command: 'override' }, pin: true },
   ];
-  expect(Bun.TOML.parse(configDocument({ parts: unmarked } as LaunchSpec, items)).mcp_servers).toEqual({
+  expect(
+    (Bun.TOML.parse(configDocument({ parts: unmarked } as LaunchSpec, items)) as Record<string, unknown>).mcp_servers,
+  ).toEqual({
     disabled: { command: 'override' },
   });
   expect(pinnedMcpServers(unmarked, items)).toEqual({ disabled: { command: 'override' } });
