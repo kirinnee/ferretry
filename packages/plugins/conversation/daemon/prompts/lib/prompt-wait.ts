@@ -105,7 +105,7 @@ export const PROMPT_WHY = 'Answer it in its console window.';
  * What `fy agenda` prints under the why, and only what the why does not say: the card takes no answer, and
  * it clears itself.
  */
-export const PROMPT_HOW_TO_RESOLVE = 'Nothing to answer on this card; it closes by itself when the wait ends.';
+export const PROMPT_HOW_TO_RESOLVE = 'Nothing to answer here; it closes by itself when the wait ends.';
 
 /**
  * A ferret's name as the card may say it: the roster's `name` is the callsign, else the title made into a name, else (with
