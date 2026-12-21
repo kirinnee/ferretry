@@ -5,12 +5,16 @@ export const SHARP_ECHO_MS = 15;
 export const SHARP_CONFIRM_MS = 1_000;
 /** A screenshot's redraw goes back to the native picture before it. One that has not by now may be a real change: look once more. */
 export const SHARP_RETURN_MS = 250;
+/** Once the budget is spent a guarded page, which has no native picture to fall back on, is looked at at most once per this window (fixed deadline, never restarted). */
+export const SHARP_RECONCILE_MS = 2_000;
 /** The most a screenshot's redraw may be rendered after the shot ended and still be taken for ITS redraw. The window starts at SHARP_ECHO_MS and grows to what this machine shows. */
 const SHARP_ECHO_MAX_MS = 1_000;
 /**
- * ONE budget for every capture on either path: shots in a row that found the same picture as the last one delivered. When it is spent
- * ONE more reconciliation may run, and only if the newest native state differs from the one the last shot was taken of. Nothing else
- * refills it but a capture whose pixels differ (verified progress) or an input / new document. A timestamp never does.
+ * ONE budget for every capture on either path: shots in a row that found the same picture as the last one delivered. Nothing refills
+ * it but a capture whose pixels differ (verified progress) or an input / new document; a timestamp never does. When it is spent an
+ * ordinary page gets ONE more reconciliation (its native frames keep reaching the viewer), and a guarded page, which has no native
+ * picture, goes on at a RATE: one coalesced reconciliation per SHARP_RECONCILE_MS while its native state keeps differing from the one
+ * last shot, none once the changes stop.
  */
 const EQUAL_SHOT_BUDGET = 3;
 /** Looks in a row that found nothing new. After these a redraw that never goes back is believed, so a still page stays quiet. */
@@ -177,11 +181,10 @@ export class SharpSettle<T> {
     }, wait);
   }
 
-  /** The budget: free while it lasts, then one reconciliation of a native state not yet looked at. */
+  /** The budget: free while it lasts, then (ordinary pages only) one reconciliation of a native state not yet looked at. */
   private permitted(): boolean {
-    return (
-      this.equalShots < EQUAL_SHOT_BUDGET || (this.equalShots === EQUAL_SHOT_BUDGET && this.latest !== this.captured)
-    );
+    if (this.equalShots < EQUAL_SHOT_BUDGET) return true;
+    return !this.ports.guarded() && this.equalShots === EQUAL_SHOT_BUDGET && this.latest !== this.captured;
   }
 
   private drain(): void {
@@ -228,16 +231,17 @@ export class SharpSettle<T> {
     }
   }
 
-  /** The budget is spent: ONE reconciliation is pending at a time with a fixed deadline; later changes join it and never move it. */
+  /** The budget is spent on a guarded page: ONE reconciliation is pending at a time with a fixed deadline; later changes join it and never move it. */
   private reconcile(): void {
-    if (this.due || this.equalShots > EQUAL_SHOT_BUDGET) return;
+    if (this.due) return;
     this.cancel();
     this.due = true;
     this.timer = this.ports.timers.set(() => {
       this.timer = undefined;
       this.due = false;
-      if (this.live() && this.phase === 'idle' && this.permitted()) void this.shoot();
-    }, SHARP_SETTLE_MS);
+      // A state already looked at needs nothing; one that still differs gets this one shot, and the next waits a window again.
+      if (this.live() && this.phase === 'idle' && this.latest !== this.captured) void this.shoot();
+    }, SHARP_RECONCILE_MS);
   }
 
   private async shoot(): Promise<void> {

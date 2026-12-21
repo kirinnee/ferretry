@@ -3,6 +3,7 @@ import {
   SharpSettle,
   SHARP_CONFIRM_MS,
   SHARP_ECHO_MS,
+  SHARP_RECONCILE_MS,
   SHARP_RETURN_MS,
   SHARP_SETTLE_MS,
 } from '../../../daemon/worker/sharp-settle.ts';
@@ -903,48 +904,69 @@ describe('shots that keep finding the same picture draw on ONE budget', () => {
     for (const late of [null, 1_500]) {
       it(`takes a bounded number of shots of an idle ${guarded ? 'guarded' : 'ordinary 2x'} page whose redraws ${late === null ? 'carry no render time' : 'are rendered long after the shot'}`, async () => {
         const r = await churn(guarded, late);
-        // The first picture, the budget (3 equal pictures) and the one reconciliation, however many redraws arrive in 30 s
-        expect(r.shots.length).toBeLessThanOrEqual(5);
+        // Ordinary: the first picture, the budget (3 equal pictures) and the one reconciliation. Guarded: then at most one per rate window.
+        expect(r.shots.length).toBeLessThanOrEqual(guarded ? 3 + WINDOW_MS / SHARP_RECONCILE_MS : 5);
       });
     }
   }
 
   it('lands a final guarded state that reuses an earlier native hash, once the budget is spent', async () => {
-    // Arrange: three shots found the same picture
+    // Arrange: the budget is spent
     const { r, answer } = await spent();
     const before = r.shots.length;
     expect(before).toBe(4);
     // Act: the page settles on a state whose hash was seen before
     r.subject.arrived('H0', 'H0', null);
-    r.advance(SHARP_SETTLE_MS);
+    r.advance(SHARP_RECONCILE_MS);
     await answer('masked H0');
-    // Assert: one reconciliation ran and its picture reached the viewer
+    // Assert: a reconciliation ran and its picture reached the viewer
     expect(r.shots).toHaveLength(before + 1);
     expect(r.sends.at(-1)?.pixels).toBe('masked H0');
   });
 
-  it('spends the one reconciliation once: nothing more is shot until progress or an input', async () => {
+  it('lands a sign-in page that updates its status in place after the last retry was spent on an equal picture, without an input', async () => {
+    // Arrange: budget spent, then one more reconciliation that also found the same picture
     const { r, answer } = await spent();
     r.subject.arrived('Z0', 'Z0', null);
-    r.advance(SHARP_SETTLE_MS);
+    r.advance(SHARP_RECONCILE_MS);
     await answer('masked');
     const total = r.shots.length;
-    for (let n = 4; n < 12; n += 1) {
-      r.subject.arrived(`H${String(n)}`, `H${String(n)}`, r.clock.now / 1000);
-      r.advance(5_000);
-    }
-    await r.flush();
-    expect(r.shots).toHaveLength(total);
-    // An input starts again
-    r.subject.touched();
-    r.subject.changed();
+    // Act: the status text changes in place, far later; nothing else happens
+    r.advance(10_000);
+    r.subject.arrived('S1', 'S1', r.clock.now / 1000);
+    r.advance(SHARP_RECONCILE_MS);
+    await answer('masked status');
+    // Assert: the viewer got it inside the deadline
     expect(r.shots).toHaveLength(total + 1);
+    expect(r.sends.at(-1)).toEqual({ pixels: 'masked status', sharp: true, event: undefined });
+  });
+
+  it('stops shooting when the changes stop, and spends at most one shot per window while they continue', async () => {
+    // Arrange
+    const { r, answer } = await spent();
+    const before = r.shots.length;
+    // Act: a guarded page changes every 50 ms for 30 s; each shot finds the same picture
+    const start = r.clock.now;
+    for (let n = 0; r.clock.now - start < WINDOW_MS; n += 1) {
+      r.subject.arrived(`C${String(n)}`, `C${String(n)}`, r.clock.now / 1000);
+      r.advance(50);
+      await answer('masked');
+    }
+    // Assert: rate limited
+    expect(r.shots.length - before).toBeLessThanOrEqual(WINDOW_MS / SHARP_RECONCILE_MS + 1);
+    // The changes stop: at most the one coalesced shot already owed, then nothing
+    r.advance(SHARP_RECONCILE_MS);
+    await answer('masked');
+    const quiet = r.shots.length;
+    r.advance(30_000);
+    await r.flush();
+    expect(r.shots).toHaveLength(quiet);
   });
 
   it('is refilled by a capture whose pixels differ, never by a timestamp alone', async () => {
     const { r, answer } = await spent();
     r.subject.arrived('Z0', 'Z0', r.clock.now / 1000);
-    r.advance(SHARP_SETTLE_MS);
+    r.advance(SHARP_RECONCILE_MS);
     // Progress: the reconciliation finds a different picture
     await answer('masked NEW');
     const total = r.shots.length;
@@ -953,17 +975,25 @@ describe('shots that keep finding the same picture draw on ONE budget', () => {
     expect(r.shots).toHaveLength(total + 1);
   });
 
+  it('starts again at once on an input once the budget is spent', async () => {
+    const { r } = await spent();
+    const total = r.shots.length;
+    r.subject.touched();
+    r.subject.changed();
+    expect(r.shots).toHaveLength(total + 1);
+  });
+
   it('keeps ONE pending guarded reconciliation with a fixed deadline while the page keeps changing', async () => {
     const { r, answer } = await spent();
     const before = r.shots.length;
-    // Act: the page changes every 50 ms, faster than the deadline
-    for (let n = 0; n < 6; n += 1) {
+    // Act: the page changes every 50 ms, far faster than the deadline
+    for (let n = 0; n < SHARP_RECONCILE_MS / 50; n += 1) {
       r.subject.arrived(`M${String(n)}`, `M${String(n)}`);
-      expect([...r.timers.values()].filter(each => each.wait === SHARP_SETTLE_MS).length).toBeLessThanOrEqual(1);
+      expect([...r.timers.values()].filter(each => each.wait === SHARP_RECONCILE_MS).length).toBeLessThanOrEqual(1);
       r.advance(50);
       if (r.shots.length > before) break;
     }
-    // Assert: a shot ran inside the first deadline (150 ms = three events), not after the changes stopped
+    // Assert: the shot ran inside the first deadline (the loop covers exactly one window), not after the changes stopped
     expect(r.shots.length).toBe(before + 1);
     await answer('masked M');
     expect(r.sends.at(-1)?.pixels).toBe('masked M');
