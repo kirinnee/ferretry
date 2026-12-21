@@ -490,7 +490,7 @@ export interface SearchQuery {
 }
 
 /** One place the words were found: the row's id and version, and about {@link SNIPPET_CHARS} characters of its MASKED words around the first match. */
-export interface SearchHit {
+interface SearchHit {
   readonly recordId: string;
   readonly version: TailVersion;
   readonly kind: TailRecord['kind'];
