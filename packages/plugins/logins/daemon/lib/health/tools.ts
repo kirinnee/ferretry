@@ -73,17 +73,16 @@ export interface ToolRenewalPorts {
 /** What one reading of a tool's time left remembers: the absolute end, so it stays true between runs. */
 interface Reading {
   readonly at: number;
+  /** A kept reading belongs only to the revision, rule and command that produced it. */
+  readonly source: string;
   /** Seconds left at `at`; `undefined` when the run said nothing readable. */
   readonly secondsLeft: number | undefined;
 }
 
-const factsOf = (answer: ToolListAnswer): readonly ToolFacts[] => {
-  const packages = new Map(answer.packages.map(pkg => [pkg.name, pkg]));
-  return answer.installs.flatMap(row => {
-    const pkg = packages.get(row.tool);
-    if (pkg === undefined) return [];
-    return [
-      {
+const factsOf = (answer: ToolListAnswer): readonly ToolFacts[] =>
+  answer.installs.map(
+    row =>
+      ({
         key: `${row.project.id}/${row.tool}/${row.install}`,
         label: row.label,
         project: row.project.id,
@@ -91,13 +90,12 @@ const factsOf = (answer: ToolListAnswer): readonly ToolFacts[] => {
         install: row.install,
         signIn: row.signIn,
         ...(row.signedInAt === undefined ? {} : { signedInAt: Date.parse(row.signedInAt) }),
-        expiry: pkg.expiry,
-        selfMaintaining: pkg.selfMaintaining,
-        ...(pkg.timeLeft === undefined ? {} : { timeLeft: pkg.timeLeft.command }),
-      } satisfies ToolFacts,
-    ];
-  });
-};
+        expiry: row.expiry,
+        selfMaintaining: row.selfMaintaining,
+        ...(row.packageRevision === undefined ? {} : { packageRevision: row.packageRevision }),
+        ...(row.timeLeft === undefined ? {} : { timeLeft: row.timeLeft.command }),
+      }) satisfies ToolFacts,
+  );
 
 export class ToolRenewals implements RenewalGroup {
   readonly id = 'tools' as const;
@@ -182,10 +180,11 @@ export class ToolRenewals implements RenewalGroup {
    * already going is joined, never doubled). A failed run is kept too, so a broken command is not retried inside the minute.
    */
   async #reading(tools: ToolsRunner, facts: ToolFacts, argv: readonly string[]): Promise<Reading> {
-    return await this.#flight.run(facts.key, async () => {
+    const source = JSON.stringify([facts.packageRevision, facts.expiry, facts.selfMaintaining, argv]);
+    const reading = await this.#flight.run(facts.key, async () => {
       const kept = this.#readings.get(facts.key);
-      if (kept !== undefined && this.ports.clock.nowMs() - kept.at < TIME_LEFT_MIN_GAP_MS)
-        return { at: kept.at, secondsLeft: kept.secondsLeft };
+      if (kept !== undefined && kept.source === source && this.ports.clock.nowMs() - kept.at < TIME_LEFT_MIN_GAP_MS)
+        return kept;
       const at = this.ports.clock.nowMs();
       // The runner is the Registry's own (REG-W4b): argv only, this install's secrets in that child alone, masked output. `quiet`:
       // a background run, and no ferret is named.
@@ -197,16 +196,22 @@ export class ToolRenewals implements RenewalGroup {
           argv,
           timeoutMs: TIME_LEFT_RUN_MS,
           quiet: true,
+          renewal: {
+            ...(facts.packageRevision === undefined ? {} : { packageRevision: facts.packageRevision }),
+            expiry: facts.expiry,
+            selfMaintaining: facts.selfMaintaining,
+          },
         })
         .catch((): ToolCommandResult => ({ ran: false, refused: 'the run could not be made' }));
       const secondsLeft = ran.ran && ran.exitCode === 0 && !ran.truncated ? parseSecondsLeft(ran.stdout) : undefined;
-      const reading = { at, secondsLeft };
+      const reading = { at, source, secondsLeft };
       this.#readings.set(facts.key, reading);
       // Said when a readable tool turns unreadable (or is first seen so), not once a minute.
       if (secondsLeft === undefined && (kept === undefined || kept.secondsLeft !== undefined))
         this.ports.warn('a tool’s time left could not be read; it counts as unknown', { tool: facts.label });
       return reading;
     });
+    return reading.source === source ? reading : { at: this.ports.clock.nowMs(), source, secondsLeft: undefined };
   }
 
   #set(facts: ToolFacts, found: Pick<ToolRenewalStatus, 'state' | 'skip' | 'expiresAt' | 'dueAt'>): void {

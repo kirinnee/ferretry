@@ -68,7 +68,12 @@ export async function runToolCommand(
   if (pkg === undefined) return refused(`no tool ${command.tool} is stored: remove ${label} and add it again`);
   if (
     !isDeepStrictEqual(snapshot, deps.installs.all().get(command.project)?.tools[command.tool]) ||
-    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg))
+    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg)) ||
+    (command.renewal !== undefined &&
+      (command.renewal.packageRevision !== snapshot.packageRevision ||
+        !isDeepStrictEqual(command.renewal.expiry, pkg.expiry) ||
+        command.renewal.selfMaintaining !== pkg.selfMaintaining ||
+        !isDeepStrictEqual(command.argv, pkg.timeLeft?.command)))
   )
     return refused(`${label} changed while this run was prepared; run it again`);
 

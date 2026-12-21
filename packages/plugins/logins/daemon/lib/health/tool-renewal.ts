@@ -25,6 +25,8 @@ export interface ToolFacts {
   readonly project: string;
   readonly tool: string;
   readonly install: string;
+  /** The immutable Registry revision selected by this project, absent on an unversioned install. */
+  readonly packageRevision?: string;
   /** Only an `ok` sign-in is watched: `needed` has nothing to renew yet and `skipped` was left alone on purpose. */
   readonly signIn: 'needed' | 'ok' | 'skipped';
   /** When this install was last signed in (epoch ms), when it says. */

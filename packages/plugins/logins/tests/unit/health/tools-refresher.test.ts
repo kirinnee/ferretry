@@ -263,6 +263,31 @@ describe('a time-left command, through the Registry’s shared runner', () => {
     should(h.state('p2/aws/work')?.skip).equal('self_maintaining');
   });
 
+  it('a changed selected revision cannot reuse the old revision’s cached reading', async () => {
+    const h = build([{ tool: 'aws', packageRevision: 'a'.repeat(64), timeLeft: ['old-time-left'] }]);
+    await h.pass();
+    h.answers.set('aws', '0');
+    h.list(answerOf([{ tool: 'aws', packageRevision: 'b'.repeat(64), timeLeft: ['new-time-left'] }]));
+    await h.pass();
+    should(h.runs.map(run => run.argv)).eql([['old-time-left'], ['new-time-left']]);
+    should(h.state()?.state).equal('needs_you');
+  });
+
+  it('a reading still in flight for an earlier revision cannot become the new revision’s answer', async () => {
+    const h = build([{ tool: 'aws', packageRevision: 'a'.repeat(64), timeLeft: ['old-time-left'] }]);
+    h.answers.set('aws', 'hang');
+    const first = h.pass();
+    await tick();
+    h.list(answerOf([{ tool: 'aws', packageRevision: 'b'.repeat(64), timeLeft: ['new-time-left'] }]));
+    const second = h.pass();
+    await tick();
+    for (const release of h.open)
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await Promise.all([first, second]);
+    should(h.runs).have.length(1);
+    should(h.state()?.state).equal('unknown');
+  });
+
   it('runs argv only, for ONE install, quiet, with a timeout and no ferret', async () => {
     const h = build([{ tool: 'aws', install: 'work', project: 'p9', timeLeft: ['aws-time-left', '--seconds'] }]);
     await h.pass();
@@ -503,13 +528,13 @@ describe('a pass that cannot finish', () => {
     should(h.runs).have.length(2);
   });
 
-  it('a package the list does not carry is not walked', async () => {
+  it('an install’s selected facts suffice even without a global package summary', async () => {
     const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
     const answer = answerOf([{ tool: 'aws', timeLeft: ['t'] }]);
     h.list({ ...answer, packages: [] });
     await h.pass();
-    should(h.runs).eql([]);
-    should(h.group.snapshot()).eql([]);
+    should(h.runs).have.length(1);
+    should(h.state()?.state).equal('ok');
   });
 });
 

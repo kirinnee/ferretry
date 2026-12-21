@@ -53,6 +53,12 @@ export const ToolInstallRowSchema = z.strictObject({
   setup: SetupSchema.shape.kind,
   expiry: ExpiryRuleSchema,
   selfMaintaining: z.boolean(),
+  /** Renewal facts belong to this project's selected package, which can differ from the global summary. */
+  timeLeft: z.strictObject({ command: z.array(z.string()) }).optional(),
+  packageRevision: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
   /** Slot, pointer and whether the package needs it. Pointers only. */
   secrets: z.array(z.strictObject({ slot: SecretNameSchema, reference: SecretReferenceSchema, required: z.boolean() })),
 });
