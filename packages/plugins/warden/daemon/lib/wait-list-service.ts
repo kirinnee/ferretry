@@ -48,7 +48,7 @@ export class WardenWaitList {
       ...waitLoops(snapshot.waits).map(loop => JSON.stringify(['cycle', loop.map(wait => wait.key).sort()])),
     ]);
     let current = Object.fromEntries(Object.entries(memory).filter(([key]) => keys.has(key)));
-    await this.ports.memory.write(current);
+    if (Object.keys(current).length !== Object.keys(memory).length) await this.ports.memory.write(current);
     for (const notice of notices) {
       const entry = current[notice.key] ?? [this.ports.token()];
       const done = `done:${notice.step}`;
@@ -58,6 +58,9 @@ export class WardenWaitList {
       if (entry.some(word => word.startsWith(`${notice.step}:`) && word !== pending)) continue;
       if ((await this.ports.held(notice.to)) !== undefined) continue;
       const message = await this.ports.mask(notice.message);
+      const attempted = entry.includes(pending) ? entry : [...entry, pending];
+      current = { ...current, [notice.key]: attempted };
+      await this.ports.memory.write(current);
       // Re-read after asynchronous work: a freed wait, working target, dead lead or held screen is left alone.
       const fresh = await this.ports.read();
       if (fresh === undefined || !(await this.ports.allowed())) continue;
@@ -65,9 +68,6 @@ export class WardenWaitList {
         candidate => candidate.key === notice.key && candidate.step === notice.step && candidate.to === notice.to,
       );
       if (!still || (await this.ports.held(notice.to)) !== undefined) continue;
-      const attempted = entry.includes(pending) ? entry : [...entry, pending];
-      current = { ...current, [notice.key]: attempted };
-      await this.ports.memory.write(current);
       if (!(await this.ports.send(notice.to, message, `warden-wait-${entry[0]!}-${notice.step}`))) continue;
       current = { ...current, [notice.key]: [...attempted, done] };
       await this.ports.memory.write(current);

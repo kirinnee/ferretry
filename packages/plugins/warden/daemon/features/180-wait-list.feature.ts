@@ -12,13 +12,14 @@ import type { WardenFeature } from './types.ts';
 export default {
   id: 'wait-list',
   register: ({ host, kernel, fleetNow, boundedHold, ladderHeld, currentConfig, conversation, nowMs }) => {
+    let stopping = (): boolean => true;
     const journal = {
       record: (type: string, data: Readonly<Record<string, unknown>>) => kernel.log.info(type, scalars(data)),
     };
     const waitList = new WardenWaitList({
       read: async () => await readWaitList(host.board(), await fleetNow()),
       allowed: async () => {
-        if (kernel.loop?.machineHold?.().shedOptional === true) return false;
+        if (stopping() || kernel.loop?.machineHold?.().shedOptional === true) return false;
         const config = await currentConfig();
         return config.enabled && config.mayActAlone.nudge;
       },
@@ -29,7 +30,8 @@ export default {
           {
             journal,
             nudge: async () => {
-              if ((await boundedHold(ladderHeld(lead))) !== undefined) throw new Error('wait recipient held');
+              if (stopping() || (await boundedHold(ladderHeld(lead))) !== undefined)
+                throw new Error('wait recipient held');
               const sent = await conversation.send(
                 lead as FerretId,
                 { kind: 'warden', delivery: 'live-lead' },
@@ -46,12 +48,17 @@ export default {
     });
     return {
       lifecycleOrder: 5,
-      arm: stopped => ({
-        stopTick: kernel.clock.every(milliseconds(30_000), () => {
-          if (stopped()) return;
-          void waitList.look().catch(error => kernel.log.warn('warden.wait_list_unreadable', { error: String(error) }));
-        }),
-      }),
+      arm: stopped => {
+        stopping = stopped;
+        return {
+          stopTick: kernel.clock.every(milliseconds(30_000), () => {
+            if (stopped()) return;
+            void waitList
+              .look()
+              .catch(error => kernel.log.warn('warden.wait_list_unreadable', { error: String(error) }));
+          }),
+        };
+      },
     };
   },
 } satisfies WardenFeature;

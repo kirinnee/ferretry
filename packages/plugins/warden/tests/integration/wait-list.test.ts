@@ -231,6 +231,11 @@ describe('wait list in the armed Warden', () => {
     w.config.set({ enabled: false });
     await w.tick();
     w.config.set({ enabled: true });
+    Object.assign(w.k.kernel, {
+      loop: { machineHold: () => ({ shedOptional: true, holdStarts: true, reason: 'load' }) },
+    });
+    await w.tick();
+    Object.assign(w.k.kernel, { loop: undefined });
     const page = w.board.cardsPage;
     w.board.cardsPage = async () => {
       throw new Error('board unavailable');
@@ -243,6 +248,46 @@ describe('wait list in the armed Warden', () => {
     expect(await w.sent('b')).toEqual([]);
     expect(await w.sent('top')).toEqual([]);
     w.stop();
+  });
+  it('refuses a failed passive receipt without any owner fallback, then retries its same id', async () => {
+    const w = subsystemWorld();
+    const send = w.conversation.send.bind(w.conversation);
+    const ids: string[] = [];
+    w.conversation.send = async (_id, _caller, request) => {
+      ids.push(String(request.sendId));
+      return { ok: false, error: { code: 'refused', message: 'recipient unavailable' } } as never;
+    };
+    await w.tick();
+    expect(await daemonNotices(w.asks)).toEqual([]);
+    w.conversation.send = send;
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    expect((await w.sent('b'))[0]?.sendId).toBe(ids[0]);
+    w.stop();
+  });
+  it('leaves a side terminal, own pane or browser in a person’s hands alone', async () => {
+    for (const surface of ['side', 'pane', 'browser', 'unknown-terminals']) {
+      const w = subsystemWorld();
+      const terminals = fakeTerminals();
+      if (surface === 'side') terminals.of = async () => [{ viewers: 1 }] as never;
+      if (surface === 'pane') terminals.paneWatchers = async () => ({ kind: 'read', watchers: 1 });
+      Object.assign(w.host, { terminals: () => (surface === 'unknown-terminals' ? undefined : terminals) });
+      if (surface === 'browser') Object.assign(w.host, { browsers: () => ({ pagesOf: async () => [{}] }) });
+      await w.tick();
+      expect(await w.sent('b')).toEqual([]);
+      expect(await w.sent('top')).toEqual([]);
+      w.stop();
+    }
+  });
+  it('does not deliver after disarm while masking is in flight', async () => {
+    const w = subsystemWorld();
+    w.k.kernel.redaction.read = async () => {
+      w.stop();
+      throw new Error('stopped during redaction');
+    };
+    await w.tick();
+    expect(await w.sent('b')).toEqual([]);
+    expect(await w.sent('top')).toEqual([]);
   });
   it('persists wait receipts beside a concurrent sweep write', async () => {
     const w = subsystemWorld();

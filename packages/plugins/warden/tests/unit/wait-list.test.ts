@@ -223,6 +223,16 @@ describe('durable wait episodes', () => {
     expect(w.sent[0]!.id).toBe(w.sent[1]!.id);
     expect(w.sent).toHaveLength(3);
   });
+  it('rechecks waits after the durable pending write, before any send', async () => {
+    const w = world();
+    const write = w.ports.memory.write;
+    w.ports.memory.write = async value => {
+      await write(value);
+      w.set({ ...snapshot(), waits: [] });
+    };
+    await w.look();
+    expect(w.sent).toEqual([]);
+  });
   it('keeps one loop receipt across sweeps, restarts, and temporarily missing leads', async () => {
     const w = world();
     w.ports.nowMs = () => 0;
@@ -254,6 +264,18 @@ describe('durable wait episodes', () => {
     release();
     await first;
     w.ports.allowed = allowed;
+    await service.look();
+    expect(w.sent).toHaveLength(2);
+  });
+  it('releases its in-flight guard after an unreadable board', async () => {
+    const w = world();
+    const read = w.ports.read;
+    w.ports.read = async () => {
+      throw new Error('board unreadable');
+    };
+    const service = new WardenWaitList(w.ports);
+    await expect(service.look()).rejects.toThrow('board unreadable');
+    w.ports.read = read;
     await service.look();
     expect(w.sent).toHaveLength(2);
   });
