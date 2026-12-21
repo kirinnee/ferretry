@@ -3547,6 +3547,31 @@ in the way; programs that run code from their arguments (`git -c alias.x='!…'`
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
 
+### Time left on a tool's sign-in (REG-W4c)
+
+A tool package may declare an **expiry rule** (`never`, or `every: 12h`), an optional **time-left command** (`timeLeft: { command: [...] }`: a
+program of the tool's flake that reads the expiry in its own sign-in cache and prints the seconds left) and a **self-maintaining**
+flag. Tools reads them once a minute and publishes one answer per install.
+
+- **One path.** Every minute (a kernel job on the kernel's clock: the plugin has no timer of its own) each install whose package
+  has a time-left command runs it through `runToolCommand`, the same function a ferret's wrapper uses, in `quiet` mode: that
+  install's secrets only, in that child's environment only, a 10 s timeout, argv only, no ferret named in the daemon's log. A
+  sign-in that still waits (`needed`) is not run.
+- **A number or nothing.** The output must be a plain non-negative whole number of seconds (at most nine digits). Anything else (a
+  token, a sentence, a sign, a fraction, nothing), a nonzero exit, a signal, a refusal or a crash is recorded as **could not read
+  time left**. What the script printed is dropped on the spot: it is never logged, stored or published, and the daemon log says only
+  `Tools: could not read time left of <tool · install>`, once per change.
+- **No script.** The time left is the install's last sign-in plus the expiry rule, counted from the sign-in date; a rule of `never` has
+  none; an install with no sign-in date has nothing to count from.
+- **Where it is read.** `GET /v1/tools/sign-ins` carries a `timeLeft` on every row (`left` with the seconds and the instant it ends and
+  whether the script or the rule said so, `never`, `unreadable` or `unknown`). The evening list (9 to 10 PM) reads the same
+  answer through the Tools port (`credentialTimes`): an install whose time left ends before 9 AM goes on tonight's list. A
+  **self-maintaining** tool is only watched, but one whose time ran out did not renew itself, and that failure reaches the list.
+  An install that cannot say (never, unreadable, unknown) has no entry; the sign-in list shows its own words for it.
+- **Declared GAPs.** "Renew ahead when the tool can renew alone" is not built: a package declares no renew command today, so a
+  tool that ends tonight is listed, never renewed. An unreadable time left puts nothing on the evening list (it has no instant to name),
+  so a script that stops working is visible on the sign-in row but does not wake the owner. A reading is up to a minute old.
+
 ## Worker proxy sign-ins
 
 A proxy sign-in used by a remote browser is a **copy to another machine**. The daemon resolves it at launch and sends it

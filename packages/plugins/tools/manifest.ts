@@ -41,7 +41,7 @@ export const TOOL_AUTHORING_SKILLS = defineState({
  * Tools (Registry wave 4a): a tool is a package — a locked Nix flake, a skill, its sign-in, its secrets and an expiry rule —
  * installed per project, as often as wanted, each install with its own name and its own secret pointers. This slice is the
  * package, the install store and the `fy tool` verbs, and the skill reaching the ferrets of that project. Running a tool (the
- * wrapper that gives a secret to one process) is 4b, and watching expiry is 4c.
+ * wrapper that gives a secret to one process) is 4b, and watching expiry (the time-left runner) is 4c.
  */
 export default definePlugin({
   id: 'tools',

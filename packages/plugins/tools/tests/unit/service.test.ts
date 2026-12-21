@@ -414,6 +414,7 @@ describe('reading', () => {
         state: 'needed',
         expiry: { every: '12h' },
         renewable: false,
+        timeLeft: { kind: 'unknown' },
       },
     ]);
   });

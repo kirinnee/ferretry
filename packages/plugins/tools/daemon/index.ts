@@ -24,6 +24,7 @@ import { ProgramReach } from './lib/program-reach.ts';
 import { runToolCommand } from './lib/run-command.ts';
 import { ToolRunService } from './lib/run-service.ts';
 import { ToolsService } from './lib/service.ts';
+import { TimeLeftWatch, timeLeftJob } from './lib/time-left.ts';
 import { ToolUpdates } from './lib/update/updates.ts';
 import { toolRoutes } from './routes.ts';
 import { createToolBundleProvider } from './features/bundle/index.ts';
@@ -32,7 +33,7 @@ import { toolAuthoringSource } from './features/bundle/authoring.ts';
 /**
  * Tools (daemon half): the package store, the per-project installs and the `/v1/tools` routes (4a); the skill and the wrappers of
  * every tool a project has installed handed to that project's ferrets at launch, and `runCommand`, which starts a tool with
- * one install's secrets in that child alone (4b). Nothing here watches an expiry (4c).
+ * one install's secrets in that child alone (4b), and the time-left runner, a kernel job that reads each install's time left every minute (4c).
  */
 /** The channel's revision moves a few times a day; asking more often than hourly would only spend the network. */
 const PIN_TTL_MS = 60 * 60 * 1000;
@@ -48,6 +49,7 @@ export default implementDaemon(manifest, {
       projects,
       now: () => instantFromEpochMs(kernel.clock.nowMs()),
       lease: async () => await kept.lease(),
+      watch: () => watch,
       // Late-bound: update and undo are written below, and only ever run after this build.
       moves: {
         apply: async (project, entry, step) => await updates.apply(project, entry, step),
@@ -124,6 +126,15 @@ export default implementDaemon(manifest, {
         expectedPackage,
       );
     };
+    // The time-left runner: the same shared run path as a ferret's wrapper, asked in `quiet` mode, on the kernel's own clock and job.
+    const watch = new TimeLeftWatch({
+      installs,
+      packages,
+      run: async command => await runCommand(command),
+      nowMs: () => kernel.clock.nowMs(),
+      log: line => kernel.log.info(line),
+    });
+    kernel.jobs.add(timeLeftJob(watch));
     const search = new PackageSearch({
       source: new ChannelPackageList(kernel.fetch, kernel.clock),
       store: new StatePackageList(kernel.state),
@@ -133,6 +144,8 @@ export default implementDaemon(manifest, {
     const api: ToolsApi = {
       list: async project => await service.list(project),
       signInRows: async () => await service.signInRows(),
+      credentialTimes: async () => await watch.credentialTimes(),
+      refreshTimeLeft: async () => await watch.check(),
       runCommand,
       // read-scoped: none — public Nix package names and descriptions; no secret value is ever read or shown
       search: async query => await search.search(query),

@@ -1,5 +1,11 @@
 import type { Instant } from '@ferretry/std';
-import { type ProjectToolsFile, type SkillFile, type ToolPackage } from '../../contract/index.ts';
+import {
+  type ProjectToolsFile,
+  type SkillFile,
+  type ToolCommand,
+  type ToolCommandResult,
+  type ToolPackage,
+} from '../../contract/index.ts';
 import {
   type InstallFiles,
   type InstallWrite,
@@ -8,6 +14,7 @@ import {
   ToolsRefused,
 } from '../../daemon/lib/ports.ts';
 import { ToolsService } from '../../daemon/lib/service.ts';
+import { TimeLeftWatch } from '../../daemon/lib/time-left.ts';
 import type { ToolMoves } from '../../daemon/lib/project-change.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
 
@@ -184,11 +191,24 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
   const packages = new FakePackages(installs);
   /** Set by a test that updates: `ToolUpdates` itself. */
   const moves: { current?: ToolMoves } = {};
+  /** The time-left runner over the same files; `run` is what a test says a script printed (default: nothing could be run). */
+  const script: { run: (command: ToolCommand) => Promise<ToolCommandResult> } = {
+    run: async () => ({ ran: false, refused: 'not run in this test' }),
+  };
+  const logs: string[] = [];
+  const watch = new TimeLeftWatch({
+    installs,
+    packages,
+    run: async command => await script.run(command),
+    nowMs: () => Date.parse(NOW),
+    log: line => logs.push(line),
+  });
   const service = new ToolsService({
     packages,
     installs,
     projects: async () => (projects === 'off' ? undefined : projects),
     now: () => NOW,
+    watch: () => watch,
     moves: {
       apply: async (project, entry, step) => await (moves.current as ToolMoves).apply(project, entry, step),
       back: async (project, tool, entry) => await (moves.current as ToolMoves).back(project, tool, entry),
@@ -201,8 +221,9 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
       installs,
       projects: async () => (projects === 'off' ? undefined : projects),
       now: () => NOW,
+      watch: () => watch,
     }) as unknown as AnsweringService;
-  return { packages, installs, moves, restart, service: service as unknown as AnsweringService };
+  return { packages, installs, moves, restart, watch, script, logs, service: service as unknown as AnsweringService };
 }
 
 export const addRequest = (over: Record<string, unknown> = {}) =>

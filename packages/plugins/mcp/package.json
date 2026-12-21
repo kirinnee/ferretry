@@ -30,6 +30,7 @@
     "@ferretry/plugin-logins": "workspace:*",
     "@ferretry/plugin-projects": "workspace:*",
     "@ferretry/plugin-runtimes": "workspace:*",
+    "@ferretry/plugin-tools": "workspace:*",
     "@ferretry/std": "workspace:*",
     "@js-temporal/polyfill": "^0.5.1",
     "lucide-react": "^0.468.0",

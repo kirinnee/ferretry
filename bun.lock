@@ -749,6 +749,7 @@
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/plugin-registry": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
+        "@ferretry/plugin-tools": "workspace:*",
         "@ferretry/plugin-usage": "workspace:*",
         "@ferretry/std": "workspace:*",
         "@js-temporal/polyfill": "^0.5.1",

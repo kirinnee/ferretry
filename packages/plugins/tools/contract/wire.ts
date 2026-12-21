@@ -2,6 +2,7 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { SignInStateSchema, SecretReferenceSchema } from './install.ts';
+import { TimeLeftSchema } from './time-left.ts';
 import {
   ExpiryRuleSchema,
   FlakeSchema,
@@ -141,6 +142,8 @@ export const ToolSignInRowSchema = z.strictObject({
   expiry: ExpiryRuleSchema,
   /** The tool renews itself, so Ferretry only watches it. */
   renewable: z.boolean(),
+  /** What is left of this sign-in: from the package's time-left script, else its sign-in date and expiry rule (REG-W4c). Never text a script printed. */
+  timeLeft: TimeLeftSchema,
 });
 export type ToolSignInRow = z.infer<typeof ToolSignInRowSchema>;
 export const ToolSignInsAnswerSchema = z.strictObject({ rows: z.array(ToolSignInRowSchema) });
