@@ -202,6 +202,7 @@ test('a missing approved copy refuses before removal and a partial failure resto
       },
       boot: async () => {},
       scan: async () => {},
+      discardHold: async () => {},
     },
   });
   await expect(operation.apply()).rejects.toThrow('remove failed');

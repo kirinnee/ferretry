@@ -48,7 +48,7 @@ export interface DeliveryTarget {
   send(signed: SignedRegistryManifest): Promise<DeliveryAnswer>;
 }
 
-export interface DeliveryAnswer {
+interface DeliveryAnswer {
   readonly withdrawn: readonly unknown[];
   readonly parked: number;
   readonly incomplete?: number;

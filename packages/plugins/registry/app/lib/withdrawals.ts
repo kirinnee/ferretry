@@ -58,7 +58,7 @@ export interface ForwarderEnvironment {
   readonly repeat: (work: () => void, ms: number) => void;
   readonly after: (work: () => void, ms: number) => void;
   /** Calls `work` each time the tab becomes visible again. */
-  readonly onVisible: (work: () => void) => void;
+  readonly onVisible: (work: () => void) => unknown;
   readonly now: () => number;
 }
 
@@ -130,6 +130,13 @@ export class WithdrawalForwarder {
   }
 }
 
+/** Calls `work` each time the tab becomes visible again. */
+export function whenVisible(work: () => void, doc: Pick<Document, 'addEventListener' | 'visibilityState'>): void {
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.visibilityState === 'visible') work();
+  });
+}
+
 let delivery: WithdrawalDelivery | undefined;
 let forwarder: WithdrawalForwarder | undefined;
 
@@ -154,12 +161,7 @@ export function sharedForwarder(): WithdrawalForwarder {
     after: (work, ms) => {
       if (browser) setTimeout(work, ms);
     },
-    onVisible: work => {
-      if (!browser) return;
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') work();
-      });
-    },
+    onVisible: work => browser && whenVisible(work, document),
     now: () => Date.now(),
   });
   return forwarder;

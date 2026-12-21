@@ -5,6 +5,7 @@ import {
   FORWARD_MIN_GAP_MS,
   type ForwarderEnvironment,
   localQueueStore,
+  whenVisible,
   WithdrawalForwarder,
 } from '../../../../app/lib/withdrawals.ts';
 import { WithdrawalDelivery } from '../../../../app/features/shared/withdrawal-delivery.ts';
@@ -162,6 +163,40 @@ describe('the app hands a withdrawn list to a machine with no card open', () => 
     expect(timers.every).toHaveLength(1);
     expect(timers.after).toHaveLength(1);
     expect(timers.visible).toHaveLength(1);
+  });
+});
+
+describe('the tab coming back', () => {
+  it('runs the work only when the tab is visible', () => {
+    const listeners: (() => void)[] = [];
+    const doc = {
+      visibilityState: 'hidden' as DocumentVisibilityState,
+      addEventListener: (_type: string, listener: () => void) => void listeners.push(listener),
+    };
+    let ran = 0;
+    whenVisible(() => (ran += 1), doc as never);
+    listeners[0]!();
+    expect(ran).toBe(0);
+    doc.visibilityState = 'visible';
+    listeners[0]!();
+    expect(ran).toBe(1);
+  });
+
+  it('a pass whose queue cannot be read ends quietly', async () => {
+    const delivery = new WithdrawalDelivery({
+      load: () => {
+        throw new Error('storage is gone');
+      },
+      save: () => undefined,
+    });
+    const { client } = rig();
+    const forwarder = new WithdrawalForwarder(
+      { list: async () => [], browse: async () => ({ kind: 'refused' }) } as never,
+      delivery,
+      { repeat: () => undefined, after: () => undefined, onVisible: () => undefined, now: () => 0 },
+    );
+    forwarder.attach('alpha', client);
+    await expect(forwarder.pass()).resolves.toBeUndefined();
   });
 });
 
