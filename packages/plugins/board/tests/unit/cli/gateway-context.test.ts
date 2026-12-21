@@ -45,6 +45,7 @@ describe('the board gateway directory and merge gate', () => {
     should(await new ClientBoardGateway(client).mergeGate(PR)).eql({
       pr: PR,
       unit: [],
+      linking: [],
       waits: [],
       repoWaits: [],
       unreadable: [],

@@ -85,7 +85,10 @@ describe('merge consent, wired', () => {
     };
     const world = boot({
       board: () =>
-        ({ card: async () => card, mergeGate: async () => ({ unit: [{ id: 'F1' }], unreadable: [] }) }) as never,
+        ({
+          card: async () => card,
+          mergeGate: async () => ({ unit: [{ id: 'F1' }], linking: [{ id: 'F1' }], unreadable: [] }),
+        }) as never,
       loops: () => ({ judgePassed: async () => true }) as never,
     });
     const verdict = await mergeWiring(world.ports).consent.decide(TARGET);

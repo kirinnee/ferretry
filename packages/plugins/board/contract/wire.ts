@@ -832,6 +832,11 @@ export const BoardMergeGateResponseSchema = z.strictObject({
   pr: PrUrlSchema,
   /** The tasks that ship in this PR: the open tasks linking it, and their open sub-cards that link no PR of their own. */
   unit: z.array(CardRefSchema),
+  /**
+   * The OPEN tasks whose current links name this PR (a task in the Done lane linked it once and ships nothing more). A reader that
+   * asks "did every task of this PR pass" reads this set; `unit` stays the whole shipping unit, which dependency order needs.
+   */
+  linking: z.array(CardRefSchema).default([]),
   /** Each wait of a unit task on a task outside the unit that is not done yet. */
   waits: z.array(BoardMergeWaitSchema),
   /** Each earlier repo's PR of the same card that is still open: this PR merges after it (the project's repo order). */

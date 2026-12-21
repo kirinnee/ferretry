@@ -84,7 +84,7 @@ describe('mergeGateOf across repos', () => {
 
 describe('mergeGateOf', () => {
   it('should be free when no card links the PR', () => {
-    should(gate([boardTask()])).eql({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] });
+    should(gate([boardTask()])).eql({ pr: PR, unit: [], linking: [], waits: [], repoWaits: [], unreadable: [] });
   });
 
   it('should name the wait of a card linking the PR on a card not done yet', () => {
@@ -168,6 +168,19 @@ describe('mergeGateOf', () => {
 
     // Assert
     should(answer?.waits).eql([]);
+  });
+
+  it('should list as linking only the OPEN tasks that link the PR: a closed child rides the unit and is not one', () => {
+    const tasks = [
+      boardTask({ id: 'F1', ...linking(prLink(42)) }),
+      boardTask({ id: 'F2', parent: { id: 'F1' }, laneId: 'closed', ...linking(prLink(42)) }),
+      boardTask({ id: 'F3', parent: { id: 'F1' } }),
+    ];
+
+    const answer = gate(tasks);
+
+    should(answer?.unit).eql([{ id: 'F1' }, { id: 'F2' }, { id: 'F3' }]);
+    should(answer?.linking).eql([{ id: 'F1' }]);
   });
 
   it('should keep a finished card in the unit, and leave a dropped one out', () => {

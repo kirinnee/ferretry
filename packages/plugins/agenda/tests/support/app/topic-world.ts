@@ -96,6 +96,8 @@ export interface TopicWorld {
   readonly runtime: AgendaRuntime;
   readonly asked: { readonly route: string; readonly init: Record<string, unknown> | undefined }[];
   topic: TopicReadView | { status: number };
+  /** What `GET /v1/topics/:id/previous` answers (the version the last rewrite replaced); none: refused 404. */
+  previous: unknown;
   agendas: Record<string, AgendaOpenRead>;
   closed: { agendas: AgendaSummaryRead[]; next?: string } | { status: number };
   /** When set, answers every read of a page of closed agendas (the daemon's own paging, see {@link closedServer}) in place of `closed`. */
@@ -154,6 +156,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
         }
         return world.topic;
       }
+      if (route === 'GET /v1/topics/:id/previous') return world.previous ?? refuse(404);
       if (route === 'GET /v1/agendas/:id') {
         const found = world.agendas[init?.params?.id ?? ''];
         return found ?? refuse(404);

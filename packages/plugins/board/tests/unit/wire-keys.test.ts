@@ -36,6 +36,7 @@ describe('the task wire keys (O18, RULING 2)', () => {
     const sent = taskWire.mergeGate({
       pr: 'https://github.com/o/r/pull/1',
       unit: [{ id: 'F1' }],
+      linking: [{ id: 'F1' }],
       waits: [{ card: { id: 'F1' }, on: { id: 'F2' }, until: 'shipped' }],
       repoWaits: [
         {
@@ -71,6 +72,7 @@ describe('the task wire keys (O18, RULING 2)', () => {
     const gate = (key: 'task' | 'card') => ({
       pr: 'https://github.com/o/r/pull/1',
       unit: [{ id: 'F1' }],
+      linking: [{ id: 'F1' }],
       waits: [{ ...wait, [key]: { id: 'F1' } }],
       unreadable: [],
     });

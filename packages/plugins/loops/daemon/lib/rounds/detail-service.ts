@@ -28,7 +28,7 @@ import {
 export interface DetailDeps {
   readonly rounds: RoundStore;
   readonly runs: Pick<RunStore, 'get'>;
-  readonly ledger: Pick<Ledger, 'starts' | 'outboxOf'>;
+  readonly ledger: Pick<Ledger, 'starts' | 'decisionOf' | 'lastJudgement'>;
   readonly board: Pick<RoundBoard, 'facts'>;
   readonly ci: RoundCi;
   readonly git: RoundGit;
@@ -56,15 +56,8 @@ export class RoundDetailService {
     const verdicts = round === undefined ? [] : await rounds.verdicts(task.data, round.n);
     const head = await this.head(run);
     const read = await this.read(run, round, facts, ledger, head);
-    const decision =
-      run === undefined
-        ? undefined
-        : (await this.deps.ledger.outboxOf(run.task)).findLast(
-            entry =>
-              entry.generation === run.generation &&
-              entry.terminal &&
-              (entry.message.type === 'trip' || entry.message.type === 'pass' || entry.kind.startsWith('end:')),
-          );
+    const decision = run === undefined ? undefined : await this.deps.ledger.decisionOf(run.task, run.generation);
+    const recorded = run === undefined ? undefined : await this.deps.ledger.lastJudgement(run.task, run.generation);
     const held = run === undefined ? undefined : await rounds.designs.of(run.task, run.generation);
     // A decision the runner has NOT applied yet is about the head and visit it was started for: once the head moved (a push voids
     // it) it is not shown, even before the runner has seen the push. An APPLIED decision (the round moved on) always is.
@@ -84,6 +77,7 @@ export class RoundDetailService {
       ...read,
       head,
       decision,
+      ...(recorded === undefined ? {} : { recorded }),
       watch,
       askId: null,
       ...(isAnswered(design) ? { stepBack: design } : {}),

@@ -21,6 +21,7 @@ export function mergeGrantFacts(sources: MergeGrantSources): MergeGrantFacts {
       // A task of another machine cannot be read here: it counts as unreadable, never as absent.
       return {
         unit: gate.unit.filter(ref => ref.machineId === undefined).map(ref => ref.id),
+        linking: gate.linking.filter(ref => ref.machineId === undefined).map(ref => ref.id),
         unreadable: gate.unreadable.length > 0 || gate.unit.some(ref => ref.machineId !== undefined),
       };
     },

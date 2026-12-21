@@ -246,6 +246,27 @@ describe('the pull requests the runner reads of a task', () => {
     );
     expect(read.prs.map(each => each.url)).toEqual(['https://github.com/o/r/pull/9']);
   });
+
+  test('the spec identity binds the Board version and the text: a same-text replacement is a different spec', () => {
+    const view = (version: number, markdown: string) => ({
+      id: 'F12',
+      projectId: 'unfiled',
+      links: { prs: [] },
+      work: {
+        kind: 'make',
+        stage: 'work',
+        spec: { version, bytes: markdown.length, markdown, approved: { via: 'none', at: 'x' } },
+      },
+    });
+    const digest = (version: number, markdown: string) => factsOf(view(version, markdown) as never).specDigest;
+    expect(digest(1, 'abc')).toBe(digest(1, 'abc'));
+    expect(digest(2, 'abc')).not.toBe(digest(1, 'abc'));
+    expect(digest(1, 'abd')).not.toBe(digest(1, 'abc'));
+    expect(digest(1, 'abc')).toStartWith('1:');
+    expect(
+      factsOf({ id: 'F12', projectId: 'unfiled', links: { prs: [] }, work: undefined } as never).specDigest,
+    ).toBeUndefined();
+  });
 });
 
 describe('two reviewers are of different makers (GPT 12: the model’s maker rule)', () => {

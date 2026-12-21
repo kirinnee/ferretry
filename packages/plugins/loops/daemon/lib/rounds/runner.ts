@@ -1033,7 +1033,8 @@ export class RoundRunner {
       return;
     }
     // Another round: this one closes and the next opens in ONE transaction, so a crash leaves neither half.
-    await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], judged);
+    // The judge's decision and its reasons go in the same transaction, so the detail can show them while the next round waits.
+    await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], judged, { head, reasons: outcome.reasons });
   }
 
   /** The reviewer each seat has NOW (the latest started in it): the ones whose verdicts the judge waits for. */

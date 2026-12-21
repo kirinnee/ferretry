@@ -108,6 +108,7 @@ describe('checkMergeGate', () => {
   const answer = (overrides: Partial<BoardMergeGateResponse> = {}): BoardMergeGateResponse => ({
     pr: PR,
     unit: [],
+    linking: [],
     waits: [],
     repoWaits: [],
     unreadable: [],
@@ -184,7 +185,7 @@ describe('fy task file prints the queue', () => {
       skip: async () => ({ ferret: DENISHA, skip: { reason: 'x', at: AT } }),
       projects: async () => listing(),
       ferrets: async () => directory,
-      mergeGate: async () => ({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] }),
+      mergeGate: async () => ({ pr: PR, unit: [], linking: [], waits: [], repoWaits: [], unreadable: [] }),
       related: async () => ({ matches: [] }),
     };
     const io = new Io();
