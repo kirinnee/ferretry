@@ -68,6 +68,9 @@ async function source() {
   await w.directory.addSignIn('GITHUB', { place: site('github.com') });
   await w.directory.addSignIn('GITHUB', { place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } });
   await w.directory.addFactor('GITHUB', { kind: 'sms', label: 'Phone', endsWith: '42' });
+  await w.directory.addFactor('GITHUB', { kind: 'email', label: 'Mail', to: 'k***@example.com' });
+  await w.directory.addFactor('GITHUB', { kind: 'push', label: 'Okta', app: 'okta-verify' });
+  await w.directory.addFactor('GITHUB', { kind: 'security-key', label: 'Yubikey' });
   await plantSeed(w.directory, 'GITHUB', SEED, 'Authenticator');
   return w;
 }
@@ -119,6 +122,7 @@ describe('copying accounts to another machine', () => {
     should(none?.find(factor => factor.kind === 'totp')).not.have.property('seed');
     should(some?.find(factor => factor.kind === 'totp')).have.property('seed');
     should(none?.find(factor => factor.kind === 'sms')).deepEqual({ kind: 'sms', label: 'Phone', endsWith: '42' });
+    should(none?.map(factor => factor.kind)).containDeep(['email', 'push', 'security-key']);
   });
 
   it('puts no seed in the sealed bytes when the tick was off', async () => {
