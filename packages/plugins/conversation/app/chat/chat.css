@@ -416,10 +416,13 @@ button.fy-receipt {
   line-height: 1.35;
   min-width: 0;
 }
-/* A 14px mark on a 13px line: a flex item sits its bottom edge on the baseline, so dropping it 0.27em centres it on the lower-case letters. */
+/* A 14px mark on a 13px line: a flex item sits its bottom edge on the baseline, so dropping it 0.27em centres it on the lower-case letters.
+   The drop is the individual `translate` property, NEVER `transform`: the mark turns by animating `transform` (spinner.css), and a
+   `transform` here is the animation's starting value, so the browser blended the drop into the turn and the ring wobbled instead of
+   spinning in place. `translate` composes with the turn and never takes part in it. */
 .fy-live-activity-mark {
   flex: 0 0 auto;
-  transform: translateY(0.27em);
+  translate: 0 0.27em;
 }
 /* Long readings wrap whole (a phone shows "1.2k tokens in" on the second line) rather than being cut off with an ellipsis. */
 .fy-live-activity-text {
