@@ -522,15 +522,39 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
-      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
-      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
-      route('GET /v1/sign-in-grants', {
+      route('GET /v1/copy-saves', {
         minimum: 'operator',
         caller: 'person',
-        capability: USE.secrets,
+        capability: USE.terminal,
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
+      }),
+      route('GET /v1/copy-saves/:saveId', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/copy-saves/:saveId/save', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a save is spent by its first answer; a repeat finds it answered and writes nothing',
+      }),
+      route('POST /v1/copy-saves/:saveId/decline', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a declined save stays declined; a repeat answers the same final save',
       }),
       route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
         minimum: 'operator',
@@ -540,6 +564,16 @@ export default definePlugin({
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
         naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
+      }),
+      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
+      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
+      route('GET /v1/sign-in-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
       }),
       route('POST /v1/sign-in-grants/:ask/answer', {
         minimum: 'operator',
@@ -739,7 +773,7 @@ export default definePlugin({
         ...TOOL,
         capability: USE.terminal,
         guard: NO_VALUE,
-        summary: 'ask the owner to paste sealed:<name> into a terminal, a page field or a saved secret',
+        summary: 'ask the owner to paste sealed:<name> into a terminal, a page field, a saved secret or an account',
       }),
       // ASKING TOOL: raises one card for the owner and changes nothing the owner has not allowed. A ferret's own call
       // only (a person's route has no agenda to raise on); it parses its own call (the contract's

@@ -352,6 +352,34 @@ without ever reading it. It is the same input request, with the store as the des
   the daemon derived, so it holds against an honest or confused agent; one that forges its identity is the
   per-session token work, separately ([secrets](secrets.md) threat model).
 
+### Onto an account
+
+`secure_paste` with `to: { kind: 'account', account?, field?, name? }` asks the owner to keep the copy on an
+[account](secrets.md#a-copy-saved-onto-an-account) instead of typing it anywhere.
+
+- **With `account`**: a sealed extra field on that account. `field` is its label, "API key" when left out. The account
+  must be one the ferret's project uses (the project's own account list); any other, an Unfiled ferret's, and one whose
+  switch is **Use automatically** are refused in words ("that is not an account this ferret's project uses").
+- **Without `account`**: a NEW account of kind API key. Its name is `name`, else the host the copy was read on; its only
+  place is that host, the DAEMON's fact, never the ferret's word. Its switch is **Ask first**. A copy with no source
+  host (a command) cannot make one.
+- **The owner's Save is the permission.** The ferret's call raises an ask only; nothing is written, and the ferret
+  cannot answer it. The approval names the host the copy came from, its length, the account with the browser profile
+  the ferret's project signs in from, and the field, and is amber "replaces the field's current value" when that field
+  already holds one. A Decline saves nothing; the copy lives on until it lapses.
+- **Accounts writes the value itself**, after the Save, through its own seal path, in one turn of the account
+  directory. The copy is opened only inside that write (after every refusal check, bound to the capture the approval
+  was drawn for). If the account moved since the approval was drawn, or the copy is gone or was captured again, nothing
+  is written and the ferret is told so.
+- **What the ferret learns**: only a sentence. Asking again with the same call answers where it stands: waiting,
+  declined, expired, changed, or "saved as <field> on <account>". Never a value, a prefix or a hash.
+- **Audit**: the ask is logged by account id, field label and source host; the Save is the account store's own
+  `secrets.changed`. No value is in either.
+- **GAPs**: the ferret has no `input_wait` for an account save (it asks again instead); the owner's picker offers only the project's
+  accounts, and Save is refused (the card is drawn again) if the picked account moved since the card showed it; one
+  decision answers a save, so a second card reports the first; a pending save lives in memory and a restart drops it with the
+  copy; a project's list is the only "in the ferret's project" the daemon can read today.
+
 ### Approving in advance
 
 On screen: Settings › Secure copy › Pastes approved in advance.

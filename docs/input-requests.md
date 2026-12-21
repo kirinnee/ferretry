@@ -136,6 +136,8 @@ The dialog is one call site (`requests-host.tsx`); the full-screen variant is a 
   `save` (`{ entry, label }`, typed values only). A one-field input sends **exactly one of** `padded`
   or `entry` (a saved login's handle). An input of several sends `fields` (`[{ field, padded }]`, each
   value padded on its own) and may add `entry` for the fields it did not type.
+  A [secure copy saved onto an account](secure-copy.md#onto-an-account) raises no input request: the owner answers an
+  Accounts ask instead (Save or Decline), and no value travels in either direction.
   A paste of a [secure copy](secure-copy.md) sends `sealed: true` and no value: the daemon pastes the copy the
   request names. Into the secret store the request names the secret, its scope ("on this machine", "in project shop", "for this
   ferret only": a machine save says so too, whether the ferret asked for it or it was the default; the approval reads
