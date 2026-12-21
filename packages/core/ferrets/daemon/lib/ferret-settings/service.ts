@@ -297,8 +297,13 @@ export class FerretSettingsService {
     request.remaining = controls;
     for (let round = 0; round < 2; round += 1) if ((await this.#drainOnce(ferret, request, false)) === 0) break;
     // What is still waiting for the pane is queued; what a concurrent drain holds is settled by that drain.
-    if (request.phase === 'queued') this.#settle(request, { queued: request.remaining });
+    if (this.#isQueued(request)) this.#settle(request, { queued: request.remaining });
     return await heard;
+  }
+
+  /** Whether a drain put the steps back (read afresh: the phase moves while the awaits above run). */
+  #isQueued(request: Request): boolean {
+    return request.phase === 'queued';
   }
 
   /** The ONE release: the request is done and the ferret may take a new one (never another request's slot). */
