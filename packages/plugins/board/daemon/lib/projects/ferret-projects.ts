@@ -35,6 +35,8 @@ export class FerretProjects {
     private readonly registry: ProjectRegistry,
     private readonly repositories: RepositoryProbe,
     private readonly scratchRoots: readonly string[],
+    /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
+    private readonly home?: () => Promise<string>,
   ) {}
 
   /** The board for a ferret about to start. */
@@ -52,12 +54,13 @@ export class FerretProjects {
    * probe that keeps its answers (`KeptRepositories`): a folder then costs Git once, not once per call.
    */
   async projectsOf(ferretIds: readonly string[]): Promise<ReadonlyMap<string, BoardProjectId>> {
-    const listed = await this.registry.projects();
+    const [listed, home] = await Promise.all([this.registry.projects(), this.home?.()]);
     const once = new FerretProjects(
       this.ferrets,
       { projects: async () => listed, repoOrder: async id => await this.registry.repoOrder(id) },
       this.repositories,
       this.scratchRoots,
+      home === undefined ? undefined : async () => home,
     );
     const found = new Map<string, BoardProjectId>();
     for (let at = 0; at < ferretIds.length; at += AT_ONCE)
@@ -76,9 +79,10 @@ export class FerretProjects {
   }
 
   private async resolve(folder: string, parent: string | undefined, seen: Set<string>): Promise<BoardProjectId> {
-    const [projects, commonDirectory, parentProjectId] = await Promise.all([
+    const [projects, commonDirectory, home, parentProjectId] = await Promise.all([
       this.registry.projects(),
       this.repositories.commonDirectory(folder),
+      this.home?.(),
       parent === undefined || seen.has(parent) || seen.size >= MAX_PARENT_CHAIN
         ? Promise.resolve(undefined)
         : this.known(parent, seen),
@@ -89,6 +93,7 @@ export class FerretProjects {
       projects,
       commonDirectory,
       scratchRoots: this.scratchRoots,
+      ...(home === undefined ? {} : { home }),
     }).projectId;
   }
 }
