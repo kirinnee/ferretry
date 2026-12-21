@@ -16,7 +16,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import { type LogEntry, mergeLog } from '../../lib/places-log.ts';
-import { endedAgendas } from '../../lib/topic-model.ts';
+import { endedAgendas, endedAt } from '../../lib/topic-model.ts';
 import { type AgendaSummaryRead, readClosedAgendas } from '../../lib/topic-read.ts';
 import { Button, RouteLink } from '../../shell.ts';
 
@@ -26,7 +26,7 @@ const AGENDA_KEY = 'agenda:';
 export const agendaLogEntry = (agenda: AgendaSummaryRead): LogEntry => ({
   key: `${AGENDA_KEY}${agenda.id}`,
   kind: 'closed',
-  at: agenda.at,
+  at: endedAt(agenda),
   title: agenda.title,
   detail: agenda.state,
 });

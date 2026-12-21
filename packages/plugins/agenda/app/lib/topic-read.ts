@@ -25,6 +25,8 @@ const AgendaSummaryReadSchema = z.object({
   action: z.enum(['got-it', 'later', 'choice', 'form']),
   urgency: z.number().int(),
   at: z.string(),
+  /** When it ended; absent while it is open. */
+  closedAt: z.string().optional(),
 });
 export type AgendaSummaryRead = z.infer<typeof AgendaSummaryReadSchema>;
 

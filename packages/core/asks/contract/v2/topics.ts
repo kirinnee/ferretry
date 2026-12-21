@@ -408,7 +408,10 @@ export interface AgendaSummary {
   readonly waiting: string;
   readonly action: AgendaAction['type'];
   readonly urgency: number;
+  /** When the agenda was raised. What `at` means is the same on every list; closing has its own field. */
   readonly at: string;
+  /** When it ended (answered, dismissed, withdrawn or archived); absent while it is open. */
+  readonly closedAt?: string;
 }
 
 export interface AgendaRead {

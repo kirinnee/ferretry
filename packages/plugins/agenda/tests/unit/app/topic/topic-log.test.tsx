@@ -70,6 +70,29 @@ describe('the merge', () => {
     expect(lines.map(each => each.key.split(':')[1])).toEqual(['A5', 'F9']);
   });
 
+  it('orders and stamps an ended agenda by when it CLOSED, not when it was raised', () => {
+    // A2 raised at 9, answered at 11; F1 moved at 10: the closure is the newer event and shows 11.
+    const closed = summary(2, {
+      state: 'answered',
+      at: '2026-12-19T09:00:00.000Z',
+      closedAt: '2026-12-19T11:00:00.000Z',
+    });
+    const lines = topicLogLines([closed], false, [taskEntry(moved('F1', '2026-12-19T10:00:00.000Z'), 0)], false);
+    expect(lines.map(each => each.key.split(':')[1])).toEqual(['A2', 'F1']);
+    expect(lines[0]?.at).toBe('2026-12-19T11:00:00.000Z');
+    expect(agendaLogEntry(closed).at).toBe('2026-12-19T11:00:00.000Z');
+    // Several ended agendas order among themselves by closing time too (raised order is the opposite here).
+    const earlier = summary(3, {
+      state: 'dismissed',
+      at: '2026-12-19T10:30:00.000Z',
+      closedAt: '2026-12-19T10:45:00.000Z',
+    });
+    expect(topicLogLines([earlier, closed], false, [], false).map(each => each.key.split(':')[1])).toEqual([
+      'A2',
+      'A3',
+    ]);
+  });
+
   it('holds back what a source with more behind its page could still outrank', () => {
     // The history's first page ends at 12-17: an agenda older than that may be older than rows not read yet, so it waits for the next page.
     const lines = topicLogLines(agendas, false, history, true);
