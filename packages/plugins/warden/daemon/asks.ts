@@ -405,6 +405,17 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         await this.close(await this.openByKey(RaiseKeySchema.parse(ref)));
         await listed.forget(ref);
       },
+      standing: async (ref: string) => {
+        const {
+          rows: [latest],
+        } = await this.asks.find({ key: RaiseKeySchema.parse(ref), state: [...ASK_STATES], limit: 1 });
+        if (latest === undefined) return { open: false };
+        if (latest.state === 'open') return { open: true };
+        const full = await this.asks.show(latest.id);
+        if (full === undefined) throw new Error('a notice could not be read back');
+        const closedAtMs = full.closedAt === undefined ? Number.NaN : Date.parse(full.closedAt);
+        return Number.isFinite(closedAtMs) ? { open: false, closedAtMs } : { open: false };
+      },
     };
   }
 
