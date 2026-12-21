@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type FerretSummary, type MoveOptions } from '@ferretry/core-ferrets/contract';
+import type { FerretSummary, MoveOptions } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
@@ -35,6 +35,7 @@ function world(options: Options = {}) {
   if (options.noMove !== true)
     Object.assign(ferrets, {
       move: async (ferret: string, runtime: string, asked: MoveOptions) => {
+        if (asked.require !== undefined) should(await asked.require.stillAllowed?.()).be.true();
         moves.push({ ferret, runtime, options: asked });
         return ok((await ferrets.get(ferretId(ferret))) as FerretSummary);
       },
@@ -114,6 +115,8 @@ describe('MCP catch-up in the Warden', () => {
       keep: { model: 'claude-opus-5-5', effort: 'high' },
     });
     should(w.moves[0]?.options.forceInflight).be.undefined();
+    should(w.moves[0]?.options.require?.exactSettings).be.true();
+    should(await w.moves[0]?.options.require?.stillAllowed?.()).be.false();
     should((await w.conversation.sends(ferretId('f1'))).sends).eql([]);
   });
 

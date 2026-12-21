@@ -16,12 +16,32 @@ import {
   restartKeeps,
 } from '../../daemon/lib/mcp-catch-up.ts';
 
-const idle: CatchUpFerret = { state: 'idle', mode: 'auto', runtime: 'claude-a' };
+const idle: CatchUpFerret = {
+  state: 'idle',
+  mode: 'auto',
+  runtime: 'claude-a',
+  model: 'claude-opus-5-5',
+  effort: 'high',
+};
 const busy: CatchUpFerret = { ...idle, state: 'working' };
 const stopped: CatchUpFerret = { ...idle, state: 'stopped' };
 const launch: CatchUpLaunch = { model: 'claude-opus-5-5', effort: 'high' };
 
 type Rows = Readonly<Record<string, readonly string[]>>;
+const pendingRows = (rows: Rows): Rows =>
+  Object.fromEntries(
+    Object.entries(rows).flatMap(([ferret, row]) => {
+      const saved = JSON.parse(row[1]!);
+      return saved.servers.length === 0
+        ? []
+        : [
+            [
+              ferret,
+              ['v2', String(saved.refusedSince), String(saved.refusals), String(saved.notBefore), ...saved.servers],
+            ],
+          ];
+    }),
+  );
 
 function world(overrides: Partial<McpCatchUpPorts> = {}, saved: Rows = {}) {
   const state = {
@@ -97,10 +117,12 @@ describe('decideCatchUp', () => {
 });
 
 describe('restartKeeps', () => {
-  it('should keep what was named at the start, selector and family alias included', () => {
+  it('should keep only exact explicitly recorded model and effort', () => {
     should(restartKeeps(idle, launch)).be.true();
-    should(restartKeeps({ ...idle, model: 'claude-opus-5-5[1m]', effort: 'high' }, launch)).be.true();
-    should(restartKeeps({ ...idle, model: 'opus' }, launch)).be.true();
+    should(restartKeeps({ ...idle, model: 'claude-opus-5-5[1m]', effort: 'high' }, launch)).be.false();
+    should(restartKeeps({ ...idle, model: 'opus' }, launch)).be.false();
+    should(restartKeeps({ ...idle, model: undefined }, launch)).be.false();
+    should(restartKeeps({ ...idle, effort: undefined }, launch)).be.false();
   });
 
   it('should not restart over a model or effort switched since, or one it cannot read', () => {
@@ -121,6 +143,108 @@ describe('admitCatchUp', () => {
 });
 
 describe('McpCatchUp', () => {
+  it('should refuse again at commit when the owner opens the screen during move preflight', async () => {
+    const w = world({
+      restart: async (_ferret, _runtime, _keep, allowed) => {
+        w.state.held.set('a', 'opened during preflight');
+        if (!(await allowed())) return { ok: false, code: 'held' };
+        w.state.restarts.push('unsafe');
+        return { ok: true };
+      },
+    });
+    await behind(w.catchUp);
+    await w.catchUp.look();
+    should(w.state.restarts).eql([]);
+    should(pendingRows(w.state.rows).a).not.be.undefined();
+  });
+
+  for (const state of ['working', 'stopped'] as const) {
+    it(`should refuse at commit when preflight finds the ferret ${state}`, async () => {
+      const w = world({
+        restart: async (_ferret, _runtime, _keep, allowed) => {
+          w.state.ferrets.set('a', { ...idle, state });
+          should(await allowed()).be.false();
+          return { ok: false, code: 'changed' };
+        },
+      });
+      await behind(w.catchUp);
+      await w.catchUp.look();
+      should(pendingRows(w.state.rows).a).not.be.undefined();
+    });
+  }
+
+  it('should retain the full window after a long wait before completion', async () => {
+    const before = world();
+    before.state.ferrets.set('a', busy);
+    await behind(before.catchUp);
+    before.state.now += MCP_CATCH_UP_WINDOW_MS * 2;
+    before.state.ferrets.set('a', idle);
+    await before.catchUp.look();
+    const after = world({}, before.state.rows);
+    after.state.now = before.state.now + 60_000;
+    await behind(after.catchUp);
+    await after.catchUp.look();
+    should(after.state.restarts).eql([]);
+  });
+
+  for (const raw of [
+    null,
+    [],
+    { a: null },
+    { a: ['v3', '{'] },
+    { a: ['v3', '{}'] },
+    { a: ['v2', '5', '0', '0', 'linear'] },
+    { a: ['v2', '0', '-1', '0', 'linear'] },
+  ]) {
+    it(`should drop a damaged file or complete row (${JSON.stringify(raw)}) once`, async () => {
+      const w = world({ store: { read: async () => raw as never, write: async () => {} } });
+      await w.catchUp.look();
+      await w.catchUp.look();
+      should(w.state.restarts).eql([]);
+      should(count(w.state.logs, 'warden.mcp_catch_up_damaged')).eql(1);
+    });
+  }
+
+  it('should keep queued work when the owner opens the screen during launch-facts', async () => {
+    const w = world({
+      launch: async () => {
+        w.state.held.set('a', 'owner opened screen');
+        return launch;
+      },
+    });
+    await behind(w.catchUp);
+    await w.catchUp.look();
+    should(w.state.restarts).eql([]);
+    should(Object.keys(w.state.rows)).containEql('a');
+  });
+
+  for (const timing of ['NaN', '-1', 'Infinity', '', '1.5', '9007199254740992']) {
+    it(`should discard a damaged saved timing (${timing}) once without scheduling it`, async () => {
+      const w = world({}, { a: ['v2', '0', '0', timing, 'linear'] });
+      await w.catchUp.look();
+      await w.catchUp.look();
+      should(w.state.restarts).eql([]);
+      should(count(w.state.logs, 'warden.mcp_catch_up_damaged')).eql(1);
+    });
+  }
+
+  it('should remember a completed pair across boot and prune it after ten minutes', async () => {
+    const before = world();
+    await behind(before.catchUp);
+    await before.catchUp.look();
+    const after = world({}, before.state.rows);
+    after.state.now += 60_000;
+    await behind(after.catchUp);
+    await after.catchUp.look();
+    should(after.state.restarts).eql([]);
+    after.state.now += MCP_CATCH_UP_WINDOW_MS;
+    await after.catchUp.look();
+    should(after.state.rows).eql({});
+    await behind(after.catchUp);
+    await after.catchUp.look();
+    should(after.state.restarts).have.length(1);
+  });
+
   it('should restart a quiet ferret once for every server it is owed, keeping model and effort', async () => {
     const { state, catchUp } = world();
     await behind(catchUp);
@@ -132,7 +256,7 @@ describe('McpCatchUp', () => {
     should(state.restarts).eql(['a@claude-a']);
     should(state.kept).eql([launch]);
     should(state.listed).eql(['a:linear+sentry']);
-    should(state.rows).eql({});
+    should(pendingRows(state.rows)).eql({});
   });
 
   it('should keep a busy ferret until it is quiet, never interrupting it', async () => {
@@ -162,7 +286,7 @@ describe('McpCatchUp', () => {
       await catchUp.look();
 
       should(state.restarts).eql([]);
-      should(state.rows).eql({});
+      should(pendingRows(state.rows)).eql({});
       should(state.logs).containEql('warden.mcp_catch_up_dropped');
     });
   }
@@ -241,7 +365,7 @@ describe('McpCatchUp', () => {
     await catchUp.launched('a');
     await catchUp.look();
     should(state.restarts).eql([]);
-    should(state.rows).eql({});
+    should(pendingRows(state.rows)).eql({});
 
     const during = world({
       launch: async () => {
@@ -310,7 +434,7 @@ describe('McpCatchUp', () => {
 
     should(state.restarts).have.length(1);
     should(count(state.logs, 'warden.mcp_catch_up_gave_up')).eql(1);
-    should(state.rows).eql({});
+    should(pendingRows(state.rows)).eql({});
   });
 
   it('should not restart a ferret whose model a restart would change', async () => {
@@ -338,7 +462,7 @@ describe('McpCatchUp', () => {
     before.state.outcome = { ok: false, code: 'refused' };
     await behind(before.catchUp);
     await before.catchUp.look();
-    should(before.state.rows).eql({ a: ['v2', '1000', '1', '61000', 'linear'] });
+    should(pendingRows(before.state.rows)).eql({ a: ['v2', '1000', '1', '61000', 'linear'] });
 
     const after = world({}, before.state.rows);
     after.state.now += MCP_CATCH_UP_RETRY_MS;
@@ -397,7 +521,10 @@ describe('McpCatchUp', () => {
 
     broken = false;
     await behind(catchUp, 'linear', ['c']);
-    should(writes.at(-1)).eql({ b: ['v2', '0', '0', '0', 'sentry'], c: ['v2', '0', '0', '1000', 'linear'] });
+    should(pendingRows(writes.at(-1)!)).eql({
+      b: ['v2', '0', '0', '0', 'sentry'],
+      c: ['v2', '0', '0', '1000', 'linear'],
+    });
   });
 
   it('should keep acting from memory when the rows cannot be written', async () => {
