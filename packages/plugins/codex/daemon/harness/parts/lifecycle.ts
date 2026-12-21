@@ -272,6 +272,10 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     resume: async (spec, runner, env, harnessConversation) => await launch(spec, runner, env, harnessConversation),
 
     async stop(ferret: FerretId, handle: RunnerHandle, runner: Runner, how: 'polite' | 'now'): Promise<void> {
+      // Ferrets publishes `stopped` only AFTER the pane is killed, so until then it still says working or idle while the
+      // conversation file holds a call nobody waits on. The launch proves nothing from here on (before the kill, whether or
+      // not it then succeeds); a later launch that commits its record proves again.
+      uncommitted.add(ferret);
       try {
         // The handle is a pane id, which names another ferret's pane once the server has restarted: stop only THIS ferret's.
         await runner.stop(handle, how, ferret);

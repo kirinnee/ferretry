@@ -261,7 +261,8 @@ export default implementDaemon(manifest, {
     });
     kernel.lifecycle.onStop(() => protocolThreads.close());
 
-    // Ferrets whose current launch record could not be committed: the harness adds them, `recordedLaunch` answers nothing for them.
+    // Ferrets whose current launch proves nothing (its record could not be committed, or its pane is being stopped): the
+    // harness adds them, `recordedLaunch` answers nothing for them.
     const uncommitted = new Set<string>();
     const harness = codexHarness({
       kernel,

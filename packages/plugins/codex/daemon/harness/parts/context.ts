@@ -45,9 +45,10 @@ export interface CodexHarnessOptions {
     }>;
   readonly permissionMode?: () => HarnessConfig['permissionMode'];
   /**
-   * The ferrets whose CURRENT launch record could not be committed (neither written nor cleared): shared with the daemon's
-   * `recordedLaunch`, which answers nothing for them until a later launch commits. Memory only: the storage that failed
-   * cannot hold it. Absent: the harness keeps its own, which nothing reads.
+   * The ferrets whose CURRENT launch proves nothing: its record could not be committed (neither written nor cleared), or its
+   * pane is being stopped (marked before the kill, because Ferrets publishes `stopped` only after it). Shared with the
+   * daemon's `recordedLaunch`, which answers nothing for them until a later launch commits. Memory only: the storage that
+   * failed cannot hold it. Absent: the harness keeps its own, which nothing reads.
    */
   readonly uncommitted?: Set<string>;
   /**
@@ -109,7 +110,7 @@ export interface HarnessContext {
    */
   readonly hooksNow: (runtime: string | undefined) => Promise<readonly (readonly [string, HooksItem])[]>;
   readonly rollouts: CodexRollouts;
-  /** The ferrets whose current launch record could not be committed (`CodexHarnessOptions.uncommitted`). */
+  /** The ferrets whose current launch proves nothing: its record could not be committed, or its pane is being stopped (`CodexHarnessOptions.uncommitted`). */
   readonly uncommitted: Set<string>;
   readonly say: (message: string) => void;
   readonly homeRoot: (ferret: FerretId) => RootHandle;
