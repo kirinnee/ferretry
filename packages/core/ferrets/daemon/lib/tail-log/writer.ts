@@ -22,7 +22,14 @@ import {
   requestDigest,
 } from '@ferretry/kernel/worker-db';
 import { err, milliseconds, ok } from '@ferretry/std';
-import type { FerretId, RecordSourceKind, TailRecordKind, TailVersion } from '../../../contract/index.ts';
+import {
+  RecordSentSchema,
+  type FerretId,
+  type RecordSent,
+  type RecordSourceKind,
+  type TailRecordKind,
+  type TailVersion,
+} from '../../../contract/index.ts';
 import { MAX_BODY_BYTES, TAIL_LOG_FORMAT, bodyBytes } from './schema.ts';
 
 /** When a batch is written: the first of these reached. */
@@ -35,9 +42,9 @@ export const BATCH_LIMITS: BatchLimits = { events: 64, bytes: 1024 * 1024, delay
 
 /**
  * Tries a write that timed out or found the worker busy gets again, with the SAME request id (the receipt makes a repeat
- * safe). A `conflict` (the same records, by id, sent again with another offset or size) is NOT retried: the same mutation
- * can never succeed, so every entry of that batch is answered the failure and nothing is written. The caller re-reads from
- * `resume()` and cuts a new batch; its record ids that are already stored are then answered `duplicate`.
+ * safe). A conflicting receipt (same ids, changed offsets or sizes) is resolved from the durable log. Only insertions
+ * owned by this batch and not yet checkpointed are replayed; the original body/proof stays immutable. Changed content
+ * is reported to the runtime for a gap. Unseen suffix batches still append in order.
  */
 const RETRIES = 2;
 const RETRY_WAIT_MS = 50;
@@ -61,10 +68,16 @@ export interface TailEntry {
   readonly view?: { readonly registers?: string; readonly cursors?: string };
 }
 
-/** What a written entry became. `head` is the ferret's newest version after its batch. `replayed`: the batch had already been written (its rows are durable, which of them were new is not known); `head` is the ferret's newest version READ NOW, so an incident anchored on it can never reuse an earlier one. */
-export type TailAppended =
-  | { readonly outcome: 'appended' | 'duplicate'; readonly head: TailVersion }
-  | { readonly outcome: 'replayed'; readonly head: TailVersion };
+/** A replay recovers only unfinished insertions owned by this batch. Completed insertions and other batches' rows are duplicates. */
+export interface TailAppended {
+  readonly outcome: 'appended' | 'duplicate' | 'replayed';
+  /** Current committed head, also on receipt replay/conflict. */
+  readonly head: TailVersion;
+  /** The ORIGINAL durable send proof, only on an unfinished replay of this batch's insertion. */
+  readonly sent?: RecordSent;
+  /** This stable id kept its immutable body instead of the offered changed content. The runtime must announce a gap. */
+  readonly changed?: true;
+}
 
 /** Only accepted after every row of an input is durable. Source offsets are transcript bytes; other units live in cursors. */
 export interface TailCheckpoint {
@@ -76,6 +89,8 @@ export interface TailCheckpoint {
 }
 
 export interface TailLogWriter {
+  /** Reads the current head, including a write whose reply failed. A failed read fences the next ingest. */
+  head(ferret: FerretId): Promise<DbResult<TailVersion | undefined>>;
   /** Repairs one historical log atomically before attach; source reads then start from zero. */
   ensureFormat(ferret: FerretId): Promise<boolean>;
   /** Queues one entry; answers when its batch is committed (or failed: the whole batch fails together). */
@@ -128,6 +143,10 @@ function checkpointOf(saved: TailCheckpoint): Mutation {
   const { ferret } = saved;
   const statements: Statement[] = [{ sql: OPEN_VIEW, params: [ferret] }];
   for (const record of saved.records) {
+    statements.push({
+      sql: 'DELETE FROM tail_pending WHERE ferret = ? AND record_id = ?',
+      params: [ferret, record.recordId],
+    });
     const params = [JSON.stringify(record.seenVia ?? []), ferret, record.recordId];
     statements.push({
       sql: `UPDATE tail_view SET bytes = bytes + coalesce((SELECT length(CAST(${MERGED_BODY} AS BLOB)) - size
@@ -163,6 +182,8 @@ export function batchOf(entries: readonly TailEntry[]): {
   readonly inserts: readonly number[];
   readonly heads: ReadonlyMap<string, number>;
 } {
+  const ids = entries.map(entry => [entry.ferret, entry.recordId]);
+  const requestId = `tail-${TAIL_LOG_FORMAT}-${requestDigest(ids).slice(0, 32)}`;
   const statements: Statement[] = [];
   const inserts: number[] = [];
   const view = new Map<string, { registers?: string; cursors?: string }>();
@@ -190,6 +211,10 @@ export function batchOf(entries: readonly TailEntry[]): {
         ferret,
       ],
     });
+    statements.push({
+      sql: 'INSERT INTO tail_pending (ferret, record_id, batch) SELECT ?, ?, ? WHERE changes() = 1',
+      params: [ferret, entry.recordId, requestId],
+    });
     statements.push({ sql: ADVANCE, params: [size, ferret, ferret] });
     view.set(ferret, { ...view.get(ferret), ...entry.view });
   }
@@ -204,11 +229,10 @@ export function batchOf(entries: readonly TailEntry[]): {
   }
   // The id names WHICH records, so the same batch sent again (its first answer was lost) is the same request and is
   // answered, not written twice; a batch cut differently after a restart is another request and its repeats are ignored.
-  const ids = entries.map(entry => [entry.ferret, entry.recordId]);
   const mutation: Mutation = {
     request: {
       caller: SELF_CALLER,
-      requestId: `tail-${TAIL_LOG_FORMAT}-${requestDigest(ids).slice(0, 32)}`,
+      requestId,
       digest: requestDigest(
         entries.map(entry => [entry.ferret, entry.recordId, entry.sourceOffset, bodyBytes(entry.body)]),
       ),
@@ -248,6 +272,45 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     return result;
   };
 
+  const readHead = async (ferret: FerretId): Promise<DbResult<TailVersion | undefined>> => {
+    const read = await deps.db.read<{ epoch: number; v: number }>(
+      'SELECT epoch, v FROM tail_view WHERE ferret = ? LIMIT 1',
+      [ferret],
+    );
+    if (!read.ok) return read;
+    const row = read.value[0];
+    if (row === undefined) return ok(undefined);
+    if (!Number.isSafeInteger(row.epoch) || !Number.isSafeInteger(row.v)) return err(failed('the log head is invalid'));
+    return ok({ epoch: row.epoch, seq: row.v });
+  };
+
+  const recoverEntry = async (entry: TailEntry, batch: string, head: TailVersion): Promise<DbResult<TailAppended>> => {
+    const read = await deps.db.read<{ body: string; batch: string | null }>(
+      'SELECT CAST(l.body AS TEXT) AS body, p.batch FROM tail_log l LEFT JOIN tail_pending p USING (ferret, record_id) WHERE l.ferret = ? AND l.record_id = ? LIMIT 1',
+      [entry.ferret, entry.recordId],
+    );
+    if (!read.ok) return read;
+    const row = read.value[0];
+    if (row === undefined) return err(failed('the row could not be read after a replayed batch'));
+    try {
+      const original = JSON.parse(row.body) as { sent?: unknown; seenVia?: unknown };
+      const offered = JSON.parse(entry.body) as { seenVia?: unknown };
+      const sent = RecordSentSchema.safeParse(original.sent);
+      const { seenVia: _originalVia, ...originalBody } = original;
+      const { seenVia: _offeredVia, ...offeredBody } = offered;
+      const changed = requestDigest(originalBody) !== requestDigest(offeredBody);
+      const owns = row.batch === batch;
+      return ok({
+        outcome: owns ? 'replayed' : 'duplicate',
+        head,
+        ...(owns && sent.success ? { sent: sent.data } : {}),
+        ...(changed ? { changed: true as const } : {}),
+      });
+    } catch {
+      return err(failed('the replayed row body is invalid'));
+    }
+  };
+
   const commit = async (pendingBatch: readonly Pending[]): Promise<void> => {
     const batch = pendingBatch.filter(pending => {
       const failure = pending.group === undefined ? undefined : failures.get(pending.group);
@@ -258,43 +321,54 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     if (batch.length === 0) return;
     const { mutation, inserts, heads } = batchOf(batch.map(pending => pending.entry));
     const result = await mutate(mutation);
-    if (!result.ok) {
+    const reject = (failure: DbFailure): void => {
       for (const pending of batch) {
-        // A conflicting receipt proves this batch's ids are already durable. Its unseen suffix still needs writing.
-        if (pending.group !== undefined && result.error.kind !== 'conflict') failures.set(pending.group, result.error);
-        pending.settle(err(result.error));
+        if (pending.group !== undefined && failure.kind !== 'conflict') failures.set(pending.group, failure);
+        pending.settle(err(failure));
       }
+    };
+    // Resolve a conflicting receipt from the actual rows, not the submitted proof or a stale head.
+    if (!result.ok && result.error.kind !== 'conflict') {
+      reject(result.error);
       return;
     }
-    const answer = result.value;
-    // A batch the store had already written (a reply that timed out, then the retry) carries no head of its own: it is READ, so what is
-    // answered is never older than the rows that are there. A head that cannot be read fails the batch (the caller retries and replays
-    // again) instead of answering a stale one that an incident would anchor on twice.
-    const replay = batch.some(
-      pending => answer.replayed || headOf(answer, heads.get(pending.entry.ferret)) === undefined,
-    );
+    const answer = result.ok ? result.value : undefined;
+    const replay =
+      answer === undefined ||
+      answer.replayed ||
+      batch.some(
+        (pending, index) =>
+          headOf(answer, heads.get(pending.entry.ferret)) === undefined ||
+          answer.statements[inserts[index] ?? -1]?.changes === undefined,
+      );
     const now = new Map<string, TailVersion>();
     if (replay) {
       for (const ferret of new Set(batch.map(pending => pending.entry.ferret))) {
-        const read = await deps.db.read<{ epoch: number; v: number }>(
-          'SELECT epoch, v FROM tail_view WHERE ferret = ? LIMIT 1',
-          [ferret],
-        );
-        const row = read.ok ? read.value[0] : undefined;
-        if (row === undefined || !Number.isSafeInteger(row.epoch) || !Number.isSafeInteger(row.v)) {
-          const failure = read.ok ? failed('the log head could not be read after a replayed batch') : read.error;
-          for (const pending of batch) pending.settle(err(failure));
+        const read = await readHead(ferret);
+        if (!read.ok || read.value === undefined) {
+          reject(read.ok ? failed('the log head could not be read after a replayed batch') : read.error);
           return;
         }
-        now.set(ferret, { epoch: row.epoch, seq: row.v });
+        now.set(ferret, read.value);
       }
     }
+    const outcomes: TailAppended[] = [];
+    for (const [index, { entry }] of batch.entries()) {
+      const head = now.get(entry.ferret) ?? (headOf(answer as MutationAnswer, heads.get(entry.ferret)) as TailVersion);
+      const inserted = answer?.statements[inserts[index] as number]?.changes;
+      if (!replay && inserted === 1) {
+        outcomes.push({ outcome: 'appended', head });
+        continue;
+      }
+      const recovered = await recoverEntry(entry, mutation.request.requestId, head);
+      if (!recovered.ok) {
+        reject(recovered.error);
+        return;
+      }
+      outcomes.push(recovered.value);
+    }
     batch.forEach((pending, index) => {
-      const head = headOf(answer, heads.get(pending.entry.ferret));
-      const inserted = answer.statements[inserts[index] ?? -1]?.changes;
-      if (answer.replayed || head === undefined || inserted === undefined)
-        pending.settle(ok({ outcome: 'replayed', head: now.get(pending.entry.ferret) as TailVersion }));
-      else pending.settle(ok({ outcome: inserted === 1 ? 'appended' : 'duplicate', head }));
+      pending.settle(ok(outcomes[index] as TailAppended));
     });
   };
 
@@ -310,6 +384,10 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
   };
 
   return {
+    head: async ferret => {
+      await flushNow();
+      return readHead(ferret);
+    },
     ensureFormat: ferret => {
       if (stopped) return Promise.resolve(false);
       const prior = flushNow();

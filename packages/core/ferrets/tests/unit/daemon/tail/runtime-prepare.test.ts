@@ -53,6 +53,7 @@ function rig(masker: Masker, ...rest: (TranslatorOutput | string | undefined)[])
     masker,
     ...(cursor === undefined ? {} : { cursor }),
     log: {
+      head: async () => ok({ epoch: 1, seq: entries.length }),
       append: async (entry: TailEntry): Promise<DbResult<TailAppended>> => {
         entries.push(entry);
         return ok({ outcome: 'appended', head: { epoch: 1, seq: entries.length } });

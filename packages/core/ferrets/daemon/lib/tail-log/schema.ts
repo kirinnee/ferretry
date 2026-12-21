@@ -34,10 +34,17 @@ export const TAIL_LOG_SCHEMA: readonly string[] = [
   "ALTER TABLE tail_log ADD COLUMN src_identity TEXT NOT NULL DEFAULT ''",
   'ALTER TABLE tail_log ADD COLUMN src_start INTEGER NOT NULL DEFAULT 0',
   'CREATE INDEX tail_log_place ON tail_log (ferret, src_identity, src_start)',
+  // Only unfinished insertions: a checkpoint removes them, and retention/format repair removes their row with them.
+  `CREATE TABLE tail_pending (
+     ferret TEXT NOT NULL, record_id TEXT NOT NULL, batch TEXT NOT NULL,
+     PRIMARY KEY (ferret, record_id)) WITHOUT ROWID`,
+  `CREATE TRIGGER tail_pending_delete AFTER DELETE ON tail_log BEGIN
+     DELETE FROM tail_pending WHERE ferret = OLD.ferret AND record_id = OLD.record_id;
+   END`,
 ];
 
 /** Earlier logs can hold missing or misordered rows, or rows without the row contract's fields (a place, pictures, notes), and must be replayed into a fresh epoch: no row of an older format is read. */
-export const TAIL_LOG_FORMAT = 3;
+export const TAIL_LOG_FORMAT = 4;
 
 /** Where a read of one page of one ferret's records goes: `(ferret, epoch, v > n) LIMIT 50`, by the unique index. */
 export const PAGE_RECORDS = 50;

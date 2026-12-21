@@ -32,7 +32,7 @@ import {
   TRANSLATOR_CURSOR_MAX,
   recordFieldsOf,
 } from '../../../contract/index.ts';
-import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
+import type { TailAppended, TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { SAVED_STATE_MAX } from '../tail-rows/read.ts';
 import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
@@ -41,8 +41,6 @@ import { DIGEST_PATTERN, type LineProof, PROOF_BYTES, lineProof } from './line-p
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
-/** The newest this many proofs a runtime has told are remembered, so a record read again is not told twice (see `told`). */
-const MAX_TOLD_PROOFS = 1024;
 const KEEP_EDGE = 4 * 1024;
 const SOURCE_UNREADABLE_TEXT = 'the end of the earlier transcript could not be read';
 const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -148,7 +146,7 @@ export interface TailRuntimeDeps<E> {
   /** Names the translator (`harness:x` or `format:y`): saved with every file read with it. */
   readonly reads?: string;
   readonly masker: Masker;
-  readonly log: Pick<TailLogWriter, 'append' | 'checkpoint'>;
+  readonly log: Pick<TailLogWriter, 'append' | 'checkpoint' | 'head'>;
   readonly channel: Pick<HarnessChannel, 'deliver'>;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   /** Transcript-byte resume point from the newest row; the checkpoint envelope includes every source's position. */
@@ -353,13 +351,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
    * entry, the reader string or the clock was lost.
    */
   let head: TailVersion = deps.head ?? { epoch: 0, seq: 0 };
-  /**
-   * Record ids whose send proof this runtime has told. A proof is told for a record the log HOLDS (appended, a duplicate of an earlier
-   * unfinished ingest, or a replayed batch) the first time an ingest that finishes carries it, so a refused checkpoint, a rebuilt
-   * runtime or a reply that timed out never lose one, and none is derived from a buffer that can overflow. A record read again by the
-   * same runtime is not told twice. A runtime that restarts may tell one a second time; the proof is true either way.
-   */
-  const told = new Set<string>();
+  let headUnknown = false;
   const newer = (a: TailVersion, b: TailVersion): boolean =>
     a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq);
   let checkpoint: Checkpoint = { version: 1, sources: {}, transcriptOffset: deps.resumeAt ?? 0 };
@@ -535,6 +527,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     signal: AbortSignal,
   ): Promise<Result<Ingested, IngestFailure>> => {
     if (signal.aborted) return timedOut();
+    // A write may have committed even though its reply/head read failed. Recover BEFORE choosing another gap anchor,
+    // including when this retry's translator returns no rows at all.
+    if (headUnknown) {
+      const current = await deps.log.head(deps.ferret);
+      if (!current.ok) return logFailure();
+      if (current.value !== undefined && newer(current.value, head)) head = current.value;
+      headUnknown = false;
+    }
     const source = input.input;
     const via = source.source;
     const key = source.source === 'transcript' ? transcriptKey(source.file) : via;
@@ -637,19 +637,15 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     )
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
-      // A send proof is told for a record the log HOLDS, once: what an earlier ingest stored and could not finish (a refused checkpoint,
-      // a deadline) is told by the retry that finds it a `duplicate`, and a replayed batch holds its rows too.
-      const proven = out.proofs.filter(proof => inLog.has(proof.recordId) && !told.has(proof.recordId));
-      for (const proof of proven) {
-        told.add(proof.recordId);
-        while (told.size > MAX_TOLD_PROOFS) told.delete(told.values().next().value as string);
-      }
+      // Only this append's insertions, or unfinished insertions recovered by the SAME batch, can tell a proof.
+      // The checkpoint consumes their durable pending marks; no bounded recent-proof cache decides this.
+      const proven = [...durableProofs.values()];
       for (const proof of proven) notify(proofListeners, proof);
       return ok({
         stored,
         duplicates,
         merged: merged.length,
-        gaps: out.gaps.length,
+        gaps: out.gaps.length + rewritten,
         proofs: proven.length,
         changed,
         cursor: out.cursor,
@@ -702,20 +698,50 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const written = await Promise.allSettled(entries.map(async entry => deps.log.append(entry, group)));
     // The head the log answered is taken before anything else, even when this ingest is over: a row that was stored moved it.
     // A replayed batch answers the head too (READ, never older than its rows), so an incident can never anchor on a stale one.
-    const inLog = new Set<string>();
+    const durableProofs = new Map<string, SendProof>();
+    const changedRows: TailEntry[] = [];
+    const accept = (answer: TailAppended, entry: TailEntry): void => {
+      if (newer(answer.head, head)) head = answer.head;
+      const sent =
+        answer.outcome === 'replayed'
+          ? answer.sent
+          : answer.outcome === 'appended'
+            ? (JSON.parse(entry.body) as UnifiedRecord).sent
+            : undefined;
+      if (sent !== undefined) durableProofs.set(entry.recordId, { ...sent, recordId: entry.recordId });
+      if ('changed' in answer && answer.changed === true) changedRows.push(entry);
+    };
+    headUnknown = written.some(write => write.status !== 'fulfilled' || !write.value.ok);
     written.forEach((write, index) => {
-      if (write.status !== 'fulfilled' || !write.value.ok) return;
-      if (newer(write.value.value.head, head)) head = write.value.value.head;
-      inLog.add((entries[index] as TailEntry).recordId);
+      if (write.status === 'fulfilled' && write.value.ok) accept(write.value.value, entries[index] as TailEntry);
     });
     // The signal is this ingest's token. Late completions cannot checkpoint or publish state/proofs.
     if (signal.aborted) return timedOut();
     for (const write of written) {
-      if (write.status === 'rejected') return logFailure();
-      const result = write.value;
-      if (!result.ok && result.error.kind !== 'conflict') return logFailure();
-      if (result.ok && result.value.outcome === 'appended') stored += 1;
+      if (write.status === 'rejected' || !write.value.ok) return logFailure();
+      if (write.value.value.outcome === 'appended') stored += 1;
       else duplicates += 1;
+    }
+    let rewritten = 0;
+    if (changedRows.length > 0) {
+      // Stable record ids keep their first immutable body. Announce discarded changed content with ONE stable gap,
+      // even if saving this checkpoint fails and the changed batch is offered again.
+      const record = gapRecord(
+        { reason: 'source-rotated' },
+        JSON.stringify([key, 'rewritten', changedRows.map(entry => [entry.recordId, entry.body])]),
+      );
+      const entry = entryOf(record);
+      const answer = await deps.log.append(entry, group);
+      if (!answer.ok) {
+        headUnknown = true;
+        return logFailure();
+      }
+      accept(answer.value, entry);
+      if (signal.aborted) return timedOut();
+      if (answer.value.outcome === 'appended') stored += 1;
+      else duplicates += 1;
+      masked.push(record);
+      rewritten = 1;
     }
     // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
     // An input that asks to be durable is the exception: it is saved before it is answered.

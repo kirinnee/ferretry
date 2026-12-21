@@ -48,6 +48,7 @@ const rig = (...outputs: TranslatorOutput[]) => {
     checkpointGate?: Promise<void>;
   } = {};
   const log = {
+    head: async () => ok({ epoch: 1, seq: entries.length }),
     append: async (entry: TailEntry) => {
       attempts.push(entry);
       await control.gate;

@@ -74,7 +74,9 @@ const fakeLog = () => {
   const fail: DbFailure[] = [];
   const hold: { gate?: Promise<void>; checkpoint?: Promise<void>; failCheckpoint?: boolean } = {};
   const checkpoints: TailCheckpoint[] = [];
+  const pending = new Set<string>();
   return {
+    head: async () => ok({ epoch: 1, seq: entries.length }),
     entries,
     fail,
     checkpoints,
@@ -89,6 +91,7 @@ const fakeLog = () => {
           sourceOffset: saved.sourceOffset,
           view: { registers: saved.registers, cursors: saved.cursors },
         };
+      for (const record of saved.records) pending.delete(record.recordId);
       return ok(undefined);
     },
     hold,
@@ -97,7 +100,12 @@ const fakeLog = () => {
       const failure = fail.shift();
       if (failure !== undefined) return err(failure);
       const known = entries.some(e => e.recordId === entry.recordId);
-      if (!known) entries.push(entry);
+      if (!known) {
+        entries.push(entry);
+        pending.add(entry.recordId);
+      }
+      if (known && pending.has(entry.recordId))
+        return ok({ outcome: 'replayed', head: { epoch: 1, seq: entries.length }, sent: JSON.parse(entry.body).sent });
       return ok({ outcome: known ? 'duplicate' : 'appended', head: { epoch: 1, seq: entries.length } });
     },
   };
@@ -252,8 +260,7 @@ describe('ingest: translate → mask → log', () => {
     expect(first).toMatchObject({ ok: true, value: { stored: 1, proofs: 1 } });
     expect(second).toMatchObject({ ok: true, value: { proofs: 0 } });
     expect(heard).toEqual([proof]);
-    // A runtime that forgot the record (a new one over the same log) offers it again: the log answers `duplicate`. The proof is true
-    // (the row is there) and the runtime cannot know whether the old one was heard, so it is told again rather than lost (train 17 round 6).
+    // A completed checkpoint consumed the insertion: even a rebuilt runtime cannot tell it a second time.
     const rebuilt = createTailRuntime<string>({
       ferret,
       boot: 'second',
@@ -267,9 +274,9 @@ describe('ingest: translate → mask → log', () => {
     rebuilt.onProof(p => late.push(p));
     expect(await rebuilt.ingest(protocol('e'))).toMatchObject({
       ok: true,
-      value: { stored: 0, duplicates: 1, proofs: 1 },
+      value: { stored: 0, duplicates: 1, proofs: 0 },
     });
-    expect(late).toEqual([proof]);
+    expect(late).toEqual([]);
   });
 
   test('a proof owed by an ingest that appended but did not finish is told once, by the retry that finds the record a duplicate', async () => {
@@ -311,15 +318,15 @@ describe('ingest: translate → mask → log', () => {
     expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 1 } });
   });
 
-  test('an existing receipt conflict means the same record ids are durable; checkpointing may proceed', async () => {
+  test('a raw receipt conflict cannot checkpoint without a resolved log outcome', async () => {
     const same = out({ records: [rec('a')] });
     const { runtime, log } = rig(scripted(same, same));
     log.fail.push({ kind: 'conflict' } as DbFailure);
 
-    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 1 } });
-    // The conflict's receipt already proves durability of these ids.
-    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 0 } });
-    expect(log.entries).toHaveLength(0);
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: false });
+    expect(log.checkpoints).toHaveLength(0);
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 1 } });
+    expect(log.entries).toHaveLength(1);
   });
 
   test('row offsets remain transcript bytes while protocol and pane count separately', async () => {

@@ -16,9 +16,15 @@ const subject = (output: (input: TranslatorInput<never>) => Partial<TranslatorOu
   const db = sqliteDouble();
   const time = clock();
   /** The next `n` batches that carry a row are COMMITTED, and then their reply is lost (a timeout): the writer retries, and is told `replayed`. */
-  const lose = { replies: 0, checkpoints: 0 };
+  const lose = { replies: 0, checkpoints: 0, heads: 0 };
   const lossy = {
-    read: db.read,
+    read: (async (sql, params) => {
+      if (lose.heads > 0 && sql.startsWith('SELECT epoch, v')) {
+        lose.heads -= 1;
+        return err({ kind: 'timeout' });
+      }
+      return db.read(sql, params);
+    }) as typeof db.read,
     mutate: async (mutation: Mutation): Promise<DbResult<MutationAnswer>> => {
       const answer = await db.mutate(mutation);
       if (
@@ -39,6 +45,7 @@ const subject = (output: (input: TranslatorInput<never>) => Partial<TranslatorOu
     limits: { events: 1, bytes: 1 << 20, delayMs: 100 },
   });
   const log = {
+    head: writer.head,
     append: writer.append,
     checkpoint: async (saved: Parameters<typeof writer.checkpoint>[0]) => {
       if (lose.checkpoints <= 0) return writer.checkpoint(saved);
@@ -146,4 +153,71 @@ test('two give-up gaps of the translator on clean session switches (A to B to C,
   expect(said).toHaveLength(2);
   expect(new Set(said).size).toBe(2);
   rig.db.raw.close();
+});
+
+test('a refused checkpoint followed by a conflicting receipt still tells the durable proof', async () => {
+  let text = 'say 1';
+  const rig = subject(() => ({ records: [{ ...user(1), text }], proofs: [proofOf(1)] }));
+  const runtime = createTailRuntime<never>(rig.deps);
+  const heard: SendProof[] = [];
+  runtime.onProof(proof => heard.push(proof));
+  const input = { input: { source: 'protocol' as const, events: [] } };
+  rig.lose.checkpoints = 1;
+  try {
+    expect((await runtime.ingest(input)).ok).toBe(false);
+    expect(ids(rig, 'u')).toEqual(['u1']);
+    expect(heard).toEqual([]);
+    text = 'say it again';
+    const retried = await runtime.ingest(input);
+    expect(ids(rig, 'u')).toEqual(['u1']);
+    expect(retried).toMatchObject({ ok: true, value: { stored: 1, duplicates: 1, gaps: 1 } });
+    expect(ids(rig, 'gap:')).toHaveLength(1);
+    expect(heard).toEqual([proofOf(1)]);
+  } finally {
+    rig.db.raw.close();
+  }
+});
+
+test('re-reading a durable row after it is evicted from both runtime caches does not tell the proof twice', async () => {
+  let rows = [0];
+  const rig = subject(() => ({ records: rows.map(user), proofs: rows.map(proofOf) }));
+  const runtime = createTailRuntime<never>(rig.deps);
+  const heard: SendProof[] = [];
+  runtime.onProof(proof => heard.push(proof));
+  const input = { input: { source: 'protocol' as const, events: [] } };
+  try {
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    for (let start = 1; start <= 4096; start += 256) {
+      rows = Array.from({ length: 256 }, (_, n) => start + n);
+      expect((await runtime.ingest(input)).ok).toBe(true);
+    }
+    rows = [0];
+    const retried = await runtime.ingest(input);
+    expect(retried).toMatchObject({ ok: true, value: { stored: 0, duplicates: 1 } });
+    expect(ids(rig, 'u')).toHaveLength(4097);
+    expect(heard.filter(proof => proof.recordId === 'u0')).toHaveLength(1);
+  } finally {
+    rig.db.raw.close();
+  }
+});
+
+test('a refused replay head read cannot hide the next fresh session gap', async () => {
+  let gap = true;
+  const rig = subject(() => ({ gaps: gap ? [{ reason: 'too-large' as const }] : [] }));
+  const runtime = createTailRuntime<never>(rig.deps);
+  const fresh = (reader: string) => ({ input: { source: 'protocol' as const, events: [], reader }, cursor: '' });
+  try {
+    rig.lose.replies = 1;
+    rig.lose.heads = 1;
+    expect((await runtime.ingest(fresh('session-B'))).ok).toBe(false);
+    expect(ids(rig, 'gap:')).toHaveLength(1);
+    gap = false;
+    expect((await runtime.ingest(fresh('session-B'))).ok).toBe(true);
+    gap = true;
+    expect((await runtime.ingest(fresh('session-C'))).ok).toBe(true);
+    expect(runtime.reader('protocol')).toBe('session-C');
+    expect(ids(rig, 'gap:')).toHaveLength(2);
+  } finally {
+    rig.db.raw.close();
+  }
 });

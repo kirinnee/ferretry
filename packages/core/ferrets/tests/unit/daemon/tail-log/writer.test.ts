@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { SELF_CALLER } from '@ferretry/kernel/worker-db';
 import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
 import { BATCH_LIMITS, batchOf, createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
 import { MAX_BODY_BYTES } from '../../../../daemon/lib/tail-log/schema.ts';
@@ -215,7 +214,7 @@ describe('a batch is written whole or not at all', () => {
     expect(db.posted).toHaveLength(1);
   });
 
-  test('the same records sent again with other offsets or sizes are a conflict: the whole batch fails, with no retry and nothing stored twice', async () => {
+  test('a conflicting receipt recovers unfinished insertions and the current head without storing twice', async () => {
     const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
     await Promise.all([writer.append(entry({ n: 1 })), writer.append(entry({ n: 2 }))]);
     // Same ids, so the same request id; another source offset, so another digest. The kernel's own `mutate` refuses it.
@@ -223,11 +222,10 @@ describe('a batch is written whole or not at all', () => {
       writer.append(entry({ n: 1, sourceOffset: 7 })),
       writer.append(entry({ n: 2 })),
     ]);
-    const failure = {
-      ok: false as const,
-      error: { kind: 'conflict' as const, caller: SELF_CALLER, requestId: expect.any(String) as unknown as string },
-    };
-    expect(results).toEqual([failure, failure]);
+    expect(results).toEqual([
+      { ok: true, value: { outcome: 'replayed', head: { epoch: 1, seq: 2 } } },
+      { ok: true, value: { outcome: 'replayed', head: { epoch: 1, seq: 2 } } },
+    ]);
     expect(db.posted).toHaveLength(2);
     expect(logRows(db)).toHaveLength(2);
     expect(db.raw.query('SELECT src_offset FROM tail_log ORDER BY v').all()).toEqual([
