@@ -1875,6 +1875,8 @@ Copy to another machine…** does the same from the other end. Either way a pers
 name — each row says where that machine's configuration uses it, and whether the receiving machine
 already holds one (it is **kept**: a copy only adds, never replaces) — and the sending machine asks for a
 **passkey for that copy**.
+
+**Today a copy to another machine works only through the API** (`POST /v1/secrets/imports`, `POST /v1/secrets/exports/:importId`, `POST /v1/secrets/imports/:importId`): 5.0 has no "Copy to another machine…" panel and no `fy` verb for it yet. A panel and a verb are a named follow-up, not a promise; read the panel and "Copy secrets from…" wording in this section as the design.
 Secrets never travel as a side effect of copying configuration. The one exception is the keys of the **API-key
 logins** being cloned, which are named in the preview and follow in the same sealed copy — see
 [Sign-ins are not copied; API keys are](#sign-ins-are-not-copied-api-keys-are).
