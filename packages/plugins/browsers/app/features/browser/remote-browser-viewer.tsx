@@ -18,6 +18,7 @@ import type {
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { useDocumentVisible } from '@ferretry/app/ui';
 import { type BrowserDaemon, type BrowserSessionScope, sameBrowserDaemon } from '../../lib/scope.ts';
+import { type LanePicture, PictureLane } from '../../lib/picture-lane.ts';
 import { KEYBOARD_CAPTURE_ATTRIBUTE } from '@ferretry/app/ui';
 import {
   decodeRemoteBrowserFrame,
@@ -87,6 +88,8 @@ export interface RemoteBrowserViewerProps {
   readonly socketFactory?: RemoteBrowserSocketFactory;
   readonly createObjectUrl?: (frame: Blob) => string;
   readonly revokeObjectUrl?: (url: string) => void;
+  /** Has a picture drawn at another scale ready to show at once (see `defaultPreloadFrame`). Resolves when it can; a failure shows the picture anyway. */
+  readonly preloadFrame?: (url: string, scale: number) => Promise<void>;
   readonly measureFrame?: () => RemoteFrameRect | null;
   /** Lets the host attribute the page's last actor without this owning HTTP. */
   readonly onHumanActivity?: (kind: RemoteHumanActivity) => void;
@@ -120,6 +123,19 @@ const insertTextChunks = (text: string): readonly string[] => {
 };
 const defaultCreateObjectUrl = (frame: Blob): string => URL.createObjectURL(frame);
 const defaultRevokeObjectUrl = (url: string): void => URL.revokeObjectURL(url);
+/**
+ * Decodes a picture whose scale differs from the one on screen BEFORE it replaces it. An image whose `srcset` changes density while its
+ * new bytes are still loading is drawn with the OLD bytes at the NEW density, half its size (or twice it) for a moment: the whole box
+ * jumps. Once the new picture is in the browser's list of available images the swap of `src` and `srcset` completes in the same
+ * task, so the box is the CSS size before and after, and never anything else in between.
+ */
+const defaultPreloadFrame = async (url: string, scale: number): Promise<void> => {
+  if (typeof Image === 'undefined') return;
+  const probe = new Image();
+  probe.srcset = `${url} ${String(scale)}x`;
+  probe.src = url;
+  if (typeof probe.decode === 'function') await probe.decode();
+};
 
 const activePageId = (status: BrowserStatus | null): string | undefined =>
   status !== null && status.state === 'running' && 'activePageId' in status ? status.activePageId : undefined;
@@ -141,6 +157,12 @@ const sameViewerTransport = (left: ViewerTransport, right: ViewerTransport): boo
   left.sessionId === right.sessionId &&
   sameBrowserDaemon(left.connection, right.connection);
 
+/** A picture that arrived over the socket: which page it is of and which screen (page and transport) the viewer was on. */
+interface Arrived extends LanePicture {
+  readonly pageId: string;
+  readonly screen: number;
+}
+
 /**
  * Renders only the latest JPEG frame. The daemon already coalesces frames; this
  * extra replacement prevents a slow React paint from turning the PWA into an
@@ -160,6 +182,7 @@ export function RemoteBrowserViewer({
   socketFactory: injectedSocketFactory,
   createObjectUrl = defaultCreateObjectUrl,
   revokeObjectUrl = defaultRevokeObjectUrl,
+  preloadFrame = defaultPreloadFrame,
   measureFrame,
   onHumanActivity,
   onTouchInputFocus,
@@ -168,6 +191,16 @@ export function RemoteBrowserViewer({
 }: RemoteBrowserViewerProps) {
   const [displayState, setDisplayState] = useState<RemoteBrowserDisplayState>('idle');
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
+  // The scale the CURRENT picture was drawn at, kept with it: both change in one render, so the picture is never shown at a size that belongs to another.
+  const [frameScale, setFrameScale] = useState(1);
+  /** The scale and arrival number of the picture on screen, and the number of the newest picture to have arrived (see `PictureLane`). */
+  const shownScaleRef = useRef(1);
+  const shownArrivalRef = useRef(0);
+  const arrivalRef = useRef(0);
+  /** Moves whenever the page or the transport the screen speaks for changes: a picture that arrived before that is of another screen. */
+  const screenRef = useRef(0);
+  /** Ends every picture still waiting to be decoded or shown (the lane of the attached socket, if any). */
+  const dropPendingRef = useRef<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [frameRevision, setFrameRevision] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -236,6 +269,7 @@ export function RemoteBrowserViewer({
     setError(null);
     setConfirmable(false);
     paintedPageRef.current = undefined;
+    screenRef.current += 1;
   } else if (renderedPageId !== currentPageId) {
     // A status commit naming page B must never retain page A's already-painted
     // pixels. Doing this during render prevents that stale frame from reaching
@@ -244,6 +278,7 @@ export function RemoteBrowserViewer({
     setFrameUrl(null);
     setFrameRevision(0);
     paintedPageRef.current = undefined;
+    screenRef.current += 1;
   }
   // Read by the socket listeners: a message, close or error that a superseded
   // transport delivers between this render and its own teardown must not be
@@ -415,6 +450,8 @@ export function RemoteBrowserViewer({
     if (previousUrlRef.current !== null) revokeObjectUrl(previousUrlRef.current);
     previousUrlRef.current = null;
     previousPageRef.current = currentPageId;
+    // A picture still being decoded for the old page must not draw under the new one, nor bind input to the old page.
+    dropPendingRef.current?.();
     pressedKeysRef.current.clear();
     pressedPointersRef.current.clear();
     clickRunRef.current = null;
@@ -442,6 +479,34 @@ export function RemoteBrowserViewer({
     setDisplayState('connecting');
     setError(retry > 0 ? 'Retrying remote display…' : null);
 
+    // Pictures reach the screen through ONE lane per socket: at most one decode and one waiting picture, whatever the scale. A page switch,
+    // this socket closing, a reconnect and an unmount all end what is pending (`drop`), and what finishes later is given up.
+    const lane = new PictureLane<Arrived>({
+      preload: preloadFrame,
+      release: revokeObjectUrl,
+      onScreen: () => ({ scale: shownScaleRef.current, arrival: shownArrivalRef.current }),
+      current: picture =>
+        !superseded() && picture.screen === screenRef.current && picture.pageId === activePageRef.current,
+      show: picture => {
+        const previousUrl = previousUrlRef.current;
+        previousUrlRef.current = picture.url;
+        previousPageRef.current = picture.pageId;
+        // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
+        arrivedFramesRef.current.set(picture.url, picture.pageId);
+        shownScaleRef.current = picture.scale;
+        shownArrivalRef.current = picture.arrival;
+        setFrameUrl(picture.url);
+        setFrameScale(picture.scale);
+        if (previousUrl !== null) {
+          arrivedFramesRef.current.delete(previousUrl);
+          revokeObjectUrl(previousUrl);
+        }
+        setFrameRevision(value => value + 1);
+        setDisplayState('live');
+        setError(null);
+      },
+    });
+    dropPendingRef.current = () => lane.drop();
     socket.addEventListener('open', () => {
       if (!superseded()) {
         confirmationRef.current = false;
@@ -459,26 +524,22 @@ export function RemoteBrowserViewer({
       const livePageId = activePageRef.current;
       // A frame is only truthful for the daemon's currently active page.
       if (frame.pageId !== livePageId) return;
-      const nextUrl = createObjectUrl(new Blob([frame.jpegBytes], { type: 'image/jpeg' }));
-      const previousUrl = previousUrlRef.current;
-      previousUrlRef.current = nextUrl;
-      previousPageRef.current = livePageId;
-      // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
-      arrivedFramesRef.current.set(nextUrl, frame.pageId);
-      setFrameUrl(nextUrl);
-      if (previousUrl !== null) {
-        arrivedFramesRef.current.delete(previousUrl);
-        revokeObjectUrl(previousUrl);
-      }
-      setFrameRevision(value => value + 1);
-      setDisplayState('live');
-      setError(null);
+      arrivalRef.current += 1;
+      lane.offer({
+        url: createObjectUrl(new Blob([frame.jpegBytes], { type: 'image/jpeg' })),
+        scale: frame.scale,
+        arrival: arrivalRef.current,
+        pageId: frame.pageId,
+        screen: screenRef.current,
+      });
     });
     socket.addEventListener('error', () => {
       if (!superseded()) setError('The authenticated remote display connection failed.');
     });
     socket.addEventListener('close', event => {
       if (superseded()) return;
+      // A picture that was still being decoded when the stream ended must not mark it live again, or clear the reason it ended.
+      lane.drop();
       confirmationRef.current = false;
       setConfirming(false);
       setDisplayState('disconnected');
@@ -503,6 +564,8 @@ export function RemoteBrowserViewer({
     });
     return () => {
       disposed = true;
+      lane.drop();
+      if (dropPendingRef.current !== null && socketRef.current === socket) dropPendingRef.current = null;
       if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
       if (socket.readyState === 1) releasePressedKeys();
       pressedPointersRef.current.clear();
@@ -511,6 +574,7 @@ export function RemoteBrowserViewer({
     };
   }, [
     createObjectUrl,
+    preloadFrame,
     documentVisible,
     isActive,
     reconnectAfterMs,
@@ -698,6 +762,8 @@ export function RemoteBrowserViewer({
           <img
             ref={imageRef}
             src={frameUrl}
+            // A picture drawn sharper than 1 is described as such, so its own size is its CSS size at once, with the frame, never a render later.
+            srcSet={frameScale === 1 ? undefined : `${frameUrl} ${String(frameScale)}x`}
             alt="Live remote browser frame"
             onLoad={event => {
               // The frame is on screen now, not when it arrived: only from here does input name its page.

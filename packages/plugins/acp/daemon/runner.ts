@@ -931,9 +931,12 @@ export class AcpRunner implements Runner, AcpApi {
   async observe(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneObservation | undefined> {
     const live = this.#byHandle.get(handle);
     if (live === undefined || (ferret !== undefined && live.ferret !== ferret)) return undefined;
-    return await this.deps.redaction.read(scope =>
-      observationOf(live.view, live.held, text => scope.text(live.scrub.text(text))),
-    );
+    return await this.deps.redaction.read(scope => ({
+      ...observationOf(live.view, live.held, text => scope.text(live.scrub.text(text))),
+      ...(!live.starting && !live.replaying
+        ? { queueEmpty: live.queue.length === 0 && live.sending === undefined }
+        : {}),
+    }));
   }
 
   /**

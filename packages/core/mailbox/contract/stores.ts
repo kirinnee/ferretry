@@ -78,6 +78,12 @@ export interface SendNoticeOwed {
 }
 
 export interface SendRecord {
+  /** The one transport owner. Absent means Mailbox; only Tail may hand a never-called send back to Mailbox. */
+  readonly owner?: 'mailbox' | 'tail' | undefined;
+  /** A person's explicit retry is a new send; the old id remains uncertain and is never revived. */
+  readonly retryOf?: string | undefined;
+  /** Exact other names of consumed evidence, retained when the cohort returns to ordinary matching. */
+  readonly evidenceAliases?: readonly string[] | undefined;
   /** Passive inbox receipt: never eligible for a harness act, queue, tracker retry or Enter. */
   readonly passive?: true | undefined;
   /** Passive inbox ids carried by this independently requested turn; acceptance consumes them atomically. */
@@ -91,6 +97,8 @@ export interface SendRecord {
   readonly acceptedTurn: number;
   readonly path: SendPath;
   readonly message: string;
+  /** Positive proof that this row's message is complete. Absent on legacy rows and clipped previews. */
+  readonly messageComplete?: true | undefined;
   readonly matchText?: string | undefined;
   /**
    * The earliest instant a transcript input may count as proof this send was delivered, with NO clock-skew slack. Written
@@ -192,6 +200,8 @@ export interface SendRecord {
 export type SendSettlement = Partial<
   Pick<
     SendRecord,
+    | 'owner'
+    | 'evidenceAliases'
     | 'fate'
     | 'acceptedAt'
     | 'fateAt'
@@ -263,8 +273,14 @@ export interface SendLedger {
    * Appends a new snapshot of an existing send with `patch` applied — a proven fate, a re-attempt, an
    * extended deadline. A field set to `undefined` is cleared. A withdrawn send is never settled, and a
    * cancelled one only by proof it was delivered before the cancel.
+   * With `expected`, a changed attempt returns its current snapshot without appending.
    */
-  settle(id: SessionId, sendId: string, patch: SendSettlement): Promise<SendRecord | undefined>;
+  settle(
+    id: SessionId,
+    sendId: string,
+    patch: SendSettlement,
+    expected?: Pick<SendRecord, 'attempt' | 'attemptAt'>,
+  ): Promise<SendRecord | undefined>;
 }
 
 /**
