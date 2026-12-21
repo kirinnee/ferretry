@@ -60,6 +60,7 @@ import {
   failedTargets,
   hasEpisode,
   hasFailed,
+  learnReset,
   markExhausted,
   readMoveLaunch,
   retryableMoveRefusal,
@@ -587,13 +588,15 @@ export class WardenAutoMoveService {
   private async guarded(
     subject: AutoMoveSubject,
     config: WardenConfig,
-    memory: AutoMoveMemory,
+    incoming: AutoMoveMemory,
     nowMs: number,
     wave?: Wave,
   ): Promise<Considered> {
+    // The one place an episode learns its reset time: before ANY guard below (owner hold, cap, pause, approval) can return.
+    const memory = learnReset(incoming, subject);
     try {
       // Moved since the fleet was read — by the other path, or by a person: this episode is over.
-      if ((await this.ports.agentOf(subject.id)) !== subject.agent) return { memory, moved: false };
+      if ((await this.ports.agentOf(subject.id)) !== subject.agent) return { memory: incoming, moved: false };
       const observed = observeStay(memory, subject.id, subject.agent, nowMs);
       const resolved = await this.resolveApproval(observed, subject.id, subject.agent);
       if (resolved === undefined)
@@ -692,8 +695,8 @@ export class WardenAutoMoveService {
         : undefined;
     // This sign-in's end was already dealt with (moved, or the move is being redone below): nothing twice.
     if (endedKey !== undefined && memory.ends?.[endedKey]?.phase === 'done') return { memory, moved: false };
-    // A move that failed, or jobs that outlived being stopped, will not go better on the next sweep: the owner was
-    // told, and this episode is theirs now.
+    // A refused or failed try waits out its own pause (a retryable one is tried again afterwards, the next login first),
+    // and jobs that outlived being stopped wait for the owner: nothing is tried again before then.
     if (retryPending(memory, subject, nowMs)) return { memory, moved: false };
     const held = sessionMemory(memory, subject.id).held;
     if (STICKY_REASONS.some(reason => held === autoMoveHoldKey(subject, reason))) return { memory, moved: false };

@@ -82,6 +82,19 @@ export const episodeKeyOf = (memory: AutoMoveMemory, subject: AutoMoveSubject): 
 export const hasEpisode = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
   episodeOf(memory, subject) !== undefined;
 
+/**
+ * The episode learns its reset time the moment a sweep sees it, BEFORE any guard (an owner's open card, the hourly cap,
+ * a pause) can return for the ferret: a record that began without one keeps the first it sees, so a DIFFERENT later reset
+ * is told apart whatever held the ferret in between. A ferret with no record of this episode has nothing to learn into.
+ */
+export function learnReset(memory: AutoMoveMemory, subject: AutoMoveSubject): AutoMoveMemory {
+  if (subject.trigger === 'login_ended') return memory;
+  const same = episodeOf(memory, subject);
+  if (same === undefined) return memory;
+  const learned = withReset(same, subject);
+  return learned === same ? memory : withSession(memory, subject.id, entry => ({ ...entry, failedMoves: learned }));
+}
+
 /** The logins (their credential ids) a move off this login failed onto in this episode, the oldest failure first. */
 export function failedTargets(memory: AutoMoveMemory, subject: AutoMoveSubject): readonly string[] {
   return episodeOf(memory, subject)?.logins ?? [];

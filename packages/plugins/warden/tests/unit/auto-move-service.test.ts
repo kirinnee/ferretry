@@ -3075,6 +3075,38 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(it_.recorded.notices).have.length(2);
   });
 
+  it('saves the first learned reset even while an owner input card holds the ferret, so a different later reset is told afresh', async () => {
+    let alone = false;
+    let open = false;
+    const lonely = facts({
+      runtimes: [runtime('claude-a')],
+      credentials: [credential('claude-a-login', { allowAutoMove: true })],
+      tools: [tool('claude', true)],
+    });
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), {
+      facts: async () => (alone ? lonely : three()),
+      holdNow: () => (open ? 'it has an input card open' : undefined),
+    });
+    // The limit gave no reset time: both targets fail and the owner hears of it once.
+    await it_.sweepAt(undefined);
+    await it_.sweepAt(undefined, NOW + 20 * MINUTE);
+    should(it_.recorded.notices).have.length(1);
+    alone = true;
+
+    // Reset A becomes known while the owner's input card holds the ferret: the early return must still save it.
+    open = true;
+    await it_.sweepAt(NOW + 5 * HOUR, NOW + 3 * HOUR);
+    should(it_.ledger().sessions.s1?.failedMoves?.reset).equal(NOW + 5 * HOUR);
+
+    // The hold is released on a DIFFERENT reset B with no target ready: that is a different limit, told afresh.
+    open = false;
+    await it_.sweepAt(NOW + 9 * HOUR, NOW + 6 * HOUR);
+    await it_.sweepAt(NOW + 9 * HOUR, NOW + 7 * HOUR);
+    await it_.sweepAt(NOW + 9 * HOUR, NOW + 8 * HOUR);
+    should(it_.recorded.notices).have.length(2);
+    should(new Set(it_.recorded.leads.map(request => request.causeKey)).size).equal(2);
+  });
+
   it('reports a failed try to the lead only once no login is left, one report an episode', async () => {
     const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
     await it_.sweep();
