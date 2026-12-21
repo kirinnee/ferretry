@@ -83,12 +83,13 @@ const PARTLY = 'the page could not be written to cleanly: part of it may have be
 const LEASE = 'another sign-in on this browser profile kept its turn too long';
 const FAILED = 'the machine could not finish in its own window';
 
-const stop = (step: string, why: string, typed = false, picture?: string): BrowserChangeStop => ({
+const stop = (step: string, why: string, typed = false, picture?: string, noForm = false): BrowserChangeStop => ({
   status: 'stopped',
   step,
   why,
   typed,
   ...(picture === undefined ? {} : { picture }),
+  ...(noForm ? { noForm: true as const } : {}),
 });
 
 /** A `https` address on exactly this host, or nothing. */
@@ -166,9 +167,10 @@ async function stoppedAt(
   step: string,
   why: string,
   typed = false,
+  noForm = false,
 ) {
   const picture = snapshot === undefined ? undefined : await page.picture(snapshot).catch(() => undefined);
-  return stop(step, why, typed, picture);
+  return stop(step, why, typed, picture, noForm);
 }
 
 /**
@@ -182,13 +184,32 @@ export async function machineChange(
     readonly profile: string;
     readonly host: string;
     readonly url: string;
+    /** Tried only when `url` shows no change form. */
+    readonly fallback?: string;
     readonly values: BrowserChangeValues;
   },
+): Promise<BrowserChangeAnswer> {
+  const first = await changeAt(ports, ask, ask.url);
+  if (first.status === 'stopped' && first.noForm === true && ask.fallback !== undefined)
+    return await changeAt(ports, ask, ask.fallback);
+  return first;
+}
+
+/** One window on one candidate page. */
+async function changeAt(
+  ports: MachineChangePorts,
+  ask: {
+    readonly ferret: FerretId | string;
+    readonly profile: string;
+    readonly host: string;
+    readonly values: BrowserChangeValues;
+  },
+  url: string,
 ): Promise<BrowserChangeAnswer> {
   const { host, values } = ask;
   const answer = await inWindow<{ readonly status: 'submitted' }>(
     ports,
-    { ...ask, ferret: ask.ferret },
+    { ...ask, url, ferret: ask.ferret },
     false,
     async page => {
       const snapshot = await settled(
@@ -196,10 +217,11 @@ export async function machineChange(
         page,
         facts => facts.host !== host.toLowerCase() || facts.change !== undefined,
       );
-      if (snapshot === undefined) return await stoppedAt(page, undefined, 'unknown', NO_FORM);
-      if (snapshot.facts.host !== host.toLowerCase()) return await stoppedAt(page, snapshot, 'host', MOVED);
+      if (snapshot === undefined) return await stoppedAt(page, undefined, 'unknown', NO_FORM, false, true);
+      if (snapshot.facts.host !== host.toLowerCase())
+        return await stoppedAt(page, snapshot, 'host', MOVED, false, true);
       const form = snapshot.facts.change;
-      if (form?.kind !== 'form') return await stoppedAt(page, snapshot, 'unknown', NO_FORM);
+      if (form?.kind !== 'form') return await stoppedAt(page, snapshot, 'unknown', NO_FORM, false, true);
       if (form.limits?.unreadable === true) return await stoppedAt(page, snapshot, 'password', UNREADABLE);
       const current = form.current === undefined ? undefined : await values.current().catch(() => undefined);
       if (form.current !== undefined && current === undefined)

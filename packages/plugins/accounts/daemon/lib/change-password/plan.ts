@@ -58,28 +58,26 @@ export function boundTo(url: string | undefined, host: string): string | undefin
   }
 }
 
-export type Located =
-  | { readonly ok: true; readonly url: string; readonly via: 'well-known' | 'recorded' }
-  | { readonly ok: false; readonly why: string };
+export interface Located {
+  /** The site's `/.well-known/change-password`: a browser follows it to the real page, and the machine reads that page. */
+  readonly url: string;
+  /** The address the owner recorded, tried only when the first shows no change form. */
+  readonly fallback?: string;
+}
 
 /**
- * Where the change page is: the site's `/.well-known/change-password` when it has one, else the address the owner recorded for the
- * account, else nothing, and the answer says what to do. Whatever either gives must still be an https page of THIS host.
+ * Where the change page is: the site's `/.well-known/change-password` first (the machine's own window follows it, so the daemon fetches
+ * no site itself), then the address the owner recorded for the account when that page is no change form. Each must be an https page of
+ * THIS host. There is no third choice: a site with neither is stopped with the sentence below, and the owner records the page.
  */
-export async function locate(
-  host: string,
-  recorded: string | undefined,
-  probe: (host: string) => Promise<string | undefined>,
-): Promise<Located> {
-  const found = boundTo(await probe(host).catch(() => undefined), host);
-  if (found !== undefined) return { ok: true, url: found, via: 'well-known' };
+export function locate(host: string, recorded: string | undefined): Located {
   const own = boundTo(recorded, host);
-  if (own !== undefined) return { ok: true, url: own, via: 'recorded' };
-  return {
-    ok: false,
-    why: `${host} publishes no ${WELL_KNOWN_CHANGE} and no change page is recorded for this account. Nothing was typed. The owner can record it with fy account password change-url.`,
-  };
+  return { url: `https://${host}${WELL_KNOWN_CHANGE}`, ...(own === undefined ? {} : { fallback: own }) };
 }
+
+/** What a stop at the well-known page says when the owner recorded no other page. */
+export const noPageWords = (host: string): string =>
+  `${host} publishes no ${WELL_KNOWN_CHANGE} the machine can read as a change form, and no change page is recorded for this account. Nothing was typed. The owner can record it with fy account password change-url.`;
 
 /**
  * What the site's own box allows, as the generator's request. `undefined`: the rules could not be read whole, so nothing may be made

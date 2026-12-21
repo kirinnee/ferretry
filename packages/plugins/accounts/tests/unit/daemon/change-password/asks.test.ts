@@ -36,7 +36,7 @@ describe("a password change's ask", () => {
     const again = await adapter.raise('f1', words);
     should(first.ok && again.ok && first.id === again.id).equal(true);
     should([...store.asks.values()].filter(ask => ask.full.state === 'open')).have.length(1);
-    if (first.ok) await adapter.close(first.id, 'resolved', 'Answered.');
+    if (first.ok) await adapter.close(first.id, 'approved', 'Answered.');
     should([...store.asks.values()].filter(ask => ask.full.state === 'open')).have.length(0);
   });
 
@@ -53,5 +53,28 @@ describe("a password change's ask", () => {
     const open = await adapter.openChanges();
     should(open).have.length(1);
     should(raised.ok && open[0]?.id === raised.id).equal(true);
+  });
+});
+
+describe('listing the open changes across pages', () => {
+  it('should follow the cursor to the next page and keep only the changes', async () => {
+    const asked: (string | undefined)[] = [];
+    const keys: Record<string, string> = {
+      T1: `accounts.password-change:${CHANGE}`,
+      T2: `accounts.phone-approval:pa_${'b'.repeat(24)}`,
+      T3: `accounts.password-change:pc_${'c'.repeat(24)}`,
+    };
+    const reads = {
+      find: async (query: { cursor?: string }) => {
+        asked.push(query.cursor);
+        return query.cursor === undefined
+          ? { rows: [{ id: 'T1' }, { id: 'T2' }], next: 'page-2' }
+          : { rows: [{ id: 'T3' }], next: null };
+      },
+      show: async (id: string) => ({ id, raiseKey: keys[id] }),
+    };
+    const adapter = new PasswordChangeAsksAdapter(new SignInApprovalAsks({} as never), reads as never);
+    should(await adapter.openChanges()).eql([{ id: 'T1' }, { id: 'T3' }]);
+    should(asked).eql([undefined, 'page-2']);
   });
 });

@@ -48,7 +48,7 @@ export interface World {
   readonly raised: unknown[];
   readonly closed: { id: string; reason: string }[];
   readonly stops: BrowserStopAsk[];
-  readonly calls: { change: { url: string }[]; verify: { url: string }[] };
+  readonly calls: { change: { url: string; fallback?: string }[]; verify: { url: string }[] };
   readonly sent: string[];
 }
 
@@ -56,8 +56,7 @@ export function world(
   over: {
     list?: Pick<AccountList, 'accounts' | 'signIns'>;
     switchOf?: 'auto' | 'ask-first' | 'never';
-    probe?: (host: string) => Promise<string | undefined>;
-    change?: (values: BrowserChangeValues, url: string) => Promise<BrowserChangeAnswer>;
+    change?: (values: BrowserChangeValues, url: string, fallback?: string) => Promise<BrowserChangeAnswer>;
     verify?: (password: string | undefined) => Promise<BrowserVerifyAnswer>;
     cap?: boolean;
     listThrows?: boolean;
@@ -111,14 +110,13 @@ export function world(
       password: async (_id, which) => (which === 'current' ? state.current : state.pending),
       username: async () => 'octo',
     },
-    probe: over.probe ?? (async () => 'https://github.com/settings/password'),
     browsers: () =>
       over.noBrowsers === true
         ? undefined
         : {
             change: async ask => {
-              calls.change.push({ url: ask.url });
-              if (over.change !== undefined) return await over.change(ask.values, ask.url);
+              calls.change.push({ url: ask.url, ...(ask.fallback === undefined ? {} : { fallback: ask.fallback }) });
+              if (over.change !== undefined) return await over.change(ask.values, ask.url, ask.fallback);
               const current = await ask.values.current();
               const next = await ask.values.next({
                 minLength: 12,

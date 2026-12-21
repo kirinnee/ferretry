@@ -79,7 +79,7 @@ describe('the owner answers', () => {
     const id = w.service.cards()[0]?.id as never;
     should(await w.service.answer(id, 'yes')).eql({ kind: 'answered', choice: 'yes' });
     await settle(() => w.told.length > 0);
-    should(w.calls.change).eql([{ url: 'https://github.com/settings/password' }]);
+    should(w.calls.change).eql([{ url: 'https://github.com/.well-known/change-password' }]);
     should(w.calls.verify).eql([{ url: 'https://github.com/' }]);
     should(w.pending).have.length(1);
     should(w.state.promoted).equal(1);
@@ -194,32 +194,31 @@ describe('the owner answers', () => {
     should(w.calls.verify).eql([]);
   });
 
-  it('should stop before any window when neither the well-known page nor a recorded one is there', async () => {
-    const w = world({ probe: async () => undefined });
+  it('should say what to record when the well-known page is no change form and none is recorded', async () => {
+    const w = world({
+      change: async () => ({ status: 'stopped', step: 'unknown', why: 'no form', typed: false, noForm: true }),
+    });
     await w.service.ask('f', 'GitHub work');
     await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
     await settle(() => w.told.length > 0);
-    should(w.calls.change).eql([]);
+    should(w.calls.change).eql([{ url: 'https://github.com/.well-known/change-password' }]);
     should(w.told.join(' ')).match(/no change page is recorded/u);
+    should(w.calls.verify).eql([]);
   });
 
-  it('should use the recorded page when the site publishes none, and refuse one on another host', async () => {
-    const recorded = world({
-      probe: async () => undefined,
-      list: listing([account({ changeUrl: 'https://github.com/settings/security' })]),
-    });
+  it('should hand the recorded page to the machine as the one behind the well-known address, and refuse one on another host', async () => {
+    const recorded = world({ list: listing([account({ changeUrl: 'https://github.com/settings/security' })]) });
     await recorded.service.ask('f', 'GitHub work');
     await recorded.service.answer(recorded.service.cards()[0]?.id as never, 'yes');
     await settle(() => recorded.told.length > 0);
-    should(recorded.calls.change).eql([{ url: 'https://github.com/settings/security' }]);
-    const other = world({
-      probe: async () => 'https://evil.example.com/change',
-      list: listing([account({ changeUrl: 'https://evil.example.com/x' })]),
-    });
+    should(recorded.calls.change).eql([
+      { url: 'https://github.com/.well-known/change-password', fallback: 'https://github.com/settings/security' },
+    ]);
+    const other = world({ list: listing([account({ changeUrl: 'https://evil.example.com/x' })]) });
     await other.service.ask('f', 'GitHub work');
     await other.service.answer(other.service.cards()[0]?.id as never, 'yes');
     await settle(() => other.told.length > 0);
-    should(other.calls.change).eql([]);
+    should(other.calls.change).eql([{ url: 'https://github.com/.well-known/change-password' }]);
   });
 
   it('should refuse a second change of an account that is already running', async () => {
@@ -381,6 +380,6 @@ describe('the words a ferret reads', () => {
       /fresh sign-in with it worked/u,
     );
     should(changePasswordWords({ status: 'stopped', why: 'No.' })).equal('Stopped: No.');
-    should(changePasswordWords({ status: 'waiting', request: 'A7' })).match(/request A7/u);
+    should(changePasswordWords({ status: 'waiting', request: 'A7' as never })).match(/request A7/u);
   });
 });

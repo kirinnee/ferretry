@@ -319,7 +319,7 @@ chain root). See [input requests](input-requests.md#the-just-in-time-grant). **T
 ## Change a password: `change_password`
 
 `change_password({ account, site? })` **asks the owner** to change an account's password on its site ([how it works](secrets.md#change-a-password-one-yes-proven-by-a-sign-in),
-[the card](input-requests.md#a-password-change-is-one-yes)). `account` is the account's label as `account_hint` shows it; `site` only when the account signs
+[the request](input-requests.md#a-password-change-is-one-yes)). `account` is the account's label as `account_hint` shows it; `site` only when the account signs
 in at several. You can only ASK: nothing is made, typed or replaced until the owner says yes, and you never see the old or the new password (a
 field you were not given is refused). The answer is one of:
 

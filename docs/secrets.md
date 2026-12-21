@@ -1218,21 +1218,21 @@ looks) is kept for it.
 
 Design: [Accounts, "Generator and change password"](https://ferretry-secrets.pages.dev/accounts/) and [What you still approve](https://ferretry-secrets.pages.dev/grant/) ("Change a password — One yes"; W4-1b). The owner, or a ferret asking, says "change the GitHub work password"; the owner taps **one yes**; the machine opens the site's change page in its own window, types the old and a freshly made new password, and **keeps the old one current until a fresh sign-in with the new one works**.
 
-| Route / verb                                                                                            | What                                                                                                                         |
-| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `change_password { account, site? }` (ferret tool)                                                      | raises the owner's ONE request and answers `waiting(request)`; later `changed` or `stopped`. It can do nothing else (below). |
-| `GET /v1/password-changes`, `POST /v1/password-changes/:id/answer {choice: yes\|no}`                    | the Requests modal's cards and the owner's one yes (the `approve-sign-in-grant` act: a passkey from a remote device)         |
-| `POST /v1/accounts/:id/password/change {ferret, host?}`, `fy account password change <id> --ferret <n>` | the owner's own ask: the passkeyed call IS the yes, so no second card. `ferret` is the browser session the window belongs to |
-| `POST /v1/accounts/:id/password/pending/promote\|discard`, `fy account password promote\|discard <id>`  | the owner's call on a typed-but-unproven new password (a change that did not finish)                                         |
-| `PUT /v1/accounts/:id/change-url {changeUrl}`, `fy account password change-url <id> <url\|->`           | where the site changes a password, for a site with no well-known address                                                     |
+| Route / verb                                                                                            | What                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `change_password { account, site? }` (ferret tool)                                                      | raises the owner's ONE request and answers `waiting(request)`; later `changed` or `stopped`. It can do nothing else (below).    |
+| `GET /v1/password-changes`, `POST /v1/password-changes/:id/answer {choice: yes\|no}`                    | the Requests modal's requests and the owner's one yes (the `approve-sign-in-grant` act: a passkey from a remote device)         |
+| `POST /v1/accounts/:id/password/change {ferret, host?}`, `fy account password change <id> --ferret <n>` | the owner's own ask: the passkeyed call IS the yes, so no second request. `ferret` is the browser session the window belongs to |
+| `POST /v1/accounts/:id/password/pending/promote\|discard`, `fy account password promote\|discard <id>`  | the owner's call on a typed-but-unproven new password (a change that did not finish)                                            |
+| `PUT /v1/accounts/:id/change-url {changeUrl}`, `fy account password change-url <id> <url\|->`           | where the site changes a password, for a site with no well-known address                                                        |
 
 - **A ferret can only ask.** `change_password` is a ferret-only tool that raises one request naming the account, the site and who asked.
   Nothing is typed, generated or sealed until the OWNER answers yes: never a standing rule, never "Use automatically", never a
   passkey-free path. A ferret refused `owner_only` on every other route. An account set to Never for ferrets, an archived one and one
   with no password are refused before anything is raised. Ten asks an hour per ferret.
-- **Which page.** `https://<host>/.well-known/change-password` when the site has it (the W3C rule: it must end in a page AND an address that
-  must not exist must answer 404, else the answer proves nothing; redirects only on the same host, https only, no cookies), else the
-  account's recorded `changeUrl`, else the run **stops and says to record one**. Whatever it is must be an `https` page of the account's own site
+- **Which page.** `https://<host>/.well-known/change-password` first: the machine's OWN window opens it (a browser follows the site's redirect to the real page), so the daemon fetches
+  no site itself and `kernel.fetch` is never asked to reach an arbitrary host. If that page shows no change form the machine can read, or leaves the site,
+  it tries the account's recorded `changeUrl` in a second window (nothing was typed in the first); with none recorded the run **stops and says to record one**. Whatever it is must be an `https` page of the account's own site
   (`plan.ts boundTo`); the machine's window re-checks the page's own host after every read, and a page that moved to another host types nothing.
 - **The new password** is made inside the daemon by the W4-1a generator, shaped by the site's own box (`maxlength`, `minlength`, the classes the page
   allows; rules that cannot be read refuse, never fall back to defaults), sealed as `pendingPassword` on the account (`seal`, `startedAt`, `host`;

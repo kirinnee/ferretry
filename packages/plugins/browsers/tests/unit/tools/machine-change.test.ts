@@ -185,6 +185,7 @@ describe('the change window', () => {
       why: 'the page moved to another site, so nothing was typed',
       typed: false,
       picture: 'UElD',
+      noForm: true,
     });
     should(w.typed).eql([]);
     should(w.closed).eql(['win0']);
@@ -397,5 +398,61 @@ describe('a window that breaks under the machine', () => {
     const answer = await machineChange(broken, ask(values()));
     should(answer.status).equal('stopped');
     should(w.typed).eql([]);
+  });
+});
+
+describe('the page behind the well-known address', () => {
+  const NOT_A_FORM = facts(HOST, { url: `https://${HOST}/.well-known/change-password` });
+  const withFallback = (w: Site, fallback?: string) =>
+    machineChange(w.ports, {
+      ...ask(values(), `https://${HOST}/.well-known/change-password`),
+      ...(fallback === undefined ? {} : { fallback }),
+    });
+
+  it('should try the recorded page in a second window when the first is no change form, typing nothing in the first', async () => {
+    const w = site([[NOT_A_FORM], [FORM]]);
+    should(await withFallback(w, URL_OK)).eql({ status: 'submitted' });
+    should(w.opened.map(each => each.url)).eql([`https://${HOST}/.well-known/change-password`, URL_OK]);
+    should(w.closed).eql(['win0', 'win1']);
+    should(w.typed.map(each => each.selector)).eql(['#old', '#new', '#again']);
+  });
+
+  it('should say no form was found, and try nothing more, when none is recorded', async () => {
+    const w = site([[NOT_A_FORM]]);
+    const answer = await withFallback(w);
+    should(answer.status === 'stopped' && answer.noForm).be.true();
+    should(w.opened).have.length(1);
+    should(w.typed).eql([]);
+  });
+
+  it('should try the recorded page when the well-known one leaves the site, and give up when that fails too', async () => {
+    const away = site([[facts('evil.example', { change: FORM.change })], [NOT_A_FORM]]);
+    const answer = await withFallback(away, URL_OK);
+    should(answer.status).equal('stopped');
+    should(away.opened).have.length(2);
+    should(away.typed).eql([]);
+  });
+
+  it('should not try another page after a stop that is not about the form', async () => {
+    const w = site([[FORM]], { type: 'refused' });
+    const answer = await withFallback(w, URL_OK);
+    should(answer.status === 'stopped' && answer.noForm).be.undefined();
+    should(w.opened).have.length(1);
+  });
+});
+
+describe('a page that breaks under the machine', () => {
+  it("should stop with the machine's own words and still close the window and give the turn back", async () => {
+    const w = site([[FORM]]);
+    const broken: MachineChangePorts = {
+      ...w.ports,
+      pageOf: () => {
+        throw new Error('the page is gone');
+      },
+    };
+    const answer = await machineChange(broken, ask(values()));
+    should(answer.status).equal('stopped');
+    should(w.closed).eql(['win0']);
+    should(w.leases).eql(['begin', 'release']);
   });
 });

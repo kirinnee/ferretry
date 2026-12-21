@@ -366,6 +366,8 @@ export interface BrowserChangeStop {
   readonly picture?: string;
   /** The new password was typed into the site before it stopped: the site may already hold it. */
   readonly typed: boolean;
+  /** The page was no change form (or moved to another host): nothing was typed and another page may be tried. */
+  readonly noForm?: true;
 }
 
 /** `submitted`: the new password was typed and the form pressed; whether the site took it is for the verify to say. */
@@ -384,7 +386,7 @@ export interface BrowsersMachineSignIn {
     readonly cleared: BrowserClearedSignIn;
   }): Promise<BrowserMachineSignInAnswer>;
   /**
-   * W4-1b: the machine's own window opens `url` (a host-bound https page of `host`) in `profile`, reads it as a change-password form and
+   * W4-1b: the machine's own window opens `url` (a host-bound https page of `host`; the site's `/.well-known/change-password`, which a browser follows to the real page) in `profile`, reads it as a change-password form and
    * types the current and the new password. The page the machine opens is never one a ferret holds.
    */
   change?(ask: {
@@ -392,6 +394,8 @@ export interface BrowsersMachineSignIn {
     readonly profile: string;
     readonly host: string;
     readonly url: string;
+    /** Tried only when `url` shows no change form: the owner's recorded change page (the same rules: https, this host). */
+    readonly fallback?: string;
     readonly values: BrowserChangeValues;
   }): Promise<BrowserChangeAnswer>;
   /**

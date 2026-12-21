@@ -18,7 +18,7 @@ import {
 import type { AccountSwitch } from '../../../contract/wire.ts';
 import type { CallCap } from '../sign-in-tool/cap.ts';
 import { cryptoRng, generatePassword, type Rng } from '../generator.ts';
-import { hostOf, locate, requestOf, stoppedWords } from './plan.ts';
+import { hostOf, locate, noPageWords, requestOf, stoppedWords } from './plan.ts';
 
 /**
  * CHANGE A PASSWORD (W4-1b; https://ferretry-secrets.pages.dev/accounts/ "Generator and change password"; grant.mdx "What you still
@@ -70,8 +70,6 @@ export interface PasswordChangeDeps {
     password(id: AccountId, which: 'current' | 'pending'): Promise<string | undefined>;
     username(id: AccountId): Promise<string | undefined>;
   };
-  /** The site's well-known change address, when it has one. */
-  readonly probe: (host: string) => Promise<string | undefined>;
   /** Browsers' machine window; absent: the change cannot run. */
   readonly browsers: () => Pick<BrowsersMachineSignIn, 'change' | 'verify'> | undefined;
   /** The browser profile the ferret signs in from (its project's home profile). Total. */
@@ -314,8 +312,7 @@ export class PasswordChanges {
     if (browser?.change === undefined || browser.verify === undefined)
       return await stop(NO_BROWSERS, 'unknown', { pending: false, typed: false });
     const listed = (await this.deps.accounts.listing()).accounts.find(each => each.id === account.id);
-    const located = await locate(host, listed?.changeUrl, this.deps.probe);
-    if (!located.ok) return await stop(located.why, 'unknown', { pending: false, typed: false });
+    const located = locate(host, listed?.changeUrl);
     const profile = await this.deps.profileOf(ferret);
     const rng = this.deps.rng ?? cryptoRng;
     let made = false;
@@ -334,13 +331,26 @@ export class PasswordChanges {
         }
       },
     };
-    const changed = await browser.change({ ferret: ferret as never, profile, host, url: located.url, values });
+    const changed = await browser.change({
+      ferret: ferret as never,
+      profile,
+      host,
+      url: located.url,
+      ...(located.fallback === undefined ? {} : { fallback: located.fallback }),
+      values,
+    });
     if (changed.status === 'stopped')
-      return await stop(`The change stopped at the ${changed.step} step: ${changed.why}.`, changed.step, {
-        pending: made,
-        typed: changed.typed,
-        picture: changed.picture,
-      });
+      return await stop(
+        changed.noForm === true && located.fallback === undefined
+          ? noPageWords(host)
+          : `The change stopped at the ${changed.step} step: ${changed.why}.`,
+        changed.step,
+        {
+          pending: made,
+          typed: changed.typed,
+          picture: changed.picture,
+        },
+      );
     const verified = await browser.verify({
       ferret: ferret as never,
       profile,

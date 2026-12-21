@@ -8,6 +8,7 @@ import {
   hostOf,
   isSiteHost,
   locate,
+  noPageWords,
   requestOf,
   stoppedWords,
 } from '../../../../daemon/lib/change-password/plan.ts';
@@ -63,29 +64,17 @@ describe('a page bound to its host', () => {
 });
 
 describe('where the change page is', () => {
-  it('should be the well-known address when the site has it, ahead of the recorded one', async () => {
-    const found = await locate(
-      'github.com',
-      'https://github.com/recorded',
-      async () => 'https://github.com/settings/password',
-    );
-    should(found).eql({ ok: true, url: 'https://github.com/settings/password', via: 'well-known' });
-  });
-
-  it('should fall back to the recorded address when the site has none', async () => {
-    should(await locate('github.com', 'https://github.com/recorded', async () => undefined)).eql({
-      ok: true,
-      url: 'https://github.com/recorded',
-      via: 'recorded',
+  it('should be the well-known address first, with the recorded one behind it', () => {
+    should(locate('github.com', 'https://github.com/recorded')).eql({
+      url: 'https://github.com/.well-known/change-password',
+      fallback: 'https://github.com/recorded',
     });
   });
 
-  it('should stop and say what to record when neither is there, or when either leaves the host', async () => {
-    const none = await locate('github.com', undefined, async () => undefined);
-    should(none.ok).be.false();
-    should(none.ok ? '' : none.why).match(/change-url/u);
-    should((await locate('github.com', 'https://evil.com/x', async () => 'https://elsewhere.com/y')).ok).be.false();
-    should((await locate('github.com', undefined, async () => Promise.reject(new Error('down')))).ok).be.false();
+  it('should have only the well-known address when nothing is recorded, or the record leaves the host', () => {
+    should(locate('github.com', undefined)).eql({ url: 'https://github.com/.well-known/change-password' });
+    should(locate('github.com', 'https://evil.com/x')).eql({ url: 'https://github.com/.well-known/change-password' });
+    should(noPageWords('github.com')).match(/change-url/u);
   });
 });
 

@@ -71,7 +71,6 @@ import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
 import { AsksSignInStopNotifier } from './adapters/sign-in-stop/notifier.ts';
 import { signInStopRoutes } from './lib/runtime/mounts/sign-in-stops.ts';
 import { SignInStops } from './lib/sign-in-stop/service.ts';
-import { wellKnownProbe } from './adapters/change-password/probe.ts';
 import { PasswordChanges } from './lib/change-password/service.ts';
 import { changePasswordToolHandler } from './lib/change-password/tool.ts';
 import { passwordChangeRoutes } from './lib/runtime/mounts/password-changes.ts';
@@ -396,7 +395,6 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       password: async (id, which) => await core.vault?.passwordFor(id, which),
       username: async id => await core.vault?.usernameFor(id),
     },
-    probe: wellKnownProbe(),
     browsers: () => ctx.uses.browsers.current()?.signIn,
     profileOf: async ferret => await homeProfileOfFerret(ctx.uses.board, ctx.uses.projects, ferret),
     stopped: async ask => await stops.raise(ask),
