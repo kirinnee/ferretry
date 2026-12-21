@@ -81,7 +81,9 @@ export interface AskWorld {
   /** Says `asks.v2.changed` to every client of this daemon (an ask was written, rewritten or answered). */
   readonly changed: () => void;
   /** A new page load's client over the device's store. */
-  readonly client: () => AgendaCall & { readonly subscribe: (event?: unknown, listener?: () => void) => () => void };
+  readonly client: () => AgendaCall & {
+    readonly subscribe: (event?: unknown, listener?: (payload: never) => void) => () => void;
+  };
 }
 
 const tagOf = (value: unknown): string => `"${createHash('sha256').update(JSON.stringify(value)).digest('base64url')}"`;
@@ -110,10 +112,11 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
   };
   const heard = new Set<() => void>();
   const client = (): AskWorld['client'] extends () => infer C ? C : never => ({
-    subscribe: (_event: unknown, listener?: () => void) => {
+    subscribe: (_event: unknown, listener?: (payload: never) => void) => {
       if (listener === undefined) return () => undefined;
-      heard.add(listener);
-      return () => void heard.delete(listener);
+      const call = listener as unknown as () => void;
+      heard.add(call);
+      return () => void heard.delete(call);
     },
     heldStore: store,
     keeps: () => true,
