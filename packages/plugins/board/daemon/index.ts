@@ -1,7 +1,6 @@
-import type { StateFileDef } from '@ferretry/kernel/contract';
+import type { ConfigFileDef, StateFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
 import { milliseconds, type Result } from '@ferretry/std';
-import type { ConfigFileDef } from '@ferretry/kernel/contract';
 import {
   type BoardApi,
   type BoardRefusal,
@@ -25,7 +24,7 @@ import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
-import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
+import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { workRoutes, workSubsystem } from './routes/work.ts';
@@ -141,6 +140,7 @@ export default implementDaemon(manifest, {
         return { cards: page.cards, nextCursor: page.nextCursor };
       },
       orphanedCards: world.orphanedCards,
+      cardWaits: async () => await cardWaits(await service.sweepBoard(), id => world.store.get(id)),
       focusOf: world.focusCard,
       create: async (by, request) => await settle(async () => (await service.create(request, callerOf(by))).card),
       act: async (by, id, request) => await settle(async () => (await acting.act(id, request, callerOf(by))).card),
