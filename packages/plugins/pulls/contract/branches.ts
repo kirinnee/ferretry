@@ -37,6 +37,8 @@ export const BranchPullSchema = z.strictObject({
   mergedAt: Instant.optional(),
   /** The PR's head commit: for a merged PR, the head that was merged. */
   headSha: z.string().regex(/^[0-9a-f]{7,64}$/u),
+  /** Whether GitHub says the PR is a draft RIGHT NOW (a PR can be converted with its head and checks unchanged); absent when it did not say. */
+  draft: z.boolean().optional(),
   /** Absent when this PR's CI could not be read: the PR itself is still answered. */
   ci: z.enum(CI_STATES).optional(),
   url: z.url().max(500),

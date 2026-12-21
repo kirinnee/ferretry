@@ -1052,6 +1052,188 @@ describe('the done check: state', () => {
   });
 });
 
+const MOVED = 'b'.repeat(40);
+const READY_PR = { number: 31, state: 'open' as const };
+/** GitHub's own answer, read with the facts: this PR, open, not a draft, green at HEAD. */
+const LIVE = { number: 31, state: 'open', headSha: HEAD, draft: false, ci: 'passing' } as const;
+/** Its READY verdict for PR 31 at HEAD, delivered two minutes before its turn ended. */
+const READY_REPORT = {
+  text: '31 r1: READY @aaaaaaaaaa',
+  originatedAtMs: IDLE_AT - 2 * MIN - 1000,
+};
+const ready = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
+  done('f1', {
+    work: 'pushed',
+    workHead: HEAD,
+    pull: LIVE,
+    reports: [READY_REPORT],
+    task: { id: 'T9', category: 'shipped', prs: [READY_PR] },
+    ...overrides,
+  });
+
+describe('the done check: a builder that waits for its merge', () => {
+  it('should ask, wait ten minutes, stop and tell its lead once, with its work pushed and on the head the checks passed at', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+
+    // Act
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    await w.look();
+    await w.look();
+
+    // Assert
+    should(w.asked).have.length(1);
+    should(w.stopCalls).eql([
+      { id: 'f1', handle: 'pane-f1', reason: 'done: its PR #31 is ready and waits for its merge, no reply in 10 min' },
+    ]);
+    should(w.told).have.length(1);
+    should(w.told[0]).containDeep({ cause: { kind: 'finished', fact: 'its PR #31 is ready and waits for its merge' } });
+    should(JSON.stringify(w.state.memory.f1)).containEql(HEAD);
+  });
+
+  it('should not stop it when it pushed again after the question: the new head is another fact', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready({ workHead: MOVED, pull: { ...LIVE, headSha: MOVED } });
+
+    // Act
+    await w.look();
+
+    // Assert: nothing was tried, nothing was said
+    should(w.stopCalls).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when its checkout moved off the checked head inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ workHead: MOVED });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert: tried, and refused inside the queue's own check
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when somebody else advanced the PR on GitHub after the question, the checkout and Board’s snapshot still at the old head', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+
+    // Act: the stop's own read of GitHub names a newer head
+    w.state.facts.f1 = ready({ pull: { ...LIVE, headSha: MOVED } });
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when GitHub moves the PR inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ pull: { ...LIVE, headSha: MOVED } });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+  });
+
+  it('should not stop it when its work turns unpushed inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ work: 'unproven', workHead: undefined });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+  });
+
+  it('should not stop it when GitHub says, inside the stop’s last read, that its PR was converted to a draft', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready();
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ pull: { ...LIVE, draft: true } });
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+  });
+
+  it('should not stop it when GitHub’s checks stop passing, or cannot be read in full, inside the stop’s last read', async () => {
+    for (const ci of ['failing', undefined] as const) {
+      // Arrange
+      const w = world();
+      w.state.facts.f1 = ready();
+      await w.look();
+      w.advance(DONE_REPLY_MS);
+      w.state.facts.f1 = ready();
+      let reads = 0;
+      w.state.beforeFacts = () => {
+        if (++reads !== 2) return;
+        w.state.facts.f1 = ready({ pull: { ...LIVE, ci } });
+      };
+
+      // Act
+      await w.look();
+
+      // Assert
+      should(w.stopped).eql([]);
+    }
+  });
+});
+
 describe('the done check: the composer fence', () => {
   const reviewed = (w: ReturnType<typeof world>) => {
     w.state.facts.f1 = done('f1', { reviewer: true, task: REVIEW });
@@ -1160,6 +1342,18 @@ describe('what the done check never touches', () => {
     ['a ferret with no task', done('f1', { task: undefined })],
     ['a ferret whose facts could not be read', undefined],
     ['a ferret that said it is done', done('f1', { finished: true, task: undefined })],
+    ['a ready PR whose work is not pushed', ready({ work: 'unproven', workHead: undefined })],
+    ['a ready PR with no checkout of its own to prove pushed', ready({ work: 'none', workHead: undefined })],
+    ['a PR GitHub says is a draft', ready({ pull: { ...LIVE, draft: true } })],
+    ['a PR GitHub does not say is ready (draft flag missing)', ready({ pull: { ...LIVE, draft: undefined } })],
+    ['a PR whose checks do not read in full', ready({ pull: { ...LIVE, ci: undefined } })],
+    [
+      'a builder that only sent a progress update',
+      ready({ reports: [{ ...READY_REPORT, text: 'External test still running' }] }),
+    ],
+    ['a PR GitHub was not asked about, or did not answer for', ready({ pull: undefined })],
+    ['a builder that reported nothing to its lead', ready({ reports: [] })],
+    ['a builder that said NOT READY', ready({ reports: [{ ...READY_REPORT, text: '31: NOT READY @aaaaaaaaaa' }] })],
     [
       'a reviewer whose screen a person holds',
       done('f1', { reviewer: true, held: 'someone has a terminal of it open', task: REVIEW }),

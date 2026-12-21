@@ -11,7 +11,7 @@ import type {
   WardenFocusTask,
   WardenSessionView,
 } from './lib/index.ts';
-import { reviewLane } from './lib/index.ts';
+import { reviewLane, waitingLane } from './lib/index.ts';
 import { instantMs } from './lib/time.ts';
 import { isTerminalStatus } from './lib/types.ts';
 import { readSends } from './stuck-ports.ts';
@@ -57,31 +57,35 @@ export function livePushed(live: WorktreeLiveState): boolean {
  * it. Two registry rows, a listing cut short, a row that is missing, not this ferret's or not clean and level with its
  * upstream, or any read that throws or answers nothing is `unproven`: unknown is never "pushed".
  */
-export async function workOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: FerretId): Promise<DoneFerret['work']> {
+export async function workOf(
+  deps: Pick<DoneFactsDeps, 'ferrets'>,
+  id: FerretId,
+): Promise<Pick<DoneFerret, 'work' | 'workHead'>> {
+  const unproven = { work: 'unproven' } as const;
   try {
     const { managedWorktrees, repoWorktrees } = deps.ferrets;
-    if (managedWorktrees === undefined) return 'unproven';
+    if (managedWorktrees === undefined) return unproven;
     const folder = (await deps.ferrets.workFolder(id))?.folder;
-    if (folder === undefined) return 'unproven';
+    if (folder === undefined) return unproven;
     // The ferret may stand BELOW its checkout's root (the fork keeps where it was taken from): Ferrets matches it the same way.
     const owned = (await managedWorktrees.call(deps.ferrets)).filter(
       row => (row.path === folder || join(row.path, row.relativeCwd) === folder) && row.removedAt === undefined,
     );
     const [own] = owned;
-    if (own === undefined) return 'none';
-    if (owned.length !== 1 || repoWorktrees === undefined) return 'unproven';
+    if (own === undefined) return { work: 'none' };
+    if (owned.length !== 1 || repoWorktrees === undefined) return unproven;
     const listing = await repoWorktrees.call(deps.ferrets, own.commonDirectory);
-    if (listing.truncated) return 'unproven';
+    if (listing.truncated) return unproven;
     const rows = listing.worktrees.filter(row => row.path === own.path);
     const [row] = rows;
     return rows.length === 1 &&
       row !== undefined &&
       row.ferrets?.some(ferret => ferret.id === id) === true &&
       livePushed(row.live)
-      ? 'pushed'
-      : 'unproven';
+      ? { work: 'pushed', workHead: row.live.head }
+      : unproven;
   } catch {
-    return 'unproven';
+    return unproven;
   }
 }
 
@@ -174,7 +178,7 @@ export async function pullOf(pulls: DoneFactsDeps['pulls'], task: DoneTask): Pro
     const [answer] = answers;
     if (answers.length !== 1 || answer?.outcome !== 'pull' || answer.branch !== pr.branch) return undefined;
     const { pull } = answer;
-    return { number: pull.number, state: pull.state, headSha: pull.headSha };
+    return { number: pull.number, state: pull.state, headSha: pull.headSha, draft: pull.draft, ci: pull.ci };
   } catch {
     return undefined;
   }
@@ -301,7 +305,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     const ledger: Promise<Ledger> = readSends(deps.conversation as ConversationApi, id as FerretId, true).catch(
       () => undefined,
     );
-    const [pending, held, focus, work, reports, causes] = await Promise.all([
+    const [pending, held, focus, where, reports, causes] = await Promise.all([
       pendingOf(deps.conversation, id as FerretId, ledger),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
@@ -311,9 +315,10 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     ]);
     const launchStartMs = launchStartOf(causes);
     const task = focus === undefined ? undefined : doneTaskOf(focus);
-    // Asked of GitHub only for a reviewer that is otherwise a candidate: its task in a lane where a review happens, and something sent to its lead.
+    // Asked of GitHub only for a ferret that is otherwise a candidate: a reviewer in a lane where a review happens, or a builder
+    // in the Built lane (where a built task waits for its merge), and something sent to its lead.
     const pull =
-      task === undefined || found.purpose !== 'review' || !reviewLane(task)
+      task === undefined || !(found.purpose === 'review' ? reviewLane(task) : waitingLane(task))
         ? undefined
         : reports === undefined || reports.length === 0
           ? undefined
@@ -330,7 +335,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       waiting: found.waiting !== undefined,
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
-      work,
+      ...where,
       reports,
       launchStartMs,
       ...(pull === undefined ? {} : { pull }),
