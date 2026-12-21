@@ -120,3 +120,55 @@ it('filters code plugins before signing and refuses their versions and payload, 
     await expect(work()).rejects.toMatchObject({ refusal: 'item_unknown' });
   expect((await r.service.frozenItem(made.id, plugin.itemId, 1)).kind).toBe('plugin');
 });
+
+it('signs a public answer once for any number of guests, and again only after a write or the cap', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Cached' });
+  const source = { kind: 'skill', skill: SKILL_PATH } as const;
+  const preview = await r.service.previewItem(made.id, { source });
+  const added = await r.service.addItem(made.id, { source, digest: preview.digest });
+  await r.service.setVisibility(made.id, 'public');
+  const real = r.identity.signer.signRegistry;
+  let signed = 0;
+  r.identity = {
+    ...r.identity,
+    signer: {
+      signRegistry: async input => (signed++, real(input)),
+    },
+  };
+  const first = await r.service.publicManifest(made.id);
+  const crowd = await Promise.all(Array.from({ length: 50 }, () => r.service.publicManifest(made.id)));
+  expect(crowd.every(answer => answer === first)).toBe(true);
+  expect(signed).toBe(1);
+  await r.service.publicVersions(made.id, added.itemId);
+  await r.service.publicVersions(made.id, added.itemId);
+  expect(signed).toBe(2);
+  // A write drops every answer made before it.
+  await r.service.update(made.id, { description: 'Changed' });
+  const after = await r.service.publicManifest(made.id);
+  expect(after.manifest.revision).toBe(first.manifest.revision + 1);
+  expect(signed).toBe(3);
+  // The cap bounds how long an answer outlives the parts it was checked against.
+  r.clock.ms += 61_000;
+  await r.service.publicManifest(made.id);
+  expect(signed).toBe(4);
+  // Turning public off removes the answer at once.
+  await r.service.setVisibility(made.id, 'members');
+  await expect(r.service.publicManifest(made.id)).rejects.toMatchObject({ refusal: 'registry_unknown' });
+});
+
+it('answers a guest manifest revision from a plain read, and refuses a registry that is not public', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Revision' });
+  await expect(r.service.publicManifestRevision(made.id)).rejects.toMatchObject({ refusal: 'registry_unknown' });
+  const published = await r.service.setVisibility(made.id, 'public');
+  expect(await r.service.publicManifestRevision(made.id)).toBe(published.revision);
+});
+
+it('cuts each copy for its own audience: members get `members`, only the guest copy says `public`', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Audience' });
+  await r.service.setVisibility(made.id, 'public');
+  expect((await r.service.signedManifest(made.id)).manifest.visibility).toBe('members');
+  expect((await r.service.publicManifest(made.id)).manifest.visibility).toBe('public');
+});

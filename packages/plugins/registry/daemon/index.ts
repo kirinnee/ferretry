@@ -49,6 +49,7 @@ import { StateUnlockLedger } from './adapters/member-unlocks.ts';
 import { memberVerifier } from './adapters/access.ts';
 import { guestMode } from './adapters/guest-mode.ts';
 import { LiveGuestSessions } from './lib/registry-public/sessions.ts';
+import { GuestBudget } from './lib/registry-public/budget.ts';
 import { publicGuestRoutes } from './lib/registry-public/routes.ts';
 import { memberMode } from './adapters/member-mode.ts';
 import { HttpLinkStoreClient } from './adapters/http-link-store-client.ts';
@@ -178,6 +179,7 @@ export default implementDaemon(manifest, {
     };
     const live = new LiveMemberSessions();
     const guestLive = new LiveGuestSessions();
+    const guestBudget = new GuestBudget();
     const members = new RegistryMemberService({
       members: store('members', MembersDocumentSchema, EMPTY_MEMBERS_DOCUMENT, 'member', membersDamage),
       shares: store('shares', SharesDocumentSchema, EMPTY_SHARES_DOCUMENT, 'share', membersDamage),
@@ -511,7 +513,7 @@ export default implementDaemon(manifest, {
         }) satisfies MemberRouteHandler,
       ]),
     ) as Record<string, MemberRouteHandler>;
-    for (const route of publicGuestRoutes({ registries, live: guestLive, now })) {
+    for (const route of publicGuestRoutes({ registries, budget: guestBudget, now })) {
       memberRoutes[`${route.method} ${route.path}`] = (async call => {
         if (call.principal.kind !== 'guest')
           throw new ApiError(403, 'This route is for public registry guests.', 'forbidden');

@@ -133,6 +133,9 @@ import type {
 import { RegistryRefusal } from './refusal.ts';
 import type { SkillTreePort } from './skill-source.ts';
 import { UndoLedger } from './undo-ledger.ts';
+/** How long a signed answer made for guests is reused: a cap, since every write drops them sooner. */
+const PUBLIC_ANSWER_TTL_MS = 60_000;
+const MAX_PUBLIC_ANSWERS = 256;
 export interface SharedRegistryDeps {
   readonly guests?: { closeRegistry(registryId: string): void };
   readonly documents: RegistryDocumentStore;
@@ -1242,12 +1245,52 @@ export class SharedRegistryService {
     return document;
   }
 
+  /**
+   * What a guest's signed answers are kept for, so a flood of strangers asks the owner's write queue to sign once. An
+   * entry is only ever the answer for the document as it stands: every write drops them all, and this bounds how long
+   * an answer outlives a change in the parts it was checked against.
+   */
+  readonly #publicAnswers = new Map<string, { readonly at: number; readonly signed: unknown }>();
+
+  #publicAnswer<T>(key: string): T | undefined {
+    const held = this.#publicAnswers.get(key);
+    if (held === undefined) return undefined;
+    if (this.deps.now() - held.at < PUBLIC_ANSWER_TTL_MS) return held.signed as T;
+    this.#publicAnswers.delete(key);
+    return undefined;
+  }
+
+  #rememberPublicAnswer(key: string, generation: number, signed: unknown): void {
+    if (generation !== this.#documentGeneration) return;
+    if (this.#publicAnswers.size >= MAX_PUBLIC_ANSWERS) this.#publicAnswers.clear();
+    this.#publicAnswers.set(key, { at: this.deps.now(), signed });
+  }
+
+  /** The revision a guest's manifest would be signed at, from a plain read: no write queue and no signing. */
+  async publicManifestRevision(registryId: string): Promise<number> {
+    return findRegistry(await this.#public(registryId), registryId).revision;
+  }
+
   publicManifest(registryId: string): Promise<SignedRegistryManifest> {
+    const key = `manifest:${registryId}`;
+    const held = this.#publicAnswer<SignedRegistryManifest>(key);
+    if (held !== undefined && this.publicRegistryNow(registryId)) return Promise.resolve(held);
     return this.#serially(async () => {
+      const again = this.#publicAnswer<SignedRegistryManifest>(key);
+      if (again !== undefined && this.publicRegistryNow(registryId)) return again;
+      const generation = this.#documentGeneration;
       const identity = await this.#identity();
       const document = await this.#public(registryId);
       const chosen = new Set(document.items.filter(item => item.kind !== 'plugin').map(item => item.itemId));
-      return await this.#signedManifest(document, identity, findRegistry(document, registryId), chosen);
+      const signed = await this.#signedManifest(
+        document,
+        identity,
+        findRegistry(document, registryId),
+        chosen,
+        'public',
+      );
+      this.#rememberPublicAnswer(key, generation, signed);
+      return signed;
     });
   }
 
@@ -1258,7 +1301,13 @@ export class SharedRegistryService {
 
   async publicVersions(registryId: string, itemId: string): Promise<SignedRegistryItemVersions> {
     await this.#public(registryId, itemId);
-    return await this.signedVersions(registryId, itemId);
+    const key = `versions:${registryId}:${itemId}`;
+    const held = this.#publicAnswer<SignedRegistryItemVersions>(key);
+    if (held !== undefined) return held;
+    const generation = this.#documentGeneration;
+    const signed = await this.signedVersions(registryId, itemId);
+    this.#rememberPublicAnswer(key, generation, signed);
+    return signed;
   }
 
   async publicItem(registryId: string, itemId: string, version: number): Promise<SharedRegistryItem> {
@@ -1368,6 +1417,7 @@ export class SharedRegistryService {
     identity: RegistrySigningIdentity,
     registry: StoredRegistry,
     chosen?: ReadonlySet<string>,
+    audience: 'members' | 'public' = 'members',
   ): Promise<SignedRegistryManifest> {
     const live = liveEntries(registry).filter(entry => chosen === undefined || chosen.has(entry.itemId));
     for (const entry of live) {
@@ -1401,7 +1451,9 @@ export class SharedRegistryService {
       registryId: registry.id,
       name: registry.name,
       description: registry.description,
-      visibility: registry.visibility,
+      // The audience this copy is cut for, not the registry's standing: a member's copy of a registry that is also
+      // public still carries its plugins, and only the guest's copy says `public` (and omits them).
+      visibility: audience,
       revision: registry.revision,
       issuedAt: registry.issuedAt,
       items: entries,
@@ -1426,6 +1478,7 @@ export class SharedRegistryService {
       );
     await this.deps.documents.write(next);
     this.#documentGeneration += 1;
+    this.#publicAnswers.clear();
     this.#rememberPublic(next);
   }
 

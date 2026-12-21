@@ -64,17 +64,12 @@ it('admits only a public registry, records bounded opening events, and watches r
   expect(guest.credentials.standing(holder, InstantSchema.parse('2026-12-21T00:00:00.000Z'))).toBe('unknown');
 });
 
-it('counts each session separately and releases its rate-limit state', () => {
+it('releases a guest session once, however many times it is released', () => {
   const live = new LiveGuestSessions();
   const release = live.track('one', 's', () => undefined);
-  for (let n = 0; n < 30; n++) expect(live.allow('s', 0)).toBe(true);
-  expect(live.allow('s', 0)).toBe(false);
-  expect(live.allow('s', 60000)).toBe(true);
-  expect(live.allow('other', 60000)).toBe(false);
   release();
   release();
   expect(live.size).toBe(0);
-  expect(live.allow('s', 60000)).toBe(false);
 });
 
 it('keeps the credential generation stable between registry writes', () => {

@@ -12,7 +12,10 @@ import { SharedRegistryItemIdSchema } from '../boundary.ts';
 import type { SharedRegistryService } from '../shared-registries/service.ts';
 import { RegistryRefusal } from '../shared-registries/refusal.ts';
 import { memberFailure } from '../registry-members/shared-routes.ts';
-import type { LiveGuestSessions } from './sessions.ts';
+import { guestSourceOf, type GuestBudget } from './budget.ts';
+
+/** The most one answer to a guest may carry: an item is at most 2 MiB, and this leaves room for its envelope. */
+const MAX_GUEST_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 interface GuestContext {
   readonly holder: string;
@@ -27,9 +30,14 @@ interface GuestRoute extends RoutePattern {
 export function publicGuestRoutes(deps: {
   registries: Pick<
     SharedRegistryService,
-    'publicRegistry' | 'publicManifest' | 'publicVersionsRevision' | 'publicVersions' | 'publicItem'
+    | 'publicRegistry'
+    | 'publicManifest'
+    | 'publicManifestRevision'
+    | 'publicVersionsRevision'
+    | 'publicVersions'
+    | 'publicItem'
   >;
-  live: LiveGuestSessions;
+  budget: GuestBudget;
   now(): number;
 }): readonly GuestRoute[] {
   const itemOf = (context: GuestContext) => {
@@ -49,20 +57,19 @@ export function publicGuestRoutes(deps: {
     path,
     handle: async context => {
       const registryId = decodeParameter(context.params.get('registryId') ?? '');
-      if (
-        registryId === undefined ||
-        context.holder !== `guest:${registryId}` ||
-        !(await deps.registries.publicRegistry(registryId))
-      )
+      // Cheap checks first: a name that is not this guest's own registry, then the budget, and only then any work
+      // on the registry file. A stranger past its budget costs a counter and nothing else.
+      if (registryId === undefined || context.holder !== `guest:${registryId}`)
         throw new ApiError(404, 'there is no such registry', 'registry_unknown');
-      if (!deps.live.allow(context.session, deps.now()))
-        throw new ApiError(
-          429,
-          'This session has made too many requests. Try again in a minute.',
-          'guest_rate_limited',
-        );
+      if (!deps.budget.take(registryId, guestSourceOf(context.request), deps.now()))
+        throw new ApiError(429, 'Too many requests from here. Try again in a minute.', 'guest_rate_limited');
+      if (!(await deps.registries.publicRegistry(registryId)))
+        throw new ApiError(404, 'there is no such registry', 'registry_unknown');
       try {
-        return await read(context, registryId);
+        const response = await read(context, registryId);
+        if (response.body.length + (response.bytes?.byteLength ?? 0) > MAX_GUEST_RESPONSE_BYTES)
+          throw new ApiError(413, 'That answer is larger than a public guest may be sent.', 'guest_response_too_large');
+        return response;
       } catch (error) {
         if (
           error instanceof RegistryRefusal &&
@@ -75,6 +82,10 @@ export function publicGuestRoutes(deps: {
   });
   return [
     route('/v1/shared/public/:registryId/manifest', async (context, id) => {
+      // An unchanged manifest is answered from the revision alone: no signing for a 304.
+      const revision = await deps.registries.publicManifestRevision(id);
+      if (conditionalTag(context.request, `"${String(revision)}"`).held)
+        return tagged(context.request, revision, undefined);
       const signed = await deps.registries.publicManifest(id);
       return tagged(context.request, signed.manifest.revision, signed);
     }),

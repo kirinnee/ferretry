@@ -1,21 +1,26 @@
 import { expect, it } from 'bun:test';
 import { publicGuestRoutes } from '../../../daemon/lib/registry-public/routes.ts';
-import { LiveGuestSessions } from '../../../daemon/lib/registry-public/sessions.ts';
+import { GuestBudget } from '../../../daemon/lib/registry-public/budget.ts';
 import { rig, SKILL_PATH } from '../shared-registries/support.ts';
 
-it('binds reads to one registry and stops at thirty requests per live session', async () => {
+it('binds reads to one registry and stops at thirty requests per source', async () => {
   const r = await rig();
   const { id } = await r.service.create({ name: 'Public' });
   await r.service.setVisibility(id, 'public');
-  const live = new LiveGuestSessions();
-  live.track(id, 's', () => undefined);
-  const routes = publicGuestRoutes({ live, now: () => 0, registries: r.service });
+  const budget = new GuestBudget();
+  const routes = publicGuestRoutes({ budget, now: () => 0, registries: r.service });
   const manifest = routes.find(route => route.path.endsWith('/manifest'))!;
   const context = (registryId = id, headers = new Map<string, string>()) => ({
     holder: `guest:${id}`,
     session: 's',
     params: new Map([['registryId', registryId]]),
-    request: { method: 'GET', headers, text: async () => '' },
+    request: {
+      method: 'GET',
+      headers,
+      clientAddress: '203.0.113.9',
+      arrival: { kind: 'carried', carrier: 'direct' },
+      text: async () => '',
+    },
   });
   expect((await manifest.handle(context() as never)).status).toBe(200);
   expect((await manifest.handle(context(id, new Map([['if-none-match', '"2"']])) as never)).status).toBe(304);
@@ -34,9 +39,8 @@ it('serves version tags and item payloads, and hides malformed, withdrawn and re
   const preview = await r.service.previewItem(id, { source });
   const { itemId } = await r.service.addItem(id, { source, digest: preview.digest });
   await r.service.setVisibility(id, 'public');
-  const live = new LiveGuestSessions();
-  live.track(id, 's', () => undefined);
-  const routes = publicGuestRoutes({ live, now: () => 0, registries: r.service });
+  const budget = new GuestBudget();
+  const routes = publicGuestRoutes({ budget, now: () => 0, registries: r.service });
   const versions = routes.find(route => route.path.endsWith('/versions'))!;
   const item = routes.find(route => route.path.endsWith('/:version'))!;
   const context = (item = itemId, version = '1', tag = '') => ({
@@ -47,7 +51,12 @@ it('serves version tags and item payloads, and hides malformed, withdrawn and re
       ['itemId', item],
       ['version', version],
     ]),
-    request: { method: 'GET', headers: new Map([['if-none-match', tag]]), text: async () => '' },
+    request: {
+      method: 'GET',
+      headers: new Map([['if-none-match', tag]]),
+      arrival: { kind: 'carried', carrier: 'direct' },
+      text: async () => '',
+    },
   });
   expect((await versions.handle(context() as never)).status).toBe(200);
   expect((await versions.handle(context(itemId, '1', '"3"') as never)).status).toBe(304);
@@ -70,15 +79,94 @@ it('preserves a signing refusal instead of offering an unsigned manifest', async
   const { id } = await r.service.create({ name: 'Public' });
   await r.service.setVisibility(id, 'public');
   r.identity = undefined;
-  const live = new LiveGuestSessions();
-  live.track(id, 's', () => undefined);
-  const route = publicGuestRoutes({ live, now: () => 0, registries: r.service })[0]!;
+  const budget = new GuestBudget();
+  const route = publicGuestRoutes({ budget, now: () => 0, registries: r.service })[0]!;
   await expect(
     route.handle({
       holder: `guest:${id}`,
       session: 's',
       params: new Map([['registryId', id]]),
-      request: { headers: new Map() },
+      request: { headers: new Map(), arrival: { kind: 'carried', carrier: 'direct' } },
     } as never),
   ).rejects.toMatchObject({ status: 503, code: 'signing_unavailable' });
+});
+
+const guestContext = (id: string, session: string, address = '203.0.113.9', headers = new Map<string, string>()) => ({
+  holder: `guest:${id}`,
+  session,
+  params: new Map([['registryId', id]]),
+  request: { method: 'GET', headers, clientAddress: address, arrival: { kind: 'carried', carrier: 'direct' } },
+});
+
+it('holds one source to its budget across a hundred sessions, and an over-budget request does no registry work', async () => {
+  const r = await rig();
+  const { id } = await r.service.create({ name: 'Public' });
+  await r.service.setVisibility(id, 'public');
+  let reads = 0;
+  let signs = 0;
+  const registries = {
+    publicRegistry: async (registryId: string) => (reads++, r.service.publicRegistry(registryId)),
+    publicManifest: async (registryId: string) => (signs++, r.service.publicManifest(registryId)),
+    publicManifestRevision: (registryId: string) => r.service.publicManifestRevision(registryId),
+    publicVersionsRevision: r.service.publicVersionsRevision.bind(r.service),
+    publicVersions: r.service.publicVersions.bind(r.service),
+    publicItem: r.service.publicItem.bind(r.service),
+  };
+  const manifest = publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries })[0]!;
+  let ok = 0;
+  let limited = 0;
+  for (let session = 0; session < 100; session += 1)
+    for (let n = 0; n < 5; n += 1) {
+      const outcome = await manifest.handle(guestContext(id, `s${String(session)}`) as never).then(
+        () => 'ok',
+        (error: { status: number }) => error.status,
+      );
+      if (outcome === 'ok') ok += 1;
+      else if (outcome === 429) limited += 1;
+    }
+  expect(ok).toBe(30);
+  expect(limited).toBe(470);
+  // Only the thirty admitted requests touched the registry file; the rest were refused first.
+  expect(reads).toBe(30);
+});
+
+it('answers an unchanged manifest from the revision alone, without signing', async () => {
+  const r = await rig();
+  const { id } = await r.service.create({ name: 'Public' });
+  await r.service.setVisibility(id, 'public');
+  const first = await publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries: r.service })[0]!.handle(
+    guestContext(id, 's') as never,
+  );
+  const etag = first.headers?.get('etag') ?? '';
+  expect(etag).not.toBe('');
+  let signs = 0;
+  const registries = {
+    publicRegistry: r.service.publicRegistry.bind(r.service),
+    publicManifest: async (registryId: string) => (signs++, r.service.publicManifest(registryId)),
+    publicManifestRevision: r.service.publicManifestRevision.bind(r.service),
+    publicVersionsRevision: r.service.publicVersionsRevision.bind(r.service),
+    publicVersions: r.service.publicVersions.bind(r.service),
+    publicItem: r.service.publicItem.bind(r.service),
+  };
+  const route = publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries })[0]!;
+  const held = await route.handle(guestContext(id, 's', '203.0.113.9', new Map([['if-none-match', etag]])) as never);
+  expect(held.status).toBe(304);
+  expect(signs).toBe(0);
+});
+
+it('refuses an answer larger than a guest may be sent', async () => {
+  const r = await rig();
+  const { id } = await r.service.create({ name: 'Public' });
+  await r.service.setVisibility(id, 'public');
+  const registries = {
+    ...r.service,
+    publicRegistry: async () => true,
+    publicManifestRevision: async () => 2,
+    publicManifest: async () => ({ blob: 'x'.repeat(5 * 1024 * 1024), manifest: { revision: 2 } }) as never,
+  } as never;
+  const route = publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries })[0]!;
+  await expect(route.handle(guestContext(id, 's') as never)).rejects.toMatchObject({
+    status: 413,
+    code: 'guest_response_too_large',
+  });
 });
