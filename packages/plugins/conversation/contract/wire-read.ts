@@ -102,6 +102,8 @@ export type TranscriptLogTail = z.infer<typeof TranscriptLogTailSchema>;
 export interface TranscriptEventsOptions {
   /** How many of the newest events; the transcript's own bound when absent. */
   readonly limit?: number;
+  /** Refuse a window with parser gaps, pending bytes or incomplete reads. */
+  readonly strict?: boolean;
 }
 
 /**

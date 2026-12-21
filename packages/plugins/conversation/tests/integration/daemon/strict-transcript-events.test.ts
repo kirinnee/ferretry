@@ -46,7 +46,7 @@ test('strict public transcriptEvents refuses a parser gap while the ordinary rea
   try {
     const ordinary = await reading.api.transcriptEvents(ferretId('f'), { limit: 200 });
     expect(ordinary.ok).toBe(true);
-    const strict = await reading.api.transcriptEvents(ferretId('f'), { limit: 200, strict: true } as never);
+    const strict = await reading.api.transcriptEvents(ferretId('f'), { limit: 200, strict: true });
     expect(strict).toMatchObject({ ok: false, error: { code: 'transcript_unreadable' } });
   } finally {
     reading.stop();

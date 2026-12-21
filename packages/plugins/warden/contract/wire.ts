@@ -1,4 +1,4 @@
-import { LoopEpisodeSchema } from './loop-state.ts';
+import { LoopNoteSchema } from './loop-state.ts';
 import {
   LadderNudgeSchema,
   LadderRetrySchema,
@@ -726,7 +726,7 @@ export const WardenStateFileSchema = z.looseObject({
   recoveryNotes: z.record(z.string(), LadderNudgeSchema).optional(),
   recoveryDelays: z.record(z.string(), LadderRetrySchema).optional(),
   recoveryRestarts: LadderRestartCountsSchema.optional(),
-  toolLoops: z.record(z.string(), LoopEpisodeSchema).optional(),
+  loopNotes: z.record(z.string(), LoopNoteSchema).optional(),
 });
 /**
  * `state/warden/episode-key.json` (`0600`): the random secret the command prompts' episodes are keyed with (HMAC-SHA256), so

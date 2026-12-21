@@ -1,6 +1,4 @@
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
-import { readToolLoop } from '../adapters/loop-transcript.ts';
-import { parseWardenRuntimeState } from '../lib/state.ts';
 import { runtimeRefusal } from '../lib/foreign-pack.ts';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { hasOpenQuestion, livenessTargets } from '../fleet.ts';
@@ -25,7 +23,6 @@ export default {
     stopIf,
     startStopped,
     currentConfig,
-    conversation,
     late,
     host,
     launches,
@@ -83,35 +80,9 @@ export default {
           launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
           compacting: ferret => late.liveness.isCompacting(ferret),
           fresh: async ferret => {
-            const fleet = await fleetNow();
-            const target = livenessTargets(fleet).find(candidate => candidate.id === ferret);
+            const target = livenessTargets(await fleetNow()).find(candidate => candidate.id === ferret);
             if (target === undefined) return 'it is not in the fleet';
-            const sampledAt = nowMs();
-            const sample = await late.takeSample(target);
-            if (episode?.cause === 'loop') {
-              if (act !== 'message' && late.liveness.inGrace(ferret)) return 'it is inside its start grace';
-              if (sample.paneHash === undefined || sample.model === undefined)
-                return 'its screen or transcript could not be read';
-              if (sample.subprocessAlive === true) return 'a command is running under it';
-              const context = parseWardenRuntimeState(await late.stuckPorts.state.read()).toolLoops?.[ferret];
-              if (context === undefined) return 'its loop context could not be read';
-              const turnAt = fleet.find(session => session.config.id === ferret)?.state.turnStateAt;
-              if (target.turn !== context.turn || turnAt !== context.turnStartedAt) return 'its turn changed';
-              const reading = await readToolLoop(conversation, ferret, Date.parse(turnAt ?? ''), nowMs(), undefined, {
-                call: context.call,
-                error: context.error,
-                cursor: context.cursor,
-              });
-              if (nowMs() < sampledAt || nowMs() - sampledAt >= 30000) return 'the fresh loop look was late';
-              if (
-                reading.kind !== 'loop' ||
-                reading.latest?.call !== context.call ||
-                reading.latest.error !== context.error
-              )
-                return 'the same loop could not be proved now';
-              return await boundedHold(ladderHeld(ferret));
-            }
-            return late.liveness.freshLife(target, sample);
+            return late.liveness.freshLife(target, await late.takeSample(target));
           },
           nowMs,
         },

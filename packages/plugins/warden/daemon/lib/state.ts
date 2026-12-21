@@ -1,4 +1,4 @@
-import { LoopEpisodeSchema, type LoopEpisode } from '../../contract/loop-state.ts';
+import { LoopNoteSchema, type LoopNote } from '../../contract/loop-state.ts';
 import { InterruptedRowsSchema, type InterruptEpisode } from '../../contract/ladder-state.ts';
 /**
  * The warden's durable runtime state — everything one sweep must remember for
@@ -391,8 +391,8 @@ export interface WardenRuntimeState {
   readonly recoveryNotes?: Readonly<Record<string, LadderNudge>>;
   readonly recoveryDelays?: Readonly<Record<string, Tries>>;
   readonly recoveryRestarts?: Readonly<Record<string, readonly string[]>>;
-  readonly toolLoops?: Readonly<Record<string, LoopEpisode>>;
   /** How many times each ferret was launched, as this Warden heard it: an episode belongs to ONE launch (`launch` in the record). */
+  readonly loopNotes?: Readonly<Record<string, LoopNote>>;
   readonly launches?: Readonly<Record<string, number>>;
   /** The stuck flags (`session|kind`) the last sweep saw: one must stand on two sweeps before the owner is told (`second-look.ts`). */
   readonly susSeen?: readonly string[];
@@ -531,7 +531,7 @@ const RuntimeStateSchema = z.object({
   recoveryNotes: z.record(z.string(), LadderNudgeSchema).optional(),
   recoveryDelays: z.record(z.string(), LadderRetrySchema).optional(),
   recoveryRestarts: LadderRestartCountsSchema.optional(),
-  toolLoops: z.record(z.string(), LoopEpisodeSchema).optional(),
+  loopNotes: z.record(z.string(), LoopNoteSchema).optional(),
   launches: z.record(z.string(), z.number().int().nonnegative()).optional(),
   susSeen: z.array(z.string()).optional(),
   triageDay: TriageDaySchema.optional(),
@@ -621,7 +621,7 @@ export function parseWardenRuntimeState(value: unknown): WardenRuntimeState {
   if (typeof value !== 'object' || value === null) return EMPTY_WARDEN_STATE;
   // Dropping any damaged recovery section would grant another send/key/restart budget.
   const critical = value as Record<string, unknown>;
-  for (const key of ['recoveryEpisodes', 'recoveryNotes', 'recoveryDelays', 'recoveryRestarts', 'toolLoops'] as const)
+  for (const key of ['recoveryEpisodes', 'recoveryNotes', 'recoveryDelays', 'recoveryRestarts', 'loopNotes'] as const)
     if (critical[key] !== undefined && !RuntimeStateSchema.shape[key].safeParse(critical[key]).success)
       throw new Error(`The Warden recovery section ${key} could not be read`);
   const whole = RuntimeStateSchema.safeParse(value);

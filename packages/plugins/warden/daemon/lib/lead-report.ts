@@ -70,6 +70,13 @@ type CannotMoveWhy =
 /** One cause and the facts that make its message. */
 export type LeadCause =
   | {
+      readonly kind: 'tool_loop';
+      readonly episode: string;
+      readonly step: string;
+      readonly count: number;
+      readonly since: string;
+    }
+  | {
       readonly kind: 'died';
       /** The ferret's predicate: "died because the agent crashed (exit 2)", "was stopped and is not running". */
       readonly dying: string;
@@ -142,6 +149,8 @@ export type LeadCauseKind = LeadCause['kind'];
 /** The part of a cause that tells one occurrence from another: what a cause key is made unique by. */
 export const causeDetail = (cause: LeadCause): unknown => {
   switch (cause.kind) {
+    case 'tool_loop':
+      return cause.episode;
     case 'died':
       return cause.outcome;
     case 'unanswered':
@@ -459,19 +468,6 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
         { label: 'Leave it running if it is doing slow work you know about', commands: [] },
       ],
     };
-  if (cause.loop === true)
-    return {
-      kind: 'unanswered',
-      ferret,
-      happened: `${ferret.name} kept repeating the same command and error. The Warden ${cause.stopped ? 'stopped it' : 'left it running'}.`,
-      why: 'Five consecutive tool calls in one turn repeated the exact call and error. The nudge and permitted recovery steps did not clear it.',
-      options: cause.stopped
-        ? [{ label: 'Start it again yourself', commands: [resume(ferret)] }, MOVE_TO_ANOTHER_FOR(ferret)]
-        : [
-            { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
-            { label: 'Leave it running', commands: [] },
-          ],
-    };
   return cause.stopped
     ? {
         kind: 'unanswered',
@@ -578,6 +574,7 @@ const optionLine = (option: LeadOption, at: number): string =>
  * One Warden message. It preserves owner decisions and approvals already mentioned, and asks for no reply.
  */
 export function leadMessage(report: LeadReport): string {
+  if (report.kind === 'tool_loop') return report.happened;
   return [
     `Warden notice about your ferret ${report.ferret.name} (${report.ferret.id}): ${report.happened}`,
     `Why: ${report.why}`,
@@ -595,6 +592,7 @@ export const UNREAD_TAIL =
 
 /** The same report as a quiet notice for the owner, when nobody leads the ferret: one line, and the rest as the reason. */
 export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
+  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject: report.happened, why: report.happened });
   return fitOwnerNotice({
     subject: report.happened,
     why: [

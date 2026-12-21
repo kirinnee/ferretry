@@ -48,8 +48,6 @@ export async function runReflex(
   const at = new Date(ports.nowMs()).toISOString();
   const ladderEvents: LadderEvent[] = [];
   for (const event of events) {
-    // Transcript growth is not proof that a repeating error recovered. Its feature owns this episode.
-    if (state.toolLoops?.[event.sessionId] !== undefined) continue;
     if (isLadderEvent(event)) {
       if (event.launch === undefined && event.kind !== 'answered') continue;
       ladderEvents.push(event);
@@ -116,7 +114,7 @@ export async function runReflex(
 export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, InterruptWatch> =>
   new Map<string, InterruptWatch>([
     ...Object.entries(state.recoveryNotes ?? {})
-      .filter(([, row]) => !row.closed && row.cause !== 'loop')
+      .filter(([, row]) => !row.closed)
       .map(
         ([id, row]) =>
           [
@@ -134,7 +132,7 @@ export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, In
           ] as const,
       ),
     ...Object.entries(state.recoveryEpisodes ?? {})
-      .filter(([, row]) => !row.closed && row.cause !== 'loop')
+      .filter(([, row]) => !row.closed)
       .map(
         ([id, entry]) =>
           [

@@ -1,19 +1,20 @@
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { livenessTargets } from '../fleet.ts';
 import { readToolLoop } from '../adapters/loop-transcript.ts';
 import { WardenLoopDetector } from '../lib/loop-detector-service.ts';
-import { stopwatch, WARDEN_LIVENESS_TICK_SECONDS } from './shared.ts';
+import { WARDEN_LIVENESS_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
 export default {
   id: 'loop-detector',
-  register: ({ kernel, conversation, fleetNow, ladderHeld, boundedHold, late, nowMs, host, launchKey }) => ({
+  register: ({ kernel, conversation, fleetNow, ladderHeld, boundedHold, late, nowMs, ferrets, launchKey }) => ({
     lifecycleOrder: 1,
     arm: stopped => {
-      // Construct after all features registered, so the existing ladder and sweep chain are present.
+      // Construct after the shared state and durable lead outbox are registered.
       const detector = new WardenLoopDetector({
         state: late.stuckPorts.state,
-        ladder: late.stuckLadder,
+        lead: request => late.leadTeller.tell(request),
         config: () => late.stuckPorts.config.read(),
         targets: async () => {
           const fleet = await fleetNow();
@@ -21,6 +22,8 @@ export default {
             livenessTargets(fleet).map(async target => ({
               ...target,
               launch: await launchKey(target.id),
+              harness: (await ferrets.get(target.id as FerretId))?.harness,
+              turnId: await conversation.currentTurn(target.id as FerretId),
               turnStartedAt: fleet.find(session => session.config.id === target.id)?.state.turnStateAt,
             })),
           );
@@ -30,11 +33,10 @@ export default {
           kernel.loop?.machineHold?.().shedOptional === true ||
           late.liveness.inGrace(id) ||
           (await boundedHold(ladderHeld(id))) !== undefined,
-        read: async (target, after, expected) =>
-          await readToolLoop(conversation, target.id, Date.parse(target.turnStartedAt ?? ''), nowMs(), after, expected),
-        mask: async text => await late.stuckPorts.redactor.batch(async scope => await scope.text(text)),
+        same: async target => (await launchKey(target.id)) === target.launch,
+        read: async (target, previous) =>
+          await readToolLoop(conversation, target.id, Date.parse(target.turnStartedAt ?? ''), nowMs(), previous),
         nowMs,
-        monotonicMs: () => (host.monotonicMs ?? stopwatch.monotonicMs)(),
       });
       let looking = false;
       const check = async () => {

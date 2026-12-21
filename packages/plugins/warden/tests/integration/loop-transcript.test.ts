@@ -1,45 +1,37 @@
-import type { Instant } from '@ferretry/std';
 import { expect, test } from 'bun:test';
-import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { readToolLoop } from '../../daemon/adapters/loop-transcript.ts';
-const NOW = Date.parse('2026-12-20T01:00:00Z'),
-  AT = new Date(NOW - 1000).toISOString() as Instant;
+import { failures, LOOP_NOW } from '../support/loop-events.ts';
 
-test('the transcript adapter reads the contract tail and forwards the exact input and error', async () => {
-  const conversation = fakeConversation();
-  conversation.setEvents(
-    'f' as never,
-    Array.from({ length: 5 }, (_, i) => [
-      {
-        kind: 'tool-call' as const,
-        role: 'assistant' as const,
-        timestamp: AT,
-        call: { id: `c${i}`, name: 'Bash', input: { command: 'bun test' } },
-      },
-      {
-        kind: 'tool-result' as const,
-        role: 'tool' as const,
-        timestamp: AT,
-        result: { callId: `c${i}`, text: 'exit 1', content: 'exit 1', isError: true },
-      },
-    ]).flat(),
-  );
-  const read = await readToolLoop(conversation, 'f', NOW - 2000, NOW);
-  expect(read.kind).toBe('loop');
-  expect(read.latest?.error).toBe('["exit 1","exit 1"]');
-  expect((await readToolLoop(conversation, 'f', NOW - 2000, NOW, NOW - 500)).kind).toBe('collecting');
-});
-test('a refused transcript gives no loop opinion', async () => {
+test('the transcript adapter requests a bounded strict masked tail', async () => {
   const conversation = {
-    transcriptEvents: async () => ({ ok: false, error: { code: 'unreadable', reason: 'failed' } }),
-  };
-  expect(await readToolLoop(conversation as never, 'f', NOW - 2000, NOW)).toEqual({ kind: 'unknown' });
-});
-test('a failed transcript read gives no loop opinion', async () => {
-  const conversation = {
-    transcriptEvents: async () => {
-      throw new Error('unreadable');
+    transcriptEvents: async (id: string, options: unknown) => {
+      expect(id).toBe('f');
+      expect(options).toEqual({ limit: 200, strict: true });
+      return { ok: true, value: { events: failures(5, 'c', '[MASKED]') } };
     },
   };
-  expect(await readToolLoop(conversation, 'f', NOW - 2000, NOW)).toEqual({ kind: 'unknown' });
+  const read = await readToolLoop(conversation as never, 'f', LOOP_NOW - 2000, LOOP_NOW);
+  expect(read.kind).toBe('loop');
+  if (read.kind !== 'loop') throw Error('missing verdict');
+  expect(read.latest.step).toContain('[MASKED]');
+  expect(read.latest.hash).toMatch(/^[a-f0-9]{64}$/u);
+  const previous = { ...read.latest, key: 'a'.repeat(64), generation: 1, turnId: 'turn', told: true };
+  expect(await readToolLoop(conversation as never, 'f', LOOP_NOW - 2000, LOOP_NOW, previous)).toMatchObject({
+    kind: 'loop',
+    continued: true,
+    added: 0,
+  });
+});
+test('a refused strict transcript gives no opinion', async () => {
+  const conversation = { transcriptEvents: async () => ({ ok: false, error: { code: 'transcript_unreadable' } }) };
+  expect(await readToolLoop(conversation as never, 'f', LOOP_NOW - 2000, LOOP_NOW)).toEqual({ kind: 'unknown' });
+});
+test('a thrown transcript read gives no opinion', async () => {
+  const conversation: Pick<ConversationApi, 'transcriptEvents'> = {
+    transcriptEvents: async () => {
+      throw Error('unreadable');
+    },
+  };
+  expect(await readToolLoop(conversation, 'f', LOOP_NOW - 2000, LOOP_NOW)).toEqual({ kind: 'unknown' });
 });

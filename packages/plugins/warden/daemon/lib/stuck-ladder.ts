@@ -85,7 +85,7 @@ export class WardenStuckLadder {
     if (config.enabled) {
       // Debts are settled before clearing recovered episodes. Acceptance by the existing durable outbox is enough.
       state = await settleNudges(this.timerPorts(), state, write, answered);
-      state = await this.settle(state, acts, write, answered);
+      state = await this.settle(state, acts, write);
     }
     for (const event of events) {
       const id = event.sessionId;
@@ -183,7 +183,7 @@ export class WardenStuckLadder {
   }
   private async close(state: WardenRuntimeState, id: string, write: Write, moved = false) {
     let row = state.recoveryEpisodes?.[id];
-    if (row?.phase === 'stopped' && row.told === true && !moved && row.cause !== 'loop') return state;
+    if (row?.phase === 'stopped' && row.told === true && !moved) return state;
     // An interrupted effect can have happened, even if a later launch or real progress ended the silence.
     if (row?.phase === 'intended' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'unconfirmed' };
     if (row?.phase === 'restarting' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'restart-unknown' };
@@ -232,7 +232,7 @@ export class WardenStuckLadder {
     }
     return state;
   }
-  private async settle(state: WardenRuntimeState, acts: WardenAction[], write: Write, closing: ReadonlySet<string>) {
+  private async settle(state: WardenRuntimeState, acts: WardenAction[], write: Write) {
     let next = state;
     for (const [id, initial] of Object.entries(state.recoveryEpisodes ?? {})) {
       let row = initial;
@@ -241,7 +241,7 @@ export class WardenStuckLadder {
         next = await this.tell(next, id, row, row.leadOwed, write);
         continue;
       }
-      if (row.closed || closing.has(id)) continue;
+      if (row.closed) continue;
       if (row.phase === 'intended') {
         next = await this.tell(next, id, row, 'unconfirmed', write);
         continue;
@@ -274,24 +274,17 @@ export class WardenStuckLadder {
   }
   private async interrupt(state: WardenRuntimeState, id: string, write: Write, judgedLaunch?: string): Promise<Pass> {
     if (state.recoveryEpisodes?.[id] !== undefined) return { state };
-    const nudge = state.recoveryNotes?.[id];
-    const proofLaunch = judgedLaunch ?? nudge?.launch;
     const early = await this.guard(
       id,
       'interrupt',
-      proofLaunch === undefined
-        ? undefined
-        : {
-            at: nudge?.at ?? isoFromMs(this.ports.nowMs()),
-            launch: proofLaunch,
-            ...(nudge?.cause === 'loop' ? { cause: 'loop' as const } : {}),
-          },
+      judgedLaunch === undefined ? undefined : { at: isoFromMs(this.ports.nowMs()), launch: judgedLaunch },
     );
     if (early !== undefined) return await this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`, write);
     const launch = judgedLaunch ?? (await this.ports.launch(id).catch(() => undefined));
     if (launch === undefined)
       return await this.refused(state, id, 'interrupt', 'Not interrupted: its launch could not be told.', write);
-    const at = isoFromMs(this.ports.nowMs());
+    const nudge = state.recoveryNotes?.[id],
+      at = isoFromMs(this.ports.nowMs());
     const intent: InterruptEpisode = {
       at,
       episode: nudge?.at ?? at,

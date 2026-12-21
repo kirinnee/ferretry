@@ -462,7 +462,7 @@ export function workCountersMoved(ledger: WardenLivenessLedger): boolean {
 export const INTERRUPT_MESSAGE = 'You looked stuck. Resume, or retry the last step.';
 
 /** How much valid observation of silence a ferret gets after Escape was pressed before step 4 stops it. */
-export const INTERRUPT_ANSWER_MS = 5 * 60_000;
+const INTERRUPT_ANSWER_MS = 5 * 60_000;
 
 export type InterruptLook = 'waiting' | 'answered' | 'unanswered';
 
