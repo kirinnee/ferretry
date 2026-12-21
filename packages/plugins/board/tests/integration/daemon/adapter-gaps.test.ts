@@ -57,7 +57,11 @@ describe('the answers feed: a give-up and a record that fails', () => {
   test('an answer that kept failing for long enough is given up on, said aloud, and the cursor passes it', async () => {
     const first = 1_000_000;
     const world = feedOver(
-      { format: 1, cursor: null, retrying: { answerId: answer.answerId, tries: MAX_ANSWER_TRIES - 1, firstTriedAt: first } },
+      {
+        format: 1,
+        cursor: null,
+        retrying: { answerId: answer.answerId, tries: MAX_ANSWER_TRIES - 1, firstTriedAt: first },
+      },
       first + 31 * 60 * 1000,
       async () => undefined,
     );
@@ -74,7 +78,11 @@ describe('the answers feed: a give-up and a record that fails', () => {
   test('a task whose asks could not follow an answer is warned about, and the answer is still handled', async () => {
     const first = 1_000_000;
     const world = feedOver(
-      { format: 1, cursor: null, retrying: { answerId: answer.answerId, tries: MAX_ANSWER_TRIES - 1, firstTriedAt: first } },
+      {
+        format: 1,
+        cursor: null,
+        retrying: { answerId: answer.answerId, tries: MAX_ANSWER_TRIES - 1, firstTriedAt: first },
+      },
       first + 31 * 60 * 1000,
       async () => Promise.reject(new Error('asks are down')),
     );
@@ -116,8 +124,14 @@ describe('what a task carries in Asks', () => {
 
   test('an open ask a ferret raised about a task is read across pages; notices, owner asks and other subjects are not', async () => {
     const pages = [
-      { rows: [row({ id: 'A1' }), row({ id: 'A2', type: 'notice' }), row({ id: 'A3', raisedBy: 'human' })], next: 'p2' },
-      { rows: [row({ id: 'A4', about: { kind: 'project', ref: 'P1' } }), row({ id: 'A5', from: undefined })], next: null },
+      {
+        rows: [row({ id: 'A1' }), row({ id: 'A2', type: 'notice' }), row({ id: 'A3', raisedBy: 'human' })],
+        next: 'p2',
+      },
+      {
+        rows: [row({ id: 'A4', about: { kind: 'project', ref: 'P1' } }), row({ id: 'A5', from: undefined })],
+        next: null,
+      },
     ];
     const asked: unknown[] = [];
     const reader = new AsksTaskAskReader({
