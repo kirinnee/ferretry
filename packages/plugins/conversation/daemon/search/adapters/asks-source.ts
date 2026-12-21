@@ -85,6 +85,7 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
                 ...(request.closedSince === undefined ? {} : { closedSince: request.closedSince }),
                 ...(request.olderOnly === true ? { olderOnly: true } : {}),
                 ...(request.named === undefined ? {} : { named: request.named }),
+                ...(request.askKind === undefined ? {} : { kind: request.askKind }),
                 ...(request.topic === undefined ? {} : { topic: request.topic }),
                 ...(request.caller === undefined ? {} : { caller: request.caller }),
               },

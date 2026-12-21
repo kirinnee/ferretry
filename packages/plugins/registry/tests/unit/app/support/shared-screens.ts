@@ -216,7 +216,12 @@ export function installedAtV1(fixture: UpdateFixture, change: Record<string, unk
   } as RegistryInstall;
   return {
     name: install.provenance.name,
-    version: install.provenance.version,
+    version:
+      install.provenance.source === 'registry'
+        ? install.provenance.version
+        : (() => {
+            throw new Error('expected registry fixture');
+          })(),
     install,
     machine: {
       connection: daemonConnection({ daemonId: 'alpha' }),

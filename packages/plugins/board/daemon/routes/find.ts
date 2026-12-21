@@ -45,7 +45,7 @@ const COUNTS_FIELDS = ['project', 'state', 'kind', 'prState', 'activity', 'visib
 const HISTORY_FIELDS = ['before', 'limit'] as const;
 
 /** The query string as the schema's input: a field given empty is a field not given. */
-const queryOf = (call: Call, fields: readonly string[]): Record<string, string> => {
+export const queryOf = (call: Call, fields: readonly string[]): Record<string, string> => {
   const input: Record<string, string> = {};
   for (const field of fields) {
     const value = queryValue(call.request, field);
@@ -54,7 +54,7 @@ const queryOf = (call: Call, fields: readonly string[]): Record<string, string> 
   return input;
 };
 
-const refused = (
+export const refused = (
   what: string,
   error: { readonly issues: readonly { path: PropertyKey[]; message: string }[] },
 ): never => {

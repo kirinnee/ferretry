@@ -1,3 +1,4 @@
+import { signedVersion } from './service-support.ts';
 import { beforeAll, describe, it } from 'bun:test';
 import type { RegistryInstallPreview, SharedRegistryItem } from '../../../daemon/lib/boundary.ts';
 import type { DaemonIdentity } from '../../../daemon/lib/relay-wire/index.ts';
@@ -1280,7 +1281,7 @@ describe('registry install: a replace is guarded by the reading that was checked
       STEP_UP,
     );
     should(applied.notes.join(' ')).match(/from the earlier version could not be removed from skills\/pdf-tools\//u);
-    should((await r.service.list()).installs.map(install => install.provenance.version)).eql([2]);
+    should((await r.service.list()).installs.map(install => signedVersion(install.provenance))).eql([2]);
   });
 });
 

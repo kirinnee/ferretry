@@ -25,7 +25,7 @@ export const GIT_ACCOUNT_AUDIT = {
   /** Ferretry's gh ran (or was refused) as an account (B9): the account id, the command and repository, the exit code. No other argument, no body. */
   ghRun: 'git-account.gh.run',
   mergeIntent: 'git-account.merge.intent',
-  /** The owner let a lead ferret merge in a project for its session (point 21), and later took it back: ferret and project ids. */
+  /** The old per-session grant routes (ended by D18): a refused grant and a deleted record, ferret ids only. */
   mergeGranted: 'git-account.merge.granted',
   mergeRevoked: 'git-account.merge.revoked',
   /** The project-settings backup was turned on or off for an owner (the account id and the owner). */

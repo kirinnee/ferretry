@@ -1,5 +1,6 @@
 import { visibleText, visibleLine } from '../registry/render.ts';
 import type { RegistryInstall, RegistryInstallPreview } from '../../../contract/wire/index.ts';
+import { publicOriginWords, linkOriginWords } from '../../../contract/wire/provenance-words.ts';
 
 const indent = (text: string, by: string): string =>
   text
@@ -11,8 +12,18 @@ const indent = (text: string, by: string): string =>
 export const renderPreview = (preview: RegistryInstallPreview): string => {
   const { provenance, publisher } = preview;
   const lines = [
-    `${provenance.name} (${provenance.kind}, version ${provenance.version}) from ${provenance.registryName}`,
-    `Published by ${publisher.name} (${publisher.daemonId})${publisher.firstSeen ? ' - first time you install from them; this fingerprint is pinned from now on' : ''}`,
+    ...(provenance.source === 'public'
+      ? [`${provenance.name} (${provenance.kind})`, publicOriginWords(provenance)]
+      : provenance.source === 'link'
+        ? [`${provenance.name} (${provenance.kind}, version ${provenance.version})`, linkOriginWords(provenance)]
+        : [
+            `${provenance.name} (${provenance.kind}, version ${provenance.version}) from ${provenance.registryName}`,
+            ...(publisher === undefined
+              ? []
+              : [
+                  `Published by ${publisher.name} (${publisher.daemonId})${publisher.firstSeen ? ' - first time you install from them; this fingerprint is pinned from now on' : ''}`,
+                ]),
+          ]),
     `Digest ${provenance.digest}`,
     `Lands in: ${preview.destination}`,
   ];
@@ -46,7 +57,11 @@ export const renderInstalls = (installs: readonly RegistryInstall[]): string => 
         .map(([placeholder, own]) => `${placeholder} -> ${own ?? 'unbound'}`)
         .join(', ');
       return [
-        `${install.installId}  ${provenance.name} v${provenance.version} (${provenance.kind}) from ${provenance.registryName} by ${provenance.publisherName}`,
+        provenance.source === 'public'
+          ? `${install.installId}  ${provenance.name} (${provenance.kind}) ${publicOriginWords(provenance)}`
+          : provenance.source === 'link'
+            ? `${install.installId}  ${provenance.name} v${provenance.version} (${provenance.kind}) ${linkOriginWords(provenance)}`
+            : `${install.installId}  ${provenance.name} v${provenance.version} (${provenance.kind}) from ${provenance.registryName} by ${provenance.publisherName}`,
         `  in ${install.destination}${bound === '' ? '' : `; secrets: ${bound}`}`,
       ].join('\n');
     })
