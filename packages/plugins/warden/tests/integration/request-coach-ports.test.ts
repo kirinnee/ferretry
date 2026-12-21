@@ -5,7 +5,7 @@ import { StateMachineMembers } from '../../daemon/adapters/state-store.ts';
 import { ferretRequestCoachPorts } from '../../daemon/request-coach.ts';
 import { wardenAsks } from '../support/asks.ts';
 
-const REF = 'warden:request-coach-kind';
+const REF = 'warden:request-coach';
 const FERRET = 'test-ferret';
 const AT = '2026-12-19T20:00:00Z';
 
@@ -17,8 +17,6 @@ function fixture() {
   let rawState = 'idle';
   let held = false;
   let afterClaim: (() => Promise<void> | void) | undefined;
-  let atLastHold: (() => Promise<void> | void) | undefined;
-  let readHold = 0;
   let view = { state: { status: 'running', turnState: 'your-turn', turnStateAt: AT } };
   const statePort = {
     read: async () => ({ ok: true, value: state }),
@@ -33,8 +31,9 @@ function fixture() {
       return { ok: true, value: state };
     },
   };
-  let onTurnWrite: (() => Promise<void>) | undefined;
-  let turnMemory = {};
+  /** The memory the coach holds: ONE store for the turns and the told asks, over the real state adapter. */
+  const memory = new StateMachineMembers(statePort as never, REF, { strict: true });
+  let failNextWrite: Error | undefined;
   const setup = () =>
     new WardenRequestCoach(
       ferretRequestCoachPorts(
@@ -48,7 +47,6 @@ function fixture() {
             }),
           },
           fleet: async () => {
-            readHold = 0;
             if (!overrideFleet) {
               const { rows } = await asks.find({ in: 'machine', state: ['open'] });
               view =
@@ -60,12 +58,6 @@ function fixture() {
           },
           allowed: async () => true,
           ownerHold: async () => {
-            readHold += 1;
-            if (atLastHold !== undefined && readHold === 1 && state.machineNotices?.[REF] !== undefined) {
-              const callback = atLastHold;
-              atLastHold = undefined;
-              await callback();
-            }
             return held ? 'a person holds it' : undefined;
           },
           nudge: async (_id: string, message: string) => {
@@ -75,15 +67,16 @@ function fixture() {
         } as never,
         {
           memory: {
-            read: async () => turnMemory,
+            read: async () => await memory.read(),
             write: async value => {
-              turnMemory = value;
-              const callback = onTurnWrite;
-              onTurnWrite = undefined;
-              await callback?.();
+              if (failNextWrite !== undefined) {
+                const failure = failNextWrite;
+                failNextWrite = undefined;
+                throw failure;
+              }
+              await memory.write(value);
             },
           },
-          kindMemory: new StateMachineMembers(statePort as never, REF, { strict: true }),
           record: () => {},
           nowMs: () => Date.parse(AT) + 60_000,
         },
@@ -118,47 +111,55 @@ function fixture() {
     onAskClaim: (fn: typeof afterClaim) => {
       afterClaim = fn;
     },
-    whileCheckingFinalHold: (fn: typeof atLastHold) => {
-      atLastHold = fn;
+    failNextWrite: (message: string) => {
+      failNextWrite = new Error(message);
     },
-    onTurnClaim: (fn: typeof onTurnWrite) => {
-      onTurnWrite = fn;
-    },
-    seedKindMemory: (memory: unknown) => {
+    seedMemory: (memory: unknown) => {
       state = { ...state, machineNotices: { [REF]: memory } };
     },
-    kindMemory: () => state.machineNotices?.[REF],
+    memory: () => state.machineNotices?.[REF],
   };
 }
 
-it('full why containing a question prevents coaching, and positive control names the reference', async () => {
+it('a question in the full reason prevents coaching, and the positive control names the reference', async () => {
   const f = fixture();
   await f.raise('Build passed', { why: 'Will you deploy it?' });
   await f.setup().look();
   should(f.sent).eql([]);
-  const news = await f.raise('Patch shipped');
+  const news = await f.raise('Tests passed');
   await f.setup().look();
   should(f.sent).have.length(1);
   should(f.sent[0]).containEql(`^${news}`);
   should(f.sent[0]).containEql(`fy agenda dismiss ${news}`);
 });
 
-it('a direct owner instruction in the full reason is never coached as news', async () => {
+it('a lone news ask is told once, naming the reference', async () => {
   const f = fixture();
-  await f.raise('Build passed', { why: 'Deploy this build to production before noon.' });
+  const news = await f.raise('Build passed');
   await f.setup().look();
-  should(f.sent).eql([]);
+  should(f.sent).have.length(1);
+  should(f.sent[0]).containEql(`^${news}`);
+  should(f.sent[0]).containEql(`fy agenda dismiss ${news}`);
 });
 
-it('an explicit question in user-visible tabs is never coached as news', async () => {
-  const f = fixture();
-  const id = await f.raise('Build passed', {
-    tabs: [{ name: 'Release', body: 'Which region should receive the rollout?' }],
-  });
-  const shown = await f.asks.child(id, 'tabs');
-  should(shown.rows.map(row => row.body)).containEql('Which region should receive the rollout?');
-  await f.setup().look();
-  should(f.sent).eql([]);
+it('real owner asks wearing a news title are never coached: an instruction, a restart, a question in a tab or a tab title', async () => {
+  const cases: readonly [string, Record<string, unknown>][] = [
+    ['an instruction in the reason', { why: 'Deploy this build to production before noon.' }],
+    ['a plain imperative in the reason', { why: 'Restart Postgres.' }],
+    ['a question in a tab body', { tabs: [{ name: 'Release', body: 'Which region should receive the rollout?' }] }],
+    ['a question in a tab title, innocent body', { tabs: [{ name: 'Which region?', body: 'For the record.' }] }],
+    ['an innocent tab', { tabs: [{ name: 'Notes', body: 'For the record.' }] }],
+  ];
+  for (const [label, extra] of cases) {
+    const f = fixture();
+    const id = await f.raise('Build passed', extra);
+    if (extra.tabs !== undefined) {
+      const shown = await f.asks.child(id, 'tabs');
+      should(shown.rows.length).be.above(0);
+    }
+    await f.setup().look();
+    should([label, f.sent]).eql([label, []]);
+  }
 });
 
 it('raw work masked by fleet status, work at the claim, and an owner hold at the claim all prevent delivery', async () => {
@@ -173,50 +174,36 @@ it('raw work masked by fleet status, work at the claim, and an owner hold at the
   }
 });
 
-it('work starting while the final hold check is pending still prevents delivery', async () => {
+it('a hold opened during the second ask show (the final ask re-read) is NOT delivered', async () => {
   const f = fixture();
   await f.raise('Build passed');
-  let changed = false;
-  f.whileCheckingFinalHold(() => {
-    changed = true;
-    f.working();
-  });
+  let reads = 0;
+  const show = f.asks.show.bind(f.asks);
+  f.asks.show = async id => {
+    if (++reads === 2) f.ownerTakesScreen();
+    return await show(id);
+  };
   await f.setup().look();
-  should(changed).be.true();
+  should(reads).equal(2);
   should(f.sent).eql([]);
 });
 
 it('a missing ask raised at the claim is found despite the unchanged fleet snapshot', async () => {
   const f = fixture();
   f.freezeFleet();
-  f.onTurnClaim(async () => {
+  f.onAskClaim(async () => {
     await f.raise('Choose release region?');
   });
   await f.setup().look();
   should(f.sent).eql([]);
 });
 
-it('an ask raised while the final hold check is pending still prevents a missing-ask nudge', async () => {
-  const f = fixture();
-  f.freezeFleet();
-  let opened: string | undefined;
-  f.onTurnClaim(async () => {
-    f.seedKindMemory({});
-    f.whileCheckingFinalHold(async () => {
-      opened = await f.raise('Choose release region?');
-    });
-  });
-  await f.setup().look();
-  should(opened).not.be.undefined();
-  should(f.sent).eql([]);
-});
-
-it('newer news behind oldest actual question is found and told once even after restart', async () => {
+it('newer news behind the oldest actual question is found and told once even after restart', async () => {
   const f = fixture();
   await f.raise('Which release region?');
   await f.setup().look();
   should(f.sent).eql([]);
-  const id = await f.raise('Patch shipped');
+  const id = await f.raise('Build passed');
   await f.setup().look();
   await f.setup().look();
   should(f.sent).have.length(1);
@@ -232,17 +219,17 @@ it('one full memory of open asks is preserved, and malformed memory refuses the 
     const id = await f.store
       .view(from)
       .raise(
-        { kind: 'reply', title: 'Patch shipped', why: 'For the record.', raisedBy: 'agent', from },
+        { kind: 'reply', title: 'Build passed', why: 'For the record.', raisedBy: 'agent', from },
         { requestId: `full-${index}`, by: from },
       );
-    entries[id] = ['claimed'];
+    entries[`ask:${id}`] = ['claimed'];
   }
   await f.raise('Build passed');
-  f.seedKindMemory(entries);
+  f.seedMemory(entries);
   await f.setup().look();
   should(f.sent).eql([]);
-  should(f.kindMemory()).eql(entries);
-  f.seedKindMemory({ A1: 17 });
+  should(f.memory()).eql(entries);
+  f.seedMemory({ 'ask:A1': 17 });
   await f.setup().look();
   should(f.sent).eql([]);
 });
@@ -252,7 +239,7 @@ it('a claim for a nudge that never happened does not permanently silence that as
   const original = await f.raise('Build passed');
   let another: string | undefined;
   f.onAskClaim(async () => {
-    another = await f.raise('Patch shipped');
+    another = await f.raise('Tests passed');
   });
   const coach = f.setup();
   await coach.look();
@@ -262,4 +249,21 @@ it('a claim for a nudge that never happened does not permanently silence that as
   await coach.look();
   should(f.sent).have.length(1);
   should(f.sent[0]).containEql(`^${original}`);
+});
+
+it('one transient failure of the claim write leaves nothing claimed, so the ask is told on the next look', async () => {
+  const f = fixture();
+  const id = await f.raise('Build passed');
+  f.failNextWrite('transient failure saving the memory');
+  const coach = f.setup();
+  const first = await coach.look();
+  should(first.coached).eql([]);
+  should(f.sent).eql([]);
+  // One write per claim: the failed one committed nothing, so the ask is not silenced.
+  should(f.memory() ?? {}).eql({});
+  const second = await coach.look();
+  should(second.coached).eql([FERRET]);
+  should(f.sent).have.length(1);
+  should(f.sent[0]).containEql(id);
+  should(f.memory()).eql({ [`ask:${id}`]: ['claimed'] });
 });

@@ -1,7 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import { StateMachineMembers } from '../adapters/index.ts';
 import { ferretRequestCoachPorts, sayNowOrTakeBack } from '../request-coach.ts';
-import { REQUEST_COACH_KIND_REF, REQUEST_COACH_REF } from '../lib/request-coaching.ts';
+import { REQUEST_COACH_REF } from '../lib/request-coaching.ts';
 import { WardenRequestCoach } from '../lib/request-coach.ts';
 import { type WardenContext, type WardenBindings, scalars, WARDEN_COACH_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -41,8 +41,8 @@ function register({
           await sayNowOrTakeBack(remedies.nudgeReceipt, conversation, sessionId, message),
       },
       {
-        memory: new StateMachineMembers(kernel.state, REQUEST_COACH_REF),
-        kindMemory: new StateMachineMembers(kernel.state, REQUEST_COACH_KIND_REF, { strict: true }),
+        // One memory for the turns and the told asks, strict: a damaged one says nothing (an empty one would say a word twice).
+        memory: new StateMachineMembers(kernel.state, REQUEST_COACH_REF, { strict: true }),
         record: (type, data) => kernel.log.info(type, scalars(data)),
         nowMs,
       },

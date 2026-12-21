@@ -6,6 +6,7 @@ import {
   coachMessage,
   endsOnQuestion,
   isNewsOnlyRequest,
+  isNewsTitle,
   judgedTurn,
   newsCoachMessage,
   type WardenSessionView,
@@ -165,85 +166,126 @@ describe('coachMessage', () => {
 });
 
 describe('isNewsOnlyRequest', () => {
-  const ask = (type: string, title: string, over: Record<string, unknown> = {}) => ({ type, title, ...over });
-
-  it('should be true for a yes/no-style ask that only reports something done', () => {
-    should(isNewsOnlyRequest(ask('yesno', 'PR 123 merged'))).be.true();
-    should(
-      isNewsOnlyRequest(ask('reply', 'Build finished, all green', { summary: 'Nothing else changed.' })),
-    ).be.true();
-    should(isNewsOnlyRequest(ask('review', 'FYI: migration completed', { why: 'The job ended at noon.' }))).be.true();
+  /** A whole ask as the coach reads it: no tab, a reason that is boilerplate, unless the case says otherwise. */
+  const ask = (type: string, title: string, over: Record<string, unknown> = {}) => ({
+    type,
+    title,
+    why: 'For the record.',
+    tabCount: 0,
+    ...over,
   });
 
-  it('should be false for a question, a choice word, or a title that is not news', () => {
-    should(isNewsOnlyRequest(ask('yesno', 'PR merged, ship it?'))).be.false();
-    should(isNewsOnlyRequest(ask('yesno', 'Merged; should I release?'))).be.false();
-    should(isNewsOnlyRequest(ask('yesno', 'Release v5', { summary: 'merged and done' }))).be.false();
-    should(isNewsOnlyRequest(ask('yesno', 'Need your approval: PR merged'))).be.false();
-    should(isNewsOnlyRequest(ask('yesno', 'PR merged', { summary: 'Which login should carry on?' }))).be.false();
+  it('should qualify six real news asks: a closed title over a closed reason, no tab, no option, nothing else', () => {
+    const news: readonly [string, string, string][] = [
+      ['yesno', 'Build passed', 'For the record.'],
+      ['reply', 'PR #123 merged', 'No action needed.'],
+      ['review', 'Tests passed', 'All 214 tests passed on CI.'],
+      ['reply', 'The PR has been merged', 'The change was merged into main.'],
+      ['yesno', 'Deployment completed', 'FYI'],
+      ['reply', 'All checks are green', 'Nothing is needed.'],
+      ['yesno', 'Done', 'It finished without errors.'],
+      ['reply', 'Migration is done', 'The build passed and every job is green.'],
+    ];
+    for (const [type, title, why] of news)
+      should([title, isNewsOnlyRequest(ask(type, title, { why }))]).eql([title, true]);
   });
 
-  it('should be false when a request word or a question sits in ANY text of the ask, not only the title and summary', () => {
-    // The reviewer's case: a "merged" title over a summary that asks for work.
-    should(
-      isNewsOnlyRequest(
-        ask('review', 'Please review the merged PR', { summary: 'Read the diff and send me feedback.' }),
-      ),
-    ).be.false();
-    should(
-      isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { summary: 'Read the diff and send me feedback.' })),
-    ).be.false();
-    for (const text of [
-      'Please look at it.',
-      'Send me your feedback.',
-      'Is that fine?',
-      'I need your input.',
-      'Let me know.',
-      'Sign off when ready.',
-    ])
-      for (const field of ['why', 'recommendation', 'howToResolve', 'context'])
-        should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { [field]: text }))).be.false();
-  });
-
-  it('should be false for an ask with options or fields, and true when they are empty', () => {
-    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { options: [{ label: 'a' }, { label: 'b' }] }))).be.false();
-    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { fields: [{ id: 'x' }] }))).be.false();
-    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { options: [], fields: [] }))).be.true();
+  it('should leave thirty real asks untouched, however news-like the title, reason or tab is', () => {
+    const real: readonly [string, Record<string, unknown>][] = [
+      // The reviewers' reproducers, round by round.
+      ['Build passed', { why: 'Restart Postgres.' }],
+      ['Build passed', { tabCount: 1 }],
+      ['Build passed', { why: 'Deploy this build to production before noon.' }],
+      ['Build passed', { why: 'Will you deploy it?' }],
+      ['Please review the merged PR', { why: 'Read the diff and send me feedback.' }],
+      ['PR 9 merged', { summary: 'Read the diff and send me feedback.' }],
+      // A request for action in the reason, in any phrasing: the reason must first be a closed news sentence.
+      ['Deploy finished', { why: 'Run the migration on staging before I continue.' }],
+      ['Tests passed', { why: 'Fix the lint errors in the report and send me the result.' }],
+      ['PR 9 merged', { why: 'Update the changelog and tag the release.' }],
+      ['Release done', { why: 'Confirm the version number is right.' }],
+      ['Build passed', { why: 'You must approve the rollout.' }],
+      ['Migration done', { why: 'Can you check the row counts?' }],
+      ['Build passed', { why: 'The build passed. Restart Postgres.' }],
+      ['Build passed', { why: 'The build passed, so deploy it.' }],
+      ['Build passed', { why: 'All tests passed but the deploy needs your call.' }],
+      ['Build passed', { why: 'It passed. Which region should get it?' }],
+      ['Build passed', { why: 'Tests passed, tell me what to do next.' }],
+      ['Build passed', { why: 'The tests passed, let me know.' }],
+      // The reason is missing, empty, too long, or only partly a report.
+      ['Build passed', { why: undefined }],
+      ['Build passed', { why: '   ' }],
+      ['Build passed', { why: `All tests passed ${'and '.repeat(40)}done.` }],
+      ['Build passed', { why: 'Restarted the database after the build passed.' }],
+      ['Build passed', { why: 'Postgres needs a restart.' }],
+      ['Build passed', { why: 'Passed.' }],
+      // Anything else an ask carries beyond a title and a reason is a real ask.
+      ['Build passed', { recommendation: 'Nothing.' }],
+      ['Build passed', { howToResolve: 'Nothing.' }],
+      ['Build passed', { context: 'Nothing.' }],
+      ['Build passed', { options: [{ label: 'yes' }] }],
+      ['Build passed', { fields: [{ id: 'x' }] }],
+      ['Build passed', { tabCount: undefined }],
+      ['Build passed', { summary: 'Which login should carry on?' }],
+      ['Build passed', { summary: 'Deploy it.' }],
+      // A title that is not one of the closed news forms.
+      ['Need your approval: PR merged', {}],
+      ['PR merged, ship it?', {}],
+      ['Merged; should I release?', {}],
+      ['Release v5', {}],
+      ['Restart Postgres', {}],
+      ['Build passed?', {}],
+      ['Build passed, restart Postgres', {}],
+      ['Which region? Build passed', {}],
+    ];
+    should(real.length).be.aboveOrEqual(25);
+    for (const [title, over] of real)
+      should([title, JSON.stringify(over), isNewsOnlyRequest(ask('reply', title, over))]).eql([
+        title,
+        JSON.stringify(over),
+        false,
+      ]);
   });
 
   it('should be false for a kind that carries options, input or a permission, and for a notice', () => {
     for (const type of ['choice', 'form', 'input', 'permission', 'notice', 'task'])
       should(isNewsOnlyRequest(ask(type, 'PR merged'))).be.false();
+    for (const type of ['yesno', 'review', 'reply']) should(isNewsOnlyRequest(ask(type, 'PR 9 merged'))).be.true();
   });
 
-  it('should be false for a request for action wearing a news title, in any text or any tab', () => {
-    // Round 2: "Build passed" over "Deploy this build to production before noon." is an ask for ACTION.
+  it('should take no options or fields, and accept empty ones, a blank summary and a closed one', () => {
+    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { options: [], fields: [], summary: '  ' }))).be.true();
+    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { summary: 'For the record.' }))).be.true();
     should(
-      isNewsOnlyRequest(ask('reply', 'Build passed', { why: 'Deploy this build to production before noon.' })),
-    ).be.false();
-    should(
-      isNewsOnlyRequest(ask('reply', 'Build passed', { tabs: ['Which region should receive the rollout?'] })),
-    ).be.false();
-    should(isNewsOnlyRequest(ask('reply', 'Build passed', { tabs: ['For the record.', 'Ship it by 5pm'] }))).be.false();
-    should(isNewsOnlyRequest(ask('reply', 'Build passed', { tabs: ['Nothing else changed.'] }))).be.true();
-    should(isNewsOnlyRequest(ask('reply', 'Build passed', { tabs: [] }))).be.true();
+      isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { recommendation: ' ', howToResolve: '', context: ' ' })),
+    ).be.true();
   });
 
-  it('should leave ten more real asks untouched, however news-like their titles', () => {
-    const real: readonly [string, string][] = [
-      ['Deploy finished', 'Run the migration on staging before I continue.'],
-      ['Tests passed', 'Fix the lint errors in the report and send me the result.'],
-      ['PR 9 merged', 'Update the changelog and tag the release.'],
-      ['Release shipped', 'Confirm the version number is right.'],
-      ['Build green', 'You must approve the rollout.'],
-      ['Migration done', 'Can you check the row counts?'],
-      ['Review completed', 'Could you merge it when you are back.'],
-      ['Deploy passed', 'Merge this before Friday.'],
-      ['Job finished', 'What should the next job be.'],
-      ['Report done', 'We need a call on the budget by tomorrow.'],
-    ];
-    for (const [title, why] of real) should(isNewsOnlyRequest(ask('reply', title, { why }))).be.false();
-    for (const [title, why] of real) should(isNewsOnlyRequest(ask('review', title, { tabs: [why] }))).be.false();
+  it('should read the news titles as exactly three closed forms', () => {
+    for (const title of [
+      'Build passed',
+      'build PASSED.',
+      'PR #4112 was merged',
+      'PR 9 has been merged!',
+      'The PR is merged',
+      'Tests have been completed',
+      'Deployment deployed',
+      'All tests passed',
+      'All checks are green.',
+      'All done',
+      'Merged',
+    ])
+      should([title, isNewsTitle(title)]).eql([title, true]);
+    for (const title of [
+      'Patch shipped',
+      'Build passed and I need you',
+      'Please merge',
+      'Build',
+      'The build passed',
+      'Done?',
+      'All tests passed, deploy',
+    ])
+      should([title, isNewsTitle(title)]).eql([title, false]);
   });
 
   it('should name the ask, say where news goes, how to close it, and that it is only if the ask wants nothing', () => {

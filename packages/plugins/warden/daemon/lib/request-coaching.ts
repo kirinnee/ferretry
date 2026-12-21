@@ -25,8 +25,6 @@ import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.
 
 /** The ref the memory of coached turns is kept under (`machineNotices.<ref>` in the Warden's state file). */
 export const REQUEST_COACH_REF = 'warden:request-coach';
-/** The ref the memory of asks already told to move to the Inbox is kept under. */
-export const REQUEST_COACH_KIND_REF = 'warden:request-coach-kind';
 
 /** A turn that ended less than this ago is not judged yet: its last message may not have reached the transcript. */
 export const COACH_SETTLE_MS = 20_000;
@@ -144,17 +142,50 @@ export function coachMessage(): string {
 /** The kinds a ferret raises to be answered with a plain yes/no or a reply. Anything with options, a form, an input or a permission is a real question. */
 const NEWS_MASQUERADES: readonly string[] = ['yesno', 'review', 'reply'];
 
-/** Words that only report something that happened. */
-const NEWS_WORDS =
-  /\b(?:done|finished|completed|merged|shipped|released|deployed|passed|green|fyi|for your information|no action (?:is )?(?:needed|required)|nothing (?:is )?needed|heads[- ]up)\b/iu;
 /**
- * Words that ask for, or offer, a choice or a piece of work. One of them in ANY text of the ask makes it a real Request: the coach is
- * conservative, and a word in the summary or the reason counts as much as one in the title.
+ * THE CLOSED NEWS TITLES. A title is news only when it FULLY matches one of these three forms (case-insensitive); anything else, however
+ * newsy a word in it, is not. A deny-list of request words can never be complete, so this is a short allowlist and everything off it is a
+ * real ask.
  */
-const CHOICE_WORDS =
-  /\b(?:should|shall|which|what|whether|approve|approval|decide|decision|choose|pick|confirm|permission|ok to|okay to|may i|can i|can you|could you|want me|do you|would you|your call|options?|either|please|review|feedback|reply|respond|answer|let me know|tell me|sign[- ]off|thoughts|input|check|look at|read the|need(?:s|ed)?|must|ask(?:ing)?|request(?:ing)?|deploy|ship it|release|merge it|merge this|run|fix|update|send|before|by (?:\d|noon|midnight|tonight|tomorrow|today|eod|cob|end of|the end|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/iu;
+const NEWS_TITLES: readonly RegExp[] = [
+  // "Build passed", "PR #12 was merged", "The PR has been merged", "Migration is done".
+  /^(?:PR #?\d+|The PR|Build|Tests?|CI|Deploy(?:ment)?|Release|Migration|Merge) (?:(?:is|was|has been|have been) )?(?:merged|passed|green|done|finished|completed|deployed|released)[.!]?$/iu,
+  // "All tests passed", "All checks are green".
+  /^All (?:tests?|checks?|jobs?|builds?) (?:passed|are green|are done|are finished|are complete|are completed)[.!]?$/iu,
+  // "Done", "All done", "Merged".
+  /^(?:All )?(?:done|finished|completed|merged|deployed|released|green)[.!]?$/iu,
+];
 
-/** Every text an ask carries: what the owner would read to decide what it wants. */
+/** A reason that only says there is nothing to do. */
+const NEWS_BOILERPLATE =
+  /^(?:FYI|For the record|For your information|No action (?:is )?(?:needed|required)|Nothing (?:is )?needed)[.!]?$/iu;
+/** A one-line report of something that happened: it starts on a subject and states a result, and nothing else. */
+const NEWS_SENTENCE =
+  /^(?:All|Every|The|This|It|Tests?|Build|CI|PR)\b[^?]*\b(?:passed|merged|green|done|finished|completed|deployed|released|succeeded)\b[^?]*[.!]?$/iu;
+/**
+ * What a report of something that happened never contains: a modal, an imperative, a request, a question word, a deadline, a pointer to the
+ * owner, or a thing still to do. A hit makes the reason a real ask. Applied ON TOP of the closed sentence form, never instead of it.
+ */
+const NEWS_REFUSED =
+  /\b(?:need|needs|needed|must|should|shall|will|would|could|can|may|might|please|before|by|until|till|restart|run|rerun|deploy|ship|fix|update|send|review|approve|decide|choose|pick|confirm|ask|tell|let me know|reply|respond|answer|check|look|read|open|close|start|stop|apply|revert|retry|wait|go ahead|merge|release|which|what|whether|who|when|how|why|if|then|next|after|once|now|still|remaining|left|todo|to do|pending|failed|failing|blocked|you|your|yours|me|my|we|us|let's|noon|midnight|tonight|tomorrow|today|eod|cob)\b|[?\n]/iu;
+
+/** The longest reason a news ask carries: a report is a line. */
+const NEWS_WHY_MAX = 160;
+
+/** Whether a text is a closed news sentence, or the boilerplate "nothing is needed". */
+function isNewsReason(text: string): boolean {
+  const said = text.trim();
+  if (said === '' || said.length > NEWS_WHY_MAX) return false;
+  if (NEWS_BOILERPLATE.test(said)) return true;
+  return NEWS_SENTENCE.test(said) && !NEWS_REFUSED.test(said);
+}
+
+/** Whether a title is one of the closed news forms. Cheap, so a list row can be filtered before the whole ask is read. */
+export function isNewsTitle(title: string): boolean {
+  return NEWS_TITLES.some(form => form.test(title.trim()));
+}
+
+/** Every part of an ask the owner would read to decide what it wants. */
 export interface NewsJudged {
   readonly type: string;
   readonly title: string;
@@ -163,36 +194,39 @@ export interface NewsJudged {
   readonly recommendation?: string;
   readonly howToResolve?: string;
   readonly context?: string;
-  readonly options?: readonly { readonly label: string; readonly description?: string }[];
+  readonly options?: readonly unknown[];
   readonly fields?: readonly unknown[];
-  /** The BODY of every tab of the ask, read in full by the caller. A tab is part of what the owner reads: a question there is a question. */
-  readonly tabs?: readonly string[];
+  /**
+   * How many tabs the ask has, titles included (the caller reads the tab pages): a news ask has NONE, and a tab with only a title is
+   * still a tab. `undefined`: the tabs could not be read, and an ask whose tabs are unknown is not news.
+   */
+  readonly tabCount?: number;
 }
 
+const blank = (text: string | undefined): boolean => text === undefined || text.trim() === '';
+
 /**
- * Whether an open ask a ferret raised is only news: a yes/no-style ask with NO options and NO fields, whose title reports something
- * done and whose every text (title, summary, reason, recommendation, how to resolve, context, every tab) neither asks, requests nor
- * offers anything: no question, no choice word and no imperative (deploy, ship it, run, fix, send, before noon, ...), because a real
- * request for action wearing a news title ("Build passed" / "Deploy this build before noon.") must never be called news.
- * A guess from words, so every doubt (a `?` or a choice or request word anywhere, a kind that carries options or input, a title
- * that does not read as news) says NO and leaves the ask alone. Judge the FULL ask, never a list row alone.
+ * Whether an open ask a ferret raised is only news. A CLOSED, POSITIVE allowlist, the opposite of a deny-list (a list of request words never
+ * ends, and every round found another phrasing): everything not named here is a real ask.
+ *
+ *   1. the whole ask is read, and it carries no option, no field, no recommendation, no how-to-resolve, no context and no tab at all (a news
+ *      ask has none of them; a tab with only a title is still a tab; tabs that could not be read are not none);
+ *   2. its kind is yes/no, review or reply;
+ *   3. its title fully matches a closed news form ({@link NEWS_TITLES});
+ *   4. its reason is at most {@link NEWS_WHY_MAX} characters and is either the boilerplate "nothing is needed" or a one-line report of a
+ *      result with no modal, imperative, request, question or deadline in it. An absent reason is not news (the boilerplate is how a news
+ *      ask says it). A summary, when there is one, is judged the same way.
+ *
+ * Every doubt says NO and leaves the ask alone.
  */
 export function isNewsOnlyRequest(ask: NewsJudged): boolean {
   if (!NEWS_MASQUERADES.includes(ask.type)) return false;
+  if (ask.tabCount !== 0) return false;
   if ((ask.options?.length ?? 0) > 0 || (ask.fields?.length ?? 0) > 0) return false;
-  const words = [
-    ask.title,
-    ask.summary,
-    ask.why,
-    ask.recommendation,
-    ask.howToResolve,
-    ask.context,
-    ...(ask.tabs ?? []),
-  ]
-    .filter((text): text is string => text !== undefined)
-    .join('\n');
-  if (words.includes('?') || CHOICE_WORDS.test(words)) return false;
-  return NEWS_WORDS.test(ask.title);
+  if (!blank(ask.recommendation) || !blank(ask.howToResolve) || !blank(ask.context)) return false;
+  if (!isNewsTitle(ask.title)) return false;
+  if (ask.why === undefined || !isNewsReason(ask.why)) return false;
+  return blank(ask.summary) || isNewsReason(ask.summary ?? '');
 }
 
 /**

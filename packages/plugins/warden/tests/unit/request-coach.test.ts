@@ -32,7 +32,21 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     /** Ferret → the id of its open Request that is only news. */
     news: new Map<string, string>(),
     kindUnreadable: false,
-    kindMemory: {} as Record<string, readonly string[]>,
+    /** The told asks as the tests read them (ask id → told), a view over the ONE memory's `ask:<id>` entries. */
+    get kindMemory(): Record<string, readonly string[]> {
+      return Object.fromEntries(
+        Object.entries(this.memory)
+          .filter(([key]) => key.startsWith('ask:'))
+          .map(([key, value]) => [key.slice(4), value]),
+      );
+    },
+    set kindMemory(next: Record<string, readonly string[]>) {
+      const ferrets = Object.entries(this.memory).filter(([key]) => !key.startsWith('ask:'));
+      this.memory = {
+        ...Object.fromEntries(ferrets),
+        ...Object.fromEntries(Object.entries(next).map(([key, value]) => [`ask:${key}`, value])),
+      };
+    },
     words: new Map<string, CoachLastWords | undefined>([['ryu', { text: QUESTION }]]),
     hold: undefined as string | undefined,
     unreadable: undefined as 'open' | 'words' | 'hold' | 'fleet' | 'news' | 'idle' | 'openAsks' | undefined,
@@ -40,9 +54,6 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     idle: true,
     /** Every ask id open on the machine. */
     openAsks: new Set<string>(),
-    refuseKindWrite: false,
-    /** Called right after a told-asks write lands. */
-    afterKindWrite: undefined as (() => void) | undefined,
     reads: { open: 0, words: 0 },
     refuseSend: false,
     /** The word had to wait in the queue and was taken back. */
@@ -58,6 +69,14 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     /** Every read and the send, in the order the coach made them. */
     order: [] as string[],
     writes: 0,
+    /** Called with the running count of each read as it is made: the world moves on while a read is pending. */
+    during: {} as Record<string, ((count: number) => void) | undefined>,
+    counts: {} as Record<string, number>,
+  };
+  const reading = (name: string): void => {
+    world.order.push(name);
+    world.counts[name] = (world.counts[name] ?? 0) + 1;
+    world.during[name]?.(world.counts[name]);
   };
   const ports: RequestCoachPorts = {
     allowed: async () => {
@@ -69,13 +88,13 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
       return world.fleet;
     },
     hasOpenRequest: async id => {
-      world.order.push('open');
+      reading('open');
       world.reads.open += 1;
       if (world.unreadable === 'open') throw new Error('asks unreadable');
       return world.open.has(id);
     },
     newsOnlyRequest: async (id, skip) => {
-      world.order.push('news');
+      reading('news');
       if (world.unreadable === 'news') throw new Error('asks unreadable');
       const ask = world.news.get(id);
       return ask === undefined || skip.has(ask) ? undefined : { id: ask, ref: `^${ask}` };
@@ -85,7 +104,7 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
       return world.openAsks;
     },
     ferretIdle: async () => {
-      world.order.push('idle');
+      reading('idle');
       if (world.unreadable === 'idle') throw new Error('ferret unreadable');
       return world.idle;
     },
@@ -110,7 +129,10 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
       return 'sent';
     },
     memory: {
-      read: async () => world.memory,
+      read: async () => {
+        if (world.kindUnreadable) throw new Error('state unreadable');
+        return world.memory;
+      },
       write: async next => {
         if (world.refuseWrite) throw new Error('state refused');
         world.writes += 1;
@@ -118,19 +140,6 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
         world.memory = { ...next };
         const moved = world.afterWrite;
         world.afterWrite = undefined;
-        moved?.();
-      },
-    },
-    kindMemory: {
-      read: async () => {
-        if (world.kindUnreadable) throw new Error('state unreadable');
-        return world.kindMemory;
-      },
-      write: async next => {
-        if (world.refuseKindWrite) throw new Error('state refused');
-        world.kindMemory = { ...next };
-        const moved = world.afterKindWrite;
-        world.afterKindWrite = undefined;
         moved?.();
       },
     },
@@ -232,13 +241,17 @@ describe('the request coach', () => {
     should(world.reads.open).equal(0);
   });
 
-  it('should say nothing about the wrong kind when the told-asks memory cannot be read', async () => {
-    const { world, coach } = stand([asking()]);
-    world.news.set('ryu', 'A1');
-    world.kindUnreadable = true;
-    should(await coach.look()).eql({ coached: [], checked: [], failed: [] });
-    should(world.sent).have.length(0);
-    should(world.memory).eql({});
+  it('should say nothing at all, and say why, when the memory cannot be read or is damaged', async () => {
+    for (const fleet of [[asking()], [idle()]]) {
+      const { world, coach } = stand(fleet);
+      world.news.set('ryu', 'A1');
+      world.kindUnreadable = true;
+      should(await coach.look()).eql({ coached: [], checked: [], failed: [] });
+      should(world.sent).have.length(0);
+      should(world.memory).eql({});
+      should(world.writes).equal(0);
+      should(world.events).eql(['fleet.warden_request_coach_unread']);
+    }
   });
 
   it('should never take a ferret that has an ask open for one with none: no coaching to raise an ask', async () => {
@@ -290,7 +303,7 @@ describe('the request coach', () => {
   it('should give the ask back when the ferret began working while the claim was written, then tell it once when idle', async () => {
     const { world, coach } = stand([asking()]);
     world.news.set('ryu', 'A1');
-    world.afterKindWrite = () => {
+    world.afterWrite = () => {
       world.idle = false;
     };
     await coach.look();
@@ -310,7 +323,7 @@ describe('the request coach', () => {
     should(taken.world.kindMemory).eql({});
     const refused = stand([asking()]);
     refused.world.news.set('ryu', 'A1');
-    refused.world.refuseKindWrite = true;
+    refused.world.refuseWrite = true;
     await refused.coach.look();
     should(refused.world.sent).have.length(0);
     should(refused.world.events).containEql('fleet.warden_request_coach_unsaved');
@@ -330,12 +343,12 @@ describe('the request coach', () => {
   it('should drop the word when the news ask was closed or changed while the claim was written', async () => {
     const closed = stand([asking()]);
     closed.world.news.set('ryu', 'A1');
-    closed.world.afterKindWrite = () => closed.world.news.delete('ryu');
+    closed.world.afterWrite = () => closed.world.news.delete('ryu');
     should((await closed.coach.look()).failed).eql(['ryu']);
     should(closed.world.sent).have.length(0);
     const swapped = stand([asking()]);
     swapped.world.news.set('ryu', 'A1');
-    swapped.world.afterKindWrite = () => swapped.world.news.set('ryu', 'A7');
+    swapped.world.afterWrite = () => swapped.world.news.set('ryu', 'A7');
     await swapped.coach.look();
     should(swapped.world.sent).have.length(0);
   });
@@ -343,7 +356,7 @@ describe('the request coach', () => {
   it('should drop the word when the ferret no longer reads as awaiting its ask, or reads as the other kind', async () => {
     const { world, coach } = stand([asking()]);
     world.news.set('ryu', 'A1');
-    world.afterKindWrite = () => {
+    world.afterWrite = () => {
       world.fleet = [idle()];
     };
     should((await coach.look()).failed).eql(['ryu']);
@@ -658,21 +671,81 @@ describe('the request coach', () => {
     should(world.memory.ryu).eql([ENDED, 'failed']);
   });
 
-  it('should make the state reads LAST before the send: allowed, the hold second to last, then the ask and the raw state', async () => {
+  it('should read the owner hold LAST before the send, after allowed, the raw state and the ask, with nothing between it and the send', async () => {
     const news = stand([asking()]);
     news.world.news.set('ryu', 'A1');
     await news.coach.look();
-    should(news.world.order.slice(-5)).eql(['allowed', 'hold', 'news', 'idle', 'nudge']);
+    should(news.world.order.slice(-5)).eql(['allowed', 'idle', 'news', 'hold', 'nudge']);
     const missing = stand();
     await missing.coach.look();
-    should(missing.world.order.slice(-4)).eql(['allowed', 'hold', 'open', 'nudge']);
+    should(missing.world.order.slice(-4)).eql(['allowed', 'open', 'hold', 'nudge']);
+  });
+
+  it('should not deliver a news word when a hold opened during the final ask read, the raw state read or allowed()', async () => {
+    for (const read of ['news', 'idle'] as const) {
+      const { world, coach } = stand([asking()]);
+      world.news.set('ryu', 'A1');
+      // The first read of each is the look's own; the second is the one right before the send.
+      world.during[read] = count => {
+        if (count === 2) world.hold = 'someone sat down at the ferret';
+      };
+      await coach.look();
+      should([read, world.counts[read], world.sent.length]).eql([read, 2, 0]);
+      should(world.kindMemory).eql({});
+      world.hold = undefined;
+      should((await coach.look()).coached).eql(['ryu']);
+    }
+  });
+
+  it('should not deliver a missing-ask word when a hold opened during the final open-request read', async () => {
+    const { world, coach } = stand();
+    world.during.open = count => {
+      if (count === 2) world.hold = 'someone sat down at the ferret';
+    };
+    await coach.look();
+    should(world.counts.open).equal(2);
+    should(world.sent).have.length(0);
+    should(world.memory.ryu).be.undefined();
+  });
+
+  it('should claim an ask in ONE write beside the turn memory, and a write that fails once silences nothing', async () => {
+    const { world, coach } = stand([asking(), idle('elta')]);
+    world.news.set('ryu', 'A1');
+    world.memory = { elta: ['2026-12-19T19:00:00.000Z', 'checked'] };
+    world.words.set('elta', { text: 'Done.' });
+    world.refuseWrite = true;
+    await coach.look();
+    // The one write was refused: nothing was claimed anywhere, nothing was typed.
+    should(world.sent).have.length(0);
+    should(world.writes).equal(0);
+    should(world.kindMemory).eql({});
+    world.refuseWrite = false;
+    world.writeCalls.length = 0;
+    should((await coach.look()).coached).eql(['ryu']);
+    should(world.sent).have.length(1);
+    // One write for the claim, with the ferret entry and the told ask together.
+    should(JSON.parse(world.writeCalls[0] ?? '{}')).eql({
+      elta: ['2026-12-19T19:00:00.000Z', 'checked'],
+      'ask:A1': ['claimed'],
+    });
+    should(world.kindMemory.A1).eql(['claimed']);
+  });
+
+  it('should keep the told asks of a ferret that left the fleet, as long as the memory holds them', async () => {
+    const { world, coach } = stand([asking()]);
+    world.news.set('ryu', 'A1');
+    world.memory = { gone: [ENDED, 'checked'], 'ask:A9': ['claimed'] };
+    await coach.look();
+    should(world.memory.gone).be.undefined();
+    should(world.memory['ask:A9']).eql(['claimed']);
+    should(world.memory['ask:A1']).eql(['claimed']);
   });
 
   it('should give the claim back, never silence an open ask for good, when a second news ask appeared during the claim and then went', async () => {
     // The reviewer's scenario: two news asks are not told apart, so nothing is typed; once the second is withdrawn the original is told.
     const { world, coach } = stand([asking()]);
     world.news.set('ryu', 'A1');
-    world.afterKindWrite = () => world.news.delete('ryu');
+    world.afterWrite = () => world.news.delete('ryu');
     should((await coach.look()).failed).eql(['ryu']);
     should(world.sent).have.length(0);
     should(world.kindMemory).eql({});

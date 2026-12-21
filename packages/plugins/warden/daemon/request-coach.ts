@@ -1,9 +1,9 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { findAll, QUESTION_TYPES, readAllTabs } from './ask-reads.ts';
+import { findAll, hasAnyTab, QUESTION_TYPES } from './ask-reads.ts';
 import { hasOpenQuestion } from './fleet.ts';
-import { isNewsOnlyRequest } from './lib/request-coaching.ts';
+import { isNewsOnlyRequest, isNewsTitle } from './lib/request-coaching.ts';
 import type { CoachLastWords, NewsAsk, NudgeReceipt, RequestCoachPorts } from './lib/index.ts';
 
 /** How many events of the transcript's tail the coach reads: the last words are in the newest few. */
@@ -50,8 +50,8 @@ export async function sayNowOrTakeBack(
 /**
  * The ferret's own open Request that is VERIFIED to be only news, or `undefined`. Only an ask of the ferret's own is looked at, only rows not in
  * `skip` (asks already told), and only when exactly ONE of them is news: two news-looking asks are not told apart, so the ferret is left alone.
- * A row is a cheap first filter (kind and title); the FULL ask (`asks.show`: title, reason, recommendation, how to resolve, context, options, and every tab body) is
- * what is judged, and one that cannot be read is not news. Throws when the ferret's asks cannot be listed.
+ * A row is a cheap first filter (kind and a closed news title); the FULL ask (`asks.show`: title, reason, recommendation, how to resolve, context,
+ * options, and whether it has ANY tab) is judged by the closed allowlist of `isNewsOnlyRequest`, and one that cannot be read is not news. Throws when the ferret's asks cannot be listed.
  */
 export async function ferretNewsOnlyRequest(
   asks: AsksApiV2,
@@ -60,15 +60,19 @@ export async function ferretNewsOnlyRequest(
 ): Promise<NewsAsk | undefined> {
   const open = await findAll(asks, { in: `ferret:${ferret}`, state: ['open'], type: ['yesno', 'review', 'reply'] });
   const rows = open.filter(
-    ask => ask.raisedBy === 'agent' && ask.from === ferret && !skip.has(ask.id) && isNewsOnlyRequest(ask),
+    ask => ask.raisedBy === 'agent' && ask.from === ferret && !skip.has(ask.id) && isNewsTitle(ask.title),
   );
   const verified: NewsAsk[] = [];
   for (const row of rows) {
     const full = await asks.show(row.id).catch(() => undefined);
-    if (full === undefined || full.id !== row.id || full.state !== 'open' || !isNewsOnlyRequest(full)) continue;
-    // The tabs are part of what the owner reads: every body is judged with the rest, and tabs that cannot be read are not news.
-    const tabs = await readAllTabs(asks, row.id).catch(() => undefined);
-    if (tabs !== undefined && isNewsOnlyRequest({ ...full, tabs })) verified.push({ id: row.id, ref: row.ref });
+    if (full === undefined || full.id !== row.id || full.state !== 'open') continue;
+    // A news ask has no tab at all (a tab with only a title is a tab); tabs that cannot be read are not none.
+    const tabCount = await hasAnyTab(asks, row.id).then(
+      any => (any ? 1 : 0),
+      () => undefined,
+    );
+    if (isNewsOnlyRequest({ ...full, ...(tabCount === undefined ? {} : { tabCount }) }))
+      verified.push({ id: row.id, ref: row.ref });
   }
   return verified.length === 1 ? verified[0] : undefined;
 }
@@ -97,7 +101,7 @@ export function ferretRequestCoachPorts(
     readonly ownerHold: RequestCoachPorts['ownerHold'];
     readonly nudge: RequestCoachPorts['nudge'];
   },
-  rest: Pick<RequestCoachPorts, 'memory' | 'kindMemory' | 'record' | 'nowMs'>,
+  rest: Pick<RequestCoachPorts, 'memory' | 'record' | 'nowMs'>,
 ): RequestCoachPorts {
   return {
     allowed: host.allowed,

@@ -9,9 +9,10 @@
  *      tries again);
  *   4. the owner's hold (a person at the ferret, an open input card, a page handed to them);
  *   5. the turn is CLAIMED in the memory (a write that fails sends nothing);
- *   6. everything that may have moved while the claim was written is read again, the hold LAST: the ferret is at the same ended turn, the
- *      Warden may still speak (its setting, a machine that is not overloaded), nobody sat down at the ferret. Only then is the word typed. A
- *      ferret that may not be spoken to just now gives its claim back, so the same turn is looked at again later;
+ *   6. everything that may have moved while the claim was written is read again, the owner's hold LAST (see `mayStill`): the ferret is at
+ *      the same ended turn, the Warden may still speak (its setting, a machine that is not overloaded), the ferret is idle, its ask is as it
+ *      was, and only then is nobody sat at the ferret. The word is typed with nothing awaited after that read. A ferret that may not be
+ *      spoken to just now gives its claim back, so the same turn is looked at again later;
  *   7. a word that could not be typed at once is TAKEN BACK from the queue: one that waited would arrive at another turn, or at a person.
  *
  * TWO LOOKS, NEVER MIXED. A ferret with NO ask open is looked at for a MISSING ask (the steps above). A ferret with an ask of its own open
@@ -76,12 +77,13 @@ export interface RequestCoachPorts {
    * did not go.
    */
   nudge(sessionId: string, message: string): Promise<'sent' | 'withdrawn'>;
-  memory: MachineMembersStore;
   /**
-   * Which asks were already told to move to the Inbox: ask id → [told]. Its own file, so the turn memory's pruning never touches it. A
-   * damaged memory must THROW from `read` (it reads as unknown, never as empty): an empty one would say the word a second time.
+   * ONE memory, ONE write per claim: ferret id → [turn, judged] for the missing-ask look, and `ask:<id>` → [told] for each ask already told
+   * to move to the Inbox. They share a write so a claim is either wholly there or not at all (two writes could leave an ask silenced with no
+   * word typed). A damaged memory must THROW from `read` and from `write` (it reads as unknown, never as empty): an empty one would say a
+   * word a second time.
    */
-  kindMemory: MachineMembersStore;
+  memory: MachineMembersStore;
   record(type: string, data: Readonly<Record<string, unknown>>): void;
   nowMs(): number;
 }
@@ -92,6 +94,9 @@ export interface CoachLook {
   readonly checked: readonly string[];
   readonly failed: readonly string[];
 }
+
+/** The memory key of an ask already told, beside the ferret keys. */
+const ASK_KEY = 'ask:';
 
 /** The asks remembered as already told: a told ask whose ask is still open is NEVER forgotten (it would be told again). */
 export const COACH_KIND_KEEP = 200;
@@ -114,22 +119,26 @@ export class WardenRequestCoach {
     if (!(await ports.allowed())) return EMPTY;
     const fleet = await ports.fleet();
     const byId = new Map(fleet.map(session => [session.config.id, session]));
-    const held = await ports.memory.read();
+    // A memory that cannot be read, or is damaged, means nothing is said at all this look: never a second word for one turn or ask.
+    let held: Readonly<Record<string, readonly string[]>>;
+    try {
+      held = await ports.memory.read();
+    } catch (error) {
+      ports.record('fleet.warden_request_coach_unread', { reason: String(error).slice(0, 200) });
+      return EMPTY;
+    }
     const memory: Record<string, readonly string[]> = {};
-    // A ferret that is gone from the fleet is forgotten; one still there keeps its judged turn.
-    for (const [id, value] of Object.entries(held)) if (byId.has(id)) memory[id] = value;
+    // A ferret that is gone from the fleet is forgotten; one still there keeps its judged turn. A told ask is kept until its ask is closed.
+    for (const [id, value] of Object.entries(held)) if (id.startsWith(ASK_KEY) || byId.has(id)) memory[id] = value;
     for (const id of this.withdrawnAt.keys()) if (!byId.has(id)) this.withdrawnAt.delete(id);
     for (const id of this.failedTurn.keys()) if (!byId.has(id)) this.failedTurn.delete(id);
     let changed = Object.keys(memory).length !== Object.keys(held).length;
-    // A memory of told asks that cannot be read means the wrong-kind word is not said at all this look: never a second word for one ask.
-    let kindReadable = true;
-    const toldKind: Record<string, readonly string[]> = {
-      ...(await ports.kindMemory.read().catch(() => {
-        kindReadable = false;
-        return {};
-      })),
-    };
-    let kindChanged = false;
+    const toldIds = (): ReadonlySet<string> =>
+      new Set(
+        Object.keys(memory)
+          .filter(key => key.startsWith(ASK_KEY))
+          .map(key => key.slice(ASK_KEY.length)),
+      );
     const coached: string[] = [];
     const checked: string[] = [];
     const failed: string[] = [];
@@ -137,11 +146,9 @@ export class WardenRequestCoach {
       memory[id] = [turnKey, outcome];
       changed = true;
     };
-    /** Writes the memory now. `false` when it could not be written: the caller then does nothing that must not repeat. */
+    /** Writes the memory now, in ONE write. `false` when it could not be written: the caller then does nothing that must not repeat. */
     const persist = async (): Promise<boolean> => {
       try {
-        if (kindChanged) await ports.kindMemory.write(toldKind);
-        kindChanged = false;
         await ports.memory.write(memory);
         changed = false;
         return true;
@@ -155,15 +162,15 @@ export class WardenRequestCoach {
      * ferret is told nothing new (a told ask that is forgotten while open is told again). An unreadable board is no room.
      */
     const makeRoom = async (): Promise<boolean> => {
-      const told = Object.keys(toldKind);
+      const told = Object.keys(memory).filter(key => key.startsWith(ASK_KEY));
       if (told.length < COACH_KIND_KEEP) return true;
       const open = await ports.openAskIds();
       let count = told.length;
       for (const key of told) {
         if (count < COACH_KIND_KEEP) break;
-        if (open.has(key)) continue;
-        delete toldKind[key];
-        kindChanged = true;
+        if (open.has(key.slice(ASK_KEY.length))) continue;
+        delete memory[key];
+        changed = true;
         count -= 1;
       }
       return count < COACH_KIND_KEEP;
@@ -185,8 +192,7 @@ export class WardenRequestCoach {
         if (look === 'ask-news') {
           // An ask is judged by its own id (the told-asks memory) and never marks the turn: the oldest open ask names the turn, so a
           // newer news ask must stay visible behind an older real one.
-          if (!kindReadable) continue;
-          newsAsk = await ports.newsOnlyRequest(id, new Set(Object.keys(toldKind)));
+          newsAsk = await ports.newsOnlyRequest(id, toldIds());
           if (newsAsk === undefined) continue;
           // A ferret with an ask open reads as waiting even while it works: only one idle at its own prompt is spoken to.
           if (!(await ports.ferretIdle(id))) continue;
@@ -218,29 +224,30 @@ export class WardenRequestCoach {
       // restart, a refused write or a send nobody saw land can never make a second note for the same one. A claim that
       // cannot be written means nothing is sent, and the ferret stays quiet until the next look.
       const { [id]: earlier } = memory;
-      if (newsAsk === undefined) remember(id, turnKey, 'claimed');
+      const askKey = newsAsk === undefined ? undefined : ASK_KEY + newsAsk.id;
+      if (askKey === undefined) remember(id, turnKey, 'claimed');
       else {
-        toldKind[newsAsk.id] = ['claimed'];
-        kindChanged = true;
+        memory[askKey] = ['claimed'];
+        changed = true;
       }
       if (!(await persist())) {
-        if (newsAsk === undefined) delete memory[id];
-        else delete toldKind[newsAsk.id];
+        // One write that did not land: nothing is claimed, here or in the store.
+        if (askKey === undefined) {
+          if (earlier === undefined) delete memory[id];
+          else memory[id] = earlier;
+        } else delete memory[askKey];
         continue;
       }
       /** Nothing was typed, so the claim is given back. If that cannot be written it stands, and the ferret is left quiet. */
       const giveBack = async (): Promise<void> => {
-        if (newsAsk === undefined) {
+        if (askKey === undefined) {
           if (earlier === undefined) delete memory[id];
           else memory[id] = earlier;
-          changed = true;
-        } else {
-          delete toldKind[newsAsk.id];
-          kindChanged = true;
-        }
+        } else delete memory[askKey];
+        changed = true;
         await persist();
       };
-      const now = await this.mayStill(id, turnKey, look, newsAsk, toldKind);
+      const now = await this.mayStill(id, turnKey, look, newsAsk, toldIds());
       if (now === 'turn_over') {
         // It stopped, or began another turn, or the ask moved on: this one is past, and a stop stays stopped. A news ask is not the turn's:
         // nothing was typed, so its claim is given back (it is looked at again, and told once, when it is plainly news again).
@@ -280,7 +287,7 @@ export class WardenRequestCoach {
       }
     }
     // The outcomes are only for the log's sake: the claim already holds the turn, so a refused write here costs nothing.
-    if (changed || kindChanged) await persist();
+    if (changed) await persist();
     return { coached, checked, failed };
   }
 
@@ -289,11 +296,11 @@ export class WardenRequestCoach {
    * again, declared a wait), a missing-ask word now has an ask open, or the news ask is no longer the same open one. `not_now`: it is,
    * but it may not be spoken to, it is not idle at its own prompt, or one of the reads failed.
    *
-   * THE ORDER OF THE READS: the ferret's turn first, then `allowed()`, then the owner's hold (second to last), and the reads of the
-   * STATE last (the raw idle read and the ask re-read: absence of an ask for the missing word, the same news ask for the news word), so
-   * the freshest facts are the ones right before `ports.nudge`.
+   * THE ORDER OF THE READS: the ferret's turn, then `allowed()`, then the raw idle read, then the ask re-read (absence of an ask for the
+   * missing word, the same still-news ask for the news word), and the owner's HOLD LAST: a hold opened during any earlier read is seen by the
+   * one after it. Nothing is awaited between the hold read and `ports.nudge`.
    *
-   * DECLARED GAP: a word typed in the milliseconds between the last read and Mailbox's own typing cannot be recalled (the Mailbox send
+   * DECLARED GAP: a word typed in the milliseconds between the hold read and Mailbox's own typing cannot be recalled (the Mailbox send
    * path cannot be made atomic with these reads); the missing-ask coach of PR 3843 has the same window. What is bounded: the word is
    * taken back from the queue when it had to wait (`sayNowOrTakeBack`), and it is said once per ask or turn.
    */
@@ -302,7 +309,7 @@ export class WardenRequestCoach {
     turnKey: string,
     look: CoachKind,
     newsAsk: NewsAsk | undefined,
-    told: Readonly<Record<string, readonly string[]>>,
+    told: ReadonlySet<string>,
   ): Promise<'yes' | 'turn_over' | 'not_now'> {
     const ports = this.ports;
     try {
@@ -313,17 +320,18 @@ export class WardenRequestCoach {
       if (verdict?.kind !== 'candidate' || verdict.look !== look) return 'turn_over';
       if (newsAsk === undefined && verdict.turnKey !== turnKey) return 'turn_over';
       if (!(await ports.allowed())) return 'not_now';
-      if ((await ports.ownerHold(id)) !== undefined) return 'not_now';
-      // The state reads come last, right before the send.
       if (newsAsk === undefined) {
         // A missing-ask word is only for a ferret with NO ask open: one that raised an ask meanwhile (or whose read was a blip) is past it.
         if (await ports.hasOpenRequest(id)) return 'turn_over';
       } else {
-        // The ask it is about is still the same open one, still plainly news: closed or changed meanwhile, there is nothing to move.
-        const skip = new Set(Object.keys(told).filter(key => key !== newsAsk.id));
-        if ((await ports.newsOnlyRequest(id, skip))?.id !== newsAsk.id) return 'turn_over';
+        // The ferret itself is idle at its prompt, and the ask it is about is still the same open one, still plainly news: closed or
+        // changed meanwhile, there is nothing to move.
         if (!(await ports.ferretIdle(id))) return 'not_now';
+        const skip = new Set([...told].filter(key => key !== newsAsk.id));
+        if ((await ports.newsOnlyRequest(id, skip))?.id !== newsAsk.id) return 'turn_over';
       }
+      // THE HOLD IS READ LAST: a person who sat down during any read above is seen here, and the word is typed with nothing awaited after.
+      if ((await ports.ownerHold(id)) !== undefined) return 'not_now';
       return 'yes';
     } catch {
       return 'not_now';

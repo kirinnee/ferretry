@@ -25,6 +25,10 @@ function world(
     readonly text?: string;
     readonly viewers?: number;
     readonly mayNudge?: boolean;
+    /** The owner's hold, read live (a person at the ferret, an open input card). */
+    readonly ownerHold?: () => boolean;
+    /** Runs at every full read of an ask: the world moves on while the coach is reading. */
+    readonly beforeShow?: () => void;
     /** The Mailbox refuses every Warden message (a stopped ferret: a stop stays stopped), counting each try. */
     readonly refuseSends?: boolean;
     readonly state?: 'idle' | 'stopped' | 'working';
@@ -69,6 +73,11 @@ function world(
     lastActivityAt: ended,
   };
   const { asks, store } = wardenAsks();
+  const show = asks.show.bind(asks);
+  asks.show = async id => {
+    options.beforeShow?.();
+    return await show(id);
+  };
   const subsystem = createWardenSubsystem({
     kernel:
       options.overloaded === undefined
@@ -80,7 +89,7 @@ function world(
               machineHold: () => ({ shedOptional: options.overloaded?.() === true, holdStarts: false, reason: 'load' }),
             },
           } as never),
-    accounts: () => ({ ownerHold: () => false }) as never,
+    accounts: () => ({ ownerHold: () => options.ownerHold?.() ?? false }) as never,
     ferrets,
     conversation,
     asks,
@@ -269,6 +278,11 @@ describe('the wrong kind of ask, through the real Warden', () => {
 
   for (const [label, extra] of [
     ['an imperative in the main reason', { why: 'Deploy this build to production before noon.' }],
+    ['a plain imperative as the whole reason', { why: 'Restart Postgres.' }],
+    [
+      'a question in a tab title',
+      { why: 'For the record.', tabs: [{ name: 'Which region?', body: 'For the record.' }] },
+    ],
     [
       'an explicit question in a tab',
       { why: 'For the record.', tabs: [{ name: 'Release', body: 'Which region should receive the rollout?' }] },
@@ -288,4 +302,29 @@ describe('the wrong kind of ask, through the real Warden', () => {
         w.stop();
       }
     });
+
+  it('should leave the ferret alone when an owner input opens during the final ask read (the hold is read last)', async () => {
+    let held = false;
+    let shows = 0;
+    const w = world({
+      text: 'All done.',
+      ownerHold: () => held,
+      beforeShow: () => {
+        if (++shows === 2) held = true;
+      },
+    });
+    try {
+      await w.store.view('f1').raise(
+        { kind: 'reply', title: 'Build passed', why: 'For the record.', raisedBy: 'agent', from: 'f1' },
+        {
+          requestId: 'hold-last',
+        },
+      );
+      await w.look();
+      should(held).be.true();
+      should(await w.told()).eql([]);
+    } finally {
+      w.stop();
+    }
+  });
 });
