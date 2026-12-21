@@ -4,6 +4,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { KeyedSerialExecutor } from '../../../contract/index.ts';
 import { NativeSession } from '../../../daemon/lib/attempts/native-session.ts';
 import { isFinished, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
+import { wordKey } from '../../../daemon/lib/attempts/words.ts';
 import { MemoryStore, rig, flush } from './support.ts';
 
 class Store extends MemoryStore {
@@ -20,7 +21,7 @@ class Store extends MemoryStore {
     return true;
   }
 }
-function world(store = new Store()) {
+function world(store = new Store(), typed = false) {
   const upstream = rig();
   upstream.ledger.dispose();
   const clock = fixedClock();
@@ -40,6 +41,14 @@ function world(store = new Store()) {
   let linked = true;
   let identity: string | undefined = 'invented-process';
   let ordered = true;
+  let fifo = true;
+  let payload: string | undefined;
+  let empty = false;
+  const drained = new Set<(file: string | undefined) => void>();
+  const push = (record: TailRecord) => {
+    rows.push(record);
+    for (const listener of listeners) listener({ type: 'record', record });
+  };
   const create = () =>
     new NativeSession({
       view,
@@ -49,12 +58,33 @@ function world(store = new Store()) {
         onProof: upstream.port.onProof.bind(upstream.port),
         onSettled: upstream.port.onSettled.bind(upstream.port),
         up: () => linked,
-        onDrained: () => () => {},
+        onDrained: listener => {
+          drained.add(listener);
+          return () => {
+            drained.delete(listener);
+          };
+        },
       },
       store,
       clock,
       serial: new KeyedSerialExecutor(),
       proofWindowMs: 1000,
+      ...(typed
+        ? {
+            typed: {
+              prepare: async (entry: SendEntry) => {
+                const text = payload ?? entry.text ?? '';
+                return { text, matchWords: wordKey(text) };
+              },
+              idleBeforeHand: async () => [],
+              emptyIdle: async () =>
+                empty && identity !== undefined
+                  ? { processIdentity: identity, at: clock.now(), queueEmpty: true as const }
+                  : undefined,
+              orderedTyped: () => fifo,
+            },
+          }
+        : {}),
       beforeHand: async () => ordered,
       processIdentity: async () => identity,
       project: async entry => {
@@ -76,6 +106,43 @@ function world(store = new Store()) {
     create,
     applied,
     aliases,
+    payload: (text: string) => {
+      payload = text;
+    },
+    fifo: (value: boolean) => {
+      fifo = value;
+    },
+    empty: (value: boolean) => {
+      empty = value;
+    },
+    drain: (file: string | undefined) => {
+      for (const listener of drained) listener(file);
+    },
+    drainListeners: () => drained.size,
+    user: (text: string): string => {
+      const recordId = `invented-user-${rows.length + 1}`;
+      push({
+        recordId,
+        version: { epoch: 1, seq: rows.length + 1 },
+        kind: 'user',
+        text,
+        at: clock.now(),
+        source: {
+          via: 'transcript',
+          identity: '0123456789abcdef',
+          offset: (rows.length + 1) * 100,
+          length: Buffer.byteLength(text),
+        },
+      });
+      return recordId;
+    },
+    gap: () => {
+      push({
+        recordId: `gap:line-too-large:invented-${rows.length}`,
+        version: { epoch: 1, seq: rows.length + 1 },
+        kind: 'turn',
+      });
+    },
     followers: () => listeners.size,
     linked: (value: boolean) => {
       linked = value;
@@ -93,8 +160,7 @@ function world(store = new Store()) {
         kind: 'user',
         sent: { key, via: 'transcript' },
       };
-      rows.push(record);
-      for (const listener of listeners) listener({ type: 'record', record });
+      push(record);
     },
   };
 }
@@ -183,4 +249,132 @@ test('a restart without a stored key stays honestly unconfirmed and never resend
   expect((await w.store.get('invented-one'))?.attempts.at(-1)?.phase).toBe('unconfirmed');
   expect(w.upstream.port.requests).toHaveLength(1);
   restarted.dispose();
+});
+
+test('typed composition saves the real pointer before its hand and consumes only a complete sourced USER receipt', async () => {
+  const w = world(new Store(), true);
+  const text = 'Read the invented file /invented/turns/turn-001.md.';
+  w.payload(text);
+  try {
+    await w.session.send({ sendId: 'invented-typed', text: 'Invented complete original prose.', channel: 'typed' });
+    const request = w.upstream.port.requests[0]!;
+    expect(request.text).toBe(text);
+    expect((await w.store.get('invented-typed'))?.attempts[0]).toMatchObject({
+      typedText: text,
+      typedWords: wordKey(text),
+    });
+    w.upstream.port.settle(request, { result: 'acked' });
+    const recordId = w.user(text);
+    await flush();
+    expect((await w.store.get('invented-typed'))?.attempts[0]).toMatchObject({ phase: 'proven', recordId });
+    expect(w.session.aliases(recordId)).toEqual([]);
+    expect(w.upstream.port.requests).toHaveLength(1);
+  } finally {
+    w.session.dispose();
+  }
+  expect(w.followers()).toBe(0);
+  expect(w.drainListeners()).toBe(0);
+});
+
+test('two equal typed sends are withheld after one USER row and proved together after two distinct canonical rows', async () => {
+  const w = world(new Store(), true);
+  try {
+    for (const sendId of ['invented-a', 'invented-b']) {
+      await w.session.send({ sendId, text: 'Invented equal words.', channel: 'typed' });
+      w.upstream.port.settle(w.upstream.port.requests.at(-1)!, { result: 'acked' });
+      await flush();
+    }
+    w.user('Invented equal words.');
+    await flush();
+    for (const sendId of ['invented-a', 'invented-b'])
+      expect((await w.store.get(sendId))?.attempts[0]?.phase).toBe('acked');
+    w.user('Invented equal words.');
+    await flush();
+    const records = new Set<string>();
+    for (const sendId of ['invented-a', 'invented-b']) {
+      const last = (await w.store.get(sendId))?.attempts[0];
+      expect(last?.phase).toBe('proven');
+      records.add(last!.recordId!);
+    }
+    expect(records.size).toBe(2);
+    expect(w.upstream.port.requests).toHaveLength(2);
+  } finally {
+    w.session.dispose();
+  }
+});
+
+test('a mixed native candidate reserves equal words but only its exact key permits the other record to prove typed input', async () => {
+  const w = world(new Store(), true);
+  try {
+    const text = 'Invented equal mixed words.';
+    await w.session.send({ sendId: 'invented-native', text, channel: 'app-server' });
+    const native = w.upstream.port.requests[0]!;
+    w.upstream.port.settle(native, { result: 'unknown', reason: 'invented interrupted native reply' });
+    await flush();
+    await w.session.send({ sendId: 'invented-typed', text, channel: 'typed' });
+    w.upstream.port.settle(w.upstream.port.requests[1]!, { result: 'acked' });
+    await flush();
+    const first = w.user(text);
+    const second = w.user(text);
+    await flush();
+    expect((await w.store.get('invented-native'))?.attempts[0]?.phase).toBe('unconfirmed');
+    expect((await w.store.get('invented-typed'))?.attempts[0]?.phase).toBe('acked');
+    w.upstream.port.settle(native, { result: 'acked', key: 'invented-native-key' });
+    w.upstream.port.proof({ key: 'invented-native-key', recordId: first, via: 'transcript' });
+    await flush();
+    expect((await w.store.get('invented-native'))?.attempts[0]).toMatchObject({ phase: 'proven', recordId: first });
+    expect((await w.store.get('invented-typed'))?.attempts[0]).toMatchObject({ phase: 'proven', recordId: second });
+    expect(w.upstream.port.requests).toHaveLength(2);
+  } finally {
+    w.session.dispose();
+  }
+});
+
+test('a post-hand gap and file-only drain never close a typed candidate before its own later positive record', async () => {
+  const w = world(new Store(), true);
+  try {
+    w.user('Invented earlier context.');
+    await w.session.send({ sendId: 'invented-old', text: 'Invented old words.', channel: 'typed' });
+    w.upstream.port.settle(w.upstream.port.requests[0]!, { result: 'acked' });
+    await flush();
+    w.gap();
+    await w.session.send({ sendId: 'invented-new', text: 'Invented distinct words.', channel: 'typed' });
+    w.upstream.port.settle(w.upstream.port.requests[1]!, { result: 'acked' });
+    w.user('Invented distinct words.');
+    await flush();
+    w.drain('/invented/private-transcript-path');
+    w.drain(undefined);
+    await flush();
+    expect((await w.store.get('invented-old'))?.attempts[0]?.phase).toBe('acked');
+    expect((await w.store.get('invented-old'))?.attempts[0]?.sourceClosedAfter).toBeUndefined();
+    w.user('Invented old words.');
+    await flush();
+    expect((await w.store.get('invented-old'))?.attempts[0]?.phase).toBe('proven');
+    expect(w.upstream.port.requests).toHaveLength(2);
+  } finally {
+    w.session.dispose();
+  }
+});
+
+test('overflow resets only on the positive whole-empty look of a different known process', async () => {
+  const w = world(new Store(), true);
+  try {
+    w.store.wordsUntrusted = 1;
+    w.store.wordBarrier = { processIdentity: 'invented-process', at: w.clock.now() };
+    await w.session.idle();
+    expect(w.store.wordsUntrusted).toBe(1);
+    w.empty(true);
+    await w.session.idle();
+    expect(w.store.wordsUntrusted).toBe(1);
+    w.identity('invented-other-process');
+    await w.clock.advance(1);
+    await w.session.idle();
+    expect(w.store.wordsUntrusted).toBeNull();
+    expect(w.upstream.port.requests).toEqual([]);
+  } finally {
+    w.session.dispose();
+  }
+  const native = world();
+  await native.session.idle();
+  native.session.dispose();
 });

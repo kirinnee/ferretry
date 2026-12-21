@@ -44,6 +44,7 @@ export class TypedProofs implements RecordTexts, AttemptEvidence {
         for (const listener of this.listeners) this.tell(listener, event.record);
       }
     });
+    if (view.all().some(record => record.kind === 'turn' && record.recordId.startsWith('gap:'))) this.gap?.();
     this.port = {
       deliver: this.native.port.deliver,
       onSettled: this.native.port.onSettled,
