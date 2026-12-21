@@ -41,7 +41,7 @@ export interface FoldReadsDeps {
  * The whole login history as one value (the GENERATION of a ferret's launch evidence): two histories are the same only when
  * this is. A fold is booked under one, a cached cost is keyed on one, and any difference invalidates what was built on it.
  */
-export const historyKey = (timeline: LoginTimeline | undefined): string =>
+const historyKey = (timeline: LoginTimeline | undefined): string =>
   timeline === undefined ? 'unreadable' : JSON.stringify([timeline.first, timeline.moves, timeline.transcripts ?? 1]);
 const attributionOf = historyKey;
 /**

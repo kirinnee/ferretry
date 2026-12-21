@@ -42,7 +42,7 @@ export interface SessionWindows {
 }
 
 interface Entry {
-  /** The generation of the launch evidence the figures were read under (see `historyKey`). */
+  /** The generation of the launch evidence the figures were read under (see `generationKey`). */
   readonly generation?: string;
   readonly offset?: number;
   readonly windows?: SessionWindows;

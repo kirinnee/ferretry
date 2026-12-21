@@ -107,8 +107,8 @@ describe('GET /v1/usage/cost over the real index', () => {
   test('books a ferret that moved between two runtimes of ONE login to that one sign-in, by the ids Ferrets states', async () => {
     // Arrange: the timeline carries login ids only; the runtimes (rt-one, rt-two) are never named to Usage.
     const h = await boot({
-      lead: { first: 'login-shared', changes: [], transcripts: 1 },
-      helper: { first: 'login-shared', changes: [], transcripts: 1 },
+      lead: { first: 'login-shared', changes: [], transcripts: 1, launches: 0 },
+      helper: { first: 'login-shared', changes: [], transcripts: 1, launches: 0 },
     });
 
     // Act
@@ -127,8 +127,9 @@ describe('GET /v1/usage/cost over the real index', () => {
         first: 'login-a',
         changes: [{ at: '2026-12-20T09:10:00.000Z' as never, login: 'login-b' }],
         transcripts: 1,
+        launches: 0,
       },
-      helper: { first: undefined, changes: [], transcripts: 1 },
+      helper: { first: undefined, changes: [], transcripts: 1, launches: 0 },
     });
 
     // Act
@@ -142,8 +143,8 @@ describe('GET /v1/usage/cost over the real index', () => {
   test('says a session is only partly read, cold, when Ferrets says the ferret opened another conversation', async () => {
     // Arrange: the very first read of both sessions, after the fresh relaunch (no fold has ever held the earlier transcript).
     const h = await boot({
-      lead: { first: 'login-a', changes: [], transcripts: 2 },
-      helper: { first: 'login-a', changes: [], transcripts: 1 },
+      lead: { first: 'login-a', changes: [], transcripts: 2, launches: 0 },
+      helper: { first: 'login-a', changes: [], transcripts: 1, launches: 0 },
     });
 
     // Act
