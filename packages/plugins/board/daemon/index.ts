@@ -326,8 +326,7 @@ export default implementDaemon(manifest, {
         'turn.ended': async payload => {
           await world.turnEnded(payload.ferret);
         },
-        // A ferret started (Ferrets): its task, as today's SessionCards made it.
-        // A ferret was archived (Ferrets, once CORE-21 emits it): its steps are archived with it.
+        // Ferrets: a ferret was archived (its steps go with it), started (its task) or said done (noted on that task).
         'ferret.changed': async payload => {
           await world.ferretArchived(payload);
           kickPlanner();
@@ -336,6 +335,7 @@ export default implementDaemon(manifest, {
           await world.ferretStarted(payload);
           kickPlanner();
         },
+        'ferret.done': async payload => await world.ferretDone(payload),
       },
       subscribers: {
         // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.

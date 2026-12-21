@@ -1,11 +1,6 @@
 import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import {
-  FerretIdSchema,
-  type FerretsApi,
-  type FerretStartedPayload,
-  PERSON_ORIGIN,
-  type SitrepLine,
-} from '@ferretry/core-ferrets/contract';
+import { FerretIdSchema, type FerretsApi, PERSON_ORIGIN, type SitrepLine } from '@ferretry/core-ferrets/contract';
+import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
 import { ProjectIdSchema, type ProjectId } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -189,7 +184,9 @@ export interface BoardWorld {
   /** `asks.v2.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
   readonly asksChanged: () => void;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
-  readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
+  readonly ferretStarted: FerretLife['ferretStarted'];
+  /** `ferret.done` (Ferrets): the done is recorded on the ferret's task. Never rejects. */
+  readonly ferretDone: FerretLife['ferretDone'];
 }
 
 /**
@@ -205,9 +202,6 @@ export const machineIdOf = (kernel: KernelPorts): string | undefined => {
 };
 
 const KEPT_START_KEYS = 256;
-
-/** The labels of the ferrets the daemon starts for itself (today's `ordinaryFerret`): no task is made for them. */
-const DAEMON_WORKER_LABELS: ReadonlySet<string> = new Set(['ferretry-learning', 'ferretry-guide-builder']);
 
 export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const { kernel, asks, ferrets, defs } = needs;
@@ -549,37 +543,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     bin: 'fy',
   });
-  const ferretStarted = async (started: FerretStartedPayload): Promise<void> => {
-    // The board's own start assigned its task already; a daemon worker (a learning miner, a guide builder) is not work
-    // on a board. GAP: a warden's lineage is not in the payload, so a warden's helper is not told apart.
-    if (started.by === 'board' || (started.label !== undefined && DAEMON_WORKER_LABELS.has(started.label))) return;
-    try {
-      if (started.card !== undefined) {
-        // `--task`: handed over, or the ferret is stopped with the reason (today refused it before the launch; the
-        // observe hook runs once the record is written, so the stop comes just after).
-        const stop = async (reason: string): Promise<void> => {
-          diagnostics.warn(`stopping ${started.ferret}: ${reason}`);
-          await ferrets.stop(started.ferret, 'now', reason);
-        };
-        const handed = await ferretTasks.startOn(started.parent, started.card as TaskId);
-        if (handed.delegation === undefined)
-          return await stop(handed.refusal ?? `task ${started.card} cannot be handed over`);
-        await ferretTasks.takeOver(handed.delegation, started.ferret, stop);
-        return;
-      }
-      if (started.brief === undefined) return;
-      const opened = await ferretTasks.open({
-        ferret: started.ferret,
-        name: started.name,
-        brief: started.brief,
-        parent: started.parent,
-        ...(started.by === 'pack' ? { viaPack: true as const } : {}),
-      });
-      for (const note of opened.notes) kernel.log.info(`${started.ferret}: ${note}`);
-    } catch (error) {
-      diagnostics.warn(`the task of ${started.ferret} could not be made: ${String(error)}`);
-    }
-  };
+  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log);
 
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
@@ -761,5 +725,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       askLinks.invalidate();
     },
     ferretStarted,
+    ferretDone,
   };
 };

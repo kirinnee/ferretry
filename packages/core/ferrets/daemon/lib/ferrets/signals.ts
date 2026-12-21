@@ -29,6 +29,8 @@ export class FerretSignals implements SessionSignalSubsystem {
   constructor(
     private readonly service: Pick<SessionSignalService, 'signal'>,
     private readonly directory: FerretSignalDirectory,
+    /** Told once a `done` has retired the ferret (`ferret.done`); it never fails the signal, which is already recorded. */
+    private readonly done: (ferret: FerretId, message: string | undefined) => void = () => undefined,
   ) {}
 
   async signal(reference: string, request: SignalSessionRequest): Promise<FerretSignalView> {
@@ -60,6 +62,7 @@ export class FerretSignals implements SessionSignalSubsystem {
       if (error instanceof SignalRefused) throw new SessionSignalError('refused', error.message);
       throw error;
     }
+    if (request.kind === 'done') this.done(ferret, request.message);
     const view = await this.directory.view(ferret);
     if (view === undefined) throw new SessionSignalError('not_found', `no ferret ${reference}`);
     return view;

@@ -3,6 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import {
   FERRET_WAKE_KEY,
   FerretWaitFiles,
+  FerretDone,
   FerretSummaryFiles,
   FerretWake,
   MonitorTickFile,
@@ -77,7 +78,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     clock: { now: () => kernel.clock.now() },
   });
   const signalRoutes = sessionSignalRoutes(
-    new FerretSignals(signalService, { resolve: resolveFerret, view: async ferret => await service.get(ferret) }),
+    new FerretSignals(
+      signalService,
+      { resolve: resolveFerret, view: async ferret => await service.get(ferret) },
+      (ferret, message) => f.hooks.observe(FerretDone, { ferret, ...(message === undefined ? {} : { message }) }),
+    ),
   );
   // The declared-wait monitor: a wait that ends wakes its ferret. The loop's own record sits in Ferrets' state, a
   // ferret's heartbeat in its own session folder; the tick is one job at the loop's own cadence.

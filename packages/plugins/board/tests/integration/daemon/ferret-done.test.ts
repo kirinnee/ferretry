@@ -1,0 +1,103 @@
+import { describe, expect, test } from 'bun:test';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import ferrets from '@ferretry/core-ferrets/daemon';
+import { FerretFiles, type FerretRecord, Harnesses, Runners } from '@ferretry/core-ferrets/contract';
+import { FakeHarness, FakeRunner, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { as, boot, NEW_TASK } from './harness.ts';
+
+/**
+ * `fy signal done` reaching the Board, over the REAL Ferrets signal route and the real Board half in one host (D1 of the
+ * Work walk: Ferrets said nothing after a completion, so a quick task never reached Done by its helper's done).
+ */
+const record = (id: string, parent?: string): FerretRecord => ({
+  format: 1,
+  id: ferretId(id),
+  name: id,
+  ...(parent === undefined ? {} : { parent: ferretId(parent) }),
+  role: parent === undefined ? 'lead' : 'helper',
+  harness: 'claude-code',
+  runner: 'tmux',
+  folder: `/work/${id}`,
+  state: 'working',
+  createdAt: T0,
+  stateAt: T0,
+});
+
+const harnessPlugin = implementDaemon(
+  definePlugin({
+    id: 'claude-code',
+    title: 'Claude Code (fake)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] },
+  }),
+  { build: () => ({ hooks: { 'harnesses:claude-code': new FakeHarness() } }) },
+);
+const runnerPlugin = implementDaemon(
+  definePlugin({
+    id: 'terminals',
+    title: 'Terminals (fake)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+  }),
+  { build: () => ({ hooks: { 'runners:tmux': new FakeRunner() } }) },
+);
+
+/** The lead `lead` made a task nobody triaged; its helper `helper` claims it, which starts it on the quick path. */
+async function claimed() {
+  const world = await boot({
+    realFerrets: {
+      plugins: [ferrets, harnessPlugin, runnerPlugin] as never,
+      fakes: { gate: new FakeGate(), vault: new FakeVault() },
+    },
+  });
+  for (const each of [record('lead'), record('helper', 'lead')])
+    world.host.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);
+  const host = await world.host.restart();
+  const made = await host.request('POST', '/v1/board/tasks', {
+    body: { kind: 'feature', title: NEW_TASK.title, ask: NEW_TASK.ask },
+    headers: as('ferret:lead'),
+  });
+  expect(made.status).toBe(200);
+  const id = made.json<{ task: { id: string } }>().task.id;
+  const claim = await host.request('POST', `/v1/board/tasks/${id}`, {
+    body: { action: 'claim' },
+    headers: as('ferret:helper'),
+  });
+  expect(claim.status).toBe(200);
+  const task = async () =>
+    (await host.request('GET', `/v1/board/tasks/${id}`, { headers: as('ferret:lead') })).json<{
+      task: { laneId: string; work: { stage: string; doneSignalledAt?: string; triage?: { quick?: boolean } } };
+    }>().task;
+  const signalDone = async (message: string) => {
+    const signalled = await host.request('POST', '/v1/ferrets/helper/signal', {
+      body: { kind: 'done', message },
+      headers: as('ferret:helper'),
+    });
+    expect(signalled.status).toBe(200);
+    // The hook is an observe: Board hears it a tick later, never inside the signal's own answer.
+    await new Promise(resolve => setTimeout(resolve, 50));
+  };
+  return { host, id, task, signalDone };
+}
+
+describe('a helper’s `fy signal done` reaches the board over the real signal route', () => {
+  test('a quick task with no PR reaches Done by its helper’s done', async () => {
+    const { task, signalDone } = await claimed();
+    expect((await task()).work.triage?.quick).toBe(true);
+    expect((await task()).work.stage).toBe('work');
+
+    await signalDone('built and tested');
+
+    const after = await task();
+    expect(after.work.stage).toBe('done');
+    expect(after.laneId).toBe('done');
+  });
+});
