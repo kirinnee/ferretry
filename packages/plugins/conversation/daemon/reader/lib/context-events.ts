@@ -13,7 +13,7 @@ import {
   type ContextEventPage,
   type ContextEventsOptions,
 } from '../../../contract/index.ts';
-import { isReadOnlyCommand, namesPlaceOutright } from './read-only-command.ts';
+import { isReadOnlyCommand, isStableAbsolute, namesPlaceOutright } from './read-only-command.ts';
 import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
 import type { TranscriptReadRedactor, TranscriptReadScrub } from './reads.ts';
@@ -151,8 +151,10 @@ async function folderOf(
   for (const key of FOLDER_KEYS) {
     const value = source[key];
     if (typeof value !== 'string') continue;
-    const masked = await scrub.text(value.trim());
-    if (masked.startsWith('/') || masked.startsWith('~')) return masked;
+    // Exactly as recorded: a trailing space names another folder.
+    const masked = await scrub.text(value);
+    // Only a stable absolute path says which folder it is: `/proc/self/cwd` and `..` walk back to wherever the call ran.
+    if (isStableAbsolute(masked)) return masked;
   }
   return undefined;
 }
@@ -166,16 +168,24 @@ async function labelOf(
   const source = object(call.input);
   if (source === undefined) return { name };
   const safe: Record<string, TranscriptJsonValue> = {};
+  /** What identifies the call: an argv list keeps its argument boundaries (each part masked alone, kept as a JSON array). */
+  const exact: Record<string, string> = {};
+  let argv = false;
   for (const key of IDENTITY_KEYS) {
     const value = source[key];
-    if (typeof value === 'string') safe[key] = await scrub.text(value);
-    else if (Array.isArray(value) && value.every(part => typeof part === 'string'))
+    if (typeof value === 'string') safe[key] = exact[key] = await scrub.text(value);
+    else if (Array.isArray(value) && value.every(part => typeof part === 'string')) {
       safe[key] = await scrub.text(value.join(' '));
+      const parts: string[] = [];
+      for (const part of value) parts.push(await scrub.text(part));
+      exact[key] = JSON.stringify(parts);
+      argv = true;
+    }
   }
   const skill =
     name.toLowerCase() === SKILL_TOOL && typeof source.skill === 'string' ? await scrub.text(source.skill) : undefined;
   const target = skill !== undefined && SKILL_NAME.test(skill) ? skill : targetOf(safe);
-  const place = IDENTITY_KEYS.flatMap(key => (typeof safe[key] === 'string' ? [safe[key]] : [])).join('\u0000');
+  const place = IDENTITY_KEYS.flatMap(key => exact[key] ?? []).join('\u0000');
   const range: string[] = [];
   for (const key of RANGE_KEYS) {
     const value = source[key];
@@ -188,9 +198,10 @@ async function labelOf(
   const command = typeof safe.command === 'string' ? safe.command : typeof safe.cmd === 'string' ? safe.cmd : undefined;
   // A command reads what is in the folder it runs in: the same text run in two folders is two reads, so the folder is
   // part of its identity. Only an absolute folder says which one it is (a relative one is relative to a folder we do not know).
-  const shell = SHELL_TOOLS.has(lower) && command !== undefined;
+  // An argv call is never classified: joining its parts would erase which words were one argument.
+  const shell = SHELL_TOOLS.has(lower) && command !== undefined && !argv;
   const folder = shell ? await folderOf(source, scrub) : undefined;
-  const readsOnly = shell && isReadOnlyCommand(command);
+  const readsOnly = shell && isReadOnlyCommand(command, folder);
   // With no folder named the command is only the same read when every place it reads is named outright.
   const placed = readsOnly && (folder !== undefined || namesPlaceOutright(command));
   const access =
