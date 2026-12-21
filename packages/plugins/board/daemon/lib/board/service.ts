@@ -50,6 +50,7 @@ import {
 import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
+import { requireHandable } from './hand-over-rules.ts';
 import { queueMoved } from './queue-view.ts';
 import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
