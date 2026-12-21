@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'bun:test';
+import { RouterProvider } from '@ferretry/app/testing';
 import { AccountsSurface } from '../../../app/features/accounts/accounts-surface.tsx';
 import type { GitAccountsView } from '../../../contract/git-view.ts';
 import { daemonOf, gitLine, signingWords, tokenWords, visibleGitAccounts } from '../../../app/lib/git-accounts.ts';
@@ -11,6 +12,7 @@ import { readGitAccounts } from '../../../app/features/accounts/accounts-api.ts'
 const mounted: Mounted[] = [];
 afterEach(async () => {
   for (const view of mounted.splice(0)) await view.unmount();
+  window.history.replaceState(null, '', '/');
 });
 
 const FINGERPRINT = `SHA256:${'A'.repeat(43)}`;
@@ -39,7 +41,7 @@ const git: GitAccountsView = {
   ],
 };
 
-const surface = async (answer: unknown) => {
+const surface = async (answer: unknown, href?: string) => {
   const fake = fakeClient(call => {
     if (call.route === 'GET /v1/accounts') return list();
     if (call.route === 'GET /v1/accounts/look-alike') return { v: 1, groups: [] };
@@ -49,12 +51,25 @@ const surface = async (answer: unknown) => {
     }
     throw new Error('unavailable');
   });
-  const view = await mount(<AccountsSurface client={fake.client} />);
+  if (href !== undefined) window.history.replaceState(null, '', href);
+  const node = <AccountsSurface client={fake.client} />;
+  const view = await mount(href === undefined ? node : <RouterProvider>{node}</RouterProvider>);
   mounted.push(view);
   await settle();
   await settle();
   return view;
 };
+
+it.each(['/d/box%201/settings/accounts', '/app/d/box%201/settings/accounts'])(
+  'links Git account management to this daemon through the app router at %s',
+  async href => {
+    const view = await surface(git, href);
+    await click(view.container.querySelector<HTMLElement>('[data-accounts-git-row] button'));
+    expect(view.container.querySelector('[data-accounts-git-manage]')?.getAttribute('href')).toBe(
+      '/d/box%201/settings/git-accounts/accounts',
+    );
+  },
+);
 
 it('passes quiet and owner-pressed read modes through to the Git listing', async () => {
   const seen: (boolean | undefined)[] = [];
