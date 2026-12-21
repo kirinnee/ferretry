@@ -70,7 +70,7 @@ import {
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripAsk, tripOutcome } from './breaker.ts';
-import { runPullUrl } from './pull.ts';
+import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent, StartSeat, StepOptions } from './ledger.ts';
@@ -531,7 +531,12 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
   ): string {
-    const where = message.pr === null ? 'It has no pull request linked.' : `Pull request: ${message.pr}.`;
+    const where =
+      message.pr !== null
+        ? `Pull request: ${message.pr}.`
+        : (message.prLinks ?? 0) === 0
+          ? 'The task has no live pull request linked.'
+          : `The task has ${String(message.prLinks)} live pull request link(s) but none can be tied to this run (its repository, its branch and the head it checked): find the right one yourself.`;
     const board = moved.moved
       ? `${entry.task} is moved to built.`
       : `${entry.task} was NOT moved to built (${moved.reason ?? 'the Board said no'}): move it yourself.`;
@@ -1197,7 +1202,7 @@ export class RoundRunner {
             sha: head,
             spec: step.digest,
             unverified,
-            pr: runPullUrl(step.facts.prs, step.run.config, head) ?? null,
+            ...passPull(step.facts.prs, step.run.config, head),
           },
         },
       ],

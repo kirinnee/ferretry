@@ -3,7 +3,12 @@
  * agenda's action offers. Plain values in, plain values out: no read, no clock, no DOM.
  */
 
-import type { AgendaAction, AgendaReplyInput } from '@ferretry/core-asks/contract/v2';
+import {
+  type AgendaAction,
+  type AgendaReplyInput,
+  type ClosedCursor,
+  closedCursorOf,
+} from '@ferretry/core-asks/contract/v2';
 import type { AgendaSummaryRead, DecisionRanking } from './topic-read.ts';
 
 export const TOPIC_TABS = ['now', 'tasks', 'decisions', 'watches', 'log'] as const;
@@ -40,6 +45,8 @@ export const endedAt = (agenda: AgendaSummaryRead): string => agenda.closedAt ??
 const CLOSED_WORDS: Readonly<Record<string, string>> = {
   approved: 'approved',
   refused: 'refused',
+  'changes-asked': 'changes asked',
+  'not-now': 'not now',
   withdrawn: 'withdrawn',
   superseded: 'replaced',
   'source-gone': 'no longer needed',
@@ -151,3 +158,6 @@ export const openCursor = (agendas: readonly AgendaSummaryRead[], topic: string)
  * `POST /v1/agendas/:id/answer` is for agendas of the new kind and answers 404 for it.
  */
 export const isOldAsk = (agenda: AgendaSummaryRead, topic: string): boolean => agenda.id === topic;
+
+/** The place of an ended agenda in the closed list the Log shows (when it ended, then its id): what Asks pages the list by. */
+export const closedPlace = (agenda: AgendaSummaryRead): ClosedCursor => closedCursorOf(endedAt(agenda), agenda.id);

@@ -111,4 +111,34 @@ describe('when an agenda ended', () => {
     });
     expect(listed.agendas.find(each => each.id === refused.id)?.closeReason).toBe('refused');
   });
+
+  test('an agenda the owner ANSWERED gains how it came out, once, from its raiser; the answer and the time it ended stay', async () => {
+    const topic = await make('/v1/topics', { topic: TOPIC });
+    const asked = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Asked.') });
+    const other = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Other.') });
+    for (const each of [asked, other])
+      await send('POST', `/v1/agendas/${each.id}/answer`, human, { etag: each.etag, reply: { type: 'got-it' } });
+    const before = (await readTopic(topic.id)).agendas.find((each: { id: string }) => each.id === asked.id);
+    expect(before).toMatchObject({ state: 'answered' });
+    expect(before.closeReason).toBeUndefined();
+
+    const service = rig.service().view('asks');
+    const closeIt = async (id: string, reason: 'changes-asked' | 'not-now' | 'withdrawn', by: string) =>
+      await service.close(id as never, { reason }, { requestId: `settle-${id}-${reason}-${by}`, by });
+    // Not the raiser, not the owner: refused, and nothing is written.
+    await expect(closeIt(asked.id, 'changes-asked', 'f-stranger')).rejects.toThrow();
+    await closeIt(asked.id, 'changes-asked', LEAD);
+    // The first outcome stands: a second one, and one that is no outcome (a withdrawal of an answered ask), change nothing.
+    await closeIt(asked.id, 'not-now', LEAD);
+    await closeIt(other.id, 'withdrawn', LEAD);
+
+    const read = await readTopic(topic.id);
+    const asking = read.agendas.find((each: { id: string }) => each.id === asked.id);
+    expect(asking).toMatchObject({ state: 'answered', closeReason: 'changes-asked', closedAt: before.closedAt });
+    expect(read.agendas.find((each: { id: string }) => each.id === other.id)).toMatchObject({ state: 'answered' });
+    expect(read.agendas.find((each: { id: string }) => each.id === other.id).closeReason).toBeUndefined();
+    // Still the owner's answer, as ever.
+    const agenda = jsonBody(await send('GET', `/v1/agendas/${asked.id}`, human)) as { closedAs?: string };
+    expect(agenda.closedAs).toBe('answered');
+  });
 });

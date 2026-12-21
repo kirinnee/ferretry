@@ -32,6 +32,14 @@ world.topic = topicRead({
       at: '2026-12-08T09:00:00.000Z',
       closedAt: '2026-12-09T08:00:00.000Z',
     }),
+    // The owner's own Not now on a spec: Asks keeps it answered (his answer), Board says what came of it; the Log must not say "answered".
+    summary(7, {
+      title: 'Approve the spec of Park the badge work',
+      state: 'answered',
+      closeReason: 'not-now',
+      at: '2026-12-08T06:00:00.000Z',
+      closedAt: '2026-12-09T07:00:00.000Z',
+    }),
     summary(5, { title: 'Approve the spec of Write the topic page spec', at: '2026-12-18T10:30:00.000Z' }),
   ],
 });

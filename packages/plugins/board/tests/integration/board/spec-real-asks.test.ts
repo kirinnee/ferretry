@@ -287,6 +287,57 @@ describe('a spec’s yes, through real Asks', () => {
   });
 });
 
+describe('how the owner’s answer to a spec reads in the topic Log (review 4042 r1)', () => {
+  /** What the topic's summary says of one agenda, read through the real Asks. */
+  const summaryOf = async (topic: string, agenda: string) =>
+    (await topics.readTopic(topic as never, { existing: false }))?.agendas.find(each => each.id === agenda);
+
+  const answered = async (task: TaskId, choice: string, text?: string) => {
+    const { made, world, wiring, drain, reply, agendaOf } = await rigged([{ id: task, askedBy: 'person' }]);
+    await wiring.service.write(task, { markdown: spec() }, OWNER);
+    const agenda = await agendaOf(`board.spec:${task}:v1`);
+    await reply(agenda, choice, text);
+    const recorded = await summaryOf(made.id, agenda);
+    // The owner's answer is recorded, with its closing time, BEFORE the board hears of it: the feed only adds what came of it.
+    expect(recorded).toMatchObject({ state: 'answered' });
+    expect(recorded?.closeReason).toBeUndefined();
+    await drain();
+    const read = await topics.readAgenda(agenda as never, { existing: false });
+    return { made, world, agenda, recorded, now: await summaryOf(made.id, agenda), read };
+  };
+
+  test('Approve on the agenda: the row reads approved, the answer and the time it ended stay', async () => {
+    const { world, recorded, now, read } = await answered(id(31), 'approve');
+    expect(world.store.cards.get(id(31))?.work?.stage).toBe('work');
+    expect(now).toMatchObject({ state: 'answered', closeReason: 'approved', closedAt: recorded?.closedAt });
+    expect(read?.closedAs).toBe('answered');
+  });
+
+  test('Change: the row says changes were asked, not "answered"; the note and the answer stay', async () => {
+    const { world, recorded, now, read } = await answered(id(32), 'change', 'make it smaller');
+    expect(world.store.cards.get(id(32))?.work?.stage).toBe('spec');
+    expect(now).toMatchObject({ state: 'answered', closeReason: 'changes-asked', closedAt: recorded?.closedAt });
+    expect(read?.closedAs).toBe('answered');
+  });
+
+  test('Not now: the row says not now, not "answered"; the task is parked', async () => {
+    const { world, recorded, now } = await answered(id(33), 'not-now');
+    expect(world.store.cards.get(id(33))?.work?.stage).toBe('parked');
+    expect(now).toMatchObject({ state: 'answered', closeReason: 'not-now', closedAt: recorded?.closedAt });
+  });
+
+  test('the board hearing the same answer again changes nothing: the first outcome stands', async () => {
+    const { made, wiring, drain, reply, agendaOf } = await rigged([{ id: id(34), askedBy: 'person' }]);
+    await wiring.service.write(id(34), { markdown: spec() }, OWNER);
+    const agenda = await agendaOf('board.spec:F34:v1');
+    await reply(agenda, 'change');
+    await drain();
+    for (const row of (await boardView().answers({})).rows)
+      await wiring.apply(entryOfKey(row.raiseKey ?? ''), row as never, true);
+    expect((await summaryOf(made.id, agenda))?.closeReason).toBe('changes-asked');
+  });
+});
+
 describe('a task made the normal way reaches the owner’s approval in the real Asks inbox (r6)', () => {
   test('create as the owner, triage, write a make spec: the yes is on the project’s standing topic; Approve approves it; nothing is hand-written', async () => {
     const world = workWorld([]);

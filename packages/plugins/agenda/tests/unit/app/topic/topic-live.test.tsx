@@ -13,7 +13,7 @@ import { BoardMoved, RANKING_DEBOUNCE_MS } from '../../../../app/hooks/use-decis
 import { MAX_OPEN_PAGES } from '../../../../app/hooks/use-open-agendas.ts';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
-import { openAgenda, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
+import { openAgenda, placeOf, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -381,7 +381,7 @@ describe('the Log belongs to its topic and follows the topic read', () => {
     expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
     world.topic = topicRead({
       agendas: [summary(2, { state: 'answered' })],
-      moreClosed: 'A2' as never,
+      moreClosed: placeOf(2),
       updatedAt: LATER,
     });
     await moved(world);
@@ -390,21 +390,21 @@ describe('the Log belongs to its topic and follows the topic read', () => {
 
   it('keeps the page’s own continuation once it began paging', async () => {
     const world = topicWorld();
-    world.topic = topicRead({ agendas: [summary(5, { state: 'answered' })], moreClosed: 'A5' as never });
-    world.closed = { agendas: [summary(3, { state: 'answered', at: '2026-12-10T09:00:00.000Z' })], next: 'A3' };
+    world.topic = topicRead({ agendas: [summary(5, { state: 'answered' })], moreClosed: placeOf(5) });
+    world.closed = { agendas: [summary(3, { state: 'answered', at: '2026-12-10T09:00:00.000Z' })], next: placeOf(3) };
     const root = await draw(world, { tab: 'log' });
     await click(root, { text: 'Earlier' });
     world.closed = { agendas: [summary(1, { state: 'dismissed', at: '2026-12-01T09:00:00.000Z' })] };
     world.topic = topicRead({
       agendas: [summary(5, { state: 'answered' })],
-      moreClosed: 'A5' as never,
+      moreClosed: placeOf(5),
       updatedAt: LATER,
     });
     await moved(world);
     await click(root, { text: 'Earlier' });
     expect(world.asked.filter(each => each.route === 'GET /v1/agendas').map(each => each.init)).toEqual([
-      expect.objectContaining({ query: expect.objectContaining({ before: 'A5' }) }),
-      expect.objectContaining({ query: expect.objectContaining({ before: 'A3' }) }),
+      expect.objectContaining({ query: expect.objectContaining({ before: placeOf(5) }) }),
+      expect.objectContaining({ query: expect.objectContaining({ before: placeOf(3) }) }),
     ]);
     expect(
       [...root.querySelectorAll('[data-log] [data-agenda]')].map(each => each.getAttribute('data-agenda')),
@@ -413,7 +413,7 @@ describe('the Log belongs to its topic and follows the topic read', () => {
 
   it('drops loaded pages when another topic opens in the same view', async () => {
     const world = topicWorld();
-    world.topic = topicRead({ agendas: [summary(11, { state: 'answered' })], moreClosed: 'A11' as never });
+    world.topic = topicRead({ agendas: [summary(11, { state: 'answered' })], moreClosed: placeOf(11) });
     world.closed = { agendas: [summary(8, { state: 'answered', at: '2026-12-10T09:00:00.000Z' })] };
     let setTopic: (id: string) => void = () => undefined;
     const Moving = () => {

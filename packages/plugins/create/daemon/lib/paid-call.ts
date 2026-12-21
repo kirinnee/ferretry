@@ -42,6 +42,8 @@ const CLOSED_WORDS: Readonly<Record<ClosedWhy, string>> = {
   dismissed: 'was dismissed without an answer',
   approved: 'was closed as approved elsewhere, so it holds no approval from the owner',
   refused: 'was closed as refused, so nothing was approved',
+  'changes-asked': 'was closed with changes asked, so nothing was approved',
+  'not-now': 'was closed as not now, so nothing was approved',
   answered: 'was closed by the system as answered, but holds no approval from the owner',
   gone: 'could not be read; it may be unavailable or no longer on the board',
   unknown: 'closed without an approval',

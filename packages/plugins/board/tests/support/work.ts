@@ -81,7 +81,7 @@ export const workWorld = (
     approvals: SpecApprovalDraft[];
     autonomy: AutonomyDraft[];
     withdrawn: string[];
-    /** Every close with the words it was closed with (`approved`, `refused`, `superseded`…), in order. */
+    /** Every close with the words it was closed with (`approved`, `changes-asked`, `superseded`…), in order. */
     closed: { entry: string; reason: string }[];
   } = {
     approvals: [],

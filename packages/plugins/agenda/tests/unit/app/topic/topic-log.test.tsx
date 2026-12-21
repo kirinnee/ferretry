@@ -12,7 +12,16 @@ import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import type { LogEntry } from '../../../../app/lib/places-log.ts';
 import { taskEntry } from '../../../../app/lib/task-history.ts';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
-import { summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
+import {
+  closedServer,
+  ended,
+  endedAtOf,
+  liveClosed,
+  placeOf,
+  summary,
+  topicRead,
+  topicWorld,
+} from '../../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -112,6 +121,9 @@ describe('how an ended agenda reads', () => {
       agendaLogEntry(summary(2, { state, closeReason: reason, closedAt: '2026-12-19T11:00:00.000Z' })).detail;
     expect(closed('approved')).toBe('approved');
     expect(closed('refused')).toBe('refused');
+    // The owner's Change or Not now on a spec: his answer stays (the agenda is answered) and the Log says what came of it.
+    expect(closed('changes-asked', 'answered')).toBe('changes asked');
+    expect(closed('not-now', 'answered')).toBe('not now');
     expect(closed('withdrawn')).toBe('withdrawn');
     expect(closed('superseded')).toBe('replaced');
     expect(closed('expired')).toBe('expired');
@@ -148,45 +160,158 @@ describe('how an ended agenda reads', () => {
   });
 });
 
-describe('the closed agendas stay in one run when the live first page shifts (Earlier)', () => {
-  const ended = (n: number) =>
-    summary(n, { state: 'answered', at: new Date(Date.UTC(2026, 11, 1) + n * 3_600_000).toISOString() });
-  const range = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, at) => ended(from - at));
+describe('the closed agendas stay whole and in order while the live first page moves (Earlier)', () => {
   const ids = (root: HTMLElement) => rows(root).filter(each => each.startsWith('A'));
-
-  it('keeps the row that fell off the live page’s end after Earlier was pressed, then another agenda closed', async () => {
+  const range = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, at) => `A${from - at}`);
+  /** A daemon holding `held` closed agendas: its topic read, and its closed pages in the order Asks serves them. */
+  const daemon = (held: number[]) => {
     const world = topicWorld();
-    // The live first page is A23..A4 (twenty); A3 and A2 are behind Earlier.
-    world.topic = topicRead({ agendas: range(23, 4), moreClosed: 'A4' as never });
-    world.closed = { agendas: [ended(3), ended(2)] };
+    const state = { rows: held.map(n => ended(n)) };
+    world.closedFn = closedServer(() => state.rows);
+    const refresh = async (): Promise<void> => {
+      world.topic = liveClosed(state.rows);
+      await interact(() => world.changed());
+      await spin();
+    };
+    world.topic = liveClosed(state.rows);
+    return { world, state, refresh };
+  };
+  const reads = (world: ReturnType<typeof topicWorld>) => world.asked.filter(each => each.route === 'GET /v1/agendas');
+
+  it('keeps every row through a burst of closures that shares no row with the first page it replaces', async () => {
+    // The reviewer's first probe: first page A23..A4, Earlier loaded A3..A2; then twenty more close and A23..A4 are on no live page.
+    const { world, state, refresh } = daemon(Array.from({ length: 22 }, (_, at) => at + 2));
     const root = await draw(world);
+    expect(ids(root)).toEqual(range(23, 4));
     await click(root, { text: 'Earlier' });
-    expect(ids(root)).toEqual(range(23, 2).map(each => each.id));
-    // A24 closes: the live first page is now A24..A5, and A4 is on no live page.
-    world.topic = topicRead({ agendas: range(24, 5), moreClosed: 'A5' as never });
-    await interact(() => world.changed());
-    await spin();
-    expect(ids(root)).toEqual(range(24, 2).map(each => each.id));
+    expect(ids(root)).toEqual(range(23, 2));
+    for (let n = 24; n <= 44; n += 1) state.rows.push(ended(n));
+    await refresh();
+    expect(ids(root)).toEqual(range(44, 2));
+    expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
   });
 
-  it('keeps it when the live page shifts BEFORE Earlier is pressed too, and a second Earlier stays contiguous', async () => {
-    const world = topicWorld();
-    world.topic = topicRead({ agendas: range(23, 4), moreClosed: 'A4' as never });
+  it('keeps every row through repeated refreshes, and the next Earlier still goes on from where it stopped', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 60 }, (_, at) => at + 2));
     const root = await draw(world);
-    world.topic = topicRead({ agendas: range(24, 5), moreClosed: 'A5' as never });
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(61, 22));
+    for (let n = 62; n <= 64; n += 1) {
+      state.rows.push(ended(n));
+      await refresh();
+      // Every refresh shows the first page, then everything Earlier had read: no row lost, none twice.
+      expect(ids(root)).toEqual(range(n, 22));
+    }
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(64, 2));
+    expect(reads(world).at(-1)?.init).toMatchObject({ query: { state: 'closed', limit: '20', before: placeOf(22) } });
+  });
+
+  it('puts an agenda that closed LATE, whatever its id, at the top and loses none behind it', async () => {
+    // The reviewer's second probe: A2 is raised first and closes last. Before, the closed page is A22..A3 and Earlier shows A2.
+    const { world, state, refresh } = daemon(Array.from({ length: 20 }, (_, at) => at + 3));
+    const root = await draw(world);
+    expect(ids(root)).toEqual(range(22, 3));
+    state.rows.push(ended(2, { closedAt: endedAtOf(40) }));
+    await refresh();
+    expect(ids(root)).toEqual(['A2', ...range(22, 4)]);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(['A2', ...range(22, 3)]);
+    // And once paged, a late closure of another low id lands on top and the loaded rows stay.
+    state.rows.push(ended(1, { closedAt: endedAtOf(50) }));
+    await refresh();
+    expect(ids(root)).toEqual(['A1', 'A2', ...range(22, 3)]);
+  });
+
+  it('drops a row that was brought back (open again) and one that closed again later moves to its new place', async () => {
+    const { world, state } = daemon(Array.from({ length: 30 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(31, 2).slice(0, 30));
+    // A20 is brought back (open again, in the live read), A25 closes again later.
+    state.rows = state.rows
+      .filter(each => each.id !== 'A20')
+      .map(each => (each.id === 'A25' ? ended(25, { closedAt: endedAtOf(90) }) : each));
+    world.topic = liveClosed(state.rows, {
+      agendas: [summary(20), ...liveClosed(state.rows).agendas],
+    });
     await interact(() => world.changed());
     await spin();
-    world.closed = { agendas: [ended(4), ended(3)], next: 'A3' };
+    expect(ids(root)).toEqual(['A25', ...range(31, 2).filter(each => each !== 'A25' && each !== 'A20')]);
+  });
+
+  it('shows what is still unread when the first page now reaches as far down as Earlier had', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 45 }, (_, at) => at + 2));
+    const root = await draw(world);
     await click(root, { text: 'Earlier' });
-    expect(ids(root)).toEqual(range(24, 3).map(each => each.id));
-    world.closed = { agendas: [ended(2), ended(1)] };
+    expect(ids(root)).toEqual(range(46, 7));
+    // Twenty of the newest are brought back: the first page is A26..A7 again and A6..A2 are still behind Earlier.
+    state.rows = state.rows.filter(each => Number(each.id.slice(1)) < 27);
+    await refresh();
+    expect(ids(root)).toEqual(range(26, 7));
     await click(root, { text: 'Earlier' });
-    expect(ids(root)).toEqual(range(24, 1).map(each => each.id));
-    // Another closure now moves the live page again: nothing already read is lost.
-    world.topic = topicRead({ agendas: range(25, 6), moreClosed: 'A6' as never });
+    expect(ids(root)).toEqual(range(26, 2));
+  });
+
+  it('has no Earlier once the daemon holds nothing below the first page, and nothing at all when it holds nothing', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 25 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(26, 2));
+    // Everything below the first page is brought back: the interval is the first page alone and Earlier is gone.
+    state.rows = state.rows.filter(each => Number(each.id.slice(1)) > 6);
+    await refresh();
+    expect(ids(root)).toEqual(range(26, 7));
+    expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
+    state.rows = [];
+    world.topic = liveClosed([]);
     await interact(() => world.changed());
     await spin();
-    expect(ids(root)).toEqual(range(25, 1).map(each => each.id));
+    expect(ids(root)).toEqual([]);
+  });
+
+  it('takes up a change that arrives while a page is being read, once that read ends', async () => {
+    const { world, state } = daemon(Array.from({ length: 45 }, (_, at) => at + 2));
+    const root = await draw(world);
+    let release: () => void = () => undefined;
+    world.closedGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    // The press goes out and waits on the gate; the first page moves meanwhile; then the page comes back.
+    await click(root, { text: 'Earlier' });
+    state.rows.push(ended(47), ended(48));
+    world.topic = liveClosed(state.rows);
+    await interact(() => world.changed());
+    await spin();
+    world.closedGate = undefined;
+    release();
+    await spin();
+    expect(ids(root)).toEqual(range(48, 7));
+  });
+
+  it('says so when the rows cannot be read again, keeps what it shows, and the next press tries again', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 45 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    const served = world.closedFn;
+    world.closedFn = () => ({ status: 503 });
+    state.rows.push(ended(47));
+    await refresh();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The earlier agendas could not be read.');
+    // A27 fell off the first page and is on no page read: the hole stays, and is said, until the re-read works.
+    expect(ids(root)).toEqual([...range(47, 28), ...range(26, 7)]);
+    world.closedFn = served;
+    await click(root, { text: 'Earlier' });
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(ids(root)).toEqual(range(47, 2));
+  });
+
+  it('has no Earlier and reads nothing when the daemon holds no more than the first page', async () => {
+    const { world } = daemon([2, 3]);
+    const root = await draw(world);
+    expect(ids(root)).toEqual(['A3', 'A2']);
+    expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
+    expect(reads(world)).toHaveLength(0);
   });
 });
 
@@ -220,7 +345,7 @@ describe('the Log tab', () => {
     const world = topicWorld();
     world.topic = topicRead({
       agendas: [summary(3, { state: 'answered', at: '2026-12-19T09:00:00.000Z' })],
-      moreClosed: 'A3' as never,
+      moreClosed: placeOf(3),
     });
     world.closed = { agendas: [summary(2, { state: 'dismissed', at: '2026-12-15T09:00:00.000Z' })] };
     world.history[''] = { entries: [moved('F1', '2026-12-19T12:00:00.000Z')], next: 'cursor-1' };

@@ -25,16 +25,20 @@ describe('AsksSpecAsks', () => {
   const view = () => {
     const raised: Raised[] = [];
     const closed: { id: string; reason: string }[] = [];
+    const queries: { key?: string; state?: string[] }[] = [];
     const asks = {
       // Asks answers a raise of the same key with the agenda the key made: a repeat is no second question.
       raiseAgenda: async (input: Raised['input'], meta: Raised['meta']) => {
         if (!raised.some(each => each.meta.raiseKey === meta.raiseKey)) raised.push({ input, meta });
         return 'A9';
       },
-      find: async (query: { key?: string }) => ({ rows: query.key === 'board.spec:F1:v1' ? [{ id: 'A5' }] : [] }),
+      find: async (query: { key?: string; state?: string[] }) => {
+        queries.push(query);
+        return { rows: query.key === 'board.spec:F1:v1' ? [{ id: 'A5' }] : [] };
+      },
       close: async (id: string, input: { reason: string }) => void closed.push({ id, reason: input.reason }),
     } as unknown as Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>;
-    return { raised, closed, adapter: new AsksSpecAsks(asks) };
+    return { raised, closed, queries, adapter: new AsksSpecAsks(asks) };
   };
   const TOPIC = { ferret: 'lead', id: 'A7' };
 
@@ -111,16 +115,26 @@ describe('AsksSpecAsks', () => {
     should(closed).eql([{ id: 'A5', reason: 'withdrawn' }]);
   });
 
-  it('should close the yes as approved and the no as refused, so the topic’s Log can say which', async () => {
+  it('should end the yes as approved and the owner’s no as changes asked or not now, so the topic’s Log can say which', async () => {
     const { closed, adapter } = view();
 
     await adapter.withdraw('spec:F1:v1', 'approved');
-    await adapter.withdraw('spec:F1:v1', 'refused');
+    await adapter.withdraw('spec:F1:v1', 'changes-asked');
+    await adapter.withdraw('spec:F1:v1', 'not-now');
 
     should(closed).eql([
       { id: 'A5', reason: 'approved' },
-      { id: 'A5', reason: 'refused' },
+      { id: 'A5', reason: 'changes-asked' },
+      { id: 'A5', reason: 'not-now' },
     ]);
+  });
+
+  it('should look for the question among the answered ones too: the owner’s own button answers it before the board hears', async () => {
+    const { queries, adapter } = view();
+
+    await adapter.withdraw('spec:F1:v1', 'changes-asked');
+
+    should(queries).eql([{ key: 'board.spec:F1:v1', state: ['open', 'answered'] }]);
   });
 });
 

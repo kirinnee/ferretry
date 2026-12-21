@@ -37,6 +37,8 @@ export const SpendDecisionSchema = z
         'dismissed',
         'approved',
         'refused',
+        'changes-asked',
+        'not-now',
         'answered',
         'gone',
         'unknown',

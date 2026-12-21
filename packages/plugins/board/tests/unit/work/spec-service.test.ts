@@ -744,7 +744,7 @@ describe('SpecService.change and park: the owner’s other answers, once per ans
     should((stored(world, F1).history.at(-1) as { text: string }).text).not.containEql(':');
   });
 
-  it('should close the question as REFUSED on the owner’s change and on Not now, and as superseded on a newer version', async () => {
+  it('should end the question as CHANGES ASKED on the owner’s change and as NOT NOW on Not now (never "answered")', async () => {
     const record = triage();
     const world = workWorld([waiting(record), atSpec(record, { id: F2 }, { spec: stored1(spec(record)) })]);
 
@@ -752,8 +752,8 @@ describe('SpecService.change and park: the owner’s other answers, once per ans
     await world.spec.park(F2, { version: 1 }, OWNER, 'answer-2');
 
     should(world.raised.closed).deepEqual([
-      { entry: specEntry(F1, 1), reason: 'refused' },
-      { entry: specEntry(F2, 1), reason: 'refused' },
+      { entry: specEntry(F1, 1), reason: 'changes-asked' },
+      { entry: specEntry(F2, 1), reason: 'not-now' },
     ]);
   });
 

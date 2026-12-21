@@ -369,6 +369,7 @@ describe('what the design reviewer is told', () => {
 describe('which pull request the design reviewer is sent to', () => {
   const OTHER = 'https://github.com/o/other/pull/8';
   const MINE = 'https://github.com/o/r/pull/9';
+  /** The design reviewer's prompt for a task whose PRs are `prs`; the run checks HEAD_C in its third round. */
   const designer = async (prs: ReturnType<typeof pr>[]): Promise<string> => {
     const r = await rig(undefined, fakes => {
       fakes.task = facts({ prs });
@@ -381,19 +382,31 @@ describe('which pull request the design reviewer is sent to', () => {
   };
 
   test('a task with PRs in two repositories sends it to the run’s own, not the first link', async () => {
-    const prompt = await designer([pr(OTHER, { headRef: 'work/x' }), pr(MINE)]);
+    const prompt = await designer([pr(OTHER, { revision: HEAD_C }), pr(MINE, { revision: HEAD_C })]);
     expect(prompt).toContain(`gh pr view ${MINE} --json baseRefName,baseRefOid`);
     expect(prompt).not.toContain(OTHER);
   });
 
   test('a PR of the run’s repository from another branch is not the run’s', async () => {
-    const prompt = await designer([pr('https://github.com/o/r/pull/4', { headRef: 'work/y' }), pr(MINE)]);
+    const prompt = await designer([
+      pr('https://github.com/o/r/pull/4', { headRef: 'work/y', revision: HEAD_C }),
+      pr(MINE, { revision: HEAD_C }),
+    ]);
     expect(prompt).toContain(`gh pr view ${MINE} `);
     expect(prompt).not.toContain('pull/4');
   });
 
+  test('a lone same-named branch at another head (a fork) is not the run’s: the recorded change base, never that PR', async () => {
+    // The reviewer's probe: the run is o/r work/x at HEAD_C; its only repository + branch match is at another commit.
+    const prompt = await designer([pr(MINE, { revision: HEAD_B }), pr(OTHER, { revision: HEAD_C })]);
+    expect(prompt).not.toContain('gh pr view');
+    expect(prompt).not.toContain(MINE);
+    expect(prompt).not.toContain(OTHER);
+    expect(prompt).toMatch(/git diff [0-9a-f]{40}\.\.c{40}/u);
+  });
+
   test('no PR that is the run’s: the recorded change base, never another PR', async () => {
-    const prompt = await designer([pr(OTHER)]);
+    const prompt = await designer([pr(OTHER, { revision: HEAD_C })]);
     expect(prompt).not.toContain('gh pr view');
     expect(prompt).not.toContain(OTHER);
     expect(prompt).toMatch(/git diff [0-9a-f]{40}\.\.c{40}/u);
