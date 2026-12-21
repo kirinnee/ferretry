@@ -8,8 +8,12 @@ import { WardenWaitList } from '../lib/wait-list-service.ts';
 import { scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
-/** Mailbox's refusals: it answers a repeat of a kept message as sent before it can refuse, so these kept nothing. */
-const KEPT_NOTHING = new Set(['send_refused', 'composer_occupied', 'session_launching', 'not_found', 'invalid']);
+/**
+ * The answers that PROVE Mailbox kept nothing under the id: each is thrown by a send act before any record is made.
+ * `send_refused` is deliberately absent: Mailbox also answers it for an exception it did not classify, including one
+ * raised after the passive receipt was appended (disk sync or close), so it proves nothing and the send stays pending.
+ */
+const KEPT_NOTHING = new Set(['composer_occupied', 'session_launching', 'not_found', 'invalid']);
 
 /** People cases 1, 3 and 5: passive Mailbox receipts only (one message per ferret waited on); never a remedy or an owner notice. */
 export default {
@@ -34,8 +38,11 @@ export default {
           {
             journal,
             nudge: async () => {
-              if (stopping() || (await boundedHold(ladderHeld(lead))) !== undefined)
+              if (stopping() || (await boundedHold(ladderHeld(lead))) !== undefined) {
+                // Warden's own refusal, before Mailbox is asked: nothing was sent.
+                refused = true;
                 throw new Error('wait recipient held');
+              }
               const sent = await conversation.send(
                 lead as FerretId,
                 { kind: 'warden', delivery: 'live-lead' },

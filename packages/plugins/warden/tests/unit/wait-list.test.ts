@@ -534,7 +534,9 @@ describe('the peer batch is one durable episode', () => {
     await w.look();
     w.set({ waits: peerWaits.slice(0, 1), fleet: peerFleet });
     await w.look();
-    expect(Object.keys(w.memory())).toEqual([JSON.stringify(['peer', 'b'])]);
+    expect(Object.keys(w.memory()).sort()).toEqual(
+      [JSON.stringify(['peer', 'b']), JSON.stringify(['told', 'w0'])].sort(),
+    );
     expect(w.sent).toHaveLength(2);
     w.set({ waits: [], fleet: peerFleet });
     await w.look();
@@ -654,7 +656,11 @@ describe('a send id names one recipient and one set of waits', () => {
       w.ports.memory.write = write;
     };
     const told = () => [...kept.values()];
-    const spent = () => (w.memory()[key] ?? []).filter(word => word.startsWith('done:')).sort();
+    const spent = () =>
+      Object.values(w.memory())
+        .flat()
+        .filter(word => word.startsWith('done:'))
+        .sort();
     return { w, told, spent, crashBeforeReceipt };
   };
   const offline = (id: string) => peerFleet.map(s => (s.config.id === id ? { ...s, hasLiveMonitor: false } : s));
@@ -726,5 +732,96 @@ describe('a send id names one recipient and one set of waits', () => {
     await w.look();
     expect(told()).toHaveLength(1);
     expect(told()[0]).toContain('p2 on &F1');
+  });
+});
+
+describe('one receipt per wait, whichever route names it (blocker r4-2)', () => {
+  /** `gone` is not in the roster: the waiter's lineage cannot be read, so the wait is told as a plain one. */
+  const waiter = ferret('w1', 'gone');
+  const wait: FerretWait = { key: 'w0', from: 'w1', to: 'b', card: 'F1', on: 'F9', since: 0 };
+  const orphaned = [waiter, b, top];
+  const restored = [waiter, ferret('gone'), b, top];
+  const at15 = () => {
+    const w = world();
+    w.ports.nowMs = () => 15 * MINUTE;
+    return w;
+  };
+
+  it('is told as a plain wait and as a peer wait in the two lineages', () => {
+    expect(waitNotices([wait], orphaned, 15 * MINUTE).map(notice => notice.key)).toEqual(['w0']);
+    expect(waitNotices([wait], restored, 15 * MINUTE).map(notice => notice.key)).toEqual([
+      JSON.stringify(['peer', 'b']),
+    ]);
+  });
+  it('never tells a plain-told wait again when its lineage is restored and Warden restarts', async () => {
+    const w = at15();
+    w.set({ waits: [wait], fleet: orphaned });
+    await w.look();
+    w.set({ waits: [wait], fleet: restored });
+    await w.look();
+    expect(w.sent).toHaveLength(1);
+    w.set({ waits: [wait], fleet: orphaned });
+    await w.look();
+    expect(w.sent).toHaveLength(1);
+  });
+  it('never tells a peer-told wait again when its lineage is lost', async () => {
+    const w = at15();
+    w.set({ waits: [wait], fleet: restored });
+    await w.look();
+    w.set({ waits: [wait], fleet: orphaned });
+    await w.look();
+    expect(w.sent).toHaveLength(1);
+  });
+  it('counts the plain lead step and the peer top step as one lead receipt', async () => {
+    const w = world();
+    w.ports.nowMs = () => 60 * MINUTE;
+    w.set({ waits: [wait], fleet: orphaned });
+    await w.look();
+    expect(w.sent.map(send => send.to)).toEqual(['b', 'top']);
+    w.set({ waits: [wait], fleet: restored });
+    await w.look();
+    expect(w.sent).toHaveLength(2);
+  });
+  it('replays a plain send that may have arrived under its own id after the lineage changes, never a new one', async () => {
+    const w = at15();
+    w.ports.send = async (to, message, id) => {
+      w.sent.push({ to, message, id });
+      return 'unknown';
+    };
+    w.set({ waits: [wait], fleet: orphaned });
+    await w.look();
+    w.set({ waits: [wait], fleet: restored });
+    await w.look();
+    expect(w.sent).toHaveLength(2);
+    expect(w.sent[1]!.id).toBe(w.sent[0]!.id);
+    expect(w.sent[1]!.to).toBe('b');
+  });
+  it('drops a wait’s receipt with the wait', async () => {
+    const w = at15();
+    w.set({ waits: [wait], fleet: orphaned });
+    await w.look();
+    expect(Object.keys(w.memory())).toContain(JSON.stringify(['told', 'w0']));
+    w.set({ waits: [], fleet: orphaned });
+    await w.look();
+    expect(w.memory()).toEqual({});
+  });
+});
+
+describe('a send that is not provably refused stays written down (blocker r4-1)', () => {
+  const key = JSON.stringify(['peer', 'b']);
+  it('never re-sends the members of an ambiguous send under a new id when one of them closes', async () => {
+    const w = world();
+    w.set({ waits: peerWaits.slice(0, 2), fleet: peerFleet });
+    w.ports.nowMs = () => 15 * MINUTE;
+    w.ports.send = async (to, message, id) => {
+      w.sent.push({ to, message, id });
+      return 'unknown';
+    };
+    await w.look();
+    w.set({ waits: peerWaits.slice(1, 2), fleet: peerFleet });
+    await w.look();
+    await w.look();
+    expect(w.sent).toHaveLength(1);
+    expect(w.memory()[key]!.some(word => word.startsWith('nudge@'))).toBe(true);
   });
 });
