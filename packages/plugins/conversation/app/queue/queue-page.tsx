@@ -477,6 +477,7 @@ function QueueSection({
         <span className="fy-queue-group-count" data-queue-section-count="">
           {rows.length}
         </span>
+        <span className="sr-only"> waiting</span>
       </h2>
       <p className="fy-queue-section-hint">{hint}</p>
       {rows.length === 0 ? (

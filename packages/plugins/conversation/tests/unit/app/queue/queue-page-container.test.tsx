@@ -135,7 +135,7 @@ describe('QueuePanel', () => {
     await settleUntil(() => page().includes('waiting on the machine'), 'queue shown', runAsync);
     const sections = mounted!.root.findAll(node => typeof node.type === 'string' && node.props['data-queue-section']);
     expect(sections.map(node => node.props['data-queue-section'])).toEqual(['outbox', 'inbox']);
-    expect(sections.map(node => text(node.findByType('h2')).replace(/\d+$/u, ''))).toEqual(['Outbox', 'Inbox']);
+    expect(sections.map(node => text(node.findByType('h2')).replace(/\d+ waiting$/u, ''))).toEqual(['Outbox', 'Inbox']);
     const rowsIn = (id: string) =>
       sections
         .find(node => node.props['data-queue-section'] === id)!

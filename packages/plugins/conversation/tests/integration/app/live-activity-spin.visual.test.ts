@@ -91,6 +91,12 @@ describe('the working line’s busy mark', () => {
                 requestAnimationFrame(frame);
               }),
           );
+          if (motion === 'reduced') {
+            const animation = await tab.evaluate(
+              () => getComputedStyle(document.querySelector('.fy-live-activity .fy-spinner') as Element).animationName,
+            );
+            expect(animation, `${pack}: reduced motion swaps the turning ring for the pulse`).toBe('fy-spinner-pulse');
+          }
           const first = centres[0] as { x: number; y: number };
           const drift = Math.max(...centres.map(c => Math.hypot(c.x - first.x, c.y - first.y)));
           expect(drift, `${pack}: the ring’s centre drifted ${drift.toFixed(2)}px`).toBeLessThanOrEqual(TOLERANCE);
