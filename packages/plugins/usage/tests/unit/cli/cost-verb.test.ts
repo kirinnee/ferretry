@@ -37,29 +37,29 @@ function run(answers: Record<string, unknown>) {
   return {
     calls,
     out,
-    verb: (name: 'usage' | 'usage cost', args: string[], options: VerbInvocation['options'] = {}) =>
+    verb: (name: 'usage' | 'usage spend', args: string[], options: VerbInvocation['options'] = {}) =>
       verbs[name]({ args, options }),
   };
 }
 
-describe('fy usage cost', () => {
+describe('fy usage spend', () => {
   test('asks the daemon once and prints the table, marked as an estimate', async () => {
     const world = run({ 'GET /v1/usage/cost': COST });
-    expect(await world.verb('usage cost', [])).toBe(0);
+    expect(await world.verb('usage spend', [])).toBe(0);
     expect(world.calls).toEqual([{ route: 'GET /v1/usage/cost' }]);
     expect(world.out.join('')).toContain('API-equivalent estimate');
   });
 
   test('narrows to a ferret and everything under it with --under, and prints the protocol object with --json', async () => {
     const world = run({ 'GET /v1/usage/cost': COST });
-    expect(await world.verb('usage cost', [], { under: 'wren', json: true })).toBe(0);
+    expect(await world.verb('usage spend', [], { under: 'wren', json: true })).toBe(0);
     expect(world.calls).toEqual([{ route: 'GET /v1/usage/cost', query: { under: 'wren' } }]);
     expect(JSON.parse(world.out.join(''))).toEqual(COST);
   });
 
   test('says why when the daemon cannot answer, and fails', async () => {
     const world = run({ 'GET /v1/usage/cost': new Error('no daemon') });
-    expect(await world.verb('usage cost', [])).toBe(1);
+    expect(await world.verb('usage spend', [])).toBe(1);
     expect(world.out.join('')).toContain('no daemon');
   });
 });

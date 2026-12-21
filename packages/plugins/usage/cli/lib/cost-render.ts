@@ -22,9 +22,9 @@ const breakdown = (title: string, rows: readonly CostRow[]): string[] =>
 
 /** The one line `fy usage` adds for live sessions. */
 export const liveCostSummary = (cost: LiveCost): string =>
-  `Live sessions (API-equivalent estimate): ${WINDOW_TITLES.map(key => `${key} ${costCell(cost.windows[key])}`).join(' · ')} — \`fy usage cost\` for the breakdown`;
+  `Live sessions (API-equivalent estimate): ${WINDOW_TITLES.map(key => `${key} ${costCell(cost.windows[key])}`).join(' · ')} — \`fy usage spend\` for the breakdown`;
 
-/** `fy usage cost`: what live sessions cost over the last hour, day and week; every number marked, every gap said. */
+/** `fy usage spend`: what live sessions cost over the last hour, day and week; every number marked, every gap said. */
 export function renderLiveCost(cost: LiveCost): string[] {
   const anyUnpriced = [
     cost.windows,
@@ -43,11 +43,11 @@ export function renderLiveCost(cost: LiveCost): string[] {
     ];
   });
   return [
-    `Live session cost — ${cost.note}`,
+    `Live session spend — ${cost.note}`,
     '',
     renderTable(['ALL SESSIONS', ...WINDOW_TITLES], [['(all)', ...cells(cost.windows)]]),
     ...breakdown('LEAD (WITH HELPERS)', cost.leads),
-    ...breakdown('LOGIN', cost.logins),
+    ...breakdown('SIGN-IN', cost.logins),
     ...breakdown('MODEL', cost.models),
     ...(sessions.length === 0 ? [] : ['', renderTable(['SESSION', 'STATE', ...WINDOW_TITLES, 'RUN SO FAR'], sessions)]),
     ...cost.sessions

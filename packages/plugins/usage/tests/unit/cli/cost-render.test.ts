@@ -78,7 +78,7 @@ describe('the live cost table', () => {
 
   test('is one summary line for fy usage', () => {
     expect(liveCostSummary(COST)).toBe(
-      'Live sessions (API-equivalent estimate): 1h ~$0.123 · 24h ~$2.000 · 7d ~$12.00 — `fy usage cost` for the breakdown',
+      'Live sessions (API-equivalent estimate): 1h ~$0.123 · 24h ~$2.000 · 7d ~$12.00 — `fy usage spend` for the breakdown',
     );
   });
 });
