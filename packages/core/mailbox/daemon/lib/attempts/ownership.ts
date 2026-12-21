@@ -29,8 +29,11 @@ export class SendOwnership {
     return await this.deps.serial.runExclusive(async () => {
       const rows = await this.deps.ledger.list(this.deps.ferret);
       const prior = rows.find(item => item.sendId === row.sendId);
-      const owner =
-        wantsTail && (prior === undefined || prior.owner === 'tail') && !olderMailboxSend(rows) ? 'tail' : 'mailbox';
+      const tail =
+        wantsTail &&
+        (prior === undefined || prior.owner === 'tail') &&
+        (!olderMailboxSend(rows) || !(await this.deps.local()));
+      const owner = tail ? 'tail' : 'mailbox';
       return await this.deps.ledger.accept(this.deps.ferret, {
         ...row,
         owner,

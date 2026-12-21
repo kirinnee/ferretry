@@ -83,13 +83,14 @@ export class NativeCoordinator implements TailRouting {
     const view = this.deps.ferrets.tailView?.(ferret);
     const port = this.deps.ferrets.tailSend?.(ferret);
     const channel = await this.admit(ferret, row, view, port);
-    if (channel === undefined) return undefined;
+    if (channel === undefined)
+      return (await this.mailboxAvailable(ferret)) ? undefined : await this.holdTail(ferret, row);
     const cell = this.cell(ferret);
     let graph: Graph;
     try {
       graph = await this.graph(ferret, cell);
     } catch {
-      return undefined;
+      return (await this.mailboxAvailable(ferret)) ? undefined : await this.holdTail(ferret, row);
     }
     const accepted = await graph.ownership.accept(row, true);
     this.remember(cell, [accepted.record]);
@@ -97,25 +98,31 @@ export class NativeCoordinator implements TailRouting {
       this.changed(ferret);
       return queued(ferret, row.sendId);
     }
+    let held = false;
     if (accepted.created) {
       try {
-        await graph.session.send({
+        const status = await graph.session.send({
           sendId: row.sendId,
           text: row.message + (row.passiveBlock ?? ''),
           channel,
           ...(row.matchText === undefined ? {} : { matchWords: row.matchText }),
         });
+        held = status.state === 'held';
       } catch {
+        held = true;
         this.deps.warn('a committed Tail send is waiting for its attempt store; it was not handed again');
       }
     }
     this.changed(ferret);
+    if (held) return queued(ferret, row.sendId);
     return { ferret, sendId: row.sendId, disposition: 'sent', fate: 'accepted', path: row.path };
   }
 
   readonly acceptMailbox: SendLedger['accept'] = async (ferret, row) => {
     const cell = this.cell(ferret);
     return await cell.serial.runExclusive(async () => {
+      if (!(await this.mailboxAvailable(ferret)))
+        throw new SendRefused('the remote Tail is not ready; this message cannot use the local send path');
       const rows = await this.deps.ledger.list(ferret);
       this.remember(cell, rows);
       const blocked = rows.some(prior => prior.owner === 'tail' && open(prior));
@@ -468,5 +475,20 @@ export class NativeCoordinator implements TailRouting {
         }),
       this.deps.clock,
     );
+  }
+
+  private async mailboxAvailable(ferret: SessionId): Promise<boolean> {
+    const current = await attemptRead(async () => await this.deps.ferrets.get(ferret), this.deps.clock);
+    return current !== undefined && current.machine === undefined;
+  }
+
+  private async holdTail(ferret: SessionId, row: LedgerRecord): Promise<SendResult> {
+    const cell = this.cell(ferret);
+    const accepted = await cell.serial.runExclusive(
+      async () => await this.deps.ledger.accept(ferret, { ...row, owner: 'tail' }),
+    );
+    this.remember(cell, [accepted.record]);
+    this.changed(ferret);
+    return queued(ferret, row.sendId);
   }
 }
