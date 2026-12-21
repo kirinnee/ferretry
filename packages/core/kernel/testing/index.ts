@@ -14,6 +14,7 @@ export {
   device,
   ferret,
   member,
+  guest,
   owner,
   ownerWithPasskey,
   standInAdmission,

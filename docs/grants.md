@@ -874,6 +874,9 @@ The questions above, answered for it ([design/catalogs.md](design/catalogs.md) Â
    changes none of this: it is minted under the same `sharing.use` and step-up, and the relay adds a
    carrier for the sealed `join` and `member` records, never a route or a grant
    ([registry.md](registry.md) "A link works on the carriers pairing uses").
+   Public-registry guests hold no machine capability or unlock. They use only guest routes for the one
+   registry admitted by their sealed `guest` record; members and guests cannot use each other's routes.
+   Every request checks the registry's current standing, and switching public off closes live guest sessions.
    Download links ([registry.md](registry.md#the-daemon-3f-4)) are `sharing.use` as well: making one, moving one to
    another version, and widening one (a later end, a higher or no cap) want a fresh `share-link` passkey from a
    governed caller (the act `share-registry` does not buy, and the reverse), Copy and a narrowing change need

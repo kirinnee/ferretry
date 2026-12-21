@@ -353,7 +353,8 @@ export class Dispatcher {
   ): Promise<ApiResponse> {
     const request = this.stamped(incoming);
     const door = request.arrival.kind === 'door';
-    if (!door && request.principal?.kind === 'member') return await this.dispatchMember(request);
+    if (!door && (request.principal?.kind === 'member' || request.principal?.kind === 'guest'))
+      return await this.dispatchMember(request);
     const routes =
       request.arrival.kind === 'door'
         ? request.arrival.door === 'own'
@@ -516,9 +517,11 @@ export class Dispatcher {
     const found = this.members.lookup(request.method, request.path);
     if (found.kind === 'matched') request.onRoute?.(`${found.route.method} ${found.route.path}`);
     const admission = this.bindings.admission();
-    if (found.kind !== 'matched' || admission === undefined) {
+    const wrongKind =
+      found.kind === 'matched' && (request.principal?.kind === 'guest') !== (found.route.member === 'guest');
+    if (found.kind !== 'matched' || admission === undefined || wrongKind) {
       const response =
-        found.kind === 'matched'
+        found.kind === 'matched' && !wrongKind
           ? ADMISSION_UNAVAILABLE()
           : errorResponse(403, 'A member session reaches only the shared catalog routes.', 'member_only');
       noteRefusal(this.bindings, 'member', found.kind === 'matched' ? found.route.path : undefined, request, response);
