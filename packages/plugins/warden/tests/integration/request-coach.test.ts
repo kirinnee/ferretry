@@ -224,7 +224,7 @@ describe('the wrong kind of ask, through the real Warden', () => {
     // It names the ask, and only if it needs no decision.
     should(told[0]).match(/your open ask \^A\d+ /u);
     should(told[0]).match(/fy agenda dismiss A\d+/u);
-    should(told[0]).containEql('needs no decision from the owner');
+    should(told[0]).containEql('ignore this message and keep the ask');
     w.stop();
   });
 
@@ -265,5 +265,27 @@ describe('the wrong kind of ask, through the real Warden', () => {
       await w.look(4);
       should(await w.told()).eql([]);
       w.stop();
+    });
+
+  for (const [label, extra] of [
+    ['an imperative in the main reason', { why: 'Deploy this build to production before noon.' }],
+    [
+      'an explicit question in a tab',
+      { why: 'For the record.', tabs: [{ name: 'Release', body: 'Which region should receive the rollout?' }] },
+    ],
+  ] as const)
+    it(`should leave an owner ask with ${label} alone, through the real Warden`, async () => {
+      const w = world({ text: 'All done.' });
+      try {
+        await w.store
+          .view('f1')
+          .raise({ kind: 'reply', title: 'Build passed', ...extra, raisedBy: 'agent', from: 'f1' } as never, {
+            requestId: 'round-two',
+          });
+        await w.look(3);
+        should(await w.told()).eql([]);
+      } finally {
+        w.stop();
+      }
     });
 });

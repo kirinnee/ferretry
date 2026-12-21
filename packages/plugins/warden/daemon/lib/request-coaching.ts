@@ -152,7 +152,7 @@ const NEWS_WORDS =
  * conservative, and a word in the summary or the reason counts as much as one in the title.
  */
 const CHOICE_WORDS =
-  /\b(?:should|shall|which|whether|approve|approval|decide|decision|choose|pick|confirm|permission|ok to|okay to|may i|can i|want me|do you|would you|your call|options?|either|please|review|feedback|reply|respond|answer|let me know|tell me|sign[- ]off|thoughts|input|check|look at|read the|need(?:s)? (?:you|your|a|an|the|to)|ask(?:ing)?|request(?:ing)?)\b/iu;
+  /\b(?:should|shall|which|what|whether|approve|approval|decide|decision|choose|pick|confirm|permission|ok to|okay to|may i|can i|can you|could you|want me|do you|would you|your call|options?|either|please|review|feedback|reply|respond|answer|let me know|tell me|sign[- ]off|thoughts|input|check|look at|read the|need(?:s|ed)?|must|ask(?:ing)?|request(?:ing)?|deploy|ship it|release|merge it|merge this|run|fix|update|send|before|by (?:\d|noon|midnight|tonight|tomorrow|today|eod|cob|end of|the end|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/iu;
 
 /** Every text an ask carries: what the owner would read to decide what it wants. */
 export interface NewsJudged {
@@ -165,18 +165,30 @@ export interface NewsJudged {
   readonly context?: string;
   readonly options?: readonly { readonly label: string; readonly description?: string }[];
   readonly fields?: readonly unknown[];
+  /** The BODY of every tab of the ask, read in full by the caller. A tab is part of what the owner reads: a question there is a question. */
+  readonly tabs?: readonly string[];
 }
 
 /**
  * Whether an open ask a ferret raised is only news: a yes/no-style ask with NO options and NO fields, whose title reports something
- * done and whose every text (title, summary, reason, recommendation, how to resolve, context) neither asks nor offers anything.
+ * done and whose every text (title, summary, reason, recommendation, how to resolve, context, every tab) neither asks, requests nor
+ * offers anything: no question, no choice word and no imperative (deploy, ship it, run, fix, send, before noon, ...), because a real
+ * request for action wearing a news title ("Build passed" / "Deploy this build before noon.") must never be called news.
  * A guess from words, so every doubt (a `?` or a choice or request word anywhere, a kind that carries options or input, a title
  * that does not read as news) says NO and leaves the ask alone. Judge the FULL ask, never a list row alone.
  */
 export function isNewsOnlyRequest(ask: NewsJudged): boolean {
   if (!NEWS_MASQUERADES.includes(ask.type)) return false;
   if ((ask.options?.length ?? 0) > 0 || (ask.fields?.length ?? 0) > 0) return false;
-  const words = [ask.title, ask.summary, ask.why, ask.recommendation, ask.howToResolve, ask.context]
+  const words = [
+    ask.title,
+    ask.summary,
+    ask.why,
+    ask.recommendation,
+    ask.howToResolve,
+    ask.context,
+    ...(ask.tabs ?? []),
+  ]
     .filter((text): text is string => text !== undefined)
     .join('\n');
   if (words.includes('?') || CHOICE_WORDS.test(words)) return false;
@@ -189,8 +201,8 @@ export function isNewsOnlyRequest(ask: NewsJudged): boolean {
  */
 export function newsCoachMessage(ask: { readonly id: string; readonly ref: string }): string {
   return (
-    `Ferretry's Warden: your open ask ${ask.ref} reads as news, not a decision for the owner. ` +
-    `Only if ${ask.ref} needs no decision from the owner: send it as news with \`fy notify\`, then close that ask with \`fy agenda dismiss ${ask.id}\`. ` +
-    'Keep an ask only for what needs the owner to decide or do something. No reply is needed.'
+    `Ferretry's Warden: your open ask ${ask.ref} may be only news. ` +
+    `Only if ${ask.ref} asks the owner for NOTHING (no decision, no action, no answer, no review): send it as news with \`fy notify\`, then close that ask with \`fy agenda dismiss ${ask.id}\`. ` +
+    `If ${ask.ref} asks for anything, ignore this message and keep the ask. No reply is needed.`
   );
 }

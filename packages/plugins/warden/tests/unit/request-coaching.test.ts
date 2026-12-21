@@ -216,11 +216,42 @@ describe('isNewsOnlyRequest', () => {
       should(isNewsOnlyRequest(ask(type, 'PR merged'))).be.false();
   });
 
-  it('should name the ask, say where news goes, how to close it, and that it is only if no decision is needed', () => {
+  it('should be false for a request for action wearing a news title, in any text or any tab', () => {
+    // Round 2: "Build passed" over "Deploy this build to production before noon." is an ask for ACTION.
+    should(
+      isNewsOnlyRequest(ask('reply', 'Build passed', { why: 'Deploy this build to production before noon.' })),
+    ).be.false();
+    should(
+      isNewsOnlyRequest(ask('reply', 'Build passed', { tabs: ['Which region should receive the rollout?'] })),
+    ).be.false();
+    should(isNewsOnlyRequest(ask('reply', 'Build passed', { tabs: ['For the record.', 'Ship it by 5pm'] }))).be.false();
+    should(isNewsOnlyRequest(ask('reply', 'Build passed', { tabs: ['Nothing else changed.'] }))).be.true();
+    should(isNewsOnlyRequest(ask('reply', 'Build passed', { tabs: [] }))).be.true();
+  });
+
+  it('should leave ten more real asks untouched, however news-like their titles', () => {
+    const real: readonly [string, string][] = [
+      ['Deploy finished', 'Run the migration on staging before I continue.'],
+      ['Tests passed', 'Fix the lint errors in the report and send me the result.'],
+      ['PR 9 merged', 'Update the changelog and tag the release.'],
+      ['Release shipped', 'Confirm the version number is right.'],
+      ['Build green', 'You must approve the rollout.'],
+      ['Migration done', 'Can you check the row counts?'],
+      ['Review completed', 'Could you merge it when you are back.'],
+      ['Deploy passed', 'Merge this before Friday.'],
+      ['Job finished', 'What should the next job be.'],
+      ['Report done', 'We need a call on the budget by tomorrow.'],
+    ];
+    for (const [title, why] of real) should(isNewsOnlyRequest(ask('reply', title, { why }))).be.false();
+    for (const [title, why] of real) should(isNewsOnlyRequest(ask('review', title, { tabs: [why] }))).be.false();
+  });
+
+  it('should name the ask, say where news goes, how to close it, and that it is only if the ask wants nothing', () => {
     const word = newsCoachMessage({ id: 'A12', ref: '^A12' });
     should(word).containEql('fy notify').and.containEql('fy agenda dismiss A12').and.containEql('^A12');
-    should(word).containEql('needs no decision from the owner');
+    should(word).containEql('asks the owner for NOTHING (no decision, no action, no answer, no review)');
+    should(word).containEql('If ^A12 asks for anything, ignore this message and keep the ask');
     should(word).not.containEql('<id>');
-    should(word).not.containEql('the ask');
+    should(word).not.containEql('dismiss the ask');
   });
 });

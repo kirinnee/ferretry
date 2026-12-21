@@ -29,3 +29,16 @@ export const QUESTION_TYPES = ['yesno', 'permission', 'choice', 'review', 'reply
  */
 export const requestIdOf = (...parts: readonly string[]): string =>
   `w-${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 40)}`;
+
+/** The body of every tab of one ask, page by page (a long tab comes as consecutive parts). Throws when a tab cannot be read or the walk never ends. */
+export async function readAllTabs(asks: AsksApiV2, ask: string): Promise<readonly string[]> {
+  const bodies: string[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const read = await asks.child(ask as never, 'tabs', { limit: 200, ...(cursor === undefined ? {} : { cursor }) });
+    bodies.push(...read.rows.map(tab => tab.body));
+    if (read.next === null) return bodies;
+    cursor = read.next;
+  }
+  throw new Error(`more than ${String(MAX_PAGES * 200)} tab rows in one ask`);
+}

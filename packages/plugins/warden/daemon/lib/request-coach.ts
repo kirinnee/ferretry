@@ -104,6 +104,8 @@ const EMPTY: CoachLook = { coached: [], checked: [], failed: [] };
 export class WardenRequestCoach {
   /** Ferret → when a word to it was last taken back. Memory only: after a restart it is simply tried again. */
   private readonly withdrawnAt = new Map<string, number>();
+  /** Ferret → the turn (the oldest ask's instant) at which a word about a news ask threw. Memory only, like `withdrawnAt`. */
+  private readonly failedTurn = new Map<string, string>();
 
   constructor(private readonly ports: RequestCoachPorts) {}
 
@@ -117,6 +119,7 @@ export class WardenRequestCoach {
     // A ferret that is gone from the fleet is forgotten; one still there keeps its judged turn.
     for (const [id, value] of Object.entries(held)) if (byId.has(id)) memory[id] = value;
     for (const id of this.withdrawnAt.keys()) if (!byId.has(id)) this.withdrawnAt.delete(id);
+    for (const id of this.failedTurn.keys()) if (!byId.has(id)) this.failedTurn.delete(id);
     let changed = Object.keys(memory).length !== Object.keys(held).length;
     // A memory of told asks that cannot be read means the wrong-kind word is not said at all this look: never a second word for one ask.
     let kindReadable = true;
@@ -173,6 +176,7 @@ export class WardenRequestCoach {
       // A look can take a while: an owner who switched it off, or a machine that filled up, ends it here.
       if (!(await ports.allowed())) break;
       const { turnKey, look } = verdict;
+      if (look === 'ask-news' && this.failedTurn.get(id) === turnKey) continue;
       // A read that threw proves nothing: the ferret is left alone and judged again at the next look.
       let hold: string | undefined;
       /** The ask that is only news, when this look is about the WRONG KIND of ask and not about a missing one. */
@@ -225,8 +229,7 @@ export class WardenRequestCoach {
         continue;
       }
       /** Nothing was typed, so the claim is given back. If that cannot be written it stands, and the ferret is left quiet. */
-      const giveBack = async (reason: string): Promise<void> => {
-        ports.record('fleet.warden_request_coach_held', { sessionId: id, reason });
+      const giveBack = async (): Promise<void> => {
         if (newsAsk === undefined) {
           if (earlier === undefined) delete memory[id];
           else memory[id] = earlier;
@@ -239,14 +242,17 @@ export class WardenRequestCoach {
       };
       const now = await this.mayStill(id, turnKey, look, newsAsk, toldKind);
       if (now === 'turn_over') {
-        // It stopped, or began another turn, or the ask moved on: this one is past, and a stop stays stopped.
+        // It stopped, or began another turn, or the ask moved on: this one is past, and a stop stays stopped. A news ask is not the turn's:
+        // nothing was typed, so its claim is given back (it is looked at again, and told once, when it is plainly news again).
         ports.record('fleet.warden_request_coach_ended', { sessionId: id });
         if (newsAsk === undefined) remember(id, turnKey, 'failed');
+        else await giveBack();
         failed.push(id);
         continue;
       }
       if (now === 'not_now') {
-        await giveBack('it may not be spoken to just now');
+        ports.record('fleet.warden_request_coach_held', { sessionId: id, reason: 'it may not be spoken to just now' });
+        await giveBack();
         continue;
       }
       try {
@@ -254,7 +260,8 @@ export class WardenRequestCoach {
           (await ports.nudge(id, newsAsk === undefined ? coachMessage() : newsCoachMessage(newsAsk))) === 'withdrawn'
         ) {
           this.withdrawnAt.set(id, ports.nowMs());
-          await giveBack('it could not be typed at once');
+          ports.record('fleet.warden_request_coach_held', { sessionId: id, reason: 'it could not be typed at once' });
+          await giveBack();
           continue;
         }
         if (newsAsk === undefined) remember(id, turnKey, 'coached');
@@ -262,7 +269,13 @@ export class WardenRequestCoach {
       } catch (error) {
         // A send that threw (the Mailbox refuses a stopped ferret) is not repeated this turn, nor for this ask.
         ports.record('fleet.warden_request_coach_failed', { sessionId: id, reason: String(error).slice(0, 200) });
+        // Once per turn: the turn is remembered as failed, and a news ask (judged by its own id, never by the turn) is given back and
+        // left alone for this turn in memory, so it is neither silenced for good nor tried at every look.
         if (newsAsk === undefined) remember(id, turnKey, 'failed');
+        else {
+          this.failedTurn.set(id, turnKey);
+          await giveBack();
+        }
         failed.push(id);
       }
     }
@@ -274,7 +287,15 @@ export class WardenRequestCoach {
   /**
    * The last look, after the claim and right before the send. `turn_over`: the ferret is no longer at that ended turn (it stopped, works
    * again, declared a wait), a missing-ask word now has an ask open, or the news ask is no longer the same open one. `not_now`: it is,
-   * but it may not be spoken to, it is not idle at its own prompt, or one of the reads failed. The hold is read last.
+   * but it may not be spoken to, it is not idle at its own prompt, or one of the reads failed.
+   *
+   * THE ORDER OF THE READS: the ferret's turn first, then `allowed()`, then the owner's hold (second to last), and the reads of the
+   * STATE last (the raw idle read and the ask re-read: absence of an ask for the missing word, the same news ask for the news word), so
+   * the freshest facts are the ones right before `ports.nudge`.
+   *
+   * DECLARED GAP: a word typed in the milliseconds between the last read and Mailbox's own typing cannot be recalled (the Mailbox send
+   * path cannot be made atomic with these reads); the missing-ask coach of PR 3843 has the same window. What is bounded: the word is
+   * taken back from the queue when it had to wait (`sayNowOrTakeBack`), and it is said once per ask or turn.
    */
   private async mayStill(
     id: string,
@@ -290,8 +311,11 @@ export class WardenRequestCoach {
       const verdict = session === undefined ? undefined : coachCandidate(session, byId, {}, ports.nowMs());
       // The two looks never mix: a ferret that now reads as the other kind is not the one that was judged.
       if (verdict?.kind !== 'candidate' || verdict.look !== look) return 'turn_over';
+      if (newsAsk === undefined && verdict.turnKey !== turnKey) return 'turn_over';
+      if (!(await ports.allowed())) return 'not_now';
+      if ((await ports.ownerHold(id)) !== undefined) return 'not_now';
+      // The state reads come last, right before the send.
       if (newsAsk === undefined) {
-        if (verdict.turnKey !== turnKey) return 'turn_over';
         // A missing-ask word is only for a ferret with NO ask open: one that raised an ask meanwhile (or whose read was a blip) is past it.
         if (await ports.hasOpenRequest(id)) return 'turn_over';
       } else {
@@ -300,8 +324,7 @@ export class WardenRequestCoach {
         if ((await ports.newsOnlyRequest(id, skip))?.id !== newsAsk.id) return 'turn_over';
         if (!(await ports.ferretIdle(id))) return 'not_now';
       }
-      if (!(await ports.allowed())) return 'not_now';
-      return (await ports.ownerHold(id)) === undefined ? 'yes' : 'not_now';
+      return 'yes';
     } catch {
       return 'not_now';
     }

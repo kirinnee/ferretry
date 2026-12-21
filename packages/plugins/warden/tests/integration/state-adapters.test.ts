@@ -311,6 +311,36 @@ describe('a strict memory of members', () => {
         );
   });
 
+  it('should refuse a routine write over a damaged parent, so the next strict read still sees the damage', async () => {
+    for (const parent of [null, 'oops', [], 7]) {
+      const state = wardenState();
+      state.folder.plant(WARDEN_STATE, JSON.stringify({ format: 1, machineNotices: parent }));
+      const strict = new StateMachineMembers(state, 'warden:request-coach-kind', { strict: true });
+      // Another memory's write (the tolerant turn memory) goes through the same parent.
+      await new StateMachineMembers(state, 'warden:request-coach').write({ ryu: ['t', 'coached'] }).then(
+        () => should.fail('', '', `the write should have been refused: ${JSON.stringify(parent)}`),
+        (error: Error) => should(error.name).equal('WardenStateDamaged'),
+      );
+      await strict.write({ A1: ['claimed'] }).then(
+        () => should.fail('', '', 'the strict write should have been refused'),
+        (error: Error) => should(error.name).equal('WardenStateDamaged'),
+      );
+      await strict.read().then(
+        () => should.fail('', '', 'the read should still be refused'),
+        (error: Error) => should(error.name).equal('WardenStateDamaged'),
+      );
+    }
+  });
+
+  it('should still write over an absent parent and keep the other memories beside it', async () => {
+    const state = wardenState();
+    await new StateMachineMembers(state, 'warden:request-coach').write({ ryu: ['t', 'coached'] });
+    const strict = new StateMachineMembers(state, 'warden:request-coach-kind', { strict: true });
+    await strict.write({ A1: ['claimed'] });
+    should(await strict.read()).eql({ A1: ['claimed'] });
+    should(await new StateMachineMembers(state, 'warden:request-coach').read()).eql({ ryu: ['t', 'coached'] });
+  });
+
   it('should keep the older tolerant reading when it is not strict', async () => {
     const state = wardenState();
     state.folder.plant(WARDEN_STATE, JSON.stringify({ format: 1, machineNotices: { 'warden:x': 'oops' } }));

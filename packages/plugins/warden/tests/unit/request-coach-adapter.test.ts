@@ -165,6 +165,11 @@ describe('ferretRequestCoachPorts', () => {
   });
 });
 
+interface Page {
+  readonly rows: readonly { readonly tab: string; readonly body: string }[];
+  readonly next: string | null;
+}
+
 describe('ferretNewsOnlyRequest', () => {
   const row = (over: Record<string, unknown>) => ({
     id: 'A1',
@@ -182,9 +187,16 @@ describe('ferretNewsOnlyRequest', () => {
   const asksOf = (
     rows: readonly Record<string, unknown>[],
     shown: (id: string) => Record<string, unknown> | undefined | 'throws' = id => full({ id, ref: `^${id}` }),
+    tabs: (id: string, cursor: string | undefined) => Page | 'throws' = () => ({ rows: [], next: null }),
   ) =>
     ({
       find: async () => ({ rows, next: null }),
+      child: async (id: string, which: string, query?: { cursor?: string }) => {
+        should(which).equal('tabs');
+        const page = tabs(id, query?.cursor);
+        if (page === 'throws') throw new Error('tabs unreadable');
+        return page;
+      },
       show: async (id: string) => {
         const found = shown(id);
         if (found === 'throws') throw new Error('unreadable');
@@ -218,6 +230,45 @@ describe('ferretNewsOnlyRequest', () => {
           ryu,
         ),
       ).be.undefined();
+  });
+
+  it('should read the TABS of the ask too: a question or a request in any tab part means it is not news', async () => {
+    const body = (text: string): Page => ({ rows: [{ tab: 'Release', body: text }], next: null });
+    should(
+      await ferretNewsOnlyRequest(
+        asksOf([row({})], undefined, () => body('Nothing else changed.')),
+        ryu,
+      ),
+    ).eql({
+      id: 'A1',
+      ref: '^A1',
+    });
+    for (const text of ['Which region should receive the rollout?', 'Deploy it before noon.'])
+      should(
+        await ferretNewsOnlyRequest(
+          asksOf([row({})], undefined, () => body(text)),
+          ryu,
+        ),
+      ).be.undefined();
+    // A tab that comes in parts over several pages is read to its end: the request sits on the last page.
+    const paged = (_id: string, cursor: string | undefined): Page =>
+      cursor === undefined
+        ? { rows: [{ tab: 'Release', body: 'All fine.' }], next: 'c2' }
+        : { rows: [{ tab: 'Release', body: 'Ship it by 5pm.' }], next: null };
+    should(await ferretNewsOnlyRequest(asksOf([row({})], undefined, paged), ryu)).be.undefined();
+    // Unreadable tabs, or a walk that never ends, are not news.
+    should(
+      await ferretNewsOnlyRequest(
+        asksOf([row({})], undefined, () => 'throws'),
+        ryu,
+      ),
+    ).be.undefined();
+    should(
+      await ferretNewsOnlyRequest(
+        asksOf([row({})], undefined, () => ({ rows: [], next: 'again' })),
+        ryu,
+      ),
+    ).be.undefined();
   });
 
   it('should be nothing, never news, when the full ask cannot be read, is gone, closed or another ask', async () => {

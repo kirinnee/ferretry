@@ -55,20 +55,27 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     memory: {} as Record<string, readonly string[]>,
     sent: [] as { id: string; message: string }[],
     events: [] as string[],
+    /** Every read and the send, in the order the coach made them. */
+    order: [] as string[],
     writes: 0,
   };
   const ports: RequestCoachPorts = {
-    allowed: async () => world.allowed,
+    allowed: async () => {
+      world.order.push('allowed');
+      return world.allowed;
+    },
     fleet: async () => {
       if (world.unreadable === 'fleet') throw new Error('no fleet');
       return world.fleet;
     },
     hasOpenRequest: async id => {
+      world.order.push('open');
       world.reads.open += 1;
       if (world.unreadable === 'open') throw new Error('asks unreadable');
       return world.open.has(id);
     },
     newsOnlyRequest: async (id, skip) => {
+      world.order.push('news');
       if (world.unreadable === 'news') throw new Error('asks unreadable');
       const ask = world.news.get(id);
       return ask === undefined || skip.has(ask) ? undefined : { id: ask, ref: `^${ask}` };
@@ -78,6 +85,7 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
       return world.openAsks;
     },
     ferretIdle: async () => {
+      world.order.push('idle');
       if (world.unreadable === 'idle') throw new Error('ferret unreadable');
       return world.idle;
     },
@@ -87,10 +95,12 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
       return world.words.get(id);
     },
     ownerHold: async () => {
+      world.order.push('hold');
       if (world.unreadable === 'hold') throw new Error('hold unreadable');
       return world.hold;
     },
     nudge: async (id, message) => {
+      world.order.push('nudge');
       if (world.refuseSend) throw new Error('refused');
       if (world.withdraw) {
         world.events.push('withdrawn');
@@ -181,7 +191,7 @@ describe('the request coach', () => {
     should(word).containEql('fy notify');
     should(word).containEql('^A1');
     should(word).containEql('fy agenda dismiss A1');
-    should(word).containEql('needs no decision from the owner');
+    should(word).containEql('ignore this message and keep the ask');
     should(word).not.containEql('<id>');
     should(world.kindMemory.A1).eql(['claimed']);
     // The ask is the key, not the turn: no turn is marked, and the same ask is never told again, on any turn.
@@ -646,6 +656,60 @@ describe('the request coach', () => {
     await coach.look();
     should(world.sent).have.length(0);
     should(world.memory.ryu).eql([ENDED, 'failed']);
+  });
+
+  it('should make the state reads LAST before the send: allowed, the hold second to last, then the ask and the raw state', async () => {
+    const news = stand([asking()]);
+    news.world.news.set('ryu', 'A1');
+    await news.coach.look();
+    should(news.world.order.slice(-5)).eql(['allowed', 'hold', 'news', 'idle', 'nudge']);
+    const missing = stand();
+    await missing.coach.look();
+    should(missing.world.order.slice(-4)).eql(['allowed', 'hold', 'open', 'nudge']);
+  });
+
+  it('should give the claim back, never silence an open ask for good, when a second news ask appeared during the claim and then went', async () => {
+    // The reviewer's scenario: two news asks are not told apart, so nothing is typed; once the second is withdrawn the original is told.
+    const { world, coach } = stand([asking()]);
+    world.news.set('ryu', 'A1');
+    world.afterKindWrite = () => world.news.delete('ryu');
+    should((await coach.look()).failed).eql(['ryu']);
+    should(world.sent).have.length(0);
+    should(world.kindMemory).eql({});
+    world.news.set('ryu', 'A1');
+    should((await coach.look()).coached).eql(['ryu']);
+    should(world.sent).have.length(1);
+    should(world.sent[0]?.message).containEql('^A1');
+    should(world.kindMemory.A1).eql(['claimed']);
+  });
+
+  it('should give the claim back when a send about a news ask threw, and try that ask again only on another turn', async () => {
+    const { world, coach } = stand([asking()]);
+    world.news.set('ryu', 'A1');
+    world.refuseSend = true;
+    should((await coach.look()).failed).eql(['ryu']);
+    should(world.kindMemory).eql({});
+    // The same turn is not tried again, at any look.
+    world.refuseSend = false;
+    should(await coach.look()).eql({ coached: [], checked: [], failed: [] });
+    should(world.sent).have.length(0);
+    // The ask stays open and a later turn is a new try: it is not silenced for good.
+    world.fleet = [asking('ryu', '2026-12-19T20:05:00.000Z')];
+    world.now = Date.parse(ENDED) + 20 * 60_000;
+    should((await coach.look()).coached).eql(['ryu']);
+    should(world.sent).have.length(1);
+  });
+
+  it('should forget the failed turn of a ferret that is gone', async () => {
+    const { world, coach } = stand([asking()]);
+    world.news.set('ryu', 'A1');
+    world.refuseSend = true;
+    await coach.look();
+    world.refuseSend = false;
+    world.fleet = [];
+    await coach.look();
+    world.fleet = [asking()];
+    should((await coach.look()).coached).eql(['ryu']);
   });
 
   it('should keep its memory under one ref', () => {

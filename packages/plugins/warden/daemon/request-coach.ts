@@ -1,7 +1,7 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { findAll, QUESTION_TYPES } from './ask-reads.ts';
+import { findAll, QUESTION_TYPES, readAllTabs } from './ask-reads.ts';
 import { hasOpenQuestion } from './fleet.ts';
 import { isNewsOnlyRequest } from './lib/request-coaching.ts';
 import type { CoachLastWords, NewsAsk, NudgeReceipt, RequestCoachPorts } from './lib/index.ts';
@@ -50,7 +50,7 @@ export async function sayNowOrTakeBack(
 /**
  * The ferret's own open Request that is VERIFIED to be only news, or `undefined`. Only an ask of the ferret's own is looked at, only rows not in
  * `skip` (asks already told), and only when exactly ONE of them is news: two news-looking asks are not told apart, so the ferret is left alone.
- * A row is a cheap first filter (kind and title); the FULL ask (`asks.show`: title, reason, recommendation, how to resolve, context, options) is
+ * A row is a cheap first filter (kind and title); the FULL ask (`asks.show`: title, reason, recommendation, how to resolve, context, options, and every tab body) is
  * what is judged, and one that cannot be read is not news. Throws when the ferret's asks cannot be listed.
  */
 export async function ferretNewsOnlyRequest(
@@ -65,8 +65,10 @@ export async function ferretNewsOnlyRequest(
   const verified: NewsAsk[] = [];
   for (const row of rows) {
     const full = await asks.show(row.id).catch(() => undefined);
-    if (full !== undefined && full.id === row.id && full.state === 'open' && isNewsOnlyRequest(full))
-      verified.push({ id: row.id, ref: row.ref });
+    if (full === undefined || full.id !== row.id || full.state !== 'open' || !isNewsOnlyRequest(full)) continue;
+    // The tabs are part of what the owner reads: every body is judged with the rest, and tabs that cannot be read are not news.
+    const tabs = await readAllTabs(asks, row.id).catch(() => undefined);
+    if (tabs !== undefined && isNewsOnlyRequest({ ...full, tabs })) verified.push({ id: row.id, ref: row.ref });
   }
   return verified.length === 1 ? verified[0] : undefined;
 }

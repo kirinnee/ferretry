@@ -205,7 +205,12 @@ export class StateMachineMembers implements MachineMembersStore {
   async write(members: Readonly<Record<string, readonly string[]>>): Promise<void> {
     const written = await this.state.update(WARDEN_STATE, current => {
       const kept = current as Record<string, unknown> | undefined;
-      const notices = { ...(kept?.[NOTICE_KEY] as Record<string, unknown> | undefined), [this.ref]: members };
+      const parent = kept?.[NOTICE_KEY];
+      // A routine write must not turn a damaged parent into a fresh, empty one: the next strict read would then see nothing wrong, and a
+      // told-once memory would read as empty. Absent stays empty; present and not a plain object is refused, as the strict read does.
+      if (parent !== undefined && (typeof parent !== 'object' || parent === null || Array.isArray(parent)))
+        throw new WardenStateDamaged(`the memory ${this.ref} is damaged`);
+      const notices = { ...(parent as Record<string, unknown> | undefined), [this.ref]: members };
       return { ...kept, [NOTICE_KEY]: notices, format: 1 as const };
     });
     if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
