@@ -587,7 +587,7 @@ describe('W3f round 1: contradicting observations of one moment resolve by their
   const NEW = '2026-12-20T10:00:00.000Z';
   const RELEASE = { version: '1.0.0', tag: 'v1.0.0', at: NEW };
   const MERGE = { state: 'merged' as const, mergedAt: NEW, mergeSha: 'a'.repeat(40), polledAt: NEW };
-  const held = (pr: string, until: string): unknown => [
+  const held = (pr: string, until: string): ReturnType<typeof heldWhy>[number] => [
     pr,
     { kind: 'waits', waits: [{ task: 'F1', on: 'F2', until }], repoWaits: [] },
   ];
@@ -605,7 +605,7 @@ describe('W3f round 1: contradicting observations of one moment resolve by their
         task('F3', 'triage', { links: links(null, pair[1]) }),
       ]);
       expect(heldWhy(report).filter(([pr]) => pr === 'o/r#1')).toEqual([held('o/r#1', 'release-after')]);
-      expect(report.trains.flatMap(train => train.prs.map(pr => pr.key))).not.toContain('o/r#1');
+      expect(prsOn(report).flat()).not.toContain('o/r#1');
     }
   });
 

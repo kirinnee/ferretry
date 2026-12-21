@@ -211,7 +211,7 @@ describe('one per problem', () => {
         round: CHOICE,
         request: { expiresAt: expiry, default: 'deny', problemKey: 'k-replay-raise', yes: ['allow'] },
         waiting,
-      }) as never;
+      }) as RequestRaiseInput;
     const made = await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-create' });
     const joined = await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-join' });
     expect(joined).toMatchObject({ id: (made as { id: string }).id, joined: true });
