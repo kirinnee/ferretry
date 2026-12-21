@@ -298,7 +298,10 @@ describe('a start on a linked machine', () => {
     });
     expect(world.record()).toMatchObject({
       state: 'stopped',
-      cause: { kind: 'start_failed', explained: 'work is not allowed on this machine' },
+      cause: {
+        kind: 'start_failed',
+        explained: 'work is not allowed on this machine (reported by machine h1, and not confirmed here)',
+      },
     });
     expect(world.audits[0]?.outcome).toBe('refused');
   });
@@ -354,6 +357,7 @@ describe('a start on a linked machine', () => {
       await world.start();
       expect(world.record().state).toBe('working');
       expect(world.notice()).toContain(words);
+      expect(world.notice()).toMatch(/\(reported by machine h1, and not confirmed here\)$/);
     }
   });
 

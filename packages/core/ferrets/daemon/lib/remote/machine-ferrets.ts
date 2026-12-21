@@ -172,7 +172,8 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
   };
 
   const running = async (current: FerretRecord, prompt: 'not-typed' | 'unknown' | undefined): Promise<void> => {
-    await notice(current.id, prompt === undefined ? REPORTED(current.machine as string) : PROMPT_NOTICE[prompt]);
+    const word = REPORTED(current.machine as string);
+    await notice(current.id, prompt === undefined ? word : `${PROMPT_NOTICE[prompt]} (${word})`);
     await seat.write({ ...current, state: 'working', stateAt: seat.ports.now() as never }, current.state, 'state');
   };
 
@@ -298,7 +299,7 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
         if (current.state !== 'starting') return;
         if (answer.answer === 'running') await running(current, answer.prompt);
         else if (answer.answer === 'unknown') await notice(current.id, UNANSWERED);
-        else if (no !== undefined) await ended(current, no);
+        else if (no !== undefined) await reportedEnd(current, no);
         else await reportedEnd(current, 'it had already ended on that machine');
       });
       return no === undefined ? ok(born.id) : refused(no);
