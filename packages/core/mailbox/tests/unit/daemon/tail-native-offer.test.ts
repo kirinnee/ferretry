@@ -29,6 +29,7 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live', typedMode = 
   const offered: LedgerRecord[] = [];
   const physical: string[] = [];
   const queuedWords: string[] = [];
+  const landed: string[] = [];
   let busy = false;
   let busyAtHand = false;
   const upstream = rig();
@@ -149,6 +150,7 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live', typedMode = 
         }) => {
           if (typedOnly && busy) return err({ refused: 'not_ready', why: 'busy' });
           await beforeWrite?.();
+          landed.push(text);
           if (busy) queuedWords.push(text);
           else typed.push(text);
           return ok({});
@@ -216,8 +218,12 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live', typedMode = 
     tailRows,
     listeners,
     queuedWords,
-    busyAtHand: () => {
-      busyAtHand = true;
+    landed,
+    busy: (value: boolean) => {
+      busy = value;
+    },
+    busyAtHand: (value = true) => {
+      busyAtHand = value;
     },
     stop: async () => {
       wired?.coordinator.dispose();
@@ -493,6 +499,50 @@ test('ready at acceptance then busy at the physical hand returns the same row to
     expect(w.rows).toHaveLength(1);
     expect(w.rows[0]).toMatchObject({ sendId: 'invented-flip', owner: 'mailbox' });
     expect((await (await w.attempts.open(id)).get('invented-flip'))?.attempts[0]?.execution).toBeUndefined();
+  } finally {
+    await w.stop();
+  }
+});
+
+test('twenty ready-to-busy flips preserve one physical order across Tail and Mailbox without waiting for turn end', async () => {
+  const w = world('live', true);
+  const expected: string[] = [];
+  try {
+    for (let index = 0; index < 20; index += 1) {
+      w.busy(false);
+      w.busyAtHand(index % 2 === 1);
+      const text = `Invented flip ${index}.`;
+      const sendId = `invented-flip-${index}`;
+      expected.push(text);
+      await w.send.submit(id, { sendId, message: text, origin: AGENT_ORIGIN, notice: true });
+      await flush();
+      await w.clock.advance(0);
+      await flush();
+      expect(w.landed).toEqual(expected);
+      const record: TailRecord = {
+        recordId: sendId + '-record',
+        kind: 'user',
+        version: { epoch: 1, seq: index + 1 },
+        text,
+        at: w.clock.now(),
+        source: { via: 'transcript', identity: '0123456789abcdef', offset: (index + 1) * 100, length: 100 },
+      };
+      w.tailRows.push(record);
+      for (const listener of w.listeners) listener({ type: 'record', record });
+      await flush();
+      await w.clock.advance(0);
+      await flush();
+      w.send.turnLooked(id, 'idle');
+      await flush();
+      await w.clock.advance(0);
+      await flush();
+      expect(w.rows.find(row => row.sendId === sendId)?.fate).toBe('delivered');
+      await w.clock.advance(1);
+    }
+    expect(w.upstream.port.requests).toHaveLength(20);
+    expect(w.typed).toHaveLength(10);
+    expect(w.queuedWords).toHaveLength(10);
+    expect(w.landed).toEqual(expected);
   } finally {
     await w.stop();
   }
