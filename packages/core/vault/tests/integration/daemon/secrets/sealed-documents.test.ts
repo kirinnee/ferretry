@@ -226,6 +226,7 @@ describe('sealed documents: a key that goes between the read and the open', () =
     let reads = 0;
     const fleeting = {
       ensure: () => w.key.ensure(),
+      guardDocument: (probe: () => Promise<boolean>) => w.key.guardDocument(probe),
       read: async () => (++reads === 1 ? await w.key.read() : undefined),
     } as unknown as FileSecretKey;
     const handle = new KernelSealedDocuments(fleeting, CLOCK).open(own, MCP_SECRETS);

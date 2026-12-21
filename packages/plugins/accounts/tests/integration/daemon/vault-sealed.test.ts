@@ -244,13 +244,16 @@ describe('one snapshot of the sealed login values', () => {
     const bare = vaultSealedStore({ names: async () => [] } as never);
     const none = await bare.snapshot([], () => true).catch((error: unknown) => error as { failure?: string });
     should(none).match({ failure: 'unreadable' });
-    const broken = await vaultSealedStore({
+    const broken = (await vaultSealedStore({
       snapshot: async () => {
         throw new Error('disk full: secret-value');
       },
     } as never)
       .snapshot([], () => true)
-      .catch((error: unknown) => error as { failure?: string; message: string });
+      .catch((error: unknown) => error as { failure?: string; message: string })) as {
+      failure?: string;
+      message: string;
+    };
     should(broken).match({ failure: 'unreadable' });
     should(broken.message).not.containEql('secret-value');
   });
