@@ -99,6 +99,8 @@ export interface SpecAsks {
   autonomy(draft: AutonomyDraft): Promise<void>;
   /** Closes the open ask of an entry: the spec was approved another way, or replaced. */
   withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
+  /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
+  open(entry: string): Promise<string | undefined>;
 }
 
 /** What stopping running work needs: E6's pause at the end of the round. Absent until E6 lands: the note names who to stop. */
@@ -268,12 +270,18 @@ export class SpecService {
     } catch {
       canApprove = false;
     }
+    // Only an awaited owner's yes has an agenda; a failed read of Asks is no agenda (the screen then draws no control, the CLI still approves).
+    const agenda =
+      answer.state === 'waiting-owner'
+        ? await this.asks.open(specEntry(held.id, spec.version)).catch(() => undefined)
+        : undefined;
     return {
       ...none(spec.version),
       state: answer.state,
       approver: answer.approver,
       canApprove,
       reasons: answer.reasons,
+      ...(agenda === undefined ? {} : { agenda }),
     };
   }
 

@@ -33,11 +33,14 @@ export const waitingAgendas = (agendas: readonly AgendaSummaryRead[]): readonly 
     .filter(isWaiting)
     .sort((left, right) => right.urgency - left.urgency || byTime(left, right) || left.id.localeCompare(right.id));
 
+/** When an ended agenda ended: its closing time (an event of the topic's Log), else the time it was raised. */
+export const endedAt = (agenda: AgendaSummaryRead): string => agenda.closedAt ?? agenda.at;
+
 /** The agendas that ended (answered, dismissed, archived), newest first. A parked one has not ended: it comes back to Decisions when its time does. */
 export const endedAgendas = (agendas: readonly AgendaSummaryRead[]): readonly AgendaSummaryRead[] =>
   agendas
     .filter(agenda => agenda.state !== 'open')
-    .sort((left, right) => byTime(right, left) || right.id.localeCompare(left.id));
+    .sort((left, right) => Date.parse(endedAt(right)) - Date.parse(endedAt(left)) || right.id.localeCompare(left.id));
 
 /** One button on an agenda: its words, whether it is the writer's recommendation, and the reply it sends. */
 export interface AnswerChoice {
