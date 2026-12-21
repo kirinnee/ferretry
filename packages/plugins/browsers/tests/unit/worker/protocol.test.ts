@@ -366,6 +366,28 @@ describe('browser worker lines', () => {
     should(BrowserScreencastFrameSchema.safeParse(event.frame).success).be.true();
   });
 
+  it('should keep the scale a frame was drawn at, and read an absent or unusable one as 1', () => {
+    // Arrange
+    const base = { type: 'screencast-frame', dataBase64: 'AAAA', width: 390, height: 700, pageId: 'p1' };
+
+    // Act
+    const sharp = parseWorkerLine(JSON.stringify({ ...base, scale: 2 }));
+    const none = parseWorkerLine(JSON.stringify(base));
+    const odd = parseWorkerLine(JSON.stringify({ ...base, scale: 2.3 }));
+    const flat = parseWorkerLine(JSON.stringify({ ...base, scale: 1 }));
+
+    // Assert: a worker that predates the field sends none, and the frame is then exactly what it was.
+    should(sharp.kind === 'frame' && sharp.frame.scale).equal(2);
+    should(none.kind === 'frame' && none.frame).deepEqual({
+      dataBase64: 'AAAA',
+      width: 390,
+      height: 700,
+      pageId: 'p1',
+    });
+    should(odd.kind === 'frame' && odd.frame.scale).be.undefined();
+    should(flat.kind === 'frame' && flat.frame.scale).be.undefined();
+  });
+
   it('should carry a usable acknowledgement id and drop an unusable one', () => {
     // Arrange
     const base = { type: 'screencast-frame', dataBase64: 'AAAA', width: 10, height: 10, pageId: 'p1' };

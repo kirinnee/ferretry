@@ -1,5 +1,5 @@
-import { BROWSER_MAX_PAGE_ID_LENGTH } from '../../contract/index.ts';
 import { type FaviconWhy, faviconUrlOf, faviconWhyOf } from './favicon.ts';
+import { BROWSER_MAX_PAGE_ID_LENGTH, BrowserScaleSchema } from '../../contract/index.ts';
 import {
   type BrowserChallenge,
   BrowserChallengeProviderSchema,
@@ -325,11 +325,18 @@ function parseFrame(message: Readonly<Record<string, unknown>>): WorkerEvent {
       width: Math.max(1, Math.round(width)),
       height: Math.max(1, Math.round(height)),
       pageId: framePageId,
+      ...scaleOf(message['scale']),
     },
     // An unusable ack id is dropped rather than guessed at: acknowledging the wrong frame would
     // release a window the browser is still holding.
     ...(typeof ackId === 'number' && Number.isSafeInteger(ackId) ? { ackId } : {}),
   };
+}
+
+/** The scale a frame was drawn at, when it is a real one above 1; a worker that predates it sends none, which is 1. */
+function scaleOf(value: unknown): { scale?: number } {
+  const parsed = BrowserScaleSchema.safeParse(value);
+  return parsed.success && parsed.data > 1 ? { scale: parsed.data } : {};
 }
 
 /** Parses one JSON line from the worker. Malformed lines are ignored, never fatal. */
