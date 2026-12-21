@@ -29,7 +29,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
-import { OTHER_PROJECT } from '../../support/board.ts';
+import { OTHER_PROJECT, PROJECT as PROJECT_ID } from '../../support/board.ts';
 import { TOPIC } from '../../support/work.ts';
 import {
   type Call,
@@ -117,7 +117,7 @@ const shapeOf = (draw: () => number): Shape => {
     if (draw() > chance) for (const id of ids) drop.add(id);
   const tasks = board().filter(task => !drop.has(task.id));
   for (let index = 0, count = Math.floor(draw() * 4); index < count; index += 1)
-    tasks.push(child(`X${String(index)}`, {}, { files: [`x${String(index)}.ts`] }));
+    tasks.push(child(`F${String(100 + index)}`, {}, { files: [`x${String(index)}.ts`] }));
   const by: Record<string, number> = {};
   const projects: [string, string, readonly string[]][] = [
     [OTHER_PROJECT, 'F20', drop.has('F20') ? [] : ['O']],
@@ -130,7 +130,7 @@ const shapeOf = (draw: () => number): Shape => {
     for (let index = 0, count = 1 + Math.floor(draw() * 3); index < count; index += 1)
       tasks.push(
         named(
-          `${project === THIRD_PROJECT ? 'T' : 'Y'}${String(index)}`,
+          `F${String((project === THIRD_PROJECT ? 300 : 200) + index)}`,
           {},
           {
             projectId: project as never,
@@ -139,9 +139,22 @@ const shapeOf = (draw: () => number): Shape => {
           },
         ),
       );
-    if (draw() < 0.6) by[project] = Math.floor(draw() * 5);
   }
-  return { tasks, caps: { project: 0, machine: 1 + Math.floor(draw() * 8), by } };
+  // A cap only matters where it binds, so each is drawn from what the shape already holds (the live ferrets that hold one of its tasks, and the live round
+  // role): a project's cap is that many places and up to two more, the machine's is its whole holding and up to three more. A cap below the holding
+  // lets no start through, a cap just above it lets some, and a mutant that ignores a cap starts more than the cap in force.
+  const holders = (project: string | undefined): Set<string> =>
+    new Set([
+      ...tasks.flatMap(task =>
+        task.assignee !== null && task.assignee in LIVE && (project === undefined || task.projectId === project)
+          ? [task.assignee]
+          : [],
+      ),
+      ...(project === undefined || project === PROJECT_ID ? ['round-1'] : []),
+    ]);
+  for (const project of [PROJECT_ID, OTHER_PROJECT, THIRD_PROJECT])
+    if (draw() < 0.7) by[project] = holders(project).size + Math.floor(draw() * 3);
+  return { tasks, caps: { project: 0, machine: holders(undefined).size + Math.floor(draw() * 4), by } };
 };
 
 /** The rounds a failing make task has running (a taker stops the run it finds). */

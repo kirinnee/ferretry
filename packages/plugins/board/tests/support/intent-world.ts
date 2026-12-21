@@ -252,6 +252,7 @@ export const buildWorld = (options: WorldOptions): World => {
     if (world.dead) throw new Crash('the process is dead');
     world.counter += 1;
     world.knobs.perturb?.(name, world.counter);
+    noteDue();
     const mode = world.knobs.fault(name, world.counter);
     if (mode === 'throw') {
       faultEpoch += 1;
@@ -293,6 +294,29 @@ export const buildWorld = (options: WorldOptions): World => {
     return result;
   };
   const digestNow = (): string => configDigestOf(config().work);
+  /**
+   * Whether an open start is DUE to be undone right now: the task no longer wants it (not at work, dropped, overdue, taken by someone else, no
+   * folder), or the work config moved since the decision.
+   */
+  const dueNow = (task: Task, intent: WorkIntent): boolean =>
+    intent.config !== digestNow() ||
+    task.dropped !== null ||
+    task.work?.stage !== 'work' ||
+    (task.assignee !== null && task.assignee !== world.minted.get(intent.key)) ||
+    (task.work?.deadline !== undefined && Date.parse(task.work.deadline) <= Date.parse(world.clock.now)) ||
+    !world.knobs.folder;
+  /**
+   * An undo is decided from the facts read at one moment and made at a later one, and the world may change between them (a switch that flipped back).
+   * So a start counts as due for the whole tick once it was due at ANY port call of it.
+   */
+  const dueSeen = new Set<string>();
+  const noteDue = (): void => {
+    for (const task of store.cards.values()) {
+      const intent = task.work?.intent;
+      if (intent !== undefined && intent.outcome === undefined && intent.kind === 'start' && dueNow(task, intent))
+        dueSeen.add(`${String(world.tick)} ${intent.key}`);
+    }
+  };
   const movedFor = (key: string | undefined): boolean =>
     [...store.cards.values()].some(
       task =>
@@ -324,19 +348,14 @@ export const buildWorld = (options: WorldOptions): World => {
     const intents = open.map(task => ({ task, intent: task.work?.intent as WorkIntent }));
     if (call.op === 'stop') {
       const ferret = call.ferret ?? '';
-      // An undo is justified only when it is DUE: the task no longer wants the start (not at work, dropped, blocked, overdue, taken by someone else), or
-      // the work config moved since the decision. A stop of a launch the task still wants and nobody has taken is not an undo.
-      const due = (task: Task, intent: WorkIntent): boolean =>
-        intent.config !== digestNow() ||
-        task.dropped !== null ||
-        task.work?.stage !== 'work' ||
-        (task.assignee !== null && task.assignee !== ferret) ||
-        (task.work?.deadline !== undefined && Date.parse(task.work.deadline) <= Date.parse(world.clock.now)) ||
-        !world.knobs.folder;
+      // An undo is justified only when it is DUE (see {@link dueNow}), now or at any read of this tick. A stop of a launch the task still wants and
+      // nobody has taken is not an undo.
       if (
         intents.some(
           each =>
-            each.intent.kind === 'start' && world.minted.get(each.intent.key) === ferret && due(each.task, each.intent),
+            each.intent.kind === 'start' &&
+            world.minted.get(each.intent.key) === ferret &&
+            (dueNow(each.task, each.intent) || dueSeen.has(`${String(world.tick)} ${each.intent.key}`)),
         )
       )
         return 'undo';
