@@ -133,6 +133,9 @@ const measured = async (tab: Page, variant: (typeof VARIANTS)[number], state: st
 /** A small JPEG of the bar (`<viewport>-<theme>-<state>.jpg` in `FY_MERGE_SHOTS_DIR`), small enough for a run on a server to hand back. */
 const inline = async (tab: Page, variant: (typeof VARIANTS)[number], state: string) => {
   if (shotsDir === '') return;
+  // Let the button's colour transition finish: a shot taken straight after a click shows it half-way, which looks disabled.
+  await tab.mouse.move(0, 0);
+  await tab.waitForTimeout(400);
   const box = await tab.locator('[data-merge-scene]').boundingBox();
   if (box === null) return;
   const clip = { x: 0, y: Math.max(0, box.y - 8), width: variant.width, height: Math.ceil(box.height) + 16 };
