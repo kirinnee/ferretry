@@ -170,7 +170,12 @@ body::after {
   body::after {
     display: none;
   }
-  /* The pattern is the other see-through layer: it goes too, and the wash and the mesh keep their own two entries. */
+  /* The pattern is the other see-through layer: it goes too (the texture layer under the page, and the body's own first entry),
+     and the wash and the mesh keep their own entries. */
+  html::before,
+  :root[data-texture='on']::before {
+    display: none;
+  }
   body {
     background-image: none, var(--body-wash), var(--surface-mesh);
   }
