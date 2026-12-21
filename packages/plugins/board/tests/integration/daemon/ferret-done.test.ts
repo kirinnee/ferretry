@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
-import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import ferrets from '@ferretry/core-ferrets/daemon';
 import { FerretFiles, type FerretRecord, Harnesses, Runners } from '@ferretry/core-ferrets/contract';
 import { FakeHarness, FakeRunner, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
@@ -55,7 +54,7 @@ async function claimed() {
   const world = await boot({
     realFerrets: {
       plugins: [ferrets, harnessPlugin, runnerPlugin] as never,
-      fakes: { gate: new FakeGate(), vault: new FakeVault() },
+      fakes: { gate: new FakeGate() },
     },
   });
   for (const each of [record('lead'), record('helper', 'lead')])
