@@ -181,6 +181,7 @@ export class AttemptLedger {
   private insideEvent = false;
   private readonly deferredOvertaking = new Map<string, BufferedProof>();
   private readonly lateConflicts = new Set<string>();
+  private pendingSourceGap: { readonly through: number; readonly beforeReplay: boolean } | undefined;
 
   constructor(private readonly deps: AttemptLedgerDeps) {
     this.events = new EventRetry(
@@ -255,6 +256,41 @@ export class AttemptLedger {
     });
   }
 
+  /** A followed source lost records. Keep this fact through failed writes and event overflow until it is durable. */
+  sourceGap(): void {
+    this.pendingSourceGap = { through: ++this.sequence, beforeReplay: this.sequenceBase === undefined };
+    this.events.enqueue(() => this.run(async () => undefined, true));
+  }
+
+  private async flushSourceGap(): Promise<void> {
+    const fact = this.pendingSourceGap;
+    if (fact === undefined) return;
+    const through = fact.through + (fact.beforeReplay ? (this.sequenceBase ?? 0) : 0);
+    const marked = (await this.deps.store.pending()).flatMap(entry => {
+      const last = lastAttempt(entry);
+      if (
+        last?.channel !== 'typed' ||
+        last.sourceGap === true ||
+        !['handed', 'acked', 'unknown', 'unconfirmed'].includes(last.phase) ||
+        (last.handedOrder ?? 0) > through
+      )
+        return [];
+      return [
+        {
+          ...entry,
+          attempts: entry.attempts.map(attempt =>
+            attempt === last ? { ...attempt, sourceGap: true as const } : attempt,
+          ),
+        },
+      ];
+    });
+    if (marked.length > 0) {
+      await this.deps.store.putGroup(marked);
+      this.dirty = true;
+    }
+    if (this.pendingSourceGap === fact) this.pendingSourceGap = undefined;
+  }
+
   /** The caller proved this process gone, detach acknowledged and its final transcript read empty. */
   drained(processId: string): Promise<void> {
     return this.run(async () => {
@@ -263,6 +299,7 @@ export class AttemptLedger {
         .filter(
           entry =>
             lastAttempt(entry)?.sourceDrained !== true &&
+            lastAttempt(entry)?.sourceGap !== true &&
             lastAttempt(entry)?.channel === 'typed' &&
             ['handed', 'acked', 'unknown', 'unconfirmed'].includes(lastAttempt(entry)?.phase ?? '') &&
             lastAttempt(entry)?.processId === processId,
@@ -295,6 +332,7 @@ export class AttemptLedger {
         return (
           last?.processId === source &&
           last.sourceDrained === true &&
+          last.sourceGap !== true &&
           (last.phase === 'acked' ||
             last.phase === 'unknown' ||
             (last.phase === 'unconfirmed' && last.reason !== DRAINED_SOURCE))
@@ -866,6 +904,7 @@ export class AttemptLedger {
         older.words !== undefined &&
         attempt?.channel === 'typed' &&
         attempt.sourceDrained !== true &&
+        attempt.sourceGap !== true &&
         attempt?.processId === source.processId &&
         attempt.ackedOrder !== undefined &&
         attempt.ackedOrder < (last.handedOrder ?? 0)
@@ -900,14 +939,18 @@ export class AttemptLedger {
     position: number,
     reason: string,
   ): Promise<void> {
-    const closed = entries.flatMap(entry => {
+    await this.flushSourceGap();
+    const closed: SendEntry[] = [];
+    for (const listed of entries) {
+      const entry = await this.deps.store.get(listed.sendId);
+      if (entry === undefined || lastAttempt(entry)?.sourceGap === true) continue;
       const last = lastAttempt(entry) as StoredAttempt;
       const sourceClosedAfter =
         Number.isFinite(position) && last.processId === processId
           ? Math.min(last.sourceClosedAfter ?? position, position)
           : last.sourceClosedAfter;
       if (last.phase === 'unconfirmed' && last.reason === reason && sourceClosedAfter === last.sourceClosedAfter)
-        return [];
+        continue;
       const marked = {
         ...entry,
         attempts: entry.attempts.map(attempt =>
@@ -916,11 +959,14 @@ export class AttemptLedger {
             : attempt,
         ),
       };
-      if (last.phase === 'unconfirmed') return [this.withReason(marked, reason)];
+      if (last.phase === 'unconfirmed') {
+        closed.push(this.withReason(marked, reason));
+        continue;
+      }
       const result = moveAttempt(marked, last.n, 'unconfirmed', this.now(), { reason });
       if (!result.ok) throw new Error(result.error);
-      return [result.value];
-    });
+      closed.push(result.value);
+    }
     if (closed.length > 0) {
       await this.deps.store.putGroup(closed);
       this.dirty = true;
@@ -1030,6 +1076,7 @@ export class AttemptLedger {
       }
       this.insideEvent = event;
       try {
+        await this.flushSourceGap();
         const result = await work();
         await this.drainProofs();
         await this.finishDrained();

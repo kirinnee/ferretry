@@ -4,6 +4,41 @@ import { flush, rig, send } from './support.ts';
 
 const process = { id: '0123456789abcdef', orderedTyped: true };
 
+test('a reported gap is durable before later serialized work, and never marks a send handed after it', async () => {
+  const f = rig({ process });
+  await send(f, 'invented-before', ['typed'], 'Invented before words.');
+  f.ledger.sourceGap();
+  await send(f, 'invented-after', ['typed'], 'Invented after words.');
+  await flush();
+  expect((await f.store.get('invented-before'))?.attempts[0]?.sourceGap).toBe(true);
+  expect((await f.store.get('invented-after'))?.attempts[0]?.sourceGap).toBeUndefined();
+  expect(f.port.requests).toHaveLength(2);
+  f.ledger.dispose();
+});
+
+test('a failed gap write remains owed and must commit before the next hand', async () => {
+  const f = rig({ process });
+  await send(f, 'invented-before', ['typed'], 'Invented words.');
+  const putGroup = f.store.putGroup.bind(f.store);
+  let broken = true;
+  f.store.putGroup = async (...args) => {
+    if (broken) throw new Error('invented gap write failure');
+    await putGroup(...args);
+  };
+  f.ledger.sourceGap();
+  await flush();
+  expect((await f.store.get('invented-before'))?.attempts[0]?.sourceGap).toBeUndefined();
+  broken = false;
+  f.port.onRequest = async () => {
+    expect((await f.store.get('invented-before'))?.attempts[0]?.sourceGap).toBe(true);
+  };
+  await send(f, 'invented-after', ['typed'], 'Invented different words.');
+  await f.clock.advance(1000);
+  await flush();
+  expect(f.port.requests).toHaveLength(2);
+  f.ledger.dispose();
+});
+
 for (const reason of ['line-too-large', 'source-unreadable', 'source-rotated', 'reset'])
   test(`a ${reason} gap forbids negative ordering closure, including after restart; a later exact record still proves the old send`, async () => {
     let f = rig({ process });

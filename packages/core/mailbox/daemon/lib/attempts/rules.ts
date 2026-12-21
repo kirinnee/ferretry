@@ -25,6 +25,8 @@ export interface StoredAttempt extends AttemptRecord {
   readonly handedAt?: Instant;
   readonly idleFences?: readonly ProcessFence[];
   readonly sourceDrained?: true;
+  /** A post-hand source loss forbids negative ordering/drain inference for this attempt forever. */
+  readonly sourceGap?: true;
   readonly sourceClosedAfter?: number;
   readonly orderedTyped?: boolean;
 }

@@ -36,6 +36,7 @@ const SendEntrySchema = z.object({
           .readonly()
           .optional(),
         sourceDrained: z.literal(true).optional(),
+        sourceGap: z.literal(true).optional(),
         sourceClosedAfter: z.number().finite().optional(),
         orderedTyped: z.boolean().optional(),
         execution: z.object({ started: z.literal(true) }).optional(),

@@ -32,6 +32,22 @@ const world = () => {
 const lineCount = (folder: MemoryStateFolder): number =>
   (folder.raw(AttemptsFile, subject) ?? '').split('\n').filter(line => line.length > 0).length;
 
+it('retains a post-hand source gap through compaction and a checked reopen', async () => {
+  const { state } = world();
+  const store = await AttemptStateStore.open(state, subject);
+  const prepared = open('invented-gap');
+  const result = moveAttempt(prepared, 1, 'handed', at);
+  if (!result.ok) throw new Error(result.error);
+  const entry = {
+    ...result.value,
+    attempts: result.value.attempts.map(attempt => ({ ...attempt, sourceGap: true as const })),
+  };
+  for (let index = 0; index < 202; index += 1) await store.put(entry);
+  const reopened = await AttemptStateStore.open(state, subject);
+  should((await reopened.get('invented-gap'))?.attempts[0]?.sourceGap).equal(true);
+  should((await reopened.get('invented-gap'))?.words).be.a.String();
+});
+
 describe('AttemptStateStore', () => {
   it('should keep what was put and read it back after a reopen', async () => {
     const { state } = world();
