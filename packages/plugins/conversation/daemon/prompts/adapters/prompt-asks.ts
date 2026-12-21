@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/wire-prompt.ts';
 import {
+  nameOfFerret,
   promptEntry,
   promptKey,
+  PROMPT_HOW_TO_RESOLVE,
   PROMPT_WHY,
   promptRefOfKey,
   promptSubject,
@@ -97,7 +99,7 @@ export class PromptAsks {
     const records = await this.#loaded();
     if (records === undefined) return;
     const live = new Map(roster.map(ferret => [ferret.id, ferret.state]));
-    const names = new Map(roster.map(ferret => [ferret.id, ferret.name]));
+    const names = new Map(roster.map(ferret => [ferret.id, nameOfFerret(ferret)]));
     const owed = [...records].filter(([, record]) => record.waiting || record.ask !== undefined).map(([id]) => id);
     const reported = [...this.#changed];
     this.#changed = new Set();
@@ -173,7 +175,7 @@ export class PromptAsks {
       kind: 'task' as const,
       title: promptSubject(name, ref),
       why: PROMPT_WHY,
-      howToResolve: 'Answer it in the ferret’s console; this ask closes by itself when the wait ends.',
+      howToResolve: PROMPT_HOW_TO_RESOLVE,
       ...(words.trim() === '' ? {} : { context: words.slice(0, MAX_CONTEXT) }),
       urgency: 2,
       about: { kind: 'ferret' as const, ref: id },

@@ -35,6 +35,7 @@ export {
   useSlotHasUsablePanels,
   useReferenceSurface,
   useOptionalRouter,
+  usePluginOffered,
   useRouter,
   useScreenHref,
 } from '@ferretry/app';

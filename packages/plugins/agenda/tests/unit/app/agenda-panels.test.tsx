@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, type Mounted, ShellContext } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { createAgendaLinePanel } from '../../../app/views/agenda-line-panel.tsx';
@@ -136,6 +136,57 @@ describe('the agenda line above the composer', () => {
     expect(line(root)?.textContent).toBe('Agenda · 1 open');
     await click(root, '[data-agenda-line]');
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
+  });
+
+  // A ferret waiting on a harness dialog has the harness's own card in its chat, so the line does not count that wait.
+  const DIALOG = row(4, {
+    title: 'Derron is waiting on a dialog',
+    from: 'ferret-1',
+    raiser: 'conversation',
+    raisedBy: 'daemon',
+    harnessPrompt: true,
+    at: '2026-12-09T10:00:00.000Z',
+  });
+
+  it('does not count a ferret’s wait on a harness dialog, which its chat already has a card for', async () => {
+    const table = tableOf(askWorld({ '': page([DIALOG, MIXED[0] as never]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
+    // A tap opens the oldest ask that is NOT the dialog's.
+    await click(root, '[data-agenda-line]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1`);
+  });
+
+  it('draws no line at all when the dialog wait is the only open ask', async () => {
+    const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    expect(line(await draw(<Panel {...props('ferret-1')} />))).toBeNull();
+  });
+
+  it('counts the dialog wait when the plugin that draws the harness card is off, since nothing else shows it', async () => {
+    const off = {
+      runtime: {
+        appHook: () => undefined,
+        surfaces: [{ id: 'claude-code' }],
+        listedSurfaces: () => [],
+        standing: () => ({ state: 'blocked', reason: 'off' }),
+        subscribe: () => () => undefined,
+        version: () => 0,
+      },
+    };
+    const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    mounted = await mountShell(
+      <ShellContext.Provider value={off as never}>
+        <Panel {...props('ferret-1')} />
+      </ShellContext.Provider>,
+      AGENDA_SCREENS,
+    );
+    expect(line(mounted.container)?.textContent).toBe('Agenda · 1 needs you');
   });
 
   it('draws nothing when nothing is open', async () => {

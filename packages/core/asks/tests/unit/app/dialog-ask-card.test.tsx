@@ -4,10 +4,19 @@
  * name, one sentence of what to do and a Cancel as big as its word. Over the REAL Asks daemon half.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
+import {
+  ShellContext,
+  WithAppHooks,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  noteClientDaemon,
+} from '@ferretry/app/testing';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
-import { headingOf, headlineOf, isHarnessPromptAsk } from '../../../app/features/asks/asks-model.ts';
+import { headingOf, headlineOf } from '../../../app/features/asks/asks-model.ts';
+import { isHarnessPromptAsk, isHarnessPromptKey } from '../../../contract/v2/index.ts';
 import { CHOICE, world } from './support.ts';
 
 let mounted: Mounted | undefined;
@@ -22,7 +31,7 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const WHY = 'Answer it in its console; this card closes when the wait ends.';
+const WHY = 'Answer it in its console.';
 const hash = 'a'.repeat(40);
 
 /** What Conversation raises for a ferret parked on a wait (`prompt-asks.ts`), by the wait's kind. */
@@ -31,7 +40,7 @@ const prompt = (kind: 'permission' | 'dialog' | 'prompt', title: string) => ({
     kind: 'task' as const,
     title,
     why: WHY,
-    howToResolve: 'Answer it in the ferret’s console; this ask closes by itself when the wait ends.',
+    howToResolve: 'Nothing to answer on this card; it closes by itself when the wait ends.',
     about: { kind: 'ferret' as const, ref: 'f1' },
     from: 'f1',
     raisedBy: 'daemon' as const,
@@ -58,6 +67,16 @@ describe('which asks are a harness prompt wait', () => {
     expect(isHarnessPromptAsk(ref(`standing:conversation:conversation.prompt:p:prompt:${hash}`))).toBe(false);
     expect(isHarnessPromptAsk(ref('standing:budget:budget.paid-call-blocked:1'))).toBe(false);
     expect(isHarnessPromptAsk(ref(null))).toBe(false);
+    expect(isHarnessPromptAsk({})).toBe(false);
+  });
+
+  it('reads the same rule off a raise key, which is what a list row’s flag is made from', () => {
+    expect(isHarnessPromptKey(`conversation.prompt:p:dialog:${hash}`)).toBe(true);
+    expect(isHarnessPromptKey(`conversation.prompt:p:permission:${hash}`)).toBe(true);
+    expect(isHarnessPromptKey(`conversation.prompt:p:prompt:${hash}`)).toBe(false);
+    expect(isHarnessPromptKey('budget.paid-call-blocked:1')).toBe(false);
+    expect(isHarnessPromptKey(null)).toBe(false);
+    expect(isHarnessPromptKey(undefined)).toBe(false);
   });
 });
 
@@ -126,6 +145,35 @@ describe("a ferret's chat", () => {
     await settle();
 
     expect(mounted.container.querySelectorAll('[data-ask]')).toHaveLength(1);
+  });
+});
+
+/** A shell that has the claude-code plugin built in and says it is OFF on this machine (no harness card can be mounted). */
+const claudeCodeOff = {
+  runtime: {
+    appHook: () => undefined,
+    surfaces: [{ id: 'claude-code' }],
+    listedSurfaces: () => [],
+    standing: () => ({ state: 'blocked', reason: 'off' }),
+    subscribe: () => () => undefined,
+    version: () => 0,
+  },
+};
+
+describe('a ferret’s chat with the plugin that draws the harness card OFF', () => {
+  it('still draws the Asks card for a dialog wait, since it is then the only card the owner has', async () => {
+    const w = await world();
+    await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
+
+    mounted = await mount(
+      <ShellContext.Provider value={claudeCodeOff as never}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </ShellContext.Provider>,
+    );
+    await settle();
+
+    expect(mounted.container.querySelectorAll('[data-ask-kind="cancel"]')).toHaveLength(1);
+    expect(mounted.container.textContent).toContain('zelda is waiting on a dialog');
   });
 });
 
