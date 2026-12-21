@@ -1354,8 +1354,8 @@ describe('the machine agent browser — a page’s lifecycle', () => {
     tabs.documentHost = 'Example.com';
     tabs.documentOrigin = 'https://example.com';
     const seen: unknown[] = [];
-    const guard = async (page: { login(names: readonly string[]): Promise<unknown> }) =>
-      void seen.push(await page.login([]));
+    const guard = async (page: { login?(names: readonly string[]): Promise<unknown> }) =>
+      void seen.push(await page.login?.([]));
 
     // Act
     await service.actOnPage('s1', 'app', { action: 'back' }, guard);

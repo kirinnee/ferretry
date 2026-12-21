@@ -312,7 +312,7 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
 /** The longest passwordrules text the page reads; a longer one is unreadable (never clipped, never sent). */
 export const PASSWORD_RULES_MAX = 16_384;
 /** The largest reply the page sends; the worker clips at {@link PAGE_SCRIPT_MAX_RESULT_CHARS}, so this stays well under. */
-export const LOGIN_REPLY_MAX = 150_000;
+const LOGIN_REPLY_MAX = 150_000;
 
 /** A passkey, a security key or "confirm it's you": the page wants a person, so nothing is pressed for them. */
 const VERIFY_WORDING =
