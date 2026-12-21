@@ -201,6 +201,7 @@ export class ToolRenewals implements RenewalGroup {
               timeoutMs,
               quiet: true,
               renewal: {
+                deadlineMs: at + timeoutMs,
                 ...(facts.packageRevision === undefined ? {} : { packageRevision: facts.packageRevision }),
                 expiry: facts.expiry,
                 selfMaintaining: facts.selfMaintaining,

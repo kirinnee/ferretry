@@ -68,6 +68,7 @@ function probe(
     aws: { default: 'work', installs: { work: install({ AWS_PROFILE: '${secret:AWS_WORK_PROFILE}' }) } },
   };
   const deps: ToolRunDeps = {
+    clock: fixedClock(NOW),
     packages: {
       read: async () =>
         'pkg' in over && over.pkg === undefined ? undefined : { package: over.pkg ?? manifest(), skillFiles: 1 },

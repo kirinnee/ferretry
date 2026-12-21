@@ -102,6 +102,7 @@ export default implementDaemon(manifest, {
       await ready;
       return await runToolCommand(
         {
+          clock: kernel.clock,
           packages,
           installs,
           programs,
