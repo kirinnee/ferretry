@@ -13,7 +13,7 @@ import {
   type ContextEventPage,
   type ContextEventsOptions,
 } from '../../../contract/index.ts';
-import { isReadOnlyCommand, namesPlaceOutright } from './read-only-command.ts';
+import { isReadOnlyCommand, isStableAbsolute, namesPlaceOutright } from './read-only-command.ts';
 import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
 import type { TranscriptReadRedactor, TranscriptReadScrub } from './reads.ts';
@@ -153,7 +153,8 @@ async function folderOf(
     if (typeof value !== 'string') continue;
     // Exactly as recorded: a trailing space names another folder.
     const masked = await scrub.text(value);
-    if (masked.startsWith('/') || masked.startsWith('~')) return masked;
+    // Only a stable absolute path says which folder it is: `/proc/self/cwd` and `..` walk back to wherever the call ran.
+    if (isStableAbsolute(masked)) return masked;
   }
   return undefined;
 }

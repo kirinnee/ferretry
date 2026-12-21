@@ -4,7 +4,8 @@
  *
  * 1. the line must be plain words: a quote is accepted only around a WHOLE word (and decoded exactly), and any `$`,
  *    backslash, backtick, glob character, brace, parenthesis, `!`, redirect, chain or leading `~` / `#` leaves it unproven;
- * 2. the command must be one of the known readers below, by its plain name (a `bash -c` / `sh -c` wrapper is never opened);
+ * 2. the command must be one of the known readers below, by its plain name (a `bash -c` / `sh -c` wrapper is never opened,
+ *    and `git` is never a reader: split index, FSMonitor, lazy fetch and pagers make every git form a possible writer);
  * 3. every option must be on that command's list in its EXACT spelling (no abbreviation, no unknown long option, a bundle
  *    of short flags only when each letter is listed, an option's value always the next word or `--name=value`);
  *    options that read a file (`-f`, `--file`, `--ignore-file`) or run something (`--pre`, `-exec`) are simply not listed.
@@ -200,52 +201,6 @@ const FIND_VALUES: Readonly<Record<string, Kind>> = {
   '-mindepth': 'num',
 };
 
-/**
- * Git reads that print no patch. `diff`, `log`, `show` and `blame` are NOT here: they enable text conversion by default, and a
- * configured driver with a cache writes Git objects and a notes ref on a miss, so none of them is read-only.
- */
-const GIT_SPECS: Readonly<Record<string, Spec>> = {
-  status: { short: 'sb', long: ['--short', '--branch', '--porcelain'] },
-  'ls-files': {
-    short: 'comdsz',
-    long: ['--cached', '--others', '--modified', '--deleted', '--stage', '--exclude-standard'],
-  },
-  'ls-tree': { short: 'rdltz', long: ['--name-only', '--long'] },
-  'rev-parse': {
-    long: [
-      '--show-toplevel',
-      '--abbrev-ref',
-      '--git-dir',
-      '--is-inside-work-tree',
-      '--show-prefix',
-      '--verify',
-      '--short',
-    ],
-  },
-  'rev-list': {
-    long: ['--count', '--reverse', '--no-merges', '--first-parent', '--all'],
-    longValue: { '--max-count': 'num' },
-    count: true,
-  },
-  grep: {
-    short: 'nivwclLhH',
-    shortValue: { e: 'pattern' },
-    long: [
-      '--count',
-      '--line-number',
-      '--ignore-case',
-      '--word-regexp',
-      '--invert-match',
-      '--files-with-matches',
-      '--name-only',
-    ],
-    pattern: 'text',
-  },
-  describe: { long: ['--tags', '--always', '--long'] },
-  shortlog: { short: 'sne', long: ['--summary', '--numbered', '--email'] },
-  'cat-file': { short: 'ptse' },
-};
-
 const kindOk = (kind: Kind, value: string): boolean =>
   kind === 'num' ? NUMBER.test(value) : kind === 'script' ? SED_PRINT.test(value) : true;
 
@@ -253,8 +208,6 @@ interface Parsed {
   readonly operands: readonly string[];
   readonly recursive: boolean;
   readonly spec: Spec;
-  /** A `git` command: its place is the `-C` folder, not an operand. */
-  readonly git?: { readonly folder?: string };
 }
 
 /**
@@ -325,32 +278,6 @@ function parseFind(words: readonly string[]): Parsed | undefined {
   return { operands: starts, recursive: false, spec: {} };
 }
 
-/** `status` refreshes the index (a write) unless git is told not to take optional locks. */
-const REFRESHES_INDEX = new Set(['status']);
-
-/**
- * `git [--no-optional-locks] [-C DIR] [--no-pager] SUBCOMMAND ...`: a listed subcommand with only its listed options.
- * `status` counts only behind `--no-optional-locks` as the FIRST git option, which keeps it from writing the index.
- */
-function parseGit(words: readonly string[]): Parsed | undefined {
-  let at = 1;
-  let folder: string | undefined;
-  const noLocks = words[1] === '--no-optional-locks';
-  if (noLocks) at = 2;
-  for (; at < words.length; at += 1) {
-    if (words[at] === '--no-pager') continue;
-    if (words[at] !== '-C') break;
-    const value = words[++at];
-    if (value === undefined) return undefined;
-    folder ??= value;
-  }
-  const sub = words[at] ?? '';
-  const spec = GIT_SPECS[sub];
-  if (spec === undefined || (REFRESHES_INDEX.has(sub) && !noLocks)) return undefined;
-  const parsed = parseOptions(spec, words.slice(at));
-  return parsed === undefined ? undefined : { ...parsed, git: folder === undefined ? {} : { folder } };
-}
-
 /** Characters that redirect, chain, background or substitute: any of them leaves the command unproven, even quoted. */
 const UNPROVEN_SYNTAX = /[;&<>`\n\r]|\$\(|\$\{/u;
 /** In an unquoted word: expansion, escape, glob, brace, group, history. */
@@ -402,7 +329,6 @@ const COMMAND_NAME = /^(?:\/(?:usr\/)?bin\/)?([a-z][a-z-]*)$/u;
 function parseSegment(words: readonly string[]): Parsed | undefined {
   const command = COMMAND_NAME.exec(words[0] ?? '')?.[1];
   if (command === undefined) return undefined;
-  if (command === 'git') return parseGit(words);
   if (command === 'find') return parseFind(words);
   const spec = SPECS[command];
   return spec === undefined ? undefined : parseOptions(spec, words);
@@ -428,7 +354,7 @@ export const isReadOnlyCommand = (commandLine: string): boolean => parsedLine(co
  * Whether a path names the same place wherever the command runs. `/proc/self/cwd/x`, `/dev/fd/N` and `/dev/stdin` reach the
  * caller's own folder or streams, and a `.`, `..` or empty segment can walk into them, so none of those is proven.
  */
-function absolute(path: string): boolean {
+export function isStableAbsolute(path: string): boolean {
   const [root, ...rest] = path.split('/');
   if (root !== '') return false;
   if (
@@ -441,8 +367,8 @@ function absolute(path: string): boolean {
 
 /**
  * Whether a read-only command names every place it reads by an ABSOLUTE path, so it reads the same thing wherever it runs
- * (`cat /p/a.txt`, `rg needle /p/src`, `git -C /p log`). A place left to the folder the command runs in (`cat a.txt`, `ls`,
- * `git status`, `rg needle`, `grep -r needle`) is NOT: two runs of it in different folders read different things. Each pipe
+ * (`cat /p/a.txt`, `rg needle /p/src`). A place left to the folder the command runs in (`cat a.txt`, `ls`,
+ * `rg needle`, `grep -r needle`) is NOT: two runs of it in different folders read different things. Each pipe
  * stage answers for itself: it needs an absolute operand of its own unless it is a later stage that reads what is piped in
  * and does not search the folder (`grep -r` does). No option reads a file, so there is no pattern file to name. Fails closed.
  * Call only with a command that reads only.
@@ -451,8 +377,7 @@ export function namesPlaceOutright(commandLine: string): boolean {
   const parsed = parsedLine(commandLine);
   if (parsed === undefined) return false;
   return parsed.every((part, index) => {
-    if (part.git !== undefined) return part.git.folder !== undefined && absolute(part.git.folder);
-    if (!part.operands.every(absolute)) return false;
+    if (!part.operands.every(isStableAbsolute)) return false;
     const pipedIn = index > 0 && part.spec.stdin === true && !part.recursive;
     return pipedIn || part.operands.length > 0;
   });

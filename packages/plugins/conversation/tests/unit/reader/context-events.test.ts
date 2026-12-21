@@ -565,7 +565,7 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
       at({
         kind: 'tool-call',
-        call: { id: 'e', name: 'exec_command', input: { cmd: 'git --no-optional-locks status', workdir: '/p' } },
+        call: { id: 'e', name: 'exec_command', input: { cmd: 'ls /p/src', workdir: '/p' } },
       }),
       at({ kind: 'tool-call', call: { id: 'f', name: 'Read', input: { file_path: '/p/a.ts' } } }),
       at({ kind: 'tool-call', call: { id: 'g', name: 'mcp__srv__run', input: { command: 'cat a.txt' } } }),
@@ -574,33 +574,17 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     expect(access).toEqual(['url', 'command', undefined, undefined, 'command', undefined, undefined]);
   });
 
-  test('a git status or diff counts only when it cannot refresh the index; a process-relative path is not an absolute one', async () => {
+  test('a process-relative path is not an absolute one', async () => {
     const run = (id: string, input: object, name = 'exec_command') =>
       at({ kind: 'tool-call', call: { id, name, input } });
     const { page } = await projecting([
-      run('a', { cmd: 'git status', workdir: '/p' }),
-      run('b', { cmd: 'git diff --stat', workdir: '/p' }),
-      run('c', { cmd: 'git --no-optional-locks status --short', workdir: '/p' }),
-      run('d', { command: 'git -C /p status' }, 'Bash'),
-      run('e', { command: 'git --no-optional-locks -C /p status' }, 'Bash'),
       // /proc/self/cwd is the caller's folder: unproven with no recorded folder, fine with one.
-      run('f', { command: 'cat /proc/self/cwd/README.md' }, 'Bash'),
-      run('g', { cmd: 'cat /proc/self/cwd/README.md', workdir: '/p/one' }),
-      run('h', { command: 'git --no-optional-locks -C /proc/self/cwd status' }, 'Bash'),
-      run('i', { command: 'cat /dev/stdin' }, 'Bash'),
+      run('a', { command: 'cat /proc/self/cwd/README.md' }, 'Bash'),
+      run('b', { cmd: 'cat /proc/self/cwd/README.md', workdir: '/p/one' }),
+      run('c', { command: 'cat /dev/stdin' }, 'Bash'),
     ]);
     const access = page.events.map(event => (event as { access?: string }).access);
-    expect(access).toEqual([
-      undefined,
-      undefined,
-      'command',
-      undefined,
-      'command',
-      undefined,
-      'command',
-      undefined,
-      undefined,
-    ]);
+    expect(access).toEqual([undefined, 'command', undefined]);
   });
 
   test('a command is the same read only in the same folder: a relative one with no known folder is not counted at all', async () => {
@@ -612,9 +596,9 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       run('c', { cmd: 'cat README.md', workdir: '/p/one' }),
       run('d', { cmd: 'cat README.md' }),
       run('e', { cmd: 'cat README.md', workdir: 'relative/dir' }),
-      run('f', { command: 'git status' }, 'Bash'),
-      run('g', { command: 'git --no-optional-locks -C /p/one status' }, 'Bash'),
-      run('h', { command: 'git --no-optional-locks -C /p/one status' }, 'Bash'),
+      run('f', { command: 'ls' }, 'Bash'),
+      run('g', { command: 'ls /p/one' }, 'Bash'),
+      run('h', { command: 'ls /p/one' }, 'Bash'),
       run('i', { command: 'cat /p/one/README.md' }, 'Bash'),
       run('j', { cmd: 'tree -o listing.txt', workdir: '/p/one' }),
       run('k', { cmd: 'uniq in.txt out.txt', workdir: '/p/one' }),
@@ -658,7 +642,7 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     expect(calls[6]?.key).toBe(calls[4]?.key);
   });
 
-  test('a git form that can print a patch is never a repeatable read, even with the folder recorded', async () => {
+  test('no git form is ever a repeatable read, even with the folder recorded', async () => {
     const run = (id: string, input: object, name = 'exec_command') =>
       at({ kind: 'tool-call', call: { id, name, input } });
     const { page } = await projecting([
@@ -672,7 +656,8 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       run('h', { command: 'git -C /p ls-files' }, 'Bash'),
     ]);
     const access = page.events.map(event => (event as { access?: string }).access);
-    expect(access).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, 'command', 'command']);
+    expect(access).toEqual(access.map(() => undefined));
+    expect(access).toHaveLength(8);
   });
 
   test('no git command is a repeatable read, and a process-relative recorded folder is no known folder', async () => {
