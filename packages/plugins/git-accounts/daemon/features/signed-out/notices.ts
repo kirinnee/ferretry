@@ -29,34 +29,63 @@ interface SignedOutDeps {
 export class SignedOutNotices {
   /** One pass at a time: a sign-out and its recovery never write over each other. */
   #tail: Promise<void> = Promise.resolve();
+  /** Passes queued or running: while any is, an answer cannot be judged against `#settled`. */
+  #waiting = 0;
+  /**
+   * What the last COMPLETE pass left for an account: `true` refused and told, `false` accepted with nothing open. The
+   * same answer again then costs nothing; a pass that failed (or had no Asks) leaves it unset, so the next answer retries.
+   */
+  readonly #settled = new Map<GitAccountId, boolean>();
 
   constructor(private readonly deps: SignedOutDeps) {}
 
-  /** GitHub just refused (`true`) or accepted (`false`) the account's credential. */
+  /**
+   * GitHub just refused (`true`) or accepted (`false`) the account's credential — told on EVERY 401 and good answer.
+   * Once the account is settled that way this returns at once; otherwise the whole pass runs again, so a notice that
+   * failed to raise or close is retried by the very next answer even when GitHub keeps saying the same thing.
+   */
   changed(id: GitAccountId, refused: boolean): Promise<void> {
+    if (this.#waiting === 0 && this.#settled.get(id) === refused) return Promise.resolve();
     return this.#queued(async () => {
+      if (this.#settled.get(id) === refused) return;
       if (refused) await this.deps.book.markSignedOut(id, this.deps.now());
       else await this.deps.book.markSignedIn(id);
-      await this.#pass();
+      this.#settle(await this.#pass());
     });
   }
 
   /** Makes the open notices match the accounts: at start, and after an account is removed. */
   reconcile(): Promise<void> {
-    return this.#queued(() => this.#pass());
+    return this.#queued(async () => {
+      this.#settled.clear();
+      this.#settle(await this.#pass());
+    });
   }
 
-  /** A failure is said and never thrown: the next change or start runs the whole pass again. */
+  #settle(found: ReadonlyMap<GitAccountId, boolean> | undefined): void {
+    for (const [id, refused] of found ?? []) this.#settled.set(id, refused);
+  }
+
+  /** A failure is said and never thrown: the next answer or start runs the whole pass again. */
   #queued(work: () => Promise<void>): Promise<void> {
-    this.#tail = this.#tail.then(work).catch(() => this.deps.warn('git-accounts: the sign-in notice was not written'));
+    this.#waiting += 1;
+    this.#tail = this.#tail
+      .then(work)
+      .catch(() => this.deps.warn('git-accounts: the sign-in notice was not written'))
+      .finally(() => {
+        this.#waiting -= 1;
+      });
     return this.#tail;
   }
 
-  async #pass(): Promise<void> {
+  /** What each account stands at when the pass ends; `undefined` when there is no Asks to write to yet. */
+  async #pass(): Promise<ReadonlyMap<GitAccountId, boolean> | undefined> {
     const asks = this.deps.asks();
-    if (asks === undefined) return;
+    if (asks === undefined) return undefined;
     const live = new Set<string>();
+    const standing = new Map<GitAccountId, boolean>();
     for (const account of await this.deps.book.list()) {
+      standing.set(account.id, account.signedOut !== undefined);
       if (account.signedOut === undefined) continue;
       const key = signedOutKey(account.id, account.signedOut.at);
       live.add(key);
@@ -67,6 +96,7 @@ export class SignedOutNotices {
     for (const open of await openRequests(asks, PREFIX, ['notice']))
       if (!live.has(open.key))
         await closeRequest(asks, open.key, { reason: 'withdrawn' }, `git-accounts.close:${open.id}`);
+    return standing;
   }
 
   async #raise(asks: AsksApiV2, account: GitAccount, key: string): Promise<void> {
