@@ -308,6 +308,29 @@ describe('one object at a time', () => {
     expect(control(root)?.textContent).toBe('What changed');
   });
 
+  it('a client with no event stream reads the ask again when the window gets focus', async () => {
+    let rewritten = false;
+    const w = askWorld({ '': page([]) });
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 1 });
+    w.daemon.routes = {
+      'GET /v1/topics/:id': () =>
+        rewritten
+          ? { etag: 'A1.v2', previous: STAMP, topic: topic('Premise v2') }
+          : { etag: 'A1.v1', topic: topic('Premise') },
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: 'A1.v2', topic: topic('Premise') }),
+    };
+    const table = tableOf(w);
+    delete (table.runtime.client as { subscribe?: unknown }).subscribe;
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
+    const root = mounted.container;
+    expect(control(root)).toBeNull();
+    rewritten = true;
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 2 });
+    globalThis.dispatchEvent(new Event('focus'));
+    await spin();
+    expect(control(root)?.textContent).toBe('What changed');
+  });
+
   it('moving to an ask with no previous version takes the control away', async () => {
     const w = askWorld();
     w.daemon.asks.A1 = full(1, { type: 'topic', why: 'The words' });
