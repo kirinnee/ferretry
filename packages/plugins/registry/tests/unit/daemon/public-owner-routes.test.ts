@@ -1,0 +1,105 @@
+import { expect, it } from 'bun:test';
+import { registryPublicRoutes } from '../../../daemon/lib/routes/registry-public.ts';
+import { bodyOf, callRoute } from '../../support/route-driver.ts';
+
+const ID = `cat_${'a'.repeat(22)}`;
+function rig() {
+  const changes: string[] = [];
+  let visibility = 'members';
+  const routes = registryPublicRoutes({
+    registries: {
+      publicRegistry: async () => visibility === 'public',
+      setVisibility: async (id, next) => {
+        changes.push(`${id}:${next}`);
+        visibility = next;
+        return { id, visibility };
+      },
+    },
+    target: () => ({
+      kind: 'ready',
+      appOrigin: 'https://app.example',
+      daemonUrl: 'http://localhost:4900',
+      daemonId: `fy_daemon_${'a'.repeat(43)}`,
+    }),
+    audit: { record: async () => undefined },
+  });
+  return { routes, changes };
+}
+const status = (a: Awaited<ReturnType<typeof callRoute>>) => a.error?.status ?? a.response?.status;
+it('asks for a fresh publish-registry proof, spends it once, and asks nothing to turn off', async () => {
+  const r = rig();
+  const path = '/v1/registries/:id/visibility';
+  const params = { id: ID };
+  const acts: string[] = [];
+  let fresh = true;
+  const proof = (act: string) => {
+    acts.push(act);
+    const had = fresh;
+    fresh = false;
+    return had;
+  };
+  expect(
+    status(
+      await callRoute(r.routes, 'PUT', path, { params, body: { visibility: 'public' }, governed: { fresh: false } }),
+    ),
+  ).toBe(403);
+  expect(
+    status(
+      await callRoute(r.routes, 'PUT', path, {
+        params,
+        body: { visibility: 'public' },
+        governed: { fresh: true },
+        proof,
+      }),
+    ),
+  ).toBe(200);
+  expect(
+    status(
+      await callRoute(r.routes, 'PUT', path, {
+        params,
+        body: { visibility: 'public' },
+        governed: { fresh: true },
+        proof,
+      }),
+    ),
+  ).toBe(403);
+  expect(acts).toEqual(['publish-registry', 'publish-registry']);
+  expect(
+    status(
+      await callRoute(r.routes, 'PUT', path, { params, body: { visibility: 'members' }, governed: { fresh: false } }),
+    ),
+  ).toBe(200);
+  expect(r.changes).toEqual([`${ID}:public`, `${ID}:members`]);
+});
+it('refuses agents and invalid ids, and only returns a code-free public link while public', async () => {
+  const r = rig();
+  const params = { id: ID };
+  expect(status(await callRoute(r.routes, 'GET', '/v1/registries/:id/public-link', { params }))).toBe(409);
+  expect(
+    status(
+      await callRoute(r.routes, 'PUT', '/v1/registries/:id/visibility', {
+        params,
+        body: { visibility: 'public' },
+        ferret: true,
+      }),
+    ),
+  ).toBe(403);
+  expect(
+    status(
+      await callRoute(r.routes, 'PUT', '/v1/registries/:id/visibility', {
+        params: { id: 'x' },
+        body: { visibility: 'public' },
+      }),
+    ),
+  ).toBe(404);
+  await callRoute(r.routes, 'PUT', '/v1/registries/:id/visibility', { params, body: { visibility: 'public' } });
+  const answer = bodyOf(await callRoute(r.routes, 'GET', '/v1/registries/:id/public-link', { params })) as {
+    link: string;
+    notice: string;
+  };
+  expect(new URL(answer.link).pathname).toBe('/registry');
+  expect(answer.link).toContain(`registry=${ID}`);
+  expect(answer.link).not.toContain('share=');
+  expect(answer.link).not.toContain('code=');
+  expect(answer.notice).toContain('IP address');
+});
