@@ -15,17 +15,26 @@ import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from '../../
 const DAY = Date.parse('2026-12-21T20:00:00.000Z');
 const HOUR = 3_600_000;
 
-function world() {
+function world(options: { readonly withoutStanding?: boolean } = {}) {
   const raised: { ref: string; request: MachineRaise; members: readonly string[] | undefined }[] = [];
   const journal: string[] = [];
   const fail = { raise: false, write: false };
   let asked: string[] = [];
   const clock = { now: DAY };
-  const notices: Pick<MachineAgendaPort, 'raiseOrUpdate'> = {
+  const standing: { value: { open: boolean; closedAtMs?: number } | 'unreadable' } = { value: { open: true } };
+  const notices: Pick<MachineAgendaPort, 'raiseOrUpdate' | 'standing'> = {
     raiseOrUpdate: async (ref, request, members) => {
       if (fail.raise) throw new Error('the agenda refused');
       raised.push({ ref, request, members });
     },
+    ...(options.withoutStanding === true
+      ? {}
+      : {
+          standing: async () => {
+            if (standing.value === 'unreadable') throw new Error('unreadable');
+            return standing.value;
+          },
+        }),
   };
   const listed: ListedNoticesStore = {
     read: async ref => new Set(ref === HOOKS_ASKED_REF ? asked : []),
@@ -43,7 +52,7 @@ function world() {
     armed: () => state.armed,
     nowMs: () => clock.now,
   });
-  return { trust, raised, journal, fail, state, clock, asked: () => asked };
+  return { trust, raised, journal, fail, state, clock, standing, asked: () => asked };
 }
 
 const screen = (ferret: string, login: string | undefined, autonomous = true): HooksScreen => ({
@@ -206,5 +215,73 @@ describe('the dialog look and the review screen', () => {
   it('should leave Codex’s review screen to the hooks trust feature alone', () => {
     const inventory = { dialogs: [dialog('a', 'hooks-review'), dialog('b', 'update')], unreadable: ['c'] };
     should(apartFromHooksReview(inventory)).eql({ dialogs: [dialog('b', 'update')], unreadable: ['c'] });
+  });
+});
+
+describe('the cooldown runs from the day the owner dismissed the notice', () => {
+  const EARLY = Date.parse('2026-12-21T09:00:00.000Z');
+
+  it('should NOT reopen on the day it was dismissed, though it was raised on an earlier day, and reopen on the day after', async () => {
+    const w = world();
+    await w.trust.look([screen('f1', 'work')]);
+    // Next Pacific day: dismissed before the first look of that day.
+    w.clock.now += 24 * HOUR;
+    w.standing.value = { open: false, closedAtMs: w.clock.now - HOUR };
+    should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
+    should(w.raised).have.length(1);
+    w.clock.now += 2 * HOUR;
+    await w.trust.look([screen('f1', 'work')]);
+    should(w.raised).have.length(1);
+    w.clock.now += 24 * HOUR;
+    await w.trust.look([screen('f1', 'work')]);
+    should(w.raised).have.length(2);
+    should(w.raised[1]?.members).eql(['work|2026-12-23']);
+  });
+
+  it('should reopen the day after a dismissal made on the very day it was raised', async () => {
+    const w = world();
+    await w.trust.look([screen('f1', 'work')]);
+    w.standing.value = { open: false, closedAtMs: w.clock.now + HOUR };
+    w.clock.now += 24 * HOUR;
+    await w.trust.look([screen('f1', 'work')]);
+    should(w.raised).have.length(2);
+  });
+
+  it('should count the dismissal in Pacific time, never UTC', async () => {
+    const w = world();
+    w.clock.now = EARLY;
+    await w.trust.look([screen('f1', 'work')]);
+    // 02:00 UTC next day is still the SAME Pacific evening of the 21st.
+    w.clock.now = Date.parse('2026-12-22T05:00:00.000Z');
+    w.standing.value = { open: false, closedAtMs: Date.parse('2026-12-22T04:00:00.000Z') };
+    await w.trust.look([screen('f1', 'work')]);
+    should(w.raised).have.length(1);
+  });
+
+  it('should keep to the day of the last raise when the close time is not known, or the notice was never raised', async () => {
+    const w = world();
+    await w.trust.look([screen('f1', 'work')]);
+    w.clock.now += 24 * HOUR;
+    w.standing.value = { open: false };
+    await w.trust.look([screen('f1', 'work')]);
+    should(w.raised).have.length(2);
+  });
+
+  it('should keep to the day of the last raise when the port cannot say where the notice stands', async () => {
+    const w = world({ withoutStanding: true });
+    await w.trust.look([screen('f1', 'work')]);
+    w.clock.now += 24 * HOUR;
+    await w.trust.look([screen('f1', 'work')]);
+    should(w.raised).have.length(2);
+  });
+
+  it('should raise nothing, say so, and still let the declined screen go when the standing cannot be read', async () => {
+    const w = world();
+    await w.trust.look([screen('f1', 'work')]);
+    w.clock.now += 24 * HOUR;
+    w.standing.value = 'unreadable';
+    should(await w.trust.look([screen('f1', 'work')])).eql(['f1']);
+    should(w.raised).have.length(1);
+    should(w.journal).eql(['warden.hooks_trust_asked', 'warden.hooks_trust_standing_unreadable']);
   });
 });

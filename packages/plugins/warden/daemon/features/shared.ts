@@ -110,9 +110,10 @@ export interface WardenBindings {
   outage: OutageGate;
   /**
    * A NEW dialog clearer over the same rules and reads (`080-prompts.feature.ts`), remembering its attempts under its own `ref`.
-   * Each feature that leaves screens takes its own, so no two share an attempt memory.
+   * Each feature that leaves screens takes its own, so no two share an attempt memory. `armed`, when given, is asked right before
+   * EVERY key (inside the guarded key), so a clear under way presses nothing once its feature disarms.
    */
-  newDialogClear: (ref: string) => WardenDialogClear;
+  newDialogClear: (ref: string, armed?: () => boolean) => WardenDialogClear;
 }
 
 export function createWardenShared(host: WardenHost) {

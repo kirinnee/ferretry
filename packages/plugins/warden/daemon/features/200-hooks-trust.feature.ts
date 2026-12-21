@@ -48,11 +48,13 @@ function register({
     const declinable = new Set(await trust.look(screens));
     // A ferret you drive is never pressed on this screen. An autonomous one is declined only once its login's ask stands.
     const toDecline = watched.filter(each => declinable.has(each.sessionId));
-    // One screen at a time, asking right before each key whether the feature is still armed.
+    // One screen at a time. The feature is asked whether it is still armed right before EVERY key, inside the guarded key itself
+    // (`armed`), so a clear already under way presses nothing once Warden disarms. Every screen that still stands is named, so the
+    // receipt of one is never discarded by the clear of another: an unchanged screen is never keyed twice, across a restart too.
     for (const each of toDecline) {
       if (isStopped()) break;
-      dialogClear ??= late.newDialogClear(HOOKS_CLEAR_REF);
-      await dialogClear.clear([each]);
+      dialogClear ??= late.newDialogClear(HOOKS_CLEAR_REF, () => !isStopped());
+      await dialogClear.clear([each], watched);
     }
   };
 

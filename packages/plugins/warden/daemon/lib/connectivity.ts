@@ -117,7 +117,11 @@ export class Connectivity {
         settled = true;
         cancelBound();
         aborter.abort();
-        void this.record(state, live).then(() => resolve(live() ? state : 'unknown'));
+        // The ANSWER goes to everyone at once. The cache is set now; the ledger (history only) is written after, by nobody's wait.
+        const answer = live() ? state : 'unknown';
+        this.remember(state, live);
+        void this.ledger(state, live);
+        resolve(answer);
       };
       cancelBound = this.ports.after(VERDICT_BOUND_MS, () => {
         // The bound ends this test's generation: a later finish of its probes is of no account.
@@ -137,15 +141,27 @@ export class Connectivity {
     });
   }
 
-  /** The cache and the history, only while this test's generation is alive; the write itself re-checks inside the store's own chain. */
-  private async record(state: Online, live: () => boolean): Promise<void> {
-    if (!live()) return;
-    this.fresh = { at: this.ports.nowMs(), state };
-    if (state === 'unknown') return;
+  /** The cache, only while this test's generation is alive. */
+  private remember(state: Online, live: () => boolean): void {
+    if (live()) this.fresh = { at: this.ports.nowMs(), state };
+  }
+
+  /**
+   * The history, only while this test's generation is alive; the write re-checks inside the store's own chain. NOTHING awaits it: a
+   * stalled store holds no caller and no single flight. After {@link VERDICT_BOUND_MS} the write is given up (a late run of its
+   * transform changes nothing) and said so.
+   */
+  private async ledger(state: Online, live: () => boolean): Promise<void> {
+    if (!live() || state === 'unknown') return;
     let changed = false;
+    let given = false;
+    const cancel = this.ports.after(VERDICT_BOUND_MS, () => {
+      given = true;
+      this.ports.journal('warden.outage_not_stored', { state });
+    });
     try {
       await this.ports.store.update(outages => {
-        if (!live()) return outages;
+        if (given || !live()) return outages;
         const next =
           state === 'offline' ? beginOutage(outages, this.ports.nowMs()) : endOutage(outages, this.ports.nowMs());
         changed = next !== outages;
@@ -153,7 +169,9 @@ export class Connectivity {
       });
       if (changed) this.ports.journal(state === 'offline' ? 'warden.outage_began' : 'warden.outage_ended', {});
     } catch {
-      this.ports.journal('warden.outage_not_stored', { state });
+      if (!given) this.ports.journal('warden.outage_not_stored', { state });
+    } finally {
+      cancel();
     }
   }
 }
