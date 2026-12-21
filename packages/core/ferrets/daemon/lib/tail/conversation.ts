@@ -9,6 +9,7 @@
  *   refuses a repeat.
  * - **A gap is a record** (`gap:<reason>:<source-anchor>`), so a hole in the conversation is shown, never silent.
  */
+import { createHmac } from 'node:crypto';
 import { requestDigest } from '@ferretry/kernel/worker-db';
 import type { RecordApp, RecordSourceKind, RegisterOp, TailGap, UnifiedRecord } from '../../../contract/index.ts';
 
@@ -65,21 +66,26 @@ const maskApp = (masker: Masker, app: RecordApp): RecordApp => ({
 });
 
 /**
- * A tool call's id, masked like text. An id nothing hides stays as it is (a chat pairs a call with its result by it). An id the
- * masker CHANGES (a secret is in it) becomes one opaque id: a digest of the masked form and the ferret, which holds no secret to
- * guess and is the same on the call, the result and the app, whichever harness wrote them, so the pairing still works.
+ * The one id a tool call has in the log, from its ORIGINAL id: a keyed digest (HMAC-SHA-256) under the ferret's own random salt
+ * (kept in its checkpoint). It is the same on the call, the result and the app whichever harness wrote them and whatever the
+ * masker knew at the time, so the pairing holds; it holds nothing of the raw id to guess; and two raw ids that the masker would
+ * show as the same words stay two ids.
  */
-const maskToolId = (masker: Masker, ferret: string, id: string): string => {
-  const masked = masker.mask(id);
-  return masked === id ? id : requestDigest(['tool-id', ferret, masked]).slice(0, 32);
-};
+export const correlationOf =
+  (salt: string) =>
+  (id: string): string =>
+    createHmac('sha256', salt).update(id, 'utf8').digest('hex').slice(0, 32);
 
-export const maskRecord = (masker: Masker, record: UnifiedRecord, ferret: string): UnifiedRecord => ({
+export const maskRecord = (
+  masker: Masker,
+  record: UnifiedRecord,
+  correlate: (rawToolId: string) => string,
+): UnifiedRecord => ({
   ...record,
   text: record.text === undefined ? undefined : masker.mask(record.text),
   ...(record.tool === undefined
     ? {}
-    : { tool: { name: masker.mask(record.tool.name), id: maskToolId(masker, ferret, record.tool.id) } }),
+    : { tool: { name: masker.mask(record.tool.name), id: correlate(record.tool.id) } }),
   // Every word of an app's reference is masked like text; the other fields (a place, media types, a flag) hold no words.
   ...(record.app === undefined ? {} : { app: maskApp(masker, record.app) }),
 });

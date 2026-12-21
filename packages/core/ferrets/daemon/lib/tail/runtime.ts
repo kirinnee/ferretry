@@ -3,6 +3,7 @@
  * atomically saves source-specific progress, staged registers and provenance. An append carries only the previous
  * transcript checkpoint: a crash or failed batch can replay rows by id, but never skip an earlier failure.
  */
+import { randomBytes } from 'node:crypto';
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { type DbFailure, requestDigest } from '@ferretry/kernel/worker-db';
 import { type Result, epochMs, err, instantFromEpochMs, milliseconds, ok } from '@ferretry/std';
@@ -31,7 +32,7 @@ import {
 } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
-import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
+import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
@@ -42,6 +43,11 @@ const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const cursorSchema = z.string().max(16 * 1024);
 const checkpointSchema = z.object({
   version: z.literal(1),
+  /** This ferret's own random salt for its tool call ids ({@link correlationOf}): no secret, and never a raw id. */
+  salt: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/u)
+    .optional(),
   selection: offsetSchema.optional(),
   transcriptOffset: offsetSchema,
   sources: z.record(
@@ -143,6 +149,8 @@ export interface TailRuntimeDeps<E> {
   readonly remember?: number;
   /** How long progress that stored no row waits for company before it is saved; 0 saves it with every input. Default {@link CHECKPOINT_COALESCE_MS}. */
   readonly checkpointEveryMs?: number;
+  /** A new salt for a ferret whose checkpoint names none (tests make it fixed). */
+  readonly mintSalt?: () => string;
 }
 
 export type IngestFailure =
@@ -324,6 +332,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     }
   }
 
+  // Every tool id of this ferret is keyed by ONE salt that its checkpoint keeps; a checkpoint without one gets one now.
+  const salt = checkpoint.salt ?? (deps.mintSalt ?? ((): string => randomBytes(16).toString('hex')))();
+  checkpoint = { ...checkpoint, salt };
+  const correlate = correlationOf(salt);
+
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;
   let flushTimer: Cancel | undefined;
@@ -381,6 +394,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const next = withinBudget(
       {
         version: 1,
+        salt,
         selection: (checkpoint.selection ?? 0) + 1,
         transcriptOffset: selected.offset,
         sources: withSource(checkpoint.sources, key, selected),
@@ -525,6 +539,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const next: Checkpoint = withinBudget(
       {
         version: 1,
+        salt,
         ...(checkpoint.selection === undefined ? {} : { selection: checkpoint.selection }),
         transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
         sources: withSource(checkpoint.sources, key, {
@@ -591,7 +606,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     ].map(record =>
       shorten(
         withSent(
-          maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript'), deps.ferret),
+          maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript'), correlate),
           proofOf.get(record.recordId),
         ),
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
