@@ -977,7 +977,7 @@ const HEAD = 'a'.repeat(40);
 const MOVED = 'b'.repeat(40);
 const READY_PR = (at: number) => ({
   number: 31,
-  state: 'open',
+  state: 'open' as const,
   draft: false,
   checkedHead: HEAD,
   polledAtMs: at,
