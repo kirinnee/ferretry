@@ -422,3 +422,44 @@ describe('round 5: git that can write the index, and paths that are not really a
     expect(namesPlaceOutright(command)).toBe(true);
   });
 });
+
+describe('round 6: no git form that can print a patch', () => {
+  // A text conversion driver (diff.<driver>.textconv with cachetextconv) writes Git objects and a notes ref on a cache
+  // miss, and diff, log, show and blame all enable it by default: none of them may count as a repeat read.
+  test.each([
+    'git --no-optional-locks diff',
+    'git --no-optional-locks diff --stat',
+    'git --no-optional-locks -C /p diff --cached',
+    'git --no-optional-locks -C /p diff --no-ext-diff --patch',
+    'git -C /p log',
+    'git -C /p log --oneline -5',
+    'git -C /p log -p',
+    'git -C /p log --patch --no-merges',
+    'git -C /p log --stat',
+    'git -C /p show HEAD',
+    'git -C /p show --stat HEAD',
+    'git -C /p show --no-ext-diff HEAD',
+    'git -C /p blame README.md',
+    'git -C /p blame -w -L 1 README.md',
+    'git --no-pager -C /p log --format=%H',
+  ])('is not counted: %s', command => {
+    expect(isReadOnlyCommand(command)).toBe(false);
+    expect(namesPlaceOutright(command)).toBe(false);
+  });
+
+  test.each([
+    'git --no-optional-locks status --short',
+    'git --no-optional-locks -C /p status --porcelain',
+    'git -C /p ls-files',
+    'git -C /p ls-tree HEAD',
+    'git -C /p rev-parse HEAD',
+    'git -C /p rev-list --count HEAD',
+    'git -C /p grep -n needle',
+    'git -C /p describe --tags',
+    'git -C /p shortlog -sn',
+    'git -C /p cat-file -p HEAD',
+  ])('still counts a git read that prints no patch: %s', command => {
+    expect(isReadOnlyCommand(command)).toBe(true);
+    expect(namesPlaceOutright(command)).toBe(true);
+  });
+});

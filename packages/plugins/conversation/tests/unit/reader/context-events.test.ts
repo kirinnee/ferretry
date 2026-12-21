@@ -658,6 +658,23 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     expect(calls[6]?.key).toBe(calls[4]?.key);
   });
 
+  test('a git form that can print a patch is never a repeatable read, even with the folder recorded', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'git --no-optional-locks diff --stat', workdir: '/p' }),
+      run('b', { cmd: 'git log --oneline -5', workdir: '/p' }),
+      run('c', { cmd: 'git show HEAD', workdir: '/p' }),
+      run('d', { command: 'git --no-optional-locks -C /p diff --cached' }, 'Bash'),
+      run('e', { command: 'git -C /p log -p' }, 'Bash'),
+      run('f', { command: 'git -C /p blame README.md' }, 'Bash'),
+      run('g', { cmd: 'git --no-optional-locks status --short', workdir: '/p' }),
+      run('h', { command: 'git -C /p ls-files' }, 'Bash'),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, 'command', 'command']);
+  });
+
   test('a write spelled so the shell hides it, or a search that reaches outside its named places, is no repeatable read', async () => {
     const run = (id: string, input: object, name = 'exec_command') =>
       at({ kind: 'tool-call', call: { id, name, input } });
