@@ -560,7 +560,7 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
   test('a URL fetch and a provably read-only command are repeatable reads; a state-changing or doubtful command is not', async () => {
     const { page } = await projecting([
       at({ kind: 'tool-call', call: { id: 'a', name: 'WebFetch', input: { url: 'https://example.test/x' } } }),
-      at({ kind: 'tool-call', call: { id: 'b', name: 'Bash', input: { command: 'rg needle /p/src' } } }),
+      at({ kind: 'tool-call', call: { id: 'b', name: 'Bash', input: { command: 'grep -rn needle /p/src' } } }),
       at({ kind: 'tool-call', call: { id: 'c', name: 'Bash', input: { command: 'rm -rf build' } } }),
       at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
       at({
@@ -578,13 +578,13 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     const run = (id: string, input: object, name = 'exec_command') =>
       at({ kind: 'tool-call', call: { id, name, input } });
     const { page } = await projecting([
-      // /proc/self/cwd is the caller's folder: unproven with no recorded folder, fine with one.
+      // /proc/self/cwd is the caller's folder: never a stable place, with or without a recorded folder.
       run('a', { command: 'cat /proc/self/cwd/README.md' }, 'Bash'),
       run('b', { cmd: 'cat /proc/self/cwd/README.md', workdir: '/p/one' }),
       run('c', { command: 'cat /dev/stdin' }, 'Bash'),
     ]);
     const access = page.events.map(event => (event as { access?: string }).access);
-    expect(access).toEqual([undefined, 'command', undefined]);
+    expect(access).toEqual([undefined, undefined, undefined]);
   });
 
   test('a command is the same read only in the same folder: a relative one with no known folder is not counted at all', async () => {
@@ -728,8 +728,8 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       run('h', { command: 'rg --ignore-file=ignore.txt needle /p/src' }, 'Bash'),
       run('i', { command: "sort $'-o' out.txt /p/in.txt" }, 'Bash'),
       // And the plain reads still count.
-      run('j', { command: 'rg needle /p/src' }, 'Bash'),
-      run('k', { cmd: 'sort -rn counts.txt', workdir: '/p/one' }),
+      run('j', { command: 'grep -rn needle /p/src' }, 'Bash'),
+      run('k', { cmd: 'head -n 5 counts.txt', workdir: '/p/one' }),
       // A shell wrapper is never classified: its quoting belongs to the outer shell.
       run('l', { cmd: ['bash', '-lc', 'cat /p/a.txt'], workdir: '/p/one' }),
       run('m', { command: `bash -c "cat '/tmp/$PWD/x'"` }, 'Bash'),

@@ -5,15 +5,12 @@ describe('isReadOnlyCommand', () => {
   test.each([
     'cat a.txt',
     'ls -la src',
-    'rg needle src | head -20',
     "sed -n '10,40p' file.ts",
     'find . -name "*.ts"',
-    'sort -rn counts.txt',
     '/usr/bin/wc -l a.txt',
     'tree -L 2 src',
     'tree -a -I node_modules',
     'uniq a.txt',
-    'sort a.txt | uniq -c',
     'uniq -f 1 a.txt',
     'file a.bin',
     'file --brief --mime a.bin',
@@ -22,7 +19,6 @@ describe('isReadOnlyCommand', () => {
     'sed --quiet --expression=2p a.txt',
     'sed -ne 2p a.txt',
     'sed -n -E 1p a.txt',
-    'sort --reverse a.txt',
   ])('reads only: %s', command => {
     expect(isReadOnlyCommand(command)).toBe(true);
   });
@@ -108,12 +104,10 @@ describe('namesPlaceOutright', () => {
   test.each([
     'cat /p/a.txt',
     'find /p -name x',
-    'rg needle /p/src',
     "grep -rn 'needle' /p/src",
     'head -n 20 /p/a.txt',
     "sed -n '10,40p' /p/a.ts",
     'cat /p/a.txt | head -20',
-    'rg needle /p | wc -l',
   ])('does not depend on the folder it runs in: %s', command => {
     expect(namesPlaceOutright(command)).toBe(true);
   });
@@ -174,18 +168,12 @@ describe('quoted words are decoded before they are judged', () => {
     expect(isReadOnlyCommand(command)).toBe(false);
   });
 
-  test.each([
-    "rg 'two words' src",
-    'rg "needle" /p/src | head -5',
-    "rg 'a|b' /p/src",
-    "find . -name '*.ts'",
-    "sed -n '10,40p' file.ts",
-    "grep -n 'a b' file.ts",
-    "sort '-r' a.txt",
-    "uniq 'in.txt'",
-  ])('still reads only once decoded: %j', command => {
-    expect(isReadOnlyCommand(command)).toBe(true);
-  });
+  test.each(["find . -name '*.ts'", "sed -n '10,40p' file.ts", "grep -n 'a b' file.ts", "uniq 'in.txt'"])(
+    'still reads only once decoded: %j',
+    command => {
+      expect(isReadOnlyCommand(command)).toBe(true);
+    },
+  );
 
   test('a tilde is never taken for the home folder', () => {
     expect(namesPlaceOutright("cat '~/a.txt'")).toBe(false);
@@ -222,7 +210,6 @@ describe('a pattern file or search path must itself be absolute', () => {
     'grep -m 5 needle /p/a.txt',
     'grep -nA 3 needle /p/a.txt',
     'tail --lines 5 /p/a.txt',
-    'cat /p/a.txt | rg needle',
     'cat /p/a.txt | grep -c x | wc -l',
     'grep -rn needle /p/src',
   ])('does not depend on the folder it runs in: %s', command => {
@@ -321,31 +308,23 @@ describe('round 2: an allow list, exact spellings only', () => {
     'grep -nA 3 needle /p/a.txt',
     'grep -e needle -m 5 /p/a.txt',
     "grep --include '*.ts' -rn needle /p/src",
-    "rg 'two words' /p/src",
-    'rg -n -A 2 needle /p/src',
-    'rg --max-count=3 needle /p/src',
     "find /p -name '*.ts' -type f -maxdepth 3",
     "sed -n '10,40p' /p/a.ts",
     'sed -ne 5p /p/a.ts',
-    'sort -rn /p/a.txt | uniq -c | head -5',
     'wc -l /p/a.txt',
     'jq -r .name /p/a.json',
     'tree -L 2 -a /p',
     'file --brief /p/a.bin',
     'du -sh /p',
-    'cat /p/a.txt | rg needle',
   ])('is a read that names its place: %j', command => {
     expect(isReadOnlyCommand(command)).toBe(true);
     expect(namesPlaceOutright(command)).toBe(true);
   });
 
-  test.each(['cat a.txt', 'ls -la', "sed -n '10,40p' a.ts", "rg 'two words' src"])(
-    'is a read but depends on the folder: %j',
-    command => {
-      expect(isReadOnlyCommand(command)).toBe(true);
-      expect(namesPlaceOutright(command)).toBe(false);
-    },
-  );
+  test.each(['cat a.txt', 'ls -la', "sed -n '10,40p' a.ts"])('is a read but depends on the folder: %j', command => {
+    expect(isReadOnlyCommand(command)).toBe(true);
+    expect(namesPlaceOutright(command)).toBe(false);
+  });
 });
 
 describe('round 5: git that can write the index, and paths that are not really absolute', () => {

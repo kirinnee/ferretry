@@ -4,7 +4,8 @@
  *
  * 1. the line must be plain words: a quote is accepted only around a WHOLE word (and decoded exactly), and any `$`,
  *    backslash, backtick, glob character, brace, parenthesis, `!`, redirect, chain or leading `~` / `#` leaves it unproven;
- * 2. the command must be one of the known readers below, by its plain name (a `bash -c` / `sh -c` wrapper is never opened,
+ * 2. the command must be one of the known readers below (not `sort`, which writes temporary runs, nor `rg`, which reads
+ *    a config file named by the environment), by its plain name (a `bash -c` / `sh -c` wrapper is never opened,
  *    and `git` is never a reader: split index, FSMonitor, lazy fetch and pagers make every git form a possible writer);
  * 3. every option must be on that command's list in its EXACT spelling (no abbreviation, no unknown long option, a bundle
  *    of short flags only when each letter is listed, an option's value always the next word or `--name=value`);
@@ -105,44 +106,6 @@ const SPECS: Readonly<Record<string, Spec>> = {
   grep: GREP,
   egrep: GREP,
   fgrep: GREP,
-  rg: {
-    short: 'isSvwxclLnNHIoFu',
-    shortValue: { A: 'num', B: 'num', C: 'num', m: 'num', d: 'num', t: 'text', T: 'text', e: 'pattern' },
-    long: [
-      '--ignore-case',
-      '--smart-case',
-      '--case-sensitive',
-      '--invert-match',
-      '--word-regexp',
-      '--line-regexp',
-      '--count',
-      '--files-with-matches',
-      '--files-without-match',
-      '--line-number',
-      '--no-line-number',
-      '--with-filename',
-      '--no-filename',
-      '--no-heading',
-      '--heading',
-      '--only-matching',
-      '--fixed-strings',
-      '--hidden',
-      '--no-ignore',
-      '--column',
-    ],
-    longValue: {
-      '--max-count': 'num',
-      '--max-depth': 'num',
-      '--context': 'num',
-      '--after-context': 'num',
-      '--before-context': 'num',
-      '--regexp': 'pattern',
-      '--type': 'text',
-      '--type-not': 'text',
-    },
-    pattern: 'text',
-    stdin: true,
-  },
   wc: { short: 'lwcmL', long: ['--lines', '--words', '--bytes', '--chars'], stdin: true },
   stat: {},
   pwd: { maxOperands: 0 },
@@ -162,12 +125,6 @@ const SPECS: Readonly<Record<string, Spec>> = {
     short: 'rcnesS',
     long: ['--raw-output', '--compact-output', '--null-input', '--slurp', '--sort-keys'],
     pattern: 'text',
-    stdin: true,
-  },
-  sort: {
-    short: 'nrufbhVg',
-    shortValue: { k: 'text', t: 'text' },
-    long: ['--reverse', '--numeric-sort', '--unique', '--ignore-case'],
     stdin: true,
   },
   uniq: { short: 'cdui', shortValue: { f: 'num', s: 'num', w: 'num' }, maxOperands: 1, stdin: true },
@@ -334,6 +291,10 @@ function parseSegment(words: readonly string[]): Parsed | undefined {
   return spec === undefined ? undefined : parseOptions(spec, words);
 }
 
+/** An operand a repeat may rely on: a stable absolute path, or a relative one that never steps up with `..`. */
+const stableOperand = (operand: string): boolean =>
+  operand.startsWith('/') ? isStableAbsolute(operand) : !operand.split('/').includes('..');
+
 /**
  * The line as one parsed segment per pipe stage, or `undefined` when any of it is unproven. A shell wrapper (`bash -c`, `sh -c`)
  * is never opened: its argument's quoting is the OUTER shell's to expand, so no reader of it can be proven.
@@ -344,7 +305,9 @@ function parsedLine(commandLine: string): Parsed[] | undefined {
   const segments = shellWords(text);
   if (segments === undefined) return undefined;
   const parsed = segments.map(parseSegment);
-  return parsed.every(part => part !== undefined) ? (parsed as Parsed[]) : undefined;
+  if (!parsed.every(part => part !== undefined)) return undefined;
+  // A process path or a `..` walk is no place a repeat can be proven to read, whether or not the folder is known.
+  return (parsed as Parsed[]).every(part => part.operands.every(stableOperand)) ? (parsed as Parsed[]) : undefined;
 }
 
 /** True only when the command line provably reads and changes nothing. */
