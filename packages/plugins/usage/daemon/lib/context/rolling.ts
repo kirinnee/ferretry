@@ -9,6 +9,16 @@ const ROLLING_WINDOWS = [
 ] as const;
 export type RollingKey = (typeof ROLLING_WINDOWS)[number]['key'];
 
+/**
+ * The windows whose figure lost calls to the cell cap: a window reaches back to `windowFloor(now, span)`, and the cap dropped
+ * the cells of every bucket up to `evictedThrough`, so a window whose edge is at or before it is a floor (the shorter ones,
+ * whose cells are all newer, are whole).
+ */
+export const floorWindows = (evictedThrough: number | undefined, nowMs: number): readonly RollingKey[] =>
+  evictedThrough === undefined
+    ? []
+    : ROLLING_WINDOWS.filter(({ ms }) => evictedThrough >= windowFloor(nowMs, ms)).map(({ key }) => key);
+
 /** What the calls of one model cost inside a window: priced micros, how many calls ran, and how many of them had no price. */
 export interface Rolled {
   usdMicros: number;

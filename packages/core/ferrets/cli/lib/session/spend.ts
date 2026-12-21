@@ -10,6 +10,7 @@ import { z } from 'zod';
  */
 const FigureSchema = z.object({ usdMicros: z.number(), calls: z.number(), unpricedCalls: z.number() });
 const WindowsSchema = z.object({ '1h': FigureSchema, '24h': FigureSchema, '7d': FigureSchema });
+const FloorSchema = z.array(z.enum(['1h', '24h', '7d'])).optional();
 const CoverageSchema = z.object({
   sessions: z.number(),
   read: z.number(),
@@ -21,6 +22,7 @@ const CoverageSchema = z.object({
 });
 export const SpendReadSchema = z.object({
   windows: WindowsSchema,
+  floor: FloorSchema,
   coverage: CoverageSchema,
   sessions: z.array(
     z.object({
@@ -28,6 +30,7 @@ export const SpendReadSchema = z.object({
       status: z.string(),
       note: z.string().optional(),
       windows: WindowsSchema,
+      floor: FloorSchema,
       total: FigureSchema.nullable(),
     }),
   ),
@@ -38,7 +41,8 @@ type Coverage = z.infer<typeof CoverageSchema>;
 
 /** Said beside every spend figure: an estimate at list prices, never a bill. */
 const SPEND_ESTIMATE = 'API-equivalent estimate at list prices, not a bill';
-const SPEND_FLOOR = '* a floor: some calls had no price, or some sessions are not counted yet or only partly read';
+const SPEND_FLOOR =
+  '* a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session lost its oldest detail';
 const SPEND_NOT_COUNTED = 'not counted yet: the read has not reached a call, so there is no figure (not $0)';
 const SPEND_UNPRICED = 'unpriced (n): n calls ran and none had a price, so there is no figure (not $0)';
 
@@ -80,13 +84,26 @@ export function spendCell(figure: Figure, coverage?: Coverage, detail = false, p
   return `~${dollars(figure.usdMicros)}${floor ? '*' : ''}${priced}`;
 }
 
-const windowsText = (windows: SpendRead['windows'], coverage?: Coverage, partial = false): string =>
-  (['1h', '24h', '7d'] as const).map(key => `${key} ${spendCell(windows[key], coverage, false, partial)}`).join(' · ');
+/** `floor` names the windows that lost calls to a session's cell cap: each is a floor, marked like a partial read. */
+const windowsText = (
+  windows: SpendRead['windows'],
+  coverage?: Coverage,
+  partial = false,
+  floor: readonly string[] = [],
+): string =>
+  (['1h', '24h', '7d'] as const)
+    .map(key => `${key} ${spendCell(windows[key], coverage, false, partial || floor.includes(key))}`)
+    .join(' · ');
 
 /** Which footnotes the figures shown need; `partial` is a partly read session among them, `coverage` a total's. */
-const footnotes = (figures: readonly Figure[], coverage: Coverage | undefined, partial = false): string[] => {
+const footnotes = (
+  figures: readonly Figure[],
+  coverage: Coverage | undefined,
+  partial = false,
+  floored = false,
+): string[] => {
   const kinds = new Set(figures.map(kindOf));
-  const partly = partial || (coverage !== undefined && partlyRead(coverage));
+  const partly = partial || floored || (coverage !== undefined && partlyRead(coverage));
   const floor =
     kinds.has('floor') || partly || (coverage !== undefined && !nothingRead(coverage) && missing(coverage) > 0);
   return [
@@ -104,13 +121,19 @@ export function statusSpendLines(read: SpendRead, id: string): string[] {
     return [`spend: not counted yet${own.note === undefined ? '' : ` (${own.note})`}`];
   const partial = own.status === 'partial';
   const lines = [
-    `spend (${SPEND_ESTIMATE}): ${windowsText(own.windows, undefined, partial)}${own.total === null ? '' : ` · run so far ${spendCell(own.total, undefined, false, partial)}`}`,
+    `spend (${SPEND_ESTIMATE}): ${windowsText(own.windows, undefined, partial, own.floor)}${own.total === null ? '' : ` · run so far ${spendCell(own.total, undefined, false, partial)}`}`,
     ...(partial ? [`spend is only partly counted: ${own.note ?? 'its transcript is still being read'}`] : []),
   ];
   const helpers = read.sessions.length - 1;
   if (helpers > 0)
-    lines.push(`pack spend (it and ${String(helpers)} below it): ${windowsText(read.windows, read.coverage)}`);
-  if (read.coverage.why !== undefined && (helpers > 0 || missing(read.coverage) > 0 || partlyRead(read.coverage)))
+    lines.push(
+      `pack spend (it and ${String(helpers)} below it): ${windowsText(read.windows, read.coverage, false, read.floor)}`,
+    );
+  const floored = (own.floor?.length ?? 0) > 0 || (helpers > 0 && (read.floor?.length ?? 0) > 0);
+  if (
+    read.coverage.why !== undefined &&
+    (helpers > 0 || missing(read.coverage) > 0 || partlyRead(read.coverage) || floored)
+  )
     lines.push(read.coverage.why);
   lines.push(
     ...footnotes(
@@ -121,6 +144,7 @@ export function statusSpendLines(read: SpendRead, id: string): string[] {
       ],
       helpers > 0 ? read.coverage : undefined,
       partial,
+      floored,
     ),
   );
   return lines;
@@ -132,7 +156,8 @@ export function subtreeSpendCell(read: SpendRead, id: string): string {
   if (own === undefined) return '-';
   if (own.status !== 'read' && own.status !== 'partial') return 'not read yet';
   const partial = own.status === 'partial';
-  return `${spendCell(own.windows['1h'], undefined, false, partial)} / ${spendCell(own.windows['24h'], undefined, false, partial)}`;
+  const lost = own.floor ?? [];
+  return `${spendCell(own.windows['1h'], undefined, false, partial || lost.includes('1h'))} / ${spendCell(own.windows['24h'], undefined, false, partial || lost.includes('24h'))}`;
 }
 
 /** The line under the table that says what SPEND is (an estimate), and what `*` and `unpriced` mean when one shows. */
@@ -144,6 +169,7 @@ export const subtreeSpendNote = (read: SpendRead): string => {
     shown,
     undefined,
     read.sessions.some(session => session.status === 'partial'),
+    read.sessions.some(session => (session.floor ?? []).some(key => key !== '7d')),
   );
   return `SPEND is the last hour / day, an ${SPEND_ESTIMATE}${notes.map(note => `; ${note}`).join('')}; fy usage spend --under <id> has the week.`;
 };

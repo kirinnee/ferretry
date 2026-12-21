@@ -40,6 +40,8 @@ export const CostRowSchema = z.strictObject({
   label: z.string(),
   sessions: Count,
   windows: CostWindowsSchema,
+  /** Windows in which a session behind this row lost calls to its cell cap: those figures are floors. */
+  floor: z.array(z.enum(COST_WINDOW_KEYS)).readonly().optional(),
 });
 export type CostRow = z.infer<typeof CostRowSchema>;
 
@@ -58,6 +60,8 @@ export const CostSessionSchema = z.strictObject({
   status: z.enum(['read', 'partial', 'pending', 'unreadable']),
   note: z.string().optional(),
   windows: CostWindowsSchema,
+  /** The windows in which it lost calls to its cell cap (the oldest cells go first): those figures are floors; the run total is whole. */
+  floor: z.array(z.enum(COST_WINDOW_KEYS)).readonly().optional(),
   /** Its whole run so far (every call it made), when its transcript has been read. */
   total: z.strictObject({ usdMicros: Count, calls: Count, unpricedCalls: Count }).nullable(),
 });
@@ -70,6 +74,8 @@ export const LiveCostSchema = z.strictObject({
   estimate: z.literal(true),
   note: z.string(),
   windows: CostWindowsSchema,
+  /** Windows in which any counted session lost calls to its cell cap: those totals are floors. */
+  floor: z.array(z.enum(COST_WINDOW_KEYS)).readonly().optional(),
   sessions: z.array(CostSessionSchema).readonly(),
   leads: z.array(CostRowSchema).readonly(),
   logins: z.array(CostRowSchema).readonly(),

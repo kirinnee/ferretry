@@ -29,16 +29,21 @@ const callOf = (query: Record<string, string>, ferret?: string) =>
 const fold = emptyFold();
 foldEvents(fold, [usage(0, { messageId: 'm' })], CATALOG);
 
-const build = (mayTouch: (caller: string, ferret: string) => boolean = () => true) => {
+const build = (
+  mayTouch: (caller: string, ferret: string) => boolean = () => true,
+  generationOf?: (ferret: string) => Promise<string | undefined>,
+) => {
   const asked: string[][] = [];
+  const generations: (ReadonlyMap<string, string> | undefined)[] = [];
   const handler = costHandler(
     {
       list: async () => [summary('lead'), summary('helper', 'lead'), summary('stranger')],
       mayTouch: (caller, ferret) => mayTouch(caller, ferret),
     },
     {
-      spend: sessions => (
+      spend: (sessions, given) => (
         asked.push([...sessions]),
+        generations.push(given),
         new Map(
           sessions.map(session => [
             session,
@@ -54,11 +59,12 @@ const build = (mayTouch: (caller: string, ferret: string) => boolean = () => tru
           ]),
         )
       ),
-      windowsOf: () => ({ windows: fold.windows, truncated: false }),
+      windowsOf: () => ({ windows: fold.windows }),
     },
     () => T0 + 60_000,
+    generationOf,
   );
-  return { handler, asked };
+  return { handler, asked, generations };
 };
 
 describe('GET /v1/usage/cost', () => {
@@ -146,7 +152,7 @@ describe('the fleet cap applies after the scope, never before it', () => {
             ]),
           )
         ),
-        windowsOf: () => ({ windows: fold.windows, truncated: false }),
+        windowsOf: () => ({ windows: fold.windows }),
       },
       () => T0 + 60_000,
     );
@@ -193,5 +199,28 @@ describe('the fleet cap applies after the scope, never before it', () => {
     expect(String(body.sessions[0]?.id)).toBe('target');
     expect(body.sessions).toHaveLength(500);
     expect(body.coverage.omitted).toBe(101);
+  });
+
+  test('hands the reader the generation of each session’s launch evidence, so a cached figure from before a relaunch is not served', async () => {
+    const { handler, generations } = build(undefined, async ferret =>
+      ferret === 'stranger' ? undefined : `gen-of-${ferret}`,
+    );
+
+    await handler(callOf({}));
+
+    expect(generations[0]).toEqual(
+      new Map([
+        ['lead', 'gen-of-lead'],
+        ['helper', 'gen-of-helper'],
+      ]),
+    );
+  });
+
+  test('asks with no generations when the daemon offers none', async () => {
+    const { handler, generations } = build();
+
+    await handler(callOf({}));
+
+    expect(generations[0]).toBeUndefined();
   });
 });

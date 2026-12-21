@@ -22,8 +22,13 @@ const WINDOW_TITLES = ['1h', '24h', '7d'] as const;
 export const costCell = (figure: CostFigure, coverage?: LiveCost['coverage'], partial = false): string =>
   costWords(figure, coverage, usdMicros, false, partial);
 
-const cells = (windows: CostWindows, coverage?: LiveCost['coverage'], partial = false): string[] =>
-  WINDOW_TITLES.map(key => costCell(windows[key], coverage, partial));
+/** One row of figures; `floor` names the windows that lost calls to the session's cell cap: each is a floor, marked like a partial read. */
+const cells = (
+  windows: CostWindows,
+  coverage?: LiveCost['coverage'],
+  partial = false,
+  floor: readonly (typeof WINDOW_TITLES)[number][] = [],
+): string[] => WINDOW_TITLES.map(key => costCell(windows[key], coverage, partial || floor.includes(key)));
 
 const breakdown = (title: string, rows: readonly CostRow[], coverage: LiveCost['coverage']): string[] =>
   rows.length === 0
@@ -32,7 +37,7 @@ const breakdown = (title: string, rows: readonly CostRow[], coverage: LiveCost['
         '',
         renderTable(
           [title, 'SESSIONS', ...WINDOW_TITLES],
-          rows.map(row => [row.label, String(row.sessions), ...cells(row.windows, coverage)]),
+          rows.map(row => [row.label, String(row.sessions), ...cells(row.windows, coverage, false, row.floor)]),
         ),
       ];
 
@@ -42,8 +47,10 @@ const breakdown = (title: string, rows: readonly CostRow[], coverage: LiveCost['
  */
 export const liveCostSummary = (cost: LiveCost): string =>
   [
-    `Live sessions (API-equivalent estimate): ${WINDOW_TITLES.map(key => `${key} ${costCell(cost.windows[key], cost.coverage)}`).join(' · ')} — \`fy usage spend\` for the breakdown`,
-    ...(partlyRead(cost.coverage) && cost.coverage.why !== undefined ? [cost.coverage.why] : []),
+    `Live sessions (API-equivalent estimate): ${WINDOW_TITLES.map(key => `${key} ${costCell(cost.windows[key], cost.coverage, cost.floor?.includes(key) === true)}`).join(' · ')} — \`fy usage spend\` for the breakdown`,
+    ...((partlyRead(cost.coverage) || (cost.floor?.length ?? 0) > 0) && cost.coverage.why !== undefined
+      ? [cost.coverage.why]
+      : []),
   ].join('\n');
 
 /** `fy usage spend`: what live sessions cost over the last hour, day and week; every number marked, every gap said. */
@@ -59,20 +66,26 @@ export function renderLiveCost(cost: LiveCost): string[] {
   const floor =
     kinds.has('floor') ||
     partlyRead(cost.coverage) ||
+    (cost.floor?.length ?? 0) > 0 ||
     (!nothingRead(cost.coverage) && sessionsMissing(cost.coverage) > 0);
   const sessions = cost.sessions.map(session => {
     const figures = session.status === 'read' || session.status === 'partial';
     return [
       session.name,
       figures ? session.state : session.status,
-      ...(figures ? cells(session.windows, undefined, session.status === 'partial') : WINDOW_TITLES.map(() => DASH)),
+      ...(figures
+        ? cells(session.windows, undefined, session.status === 'partial', session.floor)
+        : WINDOW_TITLES.map(() => DASH)),
       session.total === null ? DASH : costCell(session.total, undefined, session.status === 'partial'),
     ];
   });
   return [
     `Live session spend — ${cost.note}`,
     '',
-    renderTable(['ALL SESSIONS', ...WINDOW_TITLES], [['(all)', ...cells(cost.windows, cost.coverage)]]),
+    renderTable(
+      ['ALL SESSIONS', ...WINDOW_TITLES],
+      [['(all)', ...cells(cost.windows, cost.coverage, false, cost.floor)]],
+    ),
     ...breakdown('LEAD (WITH HELPERS)', cost.leads, cost.coverage),
     ...breakdown('SIGN-IN', cost.logins, cost.coverage),
     ...breakdown('MODEL', cost.models, cost.coverage),
@@ -86,7 +99,7 @@ export function renderLiveCost(cost: LiveCost): string[] {
     ...(cost.coverage.why === undefined ? [] : [cost.coverage.why]),
     ...(floor
       ? [
-          '* a floor: some calls had no price in the catalog, some sessions are not counted yet, or some are only partly read. None is ever counted as free.',
+          '* a floor: some calls had no price in the catalog, some sessions are not counted yet or only partly read, or a long session lost its oldest detail. None is ever counted as free.',
         ]
       : []),
     ...(kinds.has('unpriced')

@@ -7,7 +7,8 @@ import {
   WINDOW_BUCKET_MS,
   WINDOW_SPAN_MS,
 } from '../../../daemon/lib/context/fold-state.ts';
-import { rollWindows } from '../../../daemon/lib/context/rolling.ts';
+import { buildLiveCost } from '../../../daemon/lib/context/live-cost.ts';
+import { floorWindows, rollWindows } from '../../../daemon/lib/context/rolling.ts';
 import { foldEvents } from '../../../daemon/lib/context/turn-fold.ts';
 import { CATALOG, T0, usage } from '../../support/context-fixtures.ts';
 
@@ -97,7 +98,70 @@ describe('the cost windows a fold keeps, per 15-minute bucket and model', () => 
     run(events, wide);
     // Assert
     expect(Object.keys(wide.windows)).toHaveLength(KEPT_WINDOW_KEYS);
-    expect(wide.windowsTruncated).toBe(true);
+    expect(wide.windowsEvictedThrough).toBeDefined();
+  });
+
+  test('say WHICH windows lost calls to the cap: the week reaches back past the evicted cells, the day does not', () => {
+    // Arrange: the same fixture; the oldest 128 cells (the first 64 buckets, about 16 hours of a six-day run) were dropped.
+    const wide = emptyFold();
+    const events = Array.from({ length: 6 * 24 * 4 * 2 }, (_, index) =>
+      usage(((index >> 1) * WINDOW_BUCKET_MS) / 1_000, {
+        messageId: `m${String(index)}`,
+        model: index % 2 === 0 ? 'sonnet-x' : 'opus-x',
+      }),
+    );
+    run(events, wide);
+    const now = nowAt(6 * 24 * HOUR);
+
+    // Act + Assert
+    expect(floorWindows(wide.windowsEvictedThrough, now)).toEqual(['7d']);
+    expect(floorWindows(undefined, now)).toEqual([]);
+  });
+
+  test('reach the cost response: the week of a capped session is a floor on the session, the lead, the model and the whole', () => {
+    // Arrange: a session read from the capped fold
+    const wide = emptyFold();
+    run(
+      Array.from({ length: 6 * 24 * 4 * 2 }, (_, index) =>
+        usage(((index >> 1) * WINDOW_BUCKET_MS) / 1_000, {
+          messageId: `m${String(index)}`,
+          model: index % 2 === 0 ? 'sonnet-x' : 'opus-x',
+        }),
+      ),
+      wide,
+    );
+    const lead = { id: 'lead', name: 'lead', harness: 'claude-code', state: 'working', login: 'login-a' } as never;
+
+    // Act
+    const cost = buildLiveCost({
+      ferrets: [lead],
+      spend: new Map([
+        [
+          'lead',
+          {
+            status: 'read' as const,
+            turns: 1,
+            calls: wide.totals.calls,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            cost: { usdMicros: wide.totals.costMicros, unpricedCalls: 0 },
+          },
+        ],
+      ]),
+      windowsOf: () => ({ windows: wide.windows, evictedThrough: wide.windowsEvictedThrough as number }),
+      nowMs: nowAt(6 * 24 * HOUR),
+      mayRead: () => true,
+    });
+
+    // Assert: the 7-day figure is a floor everywhere it is summed, the shorter windows are not, and the run total is whole
+    expect(cost.sessions[0]?.floor).toEqual(['7d']);
+    expect(cost.floor).toEqual(['7d']);
+    expect(cost.leads[0]?.floor).toEqual(['7d']);
+    expect(cost.models.every(row => row.floor?.join() === '7d')).toBe(true);
+    expect(cost.logins[0]?.floor).toEqual(['7d']);
+    expect(cost.sessions[0]?.total?.calls).toBe(wide.totals.calls);
+    expect(cost.coverage.why).toContain('last 7d is a floor');
   });
 });
 

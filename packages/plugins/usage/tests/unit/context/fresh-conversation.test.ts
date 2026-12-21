@@ -11,7 +11,7 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
 import { err, ok } from '@ferretry/std';
 import { buildLiveCost } from '../../../daemon/lib/context/live-cost.ts';
-import { FoldReads, type FoldStore } from '../../../daemon/lib/context/fold-reads.ts';
+import { FoldReads, type FoldStore, historyKey } from '../../../daemon/lib/context/fold-reads.ts';
 import type { FerretFold, LoginTimeline } from '../../../daemon/lib/context/fold-state.ts';
 import { SessionSpendReader } from '../../../daemon/lib/context/session-spend.ts';
 import { CATALOG, T0, usage } from '../../support/context-fixtures.ts';
@@ -49,14 +49,20 @@ class World {
     read: async ferret => this.stored.get(ferret),
     write: async (ferret, fold) => void this.stored.set(ferret, JSON.parse(JSON.stringify(fold)) as FerretFold),
   };
+  /** The launch history now, as Ferrets answers it (each ask takes the next `history` entry). */
+  readonly timeline = async (): Promise<LoginTimeline | undefined> => {
+    const step = this.history[Math.min(this.samples, this.history.length - 1)];
+    this.samples += 1;
+    if (step === 'unreadable') return undefined;
+    if (typeof step === 'object') return step;
+    return { first: 'login-a', moves: [], transcripts: step ?? this.transcripts };
+  };
+  /** The generation of the launch evidence the cost route passes with every ask. */
+  async generations(): Promise<ReadonlyMap<string, string>> {
+    return new Map([[NAME as string, historyKey(await this.timeline())]]);
+  }
   readonly reads = new FoldReads({
-    logins: async () => {
-      const step = this.history[Math.min(this.samples, this.history.length - 1)];
-      this.samples += 1;
-      if (step === 'unreadable') return undefined;
-      if (typeof step === 'object') return step;
-      return { first: 'login-a', moves: [], transcripts: step ?? this.transcripts };
-    },
+    logins: async () => await this.timeline(),
     events: async (_ferret, options) => {
       if (options.checkpoint !== undefined && options.checkpoint !== this.conversation.checkpoint)
         return err({ code: 'log_cursor_stale', message: 'another transcript' });
@@ -288,5 +294,41 @@ describe('a fresh conversation in place after known spend', () => {
 
     const logins = Object.keys(w.stored.get(NAME)?.windows ?? {}).map(key => key.split('|')[1]);
     expect(new Set(logins)).toEqual(new Set(['login-c']));
+  });
+
+  test('a stopped, fully read session restarted fresh is PENDING at once, before its old recheck deadline: never the old figures as complete', async () => {
+    // Arrange: read whole while stopped (its recheck is five minutes away), then it restarts fresh into another conversation.
+    const w = new World();
+    w.history = [1];
+    expect(await w.read()).toMatchObject({ status: 'read', calls: 2 });
+    w.transcripts = 2;
+    w.history = [2];
+    w.samples = 0;
+    w.conversation = {
+      file: 'conversation-2',
+      checkpoint: 'prefix-2',
+      events: [usage(T0 / 1000 + 24 * 3_600 - 60, { messageId: 'c' })],
+    };
+    w.now += 60_000;
+
+    // Act: asked well before the old entry was due again, WITH the generation of the launch evidence
+    const asked = w.reader.spend([NAME], await w.generations()).get(NAME);
+
+    // Assert: not the old figures, and a read is queued at once
+    expect(asked).toMatchObject({ status: 'pending' });
+    expect(w.reader.busy).toBe(true);
+    const settled = await w.read();
+    expect(settled).toMatchObject({ status: 'partial', calls: 1 });
+    expect(settled && 'note' in settled ? settled.note : '').toContain('an earlier conversation');
+  });
+
+  test('a cached entry is kept while the launch evidence is the same generation', async () => {
+    const w = new World();
+    w.history = [1];
+    expect(await w.read()).toMatchObject({ status: 'read' });
+    w.samples = 0;
+
+    expect(w.reader.spend([NAME], await w.generations()).get(NAME)).toMatchObject({ status: 'read', calls: 2 });
+    expect(w.reader.busy).toBe(false);
   });
 });

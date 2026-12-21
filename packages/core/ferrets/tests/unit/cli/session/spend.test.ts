@@ -85,6 +85,37 @@ describe('a partly read session in fy status', () => {
     expect(subtreeSpendCell(read, 'lead')).toBe('not counted yet / not counted yet');
   });
 
+  test('marks ONLY the windows that lost calls to the cell cap as floors, and says why, though the session is read whole', () => {
+    const read: SpendRead = {
+      windows: windows(200_000, 1_500_000, 9_000_000),
+      floor: ['7d'],
+      coverage: {
+        sessions: 1,
+        read: 1,
+        partial: 0,
+        pending: 0,
+        unreadable: 0,
+        notAsked: 0,
+        why: 'A session made more calls than the cost detail it keeps (the oldest is dropped), so its figure for the last 7d is a floor, marked *; its run so far still counts every call.',
+      },
+      sessions: [
+        {
+          id: 'lead',
+          status: 'read',
+          windows: windows(200_000, 1_500_000, 9_000_000),
+          floor: ['7d'],
+          total: fig(14_000_000),
+        },
+      ],
+    };
+
+    const text = statusSpendLines(read, 'lead').join('\n');
+
+    expect(text).toContain('1h ~$0.200 · 24h ~$1.500 · 7d ~$9.000* · run so far ~$14.00');
+    expect(text).toContain('its figure for the last 7d is a floor');
+    expect(text).toContain('* a floor:');
+  });
+
   test('marks what was counted so far as a floor and says it is partly read', () => {
     const read = partly({
       id: 'lead',
@@ -110,7 +141,7 @@ describe('the spend lines of fy status <id>', () => {
     );
     expect(lines[1]).toBe('pack spend (it and 2 below it): 1h ~$0.300* · 24h ~$2.000* · 7d ~$12.00*');
     expect(lines).toContain(
-      '* a floor: some calls had no price, or some sessions are not counted yet or only partly read',
+      '* a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session lost its oldest detail',
     );
   });
 

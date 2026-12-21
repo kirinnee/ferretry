@@ -10,7 +10,7 @@ import {
   type SessionSpend,
 } from '../../../contract/index.ts';
 import { type FerretFold, UNKNOWN_LOGIN } from './fold-state.ts';
-import { rollByLogin, rollWindows } from './rolling.ts';
+import { floorWindows, type RollingKey, rollByLogin, rollWindows } from './rolling.ts';
 
 /** The most sessions one answer lists (the busiest first); every sum still counts the rest. Set here and nowhere else. */
 export const LIVE_COST_LISTED = 500;
@@ -52,7 +52,7 @@ export interface LiveCostInput {
   /** One session's cost cells, or none when its transcript has not been read. */
   readonly windowsOf: (
     ferret: string,
-  ) => { readonly windows: FerretFold['windows']; readonly truncated: boolean } | undefined;
+  ) => { readonly windows: FerretFold['windows']; readonly evictedThrough?: number } | undefined;
   readonly nowMs: number;
   /** Whether the caller may read this ferret's numbers (`ferretReach`). */
   readonly mayRead: (ferret: string) => boolean;
@@ -72,6 +72,15 @@ const add = (into: CostFigure, from: CostFigure): void => {
 const addWindows = (into: CostWindows, from: CostWindows): void => {
   for (const key of COST_WINDOW_KEYS) add(into[key], from[key]);
 };
+
+/** The rows, busiest first, each saying which of its windows is a floor (a session behind it lost calls to its cell cap). */
+const withFloor = (rows: ReadonlyMap<string, CostRow>, floorOf: (row: CostRow) => readonly RollingKey[]): CostRow[] =>
+  [...rows.values()]
+    .map(row => {
+      const floor = floorOf(row);
+      return floor.length === 0 ? row : { ...row, floor };
+    })
+    .sort(busiest);
 
 /** The row a login's calls go in: its name, or the one explicit bucket for calls whose login could not be told. */
 const loginRowOf = (login: string): [id: string, label: string] =>
@@ -106,7 +115,17 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
   const models = new Map<string, CostRow>();
   const windows = zeroWindows();
   const coverage = { sessions: 0, read: 0, partial: 0, pending: 0, unreadable: 0 };
-  let truncated = false;
+  // The windows in which a session lost calls to its cell cap, per row and overall: those figures are floors.
+  const floors = new WeakMap<CostRow, Set<RollingKey>>();
+  const floorAll = new Set<RollingKey>();
+  const markFloor = (row: CostRow, keys: readonly RollingKey[]): void => {
+    if (keys.length === 0) return;
+    const marked = floors.get(row) ?? new Set<RollingKey>();
+    for (const key of keys) marked.add(key);
+    floors.set(row, marked);
+  };
+  const windowsFloor = (row: CostRow): readonly RollingKey[] =>
+    COST_WINDOW_KEYS.filter(key => floors.get(row)?.has(key));
 
   const rowOf = (map: Map<string, CostRow>, id: string, label: string): CostRow => {
     let row = map.get(id);
@@ -137,20 +156,27 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
 
     const leadRow = rowOf(leads, lead, byId.get(lead)?.name ?? lead);
     leadRow.sessions += 1;
+    const floorKeys = figures === undefined ? [] : floorWindows(figures.evictedThrough, input.nowMs);
+    for (const key of floorKeys) floorAll.add(key);
+    markFloor(leadRow, floorKeys);
     if (figures !== undefined) {
-      truncated ||= figures.truncated;
       const rolled = rollWindows(figures.windows, input.nowMs);
       for (const window of COST_WINDOW_KEYS)
         for (const [model, figure] of rolled[window]) {
           add(own[window], figure);
           const modelRow = rowOf(models, model, model);
           add(modelRow.windows[window], figure);
+          if (floorKeys.includes(window)) markFloor(modelRow, [window]);
         }
       for (const model of rolled['7d'].keys()) rowOf(models, model, model).sessions += 1;
       // A call is charged to the login it RAN on, which a move can make not the one the session is on now.
       const byLogin = rollByLogin(figures.windows, input.nowMs);
       for (const window of COST_WINDOW_KEYS)
-        for (const [name, figure] of byLogin[window]) add(rowOf(logins, ...loginRowOf(name)).windows[window], figure);
+        for (const [name, figure] of byLogin[window]) {
+          const loginRow = rowOf(logins, ...loginRowOf(name));
+          add(loginRow.windows[window], figure);
+          if (floorKeys.includes(window)) markFloor(loginRow, [window]);
+        }
       for (const name of byLogin['7d'].keys()) rowOf(logins, ...loginRowOf(name)).sessions += 1;
     }
     addWindows(leadRow.windows, own);
@@ -164,6 +190,7 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
       status: spend.status,
       ...('note' in spend && spend.note !== undefined ? { note: spend.note } : {}),
       windows: own,
+      ...(floorKeys.length === 0 ? {} : { floor: floorKeys }),
       total:
         spend.status === 'read' || spend.status === 'partial'
           ? { usdMicros: spend.cost.usdMicros, calls: spend.calls, unpricedCalls: spend.cost.unpricedCalls }
@@ -189,7 +216,9 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     coverage.partial === 0
       ? undefined
       : `${String(coverage.partial)} of ${String(coverage.sessions)} sessions ${coverage.partial === 1 ? 'is' : 'are'} only partly read (a read paused or was cut short, is still going, some requests had incomplete usage, the ferret opened another conversation that is not in its transcript, or its launch history could not be read), so what these totals hold of ${coverage.partial === 1 ? 'it' : 'them'} is a floor: a figure marked * may be higher, and where no call was counted yet there is no figure rather than a zero.`,
-    truncated ? 'A session made more calls than the week of detail it keeps, so its week may be a floor.' : undefined,
+    floorAll.size === 0
+      ? undefined
+      : `A session made more calls than the cost detail it keeps (the oldest is dropped), so its figure for the last ${COST_WINDOW_KEYS.filter(key => floorAll.has(key)).join(', ')} is a floor, marked *; its run so far still counts every call.`,
   ]
     .filter(part => part !== undefined)
     .join(' ');
@@ -199,10 +228,11 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     estimate: true,
     note: LIVE_COST_NOTE,
     windows,
+    ...(floorAll.size === 0 ? {} : { floor: COST_WINDOW_KEYS.filter(key => floorAll.has(key)) }),
     sessions: listed,
-    leads: [...leads.values()].sort(busiest),
-    logins: [...logins.values()].sort(busiest),
-    models: [...models.values()].sort(busiest),
+    leads: withFloor(leads, windowsFloor),
+    logins: withFloor(logins, windowsFloor),
+    models: withFloor(models, windowsFloor),
     coverage: { ...coverage, omitted, notAsked, ...(why === '' ? {} : { why }) },
   };
 }

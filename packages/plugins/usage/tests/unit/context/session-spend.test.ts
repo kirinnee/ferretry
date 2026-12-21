@@ -173,7 +173,7 @@ describe('session spend, answered from memory', () => {
     expect(w.reader.windowsOf('a')).toBeUndefined();
     await w.settle();
     const cells = w.reader.windowsOf('a');
-    expect(cells?.truncated).toBe(false);
+    expect(cells?.evictedThrough).toBeUndefined();
     expect(Object.values(cells?.windows ?? {}).reduce((calls, cell) => calls + cell.calls, 0)).toBe(1);
     expect(w.reader.windowsOf('never-asked')).toBeUndefined();
   });

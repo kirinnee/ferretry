@@ -168,7 +168,7 @@ describe('the Info › Usage spend block in a browser', () => {
           for (const figure of figures) expect(figure).toMatch(/^~\$/u);
           expect(text).toContain('~$18.45*');
           expect(text).toContain(
-            '* a floor: some calls had no price, or some sessions are not counted yet or only partly read.',
+            '* a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session lost its oldest detail.',
           );
           expect(text).toContain('9 of 12 priced');
           await shoot(tab, viewport.name, theme, 'pack');

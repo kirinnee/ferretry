@@ -90,8 +90,19 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
     expect(text).toContain('~$0.12*');
     expect(text).toContain('2 of 4 priced');
     expect(text).toContain(
-      '* a floor: some calls had no price, or some sessions are not counted yet or only partly read.',
+      '* a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session lost its oldest detail.',
     );
+  });
+
+  it('marks only the window that lost calls to the cell cap as a floor, and says why', async () => {
+    const why = 'its figure for the last 7d is a floor, marked *; its run so far still counts every call.';
+    const { text } = await shown(
+      cost([own({ floor: ['7d'] })], { floor: ['7d'], coverage: { ...cost([]).coverage, why } }),
+    );
+    expect(text).toContain('~$9.00*');
+    expect(text).not.toContain('~$1.50*');
+    expect(text).not.toContain('~$0.12*');
+    expect(text).toContain(why);
   });
 
   it('says why there is no number for a ferret not read yet, never a zero', async () => {

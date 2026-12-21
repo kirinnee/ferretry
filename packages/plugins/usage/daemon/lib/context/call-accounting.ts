@@ -95,7 +95,7 @@ function pruneWindows(fold: FerretFold, latestAt: number): void {
   const kept = Object.keys(fold.windows).sort((a, b) => bucketOf(a) - bucketOf(b));
   for (const key of kept.slice(0, Math.max(0, kept.length - KEPT_WINDOW_KEYS))) {
     delete fold.windows[key];
-    fold.windowsTruncated = true;
+    fold.windowsEvictedThrough = Math.max(fold.windowsEvictedThrough ?? bucketOf(key), bucketOf(key));
   }
 }
 

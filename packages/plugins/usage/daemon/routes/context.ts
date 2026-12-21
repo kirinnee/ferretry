@@ -12,11 +12,11 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
-import { FoldReads, type FoldReadsDeps } from '../lib/context/fold-reads.ts';
+import { FoldReads, type FoldReadsDeps, historyKey } from '../lib/context/fold-reads.ts';
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
-import { costHandler } from './cost.ts';
+import { costHandler, generationsOf } from './cost.ts';
 
 /**
  * `GET /v1/ferrets/:ferretId/context?scope=pack|self[&fresh=1]`: the Context view's numbers (`contract/context.ts`).
@@ -105,6 +105,9 @@ export function buildContext(deps: {
     },
     reads,
   );
+  // What a cached figure must have been read under: the generation of the ferret's launch evidence now.
+  const generationOf = async (ferret: string): Promise<string | undefined> =>
+    historyKey(await logins(ferret as FerretId));
   const spend = new SessionSpendReader({
     reads,
     list: async () => await ferrets.list(),
@@ -114,7 +117,7 @@ export function buildContext(deps: {
   });
   return {
     handler: contextHandler(analyzer, ferrets),
-    cost: costHandler(ferrets, spend, nowMs),
-    sessionSpend: async sessions => spend.spend(sessions),
+    cost: costHandler(ferrets, spend, nowMs, generationOf),
+    sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
   };
 }

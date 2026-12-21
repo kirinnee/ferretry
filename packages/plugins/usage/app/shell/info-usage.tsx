@@ -211,7 +211,15 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
   // A partly read ferret (its read paused, was cut short or is still going) has counted only so far: its figures are floors,
   // and before its first counted call it has none.
   const partial = own.status === 'partial';
-  const isFloor = kinds.has('floor') || partial || partlyRead(cost.coverage) || sessionsMissing(cost.coverage) > 0;
+  // A window in which the session lost calls to its cell cap (the oldest detail is dropped) is a floor too, and only that window.
+  const lost = own.floor ?? [];
+  const isFloor =
+    kinds.has('floor') ||
+    partial ||
+    lost.length > 0 ||
+    (cost.floor?.length ?? 0) > 0 ||
+    partlyRead(cost.coverage) ||
+    sessionsMissing(cost.coverage) > 0;
   const floor = isFloor
     ? 'Some calls had no price, some sessions are not counted yet or are only partly read, so a figure marked * is a floor.'
     : cost.note;
@@ -227,7 +235,7 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
         ] as const
       ).map(([label, key]) => (
         <Row key={key} label={label} hint={floor}>
-          <span className="mono tabular-nums">{figureText(own.windows[key], partial)}</span>
+          <span className="mono tabular-nums">{figureText(own.windows[key], partial || lost.includes(key))}</span>
           <PricedPart figure={own.windows[key]} />
         </Row>
       ))}
@@ -242,13 +250,16 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
           label="With helpers"
           hint={`${cost.note} Last day, this ferret and ${String(cost.sessions.length - 1)} below it.`}
         >
-          <span className="mono tabular-nums">{spendText(pack['24h'], cost.coverage)}</span>
+          <span className="mono tabular-nums">
+            {spendText(pack['24h'], cost.coverage, false, cost.floor?.includes('24h') === true)}
+          </span>
           <Muted>last day</Muted>
         </Row>
       )}
       {isFloor ? (
         <p className="m-0 text-meta text-muted">
-          * a floor: some calls had no price, or some sessions are not counted yet or only partly read.
+          * a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session
+          lost its oldest detail.
         </p>
       ) : null}
       {partial && own.note !== undefined ? <p className="m-0 text-meta text-muted">{own.note}</p> : null}

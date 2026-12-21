@@ -44,7 +44,7 @@ const input = (
 ): LiveCostInput => ({
   ferrets,
   spend: new Map(Object.entries(folds).map(([key, fold]) => [key, read(fold)])),
-  windowsOf: key => (folds[key] === undefined ? undefined : { windows: folds[key].windows, truncated: false }),
+  windowsOf: key => (folds[key] === undefined ? undefined : { windows: folds[key].windows }),
   nowMs: NOW,
   mayRead: () => true,
   ...extra,
@@ -157,7 +157,7 @@ describe('the rolling cost of live sessions', () => {
       input(
         [ferret('lead')],
         {},
-        { spend: new Map([['lead', paused]]), windowsOf: () => ({ windows: emptyFold().windows, truncated: false }) },
+        { spend: new Map([['lead', paused]]), windowsOf: () => ({ windows: emptyFold().windows }) },
       ),
     );
 
@@ -230,12 +230,13 @@ describe('the rolling cost of live sessions', () => {
       input(
         [ferret('a')],
         { a: foldOf([60]) },
-        { windowsOf: () => ({ windows: foldOf([60]).windows, truncated: true }) },
+        { windowsOf: () => ({ windows: foldOf([60]).windows, evictedThrough: NOW - 2 * 3_600_000 }) },
       ),
     );
 
-    // Assert
-    expect(cost.coverage.why).toContain('week');
+    // Assert: dropped cells reach back into the last 7 days and the last 24 hours (the cells lost are two hours old, so the last hour is whole)
+    expect(cost.sessions[0]?.floor).toEqual(['24h', '7d']);
+    expect(cost.coverage.why).toContain('floor');
   });
 
   test('says nothing could be stated when no session has been read, and carries each run’s call count', () => {

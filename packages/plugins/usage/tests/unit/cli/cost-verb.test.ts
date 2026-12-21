@@ -76,6 +76,55 @@ describe('fy usage with live sessions', () => {
     expect(text).toContain('Live sessions (API-equivalent estimate): 1h ~$0.0010');
   });
 
+  describe('with a session that lost calls to its cell cap', () => {
+    const WHY =
+      'A session made more calls than the cost detail it keeps (the oldest is dropped), so its figure for the last 7d is a floor, marked *.';
+    const capped: LiveCost = {
+      ...COST,
+      floor: ['7d'],
+      windows: {
+        '1h': { usdMicros: 1_000, calls: 1, unpricedCalls: 0 },
+        '24h': { usdMicros: 5_000, calls: 3, unpricedCalls: 0 },
+        '7d': { usdMicros: 90_000, calls: 30, unpricedCalls: 0 },
+      },
+      coverage: { ...COST.coverage, why: WHY },
+    };
+
+    test('marks only the week as a floor on the live line and says why (fy usage)', async () => {
+      const world = run({ 'GET /v1/usage/insights': finished, 'GET /v1/usage/cost': capped });
+      expect(await world.verb('usage', [])).toBe(0);
+      const text = world.out.join('');
+      expect(text).toContain('1h ~$0.0010 · 24h ~$0.0050 · 7d ~$0.0900*');
+      expect(text).toContain(WHY);
+    });
+
+    test('marks the week of the all-sessions row and of the session table (fy usage spend)', async () => {
+      const world = run({
+        'GET /v1/usage/cost': {
+          ...capped,
+          sessions: [
+            {
+              id: 'f1',
+              name: 'wren',
+              lead: 'f1',
+              login: null,
+              state: 'working',
+              status: 'read',
+              windows: capped.windows,
+              floor: ['7d'],
+              total: { usdMicros: 120_000, calls: 40, unpricedCalls: 0 },
+            },
+          ],
+        },
+      });
+      expect(await world.verb('usage spend', [])).toBe(0);
+      const text = world.out.join('');
+      expect(text).toContain('~$0.0900*');
+      expect(text).not.toContain('~$0.0050*');
+      expect(text).toContain('a long session lost its oldest detail');
+    });
+  });
+
   describe('with a partly read session', () => {
     const WHY = '1 of 1 sessions is only partly read, so what these totals hold of it is a floor.';
     const partly = (calls: number, micros: number): LiveCost => ({

@@ -25,7 +25,7 @@ export const WINDOW_SPAN_MS = 7 * 24 * 60 * 60_000;
  */
 export const windowFloor = (nowMs: number, spanMs: number): number =>
   Math.floor((nowMs - spanMs) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS;
-/** Cells (bucket x login x model) kept; past it the OLDEST go and `windowsTruncated` says so. */
+/** Cells (bucket x login x model) kept; past it the OLDEST go and `windowsEvictedThrough` says how far back they reached. */
 export const KEPT_WINDOW_KEYS = 1_024;
 /** Candidate items one turn keeps while it is open; the row shows the largest few. */
 export const KEPT_ITEMS = 8;
@@ -192,8 +192,11 @@ export interface FerretFold {
   requests: Record<string, CallContribution>;
   /** What was spent, by `<bucket start ms>|<login>|<model identity>`: the rolling sums read these. Bounded by KEPT_WINDOW_KEYS. */
   windows: Record<string, WindowCell>;
-  /** The oldest cells were dropped to stay within KEPT_WINDOW_KEYS: the longest window may be a floor. */
-  windowsTruncated: boolean;
+  /**
+   * The start of the newest bucket whose cells were dropped to stay within KEPT_WINDOW_KEYS (`undefined`: none were). A window
+   * whose edge is at or before it has lost calls: its figure is a floor, and only that window's.
+   */
+  windowsEvictedThrough: number | undefined;
   /** The login history this fold's calls were booked with, whole: ANY difference from the history now means it is read again. */
   attributedWith: string | undefined;
   canonicalBytes: number;
@@ -241,7 +244,8 @@ export type FoldSnapshot = Pick<
   | 'launchesWhy'
   | 'totals'
   | 'windows'
-  | 'windowsTruncated'
+  | 'windowsEvictedThrough'
+  | 'attributedWith'
   | 'turns'
   | 'firstAt'
   | 'lastAt'
@@ -265,7 +269,8 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     launchesWhy: fold.launchesWhy,
     totals: fold.totals,
     windows: fold.windows,
-    windowsTruncated: fold.windowsTruncated,
+    windowsEvictedThrough: fold.windowsEvictedThrough,
+    attributedWith: fold.attributedWith,
     turns: fold.turns,
     firstAt: fold.firstAt,
     lastAt: fold.lastAt,
@@ -292,7 +297,7 @@ export const emptyFold = (): FerretFold => ({
   hasUnnamedUsage: false,
   requests: {},
   windows: {},
-  windowsTruncated: false,
+  windowsEvictedThrough: undefined,
   attributedWith: undefined,
   canonicalBytes: 2,
   accountingOverflow: false,

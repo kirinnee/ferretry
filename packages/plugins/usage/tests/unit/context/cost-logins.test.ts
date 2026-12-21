@@ -124,7 +124,7 @@ describe('the rows by login', () => {
     const cost = buildLiveCost({
       ferrets: [ferret],
       spend: new Map([['lead', read(fold)]]),
-      windowsOf: () => ({ windows: fold.windows, truncated: false }),
+      windowsOf: () => ({ windows: fold.windows }),
       nowMs: nowAt(10 * MINUTE),
       mayRead: () => true,
     });
@@ -141,7 +141,7 @@ describe('the rows by login', () => {
     const cost = buildLiveCost({
       ferrets: [ferret],
       spend: new Map([['lead', read(fold)]]),
-      windowsOf: () => ({ windows: fold.windows, truncated: false }),
+      windowsOf: () => ({ windows: fold.windows }),
       nowMs: nowAt(10 * MINUTE),
       mayRead: () => true,
     });
