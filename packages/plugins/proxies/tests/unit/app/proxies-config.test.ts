@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   browserProxyAddress,
   editedProxiesText,
+  putSecret,
   readProxies,
   reasonOf,
-  fileSignIn,
+  removeSecret,
   secretNamesFor,
   writeProxies,
 } from '../../../app/lib/proxies-config.ts';
@@ -105,15 +106,12 @@ describe('secrets and small helpers', () => {
     expect(secretNamesFor('us-east-1')).toEqual({ user: 'PROXY_US_EAST_1_USER', pass: 'PROXY_US_EAST_1_PASS' });
   });
 
-  test('a sign-in goes to the daemon by proxy name, in one body, and nowhere else', async () => {
+  test('a value goes to the secret store by name, and a removal names it in the path', async () => {
     const { client, calls } = recordingClient(() => ({}));
-    await fileSignIn(client, 'us1', 'carol', 'v');
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({
-      route: 'POST /v1/proxies/:name/sign-in',
-      params: { name: 'us1' },
-      body: { username: 'carol', password: 'v' },
-    });
+    await putSecret(client, 'PROXY_US1_PASS', 'v');
+    await removeSecret(client, 'PROXY_US1_PASS');
+    expect(calls[0]).toMatchObject({ route: 'POST /v1/secrets', body: { name: 'PROXY_US1_PASS', value: 'v' } });
+    expect(calls[1]?.route).toBe('DELETE /v1/secrets/:name');
   });
 
   test('reasonOf says the error, or that the machine did not answer', () => {

@@ -5,7 +5,6 @@ import { proxiesRoutes } from './routes.ts';
 import { ForwarderHost } from './lib/forwarder-host.ts';
 import { machineProxyEnvironment, machineProxyLaunchPart } from './lib/launch-part.ts';
 import { ProxyResolver } from './lib/resolver.ts';
-import { ProxySignIns } from './lib/sign-ins.ts';
 
 /**
  * Proxies (daemon half): the pool and the machine switch from `proxies.yaml`, handed to other plugins through the port,
@@ -14,22 +13,14 @@ import { ProxySignIns } from './lib/sign-ins.ts';
  * nothing here ever acts on a file the owner has not confirmed.
  */
 export default implementDaemon(manifest, {
-  build: ({ kernel, needs }) => {
+  build: ({ kernel }) => {
     const fallback = ProxiesFileSchema.parse({});
     const file = (): ProxiesFile => (kernel.config.file(PROXIES_CONFIG) as ProxiesFile | undefined) ?? fallback;
     const proxies = new ProxyResolver(file, kernel.secrets);
     const forwarder = new ForwarderHost(proxies, kernel.state);
     kernel.lifecycle.onStop(() => forwarder.close());
-    const signIns = new ProxySignIns(() => file().pool, needs.vault, kernel.state, kernel.log);
-    // A file that never checked is damage, not an empty pool: nothing is taken back until some version is in effect (or the file is gone).
-    const sweep = (): void => {
-      const standing = kernel.config.fileState(PROXIES_CONFIG);
-      if (standing.inEffect || standing.state === 'absent') void signIns.sweep();
-    };
-    kernel.config.watch(PROXIES_CONFIG, sweep);
     return {
-      routes: proxiesRoutes(proxies, signIns, async draft => await needs.gate.audit(draft)),
-      beforeListen: async () => void sweep(),
+      routes: proxiesRoutes(proxies),
       provides: {
         proxies: {
           machine: () => proxies.machine(),

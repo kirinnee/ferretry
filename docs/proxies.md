@@ -141,23 +141,6 @@ enforcement; with TLS verified a hostile proxy sees `CONNECT host:443`, not the 
 
 A launch that needs the forwarder and cannot start it is **refused** ("required" launch part), never started around the proxy.
 
-## A proxy's sign-in
-
-The Proxy tab never writes a secret itself. Adding a proxy writes `proxies.yaml` first (the entry names `${secret:PROXY_<NAME>_USER}` and
-`…_PASS`), then hands the username and password to `POST /v1/proxies/:name/sign-in` (`secrets.configure`, a person's route, audited as
-`proxy.sign-in-filed` by proxy name only). The daemon files them with the Vault's **create-only** write, and only when:
-
-- **the proxy is in effect.** A new proxy is held for the owner, so a held add files nothing: the tab keeps the typed values in its boxes
-  (never sent, never stored), looks every few seconds, files them once the proxy is in effect and drops them when the hold is gone without it
-  (declined). Leave the page and they are dropped: nothing was stored.
-- **the name is free.** A secret the Vault already holds is never replaced; the answer is a sentence naming it, and what that call had filed is
-  taken back (only that).
-
-**Removing a proxy takes its sign-in back.** The daemon keeps the names it filed (`state/proxies/filed.json`, names only) and, at every start and
-every change of the file in effect, takes back each one no effective entry names. The effective file is read again at each delete, inside the one
-lane every filing and sweep runs on, so a proxy added back meanwhile keeps its secret; a delete that fails stays on the list and is tried at the
-next sweep. The Vault removes a name only while its own ledger says this plugin filed it, so a secret the owner set by hand is never deleted.
-
 ## Seeing it
 
 `fy proxies` (`GET /v1/proxies`, a person's read, `fleet.configure`) prints the switch and each proxy's address, whether it
