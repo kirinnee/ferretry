@@ -7,7 +7,7 @@
  * the last test if it is under {@link TEST_FRESH_MS} old, else ONE test shared by everyone asking at once, bounded at
  * {@link VERDICT_BOUND_MS}; whatever is still in the air when the answer is known is aborted.
  *
- * An act warms `offlineNow` before it acts; conditional keys then read `offlineCached` without I/O inside their key budget. The outage ledger is HISTORY (the daily line's words
+ * `offlineNow` is the ONLY thing an act asks, right before it acts. The outage ledger is HISTORY (the daily line's words
  * and the silence floor): it never allows or blocks an act. A test belongs to a GENERATION: once the test has been
  * answered, bounded or the feature disarmed, its generation is over and nothing it still holds can write.
  */
@@ -57,13 +57,6 @@ export class Connectivity {
   /** What an act asks right before it acts: is the internet DEFINITELY down? Anything else, unknown included, is no. */
   async offlineNow(): Promise<boolean> {
     return (await this.check()) === 'offline';
-  }
-
-  /** For a conditional key whose caller just warmed offlineNow: no probe may run within the key budget. */
-  offlineCached(): boolean {
-    return (
-      this.fresh !== undefined && this.ports.nowMs() - this.fresh.at < TEST_FRESH_MS && this.fresh.state === 'offline'
-    );
   }
 
   /** The verdict from a test at most 30 s old, else one test. */
@@ -124,7 +117,11 @@ export class Connectivity {
         settled = true;
         cancelBound();
         aborter.abort();
-        void this.record(state, live).then(() => resolve(live() ? state : 'unknown'));
+        // The ANSWER goes to everyone at once. The cache is set now; the ledger (history only) is written after, by nobody's wait.
+        const answer = live() ? state : 'unknown';
+        this.remember(state, live);
+        void this.ledger(state, live);
+        resolve(answer);
       };
       cancelBound = this.ports.after(VERDICT_BOUND_MS, () => {
         // The bound ends this test's generation: a later finish of its probes is of no account.
@@ -144,15 +141,27 @@ export class Connectivity {
     });
   }
 
-  /** The cache and the history, only while this test's generation is alive; the write itself re-checks inside the store's own chain. */
-  private async record(state: Online, live: () => boolean): Promise<void> {
-    if (!live()) return;
-    this.fresh = { at: this.ports.nowMs(), state };
-    if (state === 'unknown') return;
+  /** The cache, only while this test's generation is alive. */
+  private remember(state: Online, live: () => boolean): void {
+    if (live()) this.fresh = { at: this.ports.nowMs(), state };
+  }
+
+  /**
+   * The history, only while this test's generation is alive; the write re-checks inside the store's own chain. NOTHING awaits it: a
+   * stalled store holds no caller and no single flight. After {@link VERDICT_BOUND_MS} the write is given up (a late run of its
+   * transform changes nothing) and said so.
+   */
+  private async ledger(state: Online, live: () => boolean): Promise<void> {
+    if (!live() || state === 'unknown') return;
     let changed = false;
+    let given = false;
+    const cancel = this.ports.after(VERDICT_BOUND_MS, () => {
+      given = true;
+      this.ports.journal('warden.outage_not_stored', { state });
+    });
     try {
       await this.ports.store.update(outages => {
-        if (!live()) return outages;
+        if (given || !live()) return outages;
         const next =
           state === 'offline' ? beginOutage(outages, this.ports.nowMs()) : endOutage(outages, this.ports.nowMs());
         changed = next !== outages;
@@ -160,7 +169,9 @@ export class Connectivity {
       });
       if (changed) this.ports.journal(state === 'offline' ? 'warden.outage_began' : 'warden.outage_ended', {});
     } catch {
-      this.ports.journal('warden.outage_not_stored', { state });
+      if (!given) this.ports.journal('warden.outage_not_stored', { state });
+    } finally {
+      cancel();
     }
   }
 }
@@ -172,7 +183,6 @@ export class Connectivity {
 export interface OutageGate {
   /** Both hosts definitely failing, by a test at most 30 s old. Anything else (one reply, a timeout, unclear, an unreadable store) is no. */
   offlineNow(): Promise<boolean>;
-  offlineCached?(): boolean;
   /** When the last outage ended (epoch ms), or nothing. */
   silenceFloor(): Promise<number | undefined>;
 }

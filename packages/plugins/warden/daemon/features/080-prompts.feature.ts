@@ -1,3 +1,4 @@
+import { OfflineCache } from '../lib/offline-cache.ts';
 import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
 import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
@@ -60,8 +61,12 @@ function register({
   // ── dialog watch: a ferret parked on a harness screen nothing pre-answered is told to the owner ONCE per episode ───
   // Not a flag and not a sweep step: a rule over the dialog Ferrets already recorded (`dialog-watch.ts`).
   // A screen a rule knows how to leave is left in the same look, before the owner is told of anything (`dialog-clear.ts`).
-  const offlineCached = () => late.outage?.offlineCached?.() === true;
-  const offlineNow = async () => (await late.outage?.offlineNow().catch(() => false)) ?? false;
+  const connectivity = new OfflineCache({
+    offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
+    nowMs,
+  });
+  const offlineCached = () => connectivity.offlineCached();
+  const offlineNow = async () => await connectivity.offlineNow();
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
   const screenStateOf = ferretScreenState(ferrets, {
@@ -89,10 +94,11 @@ function register({
     memory: new StateMachineMembers(kernel.state, 'warden:mechanical-prompts'),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
   });
-  const newDialogClear = (ref: string): WardenDialogClear =>
+  const newDialogClear = (ref: string, armed?: () => boolean): WardenDialogClear =>
     new WardenDialogClear({
       offlineNow,
       offlineCached,
+      ...(armed === undefined ? {} : { armed }),
       rules: dialogRules.rules,
       builtIn: dialogRules.isBuiltIn,
       screenState: screenStateOf,
