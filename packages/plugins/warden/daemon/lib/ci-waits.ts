@@ -140,8 +140,6 @@ export interface CiWait {
   readonly key: string;
   readonly runMs: number;
   readonly usualMs: number;
-  /** When GitHub says the hung run started: the run a report names (a re-run of the check is another run). */
-  readonly start?: string;
 }
 
 /**
@@ -182,7 +180,6 @@ export function waitsOf(
           key: key('hung'),
           runMs: ran,
           usualMs: usual,
-          start: check.start,
         });
     } else if (check.status === 'queued') {
       // A queued check GitHub gave no creation time has no wait to measure.

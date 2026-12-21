@@ -101,7 +101,6 @@ describe('a check that waits (by the clock of GitHub only)', () => {
         key: `hung|o/r#7|${SHA}|integration`,
         runMs: 20 * MIN,
         usualMs: 10 * MIN,
-        start: at(0),
       },
     ]);
   });

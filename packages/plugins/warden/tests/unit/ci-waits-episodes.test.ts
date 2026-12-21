@@ -520,3 +520,76 @@ describe('the last re-read also checks the base, the recipient and the holder (r
     should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
   });
 });
+
+describe('a lead report is built again, whole, before it is sent, and anything changed sends nothing (the class)', () => {
+  const BASE_SHA = 'b'.repeat(40);
+
+  it('should not tell a conflict when the stopped builder was moved under another lead during the look', async () => {
+    const m = machine();
+    m.stop('worker');
+    m.state.fleet.push(view('other-lead', 'chief'));
+    m.state.duringLook = () => {
+      m.state.fleet = m.state.fleet.map(each =>
+        each.config.id === 'worker' ? { ...each, config: { ...each.config, parent: 'other-lead' } } : each,
+      ) as WardenSessionView[];
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(CONFLICT))).equal(0);
+  });
+
+  it('should not report a hung check after its pull request was retargeted to another base during the look', async () => {
+    const m = machine();
+    m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': samples(10 * MIN) }, told: [] });
+    m.state.reads = {
+      'pr:7': {
+        kind: 'read',
+        sha: SHA,
+        checks: [check('integration', 'running', { start: clock(0).start, live: true }), clock(25 * MIN)],
+      },
+    };
+    m.state.duringLook = () => {
+      m.state.pulls = [{ ...pull(7), base: 'release/2' }];
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
+  });
+
+  it('should not report a broken base when its failing check was re-run on the same base head during the look', async () => {
+    const m = machine();
+    m.state.pulls = [7, 8, 9].map(id => pull(id));
+    const failedPr: CiRunsRead = { kind: 'read', sha: SHA, checks: [check('unit', 'failed')] };
+    const onBase = (runId: number): CiRunsRead => ({
+      kind: 'read',
+      sha: BASE_SHA,
+      checks: [check('unit', 'failed', { runId, end: clock(runId * MIN).end })],
+    });
+    // The look reads run 1 on the base; every later read (the one just before the send) sees run 2.
+    let baseReads = 0;
+    m.state.reads = { 'pr:7': failedPr, 'pr:8': failedPr, 'pr:9': failedPr };
+    Object.defineProperty(m.state.reads, 'branch:main', {
+      enumerable: true,
+      get: () => {
+        baseReads += 1;
+        return onBase(baseReads === 1 ? 1 : 2);
+      },
+    });
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+  });
+
+  it('should still tell, once, a report nothing changed under (the control)', async () => {
+    const m = machine();
+    m.stop('worker');
+
+    await m.look();
+    await m.look();
+
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['boss']);
+  });
+});
