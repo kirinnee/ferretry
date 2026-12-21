@@ -320,11 +320,11 @@ const asksToRun = (text: string): boolean => {
 
 /**
  * What a ban covers: "Never use curl", "do not fetch https://…" bans the rest of that sentence, up to a turn like ", but"
- * or ", instead". "Without …" is an introductory phrase: it covers only itself, up to the comma, so the request that
+ * or ", instead", or a coordinated request with its own verb (", and visit https://…"). "Without …" is an introductory phrase: it covers only itself, up to the comma, so the request that
  * follows ("Without signing in, visit https://…") is still read.
  */
 const NEGATED_SPAN =
-  /\b(?:never|do not|don['’]t|must not|should not|shouldn['’]t|cannot|can['’]t|avoid)\b(?:(?!,\s*(?:but|instead|then|otherwise)\b)[^.\n;])*|\bwithout\b[^.,:\n;]*/giu;
+  /\b(?:never|do not|don['’]t|must not|should not|shouldn['’]t|cannot|can['’]t|avoid)\b(?:(?!,\s*(?:(?:but|instead|then|otherwise)\b|and\s+(?:then\s+)?(?:please\s+)?(?:visit|fetch|download|browse|open|request|call|post|get|read|load|pull|clone|scrape|use|run)\b))[^.\n;])*|\bwithout\b[^.,:\n;]*/giu;
 
 const asksForWeb = (text: string): boolean => {
   const asked = text.replace(NEGATED_SPAN, '');

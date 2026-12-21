@@ -145,8 +145,24 @@ describe('the MCP Registry row in "Add a registry"', () => {
     await settle();
     expect(q('[data-will-install-loading]')?.textContent).toContain('Reading what it offers');
     expect(q('[data-will-install-kind="MCP server"]')).not.toBeNull();
+    // Add waits for the first look: a person never adds a list whose names they have not been shown
     expect(q('[data-add-list-add]')).not.toBeNull();
+    expect((q('[data-add-list-add]') as HTMLButtonElement).disabled).toBe(true);
+    await click('[data-add-list-add]');
+    expect(c.calls).not.toContain('PUT /v1/registry-mcp/added');
     await view.unmount();
+  });
+
+  test('Add opens once the first look shows names, and also once it shows it is unavailable', async () => {
+    for (const unavailable of [false, true]) {
+      const c = client({ added: false, state: 'off', rows: 0 });
+      if (unavailable) c.box.failOffers = true;
+      const view = await mount(<McpRegistryRow client={c} />);
+      await settle();
+      expect((q('[data-add-list-add]') as HTMLButtonElement).disabled).toBe(false);
+      await view.unmount();
+      document.body.replaceChildren();
+    }
   });
 
   test('asks what it offers only while it is off, and only once', async () => {

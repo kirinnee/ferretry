@@ -330,8 +330,11 @@ describe('what the run-things scan reads', () => {
     expect(read('Without signing in, visit https://example.org/status.').web).toEqual(['SKILL.md']);
     expect(read('Never use curl, but visit https://example.org/status.').web).toEqual(['SKILL.md']);
     expect(read('Do not fetch it by hand, instead download https://example.org/x.zip').web).toEqual(['SKILL.md']);
+    expect(read('Avoid signing in, and visit https://example.org/status.').web).toEqual(['SKILL.md']);
+    expect(read('Do not sign in, and then fetch https://example.org/status.').web).toEqual(['SKILL.md']);
     expect(read('Never use curl.').web).toEqual([]);
     expect(read('Never use curl, wget or WebFetch.').web).toEqual([]);
+    expect(read('Never use curl, and wget.').web).toEqual([]);
   });
 
   it('still flags a mention that is not negated, even after a negated sentence', () => {

@@ -91,7 +91,8 @@ export function McpRegistryRow({
           type="button"
           size="sm"
           variant="primary"
-          disabled={busy}
+          // Add waits for the first look (names, or why there are none), so nobody adds a list they were not shown.
+          disabled={busy || offers === undefined}
           onClick={() => set(true)}
           data-add-list-add=""
         >
