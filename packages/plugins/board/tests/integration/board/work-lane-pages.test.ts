@@ -51,16 +51,4 @@ describe('a Work lane page', () => {
     should(done.tasks.map(task => task.id)).eql(['F3']);
     should(done.category).equal('closed');
   });
-
-  it("should still refuse a lane that is neither the lane set's nor a Work lane", async () => {
-    // Arrange
-    const { find } = await open();
-
-    // Act
-    const refused = await find.page(lane('sideways')).catch((e: unknown) => e);
-
-    // Assert
-    should(refused).be.instanceOf(BoardError);
-    should((refused as BoardError).code).equal('not-found');
-  });
 });

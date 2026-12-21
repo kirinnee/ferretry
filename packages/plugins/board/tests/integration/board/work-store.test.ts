@@ -96,20 +96,6 @@ describe('a Work task on board.sqlite', () => {
     // Assert
     should(rows.ok && rows.value.map(row => row.id)).deepEqual(['F1']);
   });
-
-  it('should leave a task from before the block’s lane and body alone', async () => {
-    // Arrange
-    const rig = await open();
-
-    // Act
-    await rig.store.write('F1' as TaskId, async () => ({ task: boardTask({ laneId: 'plan' }), result: null }));
-    const back = await rig.store.get('F1' as TaskId);
-
-    // Assert
-    should(await indexed(rig, 'F1')).deepEqual({ stage: null, topic: null, lane: 'plan', category: 'active' });
-    should(back?.work).equal(undefined);
-    should(back?.laneId).equal('plan');
-  });
 });
 
 describe('the appended columns on a file that already holds tasks', () => {

@@ -46,7 +46,7 @@ const NOW_MS = Date.parse('2026-12-10T12:00:00.000Z');
 const FIRST = 'first-saved-secret-0123456789';
 const SECOND = 'second-saved-secret-9876543210';
 const TYPED = 'typedword4821';
-const noBoard = { snapshot: async () => ({ cards: [], laneSets: new Map() }) };
+const noBoard = { snapshot: async () => ({ cards: [] }) };
 const SCHEMA_CLOCK = { now: () => '2026-01-01T00:00:00.000Z' } as unknown as Clock;
 const clock = {
   now: () => '2030-01-01T00:00:00.000Z',

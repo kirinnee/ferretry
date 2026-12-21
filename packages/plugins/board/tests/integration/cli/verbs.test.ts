@@ -125,7 +125,7 @@ describe('fy task new', () => {
   });
 });
 
-describe('fy task show, move and progress', () => {
+describe('fy task show and progress', () => {
   it('should show one card in full', async () => {
     const result = await run('task show', {
       args: ['&F7'],
@@ -145,16 +145,6 @@ describe('fy task show, move and progress', () => {
     should(result.out)
       .match(/revision:/u)
       .and.match(/task patch F7 --file/u);
-  });
-
-  it('should move a card to a lane by name', async () => {
-    const result = await run('task move', {
-      args: ['F7', 'Implement'],
-      options: { reason: 'started' },
-      answers: { ...STANDARD, 'GET /v1/board/tasks/:taskId': TASK, 'POST /v1/board/tasks/:taskId': TASK },
-    });
-    should(result.code).equal(0);
-    should(written(result)).containEql({ action: 'move', to: 'implement' });
   });
 
   it('should write the progress as ONE edit with only the parts named (card progress replaces the status writer)', async () => {
@@ -272,20 +262,8 @@ describe('fy task merge-gate', () => {
   });
 });
 
-describe('fy board lanes, workflow and status', () => {
+describe('fy board status', () => {
   const lanes = { ...STANDARD, 'GET /v1/board/projects/:projectId/lanes': project() };
-
-  it('should show the project’s lanes', async () => {
-    const result = await run('board lanes show', { answers: lanes });
-    should(result.code).equal(0);
-    should(result.out).match(/Ferretry lanes, version 3/u);
-  });
-
-  it('should show the workflow', async () => {
-    const result = await run('board workflow show', { answers: lanes });
-    should(result.code).equal(0);
-    should(result.out).match(/workflow/u);
-  });
 
   it('should say whether the board is on, and who set it', async () => {
     const result = await run('board status', {

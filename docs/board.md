@@ -138,7 +138,7 @@ tracking items. An older daemon without the route answers 404; the CLI says to r
 - A **board** is one registered project, or the machine-wide **Unfiled** board for work outside any git repository.
 - A **task** is one piece of work. Its id is `<B|F|I|C><n>`, the prefix set by its kind (bug, feature, infra,
   chore). Ids come from one machine-wide counter and are never reused.
-- A **lane** is a column of a board. Lanes are arbitrary names, each in one of six fixed categories.
+- A **lane** is a column of a board: nine fixed lanes (New, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked), each derived from the task's stage and each in one of five categories.
 - Only the daemon and the CLI write tasks. The types live in `packages/protocol/src/lib/board*.ts`, the rules in
   `packages/daemon/src/lib/board/`.
 

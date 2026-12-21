@@ -303,9 +303,9 @@ describe('counts', () => {
     const third = await counts.counts({ state: 'open', project: PROJECT });
 
     // Assert
-    should(first.lanes[PROJECT]).eql({ plan: 7, todo: 1 });
+    should(first.lanes[PROJECT]).eql({ spec: 7, new: 1 });
     // A write moves the version: the answer is made again at once, not 30 s later.
-    should(second.lanes[PROJECT]).eql({ plan: 8, todo: 1 });
+    should(second.lanes[PROJECT]).eql({ spec: 8, new: 1 });
     should(second.version).be.above(first.version);
     should(third).equal(second); // no write since: the same answer inside the window
   });

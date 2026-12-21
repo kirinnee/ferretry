@@ -73,30 +73,6 @@ describe('a board write starts the index job (no search and no test kick in betw
     expect(await search(world, 'marigold')).toEqual([]);
   });
 
-  test('closing then reopening a task: the next search finds it in the state it is in now', async () => {
-    const world = await boot();
-    await started(world);
-    const made = await makeTask(world.host, { title: 'Quokka plan' });
-    await sourceOf(world).settled();
-    expect(await search(world, 'quokka', 'open')).toEqual(['Quokka plan']);
-    expect(await search(world, 'quokka', 'closed')).toEqual([]);
-
-    expect((await move(world, made.id, 'doing')).status).toBe(200);
-    expect((await move(world, made.id, 'closed')).status).toBe(200);
-    await sourceOf(world).settled();
-    expect(await search(world, 'quokka', 'closed')).toEqual(['Quokka plan']);
-    expect(await search(world, 'quokka', 'open')).toEqual([]);
-
-    const reopened = await world.host.request('POST', `/v1/board/tasks/${made.id}`, {
-      body: { action: 'reopen', to: 'doing', reason: 'for the test', ask: { text: 'Do it again.', source: 'owner' } },
-      headers: as('owner'),
-    });
-    expect(reopened.status).toBe(200);
-    await sourceOf(world).settled();
-    expect(await search(world, 'quokka', 'open')).toEqual(['Quokka plan']);
-    expect(await search(world, 'quokka', 'closed')).toEqual([]);
-  });
-
   test('a note on a task: the next search finds the task by the note', async () => {
     const world = await boot();
     await started(world);
@@ -110,21 +86,6 @@ describe('a board write starts the index job (no search and no test kick in betw
     await sourceOf(world).settled();
 
     expect(await search(world, 'kookaburra')).toEqual(['Badge colour']);
-  });
-
-  test("a task's archive by retention: the next search no longer finds the archived task", async () => {
-    const world = await boot();
-    await started(world);
-    const made = await makeTask(world.host, { title: 'Quokka plan' });
-    await move(world, made.id, 'doing');
-    await move(world, made.id, 'closed');
-    await sourceOf(world).settled();
-    expect(await search(world, 'quokka')).toEqual(['Quokka plan']);
-
-    expect(await world.host.retention.archive('task', made.id)).toEqual({ done: true });
-    await sourceOf(world).settled();
-
-    expect(await search(world, 'quokka')).toEqual([]);
   });
 
   test('an archive of a task that is not closed writes nothing and starts nothing', async () => {

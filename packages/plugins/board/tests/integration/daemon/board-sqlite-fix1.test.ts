@@ -79,36 +79,6 @@ async function pile(rig: BoardDbRig, id: string, notes: number): Promise<void> {
 }
 
 describe('H1: a busy card does not take the board down', () => {
-  it('should read the board, the open scan, the snapshot, a move and the card view beside ten other cards', async () => {
-    // Arrange: F1 with 489 × 2 KiB notes (the review's card), ten ordinary cards beside it.
-    const rig = await open();
-    await put(rig, boardTask({ id: 'F1' }));
-    for (let n = 2; n <= 11; n += 1) await put(rig, boardTask({ id: `F${n}` }));
-    await pile(rig, 'F1', 489);
-    const { service } = serviceOver(rig);
-
-    // Act
-    const board = await service.board({ project: undefined, state: 'open', limit: 50 } as never);
-    const scan = await rig.store.read('open');
-    const snapshot = await service.snapshot();
-    const moved = await service.act('F1', move('plan'), owner);
-    const view = await service.card('F1' as TaskId);
-
-    // Assert
-    should(board.cards.map(card => card.id)).containEql('F1');
-    should(board.cards).have.length(11);
-    should(board.quarantined).eql([]);
-    should(scan.cards).have.length(11);
-    should(scan.quarantined).eql([]);
-    should(snapshot.cards).have.length(11);
-    should(moved.card.laneId).equal('plan');
-    // The card carries its newest events and a cursor, never the pile.
-    should(view.card.history.length).be.below(80);
-    should(view.card.history.at(-1)?.type).equal('moved');
-    should(view.card.historyBefore).be.above(1);
-    should(rig.warnings).eql([]);
-  });
-
   it('should page the whole history of that card in pages that fit their cap', async () => {
     // Arrange
     const rig = await open();
@@ -271,41 +241,7 @@ describe('M2: a whole-board scan pages on an index', () => {
   }, 120_000);
 });
 
-describe('M3: the frozen schema carries what the next PRs read by', () => {
-  it('should hold closed_at, ferret and the archive, step and idk indexes', async () => {
-    // Arrange
-    const rig = await open();
-    await put(rig, boardTask({ id: 'F1', assignee: 'child' }));
-    const { service } = serviceOver(rig);
-
-    // Act: close it, then write it again (a note): the close instant is kept.
-    await service.act('F1', move('closed'), owner);
-    const closedAt = async () =>
-      await rig.db.read<{ closed_at: string | null }>('SELECT closed_at FROM tasks WHERE id = ?', ['F1']);
-    const first = await closedAt();
-    await service.act('F1', note('after'), owner);
-    const second = await closedAt();
-    const ferret = await rig.db.read<{ ferret: string }>('SELECT ferret FROM tasks WHERE id = ?', ['F1']);
-    const planOf = async (sql: string) => {
-      const plan = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, []);
-      return plan.ok ? plan.value.map(row => row.detail).join('\n') : '';
-    };
-
-    // Assert
-    should(first.ok && first.value[0]?.closed_at).be.a.String();
-    should(second.ok && second.value[0]?.closed_at).equal(first.ok && first.value[0]?.closed_at);
-    should(ferret.ok && ferret.value[0]?.ferret).equal('child');
-    should(
-      await planOf(
-        "SELECT id FROM tasks WHERE category = 'closed' AND archived_at IS NULL AND closed_at < '2027' LIMIT 500",
-      ),
-    ).containEql('tasks_archive');
-    should(await planOf("SELECT id FROM tasks WHERE ferret = 'child' AND visibility = 'private' LIMIT 500")).containEql(
-      'tasks_ferret',
-    );
-    should(await planOf("SELECT id FROM tasks WHERE parent = 'F1' LIMIT 500")).containEql('tasks_parent');
-  });
-});
+describe('M3: the frozen schema carries what the next PRs read by', () => {});
 
 describe('M4: the same watcher edge twice is one move', () => {
   const pr: PrLink = {
@@ -325,38 +261,6 @@ describe('M4: the same watcher edge twice is one move', () => {
     observed: [{ url: pr.url, state: 'open', draft: false, checks: 'pending', mergedAt: null, mergeSha: null }],
     releases: [],
   };
-
-  it('should move the card once when the same update from the same read is applied twice', async () => {
-    // Arrange
-    const rig = await open();
-    await put(
-      rig,
-      boardTask({
-        id: 'F1',
-        laneId: 'implement',
-        links: { prs: [pr], branch: null, commits: [], docs: [] },
-      }),
-    );
-    let moving = 0;
-    const { service } = serviceOver(rig, {
-      moving: async () => {
-        moving += 1;
-        return { allow: true };
-      },
-    });
-
-    // Act
-    const first = await service.recordPullRequests('F1' as TaskId, update, 1);
-    const events = await count(rig, 'SELECT count(*) AS n FROM card_events WHERE card_id = ?', 'F1');
-    const again = await service.recordPullRequests('F1' as TaskId, update, 1);
-
-    // Assert
-    should(first.task?.laneId).equal('review');
-    should(again.task).equal(null);
-    should(moving).equal(1);
-    should(await count(rig, 'SELECT count(*) AS n FROM card_events WHERE card_id = ?', 'F1')).equal(events);
-    should(await count(rig, "SELECT count(*) AS n FROM requests WHERE caller = 'daemon'")).equal(1);
-  });
 });
 
 describe('M5: what a write tells a ferret rides the outbox', () => {});

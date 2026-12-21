@@ -371,19 +371,4 @@ describe('the existing drop on a Work task', () => {
     should([stored.stage, stored.lane, stored.category, stored.dropped]).deepEqual(['dropped', 'done', 'closed', 1]);
     should(listed.tasks.map(task => [task.id, task.lane, task.work?.stage])).deepEqual([['F2', 'done', 'dropped']]);
   });
-
-  it('should refuse to move or reopen a Work task by lane, since its lane follows its stage', async () => {
-    // Arrange
-    const { service, seed } = await open();
-    await seed(workTask({ stage: 'work' }, { id: 'F2', owner: 'lead' }));
-
-    // Act
-    const moved = service.act('F2', act({ action: 'move', to: 'review' }), owner);
-
-    // Assert
-    await moved.then(
-      () => should.fail(undefined, undefined, 'a Work task was moved by lane'),
-      (error: unknown) => should((error as BoardError).message).containEql('lane follows its stage'),
-    );
-  });
 });

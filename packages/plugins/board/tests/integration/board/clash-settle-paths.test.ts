@@ -88,20 +88,15 @@ describe('a REFILE settles the clash queue (r7-opus #1)', () => {
     await service.act(id, act({ action: 'file', path: 'x.ts' }), owner);
   };
 
-  it.each([true, false])('should queue a task refiled INTO the clashing project (same lane: %p)', async sameLane => {
+  it('should queue a task refiled INTO the clashing project', async () => {
     const world = await open();
     await world.seed(boardTask({ id: 'F101' }));
     await world.seed(boardTask({ id: 'F103', projectId: OTHER_PROJECT as never }));
     await claimsX(world.service, 'F101', PR41);
     await claimsX(world.service, 'F103', PR42);
     should(await gate(world.service, PR42)).eql([]);
-    const { laneId } = (await world.rig.store.get('F103' as TaskId)) as Task;
 
-    await world.service.act(
-      'F103',
-      act({ action: 'refile', projectId: PROJECT, ...(sameLane ? { laneId } : {}), reason: 'wrong board' }),
-      owner,
-    );
+    await world.service.act('F103', act({ action: 'refile', projectId: PROJECT, reason: 'wrong board' }), owner);
 
     await expectWaiting(world, PR42, 'F103', 'F101');
     await expectWaivable(world, PR42, 'F103', 'F101');
@@ -198,37 +193,6 @@ describe('a task BORN with claims settles the clash queue (r7-opus2 #1)', () => 
 });
 
 describe('an ARCHIVE', () => {
-  it('should change nothing the gate reads when a closed helper is archived (so a closed task needs no settle)', async () => {
-    const world = await open();
-    await world.seed(boardTask({ id: 'F101' }));
-    await world.seed(boardTask({ id: 'F103' }));
-    await world.service.act('F101', act({ action: 'link', pr: PR41 }), owner);
-    await world.service.act('F101', act({ action: 'file', path: 'y.ts' }), owner);
-    await world.service.act('F103', act({ action: 'link', pr: PR42 }), owner);
-    const helper = await world.service.create(
-      CardCreateRequestSchema.parse({
-        kind: 'feature',
-        title: 'helper',
-        ask: { text: 'help', source: 'owner' },
-        parent: { id: 'F101' },
-        assignee: 'lead',
-        projectId: PROJECT,
-        files: ['x.ts'],
-      }),
-      owner,
-    );
-    await world.service.act('F103', act({ action: 'file', path: 'x.ts' }), owner);
-    await world.service.act(helper.card.id as TaskId, act({ action: 'move', to: 'closed', reason: 'done' }), owner);
-    await expectWaiting(world, PR42, 'F103', 'F101');
-
-    should(
-      await new SqliteRetentionStore(world.rig.db).archiveCard({ id: helper.card.id, at: '2026-12-02T00:00:00.000Z' }),
-    ).equal('archived');
-
-    // The closed helper still counts while its lead's PR is open, archived or not: the gate and the stored row still agree.
-    await expectWaiting(world, PR42, 'F103', 'F101');
-  });
-
   it('should settle after a ferret change moved steps, and not after none', async () => {
     const world = await open();
     let settled = 0;

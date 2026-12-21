@@ -35,7 +35,7 @@ const DAY_MS = 86_400_000;
 const iso = (daysAgo: number): string => new Date(NOW_MS - daysAgo * DAY_MS).toISOString();
 const query = (q: string, rest: Record<string, unknown> = {}) => WorkSearchQuerySchema.parse({ q, ...rest });
 const idNumber = (ref: string): number => Number(ref.slice(1));
-const noBoard = { snapshot: async () => ({ cards: [], laneSets: new Map() }) };
+const noBoard = { snapshot: async () => ({ cards: [] }) };
 
 /** A board in memory, with its tasks written the way the store writes them (the triggers keep `tasks_fts` current). */
 const boardDb = (): Database => {

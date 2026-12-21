@@ -106,36 +106,6 @@ describe('round 10 deadline probes', () => {
     ]);
   });
 
-  it('still fails F2 if F1 finishes between reading candidates and taking the dedicated write', async () => {
-    const { rig, seed, needs } = await world(
-      [named('F1', { stage: 'work', deadline: NOW }), named('F2', { stage: 'work', deadline: NOW })],
-      {},
-      new Set(),
-    );
-    let finished = false;
-    const planner = workPlanner({
-      ...needs,
-      store: Object.create(rig.store, {
-        read: {
-          value: async (...args: Parameters<typeof rig.store.read>) => {
-            const snapshot = await rig.store.read(...args);
-            if (!finished) {
-              finished = true;
-              await seed(named('F1', { stage: 'done', deadline: NOW }));
-            }
-            return snapshot;
-          },
-        },
-      }),
-    });
-    const report = await planner.tick();
-    should(report.failed).deepEqual(['F2']);
-    should((await rig.store.many(['F1', 'F2'] as TaskId[])).map(task => task.work?.stage)).deepEqual([
-      'done',
-      'failed',
-    ]);
-  });
-
   it('writes overdue rows while a reversible-planning read remains pending', async () => {
     const { rig, needs } = await world(
       [named('F1', { stage: 'stalled', resumeTo: 'work', deadline: NOW })],

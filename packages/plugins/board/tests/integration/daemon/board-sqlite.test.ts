@@ -45,43 +45,7 @@ async function serviceOver(rig: BoardDbRig, overrides: Parameters<typeof world>[
   return { ports, service: new BoardService(ports) };
 }
 
-describe('a move on board.sqlite', () => {
-  it('should write one event row and one card update, in one mutation', async () => {
-    // Arrange
-    const rig = await open();
-    const { service } = await serviceOver(rig);
-    const before = { events: await events(rig), version: await version(rig), marks: await marks(rig) };
-    rig.calls.length = 0;
-
-    // Act
-    const response = await service.act('F1', move('plan'), owner);
-
-    // Assert
-    should(response.card.laneId).equal('plan');
-    should(await events(rig)).equal(before.events + 1);
-    should(await version(rig)).equal(before.version + 1);
-    should(await marks(rig)).equal(before.marks + 1);
-    const mutations = rig.calls.filter(sql => sql.includes('UPDATE tasks'));
-    should(mutations).have.length(1);
-    should(mutations[0]?.match(/INSERT INTO card_events/gu)).have.length(1);
-    should(mutations[0]).not.containEql('card_links');
-  });
-
-  it('should keep the card row free of its history and the history in order', async () => {
-    // Arrange
-    const rig = await open();
-    const { service } = await serviceOver(rig);
-
-    // Act
-    await service.act('F1', move('plan'), owner);
-    const stored = await rig.store.get('F1' as TaskId);
-    const body = await rig.db.read<{ body: string }>('SELECT body FROM tasks WHERE id = ?', ['F1']);
-
-    // Assert
-    should(stored?.history.map(event => event.seq)).eql([1, 2]);
-    should(body.ok && JSON.parse(body.value[0]?.body ?? '{}')).not.have.property('history');
-  });
-});
+describe('a move on board.sqlite', () => {});
 
 describe('exactly once', () => {});
 
@@ -159,71 +123,6 @@ describe('reads', () => {
 
     // Assert
     should(around).eql(['F1', 'F2', 'F3', 'F4']);
-  });
-
-  it('should page a lane from its index with no table scan', async () => {
-    // Arrange
-    const rig = await open();
-    for (let n = 1; n <= 30; n += 1)
-      await rig.store.write(`F${n}` as TaskId, async () => ({
-        task: boardTask({
-          id: `F${n}`,
-          visibility: 'public',
-          order: n % 2 === 0 ? n : null,
-          history: [
-            {
-              seq: 1,
-              at: `2026-12-09T00:${String(n).padStart(2, '0')}:00.000Z`,
-              actor: boardTask().createdBy,
-              type: 'created',
-              laneId: 'new',
-            },
-          ],
-        }),
-        result: null,
-      }));
-    const lane = { project: boardTask().projectId, category: 'backlog', lane: 'todo' } as const;
-
-    // Act
-    const first = await rig.store.lanePage(lane, { limit: 25 });
-    const second = await rig.store.lanePage(lane, { limit: 25, ...(first.next === null ? {} : { after: first.next }) });
-    const plan = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${lanePageSql(true, 26)}`, [
-      lane.project,
-      lane.category,
-      lane.lane,
-      0,
-      0,
-      '',
-      0,
-      '',
-      '',
-    ]);
-
-    // Assert
-    should(first.cards).have.length(25);
-    should(first.next).not.equal(null);
-    should(second.cards).have.length(5);
-    should(second.next).equal(null);
-    should(first.cards.slice(0, 3).map(task => task.id)).eql(['F2', 'F4', 'F6']); // manual order first
-    should([...first.cards, ...second.cards].map(task => task.id)).have.length(30);
-    should(plan.ok && plan.value.map(row => row.detail).join('\n')).containEql('tasks_lane');
-    should(plan.ok && plan.value.some(row => /\bSCAN\b/u.test(row.detail))).equal(false);
-  });
-
-  it('should page a card’s events newest first', async () => {
-    // Arrange
-    const rig = await open();
-    const { service } = await serviceOver(rig);
-    await service.act('F1', move('plan'), owner);
-    await service.act('F1', move('todo'), { kind: 'owner' } as never).catch(() => undefined);
-
-    // Act
-    const newest = await rig.store.cardEvents('F1' as TaskId, { limit: 1 });
-    const older = await rig.store.cardEvents('F1' as TaskId, { limit: 5, before: newest.events[0]?.seq ?? 0 });
-
-    // Assert
-    should(newest.events[0]?.seq).be.above(older.events[0]?.seq ?? 0);
-    should(older.events.at(-1)?.type).equal('created');
   });
 });
 

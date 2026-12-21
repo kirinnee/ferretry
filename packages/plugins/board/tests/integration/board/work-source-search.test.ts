@@ -4,7 +4,7 @@ import type { TaskHit } from '../../../daemon/adapters/store/task-search.ts';
 import { type BoardSearch, BoardWorkSource } from '../../../daemon/adapters/work-source.ts';
 import { boardTask } from '../../support/board.ts';
 
-const noBoard = { snapshot: async () => ({ cards: [], laneSets: new Map() }) };
+const noBoard = { snapshot: async () => ({ cards: [] }) };
 
 const row = (over: Partial<TaskHit> = {}): TaskHit => ({
   relevance: 3,
@@ -75,7 +75,7 @@ describe('Board as an indexed work source', () => {
   it('should carry what the index says of itself: building, with nothing read and nothing hydrated', async () => {
     const { source, calls } = searching([], { rows: [], more: false, partial: true, building: true } as never);
     expect(await source.search?.(ask)).toEqual({ works: [], more: false, partial: true, building: true });
-    expect(calls).toEqual(['find one', 'laneSets ']);
+    expect(calls).toEqual(['find one']);
   });
 
   it('should answer the candidates of a search, best first, from the rows the index read: nothing is hydrated', async () => {
@@ -84,7 +84,7 @@ describe('Board as an indexed work source', () => {
     expect(answer?.works.map(ranked => ranked.work.key)).toEqual(['card:F1', 'card:F2']);
     expect(answer?.works.map(ranked => ranked.relevance)).toEqual([3, 3]);
     expect(answer).toMatchObject({ more: false, partial: false });
-    expect(calls).toEqual(['find one', 'laneSets p1']);
+    expect(calls).toEqual(['find one']);
   });
 
   it('should carry the index’s "more" and "partial", and every filter, to the store', async () => {
@@ -120,7 +120,7 @@ describe('a task the index found, as work', () => {
 
   it('should list the board as before for the related check', async () => {
     const task = boardTask({ id: 'F1', title: 'one' });
-    const source = new BoardWorkSource({ snapshot: async () => ({ cards: [task], laneSets: new Map() }) });
+    const source = new BoardWorkSource({ snapshot: async () => ({ cards: [task] }) });
     expect((await source.list()).map(work => work.key)).toEqual(['card:F1']);
   });
 });

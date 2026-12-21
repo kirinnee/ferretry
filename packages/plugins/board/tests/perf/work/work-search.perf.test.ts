@@ -134,7 +134,7 @@ beforeAll(async () => {
     sources: [
       asksSource(askPort),
       new BoardWorkSource(
-        { snapshot: async () => ({ cards: [], laneSets: new Map() }) },
+        { snapshot: async () => ({ cards: [] }) },
         {
           find: async request => await taskSearch.find(request),
           excerpts: async (ids, q, deadline) => await taskSearch.excerpts(ids, q, deadline),

@@ -56,7 +56,14 @@ describe('a page that mixes legacy rows and Work rows reads whatever the rows we
     // 18 legacy rows of a 40,000-byte brief, then 32 Work rows of a 12,500-byte brief: each alone is fine, 50 together pass 1 MiB
     for (let n = 1; n <= 18; n += 1)
       await seed(
-        boardTask({ id: `F${n}`, owner: 'lead', parent: { id: 'F100' }, laneId: 'doing', brief: 'x'.repeat(40_000) }),
+        boardTask({
+          id: `F${n}`,
+          owner: 'lead',
+          assignee: 'worker',
+          parent: { id: 'F100' },
+          laneId: 'doing',
+          brief: 'x'.repeat(40_000),
+        }),
       );
     for (let n = 19; n <= 50; n += 1)
       await seed(
