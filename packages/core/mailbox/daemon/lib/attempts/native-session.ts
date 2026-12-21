@@ -55,6 +55,7 @@ export class NativeSession {
       evidence: this.proofs,
       // Stage A's native receipts are keyed. No matching text can stand in for a native receipt lost at restart.
       texts: { textOf: () => undefined },
+      nativeKeysOnly: true,
       clock: deps.clock,
       serial: deps.serial,
       proofWindowMs: deps.proofWindowMs,

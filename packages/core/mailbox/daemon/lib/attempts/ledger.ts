@@ -805,7 +805,10 @@ export class AttemptLedger {
     const groups = exactCohorts(
       entries.map(entry => ({
         sendId: entry.sendId,
-        ready: !unansweredWords.has(entry.words) && ['acked', 'unconfirmed'].includes(lastAttempt(entry)?.phase ?? ''),
+        ready:
+          !unansweredWords.has(entry.words) &&
+          ['acked', 'unconfirmed'].includes(lastAttempt(entry)?.phase ?? '') &&
+          (this.deps.nativeKeysOnly !== true || lastAttempt(entry)?.channel === 'typed'),
       })),
       [...possible].map(([recordId, sendIds]): PossibleRecord => ({ recordId, sendIds })),
     );
