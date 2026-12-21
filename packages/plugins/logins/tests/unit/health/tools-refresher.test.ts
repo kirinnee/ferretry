@@ -7,6 +7,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { AskAhead } from '../../../daemon/lib/health/ask-ahead.ts';
 import type { ToolCommand, ToolCommandResult, ToolListAnswer } from '@ferretry/plugin-tools/contract';
 import { type HealthLogin, LoginHealth, type LoginHealthPorts } from '../../../daemon/lib/health/health.ts';
 import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
@@ -195,6 +196,45 @@ function build(installs: readonly Install[]) {
 const tick = async (): Promise<void> => {
   for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
 };
+
+describe('countdown readings feeding renewal Requests', () => {
+  it('keeps one Request and one delivery through consecutive real tool passes with subsecond timing jitter', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['aws-time-left'] }]);
+    let raised = 0;
+    let delivered = 0;
+    const ask = new AskAhead({
+      daemonId: 'machine',
+      asks: () => ({
+        pending: async () => [],
+        raiseRequest: async () => {
+          raised += 1;
+          return { id: 'A1' as never, etag: 'e', joined: false, covered: false };
+        },
+        endRequest: async () => ({ ended: true }),
+        requestPush: async () => ({ push: true }),
+      }),
+      push: async () => {
+        delivered += 1;
+      },
+      agent: async () => [],
+      labelOf: async () => undefined,
+      tools: () => h.group.askItems(),
+      flows: () => undefined,
+      clock: h.clock,
+      warn: () => undefined,
+    });
+    h.answers.set('aws', '540');
+    await h.pass();
+    await ask.pass(new AbortController().signal);
+    await h.clock.advance(MIN + 400);
+    h.answers.set('aws', '480');
+    await h.pass();
+    await ask.pass(new AbortController().signal);
+    should(h.runs).have.length(2);
+    should(raised).equal(1);
+    should(delivered).equal(1);
+  });
+});
 
 describe('the walk: skip rules', () => {
   it('walks past a sign-in that is not ok, a self-maintaining tool and a tool that never expires: no run, a closed word', async () => {

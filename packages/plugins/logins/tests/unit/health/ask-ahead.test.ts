@@ -122,6 +122,7 @@ interface Fake {
     resumed: boolean;
     durable: string[];
     pushAllowed: boolean;
+    failPending: boolean;
   };
   pass(): Promise<void>;
 }
@@ -146,11 +147,15 @@ function fake(): Fake {
     resumed: false,
     durable: [] as string[],
     pushAllowed: true,
+    failPending: false,
   };
   let nextAsk = 1;
   let nextFlow = 1;
   const asks: AskAheadAsks = {
-    pending: async () => state.durable as never,
+    pending: async () => {
+      if (state.failPending) throw new Error('durable Requests unavailable');
+      return state.durable as never;
+    },
     raiseRequest: async input => {
       if (state.failRaise) throw new Error('Asks fell over');
       raised.push(input);
@@ -446,6 +451,24 @@ describe('AskAhead: a Claude login’s own sign-in is kept ready', () => {
 });
 
 describe('AskAhead: trouble never stops a pass', () => {
+  it('retries durable reconciliation without raising a list over stale or unread Requests', async () => {
+    const f = fake();
+    f.state.durable.push('A91');
+    f.state.failPending = true;
+    f.logins.push(expiring('a', 20 * MIN));
+    await f.pass();
+    await f.pass();
+    should(f.raised).eql([]);
+    should(f.warns.filter(warn => warn.includes('reconciled'))).have.length(1);
+    f.state.failPending = false;
+    f.state.failEnd = true;
+    await f.pass();
+    should(f.raised).eql([]);
+    f.state.failEnd = false;
+    await f.pass();
+    should(f.raised).have.length(1);
+  });
+
   it('a Request that cannot be raised is said once and tried again', async () => {
     const f = fake();
     f.state.failRaise = true;
@@ -533,6 +556,49 @@ describe('AskAhead: trouble never stops a pass', () => {
 });
 
 describe('askAheadAsks', () => {
+  it('pages the durable agendas and selects only Logins unended Requests with the exact problem key', async () => {
+    const queries: unknown[] = [];
+    const read: string[] = [];
+    const api = {
+      find: async (query: { cursor?: string }) => {
+        queries.push(query);
+        return query.cursor === undefined
+          ? {
+              rows: [
+                { id: 'A1', raiser: 'logins' },
+                { id: 'A2', raiser: 'elsewhere' },
+                { id: 'A3', raiser: 'logins' },
+              ],
+              next: 'page-2',
+            }
+          : {
+              rows: [
+                { id: 'A4', raiser: 'logins' },
+                { id: 'A5', raiser: 'logins' },
+              ],
+              next: null,
+            };
+      },
+      readAgenda: async (id: string) => {
+        read.push(id);
+        return id === 'A5'
+          ? undefined
+          : {
+              request: {
+                problemKey: id === 'A3' ? 'different-problem' : ASK_AHEAD_PROBLEM,
+                ...(id === 'A4' ? { ended: { at: 'now', reason: 'resolved' } } : {}),
+              },
+            };
+      },
+      raiseRequest: async () => undefined,
+      endRequest: async () => undefined,
+      requestPush: async () => undefined,
+    } as unknown as AsksApiV2;
+    should(await askAheadAsks(api)?.pending()).eql(['A1']);
+    should(queries).have.length(2);
+    should(read).eql(['A1', 'A3', 'A4', 'A5']);
+  });
+
   it('is undefined without the Request members and passes each call through with them', async () => {
     should(askAheadAsks(undefined)).be.undefined();
     should(askAheadAsks({} as AsksApiV2)).be.undefined();
@@ -554,6 +620,7 @@ describe('askAheadAsks', () => {
       },
     } as unknown as AsksApiV2;
     const asks = askAheadAsks(api);
+    should(await asks?.pending()).eql([]);
     await asks?.raiseRequest({} as never, { requestId: 'r' });
     await asks?.endRequest('A1' as never, 'resolved', { requestId: 'r' });
     await asks?.requestPush('A1' as never);
