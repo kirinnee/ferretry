@@ -22,6 +22,7 @@ import {
   doneVerdict,
   encodeMemory,
   idleLongEnough,
+  isSignalKey,
   type DoneEpisode,
   type DoneFerret,
   type DoneMay,
@@ -326,7 +327,12 @@ export class WardenDoneCheck {
       .lead({
         sessionId: id,
         causeKey: `finished:${episode.launch}:${episode.key}`,
-        cause: { kind: 'finished', fact: episode.text, ...(unproven ? { unproven: true as const } : {}) },
+        cause: {
+          kind: 'finished',
+          fact: episode.text,
+          ...(unproven ? { unproven: true as const } : {}),
+          ...(isSignalKey(episode.key) ? { unasked: true as const } : {}),
+        },
       })
       .catch((): LeadOutcome => 'unsent');
     if (outcome !== 'unsent') await this.patch(id, { ...episode, phase: 'told' });

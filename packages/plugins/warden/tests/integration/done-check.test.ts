@@ -26,6 +26,10 @@ const CREATED = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:
 interface Options {
   readonly pr?: 'merged' | 'open' | 'none';
   readonly reviewer?: boolean;
+  /** It ran `fy signal done`. */
+  readonly signalled?: boolean;
+  /** Board cannot say what its task is. */
+  readonly noTask?: boolean;
   readonly mode?: 'auto' | 'interactive';
   readonly held?: boolean;
   readonly helper?: boolean;
@@ -47,6 +51,7 @@ function world(options: Options = {}) {
     stateAt: stateAt as never,
     parent: ferretId('boss'),
     ...(options.reviewer === true ? { purpose: 'review' as const } : {}),
+    ...(options.signalled === true ? { finishedAt: '2026-12-20T19:45:00.000Z' as never } : {}),
     ...(options.working === undefined ? {} : { working: options.working as never }),
   });
   ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
@@ -87,20 +92,23 @@ function world(options: Options = {}) {
         ]
       : [CREATED];
   const board = {
-    focusOf: async () => ({
-      card: {
-        id: 'F11',
-        laneId: options.sentBack === true ? 'plan' : 'review',
-        history,
-        links: { prs, docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
-      },
-      laneSet: {
-        lanes: [
-          { id: 'review', category: 'review' },
-          { id: 'plan', category: 'active' },
-        ],
-      },
-    }),
+    focusOf: async () =>
+      options.noTask === true
+        ? undefined
+        : {
+            card: {
+              id: 'F11',
+              laneId: options.sentBack === true ? 'plan' : 'review',
+              history,
+              links: { prs, docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
+            },
+            laneSet: {
+              lanes: [
+                { id: 'review', category: 'review' },
+                { id: 'plan', category: 'active' },
+              ],
+            },
+          },
   };
   const { asks } = wardenAsks();
   const hold = { held: options.held ?? false };
@@ -255,7 +263,7 @@ describe('a reviewer that never stops', () => {
     ).have.length(1);
   });
 
-  it('should never be stopped while its task links an open PR', async () => {
+  it('should be asked, then stopped, though the PR it reviews is open', async () => {
     // Arrange
     const w = world({ reviewer: true, pr: 'open' });
     await w.attach();
@@ -264,7 +272,61 @@ describe('a reviewer that never stops', () => {
     await w.pass(60 * 60);
 
     // Assert
+    should(await questions(w)).have.length(1);
+    should(w.ferrets.stops).have.length(1);
+  });
+
+  it('should be stopped with no question once it said it is done and idled, and its lead told once, across a restart', async () => {
+    // Arrange: even with no task Board can read
+    const w = world({ reviewer: true, signalled: true, noTask: true });
+    await w.attach();
+
+    // Act
+    await w.pass(8 * 60);
+    w.restart();
+    await w.pass(40 * 60);
+
+    // Assert
     should(await questions(w)).eql([]);
+    should(w.ferrets.stops).have.length(1);
+    should(w.ferrets.stops[0]?.reason).containEql('its review is in: it said it is done');
+    should((await w.typedTo('boss')).filter(text => text.includes('its review is in: it said it is done'))).have.length(
+      1,
+    );
+  });
+
+  const left: readonly (readonly [string, Parameters<typeof world>[0]])[] = [
+    ['a held screen', { held: true }],
+    ['an interactive session', { mode: 'interactive' }],
+    ['a live helper', { helper: true }],
+    ['the owner switching the Warden off', { config: { enabled: false } }],
+    ['the owner not letting it stop', { config: { enabled: true, mayActAlone: { kill: false } } }],
+  ];
+  for (const [name, extra] of left) {
+    it(`should be left alone with ${name} though it said it is done`, async () => {
+      // Arrange
+      const w = world({ reviewer: true, signalled: true, noTask: true, ...extra });
+      await w.attach();
+
+      // Act
+      await w.pass(60 * 60);
+
+      // Assert
+      should(await questions(w)).eql([]);
+      should(w.ferrets.stops).eql([]);
+      should(await w.typedTo('boss')).eql([]);
+    });
+  }
+
+  it('should be left alone when a ferret that is not a reviewer said it is done', async () => {
+    // Arrange
+    const w = world({ signalled: true, noTask: true });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
     should(w.ferrets.stops).eql([]);
   });
 });
