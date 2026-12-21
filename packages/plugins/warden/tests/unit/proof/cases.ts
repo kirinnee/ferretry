@@ -818,7 +818,7 @@ export const CASES: readonly ProofCase[] = [
     id: 'machine-17',
     group: 'machine',
     title: 'Internet down',
-    test: 'cut the link for 10 min with 8 ferrets working. Zero nudges while down; the ordinary nudge once the silence window has passed after it.',
+    test: 'cut the link for 10 min with 8 ferrets working. Zero nudges while down; one pick-up after.',
     status: 'pending',
     slice: 'slice 31 (internet down)',
   },

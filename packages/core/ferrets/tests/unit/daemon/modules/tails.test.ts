@@ -5,8 +5,10 @@ import { type TailsDeps, wireTails } from '../../../../daemon/modules/tails.ts';
 type HostState = Parameters<Parameters<TailsDeps['kernel']['hosted']['onState']>[1]>[0];
 
 /** The daemon's wiring over a driven clock, a hosted port that records, and two ferrets (one stopped). */
-function world() {
+function world(asking: 'stamp' | 'tail-file' | 'both' = 'stamp') {
   const clock = fixedClock();
+  /** Whether the host answers, and what the harness says its tail file is. */
+  const answers: { ok: boolean; format?: string } = { ok: false };
   const calls: string[] = [];
   const asked: string[] = [];
   const state: { listener?: (state: HostState) => void } = {};
@@ -16,7 +18,7 @@ function world() {
   const peer = {
     call: async (_id: string, method: string) => {
       calls.push(method);
-      return closed;
+      return answers.ok ? { ok: true, value: null } : closed;
     },
     cancel: () => undefined,
     onEvent: (name: string, listener: (body: unknown) => void) => {
@@ -46,16 +48,47 @@ function world() {
       get: id => ferrets.find(ferret => ferret.id === id) as never,
     },
     harnessOf: () => ({
-      transcriptStamp: async ferret => {
-        asked.push(ferret);
-        return { file: `/h/${ferret}.jsonl` };
-      },
+      ...(asking === 'tail-file' || asking === 'both'
+        ? {
+            tailFile: async (ferret: string) => {
+              asked.push(`tail-file:${ferret}`);
+              return {
+                file: `/h/${ferret}.jsonl`,
+                ...(answers.format === undefined ? {} : { format: answers.format }),
+              };
+            },
+          }
+        : {}),
+      ...(asking === 'stamp' || asking === 'both'
+        ? {
+            transcriptStamp: async (ferret: string) => {
+              asked.push(ferret);
+              return { file: `/h/${ferret}.jsonl` };
+            },
+          }
+        : {}),
     }),
   });
-  return { clock, tails, state, stops, asked, calls, events };
+  return { answers, clock, tails, state, stops, asked, calls, events, ferrets };
 }
 
 const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+describe('which file the roster asks a harness for', () => {
+  test('a harness that names a tail file is asked that and only that; the live readout’s stamp is not touched', async () => {
+    const { tails, asked } = world('tail-file');
+    tails.refresh('live');
+    await settled();
+    expect(asked).toEqual(['tail-file:live']);
+  });
+
+  test('a harness with both is asked its tail file first and the stamp not at all', async () => {
+    const { tails, asked } = world('both');
+    tails.refresh('live');
+    await settled();
+    expect(asked).toEqual(['tail-file:live']);
+  });
+});
 
 describe('the tails wiring', () => {
   test('publishes the mirror to the ferrets port', () => {
@@ -144,5 +177,74 @@ describe('the tails wiring', () => {
     expect(texts).toEqual(['water the fern']);
     expect(calls).toContain('tails.delivered');
     expect(events.has('tails.deliver')).toBe(false);
+  });
+  test('hands the turn watch look to the host as `tails.look` once the roster names the ferret and the host is up', async () => {
+    // Arrange
+    const { tails, state, calls } = world();
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
+    tails.look('live', look);
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look); // the host is not up yet
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
+
+    // Act
+    state.listener?.('up');
+    await settled();
+    tails.look('live', look);
+    tails.look('gone', look); // a stopped ferret has no tail
+    tails.look('live', { frame: 'f2', working: false, atPrompt: true, permission: false }); // a runner with no status text gives the tail nothing
+    await settled();
+
+    // Assert
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(1);
+  });
+
+  test('a screen already sent is sent again once the file is something else, though its path is the same', async () => {
+    const { tails, state, calls, answers } = world('tail-file');
+    answers.ok = true;
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
+    const looks = () => calls.filter(call => call === 'tails.look').length;
+    tails.refresh('live');
+    state.listener?.('up');
+    await settled();
+    tails.look('live', look);
+    await settled();
+    tails.look('live', look);
+    await settled();
+    expect(looks()).toBe(1);
+    answers.format = 'acp-v1';
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look);
+    await settled();
+    expect(looks()).toBe(2);
+  });
+
+  test('forgets what it sent of a ferret that left the roster', async () => {
+    const { tails, state, calls, ferrets } = world();
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
+    tails.refresh('live');
+    state.listener?.('up');
+    await settled();
+    ferrets[0]!.state = 'stopped';
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look);
+    await settled();
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
+  });
+});
+
+describe('the process proof the ferrets port publishes', () => {
+  test('a ferret placed on another machine, or one whose process cannot be read, proves nothing and asks no host', async () => {
+    const w = world();
+    const remote = { id: 'far', state: 'running', harness: 'fake', machine: 'other' };
+    w.ferrets.push(remote as never);
+    expect(await w.tails.port.tailProcess.observe('far' as never)).toBe(false);
+    expect(await w.tails.port.tailProcess.observe('live' as never)).toBe(false); // no process identity offered
+    expect(w.calls).not.toContain('tails.fence');
+    const record = { version: { epoch: 1, seq: 1 }, source: { via: 'transcript' as const, offset: 0, length: 1 } };
+    expect(w.tails.port.tailProcess.processOf('live' as never, record)).toBeUndefined();
   });
 });

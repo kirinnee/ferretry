@@ -41,6 +41,22 @@ test('restores the same directory without replacing an original that arrived mea
   expect(await readFile(`${f.original}/keep`, 'utf8')).toBe('complete');
   expect(await f.root.lstat(f.trash)).toBeUndefined();
 });
+
+test('native removal names each veto relative to the held tree, including .git and the final folder', async () => {
+  const f = await fixture();
+  await writeFile(`${f.trash}/.git`, 'metadata pointer');
+  await mkdir(`${f.trash}/nested`);
+  await writeFile(`${f.trash}/nested/child`, 'bytes');
+  const names: (string | undefined)[] = [];
+  await f.root.remove(f.trash, {
+    expectedIdentity: f.identity,
+    beforeDelete: async relative => {
+      names.push(relative);
+    },
+  });
+  expect(names.at(-1)).toBe('');
+  expect(names.slice().sort()).toEqual(['', '.git', 'keep', 'nested', 'nested/child']);
+});
 test('restore refuses a wrong identity, a link, an arbitrary source, or a final veto', async () => {
   const f = await fixture();
   await expect(

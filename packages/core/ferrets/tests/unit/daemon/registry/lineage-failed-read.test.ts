@@ -20,6 +20,7 @@ import {
   workerLineageStore,
 } from '../../../../daemon/lib/registry/lineage-store.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
+import { lineagePage } from '../../../support/daemon/lineage-fakes.ts';
 import { loadRoster } from '../../../../daemon/lib/registry/roster-load.ts';
 
 /**
@@ -257,10 +258,9 @@ describe('the background read of an index the boot could not read (CORE-79)', ()
           // a first page that is full forces a second read in the same try
           if (asked === 0) {
             asked += 1;
-            return {
-              ok: true,
-              value: Array.from({ length: 1_000 }, (_, at) => archivedRow(`zz-${String(at).padStart(4, '0')}`)),
-            };
+            return lineagePage(
+              Array.from({ length: 1_000 }, (_, at) => archivedRow(`zz-${String(at).padStart(4, '0')}`)),
+            );
           }
           return await flaky.page(after, limit);
         },

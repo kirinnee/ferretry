@@ -30,7 +30,7 @@ import { type AccountKit, gitEnvironment, noIdentityEnvironment } from '../../da
 import type { GpgKit } from '../../daemon/features/gpg-keys/signer.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
 import { ghHost } from './gh-host.ts';
-import { tmpRunFolder } from './run-folder.ts';
+import { lentAgents, tmpRunFolder } from './run-folder.ts';
 
 const ACCOUNT = 'github-4242';
 const EMAIL = '4242+octo-fake@users.noreply.github.com';
@@ -358,7 +358,7 @@ async function boot(github: GpgGithub, projects: readonly object[]) {
     plugins: [wrapped],
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { sealed, gate },
-    uses: { projects: { list: async () => projects } },
+    uses: { projects: { list: async () => projects }, sshAgents: lentAgents },
     fetch: github.keyFetch,
     ...ghHost('/usr/bin', ['/usr/bin/gpg', '/usr/bin/curl', '/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/fy']),
     spawn: real.spawn,

@@ -72,6 +72,43 @@ export function quotaResetsIn(at: number | undefined, now: number): string | nul
   return `${Math.round(hours / 24)}d`;
 }
 
+/**
+ * Whether a quota is worth a mention at `minPercent`: a window at or above it, an account at its limit, or one that
+ * needs signing in. Unknown is not high, so a record with no figures never is.
+ */
+export function quotaReaches(quota: Quota | null | undefined, minPercent: number): boolean {
+  if (!quota) return false;
+  if (quota.authOk === false || quota.atLimit === true) return true;
+  return Math.max(quota.fiveHourPercent ?? 0, quota.weeklyPercent ?? 0) >= minPercent;
+}
+
+/**
+ * The quota a list row's chip draws at `minPercent`: the ONE window that is running out most ("5h 72%", not "5h 72% · wk 88%"), so the
+ * chip stays tiny and its width is known (the 5-hour window on a tie). `null` when nothing reaches it (`quotaReaches`).
+ */
+export function quotaChip(quota: Quota | null | undefined, minPercent: number): Quota | null {
+  if (!quota || !quotaReaches(quota, minPercent)) return null;
+  const five = quota.fiveHourPercent ?? -1;
+  const week = quota.weeklyPercent ?? -1;
+  // At limit or signed out with BOTH windows under the line: the badge stands alone, never beside a number that is not why it is there.
+  if (Math.max(five, week) < minPercent)
+    return {
+      ...quota,
+      fiveHourPercent: undefined,
+      fiveHourResetAt: undefined,
+      weeklyPercent: undefined,
+      weeklyResetAt: undefined,
+    };
+  // At limit or signed out with no figure reaching it: the readout's own sentence ("at limit", "quota auth!") stands alone.
+  const fiveWins = five >= week;
+  return {
+    ...quota,
+    ...(fiveWins
+      ? { weeklyPercent: undefined, weeklyResetAt: undefined }
+      : { fiveHourPercent: undefined, fiveHourResetAt: undefined }),
+  };
+}
+
 function tone(percent: number): string {
   return percent >= 90 ? 'text-err' : percent >= 75 ? 'text-warn' : '';
 }

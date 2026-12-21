@@ -18,6 +18,19 @@ import { AddressTaker, CREDENTIAL_FRAGMENT, EARLY_ARRIVAL_KEY, HELD_FOR_MS } fro
 
 const source = readFileSync(join(import.meta.dir, '../../public/arrival.js'), 'utf8');
 const FAKE = '#v1;a=127.0.0.1:9;c=FAKEFAKE;fp=00'; // an obviously fake pairing fragment
+const FAKE_DOWNLOAD = `#v1;b=${'A'.repeat(22)};k=${'A'.repeat(43)};fp=fy_daemon_${'A'.repeat(43)}`;
+
+test('download credentials leave /get before modules and a back-button arrival never restores them', () => {
+  const run = boot(`/get${FAKE_DOWNLOAD}`);
+  expect(run.window.location.hash).toBe('');
+  expect(taken(run)).toEqual({ pathname: '/get', hash: FAKE_DOWNLOAD, remainingMs: HELD_FOR_MS });
+  // Once AddressTaker owns the page it handles declared arrivals; a fresh document's early script strips Back too.
+  const back = boot('/get');
+  back.arrive(FAKE_DOWNLOAD, 'popstate');
+  expect(back.window.location.hash).toBe('');
+  expect(taken(back)).toEqual({ pathname: '/get', hash: FAKE_DOWNLOAD, remainingMs: HELD_FOR_MS });
+  expect(back.window.history.state).toEqual({ fyEntry: 'e1', fyIndex: 0 });
+});
 
 type Listener = () => void;
 interface Run {

@@ -1,13 +1,12 @@
 /**
- * WHICH REFS A FERRET MAY NOT PUSH TO (owner Q4: "helpers never merge; only a lead, with the owner's grant"). A push that
- * changes the default branch IS a merge with no pull request, so it needs the same grant a merge does.
+ * WHICH REFS A FERRET'S PUSH MAY NOT CHANGE BY ITSELF (owner Q4, D18). A push that changes the default branch IS a merge with
+ * no pull request: no task and no topic, so no topic grant covers it and the owner is asked about that push.
  *
  * The SSH helper sees the repository a push goes to, never the branches in it; the pushed refs travel inside git's own
- * stream. So the daemon decides WHICH refs are off limits here and the helper (`cli/adapters/ssh.ts`) enforces it by
- * reading the command list git sends first, before ssh sends a byte.
+ * stream. So the daemon names the refs here and the helper (`cli/adapters/ssh.ts`) reads the command list git sends first,
+ * and for a named ref asks the daemon (`ssh/ask`) before ssh sends a byte.
  */
 import { milliseconds } from '@ferretry/std';
-import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitApiAnswer, GitApiCall } from '../../../contract/index.ts';
 
 /** A branch name worth putting in a protected ref: no NUL, no whitespace, a bounded length (GitHub's own bound is 255). */
@@ -15,7 +14,7 @@ const USABLE = /^[^\0\s]{1,250}$/u;
 
 /** How long a push waits for GitHub to name the default branch before it is refused (the API's own wait is a minute). */
 export const DEFAULT_BRANCH_TIMEOUT_MS = 3_000;
-/** How long one answer is kept per repository. A rename of the default branch is unprotected for at most this long. */
+/** How long one answer is kept per repository for a read that does not ask for `fresh` (a push always does). */
 export const DEFAULT_BRANCH_TTL_MS = 3 * 60_000;
 /** The answers that will not change by asking again: the token expired (401), cannot see the repository (403, 404). */
 const PERMANENT_STATUS: ReadonlySet<number> = new Set([401, 403, 404]);
@@ -33,34 +32,39 @@ type UnreadForGood = typeof UNREAD_FOR_GOOD;
 export type DefaultBranchRead = string | undefined | UnreadForGood;
 
 export interface DefaultBranchDeps {
-  readonly mayPushDefault: (ferret: string, project: ProjectInfo['id']) => Promise<boolean>;
-  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<DefaultBranchRead>;
+  readonly defaultBranch: (
+    account: GitAccount['id'],
+    repository: string,
+    options?: DefaultBranchReadOptions,
+  ) => Promise<DefaultBranchRead>;
+}
+
+/** `fresh`: ask GitHub now; a kept answer, however young, is not good enough. */
+export interface DefaultBranchReadOptions {
+  readonly fresh?: boolean;
 }
 
 /**
- * What a push by this ferret may not touch: nothing (granted), these refs, or "cannot say yet" (the push may then only
- * CREATE branches: a new branch cannot be the one that is the default). `forGood` says asking again will not help.
+ * What a push may not change by itself: these refs, or "cannot say yet" (the push may then only CREATE branches: a new
+ * branch cannot be the one that is the default). `forGood` says asking again will not help.
  */
 export type DefaultBranchRefs =
-  | { readonly kind: 'free' }
   | { readonly kind: 'protect'; readonly refs: readonly string[] }
   | { readonly kind: 'unknown'; readonly forGood: boolean };
 
 /**
- * The refs this push may not change. Never throws: a failure to read the grant is "no grant", and a failure to read the
- * default branch is `unknown`, which the check turns into "create branches only" (a push that changes an existing branch
- * fails closed while GitHub cannot be asked; guessing main/master/trunk/develop left a repository with another default open).
+ * The refs this push may not change by itself. Never throws: a failure to read the default branch is `unknown`, which the
+ * check turns into "create branches only" (a push that changes an existing branch fails closed while GitHub cannot be asked;
+ * guessing main/master/trunk/develop left a repository with another default open).
  */
 export async function defaultBranchRefs(
   deps: DefaultBranchDeps,
-  ferret: string,
-  project: ProjectInfo['id'],
   account: GitAccount['id'],
   repository: string,
 ): Promise<DefaultBranchRefs> {
-  const granted = await deps.mayPushDefault(ferret, project).catch(() => false);
-  if (granted) return { kind: 'free' };
-  const named = await deps.defaultBranch(account, repository).catch(() => undefined);
+  // A push may update or delete an existing ref, and the daemon cannot tell which before the helper reads the pushed refs,
+  // so the answer is read from GitHub at this moment: a kept one still protects the branch that WAS the default after a rename.
+  const named = await deps.defaultBranch(account, repository, { fresh: true }).catch(() => undefined);
   if (named === UNREAD_FOR_GOOD) return { kind: 'unknown', forGood: true };
   if (typeof named !== 'string' || !USABLE.test(named)) return { kind: 'unknown', forGood: false };
   return { kind: 'protect', refs: [`refs/heads/${named}`] };
@@ -80,7 +84,8 @@ export interface DefaultBranchReaderDeps {
  * The repository's default branch as GitHub says it, quickly: a read that outlasts `timeoutMs` is "cannot say", and a good
  * answer is kept for `ttlMs` per account and repository. Only an answer GitHub gave is kept; a failure is asked again next
  * push. Simultaneous pushes to one repository share one read. A kept answer protects the branch that WAS the default at
- * the last read, which is never less than the unread state.
+ * the last read; a read that asks for `fresh` skips it (and still refreshes it), because a renamed default is only
+ * protected by the new name.
  */
 export class DefaultBranchReader {
   readonly #kept = new Map<string, { readonly branch: string; readonly until: number }>();
@@ -88,11 +93,15 @@ export class DefaultBranchReader {
 
   constructor(private readonly deps: DefaultBranchReaderDeps) {}
 
-  read = async (account: GitAccount['id'], repository: string): Promise<DefaultBranchRead> => {
+  read = async (
+    account: GitAccount['id'],
+    repository: string,
+    options: DefaultBranchReadOptions = {},
+  ): Promise<DefaultBranchRead> => {
     const key = `${account}\0${repository.toLowerCase()}`;
     const now = this.deps.nowMs();
     const kept = this.#kept.get(key);
-    if (kept !== undefined && kept.until > now) return kept.branch;
+    if (options.fresh !== true && kept !== undefined && kept.until > now) return kept.branch;
     const running = this.#reading.get(key);
     if (running !== undefined) return await running;
     const asked = this.#ask(account, repository)

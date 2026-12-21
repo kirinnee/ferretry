@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { BoardReadError, clientBoardPort, REQUEST_ID_HEADER } from '../../../app/lib/board-client.ts';
+import {
+  approveSpec,
+  BoardReadError,
+  clientBoardPort,
+  REQUEST_ID_HEADER,
+  specApprovalRefusal,
+} from '../../../app/lib/board-client.ts';
 import { NO_BOARD_FILTERS, toServerQuery } from '../../../app/lib/board-model.ts';
-import { boardTask, COUNTS, laneSetFor, laptop, PROJECT } from './board-support.ts';
+import { boardTask, COUNTS, laptop, PROJECT } from './board-support.ts';
 
 type Call = {
   route: string;
@@ -38,7 +44,6 @@ const page = (ids: string[], extra: Record<string, unknown> = {}) => ({
   next: null,
   version: 4,
   category: 'active',
-  laneSet: laneSetFor(),
   ...extra,
 });
 
@@ -171,7 +176,7 @@ describe('the board read', () => {
   it('reads the projects with their lane sets', async () => {
     const client = clientOf({
       'GET /v1/board/projects': {
-        projects: [{ id: PROJECT, name: 'Ferretry', path: null, laneSet: laneSetFor() }],
+        projects: [{ id: PROJECT, name: 'Ferretry', path: null }],
         current: null,
       },
     });
@@ -194,7 +199,7 @@ describe('the board writes', () => {
         throw refusal(409, 'needs a reason', 'reason-required');
       },
     });
-    const answer = await clientBoardPort(refused).act(laptop, 'F1', { action: 'move', to: 'review' } as never);
+    const answer = await clientBoardPort(refused).act(laptop, 'F1', { action: 'note', text: 'x' } as never);
     expect(!answer.ok && answer.error).toMatchObject({ status: 409, message: 'needs a reason' });
     const down = clientOf({
       'POST /v1/board/tasks/:taskId/start': () => {
@@ -239,10 +244,98 @@ describe('the board writes', () => {
     } as never);
     expect(!odd.ok && odd.error.message).toContain('cannot read');
   });
+});
 
-  it('refuses a lane change the daemon answered unreadably', async () => {
-    const client = clientOf({ 'POST /v1/board/projects/:projectId/lanes': { nope: 1 } });
-    const odd = await clientBoardPort(client).lanes(laptop, PROJECT, { action: 'confirm', version: 1 });
-    expect(!odd.ok && odd.error.message).toContain('cannot read');
+describe('the owner’s yes to a spec, in place', () => {
+  const answered = {
+    task: boardTask('F1'),
+    made: [],
+    approval: { state: 'approved', approver: 'owner', reasons: [] },
+    retriage: [],
+  };
+
+  it('should post the yes for the task, say the version when told, and read the answer', async () => {
+    const client = clientOf({ 'POST /v1/board/tasks/:taskId/spec/approve': answered });
+
+    const said = await approveSpec(client, 'F1' as never, 2, 'click-1');
+
+    expect(said.ok).toBe(true);
+    expect(client.calls[0]).toMatchObject({
+      route: 'POST /v1/board/tasks/:taskId/spec/approve',
+      init: { params: { taskId: 'F1' }, body: { version: 2 }, headers: { [REQUEST_ID_HEADER]: 'click-1' } },
+    });
+    await approveSpec(client, 'F1' as never);
+    expect(client.calls[1]?.init.body).toEqual({});
+    expect(client.calls[1]?.init.headers?.[REQUEST_ID_HEADER]).toBeTruthy();
+  });
+
+  it('should hand a refusal back as a value, and an answer it cannot read as one', async () => {
+    const refused = clientOf({
+      'POST /v1/board/tasks/:taskId/spec/approve': () => {
+        throw refusal(403, 'only the owner approves', 'forbidden');
+      },
+    });
+    const garbled = clientOf({ 'POST /v1/board/tasks/:taskId/spec/approve': { nonsense: true } });
+
+    const no = await approveSpec(refused, 'F1' as never);
+    const odd = await approveSpec(garbled, 'F1' as never);
+
+    expect(no.ok).toBe(false);
+    expect(no.ok ? undefined : no.error).toMatchObject({ status: 403, boardCode: 'forbidden' });
+    expect(odd.ok ? undefined : odd.error.status).toBe(0);
+  });
+
+  it('should word each refusal for a button', () => {
+    const error = (status: number, message = 'm') => ({ status, message, boardCode: null });
+
+    expect(specApprovalRefusal(error(0))).toBe('Could not reach the daemon: m');
+    expect(specApprovalRefusal(error(403))).toBe('Only the owner can say yes here: m');
+    expect(specApprovalRefusal(error(409, 'the spec changed'))).toBe('the spec changed');
+    expect(specApprovalRefusal(error(400, 'bad'))).toBe('bad');
+    expect(specApprovalRefusal(error(422, 'odd'))).toBe('odd');
+    expect(specApprovalRefusal(error(500))).toBe('The yes was not saved: m');
+  });
+});
+
+describe('the Work detail reads and the yes, through the port', () => {
+  const state = {
+    task: { id: 'F1' },
+    stage: 'spec',
+    version: 2,
+    state: 'waiting-owner',
+    approver: 'owner',
+    canApprove: true,
+    reasons: [],
+  };
+
+  it('should read where the yes stands from the daemon, and say null when it cannot say or answers oddly', async () => {
+    const client = clientOf({ 'GET /v1/board/tasks/:taskId/spec': state });
+    const read = await clientBoardPort(client).specState(laptop, 'F1' as never);
+    expect(read).toMatchObject({ version: 2, state: 'waiting-owner', canApprove: true });
+    expect(client.calls[0]).toMatchObject({
+      route: 'GET /v1/board/tasks/:taskId/spec',
+      init: { params: { taskId: 'F1' } },
+    });
+    expect(
+      await clientBoardPort(clientOf({ 'GET /v1/board/tasks/:taskId/spec': { nonsense: true } })).specState(
+        laptop,
+        'F1' as never,
+      ),
+    ).toBeNull();
+    expect(await clientBoardPort(clientOf({})).specState(laptop, 'F1' as never)).toBeNull();
+  });
+
+  it('should post the yes through the port with the version', async () => {
+    const client = clientOf({
+      'POST /v1/board/tasks/:taskId/spec/approve': {
+        task: boardTask('F1'),
+        made: [],
+        approval: { state: 'approved', approver: 'owner', reasons: [] },
+        retriage: [],
+      },
+    });
+    const said = await clientBoardPort(client).approveSpec(laptop, 'F1' as never, 3);
+    expect(said.ok).toBe(true);
+    expect(client.calls[0]?.init.body).toEqual({ version: 3 });
   });
 });

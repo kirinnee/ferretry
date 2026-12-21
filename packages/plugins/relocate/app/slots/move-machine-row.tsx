@@ -3,7 +3,7 @@
  * Relocate's. The panel draws nothing of its own: it offers the row only while this connection may change the ferret AND
  * the source is reachable. With no available target it opens recovery only, so an interrupted export can still be released.
  */
-import { daemonOfClient, useEveryDaemon, type DaemonReach } from '@ferretry/app';
+import { daemonOfClient, useEveryDaemon, useScreenHref, type DaemonReach } from '@ferretry/app';
 import { type ActionsRowOffer, isActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -12,6 +12,7 @@ import { MovedMark } from '../features/moved-mark.tsx';
 import type { MovedStore } from '../lib/moved-store.ts';
 
 const MOVE_MACHINE_ROW_ID = 'move-machine';
+const OPEN_MOVED_ROW_ID = 'open-moved';
 
 const MOVE_LABEL = 'Move to another machine…';
 const RECOVERY_LABEL = 'Check for an interrupted move…';
@@ -62,6 +63,28 @@ function MoveMachineRow({
   const ledger = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const [open, setOpen] = useState(false);
   const hasTarget = others.length > 0;
+  // A ferret that moved away: the stub's row says where, in text only (a link on a clipped line would be a hidden focusable),
+  // so the way there is a row of the ⋯ menu, which is always reachable.
+  const hrefOf = useScreenHref();
+  const gone = ledger.moved[ferret];
+  const thereHref =
+    gone === undefined ? undefined : hrefOf(gone.daemonId, 'conversation', 'chat', { ferret: gone.ferretId });
+  const thereName = reaches.find(reach => reach.daemon === gone?.daemonId)?.machine ?? 'another machine';
+  useEffect(() => {
+    if (thereHref === undefined) {
+      offer(OPEN_MOVED_ROW_ID, null);
+      return;
+    }
+    offer(OPEN_MOVED_ROW_ID, {
+      kind: 'run',
+      id: OPEN_MOVED_ROW_ID,
+      label: `Open on ${thereName}`,
+      group: 'move',
+      order: 20,
+      run: () => window.location.assign(thereHref),
+    });
+    return () => offer(OPEN_MOVED_ROW_ID, null);
+  }, [offer, thereHref, thereName]);
   const offered = offersMove(
     canControl && ledger.moved[ferret] === undefined && from !== undefined && mayMove(from),
     others.length + 1,

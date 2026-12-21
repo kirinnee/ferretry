@@ -3,6 +3,7 @@ import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manif
 import { type ReactElement, useState } from 'react';
 import { decodeSpeakerFrame, type StreamSnapshot } from '../../../contract/index.ts';
 import { LiveDraftBubbles } from '../../../app/components/live-draft.tsx';
+import { LockMark } from '../../../app/features/speaker-lock/lock-mark.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { registerSpeakerLock } from '../../../app/features/speaker-lock/speaker-lock.tsx';
 import {
@@ -96,6 +97,7 @@ function rig(settings: Partial<{ speakerLock: boolean; replyOnPhone: boolean }> 
           turn={{ state: 'your-turn', live: true }}
         />
         <Above />
+        <LockMark ferretId="ferret-1" />
       </ReadAloudProvider>
     </LiveVoiceSettingsProvider>
   );
@@ -206,21 +208,23 @@ describe('what the page draws', () => {
     await hear(r);
     await hear(r, { state: 'hearing', turn: 0, ...words('hello', 0) });
     expect(q('.fy-speaker')).toBeNull();
-    expect(q('.fy-voice-draft--not-sent')).toBeNull();
+    expect(q('.fy-voice-chip')).toBeNull();
     expect([...(mounted?.container.querySelectorAll('[data-live-draft]') ?? [])].map(n => n.textContent)).toEqual([
       'hello',
     ]);
   });
 
-  test('the status line: learning, then locked; off draws nothing', async () => {
+  test('the lock mark: learning, then locked; off draws nothing', async () => {
     const r = rig();
     await begin(r);
     await hear(r, { speaker: { lock: 'learning' } });
     expect(text('[data-speaker-status]')).toBe('Learning your voice…');
     await hear(r, { speaker: { lock: 'locked', verdict: 'me' } });
     expect(text('[data-speaker-status]')).toBe('Locked to your voice');
-    await hear(r, { speaker: { lock: 'off' } });
+    // No line and no card: the lock takes no height in the page.
     expect(q('.fy-speaker')).toBeNull();
+    await hear(r, { speaker: { lock: 'off' } });
+    expect(q('[data-speaker-mark]')).toBeNull();
   });
 
   test('a dropped turn is a greyed bubble with its reason, never a chat message', async () => {
@@ -234,9 +238,9 @@ describe('what the page draws', () => {
       ...words('buy it now today', 1, true),
       last: { turn: 0, outcome: 'dropped', code: 'other_speaker' },
     });
-    const bubble = q('.fy-voice-draft--not-sent');
-    expect(bubble?.querySelector('.fy-voice-draft__words')?.textContent).toBe('buy it now today');
-    expect(bubble?.querySelector('.fy-voice-draft__why')?.textContent).toBe(NOT_SENT_LABELS.other_speaker);
+    const bubble = q('.fy-voice-chip');
+    expect(bubble?.querySelector('.fy-voice-chip__words')?.textContent).toBe('buy it now today');
+    expect(bubble?.querySelector('.fy-voice-chip__why')?.textContent).toBe(`· ${NOT_SENT_LABELS.other_speaker}`);
     expect(bubble?.getAttribute('data-live-draft-not-sent')).toBe('other_speaker');
     // The machine sent nothing for it: no chat row names it, and no draft claims a send id.
     expect(q('[data-live-draft][data-live-draft-final]')).toBeNull();
@@ -252,7 +256,7 @@ describe('what the page draws', () => {
       turn: 1,
       last: { turn: 0, outcome: 'dropped', code: 'speaker_unsure' },
     });
-    expect(text('.fy-voice-draft__why')).toBe('Not sent — too short to tell');
+    expect(text('.fy-voice-chip__why')).toBe('· not sent, too short');
   });
 });
 

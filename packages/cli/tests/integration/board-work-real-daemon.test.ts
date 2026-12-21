@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import should from 'should';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
@@ -53,6 +56,27 @@ const newTask = async (title: string, ask: string): Promise<string> => {
 
 const FLAGS = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
 
+/** The spec a task needs to leave spec: the kind's own template written as the spec, then the owner's yes (which moves the task to work). */
+const approved = async (id: string): Promise<void> => {
+  const kind = (await shown(id)).work?.kind ?? 'make';
+  const template = await daemon.fy('owner', ['task', 'spec', '--template', kind]);
+  expect(template.code, template.err).toBe(0);
+  const file = join(mkdtempSync(join(tmpdir(), 'fy-spec-')), 'spec.md');
+  // The template is the headings; the spec is words under each.
+  writeFileSync(
+    file,
+    template.out
+      .split('\n')
+      .flatMap(line => (line.startsWith('## ') ? [line, 'said', ''] : [line]))
+      .join('\n'),
+  );
+  const written = await daemon.fy('owner', ['task', 'spec', id, '--file', file]);
+  expect(written.code, written.err).toBe(0);
+  const said = await daemon.fy('owner', ['task', 'approve', id]);
+  expect(said.code, said.err).toBe(0);
+  should((await shown(id)).work?.stage).equal('work');
+};
+
 describe('fy task triage and fy task stage', () => {
   it('should take a task from new through triage to built, and say where it stands each time', async () => {
     const id = await newTask('Badge colour', 'Make the badge green.');
@@ -64,6 +88,10 @@ describe('fy task triage and fy task stage', () => {
     should((await shown(id)).work).containEql({ kind: 'make', stage: 'triage' });
 
     for (const stage of ['spec', 'work', 'built']) {
+      if (stage === 'work') {
+        await approved(id);
+        continue;
+      }
       const moved = await daemon.fy('owner', ['task', 'stage', id, stage, '--reason', `to ${stage}`]);
       expect(moved.code, moved.err).toBe(0);
       should(moved.out).match(new RegExp(`&${id} is at ${stage}`, 'u'));
@@ -78,7 +106,7 @@ describe('fy task triage and fy task stage', () => {
 
     const early = await daemon.fy('owner', ['task', 'stage', id, 'spec']);
     should(early.code).equal(1);
-    should(early.err).match(/has not been triaged/u);
+    should(early.err).match(/has no triage record: write it first \(fy task triage\)/u);
 
     await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
     const failed = await daemon.fy('owner', ['task', 'stage', id, 'failed']);
@@ -108,15 +136,12 @@ describe('fy task triage and fy task stage', () => {
 
     // Finish the mitigation (an act: triage, spec, work, done), then the parent moves on.
     expect((await daemon.fy('owner', ['task', 'triage', child, ...FLAGS])).code).toBe(0);
-    for (const stage of ['spec', 'work', 'done']) {
-      const moved = await daemon.fy('owner', ['task', 'stage', child, stage, '--reason', `to ${stage}`]);
-      expect(moved.code, moved.err).toBe(0);
-    }
+    expect((await daemon.fy('owner', ['task', 'stage', child, 'spec'])).code).toBe(0);
+    await approved(child);
+    expect((await daemon.fy('owner', ['task', 'stage', child, 'done'])).code).toBe(0);
     should((await shown(child)).work).containEql({ kind: 'act', stage: 'done' });
-    for (const stage of ['spec', 'work']) {
-      const moved = await daemon.fy('owner', ['task', 'stage', id, stage]);
-      expect(moved.code, moved.err).toBe(0);
-    }
+    expect((await daemon.fy('owner', ['task', 'stage', id, 'spec'])).code).toBe(0);
+    await approved(id);
     should((await shown(id)).work?.stage).equal('work');
   });
 });

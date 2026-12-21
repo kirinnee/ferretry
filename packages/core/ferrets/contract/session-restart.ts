@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { LaunchOriginSchema } from './launch-origin.ts';
 import { InstantSchema, NonNegativeIntegerSchema } from './view/common.ts';
-import { LaunchInstructionSectionIdSchema } from './view/ferret-view.ts';
+import { OutdatedReasonSchema } from './view/ferret-view.ts';
 
 /**
  * Restarting ferrets that run on out-of-date instructions (docs/launch-settings.md, "Restarting ferrets
@@ -97,7 +97,7 @@ export type RestartQueueEntry = z.infer<typeof RestartQueueEntrySchema>;
 
 /** `GET /v1/restarts`: every outdated ferret and every waiting restart, for the button and the CLI. */
 export const RestartStatusSchema = z.strictObject({
-  outdated: z.array(z.strictObject({ ...NamedSchema, sections: z.array(LaunchInstructionSectionIdSchema).min(1) })),
+  outdated: z.array(z.strictObject({ ...NamedSchema, reasons: z.array(OutdatedReasonSchema).min(1) })),
   queued: z.array(RestartQueueEntrySchema),
 });
 export type RestartStatus = z.infer<typeof RestartStatusSchema>;

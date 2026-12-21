@@ -2,6 +2,10 @@ import type { z } from 'zod';
 import {
   type AccountHintList,
   AccountHintListSchema,
+  type GeneratedPassword,
+  GeneratedPasswordSchema,
+  GeneratePasswordRequestSchema,
+  type GeneratePasswordRequest,
   LoginRecipeDecisionSchema,
   type AccountList,
   AccountListSchema,
@@ -75,6 +79,13 @@ export class ProtocolAccountGateway implements IAccountGateway {
     return await this.#call('POST /v1/accounts/:id/rename', AccountSummarySchema, {
       params: { id },
       body: RenameAccountRequestSchema.parse({ to }),
+    });
+  }
+
+  async generatePassword(id: string, body: GeneratePasswordRequest): Promise<GeneratedPassword> {
+    return await this.#call('POST /v1/accounts/:id/password/generate', GeneratedPasswordSchema, {
+      params: { id },
+      body: GeneratePasswordRequestSchema.parse(body),
     });
   }
 

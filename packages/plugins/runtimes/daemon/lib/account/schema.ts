@@ -1,3 +1,4 @@
+import { RegistryProvenanceSchema as InstalledFromSchema } from '../../../contract/wire/shared.ts';
 /**
  * The format-1 fleet configuration — Machine, Credential, Component, Profile, Runtime — as the one
  * place an untrusted format-1 document becomes a domain type.
@@ -30,7 +31,6 @@ import {
 } from '../../../contract/index.ts';
 import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
-import { installOrigin } from '@ferretry/std';
 import { z } from 'zod';
 import { ITEM_NAME_PATTERN } from '../../../contract/config.ts';
 import { AliasSchema, EnvSchema, SafeNameSchema, UsageSchema } from '../config.ts';
@@ -217,17 +217,7 @@ const CLONE_ORIGIN_SHAPE = {
  * from the caller. Display and provenance only; nothing is matched against it but the next install of the
  * same item. Editing the component by hand drops it, because the component is no longer what was published.
  */
-const InstalledFromSchema = z.strictObject({
-  publisher: NonEmptyString,
-  publisherName: NonEmptyString,
-  registryId: NonEmptyString,
-  registryName: NonEmptyString,
-  itemId: NonEmptyString,
-  kind: z.enum(['skill', 'mcp']),
-  name: NonEmptyString,
-  version: z.number().int().min(1),
-  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
-});
+
 /**
  * One CLI's half of an environment login with halves (`./halves.ts`): the variables that CLI is given
  * beyond the login's shared `env`, and — Codex only — the model provider it is pointed at.
@@ -437,7 +427,7 @@ const McpComponentSchema = z
     oauth: McpOAuthClientSchema.optional(),
     harness: HarnessKindSchema.optional(),
     ...CLONE_ORIGIN_SHAPE,
-    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
+    installedFrom: InstalledFromSchema.optional(),
   })
   .check(ctx => {
     const server = ctx.value;
@@ -492,7 +482,7 @@ const SkillsComponentSchema = z
     items: z.array(SafeNameSchema).min(1),
     harness: HarnessKindSchema.optional(),
     ...CLONE_ORIGIN_SHAPE,
-    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
+    installedFrom: InstalledFromSchema.optional(),
   })
   .check(ctx => {
     const seen = new Set<string>();

@@ -611,10 +611,25 @@ export class ManagedWorktreeService {
     }
   }
 
-  async runExclusive<Result>(operation: () => Promise<Result>): Promise<Result> {
-    const current = this.lifecycle.catch(() => undefined).then(operation);
-    this.lifecycle = current;
-    return await current;
+  async runExclusive<Result>(operation: (cooperate?: () => Promise<void>) => Promise<Result>): Promise<Result> {
+    // Only the durable purging phase yields: ordinary intent/Git/record lifecycles keep one uninterrupted lease.
+    let release!: () => void;
+    const acquire = async () => {
+      const previous = this.lifecycle;
+      this.lifecycle = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      await previous;
+    };
+    await acquire();
+    try {
+      return await operation(async () => {
+        release();
+        await acquire();
+      });
+    } finally {
+      release();
+    }
   }
 
   async #live(path: string, settle = true): Promise<{ managed: ManagedWorktree; managedRoot: string }> {

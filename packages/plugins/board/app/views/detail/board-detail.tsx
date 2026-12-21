@@ -5,7 +5,7 @@
  * who and where), then the task read top to bottom as an agenda task reads — the status, then premise and context
  * as two tinted blocks, the ask, How to test as a numbered list (its boxes are a reading aid), the brief, the terms
  * (each also a tap tip, drawn by the prose view wherever a text uses it) — then the plain headed sections and a timeline. Nothing folds.
- * The owner has NO hand controls here: no lane menu, no Done, no Not good, no Reopen, no dependency form, no
+ * The one hand control is the owner's yes on a spec that waits for it (Work tasks: `work-sections.tsx`). The owner has NO other hand controls here: no lane menu, no Done, no Not good, no Reopen, no dependency form, no
  * comment box, no reparent or drop. The board runs itself and the owner answers where a task asks, in the agenda;
  * a ferret is spoken to in its own chat ("Open chat"). The only buttons are reading aids: Open chat, Copy link,
  * and links to the agenda items, sub-cards and sessions. A side drawer on a wide screen and a full-screen page on
@@ -19,10 +19,11 @@ import {
   type TaskId,
   type TaskView,
   formatTaskRef,
-  type LaneSet,
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
+import { PanelSlot, useViewPlace } from '@ferretry/app';
+import { livePrs } from '../../../contract/pr-selection.ts';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 'react';
@@ -32,6 +33,9 @@ import type { RunningOnMachine } from '../../lib/board-model.ts';
 import type { FerretNames } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
+import { useSpecState } from '../../hooks/use-spec-state.ts';
+import { specView, triageView } from '../../lib/work-detail.ts';
+import { WorkSections } from './work-sections.tsx';
 import { agendaAskPath, boardPath, ferretPath } from '../../lib/paths.ts';
 import { taskProse, termedProse } from '../prose.tsx';
 import { TaskReferences } from '../task-references.tsx';
@@ -184,7 +188,7 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
       </p>
     );
   }
-  if (state.task !== null) return <DetailBody {...props} laneSet={state.laneSet} task={state.task} />;
+  if (state.task !== null) return <DetailBody {...props} task={state.task} />;
   if (state.status === 'error') {
     return (
       <p className="fy-board-detail__empty" role="alert">
@@ -198,17 +202,16 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
 function DetailBody({
   store,
   task,
-  laneSet,
   machine,
   names,
   now,
   projectName,
   siblings,
   onNavigate,
-}: BoardDetailProps & { readonly task: TaskView; readonly laneSet: LaneSet | null }) {
+}: BoardDetailProps & { readonly task: TaskView }) {
   const [notice, setNotice] = useState<string | null>(null);
 
-  const category = laneCategoryOf(laneSet, task.laneId);
+  const category = laneCategoryOf(task.lane);
   const repoOrder =
     store.projectsState(machine.connection.daemonId).projects?.find(project => project.id === task.projectId)
       ?.repoOrder ?? NO_ORDER;
@@ -221,16 +224,19 @@ function DetailBody({
         .map(boardTask => ({ task: boardTask.task, laneName: boardTask.laneName })),
     [siblings, task.id],
   );
-  const historyContext = useMemo(
-    () => ({ names, laneName: (laneId: string) => laneNameOf(laneSet, laneId) }),
-    [names, laneSet],
-  );
   const open = (id: string): void => onNavigate(`${boardPath(machine.connection.daemonId)}/${encodeURIComponent(id)}`);
   const marked = useMemo(() => taskTexts(task), [task]);
   // The task's glossary reaches every text of it as Durian host inlines; nothing is marked on the page afterwards.
   const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const asks = useTaskAsks(store, machine.connection, task);
-  const firstPr = task.links.prs[0] ?? null;
+  const firstPr = livePrs(task)[0] ?? null;
+  const specState = useSpecState(store, machine.connection, task);
+  // The SHELL's id for this machine (the view's place), not the board's own local "this" sentinel: a panel is fetched through it.
+  const shellDaemon = useViewPlace()?.daemon;
+  const work = useMemo(
+    () => ({ triage: triageView(task.work), spec: specView(task, specState, now) }),
+    [task, specState, now],
+  );
 
   const copyLink = (): void => {
     const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
@@ -272,7 +278,7 @@ function DetailBody({
         ) : null}
         <div className="fy-board-detail__meta">
           <span className="fy-board-detail__pill" data-pill="lane" data-static="">
-            {laneNameOf(laneSet, task.laneId)}
+            {laneNameOf(task.lane)}
           </span>
           {firstPr === null ? null : (
             <a className="fy-board-detail__metalink" data-meta="pr" href={firstPr.url} rel="noreferrer" target="_blank">
@@ -344,6 +350,22 @@ function DetailBody({
             <TermsTable terms={task.terms} />
           </DetailSection>
         )}
+        <WorkSections
+          onApprove={version => store.approveSpec(machine.connection, task.id, version)}
+          spec={work.spec}
+          task={task}
+          triage={work.triage}
+        />
+        {shellDaemon === undefined ? null : (
+          // Other plugins' sections of a Work task (Loops: its review rounds and its watch) fill this slot and are handed the
+          // task id only; the board's own `card-progress` panel is already the Situation above, so it is not drawn twice.
+          <PanelSlot
+            daemon={shellDaemon}
+            include={panel => !(panel.plugin === 'board' && panel.id === 'card-progress')}
+            slot="card.detail"
+            subject={task.id}
+          />
+        )}
       </div>
 
       {children.length === 0 ? null : (
@@ -369,7 +391,7 @@ function DetailBody({
       )}
 
       <DetailSection id="history" title="History">
-        <HistorySection context={historyContext} now={now} task={task} />
+        <HistorySection names={names} now={now} task={task} />
       </DetailSection>
     </div>
   );

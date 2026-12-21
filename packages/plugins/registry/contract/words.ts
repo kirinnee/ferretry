@@ -24,6 +24,6 @@ export const REGISTRIES_WORDS = [
 
 /**
  * What a row, `fy item show` and `fy item get` all say about an item that cannot be opened for review from here: one
- * sentence, said the same everywhere. A public list's items are such items until their review exists (RG-5).
+ * sentence, said the same everywhere. An opening with no exact version or target needs a fresh listing.
  */
-export const REGISTRY_FIND_NOT_REVIEWABLE = 'This item can’t be reviewed from here yet.';
+export const REGISTRY_FIND_NOT_REVIEWABLE = 'This item cannot be opened for review now. Read the list again.';

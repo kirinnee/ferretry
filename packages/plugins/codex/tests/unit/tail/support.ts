@@ -16,7 +16,7 @@ export const bytesOf = (...lines: readonly (string | Record<string, unknown>)[])
 
 export const translator = createCodexTranslator();
 
-export const read = (
+export const readPlaced = (
   bytes: Uint8Array,
   options: {
     readonly from?: number;
@@ -35,6 +35,18 @@ export const read = (
     },
     cursor: options.cursor,
   });
+
+/**
+ * The same read without the place of each line (`source`) and without the harness's own notes (the environment context and the like the
+ * fixtures hold): both have their own tests (row-contract.test.ts).
+ */
+export const read = (...args: Parameters<typeof readPlaced>): TranslatorOutput => {
+  const out = readPlaced(...args);
+  return {
+    ...out,
+    records: out.records.filter(record => record.kind !== 'note').map(({ source: _place, ...record }) => record),
+  };
+};
 
 export const turnOf = (out: TranslatorOutput): string | undefined => {
   const op = out.registers.find(register => register.register === 'turn');

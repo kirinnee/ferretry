@@ -1,13 +1,20 @@
 import type { ImportEdge } from '../gen/lib/imports.ts';
 import { boardDispatchLoopsExemption } from './board-dispatch-loops-exemption.ts';
+import { boardFerretDoneExemption } from './board-ferret-done-exemption.ts';
 
-/** The board tests that drive Work search over BOTH real indexed stores (Work wiring E22), and its related check over the real agenda. */
+/**
+ * The board tests that drive Work search over BOTH real indexed stores (Work wiring E22), and its related check over the real agenda;
+ * and the one that drives the split gate over Asks' real topics and agendas (E7b), where the owner's yes is the reply Asks itself records.
+ */
 const SEARCH_TESTS: readonly string[] = [
   'packages/plugins/board/tests/integration/board/work-search-real.test.ts',
   'packages/plugins/board/tests/perf/work/work-search.perf.test.ts',
   'packages/plugins/board/tests/integration/board/work-search-vault.test.ts',
   'packages/plugins/board/tests/integration/board/work-related-deadline.test.ts',
   'packages/plugins/board/tests/realworld/board/work-related-deadline.test.ts',
+  'packages/plugins/board/tests/integration/daemon/topics-real-asks.test.ts',
+  // The spec's yes and the topic's word over the REAL Asks (E3' fix 1): the agenda store, the topic services and the answers feed.
+  'packages/plugins/board/tests/integration/board/spec-real-asks.test.ts',
 ];
 
 /**
@@ -37,6 +44,7 @@ export function boardPerfExemption(edge: ImportEdge): boolean {
   return (
     boardSearchExemption(edge) ||
     boardDispatchLoopsExemption(edge) ||
+    boardFerretDoneExemption(edge) ||
     (edge.fromArea === 'tests' &&
       edge.fromPkg.name === '@ferretry/plugin-board' &&
       edge.from.includes('/tests/perf/') &&

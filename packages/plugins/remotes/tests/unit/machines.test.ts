@@ -6,11 +6,11 @@ describe('the Machines list: registered workers joined with live links', () => {
   test('online first, then by name; an online machine carries what it can run, an offline one nothing', () => {
     const machines = joinMachines(
       [registered('a', 'Zed box'), registered('b', 'Android VM 1'), registered('c', 'Mac mini')],
-      [linked('a', 'Zed box', ['browser', 'proxy']), linked('c', 'Mac mini', ['ios', 'watchos'])],
+      [linked('a', 'Zed box', ['browser']), linked('c', 'Mac mini', ['ios', 'watchos'])],
     );
     expect(machines.map(m => [m.name, m.online, m.capabilities])).toEqual([
       ['Mac mini', true, ['ios', 'watchos']],
-      ['Zed box', true, ['browser', 'proxy']],
+      ['Zed box', true, ['browser']],
       ['Android VM 1', false, []],
     ]);
   });

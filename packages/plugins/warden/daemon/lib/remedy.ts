@@ -1,3 +1,4 @@
+import type { NudgeDelivery } from '../../contract/ladder-state.ts';
 /**
  * What a Warden decision DOES — the one place one turns into an act on a ferret.
  *
@@ -48,8 +49,13 @@ export interface WardenLeftoverClose {
 export const WARDEN_SWEEP_ORIGIN: LaunchOrigin = AGENT_ORIGIN;
 
 /** What Mailbox said of a typed message. */
+export interface NudgeStatus {
+  readonly state: NudgeDelivery;
+  readonly provenAt?: string;
+}
 export interface NudgeReceipt {
   readonly delivered: boolean;
+  readonly state?: NudgeDelivery;
   readonly sendId?: string;
 }
 
@@ -65,7 +71,9 @@ export interface WardenRemedyPort {
    * The same nudge, answering what Mailbox said of it: `delivered` only when the message is already in the ferret (a receipt), and
    * its `sendId` so a later look can see a queued one land. The reflex's nudge goes this way: step 3 follows only a delivered one.
    */
-  nudgeReceipt?(sessionId: string, message: string): Promise<NudgeReceipt>;
+  nudgeReceipt?(sessionId: string, message: string, sendId?: string): Promise<NudgeReceipt>;
+  nudgeStatus?(sessionId: string, sendId: string): Promise<NudgeStatus>;
+  handle?(sessionId: string): Promise<string | undefined>;
   /**
    * Resume the ferret. `message`, when given, is the turn it is handed instead of the resume domain's default
    * one: the Warden gives one only to a ferret with a focus card, naming the card (`focus-card.ts`).
@@ -79,7 +87,10 @@ export interface WardenRemedyPort {
    * the key was REALLY pressed (`pressed: false`: the harness withheld it), and presses nothing at a pane that shows a
    * blocking prompt or a startup wait. Throws when it was refused.
    */
-  interrupt(sessionId: string): Promise<InterruptResult>;
+  interrupt(
+    sessionId: string,
+    only: { readonly launch: string; readonly confirm: () => Promise<boolean> },
+  ): Promise<InterruptResult>;
   /**
    * Close the browsers a ferret launched that still run under its pane — the ferret itself untouched.
    * The process tree is read again at the moment of closing, and each browser re-proved just before its signal;

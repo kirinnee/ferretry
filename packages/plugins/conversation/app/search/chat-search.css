@@ -36,7 +36,7 @@
   border: var(--stroke-control) solid var(--fy-border);
   border-radius: var(--radius-control);
   color: var(--fy-fg);
-  flex: 1 1 auto;
+  flex: 1 1 0;
   font-size: 16px;
   min-width: 0;
   padding: 6px 10px;
@@ -44,6 +44,21 @@
 .fy-chat-search__input:focus-visible {
   border-color: var(--fy-accent);
   outline: none;
+}
+.fy-chat-search__navigation {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+@media (max-width: 600px) {
+  .fy-chat-search__row {
+    flex-wrap: wrap;
+  }
+  .fy-chat-search__navigation {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
 }
 .fy-chat-search__count {
   color: var(--fy-muted);
@@ -78,21 +93,15 @@
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: var(--focus-offset);
 }
-/* Who and what, in ONE row that scrolls sideways rather than wrapping, so the bar is two rows on a phone. */
+/* Keep every filter visible on a narrow screen; a second line is clearer than an unseen sideways scroll. */
 .fy-chat-search__filters {
   align-items: center;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 4px;
   margin-inline: auto;
   max-width: var(--chat-column, 760px);
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
   width: 100%;
-}
-.fy-chat-search__filters::-webkit-scrollbar {
-  display: none;
 }
 .fy-chat-search__who {
   border: 0;

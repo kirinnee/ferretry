@@ -1,72 +1,70 @@
 import { describe, expect, test } from 'bun:test';
-import { LOG_PAGE_MAX_BYTES } from '../../../contract/index.ts';
-import { read, readerOver, resultLine, userLine, walk } from '../../support/log-page-rig.ts';
+import type { TailRecord } from '@ferretry/core-ferrets/contract';
+import { olderOf, OLDER_PAGE_BYTES, type OlderDeps, type StoredMasks } from '../../../daemon/lib/tail/older.ts';
 
-/**
- * THE WIRE-BUDGET COUNTER for the conversation's log page (run by `scripts/ci/counter-gates.sh`).
- *
- * `GET /v1/ferrets/:ferretId/log-page` has a byte budget (`LOG_PAGE_MAX_BYTES`), but a budget nothing measures drifts:
- * a later change can grow an answer past it while every ordinary test still passes. This drives the real route over a
- * long transcript with multi-hundred-KB tool results, once for the tail and once for an older page, and counts the
- * JSON bytes that would leave the socket. It reads no clock, so a slow runner cannot fail it.
- * The detailed cases of the budget itself (one huge record, secrets at the cut) are `log-page-byte-budget-route.test.ts`.
- */
-
-/** The MiB budget, written out on purpose: a counter that compared with the constant a change just raised would pass. */
-const ANSWER_BUDGET_BYTES = 1_048_576;
-
-const bytes = (text: string): number => Buffer.byteLength(text);
-
-/** 300 records; every 10th is a 300 KB tool result, so the transcript is about 9 MB: nine times one page. */
-const RECORDS = 300;
-const BIG_EVERY = 10;
-const BIG_BYTES = 300_000;
-const transcript = Array.from({ length: RECORDS }, (_, index) =>
-  index % BIG_EVERY === 0
-    ? resultLine(index + 1, `${'y'.repeat(BIG_BYTES)}#${String(index)}`)
-    : userLine(index + 1, `a short message ${String(index)}`),
+/** The retained counter now measures the log-backed page the chat actually reads. Invented records only. */
+const ANSWER_BUDGET_BYTES = 196_608;
+/** Invented words contain no secrets; the separate masking suite exercises growing and clipped masks. */
+const NO_MASKS: StoredMasks = { text: async text => text, heldBack: () => 0 };
+const records = Array.from(
+  { length: 300 },
+  (_, index): TailRecord => ({
+    recordId: `invented:${index + 1}`,
+    version: { epoch: 1, seq: index + 1 },
+    kind: index % 10 === 0 ? 'tool-result' : 'assistant-text',
+    text: `Invented ${index}: ${'x'.repeat(30_000)}`,
+  }),
 );
+const notAsked = async (): Promise<never> => {
+  throw new Error('This counter only reads pages');
+};
+const deps: OlderDeps = {
+  after: notAsked,
+  around: notAsked,
+  record: notAsked,
+  page: async (_ferret, before, max) => {
+    const seq =
+      before === undefined
+        ? Infinity
+        : 'recordId' in before
+          ? (records.find(row => row.recordId === before.recordId)?.version.seq ?? 0)
+          : before.seq;
+    const page = records.filter(row => row.version.seq < seq).slice(-max);
+    return {
+      ok: true,
+      value: {
+        records: page,
+        head: records.at(-1)!.version,
+        below: (page[0]?.version.seq ?? 1) > 1 ? 'more' : 'start',
+      },
+    };
+  },
+};
 
-describe('the log page wire budget', () => {
-  test('the page byte bound is still within the budget', () => {
-    expect(LOG_PAGE_MAX_BYTES).toBeLessThanOrEqual(ANSWER_BUDGET_BYTES);
+describe('the conversation-log page wire budget', () => {
+  test('the byte bound remains within the declared answer budget', () => {
+    expect(OLDER_PAGE_BYTES).toBeLessThanOrEqual(ANSWER_BUDGET_BYTES);
   });
-
-  const routes = readerOver(transcript);
-
-  test('the tail of a large transcript is within the byte budget', async () => {
-    // Act
-    const { body, page } = await read(routes, { limit: '2000' });
-
-    // Assert — the page is a real page (many records) and an older one is left to ask for.
-    expect(bytes(body)).toBeLessThanOrEqual(ANSWER_BUDGET_BYTES);
-    expect(page.offsets?.length).toBeGreaterThan(1);
-    expect(page.start).toBeGreaterThan(0);
-  });
-
-  test('an older page is within the byte budget too, and meets the tail with no gap', async () => {
-    // Arrange
-    const tail = await read(routes, { limit: '2000' });
-    const every = (await walk(routes)).flatMap(({ page }) => page.offsets ?? []).sort((x, y) => x - y);
-
-    // Act
-    const older = await read(routes, { limit: '2000', before: String(tail.page.start) });
-
-    // Assert — the older page's newest record is the very record before the tail's first one: nothing lies between.
-    expect(bytes(older.body)).toBeLessThanOrEqual(ANSWER_BUDGET_BYTES);
-    const newest = older.page.offsets?.at(-1) as number;
-    expect(every[every.indexOf(newest) + 1]).toBe(tail.page.start);
-  });
-
-  test('walking the whole transcript meets every record once, every page within the budget', async () => {
-    // Act
-    const pages = await walk(routes);
-
-    // Assert
-    for (const { body } of pages) expect(bytes(body)).toBeLessThanOrEqual(ANSWER_BUDGET_BYTES);
-    const offsets = pages.flatMap(({ page }) => page.offsets ?? []);
-    expect(offsets).toHaveLength(RECORDS);
-    expect(new Set(offsets).size).toBe(RECORDS);
-    expect(pages.at(-1)?.page.start).toBe(0);
+  test('a complete backward walk gives every record once, each answer within its byte budget', async () => {
+    const ids: string[] = [];
+    let before: { epoch: number; seq: number } | undefined;
+    for (;;) {
+      const answer = await olderOf(
+        deps,
+        'invented',
+        { max: 50, ...(before === undefined ? {} : { before }) },
+        NO_MASKS,
+      );
+      if (!answer.ok) throw new Error(answer.sentence);
+      expect(Buffer.byteLength(JSON.stringify(answer.value))).toBeLessThanOrEqual(ANSWER_BUDGET_BYTES);
+      ids.unshift(...answer.value.rows.map(row => String(row.id)));
+      if (answer.value.below === 'start') break;
+      if (answer.value.next === null) throw new Error('A continuing page must name its cursor');
+      const [epoch, seq] = answer.value.next.split('.').map(Number);
+      if (before?.seq === seq) throw new Error('The page must advance');
+      before = { epoch: epoch!, seq: seq! };
+    }
+    expect(ids).toEqual(records.map(row => row.recordId));
+    expect(new Set(ids).size).toBe(records.length);
   });
 });

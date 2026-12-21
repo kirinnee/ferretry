@@ -132,6 +132,8 @@ describe('the background jobs section', () => {
         opener: 'A ferret',
         state: 'running',
         inUse: true,
+        status: 'working',
+        glyph: 'job',
       },
       {
         key: 'terminals.processes:bbbbbbbbbbb2',
@@ -140,6 +142,8 @@ describe('the background jobs section', () => {
         opener: 'You',
         state: 'ended',
         inUse: false,
+        status: 'idle',
+        glyph: 'job',
       },
     ]);
   });

@@ -11,6 +11,7 @@ import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/servi
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
 import { worktreeProcessInUse } from '../../../../daemon/adapters/worktrees/process-use.ts';
 import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
+import { FerretFolderGuard } from '../../../../daemon/lib/worktrees/ferret-folders.ts';
 
 afterAll(cleanupTempDirectories);
 
@@ -35,7 +36,7 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
   ).toBeUndefined();
 });
 
-async function fixture() {
+async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
   const w = await worktreeRouteWorld('retained-trash');
   await Bun.write(
     path.join(w.repository.root, '.gitignore'),
@@ -64,18 +65,27 @@ async function fixture() {
   ];
   let processUse: boolean | undefined = false;
   let terminals: readonly string[] | undefined = [];
+  const terminalSamples: number[] = [];
   const kept: string[] = [];
+  const folders = new FerretFolderGuard();
   const build = () =>
     buildWorktrees({
       state: w.state.port([WorktreesFile]),
       clock: w.clock,
       io: w.io,
       sessions: async () => sessions,
-      terminalRoots: async () => terminals,
+      monotonic,
+      terminalRoots: async () => {
+        terminalSamples.push(monotonic?.elapsedMs() ?? 0);
+        return terminals;
+      },
       trashKept: (_path, reason) => kept.push(reason),
       stateHomeHolding: async () => undefined,
       processInUse: async () => processUse,
       newId: () => 'unused-token',
+      ...(withLease
+        ? { withFerretMove: async <T>(folder: string, move: () => Promise<T>) => await folders.move(folder, move) }
+        : {}),
     });
   const built = build();
   const request = async () => {
@@ -96,6 +106,8 @@ async function fixture() {
       sessions = value;
     },
     kept,
+    terminalSamples,
+    folders,
     setTerminals: (value: typeof terminals) => {
       terminals = value;
     },
@@ -326,6 +338,7 @@ test('trash cannot adopt a missing journal identity or a changed ownership marke
   const adapter = new RetainedQuarantine(
     f.io.fileSystem,
     async () => false,
+    async () => {},
     async () => {},
   );
   await expect(adapter.location({ ...f.row(), trash: undefined }, async () => {})).rejects.toThrow();
@@ -650,6 +663,150 @@ test.each(
   expect(await f.io.fileSystem.type(held)).toBe('directory');
   expect(f.row().removedAt).toBeUndefined();
   expect(f.kept.length).toBeGreaterThan(0);
+  expect(f.row().trash!.phase).toBe(phase);
+  if (phase === 'held') {
+    f.setSessions([]);
+    f.setTerminals([]);
+    await f.build().trash!.restore(f.target);
+    expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+  }
+});
+
+test('worktree-local refs keep automatic trash restorable instead of deleting its metadata', async () => {
+  const f = await fixture();
+  await f.trash();
+  const row = f.row(),
+    held = quarantinePath(row);
+  await setupGit(f.repository.root, `--git-dir=${row.gitDir}`, 'update-ref', 'refs/worktree/retained', row.trash!.head);
+  f.clock.advance(7 * 86400000);
+  await f.build().trash!.purge();
+  expect(await f.io.fileSystem.type(held)).toBe('directory');
+  expect(f.row().trash!.phase).toBe('held');
+  expect(
+    (await setupGit(f.repository.root, `--git-dir=${row.gitDir}`, 'rev-parse', 'refs/worktree/retained')).trim(),
+  ).toBe(row.trash!.head);
+  await f.build().trash!.restore(f.target);
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
+test('a private packed-ref file also preserves the checkout and metadata', async () => {
+  const f = await fixture();
+  await f.trash();
+  const row = f.row();
+  const packed = path.join(row.gitDir, 'packed-refs');
+  await Bun.write(packed, `${row.trash!.head} refs/worktree/retained\n`);
+  f.clock.advance(7 * 86400000);
+  await f.built.trash!.purge();
+  expect(f.row().trash!.phase).toBe('held');
+  expect(await readFile(packed, 'utf8')).toContain('refs/worktree/retained');
+  await f.built.trash!.restore(f.target);
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
+test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'outward-link'] as const)(
+  'unknown private-ref evidence %s keeps trash restorable',
+  async kind => {
+    const f = await fixture();
+    await f.trash();
+    const row = f.row(),
+      refs = path.join(row.gitDir, 'refs');
+    await mkdir(refs, { recursive: true });
+    const list = f.io.fileSystem.listDirectory.bind(f.io.fileSystem),
+      type = f.io.fileSystem.type.bind(f.io.fileSystem);
+    f.io.fileSystem.listDirectory = async folder => {
+      if (folder === refs && kind === 'unreadable') throw new Error('private refs unreadable');
+      if (folder === refs && kind === 'long-list') return Array.from({ length: 5000 }, () => 'unknown');
+      if (folder === refs && kind === 'unsafe-name') return ['../outside'];
+      if (folder.startsWith(refs) && kind === 'endless-directories') return ['nested'];
+      return await list(folder);
+    };
+    if (kind === 'endless-directories')
+      f.io.fileSystem.type = async folder => (folder.startsWith(refs) ? 'directory' : await type(folder));
+    if (kind === 'outward-link') {
+      const outside = path.join(f.parent, 'valuable-ref');
+      await Bun.write(outside, 'kept');
+      await symlink(outside, path.join(refs, 'retained'));
+    }
+    f.clock.advance(7 * 86400000);
+    await f.built.trash!.purge();
+    expect(f.row().trash!.phase).toBe('held');
+    expect(await f.io.fileSystem.type(quarantinePath(row))).toBe('directory');
+    await f.built.trash!.restore(f.target);
+    expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+    if (kind === 'outward-link') expect(await readFile(path.join(f.parent, 'valuable-ref'), 'utf8')).toBe('kept');
+  },
+);
+
+test('each purge chunk excludes a new ferret launch in the held checkout', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  const held = quarantinePath(f.row()),
+    remove = f.io.fileSystem.removeTree;
+  let attempts = 0;
+  f.io.fileSystem.removeTree = async (target, identity, veto) =>
+    await remove(target, identity, async relative => {
+      await veto?.(relative);
+      if (target === held) {
+        attempts += 1;
+        expect(
+          await f.folders.launch(
+            path.join(held, 'inside'),
+            () => 'refused',
+            async () => 'launched',
+          ),
+        ).toBe('refused');
+      }
+    });
+  await f.built.trash!.purge();
+  expect(attempts).toBeGreaterThan(0);
+  expect(f.kept).toEqual([]);
+  expect(f.row().removedAt).toBeString();
+});
+
+test('missing launch exclusion keeps a held checkout restorable', async () => {
+  const f = await fixture(undefined, false);
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  await f.built.trash!.purge();
+  expect(f.row().trash!.phase).toBe('held');
+  expect(f.kept.at(-1)).toContain('launch exclusion unavailable');
+  await f.built.trash!.restore(f.target);
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
+test('a crash preserves .gitignore until its ignored siblings are gone', async () => {
+  const f = await fixture();
+  await mkdir(path.join(f.target, 'node_modules'));
+  await Bun.write(path.join(f.target, 'node_modules', 'a'), 'first');
+  await Bun.write(path.join(f.target, 'node_modules', 'b'), 'remaining');
+  await f.trash();
+  const row = f.row(),
+    held = quarantinePath(row),
+    remove = f.io.fileSystem.removeTree;
+  f.clock.advance(7 * 86400000);
+  f.io.fileSystem.removeTree = async (target, identity, veto) =>
+    await remove(target, identity, async relative => {
+      await veto?.(relative);
+      if (target === held && relative === path.join('node_modules', 'b')) throw new Error('simulated crash');
+    });
+  await f.built.trash!.purge();
+  expect(await readFile(path.join(held, 'node_modules', 'b'), 'utf8')).toBe('remaining');
+  expect(await readFile(path.join(held, '.gitignore'), 'utf8')).toContain('node_modules/');
+  expect(
+    (
+      await setupGit(
+        f.repository.root,
+        `--git-dir=${row.gitDir}`,
+        `--work-tree=${held}`,
+        'check-ignore',
+        'node_modules/b',
+      )
+    ).trim(),
+  ).toBe('node_modules/b');
+  f.io.fileSystem.removeTree = remove;
+  await f.build().trash!.purge();
+  expect(f.row().removedAt).toBeString();
 });
 
 test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktree'] as const)(
@@ -772,23 +929,232 @@ test('an original name occupied at the inverse rename leaves a held refusal inst
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test.each(['ferret', 'terminal'] as const)('a %s arriving between deletion vetoes stops a purge', async kind => {
-  const f = await fixture();
+test.each(['ferret', 'terminal'] as const)(
+  'a %s arriving between one-second deletion samples stops a purge',
+  async kind => {
+    let elapsed = 0;
+    const f = await fixture({ elapsedMs: () => elapsed });
+    await f.trash();
+    f.clock.advance(7 * 86400000);
+    // Isolate the one-second sampler; the chunk tests separately prove closing and reacquisition.
+    const exclusive = f.built.service.runExclusive.bind(f.built.service);
+    f.built.service.runExclusive = act => exclusive(async () => await act());
+    const held = quarantinePath(f.row()),
+      remove = f.io.fileSystem.removeTree;
+    f.io.fileSystem.removeTree = async (...args) => {
+      if (args[0] === held) {
+        await args[2]?.();
+        if (kind === 'ferret') f.setSessions([{ id: 'visitor', cwd: held, status: 'running' }]);
+        else f.setTerminals([held]);
+        elapsed += 1000;
+        await args[2]?.();
+        throw new Error('second deletion veto did not refuse');
+      }
+      return await remove(...args);
+    };
+    await f.built.trash!.purge();
+    expect(f.kept.at(-1)).toContain(kind === 'ferret' ? 'a ferret is inside' : 'a live terminal is inside');
+    expect(await f.io.fileSystem.type(held)).toBe('directory');
+  },
+);
+
+test('purge samples occupancy once per monotonic second while every delete veto still runs', async () => {
+  let elapsed = 0;
+  const f = await fixture({ elapsedMs: () => elapsed });
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  f.terminalSamples.length = 0;
+  const exclusive = f.built.service.runExclusive.bind(f.built.service);
+  f.built.service.runExclusive = act => exclusive(async () => await act());
+  const held = quarantinePath(f.row()),
+    remove = f.io.fileSystem.removeTree;
+  let vetoes = 0;
+  f.io.fileSystem.removeTree = async (...args) => {
+    if (args[0] === held)
+      for (const at of [0, 100, 999, 1000, 1100, 2000]) {
+        elapsed = at;
+        await args[2]?.();
+        vetoes++;
+      }
+    return await remove(...args);
+  };
+  await f.built.trash!.purge();
+  expect(vetoes).toBe(6);
+  expect(f.terminalSamples).toEqual([0, 1000, 2000]);
+  expect(f.row().removedAt).toBeString();
+});
+
+test('full metadata proof is sampled between ordinary unlinks and repeated at .git and the root', async () => {
+  let elapsed = 0;
+  const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
   f.clock.advance(7 * 86400000);
   const held = quarantinePath(f.row()),
-    remove = f.io.fileSystem.removeTree;
+    remove = f.io.fileSystem.removeTree,
+    read = f.io.fileSystem.readText;
+  let lockedReads = 0,
+    ownerReads = 0;
+  f.io.fileSystem.readText = async target => {
+    if (target.endsWith('/locked')) lockedReads++;
+    if (target.endsWith('/worktree-owner')) ownerReads++;
+    return await read(target);
+  };
+  const exclusive = f.built.service.runExclusive.bind(f.built.service);
+  f.built.service.runExclusive = act => exclusive(async () => await act());
   f.io.fileSystem.removeTree = async (...args) => {
     if (args[0] === held) {
-      await args[2]?.();
-      if (kind === 'ferret') f.setSessions([{ id: 'visitor', cwd: held, status: 'running' }]);
-      else f.setTerminals([held]);
-      await args[2]?.();
-      throw new Error('second deletion veto did not refuse');
+      await args[2]?.('node_modules/first');
+      const first = lockedReads,
+        owner = ownerReads;
+      await args[2]?.('node_modules/second');
+      expect(lockedReads).toBe(first);
+      expect(ownerReads).toBe(owner);
+      for (let i = 0; i < 254; i++) await args[2]?.('node_modules/ordinary');
+      expect(ownerReads).toBe(owner);
+      await args[2]?.('node_modules/entry-limit');
+      expect(ownerReads).toBe(owner + 1);
+      elapsed = 1000;
+      await args[2]?.('node_modules/time-limit');
+      expect(ownerReads).toBe(owner + 2);
+      await args[2]?.('.git');
+      expect(lockedReads).toBeGreaterThan(first);
+      expect(ownerReads).toBe(owner + 3);
+      const last = lockedReads;
+      await args[2]?.('');
+      expect(lockedReads).toBeGreaterThan(last);
+      expect(ownerReads).toBe(owner + 4);
     }
     return await remove(...args);
   };
   await f.built.trash!.purge();
-  expect(f.kept.at(-1)).toContain(kind === 'ferret' ? 'a ferret is inside' : 'a live terminal is inside');
+  expect(f.kept).toEqual([]);
+  expect(f.row().removedAt).toBeString();
+});
+
+test.each(['.git', ''])('the final %j boundary rechecks a lock and the owner token', async relative => {
+  for (const changed of ['locked', 'worktree-owner']) {
+    const f = await fixture({ elapsedMs: () => 0 });
+    await f.trash();
+    f.clock.advance(7 * 86400000);
+    const held = quarantinePath(f.row()),
+      remove = f.io.fileSystem.removeTree;
+    f.io.fileSystem.removeTree = async (...args) => {
+      if (args[0] === held) {
+        await args[2]?.('node_modules/first');
+        await Bun.write(path.join(f.row().gitDir, changed), 'changed');
+        await args[2]?.(relative);
+        throw new Error('final boundary failed to refuse');
+      }
+      return await remove(...args);
+    };
+    await f.built.trash!.purge();
+    expect(f.kept.at(-1)).toContain(changed === 'locked' ? 'locked' : 'recorded trash identity');
+    expect(await f.io.fileSystem.type(held)).toBe('directory');
+  }
+});
+
+test.each(['entries', 'elapsed'] as const)(
+  'a purge hands off its queue by %s only after closing the native walk',
+  async kind => {
+    let elapsed = 0;
+    const f = await fixture({ elapsedMs: () => elapsed });
+    await f.trash();
+    f.clock.advance(7 * 86400000);
+    const held = quarantinePath(f.row()),
+      remove = f.io.fileSystem.removeTree;
+    let other: Promise<unknown> | undefined,
+      ran = false,
+      walks = 0,
+      walking = false;
+    f.io.fileSystem.removeTree = async (...args) => {
+      if (args[0] !== held) return await remove(...args);
+      walks += 1;
+      walking = true;
+      try {
+        if (walks === 1) {
+          await args[2]?.('cache/first');
+          other = f.built.service.runExclusive(async () => {
+            expect(walking).toBe(false);
+            ran = true;
+          });
+          if (kind === 'elapsed') elapsed = 250;
+          for (let entry = 0; entry < 256; entry += 1) await args[2]?.('cache/next');
+        }
+        return await remove(...args);
+      } finally {
+        walking = false;
+      }
+    };
+    await f.built.trash!.purge();
+    await other;
+    expect(ran).toBe(true);
+    expect(f.kept).toEqual([]);
+    expect(walks).toBe(2);
+    expect(f.row().removedAt).toBeString();
+  },
+);
+
+test('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
+  let elapsed = 0;
+  const f = await fixture({ elapsedMs: () => elapsed });
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  const held = quarantinePath(f.row()),
+    remove = f.io.fileSystem.removeTree;
+  let other: Promise<unknown> | undefined;
+  f.io.fileSystem.removeTree = async (...args) => {
+    if (args[0] === held) {
+      await args[2]?.();
+      other = f.built.service.runExclusive(async () => {
+        const state = await f.state.port([WorktreesFile]).read(WorktreesFile);
+        expect(state.ok).toBe(true);
+        if (state.ok && state.value)
+          await f.state.port([WorktreesFile]).write(WorktreesFile, {
+            ...state.value,
+            worktrees: state.value.worktrees.map(row => ({ ...row, ownershipToken: 'replaced' })),
+          });
+      });
+      elapsed = 250;
+      await args[2]?.();
+      throw new Error('registry change did not refuse');
+    }
+    return await remove(...args);
+  };
+  await f.built.trash!.purge();
+  await other;
+  expect(f.kept.at(-1)).toContain('registry row changed');
   expect(await f.io.fileSystem.type(held)).toBe('directory');
+});
+
+test('a subtree moved outside during a handoff is never reached by the reopened walk', async () => {
+  let elapsed = 0;
+  const f = await fixture({ elapsedMs: () => elapsed });
+  await mkdir(path.join(f.target, 'node_modules', 'cache'), { recursive: true });
+  await Bun.write(path.join(f.target, 'node_modules', 'cache', 'a'), 'first');
+  await Bun.write(path.join(f.target, 'node_modules', 'cache', 'b'), 'must remain outside');
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  const held = quarantinePath(f.row()),
+    remove = f.io.fileSystem.removeTree;
+  const outside = path.join(f.parent, 'moved-out-cache');
+  let moved: Promise<unknown> | undefined,
+    walks = 0;
+  f.io.fileSystem.removeTree = async (target, identity, veto) => {
+    if (target === held) walks += 1;
+    return await remove(target, identity, async relative => {
+      await veto?.(relative);
+      if (target === held && relative === path.join('node_modules', 'cache', 'a') && moved === undefined) {
+        moved = f.built.service.runExclusive(
+          async () => await rename(path.join(held, 'node_modules', 'cache'), outside),
+        );
+        elapsed = 250;
+      }
+    });
+  };
+  await f.built.trash!.purge();
+  await moved;
+  expect(walks).toBeGreaterThan(1);
+  expect(await readFile(path.join(outside, 'b'), 'utf8')).toBe('must remain outside');
+  expect(f.kept).toEqual([]);
+  expect(f.row().removedAt).toBeString();
 });

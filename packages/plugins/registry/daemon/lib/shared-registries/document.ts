@@ -81,7 +81,7 @@ export type StoredVersion = z.infer<typeof StoredVersionSchema>;
 
 const StoredSharedItemSchema = z.strictObject({
   itemId: SharedRegistryItemIdSchema,
-  kind: z.enum(['skill', 'mcp', 'tool']),
+  kind: z.enum(['skill', 'mcp', 'tool', 'plugin']),
   name: RegistryItemNameSchema,
   harness: RegistryHarnessSchema.optional(),
   /** The person wrote the summary, so a new version keeps it instead of reading the source's again. */
@@ -96,8 +96,8 @@ export type StoredSharedItem = z.infer<typeof StoredSharedItemSchema>;
 const RegistryEntrySchema = z.strictObject({
   itemId: SharedRegistryItemIdSchema,
   addedAt: InstantSchema,
-  /** The first version this registry serves; absent means 1 (every version), as for registries made before 3c-2. */
-  sinceVersion: z.number().int().min(1).optional(),
+  /** The first version this registry serves. */
+  sinceVersion: z.number().int().min(1),
   /**
    * The newest version that existed when this registry joined (or was relisted), set only when it is newer than
    * `sinceVersion`. The person who added the item reviewed `sinceVersion` and nothing between it and this, so
@@ -171,18 +171,18 @@ function firstProblem(document: {
       if (item === undefined) return `${registry.name} lists ${entry.itemId}, which is not an item`;
       if (seen.has(entry.itemId)) return `${registry.name} lists ${entry.itemId} twice`;
       seen.add(entry.itemId);
-      if (entry.sinceVersion !== undefined && entry.sinceVersion > item.versions.length)
+      if (entry.sinceVersion > item.versions.length)
         return `${registry.name} serves ${entry.itemId} from version ${String(entry.sinceVersion)}, which does not exist`;
       const lists = listedBy.get(entry.itemId) ?? new Set<string>();
       lists.add(registry.id);
       listedBy.set(entry.itemId, lists);
       if (
         entry.joinedAtMax !== undefined &&
-        (entry.joinedAtMax <= sinceVersionOf(entry) || entry.joinedAtMax > item.versions.length)
+        (entry.joinedAtMax <= entry.sinceVersion || entry.joinedAtMax > item.versions.length)
       )
-        return `${registry.name} lists ${entry.itemId} as joined up to version ${String(entry.joinedAtMax)}, which is not a version after ${String(sinceVersionOf(entry))} that exists`;
-      if (entry.withdrawnAt === undefined && sinceVersionOf(entry) > item.current)
-        return `${registry.name} serves ${entry.itemId} from version ${String(sinceVersionOf(entry))}, which is newer than its current version ${String(item.current)}`;
+        return `${registry.name} lists ${entry.itemId} as joined up to version ${String(entry.joinedAtMax)}, which is not a version after ${String(entry.sinceVersion)} that exists`;
+      if (entry.withdrawnAt === undefined && entry.sinceVersion > item.current)
+        return `${registry.name} serves ${entry.itemId} from version ${String(entry.sinceVersion)}, which is newer than its current version ${String(item.current)}`;
       if (entry.withdrawnAt === undefined && !mayServe(entry, item.current))
         return `${registry.name} serves ${entry.itemId} without the versions up to ${String(entry.joinedAtMax)}, which includes its current version ${String(item.current)}`;
       if (entry.withdrawnAt !== undefined) {
@@ -409,7 +409,10 @@ export function withNewItem(
   if (document.items.length >= SHARED_ITEMS_MAX)
     throw new RegistryRefusal('items_full', `This machine keeps at most ${SHARED_ITEMS_MAX} shared items.`);
   assertRoom(document, registry, item);
-  const next = bumped({ ...registry, entries: [...registry.entries, { itemId: item.itemId, addedAt: now }] }, now);
+  const next = bumped(
+    { ...registry, entries: [...registry.entries, { itemId: item.itemId, addedAt: now, sinceVersion: 1 }] },
+    now,
+  );
   return replaceRegistry({ ...document, items: [...document.items, item] }, next);
 }
 
@@ -520,9 +523,6 @@ export function withPublishedVersion(
 const liveRegistryOf = (document: RegistryDocument, itemId: string): readonly StoredRegistry[] =>
   document.registries.filter(registry => liveEntries(registry).some(live => live.itemId === itemId));
 
-/** The first version a registry serves for an entry: its `sinceVersion`, or 1 for a line made before there was one. */
-export const sinceVersionOf = (entry: RegistryEntry): number => entry.sinceVersion ?? 1;
-
 /**
  * What a registry's line records when an item joins it at the item's current version: where it began and, if newer
  * versions already exist (the current one was rolled back), the newest of them, which this registry was never shown.
@@ -538,7 +538,7 @@ const joinedAt = (item: StoredSharedItem): Pick<RegistryEntry, 'sinceVersion' | 
  * item reviewed the first and was never shown those).
  */
 export const mayServe = (entry: RegistryEntry, version: number): boolean => {
-  const since = sinceVersionOf(entry);
+  const since = entry.sinceVersion;
   return version === since || (version > since && version > (entry.joinedAtMax ?? since));
 };
 

@@ -100,7 +100,7 @@ export class SweepPulse {
   }
 
   /** An intentional wait of `ms` is about to begin: the sweep is quiet on purpose until it is over. */
-  // read-scoped: none — takes a duration and shows no text
+  // read-scoped: none — records a timer deadline; it reads and shows no text
   wait(ms: number): void {
     this.waitUntilMs = Math.max(this.waitUntilMs, this.monotonicMs() + ms);
   }

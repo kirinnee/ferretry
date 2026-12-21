@@ -31,7 +31,8 @@ import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { THEME_PREFERENCES_KEY, ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
-import { answerFor } from './mobile-fake-daemon.ts';
+import { answerFor, CONVERSATION_ROWS } from './mobile-fake-daemon.ts';
+import { conversationSync } from './conversation-sync.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -144,6 +145,8 @@ const runtime: ShellRuntime = new ShellRuntime({
   address: window,
 });
 // `?style=<id>&palette=<id>&mode=light|dark`: open the app already wearing that look (the stored preference the picker would write).
+conversationSync(runtime, CONVERSATION_ROWS);
+
 const storage = memoryStore();
 if (params.get('style') !== null)
   writeRecord(storage, THEME_PREFERENCES_KEY, {

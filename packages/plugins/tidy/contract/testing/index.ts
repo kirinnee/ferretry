@@ -5,10 +5,7 @@ import { type TidyApi, type TidyTotals, TidyTotalsSchema } from '../index.ts';
 /** A `TidyApi` answering fixed totals. */
 export function fakeTidy(totals: Partial<TidyTotals> = {}): TidyApi {
   const fixed = TidyTotalsSchema.parse({ enabled: true, reclaimedFerrets: 0, reclaimedBytes: 0, ...totals });
-  return {
-    totals: async () => fixed,
-    trashMergedWorktree: async () => ({ trashed: false, reason: 'No trash verdict configured in this test' }),
-  };
+  return { totals: async () => fixed };
 }
 
 /** What every `TidyApi` keeps. */

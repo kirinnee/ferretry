@@ -1,13 +1,43 @@
-/** A single thin row: one tab for each open instance and + for opening another. */
-import { LayoutGrid, Plus, X } from 'lucide-react';
+/**
+ * THE ONE TAB BAR of a ferret: Chat, then one tab for every open terminal, browser page and panel, and + for opening another.
+ * Nothing keeps a second tab list of its own. Every tab but Chat leads with what it is (its favicon, a globe, a terminal glyph, its
+ * panel's icon) and ends with what it is doing (`tab-glyphs.tsx`). The bar is one thin line along the top, or, on a wide screen when
+ * this device chose it, a slim rail down the side (`vertical`): the same tabs, the same keys, the same close.
+ */
+import { LayoutGrid, Maximize2, Minimize2, Plus, X } from 'lucide-react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ContextMenu, type ContextMenuItem } from '../ui/context-menu.tsx';
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
-import { type NewTabChoice, nextTab, type PhoneTab, phoneChipId, tabNote } from './ferret-workspace-model.ts';
+import type { TabOrientation } from '../ui/tab-orientation.ts';
+import { CHAT_TAB, type NewTabChoice, nextTab, type PhoneTab, phoneChipId, tabNote } from './ferret-workspace-model.ts';
 import { InstanceTabGrid } from './instance-tab-grid.tsx';
+import { PanelGlyph, statusOf, statusWord, TabLeading, TabStatus } from './tab-glyphs.tsx';
 
 /** No module state remains; kept for existing scene reset callers. */
 export const forgetSideTabs = (): void => {};
+
+/** Past this many entries the + menu is grouped under headings, and past the second a field filters it. */
+const GROUPED_FROM = 6;
+const FILTERED_FROM = 10;
+
+/** The + menu's rows: every choice at once, filed under its group's heading once there are enough to need one. */
+export function newTabItems(
+  choices: readonly NewTabChoice[],
+  onChoose: (choice: NewTabChoice) => void,
+): readonly ContextMenuItem[] {
+  const grouped = choices.length > GROUPED_FROM;
+  return choices.map((choice, index) => {
+    const starts = grouped && choice.group !== choices[index - 1]?.group;
+    return {
+      key: choice.id,
+      label: choice.label,
+      icon: <PanelGlyph panelId={choice.panelId} />,
+      onSelect: () => onChoose(choice),
+      ...(starts ? { heading: choice.group, separatorBefore: index > 0 } : {}),
+    };
+  });
+}
+
 export interface SideTabRowProps {
   readonly rowId: string;
   readonly tabs: readonly PhoneTab[];
@@ -19,6 +49,10 @@ export interface SideTabRowProps {
   readonly label?: string;
   /** A phone: a button beside + opens every tab as a grid of cards. */
   readonly grid?: boolean;
+  /** Wide screens: the button that gives the column the whole row ("Expand") and takes it back ("Back to chat"). */
+  readonly expand?: { readonly expanded: boolean; readonly onToggle: () => void };
+  /** `vertical`: a rail down the side (wide screens only; the workspace never passes it on a phone). */
+  readonly orientation?: TabOrientation;
 }
 export function SideTabRow({
   rowId,
@@ -30,14 +64,16 @@ export function SideTabRow({
   onChoose,
   label = 'Side panel tabs',
   grid = false,
+  expand,
+  orientation = 'horizontal',
 }: SideTabRowProps) {
+  const vertical = orientation === 'vertical';
   const chips = useRef(new Map<string, HTMLButtonElement>());
   const pills = useRef(new Map<string, HTMLDivElement>());
   const row = useRef<HTMLDivElement | null>(null);
   const plus = useRef<HTMLButtonElement | null>(null);
   const { touchAffected } = useInputModality();
   const [anchor, setAnchor] = useState<{ readonly x: number; readonly y: number } | null>(null);
-  const [more, setMore] = useState(false);
   const [gridOpen, setGridOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [closing, setClosing] = useState<ReadonlySet<string>>(new Set());
@@ -52,7 +88,15 @@ export function SideTabRow({
     return () => observer.disconnect();
   }, [active]);
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
-    const next = nextTab(tabs, event.currentTarget.dataset.phoneChip ?? active, event.key);
+    // A rail runs up and down, so its arrows are the row's left and right.
+    const key = vertical
+      ? event.key === 'ArrowDown'
+        ? 'ArrowRight'
+        : event.key === 'ArrowUp'
+          ? 'ArrowLeft'
+          : event.key
+      : event.key;
+    const next = nextTab(tabs, event.currentTarget.dataset.phoneChip ?? active, key);
     if (next === null) return;
     event.preventDefault();
     onSelect(next);
@@ -73,96 +117,83 @@ export function SideTabRow({
       setClosing(current => new Set([...current].filter(item => item !== key)));
     }
   };
-  const primary = (choice: NewTabChoice): boolean =>
-    ['new-terminal', 'new-browser', 'open-file'].includes(choice.id) ||
-    ['Queue', 'Warden', 'MCP'].includes(choice.label);
-  const items: ContextMenuItem[] = choices
-    .filter(choice => (more ? !primary(choice) : primary(choice)))
-    .map(choice => ({
-      key: choice.id,
-      label: choice.label,
-      onSelect: () => onChoose(choice),
-    }));
-  if (choices.some(choice => !primary(choice)))
-    items.push({
-      key: 'more-panels',
-      label: more ? 'Back' : 'More panels…',
-      separatorBefore: true,
-      onSelect: () => {
-        setMore(!more);
-        setAnchor(anchor);
-      },
-    });
   return (
-    <div className="min-w-0 shrink-0 border-b border-border-soft bg-surface" data-side-tab-row="" data-phone-tab-row="">
-      <div className="relative flex min-w-0 items-center gap-1.5 px-1 py-0.5">
+    <div
+      className={`min-w-0 bg-surface ${vertical ? 'flex min-h-0 shrink-0 flex-col border-r border-border-soft' : 'shrink-0 border-b border-border-soft'}`}
+      data-side-tab-row=""
+      data-phone-tab-row=""
+      data-tab-orientation={orientation}
+    >
+      <div className={vertical ? 'relative flex min-h-0 flex-1 flex-col' : 'relative flex min-w-0 items-center px-1'}>
         <div
           role="tablist"
           aria-label={label}
-          aria-orientation="horizontal"
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
+          aria-orientation={orientation}
+          className={
+            vertical
+              ? 'flex min-h-0 flex-col items-stretch overflow-y-auto [scrollbar-width:none]'
+              : 'flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none]'
+          }
           data-tab-list=""
           ref={row}
         >
-          {tabs.map(tab => (
-            <div
-              key={tab.key}
-              className="flex shrink-0 items-center rounded-control"
-              data-instance-pill={tab.key}
-              ref={element => {
-                if (element === null) pills.current.delete(tab.key);
-                else pills.current.set(tab.key, element);
-              }}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab.key === active}
-                id={phoneChipId(rowId, tab.key)}
-                data-phone-chip={tab.key}
-                className={`kt-tab max-w-[14rem] shrink-0 ${tab.key === active && onClose !== undefined && tab.key !== 'chat' ? '!rounded-r-none' : ''}`}
-                tabIndex={tab.key === active ? 0 : -1}
-                title={tabNote(tab) === '' ? tab.label : `${tab.label} · ${tabNote(tab)}`}
-                onClick={() => onSelect(tab.key)}
-                onKeyDown={onKeyDown}
+          {tabs.map(tab => {
+            const note = tabNote(tab);
+            const instance = tab.key !== CHAT_TAB;
+            const closable = onClose !== undefined && instance;
+            return (
+              <div
+                key={tab.key}
+                className={`flex items-center rounded-control ${vertical ? 'min-w-0' : 'shrink-0'}`}
+                data-instance-pill={tab.key}
                 ref={element => {
-                  if (element === null) chips.current.delete(tab.key);
-                  else chips.current.set(tab.key, element);
+                  if (element === null) pills.current.delete(tab.key);
+                  else pills.current.set(tab.key, element);
                 }}
               >
-                <span className="truncate">{tab.label}</span>
-                {tab.inUse === true ? (
-                  <span
-                    aria-label="in use"
-                    className="size-2 shrink-0 rounded-full bg-ok"
-                    data-instance-in-use=""
-                    role="img"
-                  />
-                ) : null}
-                {tab.state === 'ended' ? (
-                  <span
-                    className="ml-1 shrink-0 rounded-control border border-border-soft bg-surface-2 px-1 text-meta text-muted"
-                    data-instance-ended=""
-                  >
-                    ended
-                  </span>
-                ) : null}
-              </button>
-              {onClose === undefined || tab.key === 'chat' ? null : (
                 <button
                   type="button"
-                  aria-label={`Close ${tab.label}`}
-                  disabled={closing.has(tab.key)}
-                  className={`kt-tab w-6 shrink-0 justify-center !px-0 ${tab.key === active ? '!rounded-l-none' : ''}`}
-                  style={tab.key === active ? { background: 'var(--select-fill)' } : undefined}
-                  onClick={() => void close(tab.key)}
-                  data-close-instance={tab.key}
+                  role="tab"
+                  aria-selected={tab.key === active}
+                  id={phoneChipId(rowId, tab.key)}
+                  data-phone-chip={tab.key}
+                  className={`kt-tab ${vertical ? 'min-w-0 flex-1 justify-start' : 'max-w-[14rem] shrink-0'} ${tab.key === active && closable ? '!rounded-r-none' : ''}`}
+                  tabIndex={tab.key === active ? 0 : -1}
+                  title={[tab.label, instance ? statusWord(statusOf(tab)) : '', note]
+                    .filter(part => part !== '')
+                    .join(' · ')}
+                  {...(instance
+                    ? { 'aria-description': [statusWord(statusOf(tab)), note].filter(part => part !== '').join(' · ') }
+                    : {})}
+                  onClick={() => onSelect(tab.key)}
+                  onKeyDown={onKeyDown}
+                  ref={element => {
+                    if (element === null) chips.current.delete(tab.key);
+                    else chips.current.set(tab.key, element);
+                  }}
                 >
-                  <X size={10} aria-hidden="true" />
+                  {instance ? <TabLeading tab={tab} /> : null}
+                  <span className="truncate" data-tab-title="">
+                    {tab.label}
+                  </span>
+                  {instance ? <TabStatus tab={tab} /> : null}
                 </button>
-              )}
-            </div>
-          ))}
+                {closable ? (
+                  <button
+                    type="button"
+                    aria-label={`Close ${tab.label}`}
+                    disabled={closing.has(tab.key)}
+                    className={`kt-tab w-[var(--target-min)] shrink-0 justify-center !px-0 ${tab.key === active ? '!rounded-l-none' : ''}`}
+                    style={tab.key === active ? { background: 'var(--select-fill)' } : undefined}
+                    onClick={() => void close(tab.key)}
+                    data-close-instance={tab.key}
+                  >
+                    <X size={10} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
         {grid ? (
           <button
@@ -181,19 +212,30 @@ export function SideTabRow({
         {choices.length === 0 ? null : (
           <button
             type="button"
-            className="kt-tab sticky right-0 shrink-0 !px-2"
+            className={`kt-tab shrink-0 !px-2 ${vertical ? 'justify-center' : 'sticky right-0'}`}
             aria-label="New tab"
             aria-haspopup="menu"
             aria-expanded={anchor !== null}
             data-phone-new-tab=""
             ref={plus}
             onClick={() => {
-              setMore(false);
               const box = plus.current?.getBoundingClientRect();
-              setAnchor({ x: box?.right ?? 0, y: box?.bottom ?? 0 });
+              setAnchor({ x: box?.right ?? 0, y: (vertical ? box?.top : box?.bottom) ?? 0 });
             }}
           >
             <Plus size={14} aria-hidden="true" />
+          </button>
+        )}
+        {expand === undefined ? null : (
+          <button
+            type="button"
+            className="kt-tab shrink-0 !px-2"
+            aria-label={expand.expanded ? 'Back to chat' : 'Expand'}
+            title={expand.expanded ? 'Back to chat (Esc)' : 'Expand'}
+            data-side-expand={expand.expanded ? 'on' : 'off'}
+            onClick={expand.onToggle}
+          >
+            {expand.expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
           </button>
         )}
       </div>
@@ -214,14 +256,14 @@ export function SideTabRow({
         />
       ) : null}
       <ContextMenu
-        key={more ? 'more' : 'new'}
         anchor={anchor ?? { x: 0, y: 0 }}
         ariaLabel="New tab"
         open={anchor !== null}
         onClose={() => setAnchor(null)}
         touch={touchAffected}
         triggerRef={plus}
-        items={items}
+        items={newTabItems(choices, onChoose)}
+        {...(choices.length > FILTERED_FROM ? { filterLabel: 'Find a panel' } : {})}
       />
     </div>
   );

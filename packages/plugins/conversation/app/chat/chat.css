@@ -29,6 +29,10 @@
 }
 .fy-transcript {
   flex: 1 1 auto;
+  /* THE FADE where text runs under the composer: the last flow step of the scroller's own edge becomes transparent. A mask paints no
+     colour, so it can never show a hard edge against the page. At rest the content's bottom padding fills it, so nothing is faded. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
@@ -46,25 +50,36 @@
   max-width: 100%;
   min-width: 0;
 }
+/* Settled pieces keep their DOM and interactive state. The browser skips their offscreen layout and
+   remembers each piece's measured block size (`auto`), using one message as the unseen first estimate. */
+.fy-transcript-content > .fy-transcript-piece[data-transcript-held] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 80px;
+}
 /* The rhythm is the theme's flow scale (themes.css "vertical flow"; re-tuned for a phone in the density
    ramp), so these gaps grow and shrink with the type they separate. */
-.fy-transcript-content > [data-transcript-density] {
+.fy-transcript-content > [data-transcript-density],
+.fy-transcript-piece > [data-transcript-density] {
   margin-top: var(--flow-chrome);
 }
-.fy-transcript-content > [data-transcript-density='message'] {
+.fy-transcript-content > [data-transcript-density='message'],
+.fy-transcript-piece > [data-transcript-density='message'] {
   margin-top: var(--flow-message);
 }
-.fy-transcript-content > [data-transcript-density='message'][data-transcript-turn='true'] {
+.fy-transcript-content > [data-transcript-density='message'][data-transcript-turn='true'],
+.fy-transcript-piece > [data-transcript-density='message'][data-transcript-turn='true'] {
   margin-top: var(--flow-turn);
 }
-.fy-transcript-content > [data-transcript-density='chrome'][data-transcript-after='message'] {
+.fy-transcript-content > [data-transcript-density='chrome'][data-transcript-after='message'],
+.fy-transcript-piece > [data-transcript-density='chrome'][data-transcript-after='message'] {
   margin-top: var(--flow-chrome-after);
 }
 /* The live row is its own moment, not one more tool line: it stands clear of the row above it. */
 .fy-transcript-content > .fy-live-activity {
   margin-top: var(--flow-live);
 }
-.fy-transcript-content > :first-child {
+.fy-transcript-content > :first-child,
+.fy-transcript-content > .fy-transcript-piece:first-of-type > :first-child {
   margin-top: 0;
 }
 /* AN OLDER PAGE STILL BEING READ (`transcript-staging.ts`): every row before the marker is mounted but not laid out, so
@@ -416,10 +431,13 @@ button.fy-receipt {
   line-height: 1.35;
   min-width: 0;
 }
-/* A 14px mark on a 13px line: a flex item sits its bottom edge on the baseline, so dropping it 0.27em centres it on the lower-case letters. */
+/* A 14px mark on a 13px line: a flex item sits its bottom edge on the baseline, so dropping it 0.27em centres it on the lower-case letters.
+   The drop is the individual `translate` property, NEVER `transform`: the mark turns by animating `transform` (spinner.css), and a
+   `transform` here is the animation's starting value, so the browser blended the drop into the turn and the ring wobbled instead of
+   spinning in place. `translate` composes with the turn and never takes part in it. */
 .fy-live-activity-mark {
   flex: 0 0 auto;
-  transform: translateY(0.27em);
+  translate: 0 0.27em;
 }
 /* Long readings wrap whole (a phone shows "1.2k tokens in" on the second line) rather than being cut off with an ellipsis. */
 .fy-live-activity-text {
@@ -607,15 +625,18 @@ button.fy-receipt {
 [data-phone-workspace] .kt-chat-surface {
   --chat-ground: var(--bg, var(--fy-surface));
 }
-/* THE PILL'S OWN ROW, when there is no agenda row to share. It sits under the scroller in the host's column, never
-   over it: it used to float across the scroller's bottom edge, so the last row of a table or a code block in the
-   newest message sat hidden under it (owner, 2026-10-31: "jump to latest clips the table"). It exists only while the
-   pill does — an always-there row was the band above the composer in a chat with nothing to say. */
+/* THE PILL FLOATS over the conversation, just above the composer, and takes NO layout space (owner, 2026-12-20: an empty band above the
+   composer, with room kept for "Jump to latest"). It is absolute in the transcript's shell, whose bottom edge IS the composer's top, so
+   the scroller is the same height with the pill and without it, and the pill exists only while the reader is scrolled up. It sits in
+   the text column's axis (the scroller's own scrollbar gutter kept out) and lets every tap beside it through to the conversation. */
 .fy-jump-latest-shell {
+  bottom: var(--flow-2);
   display: flex;
-  flex: none;
   justify-content: center;
-  padding: var(--flow-2) var(--flow-4);
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  right: var(--fy-chat-gutter, 0px);
 }
 .fy-jump-latest {
   /* The ↓ glyph and the words sit on one baseline, and the pill never wraps on a phone. */
@@ -765,11 +786,14 @@ button.fy-receipt {
   --composer-inset-y: calc(2px + var(--stroke-control, 1px));
   padding: var(--composer-inset-y) var(--composer-inset-x);
 }
+/* FOCUS IS ONE THIN RING, the one every other input wears (`.kt-input:focus-visible` in @ferretry/app ui/design-system.css): the border
+   steps to the focus colour and the shell's ring (the focus token's width and colour) sits inside the box. It used to ADD a
+   `--ring` halo outside and the style's own `--focus-shadow` (Briefing's is a 6px inset band) inside: a thick band within a second
+   ring (owner, 2026-12-20). The resting inset rule stays; no halo and no focus shadow are drawn. */
 .fy-composer-row:focus-within {
-  border-color: var(--accent, var(--fy-accent));
-  box-shadow:
-    0 0 0 var(--focus-width) var(--ring, transparent),
-    var(--focus-shadow, 0 0 transparent);
+  border-color: var(--focus-color, var(--accent, var(--fy-accent)));
+  outline: var(--focus-width) solid var(--focus-color, var(--accent, var(--fy-accent)));
+  outline-offset: calc(-1 * var(--focus-width));
 }
 .fy-composer[data-composer-dropping] .fy-composer-row {
   border-color: var(--fy-accent);
@@ -2097,7 +2121,8 @@ button.fy-receipt {
 /* A RUN OF AGENT OUTPUT names the agent once (`agentRuns`): a continuation sits close under what it
    continues, and the time of every text but the run's last appears only while the message is hovered or
    has focus, so the foot stays reachable by pointer, tap and keyboard without repeating down the page. */
-.fy-transcript-content > [data-transcript-run='continue'] {
+.fy-transcript-content > [data-transcript-run='continue'],
+.fy-transcript-piece > [data-transcript-run='continue'] {
   margin-top: var(--flow-chrome-after);
 }
 .fy-run-time .fy-receipt-line {
@@ -2297,4 +2322,18 @@ button.fy-context-ring::after {
 .fy-system-detail[data-ferretry-detail] {
   margin-bottom: 6px;
   padding-left: 20px;
+}
+
+/* A piece owns mounted rows and their state; spacers carry only the settled measured height. */
+.fy-transcript-piece {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fy-transcript-space {
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+.fy-transcript-window-anchor {
+  display: none;
 }

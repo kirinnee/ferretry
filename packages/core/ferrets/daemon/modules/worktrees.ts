@@ -1,3 +1,4 @@
+import type { MonotonicClockPort } from '../lib/session/health/types.ts';
 import { quarantinePath } from '../adapters/worktrees/quarantine.ts';
 import { isWithinDirectory } from '../lib/worktrees/policy.ts';
 import type { Clock, RouteHandler, StatePort } from '@ferretry/kernel/contract';
@@ -51,7 +52,11 @@ export interface WorktreeHostIo {
 
 /** What the worktrees module is built from. */
 export interface WorktreesNeeds {
-  readonly trashSessions?: (owners: readonly string[]) => Promise<readonly WorktreeSessionFact[] | undefined>;
+  readonly monotonic?: MonotonicClockPort;
+  readonly trashSessions?: (
+    owners: readonly string[],
+    ownersOnly?: true,
+  ) => Promise<readonly WorktreeSessionFact[] | undefined>;
   readonly trashKept?: (path: string, reason: string) => void;
   readonly processInUse?: (folder: string) => Promise<boolean | undefined>;
   readonly stateHomeHolding?: (folder: string) => Promise<string | undefined>;
@@ -167,8 +172,10 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
       ? undefined
       : async (folder, token, planned) => await inPlace.adoptExisting(folder, token, planned),
   );
-  const readTrashSessions = async (owners: readonly string[] = []) =>
-    await (needs.trashSessions === undefined ? needs.sessions() : needs.trashSessions(owners)).catch(() => undefined);
+  const readTrashSessions = async (owners: readonly string[] = [], ownersOnly?: true) =>
+    await (needs.trashSessions === undefined ? needs.sessions() : needs.trashSessions(owners, ownersOnly)).catch(
+      () => undefined,
+    );
   const trash =
     io === undefined
       ? undefined
@@ -192,7 +199,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
             async entry => {
               const folder = quarantinePath(entry);
               const [sessions, terminals] = await Promise.all([
-                readTrashSessions(entry.ownerSessionId === undefined ? [] : [entry.ownerSessionId]),
+                readTrashSessions(entry.ownerSessionId === undefined ? [] : [entry.ownerSessionId], true),
                 needs.terminalRoots().catch(() => undefined),
               ]);
               if (sessions === undefined || terminals === undefined)
@@ -202,6 +209,15 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
               if (terminals.some(root => isWithinDirectory(folder, root)))
                 throw new WorktreeError('unsafe_remove', 'a live terminal is inside the held checkout; kept');
             },
+            needs.monotonic,
+            needs.withFerretMove === undefined
+              ? undefined
+              : async (folder, remove) =>
+                  await needs.withFerretMove!(folder, async () =>
+                    needs.withTerminalRemoval === undefined
+                      ? await remove()
+                      : await needs.withTerminalRemoval(folder, remove),
+                  ),
           ),
           exclusive: act => service.runExclusive(act),
         });

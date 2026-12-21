@@ -82,7 +82,7 @@ describe('SharedRegistryService', () => {
     const mcp = await r.service.addItem(registry.id, { source: { kind: 'mcp', mcp: 'files' }, digest: server.digest });
     const only = await r.service.exportRegistry(registry.id, { itemIds: [mcp.itemId] });
     should(only.items.map(item => item.itemId)).deepEqual([mcp.itemId]);
-    should(only.signedManifest.manifest.items).have.length(2);
+    should(only.signedManifest.manifest.items.map(item => item.itemId)).deepEqual([mcp.itemId]);
     await r.service.withdraw(registry.id, added.itemId);
     should(
       (await refusal(async () => await r.service.exportRegistry(registry.id, { itemIds: [added.itemId] }))).refusal,

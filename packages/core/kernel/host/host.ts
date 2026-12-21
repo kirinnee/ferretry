@@ -936,8 +936,8 @@ async function bootLocked(
     const probe: ExecutableProbe = adapters.executable ?? (async () => false);
     return Object.freeze({
       ...ownerPaths,
-      bindProgram: async (path: string) =>
-        await bindProgram(adapters.fs, path, { executable: process.execPath, ...identityPort.binaries }),
+      bindProgram: async (path: string, options?: { readonly requireProof: boolean }) =>
+        await bindProgram(adapters.fs, path, { executable: process.execPath, ...identityPort.binaries }, options),
       locate: async (
         name: string,
         locateOptions: { readonly override: string; readonly directories?: readonly string[] },
@@ -1058,7 +1058,7 @@ async function bootLocked(
     return {
       clock,
       log: scopedLog(adapters.logSink, manifest.id),
-      hosted: hosted.registry.portFor(manifest.id as PluginId),
+      hosted: hosted.registry.portFor(manifest.id as PluginId, manifest.tail?.joins),
       state: records.get(manifest.id)?.state?.port as StatePort,
       config: config.port(manifest.id),
       roots: rootsPort,
@@ -1299,9 +1299,13 @@ async function bootLocked(
         refusal: refused.refusal,
         ...(refused.code === undefined ? {} : { code: refused.code }),
       });
-    const uses: Record<string, { current(): unknown }> = {};
+    const uses: Record<string, { current(): unknown; enabled(): boolean }> = {};
     for (const [key, token] of Object.entries(manifest.uses ?? {}))
       uses[key] = {
+        enabled: () =>
+          manifests.some(
+            one => enabled(one.id) && Object.values(one.provides ?? {}).some(port => port.name === token.name),
+          ),
         current: () => {
           if (phase === 'building') throw new TypeError(`${manifest.id}: an optional port is unbound during build`);
           const provider = providerHalf(token);

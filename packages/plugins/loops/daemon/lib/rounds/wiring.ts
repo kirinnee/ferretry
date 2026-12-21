@@ -28,7 +28,10 @@ import {
   makersAdapter,
   wakeAdapter,
 } from './adapters.ts';
+import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
+import type { WatchService } from '../watch/service.ts';
+import { RoundDetailService } from './detail-service.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
@@ -40,12 +43,16 @@ const ROUNDS_JOB = 'loops-rounds';
 export interface RoundsWiring {
   readonly service: RunsService;
   readonly runner: RoundRunner;
+  readonly detail: RoundDetailService;
+  /** Whether the judge passed a task on a commit, for the merge paths (`LoopsApi.judgePassed`). */
+  readonly judged: (task: string, head: string) => Promise<boolean>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
 }
 
 export function buildRounds(input: {
   readonly kernel: KernelPorts;
+  readonly watch: Pick<WatchService, 'show'>;
   readonly db: WorkerDb;
   readonly store: LoopsStore;
   readonly rounds: RoundStore;
@@ -76,14 +83,17 @@ export function buildRounds(input: {
     placement: input.placement,
   };
   const commands = commandsAdapter(host);
+  const ledger = new Ledger(input.store, input.db);
+  const git = gitAdapter(host);
+  const ci = ciAdapter(input.pulls);
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
-    ledger: new Ledger(input.store, input.db),
+    ledger,
     board,
     ferrets,
-    git: gitAdapter(host),
-    ci: ciAdapter(input.pulls),
+    git,
+    ci,
     commands,
     inbox: inboxAdapter(input.asks),
     wake: wakeAdapter(input.conversation, warn),
@@ -110,5 +120,20 @@ export function buildRounds(input: {
       await runner.tick();
     },
   });
-  return { service, runner, runs };
+  const detail = new RoundDetailService({
+    rounds: input.rounds,
+    runs,
+    ledger,
+    board,
+    ferrets,
+    git,
+    ci,
+    limits,
+    nowMs: () => kernel.clock.nowMs(),
+    watch: task => input.watch.show(task),
+    ask: async key =>
+      (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
+        ?.ref ?? null,
+  });
+  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
 }

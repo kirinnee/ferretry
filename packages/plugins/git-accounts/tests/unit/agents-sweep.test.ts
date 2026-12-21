@@ -6,7 +6,9 @@ import type { ChildHandle, Clock, SpawnPort, SpawnResult } from '@ferretry/kerne
 import { bunSpawn } from '@ferretry/kernel/host';
 import type { GitAccountId } from '../../contract/index.ts';
 import { psAgentProcesses, parsePsListing } from '../../daemon/adapters/agent-processes.ts';
-import { AgentSupervisor } from '../../daemon/features/ssh-keys/agents.ts';
+import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
+import { BorrowedAgents, gitAgentPolicy } from '../../daemon/lib/key-agents.ts';
+import { fakeSshAgents } from '../support/fake-ssh-agents.ts';
 import {
   type AgentProcess,
   type AgentProcessTable,
@@ -195,8 +197,8 @@ describe('the boot sweep (fake processes)', () => {
   });
 });
 
-describe('the supervisor ends leftovers BEFORE its first agent starts (boot)', () => {
-  const ID = 'pk-0000000000000077' as GitAccountId;
+describe('the borrower ends leftovers BEFORE its first agent starts (boot)', () => {
+  const ID = agentKey('proj', 'acct');
   const result = (exitCode: number): SpawnResult => ({ exitCode, signal: null, stdout: '', stderr: '' });
 
   test('socketFor (what warm asks for) sweeps once, first; a second account does not sweep again', async () => {
@@ -223,33 +225,36 @@ describe('the supervisor ends leftovers BEFORE its first agent starts (boot)', (
         run: async (_program, args) => result(args[0] === '-' ? 0 : 1),
         start: (): ChildHandle => {
           events.push('start');
+          let end: (code: number) => void = () => undefined;
           return {
             pid: 9,
             stdout: empty(),
             stderr: empty(),
             write: () => undefined,
-            kill: () => undefined,
-            exited: new Promise(() => undefined),
+            kill: () => end(0),
+            exited: new Promise<number>(resolve => {
+              end = resolve;
+            }),
             pipes: [],
             closePipes: () => undefined,
           };
         },
       };
-      const supervisor = new AgentSupervisor(
-        tools,
+      const supervisor = new BorrowedAgents({
+        lend: () => fakeSshAgents(),
+        spawn: tools,
+        clock: { after: () => () => undefined, sleep: async () => undefined },
+        log: quiet,
         folder,
-        { after: () => () => undefined, sleep: async () => undefined },
-        quiet,
-        bareNames,
-        {
-          table,
-          uid: ME,
-          self: SELF,
-        },
-      );
-      expect(await supervisor.socketFor(ID, async () => 'key')).toBe(`${folder.path}/${ID}.sock`);
-      expect(await supervisor.socketFor('pk-0000000000000078' as GitAccountId, async () => 'key')).toBe(
-        `${folder.path}/pk-0000000000000078.sock`,
+        programs: bareNames,
+        policy: gitAgentPolicy,
+        processes: table,
+        uid: ME,
+        self: SELF,
+      });
+      expect(await supervisor.socketFor('proj', 'acct', async () => 'key')).toBe(`${folder.path}/${ID}.sock`);
+      expect(await supervisor.socketFor('proj', 'other', async () => 'key')).toBe(
+        `${folder.path}/${agentKey('proj', 'other')}.sock`,
       );
       // The stale agent was ended (while its socket was still there), then the new one started; the other folder's agent stays.
       expect(events).toEqual(['terminate 5001 stale-socket-present=true', 'start', 'start']);
@@ -489,19 +494,23 @@ describe.skipIf(!HAVE || getuid === undefined || process.platform !== 'linux')(
           );
         }),
       ).toBe(true);
-      const swept = new AgentSupervisor(
-        {
+      const swept = new BorrowedAgents({
+        lend: () => undefined,
+        spawn: {
           run: async () => ({ exitCode: 1, signal: null, stdout: '', stderr: '' }),
           start: () => {
             throw new Error('no agent here');
           },
         },
+        clock: { after: () => () => undefined, sleep: delay => new Promise(resolve => setTimeout(resolve, delay)) },
+        log: quiet,
         folder,
-        { after: () => () => undefined, sleep: delay => new Promise(resolve => setTimeout(resolve, delay)) },
-        quiet,
-        bareNames,
-        { table, uid: getuid?.() ?? -1, self: process.pid },
-      );
+        programs: bareNames,
+        policy: gitAgentPolicy,
+        processes: table,
+        uid: getuid?.() ?? -1,
+        self: process.pid,
+      });
       await swept.sweepLeftovers();
       // …and after it: ours ended and its socket gone; the other folder's process, its socket and ours-but-not-an-agent stay.
       expect(await waitFor(() => ours.exitCode !== null || ours.signalCode !== null)).toBe(true);

@@ -7,15 +7,7 @@ import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import {
-  boardAnswer,
-  boardTask,
-  fakeEnvironment,
-  fakePort,
-  laneSetFor,
-  PROJECT,
-  servedBoard,
-} from './board-support.ts';
+import { boardAnswer, boardTask, fakeEnvironment, fakePort, PROJECT, servedBoard } from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -26,8 +18,8 @@ afterEach(async () => {
 const NOW = Date.parse('2026-08-01T12:00:00.000Z');
 const OTHER = '00000000-0000-4000-8000-000000000002';
 const projects = [
-  { id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() },
-  { id: OTHER, name: 'elsewhere', path: '/work/elsewhere', laneSet: laneSetFor() },
+  { id: PROJECT, name: 'ferretry', path: '/work/ferretry' },
+  { id: OTHER, name: 'elsewhere', path: '/work/elsewhere' },
 ] as never;
 
 const draw = async (search: string, searches: string[], phone = false) => {
@@ -36,8 +28,7 @@ const draw = async (search: string, searches: string[], phone = false) => {
     fakePort({
       ...servedBoard(async (_daemon, query) => {
         queries.push(query);
-        return boardAnswer([boardTask('F1', { laneId: 'todo', title: 'One' })], {
-          laneSet: laneSetFor(),
+        return boardAnswer([boardTask('F1', { laneId: 'new', lane: 'new', title: 'One' })], {
           projectId: PROJECT,
         });
       }),

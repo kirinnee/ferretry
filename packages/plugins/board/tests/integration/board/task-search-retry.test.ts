@@ -45,7 +45,7 @@ const search = new TaskSearch(
   },
 );
 const put = (id: string, title: string): void => {
-  db.run(INSERT_TASK_SQL, cardParams(cardRow(boardTask({ id: id as never, title }), 'active', () => true)) as never);
+  db.run(INSERT_TASK_SQL, cardParams(cardRow(boardTask({ id: id as never, title }), () => true)) as never);
 };
 const find = async (q: string) => await search.find({ q, state: 'all', limit: 20, deadline: deadlineIn(400) });
 

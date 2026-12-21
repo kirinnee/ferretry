@@ -174,3 +174,32 @@ describe('the MCP Registry plugin on the test host', () => {
     expect(bad.status).toBe(400);
   });
 });
+
+describe('what the MCP Registry offers, asked before it is added', () => {
+  test('a person reads one page of its servers while it is off, and nothing is kept', async () => {
+    // Arrange
+    const fetched: string[] = [];
+    const { host: h } = await host({ fetched });
+
+    // Act
+    const offers = await h.request('POST', '/v1/registry-mcp/offers', { body: {} });
+
+    // Assert
+    expect(offers.status).toBe(200);
+    expect(offers.json()).toEqual({
+      state: 'read',
+      offers: [{ name: 'com.example/pdf', version: '2.1.0' }],
+      more: false,
+    });
+    expect(fetched).toHaveLength(1);
+    expect(new URL(fetched[0] ?? '').host).toBe(MCP_REGISTRY_HOST);
+    expect((await h.request('GET', '/v1/registry-mcp')).json()).toEqual({ added: false, state: 'off', rows: 0 });
+    expect([...h.state('registry-mcp').files.keys()]).toEqual([]);
+  });
+
+  test('a ferret cannot ask, because it reaches an outside host', async () => {
+    const { host: h } = await host({ standing: () => ferretStanding('lead' as never) });
+    const refused = await h.request('POST', '/v1/registry-mcp/offers', { body: {} });
+    expect([refused.status, refused.json<{ code: string }>().code]).toEqual([403, 'owner_only']);
+  });
+});

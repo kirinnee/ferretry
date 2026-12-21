@@ -12,6 +12,8 @@
  * `## Section` lines (outside code fences and comments), so it needs no Markdown library and cannot be fooled by
  * the template's own placeholder comments.
  */
+import { ACT_STEPS_HINT } from './act-form.ts';
+import { BOUND_HINT } from './bound-form.ts';
 import type { WorkKind } from './kinds.ts';
 import { depthAtLeast, type SpecDepth } from './triage.ts';
 
@@ -32,9 +34,9 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     { name: 'Method', from: 'standard', hint: 'The inquiry kind and its steps.' },
     {
       name: 'Bound',
-      // Minimal too: without a stated bound a find-out is never "inside its bound", so it could not run without a yes.
+      // Minimal too: without a Bound in the strict `Time:` form a find-out is never "inside its bound", so it could not run without a yes.
       from: 'minimal',
-      hint: 'The most time, money and rounds it may use. Crossing it needs the owner.',
+      hint: BOUND_HINT,
     },
     {
       name: 'Answer looks like',
@@ -79,7 +81,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     {
       name: 'Steps',
       from: 'minimal',
-      hint: 'A numbered list. Each step has: do, check, undo. Write `no undo` on a step that cannot be reversed: that is the point of no return.',
+      hint: ACT_STEPS_HINT,
     },
     { name: 'Abort if', from: 'standard', hint: 'The signs that mean stop now.' },
   ],
@@ -135,7 +137,7 @@ const LEADING_SPACE = /^[ \t]*/;
 const TAB_WIDTH = 4;
 
 /** The column a line's words start in (a tab runs to the next multiple of four). */
-const indentOf = (line: string): number =>
+export const indentOf = (line: string): number =>
   [...(LEADING_SPACE.exec(line)?.[0] ?? '')].reduce(
     (column, char) => (char === '\t' ? column + TAB_WIDTH - (column % TAB_WIDTH) : column + 1),
     0,
@@ -152,7 +154,7 @@ const CLOSING_HASHES = /[ \t]+#+$/;
  * One line of a section: the original source, its words outside comments, and whether it is a fence delimiter.
  * The words and list readers skip delimiters; the source reader counts every line without interpreting its content.
  */
-interface SpecLine {
+export interface SpecLine {
   readonly text: string;
   readonly source: string;
   readonly fenced: boolean;
@@ -201,8 +203,11 @@ const stripComments = (line: string, inComment: boolean): { readonly text: strin
  * fence closes only on its own character at its own length or longer, and an unclosed one runs to the end, so a heading
  * shown inside a code block is never read as a heading. A section named twice is one section (its lines in order).
  */
-const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly SpecLine[]> => {
+const scanSections = (
+  markdown: string,
+): { readonly sections: ReadonlyMap<string, readonly SpecLine[]>; readonly counts: ReadonlyMap<string, number> } => {
   const sections = new Map<string, SpecLine[]>();
+  const counts = new Map<string, number>();
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
@@ -230,6 +235,7 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
     if (heading?.[1] !== undefined) {
       current = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
       if (!sections.has(current)) sections.set(current, []);
+      counts.set(current, (counts.get(current) ?? 0) + 1);
       continue;
     }
     if (ANY_HEADING.test(line)) {
@@ -238,8 +244,11 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
     }
     put(raw, line, false, false);
   }
-  return sections;
+  return { sections, counts };
 };
+
+const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly SpecLine[]> =>
+  scanSections(markdown).sections;
 
 const readSectionLines = (markdown: string): ReadonlyMap<string, readonly string[]> =>
   new Map(
@@ -263,13 +272,33 @@ export const specSection = (markdown: string, name: string): string | undefined 
 };
 
 /**
- * Every source line under a section, unchanged: comments, fence delimiters, indentation and blank lines all count.
- * Section boundaries use the same scanner as the words and list readers; missing sections return `undefined`.
+ * The words of the FIRST real section of a spec, by the same scanner the validator reads (a heading shown inside a code block or a
+ * comment is no heading), or `undefined` when no section holds a word. A section with nothing under it is passed over.
  */
-export const specSectionLines = (markdown: string, name: string): readonly string[] | undefined =>
-  readSectionEntries(markdown)
-    .get(name.toLowerCase())
-    ?.map(line => line.source);
+export const specFirstSectionWords = (markdown: string): string | undefined => {
+  for (const lines of readSectionLines(markdown).values()) {
+    const words = lines.join('\n').trim();
+    if (words !== '') return words;
+  }
+  return undefined;
+};
+
+/**
+ * Every line under a section as the scanner classified it: the source line unchanged, its words outside comments, whether it is
+ * inside a code fence and whether it is a fence delimiter. The ONE reading of a section's raw lines: a caller that needs to know
+ * what a line is (the strict `Bound` reader) takes the scanner's classification and never classifies a line itself. Sections use
+ * the same boundaries as the words and list readers; a section named twice is one section; a missing section is `undefined`.
+ */
+export const specSectionScan = (markdown: string, name: string): readonly SpecLine[] | undefined =>
+  readSectionEntries(markdown).get(name.toLowerCase());
+
+/**
+ * How many times a spec writes the heading `## <name>` (outside code fences and comments), or 0 when it never does. The scanner
+ * merges a section named twice into one, so a reader that needs the section to be ONE contiguous block (the strict `Steps`
+ * form: a step and its `Undo:` line may not be split by another heading) asks this too.
+ */
+export const specSectionCount = (markdown: string, name: string): number =>
+  scanSections(markdown).counts.get(name.toLowerCase()) ?? 0;
 
 /**
  * The required sections this spec lacks, in template order; empty means it passes. A heading with nothing under it
@@ -291,6 +320,11 @@ export interface SpecListItem {
   readonly top: boolean;
 }
 
+/** A list item with every line that belongs to it: the indented lines that continue it and the deeper items under it. */
+export interface SpecListGroup extends SpecListItem {
+  readonly lines: readonly string[];
+}
+
 /**
  * A section read as a list: its items, the INDENTED lines that continue an item (`details`: kept, never skipped, so a caller can
  * refuse one that hides a goal or a command), and every non-blank line outside a code fence that is neither an item nor a detail.
@@ -302,6 +336,44 @@ export interface SpecList {
 }
 
 const LIST_ITEM = /^([ \t]*)([-*+]|[0-9]{1,9}[.)])(?:[ \t]+(.*?))?[ \t]*$/;
+
+interface ReadList {
+  readonly items: readonly SpecListItem[];
+  readonly groups: readonly SpecListGroup[];
+  readonly details: readonly string[];
+  readonly prose: readonly string[];
+}
+
+const readList = (markdown: string, name: string): ReadList | undefined => {
+  const lines = readSectionEntries(markdown).get(name.toLowerCase());
+  if (lines === undefined) return undefined;
+  const words = lines.filter(line => !line.fenced && line.text.trim() !== '').map(line => line.text);
+  const top = Math.min(...words.flatMap(line => (LIST_ITEM.test(line) ? [indentOf(line)] : [])));
+  const items: SpecListItem[] = [];
+  const groups: { text: string; top: boolean; lines: string[] }[] = [];
+  const details: string[] = [];
+  const prose: string[] = [];
+  let inItem = false;
+  for (const line of words) {
+    const item = LIST_ITEM.exec(line);
+    if (item !== null) {
+      inItem = true;
+      const entry = { text: item[3] ?? '', top: indentOf(line) === top };
+      items.push(entry);
+      // A deeper item belongs to the top item above it; a top item starts a group of its own.
+      if (entry.top || groups.length === 0) groups.push({ ...entry, lines: [entry.text] });
+      else groups[groups.length - 1]?.lines.push(entry.text);
+    } else if (inItem && indentOf(line) > top) {
+      details.push(line.trim());
+      groups[groups.length - 1]?.lines.push(line.trim());
+    } else {
+      inItem = false;
+      prose.push(line.trim());
+    }
+  }
+  return { items, groups, details, prose };
+};
+
 /**
  * One section of a spec read as a LIST, the one list reader every consumer of a spec's items goes through (the round
  * runner's `Done when` goals and `Built check` commands both do), or `undefined` when the heading is not there. An item
@@ -311,24 +383,19 @@ const LIST_ITEM = /^([ \t]*)([-*+]|[0-9]{1,9}[.)])(?:[ \t]+(.*?))?[ \t]*$/;
  * rather than lose it. Text inside a code fence is example, never an item and never prose.
  */
 export const specSectionList = (markdown: string, name: string): SpecList | undefined => {
-  const lines = readSectionEntries(markdown).get(name.toLowerCase());
-  if (lines === undefined) return undefined;
-  const words = lines.filter(line => !line.fenced && line.text.trim() !== '').map(line => line.text);
-  const top = Math.min(...words.flatMap(line => (LIST_ITEM.test(line) ? [indentOf(line)] : [])));
-  const items: SpecListItem[] = [];
-  const details: string[] = [];
-  const prose: string[] = [];
-  let inItem = false;
-  for (const line of words) {
-    const item = LIST_ITEM.exec(line);
-    if (item !== null) {
-      inItem = true;
-      items.push({ text: item[3] ?? '', top: indentOf(line) === top });
-    } else if (inItem && indentOf(line) > top) details.push(line.trim());
-    else {
-      inItem = false;
-      prose.push(line.trim());
-    }
-  }
-  return { items, details, prose };
+  const read = readList(markdown, name);
+  return read === undefined ? undefined : { items: read.items, details: read.details, prose: read.prose };
+};
+
+/**
+ * The same section as {@link specSectionList}, each TOP-LEVEL item with every line that belongs to it (its own words, the
+ * indented lines that continue it and the deeper items under it), so a reader can ask of ONE step or ONE decision what its
+ * own lines say and never what a neighbour's do. The prose lines come with it.
+ */
+export const specSectionGroups = (
+  markdown: string,
+  name: string,
+): { readonly groups: readonly SpecListGroup[]; readonly prose: readonly string[] } | undefined => {
+  const read = readList(markdown, name);
+  return read === undefined ? undefined : { groups: read.groups.filter(group => group.top), prose: read.prose };
 };

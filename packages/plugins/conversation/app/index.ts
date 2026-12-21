@@ -13,12 +13,14 @@ import {
   CONVERSATION_ADD_TO_CHAT_HOOK,
   CONVERSATION_DEVICE_OUTBOX_HOOK,
   CONVERSATION_ENQUEUE_SEND_HOOK,
+  CONVERSATION_FOLLOW_FERRET_HOOK,
   CONVERSATION_INTERRUPT_TURN_HOOK,
 } from '../contract/app-hooks.ts';
 import { addToChatFor } from './composer/add-to-chat.ts';
 import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
 import { enqueueSendFor } from './composer/enqueue-send-hook.ts';
+import { followFerretFor } from './composer/follow-ferret-hook.ts';
 import { interruptTurnFor } from './composer/interrupt-turn-hook.ts';
 import { documentDraftStore, documentRestoreStore } from './composer/drafts.ts';
 import { forgetOutbox } from './composer/send-outbox-wiring.ts';
@@ -127,6 +129,8 @@ export default provideToShell(
       [CONVERSATION_ENQUEUE_SEND_HOOK]: ({ daemon }) => enqueueSendFor(daemon),
       // Stop a ferret's turn now, no message (Voice mode: speech while the ferret works).
       [CONVERSATION_INTERRUPT_TURN_HOOK]: ({ client }) => interruptTurnFor(client),
+      // Follow one ferret's chat with no page open (a voice call that goes on while the owner is elsewhere).
+      [CONVERSATION_FOLLOW_FERRET_HOOK]: ({ client, deviceSync }) => followFerretFor(client, deviceSync),
     },
     // S12: a later pairing that mints the same daemon id must not read this machine's unsent words back,
     forget: (daemon: string) => {

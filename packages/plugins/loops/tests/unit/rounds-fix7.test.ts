@@ -17,6 +17,7 @@ const say = async (
   ids: string[],
 ) => {
   const svc = new RoundsService({
+    nowMs: () => Date.now(),
     store: r.rounds,
     authority: new RoundAuthority({
       roleOf: r.rounds.roleOf.bind(r.rounds),

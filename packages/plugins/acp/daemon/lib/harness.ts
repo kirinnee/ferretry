@@ -1,8 +1,8 @@
-import type { AcpLaunch, Harness, LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
+import type { AcpLaunch, Harness, LaunchSpec, Runner, RunSpec, TailFileHarness } from '@ferretry/core-ferrets/contract';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { err, ok } from '@ferretry/std';
 import { AcpHarnessEntrySchema, type AcpHarnessLaunches, type AcpHarnessEntry } from '../../contract/harness-entry.ts';
-import type { AcpApi } from '../../contract/index.ts';
+import { acpTailFile, type AcpApi } from '../../contract/index.ts';
 import { launchRegistration } from './registered-launch.ts';
 import type { AcpHarnessQuirk } from '../../contract/harness-quirks.ts';
 
@@ -18,7 +18,7 @@ export interface AcpHarnessDeps extends Pick<Harness, 'homeFor' | 'prepareHome' 
 }
 
 /** One approved registry entry becomes the same Harness interface the built-in adapters implement. */
-export function acpHarness(input: AcpHarnessEntry, deps: AcpHarnessDeps): Harness {
+export function acpHarness(input: AcpHarnessEntry, deps: AcpHarnessDeps): Harness & TailFileHarness {
   const entry = AcpHarnessEntrySchema.parse(input);
   const key = `acp:${entry.key}`;
   const quirk = entry.quirk === undefined ? undefined : deps.quirks.get(entry.quirk);
@@ -115,6 +115,7 @@ export function acpHarness(input: AcpHarnessEntry, deps: AcpHarnessDeps): Harnes
     }),
     inject: async (ferret, text) => (await deps.acp()?.send(ferret, text)) ?? 'unavailable',
     replyDraft: ferret => Promise.resolve(deps.acp()?.draft(ferret)),
+    tailFile: ferret => acpTailFile(deps.acp(), ferret),
     transcript: deps.transcript,
     usage: deps.usage,
     conversations: { list: async () => [] },

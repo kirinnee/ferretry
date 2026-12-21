@@ -366,9 +366,8 @@ export function openVoiceStream(
               // Muted time is silence by contract: the microphone makes it where it captures, so what is sent is what it gave.
               try {
                 // The mark the microphone stamped at CAPTURE: the player now may be long past that moment (review 3361 fix2, 2).
-                transmit(
-                  encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo, heard: unit.heard === true }),
-                );
+                const marks = { heard: unit.heard === true, preRoll: unit.preRoll === true };
+                transmit(encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo, ...marks }));
               } catch {
                 // A packet that does not fit its unit is never sent bigger: the stream ends, and the machine is told.
                 micFailed(new Error('the sound encoder made a packet that does not fit'));

@@ -35,7 +35,7 @@ function world(options: { readonly max?: number; readonly sendAnswer?: () => num
       t: 'hello',
       protocol: REMOTES_PROTOCOL,
       name: 'rig',
-      capabilities: ['browser', 'proxy'],
+      capabilities: ['browser'],
       ...over,
     });
   const texts = (): unknown[] =>
@@ -50,7 +50,7 @@ describe('a worker link', () => {
     w.link.fromClient(w.hello());
     expect(w.texts()).toEqual([{ t: 'welcome', protocol: REMOTES_PROTOCOL, worker: 'fy_device_w1' }]);
     expect(w.registry.list()).toEqual([
-      { id: 'fy_device_w1', name: 'rig', capabilities: ['browser', 'proxy'], linkedAt: '2026-12-19T09:00:00.000Z' },
+      { id: 'fy_device_w1', name: 'rig', capabilities: ['browser'], linkedAt: '2026-12-19T09:00:00.000Z' },
     ]);
     expect(w.closed).toEqual([]);
   });

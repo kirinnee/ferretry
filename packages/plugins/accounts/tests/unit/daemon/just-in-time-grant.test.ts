@@ -59,6 +59,7 @@ function world(strength: SignInApprovalStrength = 'app') {
     // Late-bound, so a test can slow or fail one of the view's calls after the world is built.
     raise: (...args) => view.raise(...args),
     find: (...args) => view.find(...args),
+    show: (...args) => view.show(...args),
     close: async (...args) => {
       closed.push({ id: args[0], reason: args[1].reason });
       notes.push(args[1].note ?? '');
@@ -77,7 +78,8 @@ function world(strength: SignInApprovalStrength = 'app') {
     ledger,
     asks: new JustInTimeGrantAsksAdapter(asks, view),
     strength: () => state.strength,
-    switchOf: account => state.switches[account] ?? 'ask-first',
+    // Async, as the real one is: an archived account reads Never from the store (W3-1).
+    switchOf: async account => state.switches[account] ?? 'ask-first',
     nowMs: () => state.now,
   });
   current = store;
@@ -285,6 +287,7 @@ describe('a yes is bound to the card the owner saw', () => {
       new SignInApprovalAsks({
         raise: view.raise.bind(view),
         find: view.find.bind(view),
+        show: view.show.bind(view),
         close: view.close.bind(view),
       }),
       view,

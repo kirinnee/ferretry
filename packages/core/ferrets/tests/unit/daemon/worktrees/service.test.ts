@@ -884,6 +884,28 @@ describe('the managed-worktree surface', () => {
 });
 
 describe('serializing complete worktree lifecycles', () => {
+  it('should hand off a settled purge chunk, wait for queued work, and reacquire after its failure', async () => {
+    const { subject } = build();
+    const order: string[] = [];
+    let other: Promise<void> | undefined;
+    await subject.runExclusive(async cooperate => {
+      should(cooperate).be.a.Function();
+      order.push('chunk');
+      other = subject.runExclusive(async () => {
+        order.push('other');
+        throw new Error('other failed');
+      });
+      void other.catch(() => undefined);
+      await cooperate!();
+      order.push('resumed');
+    });
+    await should(other!).be.rejectedWith('other failed');
+    await subject.runExclusive(async () => {
+      order.push('last');
+    });
+    should(order).eql(['chunk', 'other', 'resumed', 'last']);
+  });
+
   it('should make list wait while a declared creation is still between intent and Git', async () => {
     // Arrange
     const boundary = deferredBoundary();

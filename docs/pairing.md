@@ -718,9 +718,68 @@ allows nothing. The daemon can ask what is offered (`tails.offer`): folder **nam
 look signed in), never a path or a credential.
 
 **What this does not protect.** An allowed folder is where an agent starts, not a sandbox: a ferret there can do what the
-host's user can, including editing `allow.json`. A separate OS user for the host is the boundary. Starting ferrets on a
-linked machine is not built yet: the linked machine answers `tails.start` and `tails.stop`, but it has nothing to run a
-ferret with (`not-available`), and nothing on the daemon asks it, or `tails.offer`.
+host's user can, including editing `allow.json`. A separate OS user for the host is the boundary.
+
+### What the daemon does with it
+
+The daemon can start, stop and follow the state of a ferret on a linked machine. **Nothing in the app or in `fy` asks for one
+yet** (no machine picker), and a linked ferret has **no conversation view, no send, no restart and no resume** from the daemon.
+
+- **A person's start only.** A ferret, a plugin or the daemon itself can never start one: it would run code on another
+  computer.
+  The plugin port refuses any start that names a machine; only the start route, from an admitted person's own request, holds
+  the authority (`mintLinkedAuthority`) the service demands, and an agent's call mints none.
+- **Once asked, never made again.** The host's ledger prunes old ended launches but keeps each pruned ferret's newest launch
+  number (`forgotten`, a ferret id and a number, about 100 bytes), so a replay of a pruned start is refused.
+- **Never twice.** A start the machine did not answer stays `starting`. It is not sent again: the daemon reads what the
+  machine holds, at link-up and every ten seconds, until it says.
+- **"Not listed" ends it only from the same ledger.** Each linked machine names its launch ledger. When that name changed
+  (the host's state folder was replaced), the daemon cannot tell whether an old ferret still runs and changes nothing:
+  revoke the machine to clear it.
+- **Every act is aimed at a ledger and a launch.** A start names the ledger id the daemon last read, and a stop names the
+  ledger and the launch the record was started on. The host refuses either when its own ledger has another id (its records
+  were replaced) or holds another launch of that ferret, so a reconnect to a replaced state folder cannot be made to start
+  or stop work on the strength of an old reading. State is read-only: the host's answer names its ledger, and the daemon
+  compares it with the record's before it believes "not listed".
+- **What a machine says of its OWN ferrets cannot be confirmed (declared).** That one runs, that one ended, that its first
+  prompt was typed: a compromised machine can say anything about what it runs. The daemon shows such a state as the
+  machine's word ("reported by machine …, and not confirmed here", on the ferret's notice and on the reason it ended)
+  and never as proved. It still cannot be made to say a ferret is another machine's, or to start or end one that is not its own.
+- **A stop** is never held for a link that is down, and says so. One sent and not answered in time says it may still happen.
+- **A revoked machine's ferrets** are marked ended here, saying they may run there until that machine next reaches the
+  daemon.
+- **The record** has the machine and the folder's **name**, never a folder path, so nothing on the daemon's machine reads
+  one: these ferrets are not in projects, Git views, worktrees or terminals. The first message's fate is written on the
+  ferret when it is not known to have arrived; nothing sends it again by itself.
+- **Audit:** `ferret.linked-start` and `ferret.linked-stop`, ids and names only, written as the daemon's own act (the
+  request's own row names the device).
+
+### What runs a ferret there
+
+The daemon names a harness, a model, an effort, a mode, a conversation, the text of its instructions and first prompt, and
+an allowed folder. It sends no command, path, environment or tool setup: the linked machine builds those itself, reads
+consent again, and starts the ferret in `tmux`.
+
+- **What it needs:** `tmux` and Claude Code (the only harness built), found on the `PATH` of the link process. The
+  harness settings files of this machine are not read there.
+- **A private terminal server:** a socket in the host's state folder, started with no user `tmux.conf`. A state folder
+  whose socket path is over 100 bytes is refused when the link starts.
+- **One pairing, one state folder:** the launch ledger, the terminal server's socket, the private homes and the tail log live under
+  `state/tails-link/tails/<24 hex>`, named by a hash of the daemon's id and this host's id. A machine paired again (another
+  daemon, or this one with a new key) starts from an empty folder, so the new daemon is never told of, and can never stop or
+  restart, work the former pairing started. That work keeps running there under its own socket, for this machine's owner alone
+  (`tmux -S <that folder>/t.sock attach`); no daemon manages it any more.
+- **A private home per ferret** (`0700`, files `0600`) with its instructions. When the ferret is gone only the
+  conversation stays, so it can be resumed; nothing removes those conversations in this version.
+- **The sign-in** is the machine's own Claude sign-in, read where Claude keeps it. Nothing is copied.
+- **The environment** is `HOME`, `PATH`, `LANG`, `LC_*`, `TERM`, `SHELL`, `USER`, `LOGNAME` and `TMPDIR`. **Not passed:**
+  API keys, proxies and `SSH_AUTH_SOCK` (so `git push` through an ssh agent does not work there), and no `FY_` name. A
+  machine that reaches the model only through a proxy or an API key cannot run one.
+- **No tools, MCP servers, hooks, skills or lessons** from either machine, and no `fy` in the pane. The ferret asks before
+  anything risky, unattended ones included.
+- **No memory or CPU limits** (docs/ferret-limits.md); at most eight ferrets.
+- **Under systemd**, set `KillMode=process` in the unit that runs `fyd tails link`. With the default, stopping or
+  restarting the unit ends the ferrets too. No unit is installed for you.
 
 The Tail host on **this** machine is paired by the admin token over the local listener (`POST /v1/hosts/local`, decided only by
 `arrivedOnHost`: how the call arrived, never a peer address or a header). The same key answers the host already paired.

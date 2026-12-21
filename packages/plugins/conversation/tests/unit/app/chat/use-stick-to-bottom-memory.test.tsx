@@ -184,6 +184,23 @@ const api = (probe: Probe): StickToBottom => {
 };
 
 describe('opening without a memory', () => {
+  it('pins again after a virtual layout settles on the next frame, without taking a detached reader away', async () => {
+    const probe = freshProbe();
+    const box: Box = { scrollHeight: 1000, clientHeight: 400 };
+    view = await mount(<Surface box={box} probe={probe} />);
+    await interact(() => seams.runFrames());
+    await interact(() => api(probe).layoutChanged());
+    box.scrollHeight = 1004;
+    await interact(() => seams.runFrames());
+    expect(viewportOf(view).scrollTop).toBe(1004);
+    api(probe).following.current = false;
+    viewportOf(view).scrollTop = 400;
+    await interact(() => api(probe).layoutChanged());
+    box.scrollHeight = 1200;
+    await interact(() => seams.runFrames());
+    expect(viewportOf(view).scrollTop).toBe(400);
+  });
+
   it('lands at the latest, follows, and pins again next frame', async () => {
     // Arrange
     const probe = freshProbe();
@@ -470,6 +487,29 @@ describe('hook surface', () => {
 });
 
 describe('reader input', () => {
+  it('latches a transcript press before capture handlers can commit layout, and ignores outside presses', async () => {
+    const probe = freshProbe();
+    const box: Box = { scrollHeight: 1000, clientHeight: 400 };
+    view = await mount(<Surface box={box} probe={probe} />);
+    const viewport = viewportOf(view);
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    try {
+      await interact(() => outside.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+      box.scrollHeight = 1100;
+      await interact(() => api(probe).layoutChanged());
+      expect(viewport.scrollTop).toBe(1100);
+      const commit = () => api(probe).layoutChanged();
+      viewport.addEventListener('pointerdown', commit, true);
+      box.scrollHeight = 1200;
+      await interact(() => viewport.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+      viewport.removeEventListener('pointerdown', commit, true);
+      expect(viewport.scrollTop).toBe(1100);
+    } finally {
+      outside.remove();
+    }
+  });
+
   it('holds the pin while a pointer is down and re-pins a beat after it lifts', async () => {
     // Arrange
     const probe = freshProbe();
@@ -570,4 +610,19 @@ describe('reader input', () => {
     expect(api(probe).following.current).toBe(false);
     expect(isDetached(view)).toBe(true);
   });
+});
+
+it('a window blur without a transcript gesture cannot turn layout drift into reader intent', async () => {
+  const probe = freshProbe();
+  const box: Box = { scrollHeight: 1000, clientHeight: 400 };
+  view = await mount(<Surface box={box} probe={probe} />);
+  const viewport = viewportOf(view);
+  await interact(() => {
+    window.dispatchEvent(new Event('blur'));
+    viewport.scrollTop -= 4;
+    api(probe).onScroll();
+  });
+  expect(api(probe).following.current).toBe(true);
+  await interact(() => api(probe).layoutChanged());
+  expect(viewport.scrollTop).toBe(1000);
 });

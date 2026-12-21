@@ -25,7 +25,8 @@ import {
 import { ComposerAutocompletePopover } from '../../../../app/composer/composer-autocomplete-popover.tsx';
 import { createDirectReferenceProviders } from '../../../../app/composer/composer-autocomplete-providers.ts';
 import { type DaemonId, ReferenceSurfaceProvider, ScreenHrefProvider } from '@ferretry/app';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import { timedRow } from '../../../support/chat-log-rows.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { fleetAgentResolver } from '../../../support/app/agents.ts';
 import type { ReferenceCatalogEntry } from '../../../../contract/index.ts';
@@ -109,16 +110,20 @@ const UPDATE = [
   "Board: all work is a card (&F412) on its project's board; agenda items are ^A48.",
 ].join('\n\n');
 
-const IMAGE = (n: number): string => `assistant/attachment: image [fy-image ${4096 * n}.2048.0 image/png]`;
 const LOG = [
-  `[10:00:00] user/message: Compare the settings screens on phone and desktop`,
-  '[10:00:05] assistant/message: Taking the screenshots now.',
-  ...[1, 2, 3, 4, 5, 6].map(IMAGE),
-  '[10:00:40] assistant/message: All six are captured; the spacing differs in two.',
-].join('\n');
+  timedRow(1, 'user', 'Compare the settings screens on phone and desktop', NOW - 10 * MINUTE),
+  timedRow(2, 'assistant-text', 'Taking the screenshots now.', NOW - 10 * MINUTE + 5_000),
+  ...[1, 2, 3, 4, 5, 6].map(n =>
+    timedRow(n + 2, 'assistant-text', '', NOW - 10 * MINUTE + 10_000 + n, {
+      images: ['image/png'],
+      source: { via: 'transcript', identity: '0123456789abcdef', offset: 4096 * n, length: 2048 },
+    }),
+  ),
+  timedRow(9, 'assistant-text', 'All six are captured; the spacing differs in two.', NOW - 10 * MINUTE + 40_000),
+];
 
 const entries = (): readonly TranscriptEntry[] => {
-  const log = transcriptEntriesFromLog(LOG, NOW);
+  const log = conversationEntries(LOG);
   return [
     ...log.slice(0, 1),
     { id: 'instructions', kind: 'user', text: UPDATE, at: NOW - 7 * MINUTE },

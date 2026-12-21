@@ -9,11 +9,12 @@
  * as a failure rather than risked).
  *
  */
+import { hasLocalFolder } from '@ferretry/core-ferrets/contract';
 import type { FerretSummary, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FolderRefusal, RootHandle } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
 import type { ScratchEntry, ScratchPlanView, ScratchSweepView } from '../../contract/index.ts';
-import { scratchEligibility } from './scratch-policy.ts';
+import { quarantinedScratchPath, scratchEligibility } from './scratch-policy.ts';
 
 /** What is AT a name, the leaf not followed (the kernel's `RootLstat`). */
 export interface ScratchLstat {
@@ -65,6 +66,7 @@ export class ScratchCollector {
     const liveFolders = new Set(all.filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.folder));
     const stopped = all
       .filter(ferret => ferret.state === 'stopped')
+      .filter(hasLocalFolder)
       .sort((left, right) => Date.parse(left.stateAt) - Date.parse(right.stateAt));
     const root = worktrees.resolve('');
     const plans: ScratchPlanView[] = [];
@@ -72,7 +74,7 @@ export class ScratchCollector {
     for (const ferret of stopped) {
       if (plans.filter(plan => plan.eligible).length >= limit) break;
       const folder = worktrees.resolve(ferret.folder);
-      if (!folder.ok || (root.ok && folder.value === root.value)) continue;
+      if (!folder.ok || (root.ok && folder.value === root.value) || quarantinedScratchPath(folder.value)) continue;
       const scan = await this.scan(folder.value, worktrees.lstat.bind(worktrees));
       if (scan === undefined || scan.entries.length === 0) continue;
       const verdict = scratchEligibility({
@@ -177,13 +179,14 @@ export class ScratchCollector {
     let removed = 0;
     let bytes = 0;
     let failures = 0;
+    if (quarantinedScratchPath(directory)) return { removed, bytes, failures: entries.length };
     for (const entry of entries) {
       if (entry.kind === 'symlink' || entry.name === GIT || entry.name.includes('/')) {
         failures += 1;
         continue;
       }
       const path = worktrees.resolve(`${directory}/${entry.name}`);
-      if (!path.ok) {
+      if (!path.ok || quarantinedScratchPath(path.value)) {
         failures += 1;
         continue;
       }

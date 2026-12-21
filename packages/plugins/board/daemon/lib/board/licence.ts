@@ -12,7 +12,7 @@ import type { BoardOptIn } from './ports.ts';
 
 export async function requireLicence(
   optIn: BoardOptIn | undefined,
-  live: (task: Task) => Promise<boolean>,
+  live: (task: Task) => boolean,
   caller: BoardCaller,
   projectId: BoardProjectId,
   proof: {
@@ -37,7 +37,7 @@ export async function requireLicence(
   }
   const licence = taskLicence({
     boardOn,
-    parent: proof.parent !== undefined && proof.parent.projectId === projectId && (await live(proof.parent)),
+    parent: proof.parent !== undefined && proof.parent.projectId === projectId && live(proof.parent),
     approved: proof.carried === true || (named !== undefined && problem === undefined),
   });
   if (licence === 'approval' && named !== undefined) return { ferret: caller.ferret, id: named };

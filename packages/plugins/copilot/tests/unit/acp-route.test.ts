@@ -3,7 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { definePort, type FerretId, type KernelPorts } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
-import { Harnesses, StartDecide, type Harness, type RunSpec } from '@ferretry/core-ferrets/contract';
+import {
+  Harnesses,
+  StartDecide,
+  type Harness,
+  type RunSpec,
+  type TailFileHarness,
+} from '@ferretry/core-ferrets/contract';
 import { FakeRunner, sampleLaunchSpec, emptyChildEnvironment } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
@@ -60,6 +66,9 @@ function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {})
     session: async () => ('session' in options ? options.session : ACP_SESSION),
     records: async (_ferret, limit) => (options.runs === false ? [] : RECORDS.slice(-limit)),
     draft: () => (options.runs === false ? undefined : { id: 'f1:1', text: 'wri' }),
+    written: async () => undefined,
+    recordFile: async ferret =>
+      options.runs === false ? undefined : `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
   };
   return { api, trusted, environment };
 }
@@ -75,6 +84,8 @@ async function fixture(
     runs?: boolean;
     session?: string | undefined;
     permissionMode?: 'auto' | 'skip';
+    /** The applied Live replies plugin switch (`streaming` in the kernel inventory). Default: on. */
+    liveReplies?: boolean;
   } = {},
 ) {
   const acp = fakeAcp({
@@ -87,6 +98,7 @@ async function fixture(
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-12-18T08:00:00Z'),
+    pluginInventory: () => [{ id: 'streaming', version: '5.0.0', core: false, on: options.liveReplies ?? true }],
     uses: {
       logins: { launchRefusal: async () => undefined },
       acp: options.noAcp === true ? undefined : acp.api,
@@ -191,6 +203,16 @@ describe('runnerFor resolves the runtime channel the one way (docs/reply-streami
     const f = await fixture({ channels });
     expect(await f.harness.runnerFor?.(runtime)).toBe(expected);
     await f.host.stop();
+  });
+
+  test('the Live replies switch does not move Copilot: default is the pane either way, an explicit protocol is ACP either way', async () => {
+    for (const liveReplies of [false, true]) {
+      const f = await fixture({ channels, liveReplies });
+      expect(await f.harness.runnerFor?.('plain')).toBeUndefined();
+      expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
+      expect(await f.harness.runnerFor?.('live')).toBe('acp');
+      await f.host.stop();
+    }
   });
 
   test('it reads only the one runtime channel: never the catalog, discovery or a login', async () => {
@@ -395,6 +417,21 @@ describe('reply drafts, transcript and usage follow the ferret’s own route', (
     expect(await f.harness.usage.turns(f.spec.ferret)).toMatchObject([{ inputTokens: 5, outputTokens: 2 }]);
     expect(await f.harness.conversations.list()).toEqual([]);
     await f.host.stop();
+  });
+
+  test('the Tail’s file follows the route too: the runner’s record for an ACP ferret, the session’s own events for a pane, never both', async () => {
+    const acp = await fixture();
+    expect(await (acp.harness as typeof acp.harness & TailFileHarness).tailFile?.(acp.spec.ferret)).toMatchObject({
+      file: `/state/acp/transcripts/${acp.spec.ferret}.0123456789abcdef.jsonl`,
+      format: 'acp-v1',
+    });
+    await acp.host.stop();
+    const pane = await fixture({ runs: false });
+    pane.seedPane();
+    const named = await (pane.harness as typeof pane.harness & TailFileHarness).tailFile?.(pane.spec.ferret);
+    expect(named?.file).toEndWith('/events.jsonl');
+    expect(named?.format).toBeUndefined();
+    await pane.host.stop();
   });
 
   test('a pane ferret keeps the pane’s readers even when the ACP runner is there and runs nothing of it', async () => {

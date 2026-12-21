@@ -1,0 +1,235 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import {
+  AUTONOMY_ASK,
+  AUTONOMY_OWN,
+  AsksSpecAsks,
+  SPEC_APPROVE,
+  SPEC_CHANGE,
+  SPEC_NOT_NOW,
+} from '../../../daemon/adapters/spec-asks.ts';
+import { AsksSpecTopics } from '../../../daemon/adapters/spec-topics.ts';
+
+const TASK = { id: 'F1', title: 'Badge colour' } as never;
+
+describe('AsksSpecAsks', () => {
+  type Agenda = Record<string, unknown> & {
+    topic: string;
+    title: string;
+    context: string;
+    links: { tasks: string[]; artifacts: unknown[] };
+    rounds: { action: { type: string; options: { id: string }[]; recommended: string } }[];
+  };
+  type Raised = { input: { agenda: Agenda }; meta: { raiseKey?: string; requestId: string } };
+  const view = () => {
+    const raised: Raised[] = [];
+    const closed: { id: string; reason: string }[] = [];
+    const queries: { key?: string; state?: string[] }[] = [];
+    const asks = {
+      // Asks answers a raise of the same key with the agenda the key made: a repeat is no second question.
+      raiseAgenda: async (input: Raised['input'], meta: Raised['meta']) => {
+        if (!raised.some(each => each.meta.raiseKey === meta.raiseKey)) raised.push({ input, meta });
+        return 'A9';
+      },
+      find: async (query: { key?: string; state?: string[] }) => {
+        queries.push(query);
+        return { rows: query.key === 'board.spec:F1:v1' ? [{ id: 'A5' }] : [] };
+      },
+      close: async (id: string, input: { reason: string }) => void closed.push({ id, reason: input.reason }),
+    } as unknown as Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>;
+    return { raised, closed, queries, adapter: new AsksSpecAsks(asks) };
+  };
+  const TOPIC = { ferret: 'lead', id: 'A7' };
+
+  it('should raise the owner’s yes as ONE agenda on the task’s topic, linked to the task, keyed by task and version', async () => {
+    const { raised, adapter } = view();
+
+    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: 'Ship it.', reasons: ['his idea'] });
+    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: '', reasons: ['his idea'] });
+
+    should(raised).have.length(1);
+    should(raised[0]?.meta.raiseKey).equal('board.spec:F1:v1');
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.topic).equal('A7');
+    should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
+    should(agenda.context).equal('Intent: Ship it.');
+    should(agenda.rounds).have.length(1);
+    should(agenda.rounds[0]?.action.type).equal('choice');
+    should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
+      SPEC_APPROVE,
+      SPEC_CHANGE,
+      SPEC_NOT_NOW,
+    ]);
+    should(agenda.rounds[0]?.action.recommended).equal(SPEC_APPROVE);
+  });
+
+  it('should word an empty intent by the task and keep the title one line', async () => {
+    const { raised, adapter } = view();
+
+    await adapter.approval({
+      task: { id: 'F2', title: 'Two\nlines  of   words' } as never,
+      topic: TOPIC,
+      version: 3,
+      intent: '',
+      reasons: [],
+    });
+
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.title).equal('Approve the spec of Two lines of words');
+    should(agenda.context).containEql('The spec of &F2');
+  });
+
+  it('should raise the topic’s word once with its two option ids, in words that name no task', async () => {
+    const { raised, adapter } = view();
+
+    await adapter.autonomy({ topic: TOPIC });
+    await adapter.autonomy({ topic: TOPIC });
+
+    should(raised).have.length(1);
+    should(raised[0]?.meta.raiseKey).equal('board.autonomy:A7');
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
+      AUTONOMY_OWN,
+      AUTONOMY_ASK,
+    ]);
+    should(agenda.links.tasks).eql([]);
+    should(JSON.stringify(agenda)).not.containEql('F1');
+  });
+
+  it('should raise nothing on a build with no topics', async () => {
+    const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
+
+    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: '', reasons: [] });
+    await adapter.autonomy({ topic: TOPIC });
+  });
+
+  it('should close the open ask of an entry and nothing for an entry with none', async () => {
+    const { closed, adapter } = view();
+
+    should(await adapter.open('spec:F1:v1')).equal('A5');
+    should(await adapter.open('spec:F1:v2')).be.undefined();
+    await adapter.withdraw('spec:F1:v1', 'withdrawn');
+    await adapter.withdraw('spec:F1:v2', 'superseded');
+
+    should(closed).eql([{ id: 'A5', reason: 'withdrawn' }]);
+  });
+
+  it('should end the yes as approved and the owner’s no as changes asked or not now, so the topic’s Log can say which', async () => {
+    const { closed, adapter } = view();
+
+    await adapter.withdraw('spec:F1:v1', 'approved');
+    await adapter.withdraw('spec:F1:v1', 'changes-asked');
+    await adapter.withdraw('spec:F1:v1', 'not-now');
+
+    should(closed).eql([
+      { id: 'A5', reason: 'approved' },
+      { id: 'A5', reason: 'changes-asked' },
+      { id: 'A5', reason: 'not-now' },
+    ]);
+  });
+
+  it('should look for the question among the answered ones too: the owner’s own button answers it before the board hears', async () => {
+    const { queries, adapter } = view();
+
+    await adapter.withdraw('spec:F1:v1', 'changes-asked');
+
+    should(queries).eql([{ key: 'board.spec:F1:v1', state: ['open', 'answered'] }]);
+  });
+});
+
+describe('AsksSpecTopics', () => {
+  const topics = (found: unknown, fails = false) =>
+    new AsksSpecTopics({
+      topicFields: async () => {
+        if (fails) throw new Error('asks is down');
+        return found;
+      },
+    } as never);
+
+  it('should read the owner’s word and his pins, and read an unreadable or missing topic as none', async () => {
+    const pins = [{ id: 'dark', text: 'dark mode' }];
+
+    should(await topics({ autonomy: 'own', pinned: pins, title: 't' }).fieldsOf({ ferret: 'lead', id: 'A7' })).eql({
+      autonomy: 'own',
+      pinned: pins,
+    });
+    should(await topics(undefined).fieldsOf({ ferret: 'lead', id: 'A7' })).equal(undefined);
+    should(await topics(undefined, true).fieldsOf({ ferret: 'lead', id: 'A7' })).equal(undefined);
+    should(await topics(undefined).fieldsOf({ ferret: 'lead', id: 'nope' })).equal(undefined);
+    should(await new AsksSpecTopics({} as never).fieldsOf({ ferret: 'lead', id: 'A7' })).equal(undefined);
+  });
+});
+
+describe('AsksSpecTopics.standing', () => {
+  const PROJECT = '11111111-1111-4111-8111-111111111111' as never;
+
+  it('should ask Asks for the project’s ONE standing topic under a key made from the project, named for it', async () => {
+    const seen: unknown[] = [];
+    const topics = new AsksSpecTopics(
+      {
+        standingTopic: async (input: unknown) => {
+          seen.push(input);
+          return 'A44';
+        },
+      } as never,
+      async () => 'Ferretry',
+    );
+
+    should(await topics.standing(PROJECT)).eql({ ferret: 'board', id: 'A44' });
+    should(seen[0]).containEql({ key: `board.approvals:${PROJECT as string}`, title: 'Approvals · Ferretry' });
+  });
+
+  it('should answer none for a build with no topics or a write that fails, and name the project by its id when its name is unknown', async () => {
+    should(await new AsksSpecTopics({} as never).standing(PROJECT)).equal(undefined);
+    should(
+      await new AsksSpecTopics({
+        standingTopic: async () => {
+          throw new Error('asks is down');
+        },
+      } as never).standing(PROJECT),
+    ).equal(undefined);
+    let title = '';
+    await new AsksSpecTopics(
+      {
+        standingTopic: async (input: { title: string }) => {
+          title = input.title;
+          return 'A1';
+        },
+      } as never,
+      async () => {
+        throw new Error('no name');
+      },
+    ).standing(PROJECT);
+    should(title).equal(`Approvals · ${PROJECT as string}`);
+  });
+
+  it('should bound a project name Asks would refuse: one line, within its limits, the project id when nothing is left', async () => {
+    const made = async (name: string): Promise<{ key: string; title: string; premise: string }> => {
+      let input = { key: '', title: '', premise: '' };
+      await new AsksSpecTopics(
+        {
+          standingTopic: async (given: typeof input) => {
+            input = given;
+            return 'A1';
+          },
+        } as never,
+        async () => name,
+      ).standing(PROJECT);
+      return input;
+    };
+    const multiline = await made('Ferretry\r\n  core\u2028team\u0000');
+    should(multiline.title).equal('Approvals · Ferretry core team');
+    should(multiline.premise).containEql('work on Ferretry core team that');
+    const long = await made(`${'x'.repeat(1_999)}😀`);
+    should(long.title.length).be.belowOrEqual(120);
+    should(long.premise.length).be.belowOrEqual(2_048);
+    should(long.title.isWellFormed()).equal(true);
+    const half = await made(`${'y'.repeat(79)}😀 tail`);
+    should(half.title.isWellFormed()).equal(true);
+    should((await made(' \n\t ')).title).equal(`Approvals · ${PROJECT as string}`);
+    should((await made('\ud800')).title).equal(`Approvals · ${PROJECT as string}`);
+    should(multiline.key).equal(`board.approvals:${PROJECT as string}`);
+    should((await made(' \n ')).key).equal(`board.approvals:${PROJECT as string}`);
+  });
+});

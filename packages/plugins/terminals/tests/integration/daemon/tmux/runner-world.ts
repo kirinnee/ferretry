@@ -79,10 +79,16 @@ export function subject(
             return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
           // `#{C:text}`: tmux searches the screen as it is NOW, in the write itself.
           const searches = [...(args[4] ?? '').matchAll(/#\{C:([^}]*)\}/gu)];
-          if (searches.length > 0) {
+          // `#{C/r:regex}`: the same search as a POSIX regular expression, its own format characters escaped with `#`.
+          const patterns = [...(args[4] ?? '').matchAll(/#\{C\/r:((?:[^}#]|#.)*)\}/gu)];
+          if (searches.length > 0 || patterns.length > 0) {
             const screen = (await server.execute(['capture-pane', '-p', '-t', pane.id])).stdout;
             if (!searches.every(([, text = '']) => screen.includes(text)))
               return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
+            const found = patterns.every(([, escaped = '']) =>
+              new RegExp(escaped.replace(/#(.)/gu, '$1').replaceAll('[:space:]', '\\s'), 'mu').test(screen),
+            );
+            if (!found) return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
           }
           if (write[0] === 'set-buffer') {
             return await server.execute(['load-buffer', '-b', write[2] ?? '', '-'], write.at(-1)).then(result => {

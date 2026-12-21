@@ -19,7 +19,7 @@ import type { ComposerCursor } from './composer-screen.ts';
 import { composerContains, readComposer, showsPayload } from './composer-screen.ts';
 import { paneShowsActiveWork, paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 import type { StartupDialogAction, StartupDialogOptions } from './startup.ts';
-import { startupDialogAction } from './startup.ts';
+import { modelSwitchShown, startupDialogAction } from './startup.ts';
 import type { HarnessScreenReading } from '@ferretry/core-ferrets/contract';
 
 /** One observation of a pane: what tmux said about it and what it is showing. */
@@ -217,6 +217,12 @@ export function classifySubmit(frame: DeliveryFrame, text: string, evidence: Lan
   // titles and missed the quick picker's bare `Select Model` entirely, so the commonest `/model`
   // outcome was reported here as a started turn.
   if (frame.screen === undefined && text.trim() === '/model' && paneShowsOpenPicker(frame.visible))
+    return { kind: 'delivered', outcome: 'handled-local' };
+  // Claude's "Switch model?" confirm takes the composer's place after a `/model <id>` on a conversation whose cache the
+  // switch would lose. Its Submit went and the TUI consumed the command (the confirm IS the command's outcome): reading it as
+  // a started turn made the composer report failure for a switch the daemon was about to answer. Only a `/model` can have
+  // raised it, so any other text with that screen up keeps the reading it had.
+  if (frame.screen === undefined && /^\/model(?:\s|$)/u.test(text.trim()) && modelSwitchShown(frame.visible))
     return { kind: 'delivered', outcome: 'handled-local' };
   // A ready prompt is positive evidence that the cursor is back at an EMPTY composer. It is checked
   // before the pane-text probe because local output routinely echoes the command into scrollback.

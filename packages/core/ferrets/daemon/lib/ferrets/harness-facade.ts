@@ -8,6 +8,7 @@ import {
   type FerretHarness,
   type FerretId,
   type FormKey,
+  type FormKeyOnly,
   type PickerKey,
   type HarnessDeliveryFailure,
   type HarnessFile,
@@ -28,13 +29,17 @@ import {
   type RunnerLook,
   type RunnerPaneObservation,
   type RunnerReplyPane,
+  type SendNowChord,
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type TranscriptReader,
 } from '../../../contract/index.ts';
 import { isFileBackedQueue, queuedMessageInstruction } from '../protocol/turn-handoff.ts';
 import type { FerretRegistry } from '../registry/registry.ts';
+import { paneIdentityKey } from '../moves/pane-identity.ts';
 import type { FerretsPorts } from './service.ts';
+import type { FormKeyGuard } from './form-key-only.ts';
+import { formKeyOnly } from './form-key-only.ts';
 
 /** The optional Auto check is a fact of the installed harness member, never a list of harness names. */
 export function harnessFacts(harness: Harness | undefined): Harness['facts'] | undefined {
@@ -54,7 +59,8 @@ export interface HarnessFacadeDeps {
   readonly registry: Pick<FerretRegistry, 'get'>;
   /** Throws a 403 when a ferret caller is neither the target nor its lead or helper (a person is never refused). */
   readonly requireMayTouch: (caller: FerretId | undefined, target: FerretId) => void;
-  readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered'>;
+  readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered' | 'after'>;
+  readonly keyGuard?: FormKeyGuard;
 }
 
 /**
@@ -109,7 +115,7 @@ function harnessDeliveryFailure(failure: RunnerDeliveryFailure): HarnessDelivery
  * its helpers (the same rule as stop and resume): a refusal is a 403, and an unknown ferret answers `undefined`.
  */
 export async function openHarness(
-  { registry, ports, requireMayTouch }: HarnessFacadeDeps,
+  { registry, ports, keyGuard, requireMayTouch }: HarnessFacadeDeps,
   ferret: FerretId,
   caller?: FerretId,
 ): Promise<FerretHarness | undefined> {
@@ -150,6 +156,11 @@ export async function openHarness(
       throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
     return harness.transcript;
   };
+  /** The send-now chord this ferret's harness names, read from the harness itself on every ask (never a list of names). */
+  const chord = (): SendNowChord | undefined => {
+    const record = registry.get(ferret);
+    return record === undefined ? undefined : ports.harness(record.harness)?.sendNow;
+  };
   /**
    * Whether this ferret's harness takes messages through its own protocol (codex-protocol-send), for this text. A
    * native slash command (`/compact`) is the TUI's to parse, so it is always typed.
@@ -187,6 +198,16 @@ export async function openHarness(
   const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
   const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
+    ...(ports.runner(ferret)?.identify === undefined
+      ? {}
+      : {
+          processIdentity: async () => {
+            const found = pane();
+            if (!found.ok) return undefined;
+            const { runner, handle } = found.value;
+            return paneIdentityKey(await runner.identify?.(handle, ferret).catch(() => undefined));
+          },
+        }),
     sendProtocol: async text => {
       if (nativeCommand(text))
         return { outcome: 'unavailable', reason: 'native slash commands belong to the terminal' };
@@ -226,6 +247,7 @@ export async function openHarness(
       if (delivered.ok) ports.delivered?.(ferret);
       return delivered;
     },
+    sendsNow: (): boolean => chord() !== undefined,
     queue: async (
       text: string,
       options?: HarnessQueueOptions,
@@ -267,7 +289,11 @@ export async function openHarness(
         typed = queuedMessageInstruction(file);
       }
       // As `deliver`: the runner acts on this pane for each write it makes, so it is NOT wrapped in a second act here.
-      const queued = await written(async () => await queue(handle, typed, ferret));
+      // A harness that names a send-now chord is sent to with it, once, in place of Enter; one that names none gets no options.
+      const sendNow = chord();
+      const queued = await written(async () =>
+        sendNow === undefined ? await queue(handle, typed, ferret) : await queue(handle, typed, ferret, { sendNow }),
+      );
       if (queued.ok) ports.delivered?.(ferret);
       return queued;
     },
@@ -407,6 +433,12 @@ export async function openHarness(
       return ok(await runner.answerRequest(handle, requestId, answer, ferret));
     },
     form: {
+      ...(keyGuard === undefined
+        ? {}
+        : {
+            keyOnly: (key: FormKey, only: FormKeyOnly) =>
+              formKeyOnly({ registry, ports, requireMayTouch }, keyGuard, ferret, key, only, written),
+          }),
       capture: async (): Promise<Result<RunnerFormCapture, HarnessRefusal>> => {
         const found = pane();
         if (!found.ok) return found;
@@ -431,6 +463,16 @@ export async function openHarness(
         const press = runner.pickerKey?.bind(runner);
         if (press === undefined) return err({ refused: 'plugin_unavailable' });
         return await written(async () => await press(handle, key, ferret));
+      },
+      answerModelSwitch: async (
+        requested: string,
+      ): Promise<Result<'answered' | 'absent' | 'awaiting', HarnessDeliveryFailure>> => {
+        const found = pane();
+        if (!found.ok) return found;
+        const { handle, runner } = found.value;
+        const answer = runner.answerModelSwitch?.bind(runner);
+        if (answer === undefined) return err({ refused: 'plugin_unavailable' });
+        return await written(async () => await answer(handle, requested, ferret));
       },
       paste: async (text: string): Promise<Result<void, HarnessDeliveryFailure>> => {
         const found = pane();
@@ -470,7 +512,20 @@ export async function openHarness(
             const harness = record === undefined ? undefined : ports.harness(record.harness);
             if (harness === undefined)
               throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
-            return await harness.transcriptBytes?.(ferret);
+            const bytes = await harness.transcriptBytes?.(ferret);
+            const boundary = record?.spendFrom;
+            return bytes === undefined
+              ? undefined
+              : {
+                  ...bytes,
+                  read: bytes.read.bind(bytes),
+                  stat: bytes.stat.bind(bytes),
+                  close: bytes.close.bind(bytes),
+                  ...(record === undefined ? {} : { ownerCreatedAt: record.createdAt }),
+                  ...(boundary === undefined || boundary.conversation !== record?.harnessConversation
+                    ? {}
+                    : { spendFromOffset: boundary.offset }),
+                };
           },
         }
       : {}),

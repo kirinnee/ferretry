@@ -195,7 +195,6 @@ export class WardenDoneCheck {
           handle: undefined,
           state: 'stopped',
           mode: 'auto',
-          reviewer: false,
           waiting: false,
           finished: false,
           liveHelpers: 0,

@@ -10,13 +10,19 @@ import {
   ShellContext,
   WithAppHooks,
 } from '@ferretry/app/testing';
-import { PROJECTS_INSIGHTS_HOOK } from '../../../contract/index.ts';
+import { projectGroup } from '@ferretry/core-ferrets/contract';
+import { ExtraRepoSchema, PROJECTS_INSIGHTS_HOOK } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import type { FerretRow } from '../../../app/lib/ferrets.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
 import { ANSWERED, type Call, clickEvent, ferret, PROJECT, refusal, SWITCH_OFF, scripted } from './support/client.ts';
 import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
 
+const ATTACHED = ExtraRepoSchema.parse({
+  path: '/elsewhere/attached',
+  commonDirectory: '/elsewhere/attached/.git',
+  addedAt: '2026-08-02T10:00:00.000Z',
+});
 const LIST = 'GET /v1/projects';
 const FERRETS = 'GET /v1/ferrets';
 const SWITCH = 'GET /v1/board/projects/:projectId/switch';
@@ -202,6 +208,39 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
+  it('the Files link opens a file in a ferret whose folder contains it, relative to that folder; attached and managed ferrets never open the project’s files', async () => {
+    const attached = { ...PROJECT, extraRepos: [ATTACHED] };
+    const group = projectGroup(PROJECT);
+    const mounted = await mount(
+      detail(
+        client(
+          [
+            ferret('attached-newest', '/elsewhere/attached', { stateAt: '2026-08-09T10:00:00.000Z' }),
+            ferret('worktree-newer', `/home/k/ferretry-worktrees/${group}/feature`, {
+              stateAt: '2026-08-08T10:00:00.000Z',
+            }),
+            ferret('nested', '/work/ferretry/packages/plugins/projects', { stateAt: '2026-08-07T10:00:00.000Z' }),
+          ],
+          { [LIST]: [attached] },
+        ),
+        PROJECT.id,
+        'workstation',
+        'files',
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
+    const hrefOf = (path: string) =>
+      mounted.container.querySelector(`[data-finder-row="${path}"]`)?.getAttribute('href') ?? null;
+    // Inside the nested ferret's folder: opened through it, with the path relative to ITS folder.
+    expect(hrefOf('packages/plugins/projects/daemon/features/repos/scan.ts')).toBe(
+      '/d/workstation/ferrets/nested/chat?file=daemon%2Ffeatures%2Frepos%2Fscan.ts',
+    );
+    // Outside every ferret's folder (the other two hold other checkouts): no link, the row copies the path instead.
+    expect(hrefOf('README.md')).toBeNull();
+    expect(mounted.container.querySelector('[data-finder-row="README.md"]')?.tagName).toBe('BUTTON');
+    await mounted.unmount();
+  });
+
   it('does not count a stopped ferret as one still working here, and still links its files', async () => {
     const mounted = await mount(
       detail(client([ferret('done', '/work/ferretry', { state: 'stopped' })]), PROJECT.id, 'workstation', 'ferrets'),
@@ -263,8 +302,12 @@ describe('ProjectDetailPage', () => {
 
   it('starts a ferret from one fixed-width button that opens New ferret with this folder, and has no start form of its own', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(detail(client([], {}, calls)));
-    await shown(mounted);
+    const mounted = await mount(detail(client([], { 'GET /v1/projects/:id/folder': { present: true } }, calls)));
+    await settled(
+      mounted,
+      c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false,
+      'Start',
+    );
 
     const starts = [...mounted.container.querySelectorAll('button')].filter(button =>
       (button.textContent ?? '').includes('Start a ferret'),
@@ -280,6 +323,101 @@ describe('ProjectDetailPage', () => {
     );
     // The page never starts a ferret itself: the one start form (and its request id) is New ferret's.
     expect(calls.filter(call => call.route === 'POST /v1/ferrets')).toEqual([]);
+    await mounted.unmount();
+  });
+});
+
+describe('ProjectDetailPage header (follow-ups)', () => {
+  const FOLDER = 'GET /v1/projects/:id/folder';
+  /** The shell saying whether this daemon offers Board (the work switch), as the tabs and More read it. */
+  const inShell = (boardOn: boolean, page: ReactNode) => {
+    const board = { id: 'board' };
+    const runtime = {
+      surfaces: [board],
+      listedSurfaces: () => (boardOn ? [board] : []),
+      standing: () => ({ state: 'allowed' }),
+      subscribe: () => () => undefined,
+      version: () => 0,
+      appHook: () => undefined,
+    };
+    return <ShellContext.Provider value={{ runtime } as never}>{page}</ShellContext.Provider>;
+  };
+
+  it('offers Edit lanes only when this daemon offers Board', async () => {
+    const off = await mount(inShell(false, detail(client())));
+    await shown(off);
+    expect(off.container.querySelector('[data-project-lanes-link]')).toBeNull();
+    await off.unmount();
+
+    const on = await mount(inShell(true, detail(client())));
+    await shown(on);
+    expect(on.container.querySelector(`[data-project-lanes-link="${PROJECT.id}"]`)).not.toBeNull();
+    await on.unmount();
+  });
+
+  const startOf = (mounted: Mounted) =>
+    must(mounted.container.querySelector<HTMLButtonElement>('[data-project-start]'), 'Start');
+  const noteOf = (mounted: Mounted) => mounted.container.querySelector('[data-project-start-note]')?.textContent ?? '';
+
+  it('offers Start only where the folder is CONFIRMED present: missing, pending and failed each keep it off and say why', async () => {
+    const gone = await mount(detail(client([], { [FOLDER]: { present: false } })));
+    await settled(gone, c => c.querySelector('[data-folder-missing]') !== null, 'Folder not found');
+    expect(startOf(gone).disabled).toBe(true);
+    expect(noteOf(gone)).toContain('The folder is missing');
+    await gone.unmount();
+
+    // The check has not answered yet: not "present", and not the missing notice either.
+    const pending = await mount(detail(client([], { [FOLDER]: () => new Promise(() => undefined) })));
+    await shown(pending);
+    expect(startOf(pending).disabled).toBe(true);
+    expect(noteOf(pending)).toContain('Checking that the folder is there');
+    expect(pending.container.querySelector('[data-folder-missing]')).toBeNull();
+    await pending.unmount();
+
+    // The check failed: nobody knows, so Start stays off, the missing notice stays away, and the check can be run again.
+    let answers: unknown[] = [new Error('no route'), { present: true }];
+    const failed = await mount(detail(client([], { [FOLDER]: () => answers.shift() })));
+    await settled(failed, c => c.querySelector('[data-project-folder-recheck]') !== null, 'the failed check');
+    expect(startOf(failed).disabled).toBe(true);
+    expect(noteOf(failed)).toContain('Could not check the folder');
+    expect(failed.container.querySelector('[data-folder-missing]')).toBeNull();
+    await press(must(failed.container.querySelector('[data-project-folder-recheck]'), 'Check again'));
+    await settled(failed, c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false, 'Start');
+    expect(failed.container.querySelector('[data-project-folder-recheck]')).toBeNull();
+    await failed.unmount();
+    answers = [];
+
+    const there = await mount(detail(client([], { [FOLDER]: { present: true } })));
+    await settled(there, c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false, 'Start');
+    expect(noteOf(there)).toContain('Starts in this project');
+    await there.unmount();
+  });
+
+  it('lists the ferrets of an attached repository and a managed worktree folder on the Ferrets tab', async () => {
+    const attached = { ...PROJECT, extraRepos: [ATTACHED] };
+    const group = projectGroup(PROJECT);
+    const mounted = await mount(
+      detail(
+        client(
+          [
+            ferret('in-nested', '/work/ferretry/packages/app', { name: 'nested-one' }),
+            ferret('in-attached', '/elsewhere/attached', { name: 'attached-one' }),
+            ferret('in-worktree', `/home/k/ferretry-worktrees/${group}/feature`, { name: 'worktree-one' }),
+            ferret('stranger', '/somewhere/else', { name: 'stranger-one' }),
+          ],
+          { [LIST]: [attached] },
+        ),
+        PROJECT.id,
+        'workstation',
+        'ferrets',
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-project-agents="ready"]') !== null, 'the ferret list');
+    const text = mounted.container.querySelector('[data-project-agents="ready"]')?.textContent ?? '';
+    expect(text).toContain('nested-one');
+    expect(text).toContain('attached-one');
+    expect(text).toContain('worktree-one');
+    expect(text).not.toContain('stranger-one');
     await mounted.unmount();
   });
 });
@@ -603,10 +741,20 @@ describe('ProjectDetailPage setup (B5-19 S11)', () => {
   it('starts a ferret on the runtime the project names, and on none when it names none', async () => {
     const namedCalls: Call[] = [];
     const named = await mount(
-      detail(client([], { [FILE]: settingsFile('defaults:\n  runtime: "codex-default"\n') }, namedCalls)),
+      detail(
+        client(
+          [],
+          {
+            [FILE]: settingsFile('defaults:\n  runtime: "codex-default"\n'),
+            'GET /v1/projects/:id/folder': { present: true },
+          },
+          namedCalls,
+        ),
+      ),
     );
     await shown(named);
     await afterRead(namedCalls);
+    await settled(named, c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false, 'Start');
     await press(buttonSaying(named, 'Start a ferret here'));
     expect(`${window.location.pathname}${window.location.search}`).toBe(
       `/d/workstation/new?folder=${encodeURIComponent('/work/ferretry')}&agent=codex-default`,

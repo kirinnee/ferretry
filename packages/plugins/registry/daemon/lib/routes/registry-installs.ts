@@ -116,10 +116,13 @@ const REFUSAL_STATUS: Readonly<Record<RegistryInstallRefusal, number>> = {
   registry_install_conflict: 409,
   registry_install_edited: 409,
   registry_install_unknown: 404,
+  registry_waiting: 409,
+  registry_item_withdrawn: 409,
+  registry_publisher_blocked: 409,
 };
 
 /** Restates a refusal in the HTTP vocabulary. */
-function refuse(error: unknown): never {
+export function refuse(error: unknown): never {
   if (error instanceof RegistryInstallRefusalError)
     throw new ApiError(REFUSAL_STATUS[error.code], error.message, error.code);
   if (error instanceof RegistryItemRefusal)
@@ -141,7 +144,7 @@ function ownerOnly(context: RouteContext, act: string): void {
  * Who is asking, as a preview and its apply must agree: a paired device by its id, any ferret as one
  * caller, and the host's own shell as another. Derived from the credential, never from the body.
  */
-function callerOf(context: RouteContext): RegistryCaller {
+export function callerOf(context: RouteContext): RegistryCaller {
   const credential = context.credential;
   const id =
     credential?.tokenClass === 'device'

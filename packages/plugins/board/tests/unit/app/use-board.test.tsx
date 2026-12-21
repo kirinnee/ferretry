@@ -22,7 +22,6 @@ import {
   fakeEnvironment,
   fakePort,
   flush,
-  laneSetFor,
   laptop,
   PROJECT,
   workstation,
@@ -86,11 +85,10 @@ const store = () => {
     ...servedBoard(async daemon =>
       boardAnswer([boardTask(daemon.daemonId === laptop.daemonId ? 'F1' : 'F2')], {
         projectId: PROJECT,
-        laneSet: laneSetFor(),
       }),
     ),
-    card: async () => ({ card: boardTask('F1'), laneSet: laneSetFor() }),
-    projects: async () => [{ id: PROJECT, name: 'ferretry', path: null, laneSet: laneSetFor() }],
+    card: async () => ({ card: boardTask('F1') }),
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: null }],
   });
   return new DaemonBoardStore(port, fakeEnvironment());
 };
@@ -143,7 +141,7 @@ describe('the board hooks', () => {
     await interact(() => flush());
     expect(seen.task?.task?.id).toBe('F1');
     expect(seen.projects?.get(laptop.daemonId)?.projects?.[0]?.name).toBe('ferretry');
-    expect(typeof seen.actions?.moveCard).toBe('function');
+    expect(typeof seen.actions?.start).toBe('function');
   });
 
   test('useBoardCard is idle for a machine that is no longer paired', async () => {

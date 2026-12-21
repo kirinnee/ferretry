@@ -230,3 +230,7 @@ export function resolveLargeStrings<Value>(value: Value): Value {
   }
   return (changed ? next : value) as Value;
 }
+
+/** A lossy payload note cannot serve as the exact identity of a model request. */
+export const isLargeStringReferenceNote = (value: string): boolean =>
+  /^\[base64 data: \d+ bytes at byte \d+ of the transcript\]$/u.test(value);
