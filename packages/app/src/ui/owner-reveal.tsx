@@ -4,7 +4,15 @@ import { Dialog } from './dialog.tsx';
 import { Button } from './primitives.tsx';
 
 /** Values live only in an uncontrolled box, never a cache, attribute, persisted state or notification. */
-export function OwnerReveal({ title, reveal }: { readonly title: string; readonly reveal: () => Promise<string> }) {
+export function OwnerReveal({
+  title,
+  context,
+  reveal,
+}: {
+  readonly title: string;
+  readonly context?: string;
+  readonly reveal: () => Promise<string>;
+}) {
   const [open, setOpen] = useState(false);
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -77,7 +85,7 @@ export function OwnerReveal({ title, reveal }: { readonly title: string; readonl
       <Button
         type="button"
         className="min-h-[44px] max-w-full min-w-0"
-        aria-label={`Reveal ${title}`}
+        aria-label={`Reveal ${title}${context === undefined ? '' : ` · ${context}`}`}
         title={`Reveal ${title}`}
         onClick={() => setOpen(true)}
       >
@@ -85,6 +93,7 @@ export function OwnerReveal({ title, reveal }: { readonly title: string; readonl
       </Button>
       <Dialog open={open} onClose={clear} title={title} closeLabel="Hide" width="30rem">
         <div className="flex min-w-0 flex-col gap-3" data-owner-reveal="">
+          {context === undefined ? null : <p className="m-0 break-words text-cell text-muted">{context}</p>}
           {!visible && !busy ? (
             <ConfirmToSee
               line="Your passkey is required for this value, every time."

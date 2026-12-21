@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 async function open(reveal: () => Promise<string>) {
-  const mounted = await mount(<OwnerReveal title="Work password" reveal={reveal} />);
+  const mounted = await mount(<OwnerReveal title="Work password" context="Work account (WORK)" reveal={reveal} />);
   await interact(() => button('Reveal').click());
   return mounted;
 }
@@ -40,6 +40,7 @@ test('the value is fetched only after confirmation and Copy only on a tap; Hide 
     return 'synthetic-private-value';
   });
   expect(reads).toBe(0);
+  expect(document.body.textContent).toContain('Work account (WORK)');
   await interact(() => button('Confirm').click());
   expect(reads).toBe(1);
   expect(box().value).toBe('synthetic-private-value');

@@ -174,6 +174,7 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
           <OwnerReveal
             key={`${account.id}:password`}
             title="password"
+            context={`${account.label} (${account.id})`}
             reveal={async () =>
               RevealedAccountValueSchema.parse(
                 await client.call('POST /v1/accounts/:id/reveal', {
@@ -244,6 +245,7 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
           <OwnerReveal
             key={`${account.id}:${field.id}`}
             title={field.label}
+            context={`${account.label} (${account.id})`}
             reveal={async () =>
               RevealedAccountValueSchema.parse(
                 await client.call('POST /v1/accounts/:id/reveal', {
