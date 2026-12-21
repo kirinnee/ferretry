@@ -60,6 +60,44 @@ interface Evidence {
 const stateOf = (link: PrLink): string => [link.state, link.draft, link.checks, link.checksRevision].join('|');
 
 /**
+ * What a PR the board cannot settle is read as, whichever of the contradicting observations comes first: not finished, with no
+ * checks and no head to belong to, so it neither satisfies a wait nor rides. It stays OPEN unless every observation agrees it is not
+ * (a closed or merged PR is not resurrected by a disagreement about its checks).
+ */
+const unsettled = (freshest: PrLink, same: readonly PrLink[]): PrLink => {
+  const { checksRevision: _head, ...kept } = freshest;
+  const agreed = same.every(other => other.state === freshest.state);
+  return { ...kept, state: agreed ? freshest.state : 'open', draft: true, checks: 'none' };
+};
+
+/** What one task's row of a PR keeps of its own, whatever GitHub last said of the PR. */
+const OBSERVED = [
+  'state',
+  'draft',
+  'checks',
+  'checksRevision',
+  'mergedAt',
+  'mergeSha',
+  'releasedIn',
+  'polledAt',
+  'changes',
+  'changesRevision',
+  'headRefName',
+  'baseRefName',
+  'createdAt',
+] as const satisfies readonly (keyof PrLink)[];
+
+/** A row of a PR with the board's ONE observation of that PR written over what the row saw: its URL spelling, its spec version and its task stay. */
+const observedAs = (row: PrLink, seen: PrLink): PrLink => {
+  const next: Record<string, unknown> = { ...row };
+  for (const field of OBSERVED) {
+    if (seen[field] === undefined) delete next[field];
+    else next[field] = seen[field];
+  }
+  return next as unknown as PrLink;
+};
+
+/**
  * The freshest observation of every PR any task links, by the board's own link rule (`cachedElsewhere`: the freshest `polledAt` of a
  * task with the same repository (any case) and number). Computed over EVERY readable task, shaped or not, before anything is filtered
  * by open or ready: an unshaped task's observation is still GitHub's word on the same PR.
@@ -75,7 +113,8 @@ const evidenceOf = (index: BoardIndex): ReadonlyMap<WorkPrKey, Evidence> => {
       const same = index.cards
         .flatMap(card => prHistory(card))
         .filter(other => keyOf(other) === key && other.polledAt === freshest.polledAt);
-      found.set(key, { link: freshest, contested: same.some(other => stateOf(other) !== stateOf(freshest)) });
+      const contested = same.some(other => stateOf(other) !== stateOf(freshest));
+      found.set(key, { link: contested ? unsettled(freshest, same) : freshest, contested });
     }
   }
   return found;
@@ -167,6 +206,27 @@ class BoardCopy implements TrainBoard {
     const outcome = applyAction(task, request, context);
     if (outcome.task !== null) this.replace(outcome.task);
     return outcome;
+  }
+
+  /**
+   * Writes the board's ONE state of each PR over every live row of it, the original spellings and task membership kept: stack
+   * reconciliation, the gate's reads (repo order, built, merged) and the planned merges then all read the same PR state, never a
+   * stale row of a task the PR was seen by earlier.
+   */
+  project(evidence: ReadonlyMap<WorkPrKey, Evidence>): void {
+    for (const task of [...this.tasks.values()]) {
+      const live = new Set<PrLink>(livePrs(task));
+      let changed = false;
+      const prs = task.links.prs.map(row => {
+        const seen = live.has(row) ? evidence.get(keyOf(row)) : undefined;
+        if (seen === undefined) return row;
+        const next = observedAs(row, seen.link);
+        if (JSON.stringify(next) === JSON.stringify(row)) return row;
+        changed = true;
+        return next;
+      });
+      if (changed) this.replace({ ...task, links: { ...task.links, prs } });
+    }
   }
 
   /** One link as the board's merge handling leaves it: merged (a project without lanes has no lane moves to make, only the link). */
@@ -308,6 +368,9 @@ export class WorkTrainsRead {
     const at = this.ports.now();
     if (unreadable.length > 0) return { at, cap: this.cap, unreadable: [...unreadable], trains: [], held: [] };
     const copy = new BoardCopy(snapshot);
+    // ONE state per canonical PR, before anything reads the copy: the stack keeper, the gate and the Work transitions.
+    const seenEarly = evidenceOf(copy.view());
+    copy.project(seenEarly);
     const keeper = new StackKeeper({
       store: { ...this.ports.store, get: async id => copy.get(id) },
       machineId: () => snapshot.machineId,
@@ -327,7 +390,7 @@ export class WorkTrainsRead {
     }
     const units = unitTasksOf(copy.view().cards);
     const shaped = new Set(units.filter(unit => isEligible(unit.stage)).map(unit => unit.id));
-    copy.evidence = evidenceOf(copy.view());
+    copy.evidence = new Map([...evidenceOf(copy.view()), ...seenEarly]);
     const offered = offeredOf(copy, shaped, copy.evidence);
     // The tasks that ship in each PR: the gate's own merge unit, the shaped ones (helpers and umbrella leads included).
     const membersOf = new Map<WorkPrKey, Task[]>();
