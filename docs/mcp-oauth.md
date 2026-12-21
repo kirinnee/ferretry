@@ -647,12 +647,11 @@ task, the way the evening request is raised). The request is raised in two situa
 
 A transient failure (no network, a timeout, a 5xx or rate limit), a missing local refresh secret and a locally rejected endpoint are **not** provider refusals and ask nothing. A retryable recovery with no access token leaves the server out without asking for another sign-in.
 
-**One request per server per episode.** An episode begins with the first of those and ends when a sign-in **finishes**. Within it nothing is raised
-again (another launch, a second refusal, a daemon restart), **whatever the owner did with the request**: _Not now_, snoozed, dismissed or ignored. When the
-sign-in finishes the request is withdrawn and the episode ends, so a later refusal is a new episode and a new request. The open episodes are kept in
-`state/mcp/sign-in-asks.json` (names, a unique episode id, time and request id; written before the raise, so a crash retries the same key and the Asks store keeps one request). A repeated or rolled-back clock cannot reuse a closed episode's key. Withdrawal stays durably pending until Asks acknowledges it; a lost raise acknowledgement is recovered under the same episode key. Boot and a periodic job retry pending withdrawals. An unreadable ledger raises nothing.
+**One request per server per sign-in generation.** One reconciler derives the desired requests from current profile bindings and the sign-in store: a bound server needs sign-in when its current generation has a confirmed provider refusal, or when no access token is held and no refresh is possible. Launches and OAuth changes only trigger a debounced pass; they never queue desired state. The reconciler also runs at boot and every 60 seconds.
 
-OAuth keeps a durable notification beside each refusal or successful sign-in until the request ledger acknowledges it. Boot and the periodic job replay pending notifications even when the refused sign-in cannot renew. Notifications belong to the successful sign-in flow, so a late renewal response cannot ask again after a replacement sign-in. A launch never waits for its request.
+Asks is matched to that desired state under idempotent (server, generation) raise keys. Requests for signed-in, replaced or removed servers are withdrawn; a failed raise or close simply retries on the next pass. Prefix scans recover accepted raises even if saving their ids failed. Signing in during a pass cannot leave an old request alive after the next pass.
+
+`state/mcp/sign-in-asks.json` contains only an index of open request ids and suppressions for exact generation keys. _Not now_, snoozed or dismissed requests stay suppressed for that generation, including after restart. A new successful sign-in has a new flow identity even when the clock repeats or rolls back, so a later refusal can ask again. An unreadable source or index raises nothing. A launch and a renewal never wait for Asks. There is no OAuth notification outbox or episode ledger.
 
 ### The off switch
 

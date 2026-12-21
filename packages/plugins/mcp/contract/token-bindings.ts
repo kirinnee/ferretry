@@ -12,6 +12,27 @@ export const McpTokenBindingsFileSchema = z.strictObject({
       bindings: z.record(z.string(), SecretNameSchema),
     }),
   ),
+  /** Saved before a launch starts, so a failed promotion can be retried after daemon restart. */
+  pending: z
+    .record(
+      z.string(),
+      z.strictObject({
+        attempt: z.string(),
+        bindings: z.record(z.string(), SecretNameSchema),
+      }),
+    )
+    .optional(),
+  /** Proven receipts waiting for helper history, independent of any newer preparation. */
+  promotions: z
+    .record(
+      z.string(),
+      z.strictObject({
+        attempt: z.string(),
+        launchId: z.string(),
+        bindings: z.record(z.string(), SecretNameSchema),
+      }),
+    )
+    .optional(),
 });
 export type McpTokenBindingsFile = z.infer<typeof McpTokenBindingsFileSchema>;
 

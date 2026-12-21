@@ -215,10 +215,29 @@ export default implementDaemon(manifest, {
     const servers = reach.observeServers(
       combinedMcpOAuthServers(new ConfigMcpServers(items), new ProjectMcpOAuthServers(folders, documents)),
     );
-    // The "Sign in again" request: one per server per episode, raised by a launch that leaves a server out and by a refused renewal.
+    // Requests follow current profile bindings and sign-in generations; launches and renewals only trigger a fresh read.
     const signInAsks = signInAsksFeature({
       kernel,
       asks: () => asks,
+      desired: async () => {
+        if (runtimes.current() === undefined) throw new Error('The profile bindings cannot be read yet.');
+        const bound = new Set(
+          (await componentsOf(items(), runtimes.current()))
+            .filter(component => component.runtimes.length > 0)
+            .map(component => component.name),
+        );
+        for (const ferret of await ferrets.list()) {
+          if (!hasLocalFolder(ferret) || ferret.state === 'stopped') continue;
+          const live = await catalog.live({
+            id: ferret.id,
+            harness: ferret.harness,
+            folder: ferret.folder,
+            ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
+          });
+          for (const entry of live.repo) if (entry.subject !== undefined) bound.add(entry.subject);
+        }
+        return await oauth.signInNeeds(bound);
+      },
       nameOf: component => parseMcpProjectSubject(component)?.name ?? component,
     });
     // Late-bound: the wrappers are built after the service that renews the tokens they hold.
@@ -245,6 +264,8 @@ export default implementDaemon(manifest, {
     const tokenBindings = tokenBindingsFeature(kernel.state, ferrets, kernel.log);
     const wrapping = wrappersFeature({
       onCommitted: tokenBindings.commit,
+      onRecovery: tokenBindings.recover,
+      onStopped: tokenBindings.stopped,
       kernel,
       oauth,
       vault,
@@ -581,9 +602,8 @@ export default implementDaemon(manifest, {
     });
     kernel.jobs.add({
       id: 'mcp-sign-in-requests',
-      schedule: { every: milliseconds(30_000) },
+      schedule: { every: milliseconds(60_000) },
       run: async () => {
-        await oauth.reconcileSignInNotifications();
         await signInAsks.retry();
       },
     });
@@ -658,7 +678,6 @@ export default implementDaemon(manifest, {
       },
       provides: { mcp: api },
       beforeListen: async () => {
-        await oauth.reconcileSignInNotifications();
         void signInAsks.retry();
         // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
         await wrapping.boot();

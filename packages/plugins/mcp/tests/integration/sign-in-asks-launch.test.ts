@@ -29,10 +29,12 @@ function machine(loseRaiseAcknowledgement = false) {
   const store = new StubAsksV2Store();
   let file: McpSignInAsksFile = EMPTY_MCP_SIGN_IN_ASKS;
   let held: readonly SecretName[] = [];
+  let generation = 0;
+  let refused = false;
   const state = {
     read: async () => ({ ok: true, value: file }),
     write: async (_def: unknown, value: McpSignInAsksFile) => {
-      if (loseRaiseAcknowledgement && value.episodes.some(episode => episode.askId !== undefined)) {
+      if (loseRaiseAcknowledgement && Object.keys(value.open).length > 0) {
         loseRaiseAcknowledgement = false;
         throw new Error('daemon stopped after Asks accepted the raise');
       }
@@ -44,6 +46,10 @@ function machine(loseRaiseAcknowledgement = false) {
     const signIn = signInAsksFeature({
       kernel: { clock: { nowMs: () => 1_000 }, log: { warn: () => undefined }, state } as never,
       asks: () => store.view('mcp'),
+      desired: async () =>
+        held.includes(NAMES.access) && !refused
+          ? []
+          : [{ server: 'linear', generation: String(generation), reason: refused ? 'refused' : 'no-token' }],
       nameOf: server => server,
     });
     const launch = new McpLaunchParts({
@@ -70,7 +76,20 @@ function machine(loseRaiseAcknowledgement = false) {
     return { signIn, start };
   };
   const open = () => [...store.asks.values()].filter(ask => ask.full.state === 'open');
-  return { store, boot, sign: (names: readonly SecretName[]) => (held = names), open, ledger: () => file };
+  return {
+    store,
+    boot,
+    refuse: () => {
+      refused = true;
+    },
+    sign: (names: readonly SecretName[]) => {
+      held = names;
+      generation++;
+      refused = false;
+    },
+    open,
+    ledger: () => file,
+  };
 }
 
 const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 10));
@@ -82,11 +101,12 @@ describe('a server with no token', () => {
     await daemon.start('f1');
     await settle();
     expect(m.open()).toHaveLength(1);
-    expect(m.ledger().episodes[0]?.askId).toBeUndefined();
-    await m.boot().signIn.signedIn('linear');
+    expect(m.ledger().open).toEqual({});
+    m.sign([NAMES.access]);
+    await m.boot().signIn.retry();
     expect(m.open()).toHaveLength(0);
     expect(m.store.asks.size).toBe(1);
-    expect(m.ledger().episodes).toEqual([]);
+    expect(m.ledger().open).toEqual({});
   });
   test('never blocks a start, and exactly one request exists after three launches and a daemon restart', async () => {
     const m = machine();
@@ -116,10 +136,12 @@ describe('a server with no token', () => {
     expect(m.open()).toHaveLength(1);
     // The sign-in finishes (the route calls this), and from then on the launch carries the server.
     m.sign([NAMES.access]);
-    await daemon.signIn.signedIn('linear');
+    daemon.signIn.signedIn('linear');
+    await daemon.signIn.retry();
     expect(m.open()).toHaveLength(0);
     expect(JSON.stringify(await daemon.start('f2'))).toContain('/w/x');
     // The provider later refuses a renewal: a new episode, a new request.
+    m.refuse();
     daemon.signIn.refused('linear');
     await settle();
     expect(m.open()).toHaveLength(1);

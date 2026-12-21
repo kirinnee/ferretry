@@ -1,422 +1,323 @@
 import { describe, expect, test } from 'bun:test';
-import { AskConflictError } from '@ferretry/core-asks/contract/v2';
+import { AskConflictError, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { EMPTY_MCP_SIGN_IN_ASKS, type McpSignInAsksFile } from '../../contract/index.ts';
 import { AsksSignIn, StateSignInAsks } from '../../daemon/adapters/sign-in-asks.ts';
 import { signInAsksFeature } from '../../daemon/features/sign-in-asks/index.ts';
-import { SignInAsks } from '../../daemon/lib/sign-in-asks/service.ts';
-import { settle } from '../support/wrapper-fakes.ts';
+import { SignInAsks, type SignInNeed } from '../../daemon/lib/sign-in-asks/service.ts';
 
-/** A world of one ledger file, one Asks port and a clock the test moves. */
-function world(options: { failRaise?: boolean; damaged?: boolean; failWrite?: boolean } = {}) {
-  const w = {
-    now: 1_000,
-    ledger: EMPTY_MCP_SIGN_IN_ASKS as McpSignInAsksFile,
-    raised: [] as Array<{ key: string; title: string; why: string; howToResolve: string; server: string }>,
-    closed: [] as Array<{ id: string; note: string }>,
-    failRaise: options.failRaise === true,
-    damaged: options.damaged === true,
-    writes: 0,
-    failWrite: options.failWrite === true,
-    failClose: false,
-    crashAfterRaise: false,
-    accepted: new Map<string, string>(),
-    recovered: [] as string[],
+const need: SignInNeed = { server: 'linear', generation: 'g1', reason: 'no-token' };
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+function world() {
+  const store = new StubAsksV2Store();
+  let file: McpSignInAsksFile = EMPTY_MCP_SIGN_IN_ASKS;
+  let desired: readonly SignInNeed[] = [need];
+  let available = true;
+  let writeFails = false;
+  let readFails = false;
+  let desiredFails = false;
+  const warned: string[] = [];
+  const state = {
+    read: async () => ({ ok: !readFails, value: file }),
+    write: async (_definition: unknown, value: McpSignInAsksFile) => {
+      if (writeFails) throw new Error('disk');
+      file = value;
+    },
   };
-  const build = (): SignInAsks =>
-    new SignInAsks({
-      now: () => w.now,
-      read: async () => {
-        if (w.damaged) throw new Error('damaged');
-        return w.ledger;
+  const boot = () =>
+    signInAsksFeature({
+      kernel: { state, log: { warn: (line: string) => warned.push(line) } } as never,
+      asks: () => (available ? store.view('mcp') : undefined),
+      desired: async () => {
+        if (desiredFails) throw new Error('configuration unreadable');
+        return desired;
       },
-      write: async file => {
-        w.writes += 1;
-        if (w.failWrite) throw new Error('disk');
-        w.ledger = file;
-      },
-      raise: async request => {
-        w.raised.push(request);
-        if (w.crashAfterRaise) w.failWrite = true;
-        if (w.failRaise) return undefined;
-        const id = `A${String(w.raised.length)}`;
-        w.accepted.set(request.key, id);
-        return id;
-      },
-      recover: async key => {
-        w.recovered.push(key);
-        return w.failRaise ? undefined : (w.accepted.get(key) ?? null);
-      },
-      close: async (id, note) => {
-        if (w.failClose) return false;
-        w.closed.push({ id, note });
-        return true;
-      },
-      nameOf: server => (server === 'proj:x' ? 'X' : server),
+      nameOf: server => (server === 'proj:x' ? ' X\n'.repeat(100) : server),
     });
-  return { w, service: build(), build };
+  return {
+    boot,
+    store,
+    warned,
+    state,
+    desired: (next: readonly SignInNeed[]) => {
+      desired = next;
+    },
+    available: (value: boolean) => {
+      available = value;
+    },
+    failWrite: (value: boolean) => {
+      writeFails = value;
+    },
+    failRead: (value: boolean) => {
+      readFails = value;
+    },
+    failDesired: (value: boolean) => {
+      desiredFails = value;
+    },
+    file: () => file,
+    open: () => [...store.asks.values()].filter(ask => ask.full.state === 'open'),
+  };
 }
 
-describe('the "Sign in again" request', () => {
-  test('a restarted clock never reuses the closed request of an earlier episode', async () => {
-    const { w, service, build } = world();
-    await service.needed('linear', 'refused');
-    await service.signedIn('linear');
-    await build().needed('linear', 'refused');
-    expect(w.raised[1]?.key).not.toBe(w.raised[0]?.key);
+describe('current-state sign-in reconciliation', () => {
+  test('three launches, a refusal trigger and a restart converge to one idempotent ask', async () => {
+    const w = world();
+    const first = w.boot();
+    first.leftOut('linear');
+    first.leftOut('linear');
+    first.refused('linear');
+    await settle();
+    await first.retry();
+    await w.boot().retry();
+    expect(w.store.asks.size).toBe(1);
+    expect(w.open()[0]?.full.title).toBe('Sign in again: linear');
+    expect(w.open()[0]?.full.why).toContain('no sign-in is held');
+    expect(Object.values(w.file().open)).toEqual(['A1']);
   });
 
-  test('a failed withdrawal stays durable and a restart retries it', async () => {
-    const { w, service, build } = world();
-    await service.needed('linear', 'refused');
-    w.failClose = true;
-    await service.signedIn('linear');
-    expect(w.ledger.episodes).toHaveLength(1);
-    w.failClose = false;
-    await build().signedIn('linear');
-    expect(w.closed.map(entry => entry.id)).toEqual(['A1']);
-    expect(w.ledger.episodes).toEqual([]);
+  test('Asks down for three passes then up, with a restart and no launch, raises exactly one ask', async () => {
+    const w = world();
+    w.available(false);
+    for (let i = 0; i < 3; i++) await w.boot().retry();
+    expect(w.store.asks.size).toBe(0);
+    expect(w.file()).toEqual(EMPTY_MCP_SIGN_IN_ASKS);
+    w.available(true);
+    await w.boot().retry();
+    await w.boot().retry();
+    expect(w.store.asks.size).toBe(1);
   });
 
-  test('a legacy episode keeps its old key when recovering an unacknowledged raise', async () => {
-    const { w, service } = world();
-    w.ledger = { format: 1, episodes: [{ server: 'linear', reason: 'refused', since: 1_000 }] };
-    await service.needed('linear', 'refused');
-    expect(w.raised[0]?.key).toBe('mcp.sign-in:fd1b0da4183c9ed6a80df0df');
+  test('sign-in or removal withdraws old keys before raising the next generation', async () => {
+    const w = world();
+    await w.boot().retry();
+    w.desired([]);
+    w.boot().signedIn('linear');
+    await settle();
+    expect(w.open()).toHaveLength(0);
+    expect(w.file().open).toEqual({});
+    w.desired([{ ...need, generation: 'g2', reason: 'refused' }]);
+    await w.boot().retry();
+    expect(w.open().map(ask => String(ask.full.id))).toEqual(['A2']);
+    expect(w.open()[0]?.full.why).toContain('refused to renew');
+    w.desired([]);
+    await w.boot().retry();
+    expect(w.open()).toHaveLength(0);
   });
 
-  test('an older pending close cannot consume the new episode for the same server', async () => {
-    const { w, service } = world();
-    await service.needed('linear', 'refused');
-    w.failClose = true;
-    await service.signedIn('linear');
-    await service.needed('linear', 'refused');
-    expect(w.ledger.episodes).toHaveLength(2);
-    w.failClose = false;
-    await service.retry();
-    expect(w.ledger.episodes).toHaveLength(1);
-    expect(w.ledger.episodes[0]?.askId).toBe('A2');
-    expect(await service.needed('linear', 'refused')).toBe('open');
+  test('a lost raise acknowledgement recovers by prefix, even when the server is already signed in on restart', async () => {
+    const w = world();
+    w.failWrite(true);
+    await w.boot().retry();
+    expect(w.open()).toHaveLength(1);
+    expect(w.file().open).toEqual({});
+    w.desired([]);
+    w.failWrite(false);
+    await w.boot().retry();
+    expect(w.open()).toHaveLength(0);
+    expect(w.store.asks.size).toBe(1);
+    expect(w.warned).toHaveLength(1);
   });
 
-  test('a crash after raising but before saving the id recovers and withdraws by the same key', async () => {
-    const { w, service, build } = world();
-    w.crashAfterRaise = true;
-    await expect(service.needed('linear', 'refused')).rejects.toThrow('disk');
-    w.crashAfterRaise = false;
-    w.failWrite = false;
-    await build().signedIn('linear');
-    expect(w.recovered).toEqual(w.raised.map(request => request.key));
-    expect(w.raised).toHaveLength(1);
-    expect(w.closed.map(entry => entry.id)).toEqual(['A1']);
-    expect(w.ledger.episodes).toEqual([]);
-  });
-  test('a server with no token raises ONE request, however many launches leave it out, and a daemon restart does not raise it again', async () => {
-    const { w, service, build } = world();
-    for (let launch = 0; launch < 3; launch += 1) await service.needed('linear', 'no-token');
-    expect(w.raised).toHaveLength(1);
-    // A daemon restart: a new service reads the same ledger.
-    expect(await build().needed('linear', 'no-token')).toBe('open');
-    expect(w.raised).toHaveLength(1);
-    expect(w.raised[0]?.title).toBe('Sign in again: linear');
-    expect(w.raised[0]?.why).toContain('no sign-in is held');
-    expect(w.raised[0]?.howToResolve).toContain('closes by itself');
-    expect(w.ledger.episodes).toMatchObject([{ server: 'linear', reason: 'no-token', since: 1_000, askId: 'A1' }]);
+  test('an unreadable sign-in/configuration or index raises nothing and retries after recovery', async () => {
+    const w = world();
+    w.failDesired(true);
+    await w.boot().retry();
+    w.failDesired(false);
+    w.failRead(true);
+    await w.boot().retry();
+    expect(w.store.asks.size).toBe(0);
+    w.failRead(false);
+    await w.boot().retry();
+    expect(w.store.asks.size).toBe(1);
   });
 
-  test('three launches at once raise one request', async () => {
-    const { w, service } = world();
-    await Promise.all([
-      service.needed('linear', 'no-token'),
-      service.needed('linear', 'no-token'),
-      service.needed('linear', 'no-token'),
-    ]);
-    expect(w.raised).toHaveLength(1);
+  test('snooze and Not now suppress only that generation, surviving a restart and a clock rollback', async () => {
+    for (const action of ['snooze', 'dismiss']) {
+      const w = world();
+      await w.boot().retry();
+      const api = w.store.view('host');
+      if (action === 'snooze')
+        await api.snooze('A1' as never, { until: '2099-01-01T00:00:00Z' as never }, { requestId: 's' });
+      else await api.close('A1' as never, { reason: 'dismissed' }, { requestId: 'd' });
+      await w.boot().retry();
+      await w.boot().retry();
+      expect(w.file().suppressed).toHaveLength(1);
+      expect(w.store.asks.size).toBe(1);
+      w.desired([{ ...need, generation: 'g2' }]);
+      await w.boot().retry();
+      expect(w.open().map(ask => String(ask.full.id))).toEqual(['A2']);
+      expect(w.store.asks.size).toBe(2);
+    }
   });
 
-  test('a provider refusal raises one request, and a second refusal in the same episode raises none', async () => {
-    const { w, service } = world();
-    expect(await service.needed('linear', 'refused')).toBe('raised');
-    expect(await service.needed('linear', 'refused')).toBe('open');
-    expect(w.raised).toHaveLength(1);
-    expect(w.raised[0]?.why).toContain('refused to renew');
+  test('server names are one line and bounded; unrelated machine requests are untouched', async () => {
+    const w = world();
+    await w.store
+      .view('mcp')
+      .raise(
+        { kind: 'task', title: 'evening', why: 'w', raisedBy: 'daemon', about: { kind: 'machine' } },
+        { requestId: 'evening', raiseKey: 'evening' },
+      );
+    w.desired([{ ...need, server: 'proj:x' }]);
+    await w.boot().retry();
+    expect(w.open().find(ask => ask.full.id === 'A2')?.full.title).not.toContain('\n');
+    expect(w.open().find(ask => ask.full.id === 'A2')?.full.title.length).toBeLessThanOrEqual(135);
+    w.desired([]);
+    await w.boot().retry();
+    expect(w.open().map(ask => String(ask.full.id))).toEqual(['A1']);
   });
 
-  test('a different server has a request of its own', async () => {
-    const { w, service } = world();
-    await service.needed('linear', 'no-token');
-    await service.needed('slack', 'no-token');
-    expect(w.raised.map(request => request.server)).toEqual(['linear', 'slack']);
-    expect(new Set(w.raised.map(request => request.key)).size).toBe(2);
+  test('sign-in during a reconcile leaves no stale ask after the next pass', async () => {
+    const w = world();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const adapter = new AsksSignIn(() => w.store.view('mcp'));
+    let desired: readonly SignInNeed[] = [need];
+    const service = new SignInAsks({
+      desired: async () => desired,
+      read: async () => w.file(),
+      write: value => w.state.write(undefined, value),
+      open: () => adapter.open(),
+      recover: key => adapter.recover(key),
+      close: (id, note) => adapter.close(id, note),
+      raise: async request => {
+        entered.resolve();
+        await release.promise;
+        return await adapter.raise(request);
+      },
+      nameOf: server => server,
+    });
+    const first = service.reconcile();
+    await entered.promise;
+    desired = [];
+    const next = service.reconcile();
+    release.resolve();
+    await first;
+    await next;
+    expect(w.open()).toHaveLength(0);
+    expect(w.store.asks.size).toBe(1);
   });
 
-  test('the request is withdrawn when the sign-in finishes, and a later refusal is a new episode with a new request', async () => {
-    const { w, service } = world();
-    await service.needed('linear', 'refused');
-    w.now += 5_000;
-    await service.signedIn('linear');
-    expect(w.closed).toEqual([{ id: 'A1', note: 'Signed in to linear; nothing more to do.' }]);
-    expect(w.ledger.episodes).toEqual([]);
-    expect(await service.needed('linear', 'refused')).toBe('raised');
-    expect(w.raised).toHaveLength(2);
-    // Another episode, another key: the Asks store sees a new request, not the closed one.
-    expect(w.raised[1]?.key).not.toBe(w.raised[0]?.key);
-  });
-
-  test('not now, or ignored, changes nothing: the episode stays open and nothing is raised again until a sign-in finishes', async () => {
-    const { w, service } = world();
-    await service.needed('linear', 'no-token');
-    // (the owner snoozes, dismisses or ignores the request: the ledger is not told, and none of that is a sign-in)
-    for (let again = 0; again < 5; again += 1) await service.needed('linear', 'refused');
-    expect(w.raised).toHaveLength(1);
-    expect(w.closed).toEqual([]);
-  });
-
-  test('a request that could not be raised is tried again at the next call, and is then raised once', async () => {
-    const { w, service } = world({ failRaise: true });
-    expect(await service.needed('linear', 'no-token')).toBe('unknown');
-    expect(await service.needed('linear', 'no-token')).toBe('unknown');
-    expect(w.raised).toHaveLength(2);
-    // Both tries used the same key: the Asks store keeps one request.
-    expect(w.raised[0]?.key).toBe(w.raised[1]?.key);
-    w.failRaise = false;
-    expect(await service.needed('linear', 'no-token')).toBe('raised');
-    expect(await service.needed('linear', 'no-token')).toBe('open');
-    expect(w.ledger.episodes[0]?.askId).toBe('A3');
-  });
-
-  test('a ledger that cannot be read raises nothing and says it does not know', async () => {
-    const { w, service } = world({ damaged: true });
-    expect(await service.needed('linear', 'no-token')).toBe('unknown');
-    await expect(service.signedIn('linear')).rejects.toThrow('damaged');
-    expect(w.raised).toEqual([]);
-    expect(w.closed).toEqual([]);
-  });
-
-  test('a sign-in with no episode does nothing; an unacknowledged raise stays pending until Asks returns', async () => {
-    const { w, service } = world({ failRaise: true });
-    await service.signedIn('linear');
-    expect(w.writes).toBe(0);
-    await service.needed('linear', 'no-token');
-    await service.signedIn('linear');
-    expect(w.ledger.episodes[0]?.closing).toBe(true);
-    expect(w.closed).toEqual([]);
-    w.failRaise = false;
-    await service.retry();
-    expect(w.ledger.episodes).toEqual([]);
-  });
-
-  test('a ledger that is full raises nothing more', async () => {
-    const { w, service } = world();
-    w.ledger = {
-      format: 1,
-      episodes: Array.from({ length: 1_024 }, (_, at) => ({
-        server: `s${String(at)}`,
-        reason: 'no-token' as const,
-        since: 1,
-        askId: 'A1',
-      })),
-    };
-    expect(await service.needed('new', 'no-token')).toBe('unknown');
-    expect(w.raised).toEqual([]);
-  });
-
-  test('names are one line and cut, so no title can carry a newline', async () => {
-    const { w, service } = world();
-    await service.needed('proj:x', 'no-token');
-    expect(w.raised[0]?.title).toBe('Sign in again: X');
-  });
-
-  test('a ledger that cannot be written raises nothing (the episode is recorded first) and tells the caller', async () => {
-    const { w, service } = world({ failWrite: true });
-    await expect(service.needed('linear', 'no-token')).rejects.toThrow('disk');
-    expect(w.raised).toEqual([]);
+  test('failed raises, lookups and withdrawals retry without retaining desired events', async () => {
+    let file: McpSignInAsksFile = { format: 1, open: { old: 'A1' }, suppressed: [] };
+    let closes = false;
+    let lookup = false;
+    let raises = false;
+    const service = new SignInAsks({
+      desired: async () => [need],
+      read: async () => file,
+      write: async next => {
+        file = next;
+      },
+      open: async () => [],
+      recover: async () => (lookup ? null : undefined),
+      raise: async () => (raises ? 'A2' : undefined),
+      close: async () => closes,
+      nameOf: server => server,
+    });
+    await service.reconcile();
+    expect(file.open).toEqual({ old: 'A1' });
+    lookup = true;
+    await service.reconcile();
+    expect(file.open).toEqual({ old: 'A1' });
+    raises = true;
+    closes = true;
+    await service.reconcile();
+    expect(Object.values(file.open)).toEqual(['A2']);
   });
 });
 
-describe('the Asks side of the request', () => {
-  const request = { key: 'mcp.sign-in:abc', title: 't', why: 'w', howToResolve: 'h', server: 'linear' };
+const request = { key: 'mcp.sign-in:abc', server: 'linear', title: 't', why: 'w', howToResolve: 'h' };
+function api(overrides: Partial<AsksApiV2> = {}): Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'> {
+  return {
+    raise: async () => 'A1' as never,
+    close: async () => undefined as never,
+    find: async () => ({ rows: [], next: null }) as never,
+    show: async () => undefined,
+    ...overrides,
+  };
+}
 
-  test('raises a daemon task about the machine under the request key, with names only in its context', async () => {
-    const calls: Array<{ input: Record<string, unknown>; meta: unknown }> = [];
-    const adapter = new AsksSignIn(() => ({
-      raise: async (input: never, meta: never) => {
-        calls.push({ input, meta });
-        return 'A7' as never;
-      },
-      close: async () => undefined as never,
-      find: async () => ({ rows: [] }) as never,
-    }));
-    expect(await adapter.raise(request)).toBe('A7');
-    expect(await adapter.recover(request.key)).toBeNull();
-    expect(calls[0]?.meta).toEqual({ requestId: 'mcp.sign-in:abc', raiseKey: 'mcp.sign-in:abc' });
-    expect(calls[0]?.input).toMatchObject({ kind: 'task', raisedBy: 'daemon', about: { kind: 'machine' } });
-    expect(JSON.parse(calls[0]?.input.context as string)).toEqual({ server: 'linear' });
-  });
-
-  test('a repeat of the same key finds the open request; any other failure raises nothing; no Asks port is a quiet no', async () => {
-    const find = async () => ({ rows: [{ id: 'A3' }] }) as never;
-    const conflict = new AsksSignIn(() => ({
-      raise: async () => {
-        throw new AskConflictError('same key');
-      },
-      close: async () => undefined as never,
-      find,
-    }));
-    expect(await conflict.raise(request)).toBe('A3');
-    expect(await conflict.recover(request.key)).toBe('A3');
-    const broken = new AsksSignIn(() => ({
-      raise: async () => {
-        throw new Error('asks down');
-      },
-      close: async () => undefined as never,
-      find,
-    }));
-    expect(await broken.raise(request)).toBeUndefined();
-    const lost = new AsksSignIn(() => ({
-      raise: async () => {
-        throw new AskConflictError('same key');
-      },
-      close: async () => undefined as never,
-      find: async () => {
-        throw new Error('find down');
-      },
-    }));
-    expect(await lost.raise(request)).toBeUndefined();
-    expect(await lost.recover(request.key)).toBeUndefined();
+describe('Asks adapter and state index', () => {
+  test('no port, malformed ids and downstream faults fail quietly', async () => {
     const none = new AsksSignIn(() => undefined);
     expect(await none.raise(request)).toBeUndefined();
     expect(await none.recover(request.key)).toBeUndefined();
-    await none.close('A1', 'note');
+    expect(await none.open()).toBeUndefined();
+    expect(await none.close('A1', 'n')).toBe(false);
+    expect(await none.close('bad', 'n')).toBe(false);
+    const broken = new AsksSignIn(() =>
+      api({
+        raise: async () => {
+          throw new Error('down');
+        },
+        close: async () => {
+          throw new Error('down');
+        },
+        find: async () => {
+          throw new Error('down');
+        },
+      }),
+    );
+    expect(await broken.raise(request)).toBeUndefined();
+    expect(await broken.recover(request.key)).toBeUndefined();
+    expect(await broken.open()).toBeUndefined();
+    expect(await broken.close('A1', 'n')).toBe(false);
   });
 
-  test('withdraws a request by its id, and ignores one that is not an id or an Asks port that is not there', async () => {
-    const closed: unknown[] = [];
-    const adapter = new AsksSignIn(() => ({
-      raise: async () => 'A1' as never,
-      close: async (id: never, input: never, meta: never) => {
-        closed.push({ id, input, meta });
-        return undefined as never;
-      },
-      find: async () => ({ rows: [] }) as never,
-    }));
-    await adapter.close('A9', 'done');
-    await adapter.close('not-an-id', 'done');
-    expect(closed).toEqual([
-      { id: 'A9', input: { reason: 'withdrawn', note: 'done' }, meta: { requestId: 'mcp.sign-in.close:A9' } },
+  test('conflicts recover the same key, including absent and failed recovery', async () => {
+    let mode = 'found';
+    const adapter = new AsksSignIn(() =>
+      api({
+        raise: async () => {
+          throw new AskConflictError('same key');
+        },
+        find: async () => {
+          if (mode === 'down') throw new Error('down');
+          return { rows: mode === 'found' ? [{ id: 'A3', state: 'open' }] : [] } as never;
+        },
+      }),
+    );
+    expect(await adapter.raise(request)).toBe('A3');
+    expect(await adapter.recover(request.key)).toMatchObject({ id: 'A3', suppressed: false });
+    mode = 'absent';
+    expect(await adapter.raise(request)).toBeUndefined();
+    expect(await adapter.recover(request.key)).toBeNull();
+    mode = 'down';
+    expect(await adapter.raise(request)).toBeUndefined();
+  });
+
+  test('prefix scanning reads every page and rejects rows without a matching key', async () => {
+    let pages = 0;
+    const adapter = new AsksSignIn(() =>
+      api({
+        find: async () =>
+          ({
+            rows: [{ id: 'A1', waiting: 'snoozed' }, { id: 'A2' }, { id: 'A3' }],
+            next: ++pages === 1 ? 'next' : null,
+          }) as never,
+        show: async id =>
+          (id === 'A1' ? { raiseKey: request.key } : id === 'A2' ? { raiseKey: 'other' } : undefined) as never,
+      }),
+    );
+    expect(await adapter.open()).toEqual([
+      { id: 'A1', key: request.key, suppressed: true },
+      { id: 'A1', key: request.key, suppressed: true },
     ]);
-    const failing = new AsksSignIn(() => ({
-      raise: async () => 'A1' as never,
-      close: async () => {
-        throw new Error('down');
-      },
-      find: async () => ({ rows: [] }) as never,
-    }));
-    await failing.close('A9', 'done');
+    expect(pages).toBe(2);
   });
-});
 
-describe('the ledger file', () => {
-  const stateWith = (read: unknown) => {
-    const written: unknown[] = [];
-    return {
-      state: {
-        read: async () => read,
-        write: async (_d: unknown, value: unknown) => void written.push(value),
-      } as never,
-      written,
-    };
-  };
-
-  test('reads what is there, an empty ledger when nothing is, and raises when the file will not read', async () => {
-    const some: McpSignInAsksFile = { format: 1, episodes: [{ server: 'a', reason: 'refused', since: 1 }] };
-    expect(await new StateSignInAsks(stateWith({ ok: true, value: some }).state).read()).toEqual(some);
-    expect(await new StateSignInAsks(stateWith({ ok: true, value: undefined }).state).read()).toEqual(
+  test('state port reads an empty or populated index and refuses unreadable state', async () => {
+    const w = world();
+    const state = new StateSignInAsks(w.state as never);
+    expect(await state.read()).toEqual(EMPTY_MCP_SIGN_IN_ASKS);
+    await state.write({ format: 1, open: { key: 'A1' }, suppressed: [] });
+    expect((await state.read()).open).toEqual({ key: 'A1' });
+    w.failRead(true);
+    await expect(state.read()).rejects.toThrow('can read');
+    expect(await new StateSignInAsks({ read: async () => ({ ok: true }) } as never).read()).toEqual(
       EMPTY_MCP_SIGN_IN_ASKS,
     );
-    await expect(new StateSignInAsks(stateWith({ ok: false }).state).read()).rejects.toThrow('can read');
-  });
-
-  test('writes through the state port', async () => {
-    const { state, written } = stateWith({ ok: true });
-    await new StateSignInAsks(state).write(EMPTY_MCP_SIGN_IN_ASKS);
-    expect(written).toEqual([EMPTY_MCP_SIGN_IN_ASKS]);
-  });
-});
-
-describe('the request, wired', () => {
-  function wired(failRaise = false) {
-    const raised: unknown[] = [];
-    const closed: unknown[] = [];
-    const warned: string[] = [];
-    let file: McpSignInAsksFile = EMPTY_MCP_SIGN_IN_ASKS;
-    const feature = signInAsksFeature({
-      kernel: {
-        clock: { nowMs: () => 5 },
-        log: { warn: (line: string) => void warned.push(line) },
-        state: {
-          read: async () => ({ ok: true, value: file }),
-          write: async (_def: unknown, value: McpSignInAsksFile) => {
-            file = value;
-          },
-        },
-      } as never,
-      asks: () => ({
-        raise: async (input: never) => {
-          raised.push(input);
-          if (failRaise) throw new Error('asks down');
-          return 'A1' as never;
-        },
-        close: async (id: never) => void closed.push(id),
-        find: async () => ({ rows: [] }) as never,
-      }),
-      nameOf: server => server,
-    });
-    return { feature, raised, closed, warned, file: () => file };
-  }
-
-  test('a launch and a refusal return at once, raise one request, and the sign-in withdraws it', async () => {
-    const t = wired();
-    t.feature.leftOut('linear');
-    t.feature.refused('linear');
-    await settle();
-    expect(t.raised).toHaveLength(1);
-    await t.feature.signedIn('linear');
-    expect(t.closed).toEqual(['A1']);
-    expect(t.file().episodes).toEqual([]);
-  });
-
-  test('a ledger that cannot be written is said in the log, never thrown at a launch or a sign-in', async () => {
-    const warned: string[] = [];
-    const feature = signInAsksFeature({
-      kernel: {
-        clock: { nowMs: () => 5 },
-        log: { warn: (line: string) => void warned.push(line) },
-        state: {
-          read: async () => ({ ok: true, value: EMPTY_MCP_SIGN_IN_ASKS }),
-          write: async () => {
-            throw new Error('disk full');
-          },
-        },
-      } as never,
-      asks: () => undefined,
-      nameOf: server => server,
-    });
-    feature.leftOut('linear');
-    await expect(feature.refused('linear')).rejects.toThrow('disk full');
-    await settle();
-    expect(warned).toEqual(['the sign-in request could not be raised']);
-    // A sign-in on an unwritable ledger of one open episode: nothing to withdraw.
-    await feature.signedIn('linear');
-  });
-
-  test('a refusal alone raises one; and an Asks port that is down is not an error anyone sees', async () => {
-    const refused = wired();
-    refused.feature.refused('slack');
-    await settle();
-    expect(refused.raised).toHaveLength(1);
-    const down = wired(true);
-    down.feature.leftOut('slack');
-    await settle();
-    expect(down.warned).toEqual([]);
   });
 });

@@ -29,7 +29,9 @@ const WRAPPER_NOT_ENDED =
 
 export interface WrappersFeatureDeps {
   /** Publish direct-token bindings only after this exact preparation's durable launch commit. */
-  readonly onCommitted?: (ferret: string, attempt: string, launchId: string) => Promise<void>;
+  readonly onCommitted?: (ferret: string, attempt: string, launchId: string) => Promise<boolean>;
+  readonly onStopped?: (ferret: string) => Promise<void>;
+  readonly onRecovery?: (launch: WrapperLaunch) => Promise<void>;
   readonly kernel: Pick<
     KernelPorts,
     'clock' | 'hosted' | 'log' | 'spawn' | 'config' | 'lifecycle' | 'events' | 'state' | 'jobs'
@@ -183,16 +185,19 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     await ledger.settled();
     for (const server of affected) await announce(server, 'moved');
     if (!deps.enabled()) await wrappers.stopIdle();
+    for (const current of running) await deps.onRecovery?.(current);
   };
   const promote = async (current: WrapperLaunch): Promise<readonly string[]> => {
-    const committed = launches.commit(current);
+    const committed = launches.promotion(current);
     if (committed === undefined) return [];
     const affected = wrappers
       .grants()
       .filter(grant => grant.ferret === current.id)
       .map(grant => grant.server);
     wrappers.commit(current.id, committed.attempt, committed.launchId, committed.servers);
-    await deps.onCommitted?.(current.id, committed.attempt, committed.launchId);
+    const saved = await deps.onCommitted?.(current.id, committed.attempt, committed.launchId).catch(() => false);
+    if (deps.onCommitted === undefined || saved === true)
+      launches.acknowledged(current.id, committed.attempt, committed.launchId);
     return affected;
   };
   const wrappers = new McpWrappers({
@@ -233,10 +238,15 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
       const { ferret, state, gone } = payload as { ferret: string; state?: string; gone?: true };
       if (gone === true) {
         launches.abandon(ferret);
+        void deps.onStopped?.(ferret).catch(() => undefined);
         wrappers.revokeFerret(ferret);
       } else if (state === 'stopped') {
         const grants = wrappers.grants().filter(grant => grant.ferret === ferret);
         const current = (await keeping?.running())?.find(launch => launch.id === ferret)?.launchId;
+        if (current === undefined) {
+          launches.stopped(ferret);
+          void deps.onStopped?.(ferret).catch(() => undefined);
+        }
         const attempt = launches.active(kernel.clock.nowMs()).get(ferret);
         for (const grant of grants) {
           if (grant.launchId === undefined && grant.attempt !== undefined && grant.attempt === attempt) continue;
@@ -291,6 +301,7 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
       }))
         wrappers.restore(entry);
       ledger.changed();
+      for (const current of running) await deps.onRecovery?.(current);
       // A daemon may have ended between preparation and the launch's durable commit. Pending credentials are not restored;
       // every running launch that now lacks its server is named so catch-up can give it a fresh address.
       for (const server of new Set([...bound.values()].flatMap(servers => [...servers])))
