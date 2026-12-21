@@ -18,7 +18,8 @@ const digestOf = (bytes: Uint8Array): string => createHash('sha256').update(byte
 /** The proof of `consumed`, the bytes an ingest took up to the new offset: its last complete line, or the tail of a line still open. `undefined` for no bytes. */
 export function lineProof(consumed: Uint8Array): LineProof | undefined {
   if (consumed.length === 0) return undefined;
-  const lineStart = consumed.at(-1) === 10 ? consumed.lastIndexOf(10, consumed.length - 2) + 1 : 0;
+  const lineStart =
+    consumed.at(-1) === 10 && consumed.length > 1 ? consumed.lastIndexOf(10, consumed.length - 2) + 1 : 0;
   const last = consumed.subarray(Math.max(lineStart, consumed.length - PROOF_BYTES));
   return { length: last.length, digest: digestOf(last) };
 }
