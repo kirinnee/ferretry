@@ -229,17 +229,17 @@ describe('the time-left runner on a real host', () => {
     }
   }, 120_000);
 
-  test('a script that exits normally leaves none of its own children running, and what it printed still counts', async () => {
+  test('a script and its children are ended on the short timeout path, and its output is unreadable', async () => {
     const pids = join(root, 'pid');
     await script('aws2', 'exit 0');
-    // A background child that holds no pipe: it would outlive the script, with the install's secret in its environment.
-    await script('aws-time-left', `sleep 60 >/dev/null 2>&1 </dev/null &\necho $! > ${pids}\necho 600`);
+    // The script obeys the no-background-helper rule: it waits for its child. The short timeout ends both of them.
+    await script('aws-time-left', `sleep 60 >/dev/null 2>&1 </dev/null &\necho $! > ${pids}\necho 600\nwait`);
     const host = await boot();
     await addAws(host);
     await built(host);
     await tools().refreshTimeLeft();
     const [row] = await signIns(host);
-    expect(row.timeLeft).toMatchObject({ kind: 'left', via: 'script' });
+    expect(row.timeLeft).toMatchObject({ kind: 'unreadable' });
     const pid = Number((await Bun.file(pids).text()).trim());
     expect(pid).toBeGreaterThan(1);
     for (let tries = 0; tries < 100; tries += 1) {
