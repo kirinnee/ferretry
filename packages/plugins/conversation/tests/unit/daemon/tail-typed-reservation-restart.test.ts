@@ -31,6 +31,7 @@ test('a failed handed append after Main reserves a pointer reopens with that exa
     expect((await w.rows())[0]).toMatchObject({ matchText: before.matchText, turn: before.turn });
     blockHanded = false;
     w.host(true);
+    await w.clock.advance(1000);
     await w.drain();
     await w.drain();
     expect(w.requests).toHaveLength(1);

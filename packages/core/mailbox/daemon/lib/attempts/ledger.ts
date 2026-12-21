@@ -459,6 +459,7 @@ export class AttemptLedger {
     if (this.deps.gate?.open() === false) return entry;
     if ((await this.deps.beforeHand?.(entry.sendId)) === false) return entry;
     const prepared = lastAttempt(entry);
+    let payloadChanged = false;
     if (prepared?.channel === 'typed' && prepared.typedText === undefined && this.deps.prepareTyped !== undefined) {
       const payload = await this.deps.prepareTyped(entry);
       entry = {
@@ -468,11 +469,16 @@ export class AttemptLedger {
           attempt === prepared ? { ...attempt, typedText: payload.text, typedWords: payload.matchWords } : attempt,
         ),
       };
-      await this.deps.store.put(entry);
-      this.dirty = true;
+      payloadChanged = true;
     }
     const processIdentity = await this.deps.processIdentity?.();
-    if (this.deps.processIdentity !== undefined && processIdentity === undefined) return entry;
+    if (this.deps.processIdentity !== undefined && processIdentity === undefined) {
+      if (payloadChanged) {
+        await this.deps.store.put(entry);
+        this.dirty = true;
+      }
+      return entry;
+    }
     const n = (lastAttempt(entry) as StoredAttempt).n;
     // `handed` is on disk too, so a restart that finds it knows bytes MAY have left, and looks (S-6).
     const order = ++this.sequence;

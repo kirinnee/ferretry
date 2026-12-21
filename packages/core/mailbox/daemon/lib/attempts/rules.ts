@@ -10,7 +10,7 @@ import type { ProcessFence } from './process-proof.ts';
 
 /** One attempt as the ledger keeps it: the contract's row plus the sentence that explains a doubtful end. */
 export interface StoredAttempt extends AttemptRecord {
-  /** Chosen while prepared: the actual inline text or turn pointer, independent of a native channel's full prose. */
+  /** Payload durable before any hand: the inline text or turn pointer, independent of a native channel's full prose. */
   readonly typedText?: string;
   readonly typedWords?: string;
   /** Committed before the physical executor runs; an unanswered start is never permission to run again. */

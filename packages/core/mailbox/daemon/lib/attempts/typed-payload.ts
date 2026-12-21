@@ -4,7 +4,7 @@ import type { TurnPayload } from '../../turn-document.ts';
 import type { SendEntry } from './rules.ts';
 import { wordKey } from './words.ts';
 
-/** Reserve today's real document/pointer on Main while prepared, before the attempt saves its outbound bytes. */
+/** Reserve today's real document/pointer on Main; the attempt payload is durable before any hand. */
 export function preparedTypedPayload(
   ledger: Pick<SendLedger, 'list' | 'revise'>,
   document: (ferret: SessionId, text: string, by: FerretTurnAuthor | undefined) => Promise<TurnPayload>,
