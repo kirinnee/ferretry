@@ -261,6 +261,24 @@ describe('newestPerCheck', () => {
     expect(CiCheckTimingSchema.safeParse(queued).success).toBe(true);
   });
 
+  test('every run of a name counts, in any state: a re-run, a skipped copy and a second list make more than one', () => {
+    const checks = newestPerCheck(
+      [
+        run(1, { jobs: [job(10, 'integration', 'failed', { start: at(1), end: at(9) }), job(11, 'lint', 'passed')] }),
+        run(2, { attempt: 2, jobs: [job(20, 'integration', 'running', { live: true, start: at(30) })] }),
+        run(3, { jobs: [job(30, 'unit', 'skipped'), job(31, 'unit', 'running', { live: true, start: at(5) })] }),
+        run(4, { name: 'ci/x', trigger: 'check', status: 'running', live: true, start: at(5) }),
+      ],
+      NOW_MS,
+    );
+    expect(checks.map(check => [check.name, check.runs])).toEqual([
+      ['ci/x', 1],
+      ['integration', 2],
+      ['lint', 1],
+      ['unit', 2],
+    ]);
+  });
+
   test('the newest run of a name is the one with the highest id: a completed run with no start follows a run that is still running', () => {
     const runs = [
       run(1, { name: 'ci/x', trigger: 'check', status: 'running', live: true, start: at(0), createdAt: at(0) }),
@@ -301,7 +319,7 @@ describe('newestPerCheck', () => {
     ]);
   });
 
-  test('a check run that is an Actions job’s own check run is the job, counted once; another CI’s check run, newer by id, stands', () => {
+  test('a check run that is an Actions job’s own check run is the job, counted once; another CI’s check run of the name is a second run, and ids of two lists are never compared', () => {
     const checks = newestPerCheck(
       [
         run(1, { jobs: [job(10, 'unit', 'passed', { start: at(10), end: at(20) })] }),
@@ -310,7 +328,8 @@ describe('newestPerCheck', () => {
       ],
       NOW_MS,
     );
-    expect(checks.map(check => [check.name, check.runId, check.jobId])).toEqual([['unit', 11, undefined]]);
+    // The job stands over the check run (11 is the higher id, from the other list); the name says it has two runs.
+    expect(checks.map(check => [check.name, check.runId, check.jobId, check.runs])).toEqual([['unit', 1, 10, 2]]);
     const own = newestPerCheck(
       [
         run(1, { jobs: [job(10, 'unit', 'passed', { start: at(10), end: at(20) })] }),
@@ -318,7 +337,7 @@ describe('newestPerCheck', () => {
       ],
       NOW_MS,
     );
-    expect(own.map(check => [check.name, check.runId, check.jobId])).toEqual([['unit', 1, 10]]);
+    expect(own.map(check => [check.name, check.runId, check.jobId, check.runs])).toEqual([['unit', 1, 10, 1]]);
   });
 
   test('an item with no start falls back to its run’s creation and runs 0 ms; a creation that is not a date reads as 0; a bar with no end runs to now', () => {

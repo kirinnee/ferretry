@@ -162,8 +162,9 @@ export function waitsOf(
     const samples = history[historyKey(repo, check.name)];
     const key = (kind: string): string => `${kind}|${repo}#${number}|${sha}|${check.name}`;
     if (check.status === 'running') {
-      // No GitHub start, no verdict: a running check that GitHub gave no start has no running time.
-      if (check.start === undefined) continue;
+      // Hung is said only of the ONLY run of its name on the head (any state, either list): with a re-run or another copy there
+      // is no telling which one this is, and no verdict is late, never early. No GitHub start, no verdict either.
+      if (check.runs !== 1 || check.start === undefined) continue;
       const usual = usualOf(samples, 'run');
       const ran = now - Date.parse(check.start);
       if (usual !== undefined && usual > 0 && ran >= HUNG_FACTOR * usual)

@@ -101,6 +101,11 @@ describe('a check that waits (by the clock of GitHub only)', () => {
     ]);
   });
 
+  it('should say nothing of a name with more than one run on the head, in any state: a check re-run is not judged', () => {
+    should(waits(running('integration', { runs: 2 }), clock(20 * MIN))).eql([]);
+    should(waits(running('integration', { runs: 1 }), clock(20 * MIN))).have.length(1);
+  });
+
   it('should never read the daemon clock: the end of a running check is not a time', () => {
     should(waits(running('integration', { live: true, end: at(99 * MIN), runMs: 99 * MIN }), clock(MIN))).eql([]);
   });
