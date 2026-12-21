@@ -9,7 +9,7 @@ import {
   type LocalArrival,
 } from '@ferretry/kernel/contract';
 import should from 'should';
-import { MAX_SECRET_VALUE_LENGTH } from '../../../../../contract/index.ts';
+import { MAX_SECRET_VALUE_LENGTH, type SecretCloneAccounts } from '../../../../../contract/index.ts';
 import manifest from '../../../../../manifest.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import { MAX_REQUEST_BODY_BYTES } from '../../../../../daemon/lib/api/body.ts';
@@ -61,6 +61,7 @@ function subsystem(
   documents = new MemorySecretDocuments(),
   identityKey?: DaemonIdentity,
   callerFor: (ferret: string | undefined) => Promise<{ ferret?: string; project?: string }> = async () => ({}),
+  accounts?: SecretCloneAccounts,
 ) {
   const cipher = new FakeSecretCipher();
   const directory = new SecretDirectory(documents, cipher, CLOCK);
@@ -71,7 +72,7 @@ function subsystem(
   let changes = 0;
   let seals = 0;
   // Counts every seal that actually ran, so a refusal before it is visible as zero.
-  const exports = new SecretExportService({ crypto, identity, vault, clock: CLOCK });
+  const exports = new SecretExportService({ crypto, identity, vault, clock: CLOCK, accounts: () => accounts });
   const seal = exports.seal.bind(exports);
   Object.assign(exports, {
     seal: async (...args: Parameters<typeof seal>) => {
@@ -84,7 +85,7 @@ function subsystem(
     directory,
     references: NO_REFERENCES,
     uses: new SecretUseService(vault, runner, ENVS),
-    imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
+    imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK, accounts: () => accounts }),
     exports,
     everyTerminal: new EveryTerminalMarks(
       new MemoryEveryTerminalStore(),
@@ -1052,5 +1053,83 @@ describe('the listing’s reach is the resolver’s, state by state', () => {
     const shown = await mix({});
 
     should(shown.rows).deepEqual(['machine:']);
+  });
+});
+
+describe('the secret routes: copying accounts (W4-4b)', () => {
+  const ACCOUNTS_MARKER = 'accounts-route-marker-5d1e';
+  const ASK = { ids: ['GITHUB'], seeds: true };
+  const hook: SecretCloneAccounts = {
+    seal: async (_ask, sealer) => await sealer.seal(new TextEncoder().encode(ACCOUNTS_MARKER)),
+    file: async (_opened, ask) => ({ imported: [...ask.ids], skipped: [] }),
+  };
+
+  async function machines() {
+    const [sourceIdentity, targetIdentity] = await Promise.all([makeIdentity(), makeIdentity()]);
+    const source = subsystem(new MemorySecretDocuments(), sourceIdentity, undefined, hook);
+    const target = subsystem(new MemorySecretDocuments(), targetIdentity, undefined, hook);
+    const opened = await target.handlers['POST /v1/secrets/imports'](call(ownerStanding()));
+    const offer = JSON.parse(opened.body) as { readonly importId: string };
+    return { source, target, offer };
+  }
+  const governed = (claim: (act?: unknown) => boolean) => ({
+    ...deviceStanding('phone', undefined, true),
+    governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' as const }) },
+    claimFreshStepUp: claim,
+  });
+
+  it('asks a governed device for the passkey for this act before it seals any account, every time', async () => {
+    const { source, offer } = await machines();
+    const asked: unknown[] = [];
+
+    const answer = await source.handlers['POST /v1/secrets/exports/:importId'](
+      call(
+        governed(act => {
+          asked.push(act);
+          return false;
+        }) as never,
+        { offer, names: [], accounts: ASK },
+        { importId: offer.importId },
+      ),
+    );
+
+    should(answer.status).equal(403);
+    should(JSON.parse(answer.body)).match({ code: 'grant_step_up_required', demand: { act: 'clone-secrets' } });
+    should(asked).deepEqual(['clone-secrets']);
+    should(source.seals()).equal(0);
+  });
+
+  it('answers ciphertext only, and the target files it and relays handles', async () => {
+    const { source, target, offer } = await machines();
+
+    const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
+      call(
+        governed(act => act === 'clone-secrets') as never,
+        { offer, names: [], accounts: ASK },
+        { importId: offer.importId },
+      ),
+    );
+    const { bundle } = JSON.parse(sealed.body) as { bundle: unknown };
+    const filed = await target.handlers['POST /v1/secrets/imports/:importId'](
+      call(ownerStanding(), { bundle }, { importId: offer.importId }),
+    );
+
+    should(sealed.status).equal(200);
+    should(sealed.body).not.containEql(ACCOUNTS_MARKER);
+    should(JSON.parse(filed.body)).match({ accounts: { imported: ['GITHUB'], skipped: [] } });
+  });
+
+  it('never lets a ferret start or answer a copy of accounts', async () => {
+    const { source, target, offer } = await machines();
+
+    const start = await refusal(target.handlers['POST /v1/secrets/imports'](call(FERRET)));
+    const seal = await refusal(
+      source.handlers['POST /v1/secrets/exports/:importId'](
+        call(FERRET, { offer, names: [], accounts: ASK }, { importId: offer.importId }),
+      ),
+    );
+
+    should([start.status, seal.status]).deepEqual([403, 403]);
+    should(source.seals()).equal(0);
   });
 });

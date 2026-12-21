@@ -3,19 +3,25 @@ import type { Clock as KernelClock } from '@ferretry/kernel/contract';
 import {
   CloneableSecretNameSchema,
   SealedSecretBundleSchema,
+  SecretExportRequestSchema,
   SecretCloneNamesSchema,
   SecretImportCompleteRequestSchema,
   SecretImportResultSchema,
   MAX_SECRETS_PER_DAEMON,
   type SealedSecretBundle,
+  CloneAccountsRefused,
+  type CloneSealer,
+  type SecretCloneAccounts,
   type SecretCloneRefusal,
   type SecretImportOffer,
 } from '../../../../contract/index.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
-import { fromBase64Url, toBase64Url } from '@ferretry/std/sealing';
+import { concatBytes, fromBase64Url, lengthPrefixed, toBase64Url, utf8Bytes } from '@ferretry/std/sealing';
 import type { CloneCrypto as RelayCrypto, DaemonIdentity } from '@ferretry/std/sealing';
 import should from 'should';
 import {
+  type CloneAudit,
+  type CloneAuditRecord,
   MAX_OPEN_SECRET_IMPORTS,
   SecretCloneError,
   SecretExportService,
@@ -72,7 +78,12 @@ interface Machine {
   readonly exports: SecretExportService;
 }
 
-function machine(identity: DaemonIdentity | undefined, clock: Clock, exportCrypto: RelayCrypto = crypto_): Machine {
+function machine(
+  identity: DaemonIdentity | undefined,
+  clock: Clock,
+  exportCrypto: RelayCrypto = crypto_,
+  parts: { readonly accounts?: SecretCloneAccounts; readonly audit?: CloneAudit } = {},
+): Machine {
   const documents = new MemorySecretDocuments();
   const cipher = new FakeSecretCipher();
   const directory = new SecretDirectory(documents, cipher, kernel(clock));
@@ -80,12 +91,21 @@ function machine(identity: DaemonIdentity | undefined, clock: Clock, exportCrypt
   return {
     documents,
     directory,
-    imports: new SecretImportService({ crypto: crypto_, identity: source, directory, clock: kernel(clock) }),
+    imports: new SecretImportService({
+      crypto: crypto_,
+      identity: source,
+      directory,
+      clock: kernel(clock),
+      accounts: () => parts.accounts,
+      ...(parts.audit === undefined ? {} : { audit: parts.audit }),
+    }),
     exports: new SecretExportService({
       crypto: exportCrypto,
       identity: source,
       vault: new SecretVault(documents, cipher),
       clock: kernel(clock),
+      accounts: () => parts.accounts,
+      ...(parts.audit === undefined ? {} : { audit: parts.audit }),
     }),
   };
 }
@@ -772,5 +792,248 @@ describe('what a copy carries and never carries', () => {
     const plainBundle = await source.exports.seal(plainOffer.importId, { offer: plainOffer, names: named('API_KEY') });
     const filed = await plain.imports.complete(plainOffer.importId, plainBundle.bundle);
     should((await plain.documents.read())?.entries.API_KEY?.createdAt).equal(filed.filedAt);
+  });
+});
+
+// ─── the accounts part (W4-4b) ────────────────────────────────────────────────────────────────────────────────────
+
+const ACCOUNTS_PLAINTEXT = 'accounts-plaintext-marker-9f2c';
+
+/** Accounts' hook, as the Vault sees it: it seals bytes through the sealer it is handed and records what it is handed on file. */
+class FakeAccounts implements SecretCloneAccounts {
+  filed: { opened: string; ask: unknown }[] = [];
+  sealCalls = 0;
+  constructor(
+    private readonly behaviour: { sealTwice?: boolean; lie?: boolean; refuse?: boolean; failFile?: boolean } = {},
+  ) {}
+  async seal(ask: { ids: readonly string[] }, sealer: CloneSealer) {
+    this.sealCalls += 1;
+    if (this.behaviour.refuse) throw new CloneAccountsRefused('unknown_account', 'there is no account NOPE');
+    const sealed = await sealer.seal(new TextEncoder().encode(`${ACCOUNTS_PLAINTEXT}:${ask.ids.join(',')}`));
+    if (this.behaviour.sealTwice) await sealer.seal(new TextEncoder().encode('again'));
+    return this.behaviour.lie ? { ...sealed, ciphertext: flipped(sealed.ciphertext) } : sealed;
+  }
+  async file(opened: Uint8Array, ask: { ids: readonly string[]; seeds: boolean }) {
+    if (this.behaviour.failFile) throw new CloneAccountsRefused('accounts_refused', 'Accounts refused the part');
+    this.filed.push({ opened: new TextDecoder().decode(opened), ask });
+    return { imported: [...ask.ids], skipped: [] };
+  }
+}
+
+const ASK = { ids: ['GITHUB', 'GOOGLE'], seeds: false } as const;
+
+async function withAccounts(
+  options: {
+    source?: SecretCloneAccounts | undefined;
+    target?: SecretCloneAccounts | undefined;
+    audit?: CloneAudit;
+  } = {},
+) {
+  const clock = new Clock();
+  const sourceAccounts = 'source' in options ? options.source : new FakeAccounts();
+  const targetAccounts = 'target' in options ? options.target : new FakeAccounts();
+  const audit = options.audit === undefined ? {} : { audit: options.audit };
+  const source = machine(sourceIdentity, clock, crypto_, {
+    ...(sourceAccounts === undefined ? {} : { accounts: sourceAccounts }),
+    ...audit,
+  });
+  const target = machine(targetIdentity, clock, crypto_, {
+    ...(targetAccounts === undefined ? {} : { accounts: targetAccounts }),
+    ...audit,
+  });
+  await source.directory.put('API_KEY', VALUE);
+  const offer = await target.imports.open();
+  return { clock, source, target, offer, sourceAccounts, targetAccounts };
+}
+
+/** What an offer from a machine on the OLD protocol looks like: the same fields, signed for version 1. */
+async function oldOffer(offer: SecretImportOffer): Promise<SecretImportOffer> {
+  const unsigned = { ...offer, v: 1 as const };
+  const { signature: _signature, ...fields } = unsigned;
+  const bytes = concatBytes(
+    [
+      'ferretry-secret-import-offer-v1',
+      '1',
+      fields.importId,
+      fields.daemonId,
+      fields.identityKey,
+      fields.publicKey,
+      fields.expiresAt,
+    ].map(field => lengthPrefixed(utf8Bytes(field))),
+  );
+  return {
+    ...unsigned,
+    signature: toBase64Url(await crypto_.signEd25519(targetIdentity.privateKey, bytes)),
+  } as SecretImportOffer;
+}
+
+describe('copying accounts with the secrets', () => {
+  it('seals the accounts part to the target, hands only ciphertext across, and files it once inside the import', async () => {
+    // Arrange
+    const { source, target, offer, targetAccounts } = await withAccounts();
+
+    // Act
+    const exported = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+    const result = await target.imports.complete(offer.importId, exported.bundle);
+
+    // Assert
+    should(JSON.stringify(exported)).not.containEql(ACCOUNTS_PLAINTEXT);
+    should(exported.accounts).deepEqual(['GITHUB', 'GOOGLE']);
+    should((targetAccounts as FakeAccounts).filed).deepEqual([
+      { opened: `${ACCOUNTS_PLAINTEXT}:GITHUB,GOOGLE`, ask: ASK },
+    ]);
+    should(result.accounts).deepEqual({ imported: ['GITHUB', 'GOOGLE'], skipped: [] });
+    should(result.imported).deepEqual(['API_KEY']);
+    should(SealedSecretBundleSchema.safeParse(exported.bundle).success).equal(true);
+  });
+
+  it('copies accounts alone, with no secret in the bundle', async () => {
+    const { source, target, offer, targetAccounts } = await withAccounts();
+
+    const exported = await source.exports.seal(offer.importId, { offer, names: [], accounts: ASK });
+    const result = await target.imports.complete(offer.importId, exported.bundle);
+
+    should(exported.bundle.names).deepEqual([]);
+    should(result.imported).deepEqual([]);
+    should(result.accounts?.imported).deepEqual(['GITHUB', 'GOOGLE']);
+    should((targetAccounts as FakeAccounts).filed).have.length(1);
+  });
+
+  it('refuses a copy of nothing: neither a secret nor an account', async () => {
+    const { offer } = await withAccounts();
+
+    should(SecretExportRequestSchema.safeParse({ offer, names: [] }).success).equal(false);
+    should(SecretExportRequestSchema.safeParse({ offer, names: [], accounts: ASK }).success).equal(true);
+  });
+
+  it('refuses a tampered accounts part, files neither part, and spends the import', async () => {
+    const { source, target, offer, targetAccounts } = await withAccounts();
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+    const bad = {
+      ...bundle,
+      accounts: {
+        ...(bundle.accounts as NonNullable<typeof bundle.accounts>),
+        ciphertext: flipped((bundle.accounts as { ciphertext: string }).ciphertext),
+      },
+    };
+
+    should(await refusal(target.imports.complete(offer.importId, bad))).equal('bundle_invalid');
+
+    should((targetAccounts as FakeAccounts).filed).have.length(0);
+    should((await target.directory.list()).length).equal(0);
+    should(await refusal(target.imports.complete(offer.importId, bundle))).equal('import_spent');
+  });
+
+  it('refuses a bundle whose accounts were changed, added or dropped after sealing (the header authenticates them)', async () => {
+    for (const change of [
+      (b: SealedSecretBundle) => ({
+        ...b,
+        accounts: { ...(b.accounts as NonNullable<typeof b.accounts>), ids: ['GITHUB'] },
+      }),
+      (b: SealedSecretBundle) => ({
+        ...b,
+        accounts: { ...(b.accounts as NonNullable<typeof b.accounts>), seeds: true },
+      }),
+      (b: SealedSecretBundle) => {
+        const { accounts: _gone, ...rest } = b;
+        return rest as SealedSecretBundle;
+      },
+    ]) {
+      const { source, target, offer, targetAccounts } = await withAccounts();
+      const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+
+      should(await refusal(target.imports.complete(offer.importId, change(bundle)))).equal('bundle_invalid');
+      should((targetAccounts as FakeAccounts).filed).have.length(0);
+    }
+  });
+
+  it('refuses a bundle sealed for another machine', async () => {
+    const { source, offer } = await withAccounts();
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+    const stranger = machine(strangerIdentity, new Clock(), crypto_, { accounts: new FakeAccounts() });
+    const strangerOffer = await stranger.imports.open();
+
+    should(await refusal(stranger.imports.complete(strangerOffer.importId, bundle))).equal('bundle_invalid');
+  });
+
+  it('tells an old target to update first, and seals nothing for it', async () => {
+    const { source, offer, sourceAccounts } = await withAccounts();
+
+    should(
+      await refusal(
+        source.exports.seal(offer.importId, { offer: await oldOffer(offer), names: named('API_KEY'), accounts: ASK }),
+      ),
+    ).equal('peer_outdated');
+    should((sourceAccounts as FakeAccounts).sealCalls).equal(0);
+  });
+
+  it('tells this target to have an old source updated, never half-importing its bundle', async () => {
+    const { source, target, offer } = await withAccounts();
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
+
+    should(await refusal(target.imports.complete(offer.importId, { ...bundle, v: 1 }))).equal('peer_outdated');
+    should((await target.directory.list()).length).equal(0);
+  });
+
+  it('refuses a copy of accounts when Accounts is off on the source, and a bundle with accounts when it is off on the target', async () => {
+    const off = await withAccounts({ source: undefined });
+    should(
+      await refusal(
+        off.source.exports.seal(off.offer.importId, { offer: off.offer, names: named('API_KEY'), accounts: ASK }),
+      ),
+    ).equal('accounts_unavailable');
+
+    const onTarget = await withAccounts({ target: undefined });
+    const { bundle } = await onTarget.source.exports.seal(onTarget.offer.importId, {
+      offer: onTarget.offer,
+      names: named('API_KEY'),
+      accounts: ASK,
+    });
+    should(await refusal(onTarget.target.imports.complete(onTarget.offer.importId, bundle))).equal(
+      'accounts_unavailable',
+    );
+    // Nothing of the bundle was filed, the secret included.
+    should((await onTarget.target.directory.list()).length).equal(0);
+  });
+
+  it('files accounts before secrets, so a refusal by Accounts leaves the secrets unfiled too', async () => {
+    const { source, target, offer } = await withAccounts({ target: new FakeAccounts({ failFile: true }) });
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+
+    should(await refusal(target.imports.complete(offer.importId, bundle))).equal('accounts_refused');
+    should((await target.directory.list()).length).equal(0);
+  });
+
+  it('answers a provider that refuses with its own named refusal', async () => {
+    const { source, offer } = await withAccounts({ source: new FakeAccounts({ refuse: true }) });
+
+    should(await refusal(source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK }))).equal(
+      'unknown_account',
+    );
+  });
+
+  it('refuses a provider that seals twice, or answers bytes the sealer did not make', async () => {
+    for (const behaviour of [{ sealTwice: true }, { lie: true }]) {
+      const { source, offer } = await withAccounts({ source: new FakeAccounts(behaviour) });
+
+      const why = await refusal(source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK }));
+
+      should(['bundle_invalid', 'accounts_refused']).containEql(why);
+    }
+  });
+
+  it('records the import id, the accounts by handle and counts on both machines: never a value', async () => {
+    const records: CloneAuditRecord[] = [];
+    const { source, target, offer } = await withAccounts({ audit: record => records.push(record) });
+
+    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
+    await target.imports.complete(offer.importId, bundle);
+
+    should(records.map(record => [record.direction, record.importId, record.secrets, record.accounts])).deepEqual([
+      ['export', offer.importId, 1, ['GITHUB', 'GOOGLE']],
+      ['import', offer.importId, 1, ['GITHUB', 'GOOGLE']],
+    ]);
+    should(JSON.stringify(records)).not.containEql(VALUE);
+    should(JSON.stringify(records)).not.containEql(ACCOUNTS_PLAINTEXT);
   });
 });

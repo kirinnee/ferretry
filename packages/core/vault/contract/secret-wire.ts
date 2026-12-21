@@ -76,7 +76,14 @@ export type PutSecretBody = z.infer<typeof PutSecretBodySchema>;
 
 // ─── copying to another machine ───────────────────────────────────────────────────────────────────────────────────
 
-export const SECRET_CLONE_SCHEMA_VERSION = 1 as const;
+/**
+ * Version 2 adds the ACCOUNTS PART (`secrets.clone-parts`, docs/secrets.md › Copying secrets to another machine). A machine
+ * on 1 cannot read it: the source refuses an offer from one in words ("update that machine first") and never sends a
+ * half-copy, and a target refuses a bundle from one the same way.
+ */
+export const SECRET_CLONE_SCHEMA_VERSION = 2 as const;
+/** The versions an offer or a bundle may SAY it is, so an older machine is told to update rather than "invalid". */
+const SecretCloneVersionSchema = z.union([z.literal(1), z.literal(SECRET_CLONE_SCHEMA_VERSION)]);
 
 /** The target's half: opening an import, and completing one at `/:importId` (today's `SECRET_IMPORTS_PATH`). */
 export const SECRET_IMPORTS_PATH = '/v1/secrets/imports' as const;
@@ -127,9 +134,36 @@ export const SecretCloneNamesSchema = z
   .refine(names => new Set(names).size === names.length, 'each secret is named once')
   .readonly();
 
+/** None, or some: a copy of accounts alone names no secret. */
+const SecretCloneNamesOrNoneSchema = z
+  .array(CloneableSecretNameSchema)
+  .max(MAX_SECRETS_PER_DAEMON)
+  .refine(names => new Set(names).size === names.length, 'each secret is named once')
+  .readonly();
+
+/** An account's handle as a copy names it: the same words a secret's name allows (Accounts' own `AccountIdSchema`). */
+export const CloneAccountIdSchema = SecretNameSchema;
+export const MAX_CLONE_ACCOUNTS = 256;
+
+/** Which accounts to copy, and whether their 2FA seeds go with them (a separate tick: a seed on two machines doubles where codes are made). */
+export const SecretCloneAccountsAskSchema = z.strictObject({
+  ids: z
+    .array(CloneAccountIdSchema)
+    .min(1)
+    .max(MAX_CLONE_ACCOUNTS)
+    .refine(ids => new Set(ids).size === ids.length, 'each account is named once')
+    .readonly(),
+  seeds: z.boolean(),
+});
+export type SecretCloneAccountsAsk = z.infer<typeof SecretCloneAccountsAskSchema>;
+
+const hasSomething = (value: { names: readonly unknown[]; accounts?: unknown }): boolean =>
+  value.names.length > 0 || value.accounts !== undefined;
+const SOMETHING = 'a copy names at least one secret or one account';
+
 /** What the TARGET publishes about one import. Every field is public; the private half never leaves its memory. */
 export const SecretImportOfferSchema = z.strictObject({
-  v: z.literal(SECRET_CLONE_SCHEMA_VERSION),
+  v: SecretCloneVersionSchema,
   importId: SecretImportIdSchema,
   daemonId: DaemonIdSchema,
   /** The target's Ed25519 daemon identity, as SubjectPublicKeyInfo DER. */
@@ -143,31 +177,55 @@ export const SecretImportOfferSchema = z.strictObject({
 export type SecretImportOffer = z.infer<typeof SecretImportOfferSchema>;
 
 /** What a person asks the SOURCE for: these names, sealed to that offer. */
-export const SecretExportRequestSchema = z.strictObject({
-  offer: SecretImportOfferSchema,
-  names: SecretCloneNamesSchema,
-});
+export const SecretExportRequestSchema = z
+  .strictObject({
+    offer: SecretImportOfferSchema,
+    names: SecretCloneNamesOrNoneSchema,
+    /** The accounts part, when the person ticked accounts. Names handles only; Accounts opens them, never this route. */
+    accounts: SecretCloneAccountsAskSchema.optional(),
+  })
+  .refine(hasSomething, SOMETHING);
 export type SecretExportRequest = z.infer<typeof SecretExportRequestSchema>;
 
 /** The sealed values, as the browser carries them; every field but `ciphertext` and `nonce` is authenticated. */
-export const SealedSecretBundleSchema = z.strictObject({
-  v: z.literal(SECRET_CLONE_SCHEMA_VERSION),
-  importId: SecretImportIdSchema,
-  sourceDaemonId: DaemonIdSchema,
-  targetDaemonId: DaemonIdSchema,
-  expiresAt: InstantSchema,
-  names: SecretCloneNamesSchema,
-  ephemeralKey: Base64UrlSchema,
-  nonce: Base64UrlSchema,
-  ciphertext: Base64UrlSchema,
-});
+export const SealedSecretBundleSchema = z
+  .strictObject({
+    v: SecretCloneVersionSchema,
+    importId: SecretImportIdSchema,
+    sourceDaemonId: DaemonIdSchema,
+    targetDaemonId: DaemonIdSchema,
+    expiresAt: InstantSchema,
+    names: SecretCloneNamesOrNoneSchema,
+    /** The accounts part: which handles and whether seeds (both authenticated by the bundle's header), and its own ciphertext. */
+    accounts: SecretCloneAccountsAskSchema.extend({ nonce: Base64UrlSchema, ciphertext: Base64UrlSchema }).optional(),
+    ephemeralKey: Base64UrlSchema,
+    nonce: Base64UrlSchema,
+    ciphertext: Base64UrlSchema,
+  })
+  .refine(hasSomething, SOMETHING);
 export type SealedSecretBundle = z.infer<typeof SealedSecretBundleSchema>;
 
 export const SecretExportResponseSchema = z.strictObject({
   bundle: SealedSecretBundleSchema,
-  names: SecretCloneNamesSchema,
+  names: SecretCloneNamesOrNoneSchema,
+  /** The handles sealed in the accounts part, when there was one. */
+  accounts: z.array(CloneAccountIdSchema).max(MAX_CLONE_ACCOUNTS).readonly().optional(),
 });
 export type SecretExportResponse = z.infer<typeof SecretExportResponseSchema>;
+
+/**
+ * What filing the accounts part did, as Accounts reports it and this daemon relays it: handles and short reasons, never a value.
+ * `imported` is new here (arriving Ask first); each `skipped` is an account this machine already holds at the same site and
+ * username, left exactly as it was (`as` is the handle it is held under here).
+ */
+export const CloneAccountsFiledSchema = z.strictObject({
+  imported: z.array(CloneAccountIdSchema).max(MAX_CLONE_ACCOUNTS).readonly(),
+  skipped: z
+    .array(z.strictObject({ id: CloneAccountIdSchema, as: CloneAccountIdSchema, why: z.literal('already-here') }))
+    .max(MAX_CLONE_ACCOUNTS)
+    .readonly(),
+});
+export type CloneAccountsFiled = z.infer<typeof CloneAccountsFiledSchema>;
 
 /** Completing an import on the target: the bundle and nothing else (S150: other fields refused at parse). */
 export const SecretImportCompleteRequestSchema = z.strictObject({ bundle: SealedSecretBundleSchema });
@@ -180,6 +238,8 @@ export const SecretImportResultSchema = z.strictObject({
   imported: z.array(CloneableSecretNameSchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
   filedAt: InstantSchema.optional(),
   kept: z.array(CloneableSecretNameSchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
+  /** What the accounts part did on this machine, when the bundle had one. */
+  accounts: CloneAccountsFiledSchema.optional(),
 });
 export type SecretImportResult = z.infer<typeof SecretImportResultSchema>;
 
@@ -192,6 +252,13 @@ export const SECRET_CLONE_REFUSALS = [
   'import_unknown',
   'import_spent',
   'bundle_invalid',
+  /** The other machine runs a Ferretry that cannot take part in this copy: update it first. */
+  'peer_outdated',
+  /** The accounts part was asked for and this machine's Accounts is off or missing. */
+  'accounts_unavailable',
+  /** Accounts said no to the part, in its own sentence (a handle that does not match, a part that does not read). */
+  'accounts_refused',
+  'unknown_account',
 ] as const;
 export const SecretCloneRefusalSchema = z.enum(SECRET_CLONE_REFUSALS);
 export type SecretCloneRefusal = z.infer<typeof SecretCloneRefusalSchema>;

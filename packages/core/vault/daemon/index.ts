@@ -20,6 +20,8 @@ import {
   RedactionSources,
   ProfileSecrets,
   type DaemonId,
+  SecretCloneParts,
+  type SecretCloneAccounts,
   SecretScopes,
   SecretsChanged,
   type SecretName,
@@ -70,7 +72,12 @@ import {
   UndeclaredSecretError,
 } from './lib/secrets/reach.ts';
 import { ChildEnvironments, namesSecret } from './lib/secrets/child-environments.ts';
-import { type SecretCloneIdentitySource, SecretExportService, SecretImportService } from './lib/secrets/clone.ts';
+import {
+  type CloneAudit,
+  type SecretCloneIdentitySource,
+  SecretExportService,
+  SecretImportService,
+} from './lib/secrets/clone.ts';
 import { HoldRegistry } from './lib/secrets/output-guard.ts';
 import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
@@ -264,17 +271,50 @@ export default implementDaemon(manifest, {
       limitRefusals,
     );
     const crypto = new WebCryptoCloneCrypto();
+    // The accounts part of a copy is Accounts' (the `secrets.clone-parts` hook): absent or unavailable, a copy of accounts is refused.
+    const cloneAccounts = (): SecretCloneAccounts | undefined => {
+      if (ctx.hooks.declaredProvider(SecretCloneParts, 'accounts') === undefined) return undefined;
+      const provider = ctx.hooks.provider(SecretCloneParts, 'accounts');
+      return provider === 'unavailable' ? undefined : provider;
+    };
+    // A copy leaves one summary record by import id, and one per account by handle (a record's text is short): names and counts only.
+    const auditClone: CloneAudit = record => {
+      const event = auditKind(record.direction === 'export' ? 'secrets.used' : 'secrets.changed');
+      const action = record.direction === 'export' ? 'clone-export' : 'clone-import';
+      const note = (subject: string, detail: Record<string, string | number | boolean>): void => {
+        void ctx.needs.gate
+          .audit({
+            event,
+            actor: { kind: 'host' },
+            subject,
+            outcome: 'succeeded',
+            detail: { action, importId: record.importId, ...detail },
+          })
+          .catch(() => undefined);
+      };
+      note(record.importId, {
+        peer: record.peer,
+        secrets: record.secrets,
+        ...(record.accounts === undefined ? {} : { accounts: record.accounts.length, seeds: record.seeds === true }),
+        ...(record.accountsSkipped === undefined ? {} : { accountsSkipped: record.accountsSkipped }),
+      });
+      for (const id of record.accounts ?? []) note(id, { account: true });
+    };
     const imports = new SecretImportService({
       crypto,
       identity: kernelCloneIdentity(kernel),
       directory,
       clock: kernel.clock,
+      accounts: cloneAccounts,
+      audit: auditClone,
     });
     const exports = new SecretExportService({
       crypto,
       identity: kernelCloneIdentity(kernel),
       vault,
       clock: kernel.clock,
+      accounts: cloneAccounts,
+      audit: auditClone,
     });
 
     let generation = 0;

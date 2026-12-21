@@ -2017,6 +2017,48 @@ answers carry no bundle id. A lost vault key (`secrets.key`), or an entry that d
 Copy answer `500 links_store_damaged`; an entry that was never kept answers `link_not_live`. Either way the link itself
 still works for anyone who holds the URL.
 
+### Accounts travel in the same copy
+
+**Copying accounts to another machine (W4-4b; the design is `ferretry-secrets.pages.dev/accounts`, "Copy to another machine").** The
+secret copy above carries an optional **accounts part**. It is the same exchange: one import, one key pair, one passkey for the
+act (`clone-secrets`), one import id in both security logs. Nothing is a second protocol.
+
+| An account's…                                                                                                | Travels?                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Name, kind, username, password, tags, favourite                                                              | **Yes.**                                                                                                                                                                       |
+| Where it signs in: **sites and their match width** (a terminal place names this machine, so it stays behind) | **Yes.**                                                                                                                                                                       |
+| Extra fields, the note (private or plain)                                                                    | **Yes.**                                                                                                                                                                       |
+| **Recovery codes** not yet crossed off                                                                       | **Yes — with a line:** crossing one off on one machine does **not** cross it off on the other. Codes already used are left behind.                                             |
+| 2FA keys: label and facts (phone ending, email, app)                                                         | **Yes.**                                                                                                                                                                       |
+| A 2FA **seed** (Ferretry makes the codes)                                                                    | **Only if its own tick is on.** A seed on two machines doubles where codes are made, so it is a separate, unticked choice; with it off the key arrives as one the owner holds. |
+| The account switch                                                                                           | **No.** The account arrives **Ask first**.                                                                                                                                     |
+| A sign-in's recipe and the form pins it learned, how a sign-in goes (a provider link), observed facts        | **No.** They are learned again here.                                                                                                                                           |
+| Password history, the use log, "keep apart" links, which browser profile a sign-in lives in                  | **No.**                                                                                                                                                                        |
+
+**How it is built (`secrets.clone-parts`).** The Vault declares the hook and never imports Accounts; Accounts is the only taker. On the
+source the Vault hands Accounts a **sealer bound to that one import** — it can seal to the target's key and cannot open anything, and
+it works once. Accounts opens the picked accounts inside its own holder and returns **ciphertext only**; the browser that carries the
+bundle sees nothing else. The part is sealed under its own key, expanded from the bundle key, and both ends authenticate the
+header that names the handles and the seeds flag, so a part cannot be added, dropped, retargeted or turned into a seed copy in
+transit. On the target the Vault opens the part once, inside the import's one-time open, and Accounts files it.
+
+**Create-only.** An account is never overwritten. One the target already holds at the same site and the same username is **skipped,
+untouched, and listed** in the answer (`accounts.skipped`, with the handle it is held under). A handle already taken by a different
+account gets a free one (`GITHUB_2`). All accounts are filed in one all-or-nothing change, **before** the secrets, so a refusal by
+Accounts leaves the secrets unfiled too. Every filed account has no switch entry, so it reads **Ask first**.
+
+**An older machine.** The bundle version is now 2. The source refuses an offer from a machine on 1 in words ("update it first") and
+seals nothing; a target refuses a bundle from one the same way (`peer_outdated`). A bundle with an accounts part on a machine whose
+Accounts is off is refused whole (`accounts_unavailable`), nothing filed.
+
+**Who and what is recorded.** The same act and the same owner-only rule as the secrets: a ferret can neither start nor answer a copy.
+Both machines record the import id, the other machine's id, the **handles** of the accounts, and counts — never a value.
+
+**Declared gaps.** There is **no panel**: 5.0 has no "Copy to another machine…" screen at all (`ports-pending/vault-secrets-tab-copy-another.txt`), so
+today the accounts part is requested in the body of `POST /v1/secrets/exports/:importId` (`accounts: { ids, seeds }`, `names` may be
+empty) and no `fy` verb drives the copy. A panel with a secrets tab and an accounts tab (with the seeds tick) is a **follow-up, not a
+promise**. A sign-in's way of signing in (a "via Google" link) and the browser profile a sign-in lives in are not carried.
+
 ### Who may do it
 
 All three routes are `secrets` / `configure` ([grants.md](grants.md)), so a device switched off on that

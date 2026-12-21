@@ -52,10 +52,17 @@ import type { SecretDirectory, SecretVault } from './vault.ts';
 import {
   type CloneableSecretName,
   CloneableSecretNameSchema,
+  type CloneAccountsFiled,
+  CloneAccountsFiledSchema,
+  CloneAccountsRefused,
+  type CloneSealer,
   type DaemonId,
+  type SealedPart,
   SECRET_CLONE_SCHEMA_VERSION,
   SECRET_IMPORT_TTL_SECONDS,
   type SealedSecretBundle,
+  type SecretCloneAccounts,
+  type SecretCloneAccountsAsk,
   type SecretCloneRefusal,
   type SecretExportRequest,
   type SecretExportResponse,
@@ -70,6 +77,10 @@ const OFFER_SIGNATURE_LABEL = 'ferretry-secret-import-offer-v1';
 const BUNDLE_HEADER_LABEL = 'ferretry-secret-clone-bundle-v1';
 /** The HKDF label the bundle key is expanded under. */
 const BUNDLE_KEY_LABEL = 'ferretry-secret-clone-key-v1';
+/** The HKDF label the ACCOUNTS PART's own key is expanded under (from the bundle key: one exchange, two keys, so no nonce is ever shared). */
+const ACCOUNTS_KEY_LABEL = 'ferretry-secret-clone-accounts-key-v1';
+/** Authenticated with the header, so an accounts part can never be opened as the secrets part or the reverse. */
+const ACCOUNTS_PART_LABEL = 'ferretry-secret-clone-accounts-part-v1';
 
 /** 128 random bits per import id. */
 const IMPORT_ID_BYTES = 16;
@@ -131,10 +142,8 @@ export interface SecretCloneIdentitySource {
  * `entries` row, or any other field: the person signs in on the receiving machine (docs/secrets.md).
  */
 const BundlePlaintextSchema = z.strictObject({
-  entries: z
-    .array(z.tuple([CloneableSecretNameSchema, SecretValueSchema]))
-    .min(1)
-    .max(MAX_SECRETS_PER_DAEMON),
+  // None is allowed: a copy of accounts alone holds no secret (the bundle schema refuses a copy of nothing at all).
+  entries: z.array(z.tuple([CloneableSecretNameSchema, SecretValueSchema])).max(MAX_SECRETS_PER_DAEMON),
 });
 
 /** The bytes an offer's signature covers. Length-prefixed, so no field's end can become the next one's start. */
@@ -152,8 +161,12 @@ function offerSignedBytes(offer: Omit<SecretImportOffer, 'signature'>): Uint8Arr
   );
 }
 
-/** The bundle header the AES-GCM tag authenticates: everything but the nonce and the ciphertext. */
-function bundleHeaderBytes(bundle: Omit<SealedSecretBundle, 'nonce' | 'ciphertext'>): Uint8Array {
+/** The bundle header both AES-GCM tags authenticate: everything but the nonces and the ciphertexts. */
+type BundleHeader = Omit<SealedSecretBundle, 'nonce' | 'ciphertext' | 'accounts'> & {
+  readonly accounts?: SecretCloneAccountsAsk;
+};
+
+function bundleHeaderBytes(bundle: BundleHeader): Uint8Array {
   return concatBytes(
     [
       BUNDLE_HEADER_LABEL,
@@ -164,8 +177,21 @@ function bundleHeaderBytes(bundle: Omit<SealedSecretBundle, 'nonce' | 'ciphertex
       bundle.expiresAt,
       bundle.names.join('\n'),
       bundle.ephemeralKey,
+      // Whether there is an accounts part, which handles and whether seeds: a part cannot be added, dropped or retargeted.
+      bundle.accounts === undefined
+        ? ''
+        : `${bundle.accounts.seeds ? 'seeds' : 'no-seeds'}\n${bundle.accounts.ids.join('\n')}`,
     ].map(field => lengthPrefixed(utf8Bytes(field))),
   );
+}
+
+/** The bytes the accounts part's tag authenticates: the whole header, then which part this is. */
+const accountsPartAad = (header: BundleHeader): Uint8Array =>
+  concatBytes([bundleHeaderBytes(header), lengthPrefixed(utf8Bytes(ACCOUNTS_PART_LABEL))]);
+
+/** The accounts part's own key, expanded from the bundle key. */
+async function accountsKey(crypto: CloneCrypto, key: Uint8Array, importId: SecretImportId): Promise<Uint8Array> {
+  return await crypto.deriveKey(key, utf8Bytes(importId), ACCOUNTS_KEY_LABEL, AEAD_KEY_BYTES);
 }
 
 /** The one key both ends derive for one import: X25519, then HKDF salted with the import id. */
@@ -192,6 +218,29 @@ async function ownDaemonId(source: SecretCloneIdentitySource): Promise<DaemonId>
   return id;
 }
 
+/**
+ * What a copy leaves in the security log on each machine: the import id, the other machine, and handles and counts. NEVER a value.
+ * Both ends name the same import id, so a copy that went somewhere unexpected is visible from either side.
+ */
+export interface CloneAuditRecord {
+  readonly direction: 'export' | 'import';
+  readonly importId: SecretImportId;
+  /** The other machine's daemon id. */
+  readonly peer: DaemonId;
+  /** How many secrets travelled (their names are the secrets' own, and are not repeated here). */
+  readonly secrets: number;
+  /** The accounts that travelled (export) or were filed (import), by handle. */
+  readonly accounts?: readonly string[];
+  /** Import only: the accounts already held here, left exactly as they were. */
+  readonly accountsSkipped?: number;
+  /** Import only: the accounts' seeds travelled with them. */
+  readonly seeds?: boolean;
+}
+export type CloneAudit = (record: CloneAuditRecord) => void;
+
+/** The accounts part's provider, read when a copy needs it: `undefined` while Accounts is off or has not bound one. */
+export type CloneAccountsSource = () => SecretCloneAccounts | undefined;
+
 /** Everything the TARGET needs. */
 export interface SecretImportDependencies {
   readonly crypto: CloneCrypto;
@@ -199,6 +248,9 @@ export interface SecretImportDependencies {
   /** Write-only: it can file a value and never hand one back. */
   readonly directory: SecretDirectory;
   readonly clock: Clock;
+  /** Where the accounts part is filed. Absent: a bundle that carries one is refused, nothing filed. */
+  readonly accounts?: CloneAccountsSource;
+  readonly audit?: CloneAudit;
 }
 
 interface OpenImport {
@@ -268,12 +320,55 @@ export class SecretImportService {
     this.#spent.set(importId, open.expiresAtMs);
     if (open.expiresAtMs <= nowMs)
       throw new SecretCloneError('offer_expired', 'this import timed out before the secrets arrived; open a new one');
-    const entries = await this.#openBundle(open, bundle);
-    return await this.#file(importId, bundle.sourceDaemonId, entries);
+    const { entries, accounts } = await this.#openBundle(open, bundle);
+    // Both parts are OPEN and every check that can refuse has passed before anything is filed. The accounts part goes first: it is
+    // the larger, all-or-nothing change, so a refusal there leaves the secrets unfiled too.
+    const filed = accounts === undefined ? undefined : await this.#fileAccounts(accounts);
+    const result = await this.#file(importId, bundle.sourceDaemonId, entries);
+    this.deps.audit?.({
+      direction: 'import',
+      importId,
+      peer: bundle.sourceDaemonId,
+      secrets: result.imported.length,
+      ...(filed === undefined
+        ? {}
+        : {
+            accounts: filed.filed.imported,
+            accountsSkipped: filed.filed.skipped.length,
+            seeds: filed.ask.seeds,
+          }),
+    });
+    return filed === undefined ? result : { ...result, accounts: filed.filed };
   }
 
-  async #openBundle(open: OpenImport, bundle: SealedSecretBundle): Promise<readonly [CloneableSecretName, string][]> {
+  /** Files the opened accounts part through Accounts' hook; its answer is parsed, so only handles and the one reason come back. */
+  async #fileAccounts(
+    part: OpenedAccounts,
+  ): Promise<{ readonly filed: CloneAccountsFiled; readonly ask: SecretCloneAccountsAsk }> {
+    try {
+      return {
+        filed: CloneAccountsFiledSchema.parse(await part.provider.file(part.plaintext, part.ask)),
+        ask: part.ask,
+      };
+    } catch (error) {
+      throw refusalOfAccounts(error);
+    }
+  }
+
+  async #openBundle(open: OpenImport, bundle: SealedSecretBundle): Promise<OpenedBundle> {
     const { offer } = open;
+    if (bundle.v !== SECRET_CLONE_SCHEMA_VERSION)
+      throw new SecretCloneError(
+        'peer_outdated',
+        'this bundle comes from a machine that runs an older Ferretry; update that machine first, then copy again',
+      );
+    // A part this machine cannot file refuses the WHOLE bundle before anything is opened or filed.
+    const provider = bundle.accounts === undefined ? undefined : this.deps.accounts?.();
+    if (bundle.accounts !== undefined && provider === undefined)
+      throw new SecretCloneError(
+        'accounts_unavailable',
+        'this bundle carries accounts and Accounts is off on this machine; turn it on, open a new import and copy again',
+      );
     if (
       bundle.importId !== offer.importId ||
       bundle.targetDaemonId !== offer.daemonId ||
@@ -301,7 +396,27 @@ export class SecretImportService {
         'bundle_invalid',
         'this bundle does not hold the secrets it names; nothing was copied',
       );
-    return parsed.data.entries;
+    if (bundle.accounts === undefined || provider === undefined || key === null)
+      return { entries: parsed.data.entries };
+    const { nonce: partNonce, ciphertext: partCiphertext, ...ask } = bundle.accounts;
+    const partNonceBytes = fromBase64UrlFixed(partNonce, AEAD_NONCE_BYTES);
+    const partBytes = fromBase64Url(partCiphertext);
+    const header: BundleHeader = { ...bundle, accounts: ask };
+    const partPlaintext =
+      partNonceBytes === null || partBytes === null
+        ? null
+        : await this.deps.crypto.open(
+            await accountsKey(this.deps.crypto, key, offer.importId),
+            partNonceBytes,
+            accountsPartAad(header),
+            partBytes,
+          );
+    if (partPlaintext === null)
+      throw new SecretCloneError(
+        'bundle_invalid',
+        'this bundle’s accounts do not open for this import; nothing was copied',
+      );
+    return { entries: parsed.data.entries, accounts: { provider, plaintext: partPlaintext, ask } };
   }
 
   /**
@@ -330,6 +445,24 @@ export class SecretImportService {
   }
 }
 
+/** What opening a bundle yields: the secrets, and the accounts part's opened bytes with the provider that files them. */
+interface OpenedBundle {
+  readonly entries: readonly [CloneableSecretName, string][];
+  readonly accounts?: OpenedAccounts;
+}
+interface OpenedAccounts {
+  readonly provider: SecretCloneAccounts;
+  /** Opened ONCE, here, and handed to the provider that files it: it is never kept or returned. */
+  readonly plaintext: Uint8Array;
+  readonly ask: SecretCloneAccountsAsk;
+}
+
+/** An accounts failure as a copy's refusal: the provider's own sentence, a named refusal; anything else is a bug and stays one. */
+function refusalOfAccounts(error: unknown): unknown {
+  if (error instanceof CloneAccountsRefused) return new SecretCloneError(error.refusal, error.message);
+  return error;
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -345,6 +478,9 @@ export interface SecretExportDependencies {
   /** THE SIXTH HOLDER. Read here; what leaves is ciphertext only another machine can open. */
   readonly vault: SecretVault;
   readonly clock: Clock;
+  /** Where the accounts part is sealed. Absent: a copy that asks for accounts is refused, nothing sealed. */
+  readonly accounts?: CloneAccountsSource;
+  readonly audit?: CloneAudit;
 }
 
 /**
@@ -357,12 +493,24 @@ export class SecretExportService {
   constructor(private readonly deps: SecretExportDependencies) {}
 
   async seal(importId: SecretImportId, request: SecretExportRequest): Promise<SecretExportResponse> {
-    const { offer, names } = request;
+    const { offer, names, accounts: ask } = request;
     const ownId = await ownDaemonId(this.deps.identity);
     if (offer.importId !== importId)
       throw new SecretCloneError('offer_invalid', 'the offer is for another import than the one asked for');
     if (offer.daemonId === ownId) throw new SecretCloneError('same_machine', 'a machine cannot copy secrets to itself');
     const offerKey = await this.#verifiedOfferKey(offer);
+    // After the offer proved genuine, so a forged one reads as invalid; before anything is opened or sealed, so nothing is half-sent.
+    if (offer.v !== SECRET_CLONE_SCHEMA_VERSION)
+      throw new SecretCloneError(
+        'peer_outdated',
+        'the other machine runs an older Ferretry that cannot take this copy; update it first, then open a new import there',
+      );
+    const provider = ask === undefined ? undefined : this.deps.accounts?.();
+    if (ask !== undefined && provider === undefined)
+      throw new SecretCloneError(
+        'accounts_unavailable',
+        'Accounts is off on this machine, so its accounts cannot be copied',
+      );
     // The machine's secrets only: a project's or a ferret's value is never one that is copied to another machine.
     const values = lookupFor(await this.deps.vault.values(), {});
     const missing = names.filter(name => !values.has(name));
@@ -370,7 +518,7 @@ export class SecretExportService {
     const ephemeral = await this.deps.crypto.generateEphemeralKeyPair();
     const key = await bundleKey(this.deps.crypto, ephemeral.privateKey, offerKey, offer.importId);
     if (key === null) throw new SecretCloneError('offer_invalid', 'the offer carries a key no machine could hold');
-    const header = {
+    const header: BundleHeader = {
       v: SECRET_CLONE_SCHEMA_VERSION,
       importId: offer.importId,
       sourceDaemonId: ownId,
@@ -378,14 +526,66 @@ export class SecretExportService {
       expiresAt: offer.expiresAt,
       names,
       ephemeralKey: toBase64Url(ephemeral.publicKey),
+      ...(ask === undefined ? {} : { accounts: ask }),
     };
+    // THE ACCOUNTS PART: Accounts opens what was asked inside its own holder and hands back ciphertext made by THIS import's sealer.
+    const part =
+      provider === undefined || ask === undefined ? undefined : await this.#sealAccounts(provider, ask, header, key);
     const nonce = this.deps.crypto.randomBytes(AEAD_NONCE_BYTES);
     const plaintext = utf8Bytes(JSON.stringify({ entries: names.map(name => [name, values.get(name)]) }));
     const ciphertext = await this.deps.crypto.seal(key, nonce, bundleHeaderBytes(header), plaintext);
+    this.deps.audit?.({
+      direction: 'export',
+      importId: offer.importId,
+      peer: offer.daemonId,
+      secrets: names.length,
+      ...(ask === undefined ? {} : { accounts: ask.ids, seeds: ask.seeds }),
+    });
+    const { accounts: _asked, ...bundleHeader } = header;
     return {
-      bundle: { ...header, nonce: toBase64Url(nonce), ciphertext: toBase64Url(ciphertext) },
+      bundle: {
+        ...bundleHeader,
+        ...(part === undefined || ask === undefined ? {} : { accounts: { ...ask, ...part } }),
+        nonce: toBase64Url(nonce),
+        ciphertext: toBase64Url(ciphertext),
+      },
       names,
+      ...(ask === undefined ? {} : { accounts: ask.ids }),
     };
+  }
+
+  /**
+   * Hands Accounts a sealer for THIS import only: it seals under a key expanded from the bundle key and authenticates the
+   * header, it can be used once, and it has no way to open. What comes back is checked to be exactly what that sealer made, so a
+   * provider cannot slip other bytes into the bundle.
+   */
+  async #sealAccounts(
+    provider: SecretCloneAccounts,
+    ask: SecretCloneAccountsAsk,
+    header: BundleHeader,
+    bundleKeyBytes: Uint8Array,
+  ): Promise<SealedPart> {
+    const { crypto } = this.deps;
+    const partKey = await accountsKey(crypto, bundleKeyBytes, header.importId);
+    const aad = accountsPartAad(header);
+    let made: SealedPart | undefined;
+    const sealer: CloneSealer = {
+      seal: async bytes => {
+        if (made !== undefined) throw new SecretCloneError('bundle_invalid', 'the accounts part is sealed once');
+        const nonce = crypto.randomBytes(AEAD_NONCE_BYTES);
+        made = { nonce: toBase64Url(nonce), ciphertext: toBase64Url(await crypto.seal(partKey, nonce, aad, bytes)) };
+        return made;
+      },
+    };
+    let answered: SealedPart;
+    try {
+      answered = await provider.seal(ask, sealer);
+    } catch (error) {
+      throw refusalOfAccounts(error);
+    }
+    if (made === undefined || answered.nonce !== made.nonce || answered.ciphertext !== made.ciphertext)
+      throw new SecretCloneError('accounts_refused', 'Accounts did not seal the accounts part, so nothing was copied');
+    return made;
   }
 
   /** The offer's X25519 key, once its signature, fingerprint and expiry hold. */

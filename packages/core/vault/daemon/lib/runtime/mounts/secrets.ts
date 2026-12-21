@@ -95,6 +95,10 @@ const CLONE_STATUS: Readonly<Record<SecretCloneRefusal, number>> = {
   import_unknown: 404,
   import_spent: 409,
   bundle_invalid: 400,
+  peer_outdated: 409,
+  accounts_unavailable: 409,
+  accounts_refused: 400,
+  unknown_account: 404,
 };
 
 /** Re-raises a domain failure as its HTTP answer, and anything else as itself so a genuine bug is still a 500. */
