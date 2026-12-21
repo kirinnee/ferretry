@@ -22,6 +22,7 @@ import type {
   FerretTurns,
   LaunchSpec,
   RunnerDelivery,
+  RunnerHandle,
   Runner,
 } from '@ferretry/core-ferrets/contract';
 import { fixedClock, MemoryStateFolder, testHost } from '@ferretry/kernel/testing';
@@ -135,7 +136,7 @@ async function harnessRig() {
     key: 'tmux',
     start: async (run: { command: readonly string[] }) => {
       resumed = run.command[run.command.indexOf('--resume') + 1];
-      return ok({ handle: '%7', startedAt: '2026-11-01T10:00:00.000Z' });
+      return ok({ handle: '%7' as RunnerHandle, startedAt: '2026-11-01T10:00:00.000Z' });
     },
     stop: async () => {},
   } as unknown as Runner;
@@ -165,7 +166,10 @@ class MovedFerrets extends FakeFerrets {
     void claude;
     return {
       deliver: async (delivery: RunnerDelivery) => {
-        const sent = await harness.deliver(MOVER, '%7', { id: `m-${this.delivered.length}`, text: delivery.text });
+        const sent = await harness.deliver(MOVER, '%7' as RunnerHandle, {
+          id: `m-${this.delivered.length}`,
+          text: delivery.text,
+        });
         if (sent.status !== 'delivered') return err({ unconfirmed: true as const, stranded: false });
         this.delivered.push(delivery.text);
         // Claude takes the Enter and writes the user record into the conversation IT resumed.
