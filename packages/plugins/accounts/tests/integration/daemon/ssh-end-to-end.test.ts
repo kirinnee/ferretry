@@ -149,7 +149,8 @@ async function world() {
       try {
         await loadGrantKey(...args);
       } catch (error) {
-        loadFailures.push(error instanceof Error ? error.message : 'unknown');
+        if ((error as { retry?: boolean }).retry !== true)
+          loadFailures.push(error instanceof Error ? error.message : 'unknown');
         throw error;
       }
     },

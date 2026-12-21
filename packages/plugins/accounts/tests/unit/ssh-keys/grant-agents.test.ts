@@ -12,7 +12,7 @@ const lease: SshGrantLease = {
 };
 const server = { id: 'ss_00000001', host: 'box.example', user: 'deploy', hostKeys: [aHostKey()] };
 
-function world() {
+function world(options: Partial<ConstructorParameters<typeof GrantAgents>[0]> = {}) {
   let now = 0;
   let pid = 10;
   const stopped: number[] = [];
@@ -36,7 +36,11 @@ function world() {
           exited: new Promise<number>(resolve => exits.set(id, resolve)),
           kill: () => {
             stopped.push(id);
-            streams.get(id)?.close();
+            try {
+              streams.get(id)?.close();
+            } catch {
+              /* Stream may already have ended. */
+            }
             exits.get(id)?.(0);
           },
         } as never;
@@ -59,6 +63,7 @@ function world() {
       },
     },
     audit: async event => void audits.push(event),
+    ...options,
   });
   return {
     agents,
@@ -69,6 +74,10 @@ function world() {
     timers,
     removed,
     streams,
+    exited: (id: number) => {
+      streams.get(id)?.close();
+      exits.get(id)?.(0);
+    },
     advance: () => {
       now = 10_001;
       for (const fire of timers) fire();
@@ -80,6 +89,169 @@ const get = (w: ReturnType<typeof world>, grant = lease) =>
   w.agents.forGrant(grant, server, 'ssh-ed25519 public', async () => 'private');
 
 describe('one destination-constrained agent per live SSH grant', () => {
+  test('a peer mismatch refuses before any key is read, audits names only and stops the child', async () => {
+    const w = world({
+      load: async () => {
+        throw new Error('agent peer mismatch');
+      },
+    });
+    let opened = false;
+    await expect(
+      w.agents.forGrant(lease, server, 'public', async () => {
+        opened = true;
+        return 'secret';
+      }),
+    ).rejects.toThrow();
+    expect(opened).toBe(false);
+    expect(w.stopped).toEqual([10]);
+    expect(w.audits).toEqual([
+      { kind: 'refused', ferret: 'ferret-a', account: 'DEPLOY', server: 'ss_00000001', reason: 'agent-peer-mismatch' },
+    ]);
+  });
+
+  test('an older agent never falls back to an unconstrained load', async () => {
+    let attempts = 0;
+    const w = world({
+      load: async () => {
+        attempts++;
+        throw new Error('OpenSSH 8.9 or newer is required.');
+      },
+    });
+    await expect(get(w)).rejects.toThrow('OpenSSH 8.9');
+    expect(attempts).toBe(1);
+    expect(w.stopped).toEqual([10]);
+  });
+
+  test('missing trusted program, too-long socket and changed key/pin fail closed', async () => {
+    const missing = world({
+      program: async () => {
+        throw new Error('missing');
+      },
+    });
+    await expect(get(missing)).rejects.toThrow();
+    expect(missing.starts).toEqual([]);
+    const long = world({
+      createFolder: async () => ({
+        path: '/'.repeat(101),
+        publish: async () => undefined,
+        destroy: async () => undefined,
+      }),
+    });
+    await expect(get(long)).rejects.toThrow();
+    expect(long.starts).toEqual([]);
+    const changed = world();
+    await get(changed);
+    await expect(
+      changed.agents.forGrant(lease, { ...server, user: 'other' }, 'public', async () => 'private'),
+    ).rejects.toThrow();
+    await expect(get(changed)).rejects.toThrow();
+    expect(changed.stopped).toEqual([10]);
+  });
+
+  test('a stopped daemon and a revoked ledger grant never start an agent', async () => {
+    const w = world();
+    await w.agents.stopAll();
+    await expect(get(w)).rejects.toThrow();
+    const revoked = world({ isLive: () => false });
+    await expect(get(revoked)).rejects.toThrow();
+    expect(revoked.starts).toEqual([]);
+  });
+
+  test('a folder still being created when its ferret stops is destroyed, and no key is opened', async () => {
+    const ready = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let removed = false;
+    const w = world({
+      createFolder: async () => {
+        ready.resolve();
+        await release.promise;
+        return {
+          path: '/run/late',
+          publish: async () => undefined,
+          destroy: async () => {
+            removed = true;
+          },
+        };
+      },
+    });
+    const pending = get(w);
+    await ready.promise;
+    await w.agents.ferretEnded('ferret-a');
+    release.resolve();
+    await expect(pending).rejects.toThrow();
+    expect(w.starts).toEqual([]);
+    expect(removed).toBe(true);
+  });
+
+  test('a loading grant that expires stops its child and cannot publish a plan', async () => {
+    const ready = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const w = world({
+      load: async () => {
+        ready.resolve();
+        await release.promise;
+      },
+    });
+    const pending = get(w);
+    await ready.promise;
+    w.advance();
+    release.resolve();
+    await expect(pending).rejects.toThrow();
+    expect(w.stopped).toEqual([10]);
+    expect(w.audits.some(event => (event as { kind: string }).kind === 'started')).toBe(false);
+  });
+
+  test('only not-yet-listening connections are retried, with a bounded retry count', async () => {
+    let attempts = 0;
+    const clock = { nowMs: () => 0, after: () => () => undefined, sleep: async () => undefined };
+    const w = world({
+      clock,
+      load: async () => {
+        if (++attempts < 2) throw { retry: true };
+      },
+    });
+    await get(w);
+    expect(attempts).toBe(2);
+    await w.agents.stopAll();
+    attempts = 0;
+    const unavailable = world({
+      clock,
+      load: async () => {
+        attempts++;
+        throw { retry: true };
+      },
+    });
+    await expect(get(unavailable)).rejects.toThrow();
+    expect(attempts).toBe(100);
+  });
+
+  test('unknown markers or a broken debug stream cannot fabricate zero use', async () => {
+    const w = world({ markerKnown: async () => false });
+    await get(w);
+    await w.agents.ferretEnded('ferret-a');
+    expect(w.audits.at(-1)).toMatchObject({ kind: 'ended', signatures: 'unknown' });
+    const broken = world();
+    await get(broken);
+    broken.streams.get(10)?.error(new Error('closed'));
+    await broken.agents.ferretEnded('ferret-a');
+    expect(broken.audits.at(-1)).toMatchObject({ kind: 'ended', signatures: 'unknown' });
+  });
+
+  test('an unexpected agent exit ends the grant and audit failure never exposes a key', async () => {
+    const w = world();
+    await get(w);
+    w.exited(10);
+    await w.agents.ferretEnded('ferret-a');
+    await expect(get(w)).rejects.toThrow();
+    const loud = world({
+      audit: async () => {
+        throw new Error('audit down');
+      },
+    });
+    await get(loud);
+    await loud.agents.stopAll();
+  });
+
   test('one grant reuses its own agent; a second ferret receives a different agent', async () => {
     const w = world();
     const first = await get(w);

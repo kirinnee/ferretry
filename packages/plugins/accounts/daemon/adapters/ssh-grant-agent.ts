@@ -92,7 +92,6 @@ export async function loadGrantKey(
           }
         });
         socket.write(frame, error => {
-          frame.fill(0);
           if (error !== null && error !== undefined) failed();
         });
       });
