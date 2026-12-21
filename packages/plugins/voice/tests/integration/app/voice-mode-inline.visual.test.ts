@@ -496,7 +496,7 @@ describe('Voice mode inline: no overlay', () => {
         }
       });
 
-      it(`a slow link stays on the machine: its stream opens in the smallest class, with no phone line (${viewport.name}, ${theme})`, async () => {
+      it(`a slow link stays on the machine: its stream opens clean (the detector's slow link is no choice of the person's: review 4015), with no phone line (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('slow');
         try {
           await tab.locator('[data-voice-mode-start]').click();
@@ -509,7 +509,7 @@ describe('Voice mode inline: no overlay', () => {
             },
           );
           const fake = await fakeOf(tab);
-          expect(JSON.parse(fake.starts[0] as string)).toMatchObject({ class: 'a', purpose: 'chat' });
+          expect(JSON.parse(fake.starts[0] as string)).toMatchObject({ class: 'clean', purpose: 'chat' });
           expect(await tab.locator('[data-voice-mode-line]').count()).toBe(0);
           await fits(tab);
         } finally {
