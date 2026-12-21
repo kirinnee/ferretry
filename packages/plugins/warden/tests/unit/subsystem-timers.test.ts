@@ -6,7 +6,7 @@ import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
-test('the feature timers are set and cancelled in lifecycle order, each cancel called bare', () => {
+test('the feature timers preserve their order, including MCP catch-up and the wait list, each cancel called bare', () => {
   const fake = fakeKernel({ config: wardenConfig() });
   const trace: string[] = [];
   const clock = {
@@ -28,7 +28,7 @@ test('the feature timers are set and cancelled in lifecycle order, each cancel c
     usage: () => undefined,
     board: () => undefined,
   }).arm();
-  const order = [10, 30, 30, 5, 10, 60, 30];
+  const order = [10, 30, 30, 5, 10, 60, 120, 30, 30];
   expect(trace).toEqual(order.map(seconds => `set ${seconds}`));
   trace.length = 0;
   disarm();

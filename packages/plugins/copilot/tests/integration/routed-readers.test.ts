@@ -118,6 +118,12 @@ async function followAll(
   return seen;
 }
 
+/** A reader the routed set must have: a missing one fails the test instead of skipping it. */
+const need = <T>(value: T | undefined): T => {
+  if (value === undefined) throw new Error('the routed readers have no tailFile');
+  return value;
+};
+
 describe('a ferret whose launch bound a Copilot session', () => {
   test('reads its own events file even when an ACP runner is present', async () => {
     const { readers, sessions } = await world(runnerApi);
@@ -152,5 +158,37 @@ describe('a ferret with no binding', () => {
     const { readers } = await world(undefined);
     await expect(readers.transcript.read(runner)).rejects.toThrow('Copilot has no proved session for this ferret');
     expect(texts(await readers.transcript.read(pane))).toContain('pane answer');
+  });
+});
+
+describe('the file the Tail reads for a ferret, by its own route and never both', () => {
+  const withRecordFile = (): AcpApi =>
+    ({
+      ...(runnerApi as unknown as Record<string, unknown>),
+      recordFile: async (ferret: string) => (ferret === runner ? '/runner/record.jsonl' : undefined),
+      written: async () => undefined,
+    }) as unknown as AcpApi;
+
+  test('a bound ferret reads its own events file, even with an ACP runner present', async () => {
+    const { readers, sessions } = await world(withRecordFile());
+    const stamp = await sessions.stamp(pane);
+    expect(stamp).toBeDefined();
+    const tail = await need(readers.tailFile)(pane);
+    expect(tail).toEqual({ file: stamp?.file ?? '' });
+    expect(tail?.file.endsWith(`${SESSION}/events.jsonl`)).toBe(true);
+  });
+
+  test('a ferret with no binding and no session of its own has no file to tail', async () => {
+    const { readers } = await world(undefined);
+    expect(await need(readers.tailFile)(runner)).toBeUndefined();
+  });
+
+  test('an unbound ferret on the ACP runner reads the runner record and can wait for its writes', async () => {
+    const { readers } = await world(withRecordFile());
+    const tail = await need(readers.tailFile)(runner);
+    expect(tail?.file).toBe('/runner/record.jsonl');
+    await expect(tail && 'settled' in tail ? tail.settled?.() : undefined).resolves.toBeUndefined();
+    // A runner that has no record for the ferret says nothing.
+    expect(await need(readers.tailFile)('f-other' as FerretId)).toBeUndefined();
   });
 });

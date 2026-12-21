@@ -90,6 +90,7 @@ export default implementDaemon(manifest, {
       runtimes: () => ctx.uses.runtimes.current(),
       board: () => ctx.uses.board.current(),
       projects: () => ctx.uses.projects.current(),
+      pulls: () => ctx.uses.pulls.current(),
       terminals: () => ctx.uses.terminals.current(),
       browsers: () => ctx.uses.browsers.current(),
       // The built-in dialog rules live in the harness plugins; read live, so one that starts late is heard from the next look.
