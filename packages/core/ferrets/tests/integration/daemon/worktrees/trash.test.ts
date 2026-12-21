@@ -703,6 +703,40 @@ test('a private packed-ref file also preserves the checkout and metadata', async
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
+test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'outward-link'] as const)(
+  'unknown private-ref evidence %s keeps trash restorable',
+  async kind => {
+    const f = await fixture();
+    await f.trash();
+    const row = f.row(),
+      refs = path.join(row.gitDir, 'refs');
+    await mkdir(refs, { recursive: true });
+    const list = f.io.fileSystem.listDirectory.bind(f.io.fileSystem),
+      type = f.io.fileSystem.type.bind(f.io.fileSystem);
+    f.io.fileSystem.listDirectory = async folder => {
+      if (folder === refs && kind === 'unreadable') throw new Error('private refs unreadable');
+      if (folder === refs && kind === 'long-list') return Array.from({ length: 5000 }, () => 'unknown');
+      if (folder === refs && kind === 'unsafe-name') return ['../outside'];
+      if (folder.startsWith(refs) && kind === 'endless-directories') return ['nested'];
+      return await list(folder);
+    };
+    if (kind === 'endless-directories')
+      f.io.fileSystem.type = async folder => (folder.startsWith(refs) ? 'directory' : await type(folder));
+    if (kind === 'outward-link') {
+      const outside = path.join(f.parent, 'valuable-ref');
+      await Bun.write(outside, 'kept');
+      await symlink(outside, path.join(refs, 'retained'));
+    }
+    f.clock.advance(7 * 86400000);
+    await f.built.trash!.purge();
+    expect(f.row().trash!.phase).toBe('held');
+    expect(await f.io.fileSystem.type(quarantinePath(row))).toBe('directory');
+    await f.built.trash!.restore(f.target);
+    expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+    if (kind === 'outward-link') expect(await readFile(path.join(f.parent, 'valuable-ref'), 'utf8')).toBe('kept');
+  },
+);
+
 test('each purge chunk excludes a new ferret launch in the held checkout', async () => {
   const f = await fixture();
   await f.trash();
