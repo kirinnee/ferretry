@@ -164,12 +164,14 @@ describe('a transcript file whose state refuses writes', () => {
         return await made.state.append(...args);
       },
     } as unknown as StatePort;
-    const files = new TranscriptFiles(state, plain);
+    const files = new TranscriptFiles(state, plain, { delaysMs: [5] });
     await files.append('f.1', [record(3)]);
     expect(await files.records('f.1', 10)).toEqual([]);
     expect(await files.highSeq('f.1')).toBe(0);
     refuse = false;
+    // The record behind the failed one waits for the file's one retry (an ordinary append makes no try of its own), then both go in.
     await files.append('f.1', [record(4)]);
+    await files.settled('f.1');
     expect(await files.highSeq('f.1')).toBe(4);
   });
 
