@@ -308,6 +308,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the boot sweep reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; it reads nothing but those two files and `stat`s the system ps candidates, and signals only a pid it matched and re-read (E6 security round; kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path)",
     },
     {
+      pkg: 'accounts',
+      folder: 'daemon/adapters/agent-processes.ts',
+      reason:
+        "the boot sweep of the SSH key agents reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; the same file Git accounts keeps, for its own `pk-` agents (W3-3b part 2: Accounts' agents are `ak-`); kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path",
+    },
+    {
       pkg: 'git-accounts',
       folder: 'cli/adapters/ssh.ts',
       reason:

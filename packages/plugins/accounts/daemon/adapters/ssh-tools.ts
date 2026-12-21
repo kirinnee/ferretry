@@ -6,8 +6,9 @@
  */
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { type HostKey, hostKeyOfScanLine } from '../../contract/routes/index.ts';
+import type { HostKey } from '../../contract/routes/index.ts';
 import { generateEd25519 } from '../lib/ssh-agents/openssh.ts';
+import { hostKeyOfScanLine } from '../lib/ssh-keys/fingerprint.ts';
 import type { SshKeyTools } from '../lib/ssh-keys/service.ts';
 
 /** How long one `ssh-keygen` or `ssh-keyscan` may take. */

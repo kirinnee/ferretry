@@ -38,6 +38,24 @@ describe('the key', () => {
     expect(JSON.stringify(summary)).not.toContain('BEGIN OPENSSH');
   });
 
+  test('a key whose public half is no public key line is refused too', async () => {
+    const world = sshWorld();
+    await world.directory.putAccount('ODD', { label: 'Odd', kind: 'ssh-key' });
+    expect(await refusal(world.keys.putKey('ODD', { privateKey: `FAKE-PRIVATE nonsense\n${'x'.repeat(50)}` }))).toBe(
+      'invalid_change',
+    );
+    expect(await world.vault.sshPrivateKey('ODD')).toBeUndefined();
+  });
+
+  test('a server id that is already taken is drawn again', async () => {
+    const world = sshWorld({ sameId: true });
+    await world.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
+    await world.keys.putKey('DEPLOY', { make: true });
+    await world.keys.addServer('DEPLOY', 'u@one.example');
+    const two = await world.keys.addServer('DEPLOY', 'u@two.example');
+    expect(new Set(two.ssh?.servers.map(each => each.id)).size).toBe(2);
+  });
+
   test('something that is not a usable private key is refused in words and seals nothing', async () => {
     const world = sshWorld();
     await world.directory.putAccount('BAD', { label: 'Bad', kind: 'ssh-key' });

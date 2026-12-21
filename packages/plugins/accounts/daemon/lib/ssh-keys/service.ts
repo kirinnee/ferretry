@@ -12,7 +12,6 @@ import type { GeneratedKey } from '../../../contract/ssh-agents.ts';
 import {
   type AccountId,
   type AccountSummary,
-  fingerprintOfPublicKey,
   type HostKey,
   MAX_SSH_HOST_KEYS,
   MAX_SSH_SERVERS,
@@ -25,6 +24,7 @@ import {
   targetOf,
 } from '../../../contract/routes/index.ts';
 import { type AccountDirectory, LoginEntryError } from '../accounts.ts';
+import { fingerprintOfPublicKey } from './fingerprint.ts';
 
 /** What names one SSH key account's agent: `ak-` and 16 hex characters of the account's immutable key (short: a unix socket path is). */
 export const sshAgentKey = (accountKey: string): string =>

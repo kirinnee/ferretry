@@ -15,7 +15,9 @@ export function aHostKey(): HostKey {
   };
 }
 
-export function sshWorld(options: { readonly servers?: Record<string, readonly HostKey[]> } = {}) {
+export function sshWorld(
+  options: { readonly servers?: Record<string, readonly HostKey[]>; readonly sameId?: boolean } = {},
+) {
   const index = new MemoryLoginIndex();
   const sealed = new MemorySecretDocuments();
   const cipher = new FakeSecretCipher();
@@ -39,7 +41,7 @@ export function sshWorld(options: { readonly servers?: Record<string, readonly H
     accounts: directory,
     tools,
     keyChanged: key => changed.push(key),
-    newServerId: () => `ss_${(next++).toString(16).padStart(8, '0')}`,
+    newServerId: () => (options.sameId === true ? 'ss_00000000' : `ss_${(next++).toString(16).padStart(8, '0')}`),
     nowIso: () => '2026-12-21T09:00:00.000Z',
   });
   return { index, sealed, directory, vault, keys, changed, shown };

@@ -3104,7 +3104,7 @@ StrictHostKeyChecking=yes -o UserKnownHostsFile=<the server's pinned file> -o Gl
   somewhere the owner did not pin.
 - **The account switch governs use.** **Ask first** raises one just-in-time request (`accounts.ssh-grant:<ferret>:<server>`; ids and
   `user@host` only, never the account or the key); the owner's **Yes** lasts until the ferret stops, 8 hours at most, for **that one
-  server**; the ask approves nothing by itself, and the answer carries the revision the card showed so a card that moved grants
+  server**; the ask approves nothing by itself, and the answer carries the revision the request showed so one that moved grants
   nothing. **Never** and **archived** refuse in words **without asking**. No passkey is needed to use (the key is already sealed in
   the machine's agent). Owner routes: `GET /v1/ssh-grants`, `POST /v1/ssh-grants/:ask/answer`; the plan is `POST /v1/ssh-plan`
   (a ferret's, outside `/v1/accounts` because every write there is a person's).

@@ -3,3 +3,5 @@
 
 6 packages/plugins/accounts/manifest.ts::json-state  # today: no maxBytes declared yet (the 5th and 6th are one-line upgrade markers, a few bytes each) (CORE-1b gives every json document a cap)
 3 packages/plugins/accounts/manifest.ts::unmarked-write  # one-shot stages (2FA seed, paste rule, profile targets) mint a new stage on every call; they can only be marked idempotent once their clients send a request id
+1 packages/plugins/accounts/daemon/adapters/agent-processes.ts::walk  # today: whole folder or collection read (the boot sweep lists this plugin's own run folder, a bounded folder)
+2 packages/plugins/accounts/daemon/adapters/agent-processes.ts::whole-read  # today: whole file read (/proc/<pid>/cmdline and status, a few hundred bytes)

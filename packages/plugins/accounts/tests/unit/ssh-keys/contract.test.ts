@@ -1,8 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  fingerprintOfBlob,
-  fingerprintOfPublicKey,
-  hostKeyOfScanLine,
   knownHostsName,
   knownHostsOf,
   parseSshTarget,
@@ -10,6 +7,11 @@ import {
   sshKeySummaryOf,
   targetOf,
 } from '../../../contract/routes/index.ts';
+import {
+  fingerprintOfBlob,
+  fingerprintOfPublicKey,
+  hostKeyOfScanLine,
+} from '../../../daemon/lib/ssh-keys/fingerprint.ts';
 import { generateEd25519 } from '../../../daemon/lib/ssh-agents/openssh.ts';
 
 describe('user@host[:port]', () => {
