@@ -608,4 +608,39 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     expect(calls[10]?.access).toBeUndefined();
     expect(JSON.stringify(page)).not.toContain('/p/one');
   });
+
+  test('a write spelled so the shell hides it, or a search that reaches outside its named places, is no repeatable read', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      // With a recorded folder: ANSI-C quoted writer options and a quoted option are never counted.
+      run('a', { cmd: "sort $'-o' out.txt in.txt", workdir: '/p/one' }),
+      run('b', { cmd: "sort $'--output=out.txt' in.txt", workdir: '/p/one' }),
+      run('c', { cmd: "sort '-o' out.txt in.txt", workdir: '/p/one' }),
+      run('d', { cmd: 'grep --fil=123 /p/a /p/b', workdir: '/p/one' }),
+      run('e', { cmd: 'rg --ignore-file=ignore.txt needle /p/src', workdir: '/p/one' }),
+      // With no folder: an option that reads a file, or a search with no path, is not independent of the folder.
+      run('f', { command: 'rg -f /tmp/p.txt' }, 'Bash'),
+      run('g', { command: 'grep -f 123 /tmp/in.txt' }, 'Bash'),
+      run('h', { command: 'rg --ignore-file=ignore.txt needle /p/src' }, 'Bash'),
+      run('i', { command: "sort $'-o' out.txt /p/in.txt" }, 'Bash'),
+      // And the plain reads still count.
+      run('j', { command: 'rg needle /p/src' }, 'Bash'),
+      run('k', { cmd: 'sort -rn counts.txt', workdir: '/p/one' }),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'command',
+      'command',
+    ]);
+  });
 });

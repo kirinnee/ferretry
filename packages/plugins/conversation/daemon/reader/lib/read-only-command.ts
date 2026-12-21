@@ -1,73 +1,393 @@
 /**
  * WHETHER A SHELL COMMAND ONLY READS. Context's "repeats" count a command run again only when running it twice cannot have
- * changed anything, so a state-changing command is never counted as a saving. The test is deliberately narrow and
- * fails closed: a command is read-only only when every part of it is a known reader, with no redirect, no chaining, no
- * substitution and no flag that writes or runs something. Anything else (unknown, unparsed, or doubtful) is NOT read-only.
- * Pure; the text is already masked by the caller.
+ * changed anything, so a state-changing command is never counted as a saving. The test is an ALLOW LIST and fails closed:
+ *
+ * 1. the line must be plain words: a quote is accepted only around a WHOLE word (and decoded exactly), and any `$`,
+ *    backslash, backtick, glob character, brace, parenthesis, `!`, redirect, chain or leading `~` / `#` leaves it unproven;
+ * 2. the command must be one of the known readers below, by its plain name;
+ * 3. every option must be on that command's list in its EXACT spelling (no abbreviation, no unknown long option, a bundle
+ *    of short flags only when each letter is listed, an option's value always the next word or `--name=value`);
+ *    options that read a file (`-f`, `--file`, `--ignore-file`) or run something (`--pre`, `-exec`) are simply not listed.
+ *
+ * Losing a true repeat is fine; counting a write, or two reads of different files, as one is not. Pure; the text is
+ * already masked by the caller.
  */
+
+/** What an option's value must look like. A `pattern` or `script` also stands in for the pattern operand. */
+type Kind = 'num' | 'text' | 'pattern' | 'script';
+
+interface Spec {
+  /** Short flags that take no value, as letters (`'nbs'` allows `-n -b -s -nb`). */
+  readonly short?: string;
+  /** Short options that take a value: it is the NEXT word, and the option ends a bundle. */
+  readonly shortValue?: Readonly<Record<string, Kind>>;
+  /** Long flags, whole names (`--number`), no value. */
+  readonly long?: readonly string[];
+  /** Long options with a value, whole names, spelled `--name=value` or `--name value`. */
+  readonly longValue?: Readonly<Record<string, Kind>>;
+  /** Accepts the `-5` spelling of a count. */
+  readonly count?: boolean;
+  /** The first operand is a pattern, filter or script unless an option gave one. */
+  readonly pattern?: Kind;
+  /** Reads standard input when it names no file. */
+  readonly stdin?: boolean;
+  readonly maxOperands?: number;
+  /** `sed`: only prints when told to be quiet. */
+  readonly quiet?: boolean;
+}
+
+/** `sed -n '12,40p'`: the one script that only prints. */
+const SED_PRINT = /^\d+(?:,(?:\d+|\$))?p$/u;
+const NUMBER = /^\+?\d+$/u;
+
+const GREP: Spec = {
+  short: 'ivwxclLnHhosrRaEFIb',
+  shortValue: { A: 'num', B: 'num', C: 'num', m: 'num', e: 'pattern' },
+  long: [
+    '--ignore-case',
+    '--invert-match',
+    '--word-regexp',
+    '--line-regexp',
+    '--count',
+    '--files-with-matches',
+    '--files-without-match',
+    '--line-number',
+    '--with-filename',
+    '--no-filename',
+    '--only-matching',
+    '--recursive',
+    '--extended-regexp',
+    '--fixed-strings',
+    '--no-messages',
+    '--text',
+  ],
+  longValue: {
+    '--max-count': 'num',
+    '--context': 'num',
+    '--after-context': 'num',
+    '--before-context': 'num',
+    '--regexp': 'pattern',
+    '--include': 'text',
+    '--exclude': 'text',
+    '--exclude-dir': 'text',
+  },
+  pattern: 'text',
+  stdin: true,
+};
+
+const SPECS: Readonly<Record<string, Spec>> = {
+  cat: {
+    short: 'nbsAETv',
+    long: ['--number', '--number-nonblank', '--squeeze-blank', '--show-all', '--show-ends', '--show-tabs'],
+    stdin: true,
+  },
+  tac: { stdin: true },
+  nl: { stdin: true },
+  ls: {
+    short: 'laAhtrSd1FRp',
+    long: ['--all', '--almost-all', '--human-readable', '--recursive', '--reverse', '--directory'],
+  },
+  head: {
+    short: 'qv',
+    shortValue: { n: 'num', c: 'num' },
+    longValue: { '--lines': 'num', '--bytes': 'num' },
+    count: true,
+    stdin: true,
+  },
+  tail: {
+    short: 'qv',
+    shortValue: { n: 'num', c: 'num' },
+    longValue: { '--lines': 'num', '--bytes': 'num' },
+    count: true,
+    stdin: true,
+  },
+  grep: GREP,
+  egrep: GREP,
+  fgrep: GREP,
+  rg: {
+    short: 'isSvwxclLnNHIoFu',
+    shortValue: { A: 'num', B: 'num', C: 'num', m: 'num', d: 'num', g: 'text', t: 'text', T: 'text', e: 'pattern' },
+    long: [
+      '--ignore-case',
+      '--smart-case',
+      '--case-sensitive',
+      '--invert-match',
+      '--word-regexp',
+      '--line-regexp',
+      '--count',
+      '--files-with-matches',
+      '--files-without-match',
+      '--line-number',
+      '--no-line-number',
+      '--with-filename',
+      '--no-filename',
+      '--no-heading',
+      '--heading',
+      '--only-matching',
+      '--fixed-strings',
+      '--hidden',
+      '--no-ignore',
+      '--column',
+      '--files',
+    ],
+    longValue: {
+      '--max-count': 'num',
+      '--max-depth': 'num',
+      '--context': 'num',
+      '--after-context': 'num',
+      '--before-context': 'num',
+      '--regexp': 'pattern',
+      '--glob': 'text',
+      '--type': 'text',
+      '--type-not': 'text',
+    },
+    pattern: 'text',
+    stdin: true,
+  },
+  wc: { short: 'lwcmL', long: ['--lines', '--words', '--bytes', '--chars'], stdin: true },
+  stat: {},
+  pwd: { maxOperands: 0 },
+  cut: { short: 's', shortValue: { b: 'text', c: 'text', d: 'text', f: 'text' }, stdin: true },
+  basename: {},
+  dirname: {},
+  realpath: {},
+  readlink: { short: 'f' },
+  which: {},
+  du: {
+    short: 'hsack',
+    shortValue: { d: 'num' },
+    long: ['--human-readable', '--summarize', '--total'],
+    longValue: { '--max-depth': 'num' },
+  },
+  jq: {
+    short: 'rcnesS',
+    long: ['--raw-output', '--compact-output', '--null-input', '--slurp', '--sort-keys'],
+    pattern: 'text',
+    stdin: true,
+  },
+  sort: {
+    short: 'nrufbhVg',
+    shortValue: { k: 'text', t: 'text' },
+    long: ['--reverse', '--numeric-sort', '--unique', '--ignore-case'],
+    stdin: true,
+  },
+  uniq: { short: 'cdui', shortValue: { f: 'num', s: 'num', w: 'num' }, maxOperands: 1, stdin: true },
+  tree: { short: 'adfl', shortValue: { L: 'num', I: 'text', P: 'text' }, long: ['--noreport'] },
+  file: { short: 'bi', long: ['--brief', '--mime', '--mime-type'] },
+  sed: {
+    short: 'nEsr',
+    shortValue: { e: 'script' },
+    long: ['--quiet', '--silent', '--regexp-extended', '--separate'],
+    longValue: { '--expression': 'script' },
+    pattern: 'script',
+    stdin: true,
+    quiet: true,
+  },
+};
+
+/** The `find` tests and actions that only look: whole names, never an action that writes or runs something. */
+const FIND_FLAGS = new Set(['-print', '-empty', '-not', '-and', '-or', '-a', '-o']);
+const FIND_VALUES: Readonly<Record<string, Kind>> = {
+  '-name': 'text',
+  '-iname': 'text',
+  '-path': 'text',
+  '-ipath': 'text',
+  '-type': 'text',
+  '-size': 'text',
+  '-mtime': 'text',
+  '-mmin': 'text',
+  '-perm': 'text',
+  '-user': 'text',
+  '-maxdepth': 'num',
+  '-mindepth': 'num',
+};
+
+const GIT_DIFFING: Spec = {
+  short: 'pw',
+  shortValue: { U: 'num' },
+  long: [
+    '--stat',
+    '--shortstat',
+    '--numstat',
+    '--name-only',
+    '--name-status',
+    '--no-color',
+    '--patch',
+    '--no-ext-diff',
+    '--cached',
+    '--staged',
+  ],
+  longValue: { '--unified': 'num' },
+  count: true,
+};
+const GIT_LOGGING: Spec = {
+  ...GIT_DIFFING,
+  long: [
+    ...(GIT_DIFFING.long ?? []),
+    '--oneline',
+    '--graph',
+    '--decorate',
+    '--abbrev-commit',
+    '--no-merges',
+    '--merges',
+    '--first-parent',
+    '--reverse',
+    '--follow',
+    '--all',
+  ],
+  longValue: {
+    '--max-count': 'num',
+    '--since': 'text',
+    '--until': 'text',
+    '--author': 'text',
+    '--grep': 'text',
+    '--format': 'text',
+    '--pretty': 'text',
+  },
+};
+const GIT_SPECS: Readonly<Record<string, Spec>> = {
+  status: { short: 'sb', long: ['--short', '--branch', '--porcelain'] },
+  log: GIT_LOGGING,
+  diff: GIT_DIFFING,
+  show: GIT_LOGGING,
+  blame: { short: 'w', shortValue: { L: 'text' }, long: ['--porcelain'] },
+  'ls-files': {
+    short: 'comdsz',
+    long: ['--cached', '--others', '--modified', '--deleted', '--stage', '--exclude-standard'],
+  },
+  'ls-tree': { short: 'rdltz', long: ['--name-only', '--long'] },
+  'rev-parse': {
+    long: [
+      '--show-toplevel',
+      '--abbrev-ref',
+      '--git-dir',
+      '--is-inside-work-tree',
+      '--show-prefix',
+      '--verify',
+      '--short',
+    ],
+  },
+  'rev-list': {
+    long: ['--count', '--reverse', '--no-merges', '--first-parent', '--all'],
+    longValue: { '--max-count': 'num' },
+    count: true,
+  },
+  grep: {
+    short: 'nivwclLhH',
+    shortValue: { e: 'pattern' },
+    long: [
+      '--count',
+      '--line-number',
+      '--ignore-case',
+      '--word-regexp',
+      '--invert-match',
+      '--files-with-matches',
+      '--name-only',
+    ],
+    pattern: 'text',
+  },
+  describe: { long: ['--tags', '--always', '--long'] },
+  shortlog: { short: 'sne', long: ['--summary', '--numbered', '--email'] },
+  'cat-file': { short: 'ptse' },
+};
+
+const kindOk = (kind: Kind, value: string): boolean =>
+  kind === 'num' ? NUMBER.test(value) : kind === 'script' ? SED_PRINT.test(value) : true;
+
+interface Parsed {
+  readonly operands: readonly string[];
+  readonly recursive: boolean;
+  readonly spec: Spec;
+  /** A `git` command: its place is the `-C` folder, not an operand. */
+  readonly git?: { readonly folder?: string };
+}
 
 /**
- * Readers that read EVERYWHERE they are used. A reader with a mode that writes (`tree -o FILE`, `uniq IN OUT`, `file -C`)
- * is not here: each has its own check below that allows only its read-only forms.
+ * Judge a segment's words against a command's option list. `undefined` when ANY word is not provably a known form;
+ * otherwise the plain operands (the pattern or script taken off the front when the command has one).
  */
-const SIMPLE_READERS = new Set([
-  'cat',
-  'tac',
-  'nl',
-  'ls',
-  'head',
-  'tail',
-  'grep',
-  'egrep',
-  'fgrep',
-  'rg',
-  'wc',
-  'stat',
-  'pwd',
-  'du',
-  'cut',
-  'basename',
-  'dirname',
-  'realpath',
-  'readlink',
-  'which',
-  'jq',
-]);
+function parseOptions(spec: Spec, words: readonly string[]): Parsed | undefined {
+  const operands: string[] = [];
+  let patterned = false;
+  let recursive = false;
+  let quiet = false;
+  let ended = false;
+  for (let at = 1; at < words.length; at += 1) {
+    const word = words[at] ?? '';
+    if (ended || word === '-' || !word.startsWith('-')) {
+      operands.push(word);
+      continue;
+    }
+    if (word === '--') ended = true;
+    else if (word.startsWith('--')) {
+      const name = word.split('=')[0] ?? word;
+      const valued = spec.longValue?.[name];
+      if (valued !== undefined) {
+        const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : words[++at];
+        if (value === undefined || !kindOk(valued, value)) return undefined;
+        if (valued === 'pattern' || valued === 'script') patterned = true;
+      } else if (spec.long?.includes(word) !== true) return undefined;
+      if (word === '--recursive') recursive = true;
+      if (word === '--quiet' || word === '--silent') quiet = true;
+    } else if (spec.count === true && /^-\d+$/u.test(word)) continue;
+    else {
+      for (let char = 1; char < word.length; char += 1) {
+        const letter = word[char] ?? '';
+        const valued = spec.shortValue?.[letter];
+        if (valued !== undefined) {
+          if (char !== word.length - 1) return undefined;
+          const value = words[++at];
+          if (value === undefined || !kindOk(valued, value)) return undefined;
+          if (valued === 'pattern' || valued === 'script') patterned = true;
+        } else if (spec.short?.includes(letter) !== true) return undefined;
+        if (letter === 'r' || letter === 'R') recursive = true;
+        if (letter === 'n' && spec.quiet === true) quiet = true;
+      }
+    }
+  }
+  if (spec.quiet === true && !quiet) return undefined;
+  if (spec.pattern !== undefined && !patterned) {
+    const first = operands.shift();
+    if (first === undefined || !kindOk(spec.pattern, first)) return undefined;
+  }
+  if (spec.maxOperands !== undefined && operands.length > spec.maxOperands) return undefined;
+  return { operands, recursive, spec };
+}
 
-const GIT_READERS = new Set([
-  'status',
-  'log',
-  'diff',
-  'show',
-  'blame',
-  'ls-files',
-  'ls-tree',
-  'rev-parse',
-  'rev-list',
-  'grep',
-  'describe',
-  'shortlog',
-  'cat-file',
-]);
+/** `find START... TEST...`: the starting points, then only tests and flags on the list. */
+function parseFind(words: readonly string[]): Parsed | undefined {
+  let at = 1;
+  const starts: string[] = [];
+  while (at < words.length && !(words[at] ?? '').startsWith('-')) starts.push(words[at++] ?? '');
+  for (; at < words.length; at += 1) {
+    const word = words[at] ?? '';
+    const kind = FIND_VALUES[word];
+    if (kind !== undefined) {
+      const value = words[++at];
+      if (value === undefined || !kindOk(kind, value)) return undefined;
+    } else if (!FIND_FLAGS.has(word)) return undefined;
+  }
+  return { operands: starts, recursive: false, spec: {} };
+}
 
-/** Characters that redirect, chain, background or substitute: any of them leaves the command unproven. */
-const UNPROVEN_SYNTAX = /[;&<>`\n\r]|\$\(|\$\{/u;
-const SHELL_WRAPPER = /^(?:ba|z|da)?sh\s+-[a-z]*c\s+/u;
-/** `sed -n '12,40p'`: the one sed form that only prints. */
-const SED_PRINT = /^\d+(?:,(?:\d+|\$))?p$/u;
-const FIND_ACTIONS = new Set([
-  '-exec',
-  '-execdir',
-  '-ok',
-  '-okdir',
-  '-delete',
-  '-fprint',
-  '-fprint0',
-  '-fprintf',
-  '-fls',
-]);
+/** `git [-C DIR] [--no-pager] SUBCOMMAND ...`: a listed subcommand with only its listed options. */
+function parseGit(words: readonly string[]): Parsed | undefined {
+  let at = 1;
+  let folder: string | undefined;
+  for (; at < words.length; at += 1) {
+    if (words[at] === '--no-pager') continue;
+    if (words[at] !== '-C') break;
+    const value = words[++at];
+    if (value === undefined) return undefined;
+    folder ??= value;
+  }
+  const spec = GIT_SPECS[words[at] ?? ''];
+  if (spec === undefined) return undefined;
+  const parsed = parseOptions(spec, words.slice(at));
+  return parsed === undefined ? undefined : { ...parsed, git: folder === undefined ? {} : { folder } };
+}
 
-/** The whole line is one quoted string (`"cat a.txt"`, as `bash -c "cat a.txt"` leaves it): the text inside. */
+/** Whole-line enclosing quotes (`bash -c "cat a.txt"` leaves `"cat a.txt"`): the text inside, when it holds no such quote. */
 const unquoted = (text: string): string => {
   const first = text[0];
   return text.length >= 2 &&
@@ -78,372 +398,94 @@ const unquoted = (text: string): string => {
     : text;
 };
 
-const nameOf = (word: string): string => word.split('/').at(-1) ?? word;
+const SHELL_WRAPPER = /^(?:ba|z|da)?sh\s+-[a-z]*c\s+/u;
+/** Characters that redirect, chain, background or substitute: any of them leaves the command unproven, even quoted. */
+const UNPROVEN_SYNTAX = /[;&<>`\n\r]|\$\(|\$\{/u;
+/** In an unquoted word: expansion, escape, glob, brace, group, history. */
+const UNQUOTED_SYNTAX = /[$\\`*?[\]{}!()<>;&'"]/u;
+const QUOTED_DOUBLE_SYNTAX = /[$\\`!]/u;
+const SEPARATORS = new Set([' ', '\t']);
 
 /**
- * Whether `word` is a long option that getopt would resolve to `name`: the whole name, or any cut-short spelling of three
- * or more characters (`--comp`), each with an optional `=value`. A cut-short spelling that fits several options is an
- * error to the program, which writes nothing, so over-matching only fails closed.
- */
-const spellsLong = (word: string, name: string): boolean => {
-  const head = word.split('=')[0] ?? word;
-  return head.length >= 3 && name.startsWith(head);
-};
-
-function gitReads(words: readonly string[]): boolean {
-  let at = 1;
-  // `git -C <dir> <subcommand>` names a folder first.
-  while (words[at] === '-C' || words[at] === '--no-pager') at += words[at] === '-C' ? 2 : 1;
-  const sub = words[at];
-  if (sub === undefined || !GIT_READERS.has(sub)) return false;
-  if (words.some(word => word.startsWith('--output') || spellsLong(word, '--output'))) return false;
-  // `git grep -O<cmd>` / `--open-files-in-pager` runs a program (bundled too: `-nOless`).
-  return sub !== 'grep' || !words.some(word => /^-[a-zA-Z]*O/u.test(word) || spellsLong(word, '--open-files-in-pager'));
-}
-
-/** Long sed options that cannot write or run anything (a cut-short spelling is read by `spellsLong`). */
-const SED_QUIET_LONG = ['--quiet', '--silent'] as const;
-const SED_PLAIN_LONG = [
-  '--regexp-extended',
-  '--separate',
-  '--null-data',
-  '--zero-terminated',
-  '--unbuffered',
-  '--debug',
-  '--posix',
-  '--sandbox',
-] as const;
-
-/**
- * `sed` reads only when it is told to print (`-n`) and EVERY script it runs is a plain `Np` / `N,Mp` print: any other
- * script can write (`w FILE`), run (`e`) or edit in place. Fails closed on an option it does not know (`-i`, `-f`, `--in-place=SUFFIX`).
- */
-function sedReads(words: readonly string[]): boolean {
-  let quiet = false;
-  const scripts: string[] = [];
-  const rest = words.slice(1);
-  let at = 0;
-  /** The word after the current one (an option's value), stepping onto it. */
-  const next = (): string | undefined => rest[++at];
-  for (; at < rest.length; at += 1) {
-    const word = rest[at] ?? '';
-    if (word === '--') break;
-    if (word.startsWith('--')) {
-      if (spellsLong(word, '--expression')) {
-        const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : next();
-        if (value === undefined) return false;
-        scripts.push(value);
-      } else if (SED_QUIET_LONG.some(name => spellsLong(word, name))) quiet = true;
-      else if (!SED_PLAIN_LONG.some(name => spellsLong(word, name))) return false;
-    } else if (word.startsWith('-') && word.length > 1) {
-      if (!/^-[nsErzu]*e?$/u.test(word)) return false;
-      if (word.includes('n')) quiet = true;
-      if (word.endsWith('e')) {
-        const value = next();
-        if (value === undefined) return false;
-        scripts.push(value);
-      }
-    } else if (scripts.length === 0) scripts.push(word);
-  }
-  return quiet && scripts.length > 0 && scripts.every(script => SED_PRINT.test(script));
-}
-
-/**
- * The line as shell words: one array of DECODED words per `|` segment, or `undefined` when it cannot be read safely
- * (an unterminated quote, a trailing backslash, an empty segment). Every check below judges these decoded words, never the
- * raw text, because the shell removes quotes and escapes BEFORE the program sees an option: `sort '-o' f` writes.
- * A quoted or escaped leading `~` is a literal name, not the home folder, so it is kept as `./~`.
+ * The line as plain words, one array per `|` segment, or `undefined` when any word is not exactly what it looks like.
+ * A quote is accepted only around a whole word; unquoted words may hold none of the characters the shell would expand.
  */
 function shellWords(text: string): string[][] | undefined {
   const segments: string[][] = [];
   let words: string[] = [];
-  let word: string | undefined;
-  const add = (char: string): void => {
-    word = (word ?? '') + char;
-  };
-  const addLiteral = (char: string): void => {
-    if (char === '~' && (word ?? '') === '') word = './';
-    add(char);
-  };
-  const endWord = (): void => {
-    if (word !== undefined) words.push(word);
-    word = undefined;
-  };
-  for (let at = 0; at < text.length; at += 1) {
+  let at = 0;
+  while (at < text.length) {
     const char = text[at] ?? '';
-    if (char === "'") {
-      const close = text.indexOf("'", at + 1);
-      if (close < 0) return undefined;
-      word ??= '';
-      for (const inner of text.slice(at + 1, close)) addLiteral(inner);
-      at = close;
-    } else if (char === '"') {
-      word ??= '';
-      at += 1;
-      for (; at < text.length && text[at] !== '"'; at += 1) {
-        const inner = text[at] ?? '';
-        const escaped = text[at + 1] ?? '';
-        if (inner === '$' && /[A-Za-z_0-9@*#?!$-]/u.test(escaped)) return undefined;
-        if (inner === '\\' && '"\\$'.includes(escaped) && escaped !== '') {
-          addLiteral(escaped);
-          at += 1;
-        } else addLiteral(inner);
-      }
-      if (text[at] !== '"') return undefined;
-    } else if (char === '\\') {
-      const escaped = text[at + 1];
-      if (escaped === undefined) return undefined;
-      addLiteral(escaped);
-      at += 1;
-    } else if (char === '|') {
-      endWord();
+    if (SEPARATORS.has(char)) at += 1;
+    else if (char === '|') {
       if (words.length === 0) return undefined;
       segments.push(words);
       words = [];
-    } else if (/\s/u.test(char)) endWord();
-    else add(char);
+      at += 1;
+    } else if (char === "'" || char === '"') {
+      const close = text.indexOf(char, at + 1);
+      if (close < 0) return undefined;
+      const word = text.slice(at + 1, close);
+      if (char === '"' && QUOTED_DOUBLE_SYNTAX.test(word)) return undefined;
+      const after = text[close + 1];
+      if (after !== undefined && after !== '|' && !SEPARATORS.has(after)) return undefined;
+      words.push(word);
+      at = close + 1;
+    } else {
+      let end = at;
+      while (end < text.length && text[end] !== '|' && !SEPARATORS.has(text[end] ?? '')) end += 1;
+      const word = text.slice(at, end);
+      if (UNQUOTED_SYNTAX.test(word) || /^[~#]/u.test(word)) return undefined;
+      words.push(word);
+      at = end;
+    }
   }
-  endWord();
   if (words.length === 0) return undefined;
   segments.push(words);
   return segments;
 }
 
-function segmentReads(words: readonly string[]): boolean {
-  const first = words[0];
-  if (first === undefined || first === '') return false;
-  const command = nameOf(first);
-  if (command === 'git') return gitReads(words);
-  if (command === 'sed') return sedReads(words);
-  if (command === 'find') return !words.some(word => FIND_ACTIONS.has(word));
-  if (command === 'sort')
-    return !words.some(
-      word => /^-[a-zA-Z]*o/u.test(word) || spellsLong(word, '--output') || spellsLong(word, '--compress-program'),
-    );
-  if (command === 'rg') return !words.some(word => word.startsWith('--pre') || word.startsWith('--hostname-bin'));
-  if (command === 'tree') return treeReads(words);
-  if (command === 'uniq') return uniqReads(words);
-  if (command === 'file') return !words.some(word => spellsLong(word, '--compile') || /^-[a-zA-Z]*C/u.test(word));
-  return SIMPLE_READERS.has(command);
-}
+const COMMAND_NAME = /^(?:\/(?:usr\/)?bin\/)?([a-z][a-z-]*)$/u;
 
-/** `tree` writes its listing with `-o FILE` (also bundled, `-ao FILE`) and writes one in every folder with `-R`. */
-const treeReads = (words: readonly string[]): boolean =>
-  !words.some(word => word.startsWith('--o') || /^-[a-zA-Z]*[oR]/u.test(word));
-
-/** The long `uniq` options that take their value as the NEXT word (`--skip-fields 1`), spelled whole or cut short. */
-const UNIQ_LONG_WITH_VALUE = ['--skip-fields', '--skip-chars', '--check-chars'] as const;
-
-/**
- * `uniq [OPTION]... [INPUT [OUTPUT]]` writes to a second operand. Reads only with at most one operand, counting an option's
- * own value (`-f 1`, `-cf 1`, `--skip-fields 1`) as no operand and everything after `--` as one.
- */
-function uniqReads(words: readonly string[]): boolean {
-  let operands = 0;
-  let valueNext = false;
-  let ended = false;
-  for (const word of words.slice(1)) {
-    if (valueNext) valueNext = false;
-    else if (ended || word === '-' || !word.startsWith('-')) operands += 1;
-    else if (word === '--') ended = true;
-    else if (word.startsWith('--')) valueNext = UNIQ_LONG_WITH_VALUE.some(name => name.startsWith(word));
-    else valueNext = /^-[a-zA-Z]*[fsw]$/u.test(word);
-  }
-  return operands <= 1;
+function parseSegment(words: readonly string[]): Parsed | undefined {
+  const command = COMMAND_NAME.exec(words[0] ?? '')?.[1];
+  if (command === undefined) return undefined;
+  if (command === 'git') return parseGit(words);
+  if (command === 'find') return parseFind(words);
+  const spec = SPECS[command];
+  return spec === undefined ? undefined : parseOptions(spec, words);
 }
 
 /** The line with a `bash -c` wrapper and one pair of enclosing quotes removed, or `undefined` when it is unproven syntax. */
-function prepared(commandLine: string): string | undefined {
+function parsedLine(commandLine: string): Parsed[] | undefined {
   const text = unquoted(commandLine.trim().replace(SHELL_WRAPPER, '').trim());
-  return text === '' || UNPROVEN_SYNTAX.test(text) ? undefined : text;
+  if (text === '' || UNPROVEN_SYNTAX.test(text)) return undefined;
+  const segments = shellWords(text);
+  if (segments === undefined) return undefined;
+  const parsed = segments.map(parseSegment);
+  return parsed.every(part => part !== undefined) ? (parsed as Parsed[]) : undefined;
 }
 
 /** True only when the command line provably reads and changes nothing. */
-export function isReadOnlyCommand(commandLine: string): boolean {
-  const text = prepared(commandLine);
-  const segments = text === undefined ? undefined : shellWords(text);
-  return segments !== undefined && segments.every(segmentReads);
-}
+export const isReadOnlyCommand = (commandLine: string): boolean => parsedLine(commandLine) !== undefined;
 
-const ABSOLUTE = /^[/~]/u;
-
-/** Commands that read standard input when no file is named (and then read the pipe, not the folder). */
-const READS_STDIN = new Set([
-  'cat',
-  'tac',
-  'nl',
-  'head',
-  'tail',
-  'grep',
-  'egrep',
-  'fgrep',
-  'rg',
-  'wc',
-  'cut',
-  'jq',
-  'sort',
-  'uniq',
-  'sed',
-]);
-/** The commands whose first operand is a pattern, filter or script unless `-e` / `-f` supplies one. */
-const PATTERN_FIRST = new Set(['grep', 'egrep', 'fgrep', 'rg', 'jq', 'sed']);
-
-/**
- * The options that take a VALUE, per command: their value is neither a place nor a pattern. Short ones are letters (the
- * value is the rest of the bundle or the next word), long ones whole names (the value is the next word unless spelled
- * `--name=value`). `pattern` names a pattern/script, `file` a file the command READS, `skip` a plain value.
- */
-interface ValueOptions {
-  readonly short: Readonly<Record<string, 'pattern' | 'file' | 'skip'>>;
-  readonly long: Readonly<Record<string, 'pattern' | 'file' | 'skip'>>;
-}
-const GREP_OPTIONS: ValueOptions = {
-  short: { e: 'pattern', f: 'file', A: 'skip', B: 'skip', C: 'skip', m: 'skip', d: 'skip', D: 'skip' },
-  long: {
-    '--regexp': 'pattern',
-    '--file': 'file',
-    '--after-context': 'skip',
-    '--before-context': 'skip',
-    '--context': 'skip',
-    '--max-count': 'skip',
-    '--directories': 'skip',
-    '--devices': 'skip',
-    '--include': 'skip',
-    '--exclude': 'skip',
-    '--exclude-dir': 'skip',
-    '--label': 'skip',
-    '--binary-files': 'skip',
-  },
-};
-const VALUE_OPTIONS: Readonly<Record<string, ValueOptions>> = {
-  grep: GREP_OPTIONS,
-  egrep: GREP_OPTIONS,
-  fgrep: GREP_OPTIONS,
-  rg: {
-    short: {
-      e: 'pattern',
-      f: 'file',
-      A: 'skip',
-      B: 'skip',
-      C: 'skip',
-      m: 'skip',
-      g: 'skip',
-      t: 'skip',
-      T: 'skip',
-      M: 'skip',
-    },
-    long: {
-      '--regexp': 'pattern',
-      '--file': 'file',
-      '--after-context': 'skip',
-      '--before-context': 'skip',
-      '--context': 'skip',
-      '--max-count': 'skip',
-      '--glob': 'skip',
-      '--type': 'skip',
-      '--type-not': 'skip',
-      '--max-depth': 'skip',
-    },
-  },
-  jq: { short: { f: 'file' }, long: { '--from-file': 'file', '--indent': 'skip' } },
-  sed: { short: { e: 'pattern' }, long: { '--expression': 'pattern' } },
-  head: { short: { n: 'skip', c: 'skip' }, long: { '--lines': 'skip', '--bytes': 'skip' } },
-  tail: { short: { n: 'skip', c: 'skip' }, long: { '--lines': 'skip', '--bytes': 'skip' } },
-  cut: {
-    short: { b: 'skip', c: 'skip', d: 'skip', f: 'skip' },
-    long: { '--bytes': 'skip', '--characters': 'skip', '--delimiter': 'skip', '--fields': 'skip' },
-  },
-  du: { short: { d: 'skip' }, long: { '--max-depth': 'skip' } },
-  tree: { short: { L: 'skip', I: 'skip', P: 'skip' }, long: {} },
-  ls: { short: { w: 'skip', I: 'skip' }, long: { '--width': 'skip', '--ignore': 'skip' } },
-  sort: { short: { k: 'skip', t: 'skip' }, long: { '--key': 'skip', '--field-separator': 'skip' } },
-  uniq: { short: { f: 'skip', s: 'skip', w: 'skip' }, long: {} },
-};
-const NO_OPTIONS: ValueOptions = { short: {}, long: {} };
-
-interface Operands {
-  /** Pattern, filter or program files the command READS: each is a place. */
-  readonly files: string[];
-  /** Plain operands (after the pattern or script, when the command has one): each is a place, bar a sed script. */
-  readonly targets: string[];
-  /** `grep -r`: with no path it searches the current folder even when something is piped in. */
-  readonly recursive: boolean;
-}
-
-/**
- * Split a segment's words into the files it reads by option and its plain operands, stepping over every option VALUE
- * (so `-m 5` is no operand) and taking the pattern, filter or script operand off the front when no `-e` / `-f` gave
- * one. `undefined` when an option is spelled so its value cannot be told (`-fpats.txt`, a missing value).
- */
-function operandsOf(command: string, words: readonly string[]): Operands | undefined {
-  const table = VALUE_OPTIONS[command] ?? NO_OPTIONS;
-  const files: string[] = [];
-  const targets: string[] = [];
-  let recursive = false;
-  let patterned = false;
-  let ended = false;
-  for (let at = 1; at < words.length; at += 1) {
-    const word = words[at] ?? '';
-    if (ended || word === '-' || !word.startsWith('-')) {
-      if (word !== '-') targets.push(word);
-      continue;
-    }
-    if (word === '--') ended = true;
-    else if (word.startsWith('--')) {
-      const name = word.split('=')[0] ?? word;
-      if (/^--(?:dereference-)?recursive$/u.test(name)) recursive = true;
-      const kind = table.long[name];
-      if (kind === undefined) continue;
-      const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : words[++at];
-      if (value === undefined) return undefined;
-      if (kind === 'file') files.push(value);
-      if (kind !== 'skip') patterned = true;
-      if (name === '--directories' && value === 'recurse') recursive = true;
-    } else {
-      for (let char = 1; char < word.length; char += 1) {
-        const letter = word[char] ?? '';
-        if (letter === 'r' || letter === 'R') recursive = true;
-        const kind = table.short[letter];
-        if (kind === undefined) continue;
-        const rest = word.slice(char + 1);
-        if (kind === 'file' && rest !== '') return undefined;
-        const value = rest === '' ? words[++at] : rest;
-        if (value === undefined) return undefined;
-        if (kind === 'file') files.push(value);
-        if (kind !== 'skip') patterned = true;
-        if (letter === 'd' && value === 'recurse') recursive = true;
-        break;
-      }
-    }
-  }
-  if (PATTERN_FIRST.has(command) && !patterned) targets.shift();
-  return { files, targets, recursive };
-}
+const ABSOLUTE = /^\//u;
 
 /**
  * Whether a read-only command names every place it reads by an ABSOLUTE path, so it reads the same thing wherever it runs
- * (`cat /p/a.txt`, `rg needle /p/src`, `git -C /p log`). Anything that leaves a place to the folder the command runs in
- * (`cat a.txt`, `ls`, `git status`, `rg -f /p/pats.txt` which searches the current folder) is NOT: two runs of it in
- * different folders read different things. Each segment answers for itself: it needs its own absolute path unless it is
- * a later stage of a pipe that reads what is piped in. Pattern and program files must be absolute too, and a number is
- * only ever an option's value, never a file named `123`. Fails closed: anything it cannot tell says "no".
+ * (`cat /p/a.txt`, `rg needle /p/src`, `git -C /p log`). A place left to the folder the command runs in (`cat a.txt`, `ls`,
+ * `git status`, `rg needle`, `grep -r needle`) is NOT: two runs of it in different folders read different things. Each pipe
+ * stage answers for itself: it needs an absolute operand of its own unless it is a later stage that reads what is piped in
+ * and does not search the folder (`grep -r` does). No option reads a file, so there is no pattern file to name. Fails closed.
  * Call only with a command that reads only.
  */
 export function namesPlaceOutright(commandLine: string): boolean {
-  const text = prepared(commandLine);
-  const segments = text === undefined ? undefined : shellWords(text);
-  if (segments === undefined) return false;
-  return segments.every((words, index) => {
-    const command = nameOf(words[0] ?? '');
-    if (command === 'git') {
-      const folder = words[words.indexOf('-C') + 1];
-      return words.includes('-C') && folder !== undefined && ABSOLUTE.test(folder);
-    }
-    const split = operandsOf(command, words);
-    if (split === undefined) return false;
-    const places = [...split.files, ...split.targets];
-    if (!places.every(place => ABSOLUTE.test(place))) return false;
-    const pipedIn = index > 0 && READS_STDIN.has(command) && !split.recursive;
-    return pipedIn || split.targets.length > 0;
+  const parsed = parsedLine(commandLine);
+  if (parsed === undefined) return false;
+  return parsed.every((part, index) => {
+    if (part.git !== undefined) return part.git.folder !== undefined && ABSOLUTE.test(part.git.folder);
+    if (!part.operands.every(operand => ABSOLUTE.test(operand))) return false;
+    const pipedIn = index > 0 && part.spec.stdin === true && !part.recursive;
+    return pipedIn || part.operands.length > 0;
   });
 }

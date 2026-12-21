@@ -10,7 +10,6 @@ describe('isReadOnlyCommand', () => {
     'git -C /work log --oneline',
     'git --no-pager diff HEAD',
     "sed -n '10,40p' file.ts",
-    'sed -n 5,$p file.ts',
     'find . -name "*.ts"',
     'sort -rn counts.txt',
     'bash -lc rg needle src',
@@ -21,10 +20,7 @@ describe('isReadOnlyCommand', () => {
     'uniq a.txt',
     'sort a.txt | uniq -c',
     'uniq -f 1 a.txt',
-    'uniq --skip-fields 1 a.txt',
-    'uniq -cf1 a.txt',
     'file a.bin',
-    'file -m magic a.bin',
     'file --brief --mime a.bin',
     'sed -n 1,5p a.txt',
     "sed -n -e 1p -e '3,4p' a.txt",
@@ -118,20 +114,15 @@ describe('isReadOnlyCommand', () => {
 describe('namesPlaceOutright', () => {
   test.each([
     'cat /p/a.txt',
+    'find /p -name x',
     'rg needle /p/src',
     "grep -rn 'needle' /p/src",
     'git -C /p status',
     'git -C /p log --oneline -5',
-    'git -C ~/work diff HEAD~1',
     'head -n 20 /p/a.txt',
     "sed -n '10,40p' /p/a.ts",
     'cat /p/a.txt | head -20',
     'rg needle /p | wc -l',
-    'grep -f /p/pats.txt /p/a.txt',
-    'grep --file=/p/pats.txt /p/a.txt',
-    'grep -nf /p/pats.txt /p/a.txt',
-    'rg --file /p/pats.txt /p/src',
-    'jq -f /p/prog.jq /p/a.json',
   ])('does not depend on the folder it runs in: %s', command => {
     expect(namesPlaceOutright(command)).toBe(true);
   });
@@ -144,14 +135,12 @@ describe('namesPlaceOutright', () => {
     'git status',
     'git log --oneline',
     'git -C work status',
-    'git diff /p/a.ts',
     'rg needle',
     'rg needle src',
     'cat /p/a.txt b.txt',
     'cat /p/a.txt ../b.txt',
     'cat ./a.txt',
     'cat /p/a.txt | grep x b.txt',
-    'find /p -name x',
     'pwd',
     'bash -lc cat a.txt',
     'grep -f pats.txt /p/x',
@@ -204,15 +193,13 @@ describe('quoted words are decoded before they are judged', () => {
     "grep -n 'a b' file.ts",
     "sort '-r' a.txt",
     "uniq 'in.txt'",
-    'rg "say \\"hi\\" \\\\ now" /p/src',
-    'grep "a\\b" /p/a.txt',
   ])('still reads only once decoded: %j', command => {
     expect(isReadOnlyCommand(command)).toBe(true);
   });
 
-  test('a quoted tilde is a relative name, an unquoted one is the home folder', () => {
+  test('a tilde is never taken for the home folder', () => {
     expect(namesPlaceOutright("cat '~/a.txt'")).toBe(false);
-    expect(namesPlaceOutright('cat ~/a.txt')).toBe(true);
+    expect(isReadOnlyCommand('cat ~/a.txt')).toBe(false);
   });
 });
 
@@ -233,13 +220,14 @@ describe('a pattern file or search path must itself be absolute', () => {
     'cat /p/a.txt | rg -r x -f /tmp/p.txt',
     'grep -rn needle',
     'rg needle -m 5',
+    'git diff /p/a.ts',
+    'rg -f /tmp/p.txt /tmp/src',
+    'grep -f /tmp/p.txt /tmp/in.txt',
   ])('depends on the folder it runs in: %s', command => {
     expect(namesPlaceOutright(command)).toBe(false);
   });
 
   test.each([
-    'rg -f /tmp/p.txt /tmp/src',
-    'grep -f /tmp/p.txt /tmp/in.txt',
     'head -n 5 /p/a.txt',
     'grep -m 5 needle /p/a.txt',
     'grep -nA 3 needle /p/a.txt',
@@ -249,5 +237,116 @@ describe('a pattern file or search path must itself be absolute', () => {
     'grep -rn needle /p/src',
   ])('does not depend on the folder it runs in: %s', command => {
     expect(namesPlaceOutright(command)).toBe(true);
+  });
+});
+
+describe('round 2: an allow list, exact spellings only', () => {
+  const notRead = [
+    // ANSI-C and other quoting the classifier cannot decode safely
+    "sort $'-o' out.txt in.txt",
+    "sort $'--output=out.txt' in.txt",
+    "sort --out'put'=out.txt in.txt",
+    'sort "-"o out.txt',
+    'sort $HOME/a.txt',
+    'cat "$HOME/a"',
+    'cat a*.txt',
+    'cat a?.txt',
+    'cat [ab].txt',
+    'cat {a,b}.txt',
+    'cat ~/a.txt',
+    'cat \\a.txt',
+    'cat a.txt #c',
+    // abbreviations and unknown long options
+    'grep --fil=123 /tmp/a /tmp/b',
+    'grep --file=/tmp/p.txt /tmp/a',
+    'grep -f /tmp/p.txt /tmp/a',
+    'rg --ignore-file=ignore.txt needle /p',
+    'rg --ignore-file ignore.txt needle /p',
+    'rg --pre ./run needle /p',
+    'rg --pr ./run needle /p',
+    'rg --no-config needle /p',
+    'grep --include=*.ts -r needle /p',
+    'sort --rev a.txt',
+    'sort --reverse=x a.txt',
+    'cat --number-nonblank=3 a',
+    'ls --all=x',
+    // combined short flags only when every letter is listed
+    'ls -lZ',
+    'sort -ro out.txt',
+    'tail -f a.txt',
+    'tail -F a.txt',
+    'head -z a',
+    'find . -newer other.txt',
+    'find . -fprint out.txt',
+    'find . -ls',
+    'find . ( -name a )',
+    'git -c core.pager=x log',
+    'git log --ext-diff',
+    'git diff --textconv',
+    'git log --format=%H --output=x',
+    'git status --ignore-submodules=x --foo',
+    'git show --stat -O orderfile',
+    'xargs cat',
+    './cat a.txt',
+    '/tmp/evil/cat a.txt',
+    'env cat a.txt',
+  ];
+  test.each(notRead)('is not counted as a read: %j', command => {
+    expect(isReadOnlyCommand(command)).toBe(false);
+  });
+
+  test.each(['sort -ro out.txt', 'sort --output=out.txt in.txt'])(
+    'never counts a write across folders: %j',
+    command => {
+      expect(namesPlaceOutright(command)).toBe(false);
+    },
+  );
+
+  test.each([
+    'cat /p/a.txt',
+    'ls -la /p',
+    'head -n 5 /p/a.txt',
+    'head -5 /p/a.txt',
+    'tail -n 20 /p/a.txt',
+    'grep -rn needle /p/src',
+    'grep -nA 3 needle /p/a.txt',
+    'grep -e needle -m 5 /p/a.txt',
+    "grep --include '*.ts' -rn needle /p/src",
+    "rg 'two words' /p/src",
+    'rg -n -A 2 needle /p/src',
+    'rg --max-count=3 needle /p/src',
+    'rg -g "*.ts" needle /p/src',
+    "find /p -name '*.ts' -type f -maxdepth 3",
+    "sed -n '10,40p' /p/a.ts",
+    'sed -ne 5p /p/a.ts',
+    'sort -rn /p/a.txt | uniq -c | head -5',
+    'wc -l /p/a.txt',
+    'git -C /p log --oneline -5',
+    'git -C /p diff --stat HEAD~1',
+    'git -C /p status --short',
+    'git -C /p show --stat HEAD',
+    'git -C /p grep -n needle',
+    'git -C /p ls-files',
+    'jq -r .name /p/a.json',
+    'tree -L 2 -a /p',
+    'file --brief /p/a.bin',
+    'du -sh /p',
+    'cat /p/a.txt | rg needle',
+    'bash -lc "cat /p/a.txt"',
+  ])('is a read that names its place: %j', command => {
+    expect(isReadOnlyCommand(command)).toBe(true);
+    expect(namesPlaceOutright(command)).toBe(true);
+  });
+
+  test.each([
+    'cat a.txt',
+    'ls -la',
+    "sed -n '10,40p' a.ts",
+    'git status',
+    'git log --oneline -5',
+    "rg 'two words' src",
+  ])('is a read but depends on the folder: %j', command => {
+    expect(isReadOnlyCommand(command)).toBe(true);
+    expect(namesPlaceOutright(command)).toBe(false);
   });
 });
