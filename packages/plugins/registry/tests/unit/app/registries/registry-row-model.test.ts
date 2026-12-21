@@ -89,3 +89,25 @@ describe('rowChips, canAdd, removeLabel', () => {
     expect(removeLabel(installRecord(), true)).toBe('Uninstall (from Team skills)');
   });
 });
+
+it('leaves tool sources out of the skill and MCP row model', async () => {
+  const { sharedItemFor } = await import('../../../../app/features/registries/registry-row-model.ts');
+  const source = {
+    kind: 'tool' as const,
+    name: 'cloud',
+    package: {
+      source: {
+        type: 'public' as const,
+        url: 'https://example.invalid/tool',
+        namespace: 'example/tool',
+        revision: '1',
+        signedByPerson: false as const,
+      },
+      pin: { digest: `sha256:${'0'.repeat(64)}`, size: 1, publishedAt: '2026-10-31T09:00:00.000Z' },
+      license: 'MIT',
+      parts: [{ id: 'tools', kind: 'tool', name: 'Cloud', payload: {} }],
+    },
+  };
+  expect(ownedMatches([ownedRegistry()], source)).toEqual([]);
+  expect(sharedItemFor([], source)).toBeUndefined();
+});

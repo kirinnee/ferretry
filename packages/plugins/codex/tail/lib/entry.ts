@@ -49,6 +49,7 @@ export interface Interpreted {
 
 /** One line, read once: what every kind of line needs to know about where it is. */
 interface Frame {
+  readonly source: string;
   readonly payload: Json;
   readonly at: Instant | undefined;
   readonly offset: number;
@@ -72,7 +73,7 @@ const asCount = (value: unknown): number | undefined =>
 const stamp = (at: Instant | undefined): { readonly at?: Instant } => (at === undefined ? {} : { at });
 
 /** The record id of a line that carries no id of its own: where it begins in the file, so a re-read gives the same id. */
-const positional = (offset: number): string => `codex:${offset}`;
+const positional = (frame: Frame): string => `codex:${frame.source}:${frame.offset}`;
 
 /** The text blocks of a content list, joined; `undefined` when there is none. */
 function textOf(content: unknown, types: readonly string[]): string | undefined {
@@ -94,7 +95,7 @@ function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted
   const named = usableTurnId(frame.payload.turn_id);
   const turnId = label === 'start' ? named : (named ?? frame.context.turn);
   const record: UnifiedRecord = {
-    recordId: turnId === undefined ? positional(frame.offset) : `${turnId}:${label}`,
+    recordId: turnId === undefined ? positional(frame) : `${turnId}:${label}`,
     kind: 'turn',
     text: label,
     ...(turnId === undefined ? {} : { turnId }),
@@ -118,7 +119,7 @@ function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted
 function userMessage(frame: Frame): Interpreted | undefined {
   const text = asString(frame.payload.message);
   if (text === undefined) return undefined;
-  return userRecord(frame, text, positional(frame.offset), 'event');
+  return userRecord(frame, text, positional(frame), 'event');
 }
 
 /** The completed UserMessage is the authoritative user record in newer rollouts; response_item is its copy. */
@@ -203,7 +204,7 @@ function message(frame: Frame): Interpreted | undefined {
   if (role !== 'assistant') return undefined;
   return working(frame, [
     {
-      recordId: asString(frame.payload.id) ?? positional(frame.offset),
+      recordId: asString(frame.payload.id) ?? positional(frame),
       kind: 'assistant-text',
       text,
       ...stamp(frame.at),
@@ -298,11 +299,16 @@ function eventMessage(kind: string | undefined, frame: Frame): Interpreted | und
  * The line as records, send proofs, and what it says of the turn. `offset` is where the line begins in the file: the
  * id of a line that carries no id of its own. `context` is the turn the reader is inside; the answer carries the next.
  */
-export function interpretLine(record: Json, offset: number, context: TurnContext): Interpreted | undefined {
+export function interpretLine(
+  record: Json,
+  offset: number,
+  context: TurnContext,
+  source: string,
+): Interpreted | undefined {
   const type = record.type;
   const payload = asObject(record.payload) ?? {};
   const kind = asString(payload.type);
-  const frame: Frame = { payload, at: asInstant(record.timestamp), offset, context };
+  const frame: Frame = { payload, at: asInstant(record.timestamp), offset, context, source };
 
   if (type === 'event_msg') return eventMessage(kind, frame);
   if (type === 'response_item') return responseItem(kind, frame);
@@ -321,7 +327,7 @@ export function interpretLine(record: Json, offset: number, context: TurnContext
     return {
       records: [
         {
-          recordId: window === undefined ? positional(offset) : `compacted:${window}`,
+          recordId: window === undefined ? positional(frame) : `compacted:${window}`,
           kind: 'turn',
           text: 'compaction',
           ...(context.turn === undefined ? {} : { turnId: context.turn }),

@@ -16,7 +16,8 @@ import { PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { ACTIONS_ROW_SLOT, type ActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import { Copy, MessageSquare } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FerretSummary } from '../../../contract/index.ts';
+import type { FerretSummary, ListedFerret } from '../../../contract/index.ts';
+import { useFerret } from '../../lib/ferret-read.ts';
 import '../header/ferret-actions.css';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import { browserClipboardWriter, type MenuAnchor } from '../../ui.ts';
@@ -57,7 +58,7 @@ const rowEntries = (
 export interface FerretRowActionsHostProps {
   readonly client: LiveFerretsClient;
   /** The ferret the press landed on. */
-  readonly ferret: FerretSummary;
+  readonly ferret: ListedFerret;
   readonly anchor: MenuAnchor;
   /** A touch press: the menu is a bottom sheet. */
   readonly touch: boolean;
@@ -71,7 +72,26 @@ export interface FerretRowActionsHostProps {
 /** The list re-reads on `ferrets.changed`, so a row menu has nothing of its own to re-read. */
 const settled = async (): Promise<void> => undefined;
 
-export function FerretRowActionsHost({
+/**
+ * THE MENU OF ONE ROW. A row the list draws from the machine's lean fleet document holds only what the list shows; the
+ * actions (rename, move, restart, …) read the whole ferret, so the menu reads it once when it opens (`GET /v1/ferrets/:id`,
+ * a request the person's own press caused). A row that already is a whole summary (the polled list) needs no read.
+ */
+export function FerretRowActionsHost(props: FerretRowActionsHostProps) {
+  const whole = 'role' in props.ferret;
+  const { read } = useFerret(props.client, whole ? undefined : props.ferret.id);
+  if (whole) return <RowActionsFor {...props} ferret={props.ferret as FerretSummary} />;
+  if (read.kind === 'ready') return <RowActionsFor {...props} ferret={read.ferret} />;
+  if (read.kind === 'failed')
+    return (
+      <p className="fy-action-form__failure" data-ferret-alert="" role="alert">
+        {read.failure.sentence}
+      </p>
+    );
+  return null;
+}
+
+function RowActionsFor({
   client,
   ferret,
   anchor,
@@ -79,7 +99,7 @@ export function FerretRowActionsHost({
   open,
   onClose,
   focusRow,
-}: FerretRowActionsHostProps) {
+}: Omit<FerretRowActionsHostProps, 'ferret'> & { readonly ferret: FerretSummary }) {
   const router = useOptionalRouter();
   const listDaemon = useListDaemon();
   const clipboard = useMemo(() => browserClipboardWriter(), []);
@@ -126,6 +146,7 @@ export function FerretRowActionsHost({
               name,
               canControl: actions.canControl,
               offer: actions.offer,
+              notify: actions.setNotice,
             } satisfies ActionsRowSlotProps
           }
           slot={ACTIONS_ROW_SLOT}

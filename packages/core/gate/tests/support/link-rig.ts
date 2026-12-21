@@ -91,7 +91,9 @@ export async function makeRig(
           const next = carrierLink.outbound.next();
           if (next === undefined) return;
           if (isSessionEnd(next)) {
-            finish({ code: next.code, reason: next.reason });
+            // After the frames before it, as a socket delivers.
+            const last = { code: next.code, reason: next.reason };
+            queueMicrotask(() => finish(last));
             return;
           }
           const bytes = next.bytes;

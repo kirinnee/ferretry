@@ -205,7 +205,16 @@ export function OverlayLayer({
               className="flex h-7 shrink-0 items-center gap-1 border-b border-border-soft bg-surface-2 px-2 text-meta text-muted max-md:h-11"
               data-overlay-attribution=""
             >
-              <span className="min-w-0 flex-1 truncate">From plugin {overlay.plugin}</span>
+              {/* The plugin's NAME is the part that matters, so it comes first and is the last thing to be cut; the words
+                  "From plugin" are the first thing dropped when there is no room (the box is a few dozen px wide). */}
+              <span className="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden whitespace-nowrap">
+                <strong className="min-w-0 truncate font-semibold text-fg" data-overlay-plugin="">
+                  {overlay.plugin}
+                </strong>
+                <span className="shrink-[100] overflow-hidden text-ellipsis" data-overlay-from="">
+                  · from plugin
+                </span>
+              </span>
               <button
                 aria-label={`Hide the ${overlay.plugin} overlay`}
                 className="fy-btn fy-btn--quiet h-full px-2 text-meta"

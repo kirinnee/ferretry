@@ -23,16 +23,25 @@ export class ToolsRefused extends Error {
 
 /** The packages as added: a manifest and its skill folder, kept once however many projects install it. */
 export interface PackageFiles {
+  /** Stage complete old/new bytes; the project file selects them, never a partly rewritten folder. */
+  stageReplacement?(project: string, pkg: ToolPackage, skill: readonly SkillFile[]): Promise<string>;
+  /** Resolve a prior interrupted change from the effective project file; a held proposal stays pending. */
+  settleReplacement?(tool: string): Promise<void>;
+  replacementProject?(tool: string): Promise<string | undefined>;
+  sweepRevisions?(tool: string): Promise<void>;
   /** The package and how many files its skill holds; `undefined` when none is stored (or it no longer checks). */
-  read(tool: string): Promise<{ readonly package: ToolPackage; readonly skillFiles: number } | undefined>;
+  read(
+    tool: string,
+    revision?: string,
+  ): Promise<{ readonly package: ToolPackage; readonly skillFiles: number } | undefined>;
   list(): Promise<readonly string[]>;
   /** Stores the package; the manifest lands last, so a package exists only once its skill is whole. */
   put(pkg: ToolPackage, skill: readonly SkillFile[]): Promise<void>;
   remove(tool: string): Promise<void>;
   /** The files of the stored skill (path and text), `[]` when none is stored. */
-  skill(tool: string): Promise<readonly SkillFile[]>;
+  skill(tool: string, revision?: string): Promise<readonly SkillFile[]>;
   /** The skill folder, shared for this launch; `undefined` when the store does not hold it. */
-  tree(tool: string): Promise<SharedTree | undefined>;
+  tree(tool: string, revision?: string): Promise<SharedTree | undefined>;
 }
 
 /** The per-project install files, as the kernel's config writer holds them. */
@@ -93,6 +102,8 @@ export interface ToolPrograms {
 
 /** The two things keeping builds asks of the programs; nothing that only runs or prepares a tool needs them. */
 export interface KeptProgramSlots {
+  /** A released root must not leave a cached claim that its program is kept. */
+  forget?(flake: ToolFlake): void;
   /** Takes a program built before this daemon started: it is ready, and nothing is built for it. */
   restore(flake: ToolFlake, out: string): void;
   /** The flakes being built or waiting to be. */

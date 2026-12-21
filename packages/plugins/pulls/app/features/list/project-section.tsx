@@ -2,12 +2,13 @@
  * The PRs section on a project's own page (r9 E3, the first implementation of Projects' insights hook): this project's
  * watch switch and open PRs, the same block the PRs screen draws, so the two can never disagree.
  */
+import { useOptionalRouter } from '@ferretry/app';
 import { Loading, useNow } from '@ferretry/app/ui';
-import { useState } from 'react';
 import type { ListClient } from './api.ts';
-import { type Filter, FILTER_WORDS, FILTERS } from './model.ts';
+import { FILTER_WORDS, FILTERS } from './model.ts';
+import { currentAddress, readScope, withScope } from './list-url.ts';
 import { ProjectBlock } from './project-block.tsx';
-import { useOverview } from './use-overview.ts';
+import { useStoredOverview } from './use-stored-overview.ts';
 
 export interface ProjectPullsProps {
   readonly client: ListClient;
@@ -18,9 +19,13 @@ export interface ProjectPullsProps {
 }
 
 export function ProjectPulls({ client, daemon, project, onNavigate, nowMs }: ProjectPullsProps) {
-  const { reading, refresh } = useOverview(client);
+  // The page's PRs tab: the one kept overview of this daemon (its last good rows survive a tab change), an active screen.
+  const { reading, refresh } = useStoredOverview(client, 'active');
   const now = useNow(nowMs);
-  const [filter, setFilter] = useState<Filter>('all');
+  // The filter is the address's `?filter=` (the red count's link arrives with `failing`), read afresh on every draw.
+  useOptionalRouter();
+  const { pathname, search } = currentAddress();
+  const { filter = 'all' } = readScope(search);
   if (reading.status === 'loading') return <Loading kind="bar" label="Reading this project’s pull requests…" />;
   if (reading.status === 'failed')
     return (
@@ -44,7 +49,7 @@ export function ProjectPulls({ client, daemon, project, onNavigate, nowMs }: Pro
             className="kt-tab !px-xs min-w-0"
             data-pulls-filter={key}
             key={key}
-            onClick={() => setFilter(key)}
+            onClick={() => onNavigate(withScope(pathname, search, { filter: key }))}
             type="button"
           >
             {FILTER_WORDS[key]}
@@ -53,7 +58,7 @@ export function ProjectPulls({ client, daemon, project, onNavigate, nowMs }: Pro
       </div>
       {reading.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">
-          Could not refresh ({reading.stale}). This is the last list that was read.
+          Couldn’t refresh ({reading.stale}). This is the last list that was read.
         </p>
       )}
       <ProjectBlock

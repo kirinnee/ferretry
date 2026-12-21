@@ -21,9 +21,17 @@ describe('ferretSyncSources', () => {
         return () => undefined;
       },
     },
+    pinnedAt: async () => new Map(),
+    warn: () => undefined,
+    linkMark: summary => summary,
   });
 
-  test('lists the live summaries and hides an archived stopped one from list and lookup', () => {
+  test('lists the live summaries and hides an archived stopped one from list and lookup', async () => {
+    // the first read asks for the pins; the objects are told once they are in
+    sources.fleet.head('fleet:rows');
+    await Promise.resolve();
+    await Promise.resolve();
+    for (const run of timers.splice(0)) run();
     expect(Object.keys(sources.fleet.snapshot('fleet:rows', 100_000)?.page as object)).toEqual(['live']);
     expect(sources.ferret.head('ferret:live')).toBeDefined();
     expect(sources.ferret.head('ferret:gone')).toBeUndefined();
@@ -33,6 +41,7 @@ describe('ferretSyncSources', () => {
 
   test("the epoch is the clock's reading, and a change is told on its timer", () => {
     expect(sources.fleet.head('fleet:rows')?.epoch).toBe(41);
+    delays.length = 0;
     sources.changed('live');
     expect(delays).toEqual([25]);
     for (const run of timers.splice(0)) run();

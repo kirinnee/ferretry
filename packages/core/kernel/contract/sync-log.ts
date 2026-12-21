@@ -141,6 +141,25 @@ export class VersionedObjects {
     this.#push(held, operations);
   }
 
+  /**
+   * Like {@link refresh}, but every follower is answered with a RESET (the state at a version) and so is every device that
+   * resumes from before it, whether or not the document moved. For a fact a snapshot carries and a patch cannot: that the page
+   * is not the whole state (`more`). It burns one version, so the next record is not the one a follower expects.
+   */
+  resync(id: string): void {
+    const held = this.#objects.get(id);
+    if (held === undefined) return;
+    const next = this.read(id);
+    if (next === undefined) {
+      this.#objects.delete(id);
+      this.#push(held, [{ op: 'remove', path: '' }]);
+      return;
+    }
+    held.document = next;
+    held.seq += 1;
+    this.#push(held, [{ op: 'add', path: '', value: next }]);
+  }
+
   /** Every held id, for an owner that refreshes all of one kind. */
   held(): readonly string[] {
     return [...this.#objects.keys()];

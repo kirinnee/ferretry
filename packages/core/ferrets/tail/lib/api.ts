@@ -55,6 +55,11 @@ export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });
 
 export type HeadWire = { readonly epoch: number; readonly seq: number };
+export const DetachReplySchema = z.object({
+  head: z.object({ epoch: count, seq: count }).nullable(),
+  unread: z.literal(true).optional(),
+});
+export type DetachWire = z.infer<typeof DetachReplySchema>;
 /** What the live stream carries: a committed record of one ferret, or the news that items were skipped. */
 export type LiveWire = { readonly ferretId: string; readonly record: WireRecord } | { readonly lost: true };
 export const LiveSchema = z.union([
@@ -113,7 +118,7 @@ export interface TailsApi extends BusApi {
     };
     readonly 'tails.detach': {
       readonly request: z.infer<typeof FerretOnlySchema>;
-      readonly response: null;
+      readonly response: DetachWire;
       readonly effect: 'none';
     };
     readonly 'tails.resume': { readonly request: null; readonly response: ResumeWire; readonly effect: 'none' };

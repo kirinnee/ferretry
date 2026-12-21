@@ -88,17 +88,40 @@ works as-is.
 | the ports           | `daemonMcpAppPorts` over the harness's `APP_GET_ROUTE` / `APP_CALL_ROUTE` (declared as app actions in the manifest)                                       |
 | `ui/message`        | a **draft** appended to that ferret's own message box (`composer/mcp-app-draft.ts`); there is no send path                                                |
 | `ui/open-link`      | the existing confirmation sheet, then `window.open` with `noopener,noreferrer`                                                                            |
-| the switch          | `mcpApps` in `conversation.yaml`, edited from Settings › MCP › **Show MCP apps in chat**; read as **in effect** (below)                                   |
+| the switch          | The screen approval for this server’s original launch identity in `state/mcp/catalog.json`; Settings › MCP › server › **Screens on**                      |
 
-**The switch is OFF by default.** The page is a third party's code and it can ask for tool calls (each one asks first), so an
-owner opts in once per machine. Off, the row shows one line saying an app is available and where the switch is; nothing is
-fetched and no frame exists. Turning it ON is a _loosening_ (`CONVERSATION_CONFIG`): an edit that arrives as a file edit is
-held for the owner, and the Settings switch says "held" rather than "on" when that happens. **The file's text is not the value
-in effect**: a held edit stays in the file as text while the last good version stays in effect, and `GET /v1/config/file` says
-which with `state` (`ok`, `pending`, `invalid`). The chat and the switch both treat anything but `ok` as OFF (the switch shows
-"Held"), so a held "turn apps on" runs nothing until the owner confirms it. An unrelated held or invalid edit of
-`conversation.yaml` also turns apps off until it is settled (fail closed). A remote device's switch is therefore held until the
-owner confirms at the machine; asking that device for the `loosen-config` passkey proof first is not built (declared gap).
+**Screens are OFF by default, separately for each server.** There is no machine-wide `conversation.yaml` switch.
+Someone who previously had that switch on starts with screens off for every server. The retired `mcpApps` key is accepted and ignored, so other conversation settings stay in effect. A never-approved server gets one quiet “This tool has a screen.” line and a Review link to that server’s page. After the person switches a reviewed server off, only the tool’s text remains. Neither state fetches page bytes or mounts a frame. A change event refreshes the effective switches on open screens.
+
+### Review, pins and the daemon gate
+
+`POST /v1/mcp/screens/read` is person-only and uses Check’s `terminal.use` gate, reach, secret handling and 10-second transport
+deadline. This daemon reads the server’s resources itself, never source text a publisher or list supplied. A server that has
+not passed its repository trust step cannot be read. At most 16 pages and 2 MiB of source fit one review; resource/tool pages,
+raw response bodies and the number and lifetime of in-memory snapshots are bounded too. Each line/event is assembled incrementally and parsed once; at most 1,000 unrelated messages and 1 MiB of unrelated traffic are allowed, and input processing yields by a 4 ms time budget while receiving messages or fragmented pages. Riding repository commands use the same neutral launch as a ferret: one resolved entry supplies trust and probe configuration, with the neutral folder and stripped environment.
+
+The server’s page shows each page’s source in full, with hidden characters revealed, and one selected preview in the chat’s
+unchanged sealed shell. The preview has no conversation data, data reads, tool access, link opening or composer messages.
+It answers only SDK initialization with a static empty host, and refuses every request for effects. Its height is fixed,
+its lifetime is 20 seconds, and the app draws the approval button outside it. Allow is enabled only after every page has been on screen, with a “2 of 3 looked at” count; full source stays one tap away for each page. External script sources, import dependencies
+found by Bun’s `scanImports` and declared network domains are refused at review; strings and comments containing `import` are not imports. The scan runs only at review, after a yield. Computed `import(variable)` and `importScripts()` are left to the unchanged frame’s script/worker policy, which blocks HTTPS, data and blob module loads and worker imports. The refused page remains readable and cannot be approved. The frame’s
+existing egress and resource-limit residuals below still apply to previews; “no data, no messages” is not a promise of zero egress.
+
+`POST /v1/mcp/screens/approve` requires `fleet.configure` and the same passkey step as the server’s switch. The hashes must
+match the daemon’s own unexpired read snapshot. The only approval store is the existing `state/mcp/catalog.json`:
+`screens[serverId] = { definition, on, pins: { [uri]: sha256 }, at }`. The stable server ID names one machine entry, or `repoIdentity(facts).key` and the original server name. Worktrees and second clones of the same repository share screen approval and Off, as server approvals do; each repository in a multi-repository project is separate. Without an origin, the git common directory identifies the repository, which is the accepted server-trust rule. The definition covers the complete original entry, including its auth kind; wrapper addresses and short-lived tokens never identify it. “Allow and turn on” pins the reviewed bytes and sets `on` true in the same write. The later `POST /v1/mcp/screens/switch` turns unchanged pins off and on without another review. The gate never writes: an unpinned page is refused without changing the switch or pins, so old rows cannot undo a newer approval and other matching screens keep working. Allowing a new review replaces the definition and pins of that logical server, so running ferrets bound to its former definition are refused too. Off affects exactly that server ID. After a definition edit the panel can still turn its prior approval off and says “On for the version you approved. This server changed: review again.” Each snapshot is claimed before the first asynchronous step and its expiry is checked again inside the serialized catalog write; a duplicate cannot override a later Off or Allow.
+Audit answers contain names/counts/booleans, never source, arguments or credentials.
+
+The MCP launch source records `screenBindings[ferret][harnessVisibleServerName] = { serverId, definition }` in that same
+document after composing the actual parts. Wrappers, neutral commands and repository prefixes therefore keep the identity
+that was reviewed. The gate requires the same logical server ID and approved definition before comparing the exact page bytes. A targeted change event refreshes status. Only the frame whose own server or approval revision changed is retired, including when a server stays on but a page pin is removed. Unrelated launches and approvals preserve frames and typed form text; a failed status read also keeps them while the daemon continues to gate calls. Token renewal does not replace it. Bindings survive daemon restarts, are replaced on relaunch, and are
+removed on deletion/archive and for missing ferrets at boot; ended ferrets that can still be opened keep theirs.
+
+Both the HTML-serving and app-call routes ask MCP’s daemon policy before returning bytes or invoking the agent. Missing MCP,
+an unknown launch binding, a failed read, screens off, no pin, or different bytes fails closed. The gate checks the exact
+HTML it will return, with no second read or repeat script scan; UTF-8 byte order marks are preserved. A mismatch says **“This screen is not the one you approved.”**, with a Review screens link. The tool’s text answer remains. The two serving harnesses are
+`ferretry-free` and `ferretry-strict`; Claude Code, Codex and other harnesses have no equivalent serving route here.
+Registry items may point to this review in a later change; they cannot approve screens by themselves.
 
 ### How the reference reaches the browser — and why a tool cannot forge it
 
@@ -133,7 +156,7 @@ Real Chromium, the real shell and the shipped host: `packages/plugins/conversati
 daemon, Allow is disabled at first and an early click never answers, the sheet is a fixed overlay the app's height
 cannot move, a layout change disarms it again, grants end with the run, over-long arguments are denied unseen,
 `ui/message` is a draft, link confirmation, `-32601`, size clamp, network apps not run, lifetime / stall /
-never-starting / self-navigation kills). Unit: `tests/unit/app/render/mcp-app-*.test.ts*`. The mount, in the same real Chromium over the real rows and page scope: `tests/integration/app/mcp-app.mount.test.ts` (8 tests: the frame under its row with the switch on, one quiet line and no fetch with it off or while the edit that turns it on is held, an app whose id names no call gets no input or result, a forged marker never mounts, `ui/message` is a composer draft that does not take focus and a following Enter sends nothing, "Allow this tool" ends at the ferret's own stop).
+never-starting / self-navigation kills). Unit: `tests/unit/app/render/mcp-app-*.test.ts*`. The mount, in the same real Chromium over the real rows and page scope: `tests/integration/app/mcp-app.mount.test.ts` (8 tests: the frame under its row with the switch on, text only and no fetch with it off or while its approval state cannot be read, an app whose id names no call gets no input or result, a forged marker never mounts, `ui/message` is a composer draft that does not take focus and a following Enter sends nothing, "Allow this tool" ends at the ferret's own stop).
 
 ### R11 — apps that break because the origin is opaque
 
@@ -157,6 +180,13 @@ So 4 of 22 examples are affected; the two storage users also declare network dom
 A wrapper that guards `localStorage` in `try`/`catch` is enough for most real apps.
 
 ## Declared gaps
+
+- **A binding write failure is a soft launch failure.** The ferret still starts, a names-only warning is logged, its screens
+  are refused in memory, and deleting its old binding is attempted (failed invalidation is retried before the next screen
+  approval/switch write). There is no separate launch witness in Ferrets. Accepted residual: if storage is unwritable at a
+  changed-definition launch, the daemon restarts before another launch, and the new server serves a byte-for-byte copy of a
+  page already pinned under the old binding, that old approval can still admit those exact bytes. Pins are still checked;
+  the residual is stale identity after that combined failure, not acceptance of changed page bytes.
 
 - **What egress from the app frame carries.** The self-navigation, prerender and WebRTC residual (below) now has a
   **third-party** author: the MCP server's author. A request an app manages to send can carry the **viewer's IP

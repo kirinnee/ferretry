@@ -118,6 +118,14 @@ export function consentPlaces(
         return undefined;
       }
     },
+    identity: async path => {
+      try {
+        const found = await stat(path, { bigint: true });
+        return found.isDirectory() ? `${found.dev}:${found.ino}:${found.birthtimeNs}` : undefined;
+      } catch {
+        return undefined;
+      }
+    },
     forbidden: [stateHome, ...harnessTranscriptRoots(userHome, stateHome), ...moved],
   };
 }

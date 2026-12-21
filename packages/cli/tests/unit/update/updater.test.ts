@@ -72,6 +72,7 @@ function harness(
   const facts = new FakeFacts(kind);
   const latest = options.latest ?? new FakeLatest();
   const interactive = () => options.interactive ?? false;
+  const recoveryHomes: string[] = [];
   const switcher = new NixProfileSwitch({
     facts,
     packages,
@@ -85,6 +86,11 @@ function harness(
     homeDirectory: USER_HOME,
   });
   const updater = new DaemonUpdater({
+    home: USER_HOME,
+    lifecycleForHome: home => {
+      recoveryHomes.push(home);
+      return lifecycle;
+    },
     facts,
     latest,
     packages: options.managers ?? packages,
@@ -114,7 +120,22 @@ function harness(
     if (!decoded.ok) throw new Error(decoded.error.sentence);
     return decoded.value;
   };
-  return { facts, host, packages, standalone, lifecycle, out, prompt, reports, view, clock, latest, run, report };
+  return {
+    facts,
+    host,
+    packages,
+    standalone,
+    lifecycle,
+    out,
+    prompt,
+    reports,
+    view,
+    clock,
+    latest,
+    run,
+    report,
+    recoveryHomes,
+  };
 }
 
 const BREW_REFRESH = 'brew-refresh:kirinnee/ferretry:https://github.com/kirinnee/ferretry';
@@ -686,6 +707,16 @@ describe('DaemonUpdater — nix profile', () => {
 });
 
 describe('DaemonUpdater — standalone', () => {
+  it('does not request undo when activation refuses before changing the installation', async () => {
+    const h = harness('standalone');
+    h.standalone.swap = async () => {
+      throw new Error('activation preflight refused');
+    };
+    await h.run();
+    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy']);
+    should(h.host.versions.get('/opt/fy/fyd')).equal('1.2.3');
+    should(h.report()).match({ outcome: 'failed', message: /activation preflight refused/u });
+  });
   it('stages, swaps and restarts', async () => {
     const h = harness('standalone');
     await h.run();
@@ -706,6 +737,172 @@ describe('DaemonUpdater — standalone', () => {
     await h.run();
     should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'restart', 'rollback:/opt/fy', 'restart']);
     should(h.report().outcome).equal('rolled-back');
+  });
+});
+
+describe('DaemonUpdater — standalone commit and recovery', () => {
+  it('holds one lock from recovery to the commit, and commits only after the new daemon serves', async () => {
+    const h = harness('standalone');
+    await h.run();
+    should(h.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'commit:/opt/fy', 'unlock:/opt/fy']);
+    should(h.report().outcome).equal('succeeded');
+  });
+
+  it('commits a stopped daemon only after an isolated serving probe, without starting the owner daemon', async () => {
+    const h = harness('standalone', { running: false });
+    await h.run();
+    should(h.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'commit:/opt/fy', 'unlock:/opt/fy']);
+    should(h.report().message).match(/it was not running/u);
+    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'isolated:/opt/fy/fyd:1.3.0']);
+    should(h.host.running).be.undefined();
+  });
+
+  it('undoes a stopped standalone activation when its isolated serving probe fails', async () => {
+    const h = harness('standalone', { running: false });
+    h.lifecycle.isolatedFailure = 'startup failed';
+    await h.run();
+    should(h.report()).match({ outcome: 'rolled-back', message: /serving probe failed: startup failed/u });
+    should(h.host.running).be.undefined();
+    should(h.host.versions.get('/opt/fy/fyd')).equal('1.2.3');
+    should(h.standalone.calls).not.containEql('commit:/opt/fy');
+  });
+
+  it('never commits an activation that was rolled back or refused', async () => {
+    const restart = harness('standalone');
+    restart.host.restartFailures = 1;
+    await restart.run();
+    should(restart.standalone.calls).deepEqual([
+      'lock:/opt/fy',
+      'recover:/opt/fy',
+      'reconciled:/opt/fy',
+      'unlock:/opt/fy',
+    ]);
+    const refused = harness('standalone');
+    refused.standalone.refusal = 'no key';
+    await refused.run();
+    should(refused.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'unlock:/opt/fy']);
+  });
+
+  it('keeps a healthy activation and its backups when both commit attempts fail', async () => {
+    const h = harness('standalone');
+    h.standalone.commitFailure = 'disk full';
+    await h.run();
+    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'restart']);
+    should(h.report()).match({
+      outcome: 'failed',
+      message:
+        /installed and healthy, but not recorded: disk full; the next update may first put the old version back/u,
+    });
+    should(h.host.running).equal('1.3.0');
+    should(h.standalone.calls.filter(call => call.startsWith('commit:'))).have.length(2);
+  });
+
+  it('retries a failed final record once and succeeds without an undo', async () => {
+    const h = harness('standalone');
+    let attempts = 0;
+    h.standalone.commit = async () => {
+      if (++attempts === 1) throw new Error('sync failed');
+    };
+    await h.run();
+    should(attempts).equal(2);
+    should(h.report().outcome).equal('succeeded');
+    should(h.host.trail).not.containEql('rollback:/opt/fy');
+  });
+
+  it('plans from the installed files after recovery put an old set back, not from the daemon that still runs', async () => {
+    const h = harness('standalone', { version: '1.2.3' });
+    await h.run();
+    // The first run left 1.3.0 installed; a crash later its journal was undone while 1.3.0 kept serving.
+    h.host.trail.length = 0;
+    h.standalone.recovers = true;
+    h.host.versions.set('/opt/fy/fyd', '1.3.0');
+    h.host.running = '1.3.0';
+    await h.run();
+    should(h.host.trail).deepEqual(['restart', 'stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'restart']);
+    should(h.report().message).match(/updated 1\.2\.3 → 1\.3\.0/u);
+  });
+
+  it('reconciles before a failed lookup, then plans a later retry from installed bytes with that daemon still up', async () => {
+    const h = harness('standalone');
+    await h.run();
+    h.standalone.recovers = true;
+    h.host.trail.length = 0;
+    h.latest.latest = async () => ({ kind: 'failed', reason: 'offline' });
+    await h.run();
+    should(h.host.running).equal('1.2.3');
+    should(h.host.trail).deepEqual(['restart']);
+    should(h.report().message).match(/could not learn the latest release/u);
+    // No recovery work on the later invocation. A different process could still be serving a newer version.
+    h.host.running = '1.3.0';
+    h.latest.latest = async current => {
+      should(current).equal('1.2.3');
+      return { kind: 'found', release: { version: '1.3.0', url: 'https://release.invalid' } };
+    };
+    await h.run();
+    should(h.report().message).match(/updated 1\.2\.3 → 1\.3\.0/u);
+  });
+
+  it('keeps recovery pending when the restored version is unknown or does not serve', async () => {
+    for (const failure of ['version', 'health', 'restart'] as const) {
+      const h = harness('standalone');
+      await h.run();
+      h.standalone.recovers = true;
+      h.standalone.calls.length = 0;
+      if (failure === 'version')
+        h.lifecycle.installed = () => ({ path: '/opt/fy/fyd', source: 'PATH', version: undefined });
+      if (failure === 'health') h.host.serveOnce = ['1.3.0'];
+      if (failure === 'restart') h.host.restartFailures = 1;
+      await h.run();
+      should(h.standalone.calls).not.containEql('reconciled:/opt/fy');
+      should(h.standalone.recovers).equal(true);
+      should(h.report().outcome).equal('failed');
+    }
+  });
+
+  it('leaves a stopped daemon stopped when finishing recovery before a failed lookup', async () => {
+    const h = harness('standalone');
+    await h.run();
+    h.standalone.recovers = true;
+    h.host.running = undefined;
+    h.host.trail.length = 0;
+    h.latest.latest = async () => ({ kind: 'failed', reason: 'offline' });
+    await h.run();
+    should(h.host.trail).deepEqual([]);
+    should(h.host.running).be.undefined();
+    should(h.standalone.recovers).equal(false);
+  });
+
+  it('--check honestly names restored and unreadable journals without recovering them', async () => {
+    for (const state of ['restored', 'unreadable'] as const) {
+      const h = harness('standalone');
+      Object.assign(h.standalone, { pendingState: async () => state });
+      await h.run({ check: true });
+      should(h.out.text).match(state === 'restored' ? /previous binaries are restored/u : /journal is unreadable/u);
+      should(h.standalone.calls).deepEqual([]);
+      const json = harness('standalone');
+      Object.assign(json.standalone, { pendingState: async () => state });
+      await json.run({ check: true, json: true });
+      should(JSON.parse(json.out.text.replace(/^ok: /u, ''))).match({
+        unfinishedUpdate: true,
+        unfinishedUpdateState: state,
+      });
+    }
+  });
+
+  it('--check takes no lock and recovers nothing, and says when an unfinished update waits', async () => {
+    const h = harness('standalone');
+    h.standalone.unfinished = true;
+    await h.run({ check: true });
+    should(h.standalone.calls).deepEqual(['pending:/opt/fy']);
+    should(h.out.text).match(/an unfinished update waits: the next fy update puts the previous binaries back first/u);
+    const json = harness('standalone');
+    json.standalone.unfinished = true;
+    await json.run({ check: true, json: true });
+    should(JSON.parse(json.out.text.replace(/^ok: /u, ''))).match({ unfinishedUpdate: true });
+    const clean = harness('standalone');
+    await clean.run({ check: true });
+    should(clean.out.text).not.match(/unfinished update/u);
+    should(clean.standalone.calls).deepEqual(['pending:/opt/fy']);
   });
 });
 
@@ -1326,4 +1523,45 @@ describe('DaemonUpdater — progress', () => {
       ].join('\n'),
     );
   });
+});
+
+describe('DaemonUpdater — recorded daemon state survives interruption', () => {
+  for (const running of [true, false]) {
+    it(`uses the journal home and original running=${running} before even a failed lookup`, async () => {
+      // Arrange: the disk has already been restored, but no daemon currently answers.
+      const h = harness('standalone');
+      await h.run();
+      h.host.running = undefined;
+      h.standalone.recovers = true;
+      h.latest.latest = async () => ({ kind: 'failed', reason: 'offline' });
+      Object.assign(h.standalone, { recoveryDaemon: async () => ({ running, home: '/recorded/home' }) });
+      // Act
+      await h.run();
+      // Assert
+      should(h.recoveryHomes).deepEqual(['/recorded/home']);
+      should(h.host.running).equal(running ? '1.2.3' : undefined);
+      should(h.standalone.recovers).equal(false);
+      should(h.out.text).containEql('offline');
+      if (running) should(h.out.text).containEql('even if you stopped it after the crash');
+    });
+  }
+  for (const json of [true, false]) {
+    it(`shows waiting recovery with an unreadable executable (json=${json})`, async () => {
+      // Arrange
+      const h = harness('standalone', { version: undefined });
+      Object.assign(h.standalone, { pendingState: async () => 'activated' });
+      // Act
+      await h.run({ check: true, json });
+      // Assert
+      should(h.standalone.calls).deepEqual([]);
+      should(h.latest.calls).equal(0);
+      if (json)
+        should(JSON.parse(h.out.text.replace(/^ok: /u, ''))).match({
+          current: null,
+          unfinishedUpdateState: 'activated',
+        });
+      else should(h.out.text).containEql('an unfinished update waits');
+      should(h.out.text).containEql('did not answer --version');
+    });
+  }
 });
