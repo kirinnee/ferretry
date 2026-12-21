@@ -1,22 +1,14 @@
-import { WARDEN_BOOT_RECOVERY } from './contract/boot-recovery.ts';
-import { BoardPort } from '@ferretry/plugin-board/contract';
-import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
-import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
-import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
-import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
-import { VoicePort } from '@ferretry/plugin-voice/contract';
+import { extraRoutes } from './manifest/routes.ts';
+import { needs, uses, state, network } from './manifest/ports.ts';
+import { TurnEnded } from '@ferretry/plugin-conversation/contract';
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import {
   ACTIONS_ROW_SLOT,
   AutoResumeDecide,
   FerretChanged,
   FerretSignal,
   FerretStopIntent,
-  FerretsPort,
 } from '@ferretry/core-ferrets/contract';
-import { GatePort } from '@ferretry/core-gate/contract';
-import { AccountsPort, LoginsPort, UsagePort } from './contract/others.ts';
 import {
   cap,
   WARDEN_CONFIGURED_AUDIT,
@@ -29,15 +21,9 @@ import {
   WardenPort,
   DecisionPort,
   WARDEN_CONFIG,
-  WARDEN_DIALOG_FRAMES,
-  WARDEN_EPISODE_KEY,
   WARDEN_DIALOG_RULES,
   WardenDialogRulesClaude,
   WardenDialogRulesCodex,
-  WARDEN_JEV_CHECKS,
-  WARDEN_REMEMBERED,
-  WARDEN_REPORTS,
-  WARDEN_STATE,
 } from './contract/index.ts';
 
 const warden = cap('use');
@@ -69,29 +55,8 @@ export default definePlugin({
     { word: 'remedy', means: 'what the warden does about it', insteadOf: ['fix (for this)'] },
   ],
 
-  needs: { ferrets: FerretsPort, conversation: ConversationPort, asks: AsksPortV2 },
-  /**
-   * Optional (D2 #19): Usage and Logins give the auto-move its quota facts (with Runtimes' catalog), and Accounts gives
-   * its one owner-hold yes or no (off or silent: a ferret is never moved, because a hold that cannot be checked is a
-   * hold); Board as before; Terminals for the liveness look at each ferret's own pane (off:
-   * `dead_monitor`, `sus_*` and `agent_frozen` do not run), Browsers to close the browsers left under it (off: that
-   * check does not run).
-   * Runtimes and Voice are read by the settings tab only (britnee, optional uses): the runtime list for the
-   * investigation login and model field (off: the model field is a plain text box) and whether the Jev key is set
-   * (off: the key line is hidden). Gate (core, always on) is declared because the app half parses its `GET /v1/grants`
-   * answer with Gate's own schema to know whether `warden.use` is open. None of Terminals, Browsers, Runtimes and Voice uses the Warden, so no cycle.
-   */
-  uses: {
-    usage: UsagePort,
-    logins: LoginsPort,
-    accounts: AccountsPort,
-    board: BoardPort,
-    terminals: TerminalsPort,
-    browsers: BrowsersPort,
-    runtimes: RuntimesPort,
-    voice: VoicePort,
-    gate: GatePort,
-  },
+  needs: { ...needs },
+  uses: { ...uses },
   provides: { warden: WardenPort, decisions: DecisionPort },
 
   actions: {
@@ -202,6 +167,7 @@ export default definePlugin({
         guard: { none: 'names a reference, never a value' },
         naturallyIdempotent: 'names the one reference: naming it again changes nothing',
       }),
+      ...extraRoutes,
     ],
     // `fy warden dialog learn`: teach Ferretry the way out of a screen it does not know (docs/harness-dialogs.md).
     cli: [
@@ -248,15 +214,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [
-      WARDEN_STATE,
-      WARDEN_BOOT_RECOVERY,
-      WARDEN_REPORTS,
-      WARDEN_JEV_CHECKS,
-      WARDEN_REMEMBERED,
-      WARDEN_DIALOG_FRAMES,
-      WARDEN_EPISODE_KEY,
-    ],
+    state: [...state],
     config: [WARDEN_CONFIG, WARDEN_DIALOG_RULES],
     readModels: ['flags', 'verdicts', 'agenda', 'config'],
     publishes: [WardenFlagged, WardenActed, WardenConfigChanged],
@@ -295,5 +253,5 @@ export default definePlugin({
   instructions: [{ id: 'reaching-owner', text: 'instructions/reaching-owner.md', when: { role: 'any' } }],
   doctor: ['warden-sweep'],
   // It reads reports and the Jev guard model over the network; it starts wardens (ferrets) through Ferrets, not a process.
-  permissions: { roots: [], network: ['api.typesafe.ai'], spawn: [], secrets: ['JEV_API_KEY'] },
+  permissions: { roots: [], network: [...network], spawn: [], secrets: ['JEV_API_KEY'] },
 });
