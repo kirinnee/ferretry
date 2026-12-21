@@ -1,0 +1,139 @@
+/**
+ * A TOPIC'S DAEMON, SCRIPTED (Work E16): `GET /v1/topics/:id`, the agendas routes and the answer route over a plain table, each
+ * request recorded. A topic page draws from `runtime.client` and `runtime.connection` only, so the runtime here is exactly that.
+ */
+
+import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
+import type { AgendaOpenRead, AgendaSummaryRead, TopicReadView } from '../../../app/lib/topic-read.ts';
+
+export const summary = (n: number, over: Partial<AgendaSummaryRead> = {}): AgendaSummaryRead => ({
+  id: `A${n}` as AgendaSummaryRead['id'],
+  title: `Agenda ${n}`,
+  state: 'open',
+  waiting: 'owner',
+  action: 'choice',
+  urgency: 1,
+  at: '2026-12-18T10:00:00.000Z',
+  ...over,
+});
+
+export const topicRead = (over: Partial<TopicReadView> = {}): TopicReadView => ({
+  id: 'A1' as TopicReadView['id'],
+  etag: 'e1',
+  state: 'open',
+  topic: {
+    title: 'Ship the topic page',
+    premise: 'The owner reads one topic on one page.',
+    context: 'Work wiring E16.',
+    tabs: [{ id: 'status', title: 'Status', type: 'status', body: 'Building.' }],
+    pinned: [],
+  },
+  agendas: [],
+  updatedAt: '2026-12-18T09:00:00.000Z',
+  ...over,
+});
+
+export const openAgenda = (n: number, over: Partial<AgendaOpenRead> = {}): AgendaOpenRead => ({
+  id: `A${n}` as AgendaOpenRead['id'],
+  etag: `etag-${n}`,
+  agenda: { title: `Agenda ${n}`, premise: 'p', whereWeAre: `Where we are on ${n}.` },
+  action: {
+    type: 'choice',
+    options: [
+      { id: 'yes', label: 'Yes' },
+      { id: 'no', label: 'No' },
+    ],
+    recommended: 'yes',
+    why: 'It is cheaper.',
+  } as AgendaOpenRead['action'],
+  ...over,
+});
+
+export interface TopicWorld {
+  readonly runtime: AgendaRuntime;
+  readonly asked: { readonly route: string; readonly init: Record<string, unknown> | undefined }[];
+  topic: TopicReadView | { status: number };
+  agendas: Record<string, AgendaOpenRead>;
+  closed: { agendas: AgendaSummaryRead[]; next?: string } | { status: number };
+  /** The open agendas past the topic read's first page, by the `before` cursor a page is asked with: its answer, or a status to refuse with. */
+  openPages: Record<string, { agendas: AgendaSummaryRead[]; next?: string } | { status: number }>;
+  /** While set, a page of open agendas waits for it before answering (a read still in flight). */
+  openGate: Promise<void> | undefined;
+  answer: { status: number; message?: string } | undefined;
+  /** Board's ranked decisions for the topic: its answer, or a status to refuse with (a machine with no board is 404). */
+  ranking: unknown;
+  /** Notifies every `asks.v2.changed` listener. */
+  changed: () => void;
+  /** Notifies every `board.changed` listener. */
+  boardChanged: () => void;
+}
+
+export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): TopicWorld => {
+  const heard = new Map<string, Set<() => void>>();
+  const notify = (name: string): void => {
+    for (const listener of heard.get(name) ?? []) listener();
+  };
+  const asked: TopicWorld['asked'] = [];
+  const world = {
+    asked,
+    topic: topicRead(),
+    agendas: {},
+    closed: { agendas: [] },
+    openPages: {},
+    openGate: undefined,
+    answer: undefined,
+    ranking: { status: 404 },
+  } as unknown as TopicWorld;
+  const refuse = (status: number, message = 'refused'): never => {
+    throw Object.assign(new Error(message), { status, code: 'refused' });
+  };
+  const client = {
+    call: async (route: string, init?: { params?: Record<string, string>; query?: Record<string, string> }) => {
+      asked.push({ route, init: init as Record<string, unknown> | undefined });
+      if (route === 'GET /v1/topics/:id') {
+        if ('status' in world.topic) {
+          if (world.topic.status === 0) throw 'the session dropped';
+          return refuse(world.topic.status);
+        }
+        return world.topic;
+      }
+      if (route === 'GET /v1/agendas/:id') {
+        const found = world.agendas[init?.params?.id ?? ''];
+        return found ?? refuse(404);
+      }
+      if (route === 'GET /v1/agendas' && init?.query?.state === 'open') {
+        await world.openGate;
+        const page = world.openPages[init.query.before ?? ''];
+        if (page === undefined) return { agendas: [] };
+        return 'status' in page ? refuse(page.status) : page;
+      }
+      if (route === 'GET /v1/agendas') {
+        if ('status' in world.closed) return refuse(world.closed.status);
+        return world.closed;
+      }
+      if (route === 'GET /v1/board/work/decisions') {
+        const ranking = world.ranking as { status?: number };
+        return typeof ranking.status === 'number' ? refuse(ranking.status) : world.ranking;
+      }
+      if (route === 'POST /v1/agendas/:id/answer') {
+        if (world.answer?.status === 0) throw 'the session dropped';
+        if (world.answer !== undefined) return refuse(world.answer.status, world.answer.message);
+        return { answered: true };
+      }
+      return refuse(404);
+    },
+    subscribe: (event: { readonly name: string }, listener: () => void) => {
+      const set = heard.get(event.name) ?? new Set<() => void>();
+      set.add(listener);
+      heard.set(event.name, set);
+      return () => void set.delete(listener);
+    },
+  };
+  if (options.noSubscribe === true) delete (client as { subscribe?: unknown }).subscribe;
+  Object.assign(world, {
+    runtime: { client, connection: { daemonId: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } },
+    changed: () => notify('asks.v2.changed'),
+    boardChanged: () => notify('board.changed'),
+  });
+  return world;
+};

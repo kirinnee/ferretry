@@ -11,6 +11,7 @@
  */
 
 import type { LaneCategory } from '../../contract/index.ts';
+import { livePrs } from '../../contract/pr-selection.ts';
 import { inDateRange } from './board-model.ts';
 import { groupUnderHuman, type HumanTask, humanScope } from './board-human.ts';
 import { ageLabel } from './board-present.ts';
@@ -90,7 +91,7 @@ export const sectionOf = (task: BoardTaskOf, category: LaneCategory | null): Sum
 };
 
 const mergedAt = (task: BoardTaskOf): string | null => {
-  const merged = task.task.links.prs
+  const merged = livePrs(task.task)
     .filter(pr => pr.state === 'merged' && pr.mergedAt !== null)
     .map(pr => pr.mergedAt ?? '')
     .sort();

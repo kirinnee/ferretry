@@ -13,6 +13,7 @@ import {
   completeOutbox,
   mutate,
   readRows,
+  readTx,
   releaseOutbox,
   settleRequest,
   runTailStep,
@@ -40,6 +41,8 @@ function run(
   switch (request.op) {
     case 'read':
       return readRows(db, request.sql, request.params, request.shape);
+    case 'readTx':
+      return readTx(db, request.steps);
     case 'mutate':
       return mutate(db, request.at, request.mutation);
     case 'claim':
@@ -106,8 +109,8 @@ export function answerRequest(
     if (upgrade?.active === true && request.op !== 'upgrade' && request.op !== 'tail')
       return refuse(request.id, { kind: 'upgrading', percent: upgradeProgress(db, upgrade) });
     const value = run(db, request, upgrade, tail);
-    // A read was measured against its own cap already; everything else is measured here.
-    if (request.op !== 'read') {
+    // A read (and each read of a read transaction) was measured against its own cap already; everything else is measured here.
+    if (request.op !== 'read' && request.op !== 'readTx') {
       const bytes = Buffer.byteLength(JSON.stringify(value) ?? 'null', 'utf8');
       if (bytes > DB_LIMITS.answerCapBytes)
         return refuse(request.id, { kind: 'too-large', bytes, cap: DB_LIMITS.answerCapBytes });

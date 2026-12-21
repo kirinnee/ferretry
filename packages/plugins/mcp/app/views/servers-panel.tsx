@@ -219,7 +219,9 @@ export function McpServersPanel({
                 {shown.has(server.id) ? 'Hide details' : `Show details · ${MCP_TRANSPORT_LABEL[server.transport]}`}
               </button>
               {shown.has(server.id) ? <McpServerDetails server={server} names={runtimeNames} /> : null}
-              {shown.has(server.id) ? <McpScreensPanel client={client} id={server.id} ferretId={ferretId} /> : null}
+              {shown.has(server.id) && server.scope !== 'ferretry' ? (
+                <McpScreensPanel client={client} id={server.id} ferretId={ferretId} />
+              ) : null}
             </li>
           ))}
         </ul>

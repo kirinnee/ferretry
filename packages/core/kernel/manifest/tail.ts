@@ -13,6 +13,12 @@ export interface TailHalfDecl {
    * this plugin alone the read-only `kernel.hosted` port to it. At most one plugin owns a word.
    */
   readonly hosts?: string;
+  /**
+   * The hosted program of ANOTHER plugin whose process this half's `service` runs in (`tails`): the plugin is handed a read-only
+   * `kernel.hosted` peer to it, confined to names starting `<plugin id>.`. Never a word this plugin owns; a word nobody
+   * declares fails the registry generation. Built-in plugins only (an added plugin's manifest has no `tail`).
+   */
+  readonly joins?: string;
   readonly translators?: readonly string[];
   readonly channels?: readonly string[];
   /** The host methods the half may call. Absent: none. */

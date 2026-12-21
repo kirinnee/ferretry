@@ -20,7 +20,7 @@ const CHANGE = {
   profile: 'default',
   installedFrom: {} as never,
   replace: false,
-} as unknown as RegistryInstallChange;
+} satisfies RegistryInstallChange;
 
 interface Options {
   readonly writeItem?: ConfigWriteOutcome;
@@ -54,8 +54,9 @@ function world(options: Options = {}) {
     removeItem: async name => {
       calls.push(`remove ${name}`);
       if (options.removeItem === 'throws') throw new Error('disk gone');
-      items.delete(name);
-      return options.removeItem ?? written;
+      const outcome = options.removeItem ?? written;
+      if (outcome.kind === 'written') items.delete(name);
+      return outcome;
     },
   };
   return { runtime: mcpRegistryRuntime(deps), items, calls };
@@ -73,6 +74,23 @@ const refusal = (promise: Promise<unknown>) =>
   );
 
 describe('what the installer lists of Runtimes', () => {
+  test('reports every enabled destination, refuses unknown use, and binds a replacement to the reviewed destinations', async () => {
+    const w = world({ profileLayers: ['mcp/acme'] });
+    w.items.set('acme', { everywhere: true } as McpItem);
+    expect(await w.runtime.mcpUse?.('acme')).toEqual({ everywhere: true, profiles: ['default'] });
+    expect(await w.runtime.mcpUse?.('missing')).toEqual({ everywhere: false, profiles: [] });
+    const off = world({ noRuntimes: true });
+    off.items.set('acme', {} as McpItem);
+    await expect(off.runtime.mcpUse?.('acme')).rejects.toThrow('cannot tell who has this server on');
+    const change = { ...CHANGE, replace: true, reviewedMcpUse: { everywhere: false, profiles: [] } };
+    await expect(w.runtime.installRegistryItem(change, undefined)).rejects.toThrow('Who has this server on changed');
+    expect(w.calls).toEqual([]);
+    await w.runtime.installRegistryItem(
+      { ...change, reviewedMcpUse: { everywhere: true, profiles: ['default'] } },
+      undefined,
+    );
+    expect(w.calls).toEqual(['write acme']);
+  });
   test('names each runtime by its id and carries its harness as the plugin key, a third included', async () => {
     const w = world({
       runtimeList: [
@@ -105,6 +123,38 @@ describe('what the installer lists of Runtimes', () => {
 });
 
 describe('installing', () => {
+  test('a new public setup is stored switched off, even without Runtimes', async () => {
+    const w = world({ noRuntimes: true });
+    const { profile: _profile, ...base } = CHANGE;
+    await w.runtime.installRegistryItem(
+      { ...base, component: { kind: 'mcp', command: 'npx', args: ['example@1.2.3'] }, storeOnly: true },
+      undefined,
+    );
+    expect(w.items.has('acme')).toBe(true);
+    expect(w.calls).toEqual(['write acme']);
+  });
+  test.each([{ layers: [] as string[] }, { layers: ['mcp/acme'] }])(
+    'a store-only update preserves the existing activation: %j',
+    async ({ layers: profileLayers }) => {
+      const before = [...profileLayers];
+      const w = world({ profileLayers });
+      w.items.set('acme', { command: 'old' } as McpItem);
+      const { profile: _profile, ...base } = CHANGE;
+      await w.runtime.installRegistryItem(
+        { ...base, component: { kind: 'mcp', command: 'new' }, storeOnly: true, replace: true },
+        undefined,
+      );
+      expect(w.calls).toEqual(['write acme']);
+      expect(profileLayers).toEqual(before);
+    },
+  );
+  test('storeOnly plus a profile is refused before any write', async () => {
+    const w = world();
+    const malformed = { ...CHANGE, storeOnly: true } as unknown as RegistryInstallChange;
+    const error = await refusal(w.runtime.installRegistryItem(malformed, undefined));
+    expect(error.code).toBe('registry_not_installable');
+    expect(w.calls).toEqual([]);
+  });
   test('refuses in words, writing nothing, while Runtimes is off', async () => {
     const w = world({ noRuntimes: true });
     const error = await refusal(w.runtime.installRegistryItem(CHANGE, undefined));
@@ -240,6 +290,32 @@ describe('removing', () => {
   }
   const fresh = { claim: () => false, agent: false } as never;
 
+  test('undoes a store-only install with Runtimes off and explains the profile gap', async () => {
+    const w = world({ noRuntimes: true });
+    const { profile: _profile, ...base } = CHANGE;
+    await w.runtime.installRegistryItem({ ...base, storeOnly: true }, undefined);
+    const proposal = await proposed(w);
+    expect(await w.runtime.apply(proposal.id, undefined, fresh)).toEqual({
+      removed: 'acme',
+      notes: ['The server was removed. Runtimes is off, so a profile may still name it.'],
+    });
+    expect(w.items.has('acme')).toBe(false);
+    expect(w.calls).toEqual(['write acme', 'remove acme']);
+  });
+
+  test.each([
+    { kind: 'conflict' } as const,
+    { kind: 'held', etag: 'e', id: 'h', sentences: ['Confirm first.'] } as const,
+  ])('a refused item removal with Runtimes off keeps the item: %#', async outcome => {
+    const w = world({ noRuntimes: true, removeItem: outcome });
+    w.items.set('acme', { command: 'npx' } as McpItem);
+    const proposal = await proposed(w);
+    const error = await refusal(w.runtime.apply(proposal.id, undefined, fresh));
+    expect(error.code).toBe('registry_install_conflict');
+    expect(w.items.has('acme')).toBe(true);
+    expect(w.calls).toEqual(['remove acme']);
+  });
+
   test('takes the layer out of every profile, then the item', async () => {
     const w = world();
     const proposal = await proposed(w);
@@ -272,11 +348,17 @@ describe('removing', () => {
     expect(error.message).toBe('This server changed while it was being installed.');
   });
 
-  test('refuses in words while Runtimes is off', async () => {
-    const w = world({ noRuntimes: true });
+  test('removes with Runtimes off and leaves its unavailable profile choices alone', async () => {
+    const profileLayers = ['mcp/acme'];
+    const w = world({ noRuntimes: true, profileLayers });
+    w.items.set('acme', { command: 'npx' } as McpItem);
     const proposal = await proposed(w);
-    const error = await refusal(w.runtime.apply(proposal.id, undefined, fresh));
-    expect(error.code).toBe('registry_target_unknown');
-    expect(w.calls).toEqual([]);
+    expect(await w.runtime.apply(proposal.id, undefined, fresh)).toEqual({
+      removed: 'acme',
+      notes: ['The server was removed. Runtimes is off, so a profile may still name it.'],
+    });
+    expect(w.items.has('acme')).toBe(false);
+    expect(profileLayers).toEqual(['mcp/acme']);
+    expect(w.calls).toEqual(['remove acme']);
   });
 });

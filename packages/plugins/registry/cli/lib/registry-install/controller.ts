@@ -123,7 +123,7 @@ export class RegistryInstallController {
       this.deps.out.success(
         options.json === true
           ? JSON.stringify(removed, null, 2)
-          : `Removed ${removed.provenance.name} from ${removed.destination}.`,
+          : [`Removed ${removed.provenance.name} from ${removed.destination}.`, ...(removed.notes ?? [])].join('\n'),
       );
     });
   }

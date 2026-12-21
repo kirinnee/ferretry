@@ -85,6 +85,36 @@ describe('the boot reads only the ferrets that are live', () => {
     expect(roster.incomplete).toBe(false);
   });
 
+  test('the conversation-leases folder beside the ferret folders is not a ferret: the roster stays complete', async () => {
+    const { port, reads } = disk([record('live', { state: 'working' })]);
+    const listed = { ...port, list: async () => ['conversation-leases', 'live'] } as typeof port;
+    const roster = await loadRoster({
+      state: listed,
+      registry: new FerretRegistry(),
+      store: storeOf([]),
+      attach: () => undefined,
+      hold: () => undefined,
+      log,
+    });
+    expect(reads).toEqual(['live']);
+    expect(roster.incomplete).toBe(false);
+    expect(roster.seen.has('conversation-leases')).toBe(false);
+  });
+
+  test('a real ferret folder with no record still marks the roster incomplete', async () => {
+    const { port } = disk([record('live', { state: 'working' })]);
+    const listed = { ...port, list: async () => ['gone', 'live'] } as typeof port;
+    const roster = await loadRoster({
+      state: listed,
+      registry: new FerretRegistry(),
+      store: storeOf([]),
+      attach: () => undefined,
+      hold: () => undefined,
+      log,
+    });
+    expect(roster.incomplete).toBe(true);
+  });
+
   test('a store still building a table for this release is waited for: the archived ferrets stay archived and are not read', async () => {
     const { port, reads } = disk([record('live', { state: 'working' }), record('old-1')]);
     const registry = new FerretRegistry();

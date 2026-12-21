@@ -44,3 +44,15 @@ export const ReplyDraftsHook = defineHook('ferrets.reply-drafts', {
   value: z.custom<ReplyDraftSource>(),
   takers: ['streaming'],
 });
+
+/**
+ * Whether the Live replies plugin switch is applied right now: its entry in the kernel's plugin inventory, on. No entry
+ * (the plugin is not compiled in, or simple mode turned it off) is off. Runtimes' catalogue, Codex's draft provider and
+ * every harness that launches a protocol route read the switch through this ONE function, so a launch and the Replies view
+ * can never disagree about it.
+ */
+export function liveRepliesOn(kernel: {
+  readonly plugins: { inventory(): readonly { readonly id: string; readonly on: boolean }[] };
+}): boolean {
+  return kernel.plugins.inventory().some(plugin => plugin.id === REPLY_DRAFTS_KEY && plugin.on);
+}

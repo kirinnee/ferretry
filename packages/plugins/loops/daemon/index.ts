@@ -1,8 +1,14 @@
-import { type FerretId } from '@ferretry/core-ferrets/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
-import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE } from '../contract/index.ts';
+import {
+  LOOP_CEILING_CONFIG,
+  LOOP_PROJECTS_CONFIG,
+  LOOPS_CONFIG,
+  LOOPS_STORE,
+  LoopsWatchStartedV1,
+} from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { createLoopsApi } from './lib/api.ts';
 import { Authority } from './lib/authority.ts';
@@ -21,6 +27,7 @@ import { roundRolesSource } from './lib/rounds/round-roles-source.ts';
 import { workDispatchTaker } from './lib/rounds/work-dispatch-taker.ts';
 import { roundRoutes } from './routes-rounds.ts';
 import { roundRunRoutes } from './routes-round-runs.ts';
+import { detailRoutes } from './routes-detail.ts';
 import { watchRoutes } from './routes-watch.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
 
@@ -88,8 +95,20 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         );
       });
 
+      const watches = buildWatches({
+        kernel,
+        db: lazyDb(opening),
+        ferrets: needs.ferrets,
+        conversation: () => uses.conversation.current(),
+        placement: () => uses.placement.current(),
+        started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
+        decisions: () => uses.decisions.current(),
+        board: () => uses.board.current(),
+      });
+
       // E10: the round runner. A plugin that is off answers its port with a throw, so a tick leaves a run where it is.
       const runner = buildRounds({
+        watch: watches.service,
         kernel,
         db,
         store,
@@ -104,17 +123,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         runtimes: () => uses.runtimes.current(),
       });
 
-      const watches = buildWatches({
-        kernel,
-        db: lazyDb(opening),
-        ferrets: needs.ferrets,
-        conversation: () => uses.conversation.current(),
-        placement: () => uses.placement.current(),
-        decisions: () => uses.decisions.current(),
-        board: () => uses.board.current(),
-      });
-
-      const api = createLoopsApi(service, store, nowMs);
+      const api = createLoopsApi(service, store, nowMs, runner.judged);
       return {
         routes: {
           ...loopRoutes({
@@ -125,6 +134,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           }),
           ...roundRoutes(roundsService),
           ...roundRunRoutes(runner.service),
+          ...detailRoutes(runner.detail),
           ...watchRoutes(watches.service),
         },
         provides: { loops: api },
@@ -139,6 +149,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
               }),
             },
           ],
+          // What still runs on a topic, from Loops' side: the tasks whose watch is active (Asks reads it before archiving a topic).
+          'topic.activity:loops': { active: watches.active },
         },
         beforeListen: async () => {
           await opening;

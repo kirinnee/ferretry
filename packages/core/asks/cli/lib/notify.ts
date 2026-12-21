@@ -1,3 +1,4 @@
+import { clipText } from '../../contract/v2/text.ts';
 import { z } from 'zod';
 
 /** The most a summary or title may carry, and the most a body may (today's agenda limits). */
@@ -45,9 +46,9 @@ function text(value: string | undefined): string | undefined {
 /** The start of `line` that fits `limit`, cut at a word where one exists, with an ellipsis when cut. */
 function clip(line: string, limit: number): string {
   if (line.length <= limit) return line;
-  const cut = line.slice(0, limit - 1);
+  const cut = clipText(line, limit - 1);
   const space = cut.lastIndexOf(' ');
-  return `${(space > limit / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+  return `${(space > limit / 2 ? clipText(cut, space) : cut).trimEnd()}…`;
 }
 
 /**

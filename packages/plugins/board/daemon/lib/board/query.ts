@@ -8,42 +8,21 @@
  */
 import {
   type BoardCounts,
-  type BoardPrStateFilter,
   type BoardQuery,
   type TaskView,
   isInBoardState,
   type LaneCategory,
-  type PrLink,
   waitsOnWorld,
 } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
 import { taskVisibility } from './visibility.ts';
+import { livePrs, matchesPrState } from '../../../contract/pr-selection.ts';
 
 /** A view with the category of its lane; `undefined` when its board has no lanes this build knows. */
 export interface ScopedView {
   readonly view: TaskView;
   readonly category: LaneCategory | undefined;
 }
-
-const unmerged = (pr: PrLink): boolean => pr.state === 'open' || pr.state === 'unknown';
-
-/** Whether a task's PRs match a PR-state filter. `unknown` (never polled yet) reads as open. */
-export const matchesPrState = (filter: BoardPrStateFilter, prs: readonly PrLink[]): boolean => {
-  switch (filter) {
-    case 'none':
-      return prs.length === 0;
-    case 'draft':
-      return prs.some(pr => pr.draft && unmerged(pr));
-    case 'open':
-      return prs.some(pr => !pr.draft && unmerged(pr));
-    case 'ci_red':
-      return prs.some(pr => pr.checks === 'failing' && unmerged(pr));
-    case 'merged':
-      return prs.some(pr => pr.state === 'merged' && pr.releasedIn === null);
-    case 'released':
-      return prs.some(pr => pr.releasedIn !== null);
-  }
-};
 
 /** Whether a task is in a state filter. A task on a board with no known lanes is open unless dropped. */
 const inState = (query: Pick<BoardQuery, 'state'>, scoped: ScopedView): boolean =>
@@ -79,7 +58,7 @@ export const inScope = (query: BoardQuery, scoped: ScopedView): boolean => {
 export const passesFilters = (query: BoardQuery, scoped: ScopedView): boolean =>
   inState(query, scoped) &&
   (query.activity === undefined || matchesActivity(query.activity, scoped)) &&
-  (query.prState === undefined || matchesPrState(query.prState, scoped.view.links.prs));
+  (query.prState === undefined || matchesPrState(query.prState, livePrs(scoped.view)));
 
 /** Whether a task is on the default board (state `open`): neither dropped nor in a closed lane; no known lanes reads open. */
 export const isOpenOnBoard = (category: LaneCategory | undefined, dropped: boolean): boolean =>

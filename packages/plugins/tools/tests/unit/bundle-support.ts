@@ -11,6 +11,7 @@ export const bundle = () => ({
 export const part = (payload = bundle()): RegistryPart => ({ id: 'tools', kind: 'tool', name: 'Cloud tools', payload });
 export const bindings = { AWS_SSO_START_URL: 'WORK_START', AWS_PROFILE: 'WORK_PROFILE' };
 const provenance = {
+  source: 'registry' as const,
   publisher: `fy_daemon_${'A'.repeat(43)}`,
   publisherName: 'Publisher',
   registryId: `cat_${'B'.repeat(22)}`,
