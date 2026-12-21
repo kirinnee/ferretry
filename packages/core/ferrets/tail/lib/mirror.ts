@@ -945,6 +945,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         ? {
             head: parsed.data.head,
             attachment: parsed.data.attachment,
+            generation: parsed.data.generation,
             ...(parsed.data.source === undefined ? {} : { source: parsed.data.source }),
           }
         : undefined;

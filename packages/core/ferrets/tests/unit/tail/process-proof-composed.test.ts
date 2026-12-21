@@ -78,7 +78,7 @@ test('a replacement inside a bracket (P1 before, P2 after) proves neither side',
   let reads = 0;
   const flipping = createProcessSpans({
     identify: async () => (reads++ % 2 === 0 ? 'P1' : 'P2'),
-    fence: async () => ({ head: { epoch: 1, seq: 1 }, source: 'aaaaaaaaaaaaaaaa', attachment: 'A1' }),
+    fence: async () => ({ head: { epoch: 1, seq: 1 }, source: 'aaaaaaaaaaaaaaaa', attachment: 'A1', generation: 0 }),
   });
   expect(await flipping.observe('oak')).toBe(false);
   expect(
@@ -158,4 +158,32 @@ test('two transcripts interleaved: a row is only ever inside the span of its own
   await w.spans.observe('oak');
   expect(w.writers()).toMatchObject({ f1: 'P1', o1: 'P1', f2: undefined, f3: 'P1' });
   await w.done();
+});
+
+test('a file that went away and came back at one path (A -> B -> A) is another generation: a row of its second reading is never inside the first P2 span', async () => {
+  // The reviewer's repro over the real Tail host: no attach, both fences name source A and one attachment.
+  const files = memoryFiles({ sourced: true });
+  const rig = tailRig({ files, translators: () => placingTranslator }); // real watch: a write wakes the tap
+  files.append(FILE, line('p1-row')); // object 1 = A
+  const connection = await rig.connect();
+  const mirror = createTailMirror({ clock: rig.time, newId: nextId });
+  await mirror.link(connection.peer);
+  await mirror.attach('oak', 'fake', FILE);
+  await settle();
+  const leave = mirror.view('oak')?.subscribe(() => {});
+  const spans = createProcessSpans({ identify: async () => 'P2', fence: ferret => mirror.fence(ferret) });
+  expect(await spans.observe('oak')).toBe(true); // P2's first fence: A, one row read
+  files.replace(FILE, line('b-row')); // B: another file at the path, read by a wake (no fence, no attach)
+  await settle();
+  files.restore(FILE, line('p1-row') + line('late-a-row'), 1); // A again, with a row nobody had read
+  await settle();
+  expect(await spans.observe('oak')).toBe(true); // P2's second fence: A again, the same attachment
+  const writers = Object.fromEntries(
+    (mirror.view('oak')?.all() ?? []).map(row => [row.recordId, spans.processOf('oak', row)]),
+  );
+  expect(writers['late-a-row']).toBeUndefined();
+  expect(writers['b-row']).toBeUndefined();
+  leave?.();
+  mirror.unlink();
+  await rig.host.stop();
 });

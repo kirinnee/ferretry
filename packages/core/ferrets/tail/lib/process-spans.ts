@@ -11,8 +11,9 @@
  * written before the fence, every row above it after. When the identity read before A and the identity read after B are the SAME
  * process (handle, pid and start time: a replaced process never comes back), that process ran, alone, through the whole of
  * (A, B], so each transcript row with a version in it was written by it. A span is also BOUND to what was read: both fences must name
- * the same ATTACHMENT (the host starts another at every attach) and the same proved SOURCE (the 16 hex of the file the fence read
- * to its end), and only a row whose own `source.identity` is that source is in it. A fence that has no proved source, or an attach or
+ * the same ATTACHMENT (the host starts another at every attach), the same proved SOURCE (the 16 hex of the file the fence read
+ * to its end) and the same SOURCE GENERATION (the host's tap counts every change of the file it follows, a file that went away and
+ * came back at one path included, and a saved offset whose preceding bytes no longer match), and only a row whose own `source.identity` is that source is in it. A fence that has no proved source, or an attach or
  * a switch of file between the two fences, closes the span: history imported from another file at higher versions (a later attach of
  * a transcript nobody had read) is never inside an earlier span, and proof reopens only with fresh fences after the change. Rows at or below the first fence, rows above the last, and
  * any span where an identity could not be read or differed, are NOT attributed: `undefined` means "not proved", never "no process".
@@ -34,6 +35,12 @@ export interface FenceAnswer {
   readonly source?: string;
   /** Which attachment of the ferret the fence was taken on: two fences with the same value saw no attach in between. */
   readonly attachment: string;
+  /**
+   * The SOURCE GENERATION of the followed file at the fence: it changes on EVERY change of what the tap follows that it observes
+   * (another file at the path, a switch A -> B -> A at one path, a file written over or truncated), so two fences with the same
+   * value saw one uninterrupted reading of one file, and anything ingested between them was ingested from it.
+   */
+  readonly generation: number;
 }
 
 export interface ProcessSpansDeps {
@@ -60,6 +67,7 @@ export interface ProcessSpans {
 interface Span {
   readonly source: string;
   readonly attachment: string;
+  readonly generation: number;
   readonly process: string;
   readonly epoch: number;
   readonly after: number;
@@ -70,6 +78,7 @@ interface Span {
 interface Open {
   readonly source: string;
   readonly attachment: string;
+  readonly generation: number;
   readonly process: string;
   /** The fence's head; `null` when the log was still empty (every row of the next epoch the log reports is after it). */
   readonly at: TailVersion | null;
@@ -100,9 +109,11 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
     through: TailVersion,
     source: string,
     attachment: string,
+    generation: number,
   ): void => {
-    // Another file or another attachment between the two fences: what was imported in between is nobody's to claim.
-    if (open.source !== source || open.attachment !== attachment) return;
+    // Another file, another attachment or another generation of the source between the two fences: what was imported in between
+    // (history of a file that came back, a rewritten file read again) is nobody's to claim.
+    if (open.source !== source || open.attachment !== attachment || open.generation !== generation) return;
     // A rebuilt log makes every earlier version mean something else: nothing carries over, the new epoch starts again from this fence.
     if (open.at !== null && open.at.epoch !== through.epoch) {
       lane.spans = [];
@@ -115,13 +126,14 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
       last?.process === process &&
       last.source === source &&
       last.attachment === attachment &&
+      last.generation === generation &&
       last.epoch === through.epoch &&
       last.through === after
     ) {
       lane.spans[lane.spans.length - 1] = { ...last, through: through.seq };
       return;
     }
-    lane.spans.push({ process, source, attachment, epoch: through.epoch, after, through: through.seq });
+    lane.spans.push({ process, source, attachment, generation, epoch: through.epoch, after, through: through.seq });
     if (lane.spans.length > MAX_SPANS) lane.spans.splice(0, lane.spans.length - MAX_SPANS);
   };
 
@@ -151,7 +163,7 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
       lane.open = undefined;
       return false;
     }
-    const { source, attachment } = fenced;
+    const { source, attachment, generation } = fenced;
     if (source === undefined) {
       // The head is real but not bound to a file the rows can name: nothing may start or end at it.
       lane.open = undefined;
@@ -159,11 +171,15 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
     }
     const open = lane.open;
     if (open !== undefined && open.process === before && fenced.head !== null)
-      confirm(lane, open, before, fenced.head, source, attachment);
+      confirm(lane, open, before, fenced.head, source, attachment, generation);
     // Whatever was open is now confirmed, or could not be: the next span starts at this fence for this process.
     const stillOpen =
-      fenced.head === null && open?.process === before && open.source === source && open.attachment === attachment;
-    lane.open = stillOpen ? open : { process: before, source, attachment, at: fenced.head };
+      fenced.head === null &&
+      open?.process === before &&
+      open.source === source &&
+      open.attachment === attachment &&
+      open.generation === generation;
+    lane.open = stillOpen ? open : { process: before, source, attachment, generation, at: fenced.head };
     return true;
   };
 

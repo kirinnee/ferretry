@@ -129,6 +129,8 @@ export const FenceReplySchema = z.object({
   source: z.string().regex(RECORD_IDENTITY).optional(),
   /** Names the ATTACHMENT the fence was taken on: every attach (a new file, a new translator, a re-attach) is another one, so two fences with the same value saw one uninterrupted attachment. */
   attachment: z.string().min(1).max(200),
+  /** The source generation of the followed file: it moves on every change of what the tap follows (a switch at one path A -> B -> A, a file rewritten in place), so two fences with the same value read one uninterrupted file. */
+  generation: count,
 });
 export type FenceWire = z.infer<typeof FenceReplySchema>;
 /** What the live stream carries: a committed record of one ferret, or the news that items were skipped. */

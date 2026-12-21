@@ -81,6 +81,8 @@ export interface MemoryFiles extends TranscriptFiles {
   replace(file: string, text: string): void;
   /** The same file, written over: its contents change and it is still the same object. */
   truncate(file: string, text: string): void;
+  /** The file at this path becomes the object with this number again (a switch A -> B -> A at one path): same birth, so the same source. */
+  restore(file: string, text: string, object: number): void;
   remove(file: string): void;
   readonly reads: { file: string; from: number; max: number }[];
   /** The next read answers this instead of the file. */
@@ -119,6 +121,11 @@ export function memoryFiles(options: { readonly sourced?: boolean } = {}): Memor
       wake(file);
     },
     truncate: (file, text) => {
+      content.set(file, new TextEncoder().encode(text));
+      wake(file);
+    },
+    restore: (file, text, object) => {
+      objects.set(file, object);
       content.set(file, new TextEncoder().encode(text));
       wake(file);
     },

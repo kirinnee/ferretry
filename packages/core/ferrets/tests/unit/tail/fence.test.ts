@@ -141,3 +141,62 @@ test('a file with no proved source is fenced without a source (nothing can be bo
   expect(answer.value).not.toHaveProperty('source');
   expect(answer.value).toHaveProperty('attachment');
 });
+
+test('a file truncated and written over in place, regrown to the saved offset, is not certified: its new rows are read and the generation moves', async () => {
+  const { files, rig: host } = rig();
+  files.append(FILE, line('one'));
+  await call(host.host, 'tails.attach', attach);
+  await settle();
+  const first = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as {
+    value: { generation: number };
+  };
+  files.truncate(FILE, line('two')); // the same file by identity, other bytes, the same length as before
+  const answer = await call(host.host, 'tails.fence', { ferretId: 'oak' });
+  const during = ids(host);
+  const next = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as {
+    ok: boolean;
+    value: { source: string; generation: number };
+  };
+  await host.host.stop();
+  // The drain that found the rebuilt file proves nothing: no head, no source.
+  expect(answer.ok).toBe(false);
+  // Its contents were read again, from the start.
+  expect(during).toContain('two');
+  expect(next.ok).toBe(true);
+  expect(next.value.source).toBe(SOURCE);
+  expect(next.value.generation).toBeGreaterThan(first.value.generation);
+});
+
+test('a detach after the same rewrite reports the read as unread and names no source', async () => {
+  const { files, rig: host } = rig();
+  files.append(FILE, line('one'));
+  await call(host.host, 'tails.attach', attach);
+  await settle();
+  files.truncate(FILE, line('two'));
+  const answer = await call(host.host, 'tails.detach', { ferretId: 'oak' });
+  await host.host.stop();
+  expect(answer).toMatchObject({ ok: true, value: { unread: true } });
+  expect(JSON.stringify(answer)).not.toContain('"source"');
+});
+
+test('a file switched away and back at one path (A -> B -> A) moves the generation at the next fence, with no attach', async () => {
+  const files = memoryFiles({ sourced: true });
+  const host = tailRig({ files, translators: () => placingTranslator });
+  files.append(FILE, line('a-row'));
+  await call(host.host, 'tails.attach', attach);
+  await settle();
+  const first = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as {
+    value: { generation: number; attachment: string };
+  };
+  files.replace(FILE, line('b-row'));
+  await settle();
+  files.restore(FILE, line('a-row') + line('a-late'), 1);
+  await settle();
+  const second = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as {
+    value: { generation: number; attachment: string; source: string };
+  };
+  await host.host.stop();
+  expect(second.value.attachment).toBe(first.value.attachment);
+  expect(second.value.source).toBe(SOURCE);
+  expect(second.value.generation).toBeGreaterThanOrEqual(first.value.generation + 2);
+});

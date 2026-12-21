@@ -431,10 +431,14 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     if (!(await tail.tap.drain()) || tails.get(ferret) !== tail || stopped) return refused('fence-incomplete');
     // Taken at once: it is the file THIS drain read through its end, and it is what the rows below the head came from.
     const source = tail.tap.drainedSource?.();
+    const generation = tail.tap.generation?.() ?? 0;
     await tail.runtime.flush();
     const head = await sync.head(ferret);
-    // An attach that came in meanwhile (the lane serializes them, so this is a guard) makes the pair unprovable.
-    if (attachments.get(ferret) !== attachment) return refused('fence-incomplete');
+    // An attach that came in meanwhile (the lane serializes them, so this is a guard) makes the pair unprovable. So does a change
+    // of the followed file after the drain (a wake read B, or the same path's first file back): rows of another generation are in the
+    // head, and the generation said here would be a claim about rows it did not read.
+    if (attachments.get(ferret) !== attachment || (tail.tap.generation?.() ?? 0) !== generation)
+      return refused('fence-incomplete');
     return head.ok
       ? {
           ok: true,
@@ -442,6 +446,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
             head: recordHead(head.value),
             ...(source === undefined ? {} : { source }),
             attachment: `${deps.boot}:${attachment}`,
+            generation,
           },
         }
       : refused('log-unreadable');

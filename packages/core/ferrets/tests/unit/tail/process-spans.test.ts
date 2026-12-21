@@ -10,7 +10,7 @@ type Head = { epoch: number; seq: number } | null;
 const SRC = 'aaaaaaaaaaaaaaaa';
 const OTHER_SRC = 'bbbbbbbbbbbbbbbb';
 /** A fence on a named source and attachment (`source: null`: the host could not prove which file it read); a bare head is source SRC on attachment A1. */
-type Scripted = { at: Head; source?: string | null; attachment?: string };
+type Scripted = { at: Head; source?: string | null; attachment?: string; generation?: number };
 
 /** A scripted world: `ids` is what `identify` answers in order (the last one repeats), `heads` what each fence answers. */
 function world(ids: (string | undefined)[], heads: (Head | Scripted | 'refused')[]) {
@@ -31,6 +31,7 @@ function world(ids: (string | undefined)[], heads: (Head | Scripted | 'refused')
       return {
         head: scripted.at,
         attachment: scripted.attachment ?? 'A1',
+        generation: scripted.generation ?? 0,
         ...(source === undefined ? {} : { source }),
       };
     },
@@ -214,11 +215,19 @@ test('random worlds: whatever a process wrote is attributed to that process or t
     let generation = 0;
     let source = SRC;
     let attachment = 0;
+    let sourceGeneration = 0;
     const rows: { writer: string; source: string }[] = [];
     // Time passes between the reads of ONE bracket too: rows land, the process is replaced and the file is switched at any moment.
     const tick = (): void => {
       if (next(3) === 0) rows.push({ writer: runner, source });
       if (next(7) === 0) runner = `P${++generation}`;
+      // The SAME file path read again after another one (A -> B -> A) or after being written over: the generation moves and the file's
+      // contents are ingested again as history, at higher versions, inside whatever span was open before it.
+      if (next(11) === 0) {
+        sourceGeneration += 1 + next(2);
+        for (let n = 0; n <= next(3); n += 1) rows.push({ writer: `R${seed}-${rows.length}`, source });
+        importedHistory += 1;
+      }
       if (next(9) === 0) {
         attachment += 1;
         if (next(2) === 0) source = next(3) === 0 ? SRC : next(2) === 0 ? OTHER_SRC : 'cccccccccccccccc';
@@ -241,6 +250,7 @@ test('random worlds: whatever a process wrote is attributed to that process or t
               head: rows.length === 0 ? null : { epoch: 1, seq: rows.length },
               ...(next(10) === 0 ? {} : { source }),
               attachment: `A${attachment}`,
+              generation: sourceGeneration,
             };
       },
     });
@@ -372,4 +382,43 @@ test('forget drops a ferret that is gone', async () => {
   await w.spans.observe('oak');
   w.spans.forget('oak');
   expect(w.spans.processOf('oak', row(5))).toBeUndefined();
+});
+
+test('the same source read again after another file at one path (A -> B -> A) is another generation: no span crosses it', async () => {
+  // The reviewer's repro: both P2 fences name source A and one attachment; the tap read B and then A again in between, and A's
+  // contents were ingested again at higher versions. The generation told them apart.
+  const w = world(
+    ['P2'],
+    [
+      { at: { epoch: 1, seq: 1 }, source: SRC, generation: 1 },
+      { at: { epoch: 1, seq: 4 }, source: SRC, generation: 3 }, // A -> B -> A: (1,4] holds a reimport
+      { at: { epoch: 1, seq: 7 }, source: SRC, generation: 3 },
+    ],
+  );
+  await w.spans.observe('oak');
+  await w.spans.observe('oak');
+  expect([2, 3, 4].map(seq => w.spans.processOf('oak', row(seq)))).toEqual([undefined, undefined, undefined]);
+  await w.spans.observe('oak');
+  expect([4, 5, 7, 8].map(seq => w.spans.processOf('oak', row(seq)))).toEqual([undefined, 'P2', 'P2', undefined]);
+});
+
+test('a file written over in place is another generation too, and adjacent spans of different generations are not merged', async () => {
+  const w = world(
+    ['P'],
+    [
+      { at: { epoch: 1, seq: 1 }, generation: 5 },
+      { at: { epoch: 1, seq: 3 }, generation: 5 }, // (1,3] P
+      { at: { epoch: 1, seq: 6 }, generation: 6 }, // rebuilt: closes, opens
+      { at: { epoch: 1, seq: 9 }, generation: 6 }, // (6,9] P
+    ],
+  );
+  for (let n = 0; n < 4; n += 1) await w.spans.observe('oak');
+  expect([2, 3, 4, 6, 7, 9].map(seq => w.spans.processOf('oak', row(seq)))).toEqual([
+    'P',
+    'P',
+    undefined,
+    undefined,
+    'P',
+    'P',
+  ]);
 });
