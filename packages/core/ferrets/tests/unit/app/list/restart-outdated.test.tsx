@@ -66,10 +66,11 @@ interface Posted {
 const draw = async (
   restart: (() => Promise<RestartResult> | RestartResult) | undefined,
   posted: Posted[] = [],
+  ferrets: readonly FerretSummary[] = FERRETS,
 ): Promise<HTMLElement> => {
   deviceControls().setDeviceControls({ sessionsMode: 'all' });
   window.history.pushState(null, '', '/d/alpha/ferrets');
-  const daemon = listDaemon(FERRETS);
+  const daemon = listDaemon(ferrets);
   const base = daemon.client.call;
   (daemon.client as { call: unknown }).call = async (route: string, init?: { body?: unknown }) => {
     if (route === 'POST /v1/restarts') {
@@ -117,6 +118,22 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
     expect(button.getAttribute('aria-label')).toContain('2 outdated');
     await click(button, 'the options button');
     expect(menuItem()?.textContent).toContain('Restart outdated (2)');
+  });
+
+  it('reads "99+" past 99, flush to the top edge so the dots stay clear, the full count in its accessible name', async () => {
+    const many = Array.from({ length: 101 }, (_, at) =>
+      summary(`m-${at}`, {
+        name: `n${at}`,
+        title: `Many ${at}`,
+        mode: 'auto',
+        state: 'idle',
+        outdated: { sections: ['tools'] },
+      }),
+    );
+    const root = await draw(undefined, [], many);
+    const button = must(options(root), 'the list options button');
+    expect(button.querySelector('[data-sbar-options-badge]')?.textContent).toBe('99+');
+    expect(button.getAttribute('aria-label')).toContain('101 outdated');
   });
 
   it('S-0320 presses once with scope outdated; idle ones restart now and busy ones queue, said in a line, and the marks follow', async () => {
