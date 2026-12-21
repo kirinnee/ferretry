@@ -78,7 +78,7 @@ test('a replacement inside a bracket (P1 before, P2 after) proves neither side',
   let reads = 0;
   const flipping = createProcessSpans({
     identify: async () => (reads++ % 2 === 0 ? 'P1' : 'P2'),
-    fence: async () => ({ head: { epoch: 1, seq: 1 } }),
+    fence: async () => ({ head: { epoch: 1, seq: 1 }, source: 'aaaaaaaaaaaaaaaa', attachment: 'A1' }),
   });
   expect(await flipping.observe('oak')).toBe(false);
   expect(

@@ -39,7 +39,7 @@ test('the fence answers the head after reading rows the file had written but nob
   expect(during).toEqual(['one', 'two']);
   expect(next).toMatchObject({ ok: true, value: { head: { epoch: 1, seq: 3 }, source: SOURCE } });
   // One attachment throughout: both fences name the same one, and it is never a path.
-  expect((answer as FenceResult).value.attachment).toBe((next as FenceResult).value.attachment);
+  expect((answer as unknown as FenceResult).value.attachment).toBe((next as unknown as FenceResult).value.attachment);
   expect(JSON.stringify(answer)).not.toContain(FILE);
 });
 
