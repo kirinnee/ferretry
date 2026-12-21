@@ -483,3 +483,40 @@ Ferretry's own tools server (`fy mcp serve`, registered under the name `ferretry
   words arrive as normal prompts, never through the channel.
 - **Measured** (Claude Code 2.1.317, a personal Max login): an idle session takes a message in about 15 ms and starts a
   turn; a busy one takes it at the next tool boundary, in order, none lost.
+
+## Claude startup screens: Ferretry owns every one it causes
+
+**The rule.** A screen Claude Code draws because of something Ferretry did is Ferretry's to answer, never a person's tap and never
+a key pressed for a notice a setting can prevent. A new one gets a **fixture** of its exact text and a **launch-time setting**
+(or, when no setting exists, a daemon answer of that exact screen through the runner's guarded write). A person typing in the
+pane, or a screen nobody asked for, is left alone.
+
+| Screen (Claude Code 2.1.353)                                                    | Owned by                                                                                                                                                                                                                                                                                                                                 | Fixture / test                                                                           |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Loading development channels (`1. I am using this for local development`)       | `Runner.answerDevChannels` after every start and resume that loads the channel: watches until the screen or the idle prompt, **past any other screen** (never pressing for it), bounded; a miss or a pane that could not be read is `warn`ed in the daemon log                                                                           | `claude-2.1.317-dev-channels.txt`, `claude-2.1.353-dev-channels.txt` (hint in lowercase) |
+| Autocompact now defaults to 400k tokens (`Apply … / Keep 1M`)                   | the launch's `compact` part, written as `autoCompactWindow` in the `--settings` overlay only: a resolved trigger (the ferret's own, else the login's default, capped by the model's window) exactly as `compact-at.md` says, else **1M for a model KNOWN to hold 1M or more**. Any other model on Auto gets nothing (see the rule below) | `launch-compact-at.test.ts`, `launch-gate.test.ts`, kernel `launch-wiring.test.ts`       |
+| Switch model? (`1. Yes, switch to <model>` / `2. No, go back`)                  | `Runner.answerModelSwitch`, run by the runtime control right after a `/model` **Ferretry typed AND submitted** for that ferret (delivery read it as consumed, which the confirm itself proves), for the model it asked for only; another model, or a `/model` Ferretry did not send or could not submit, is never answered               | `claude-2.1.353-model-switch.txt` (composed from the screen's own strings)               |
+| Folder trust, bypass/auto-mode warning, onboarding, nudges, update notice, etc. | the fixed layer's keys (see Pre-answered in [harness-dialogs.md](harness-dialogs.md))                                                                                                                                                                                                                                                    | `pre-answered-dialogs.test.ts`                                                           |
+
+**The 400k autocompact screen: one rule (round 2).** The launch gate (`launchCompactAt`, the runtimes plugin) decides the `compact` part from
+the model's window, the one `windowOf` answer, and nothing else:
+
+1. A resolved trigger wins and is written as it always was: the ferret's own number over the login's default, never above the
+   model's window (a larger one falls back to Auto; a start's own larger number is refused). See [compact-at.md](compact-at.md).
+2. On Auto, a model whose window is **known to be 1M or more** (the owner's number, the catalog's `context`, or a `[1m]` selector)
+   gets `autoCompactWindow: 1000000`, which is what the screen's own "Keep 1M" row writes. The screen never appears for it. This
+   includes a ferret's own explicit `auto`: the screen has no key of its own, and 1M is the model's whole window, so nothing is
+   made larger than it can hold. Measured on 2.1.353 in a private pane, the key in the `--settings` overlay alone: `/autocompact` reads
+   "1m tokens (from settings)".
+3. On Auto, a model whose window is **below 1M or not stated** gets **nothing**, never a guessed 200k and never a window larger than the
+   model can hold (a non-Anthropic model behind a proxy may be one Claude does not know; with a larger window than it holds, a
+   conversation would outgrow the model before it compacted). That is the #1587 contract: Auto writes nothing.
+
+**Declared gap.** A model on Auto without a known 1M window (a smaller or unstated window, a launch on no runtime, so no gate answer)
+may still be shown Claude's "Autocompact now defaults to 400k" screen. This is the case where Ferretry cannot state the window, and it is not measured whether Claude shows the screen for such a model at all (only for 1M-class models is it known to); an unknown window is not worth a guess. Give that model's catalog entry its
+`context` (or the owner's own number) and the launch writes the right thing.
+
+Both daemon answers use the one guarded binding (`kernel.act(terminal %n, 'keys')`, the key written only if tmux still finds the
+dialog and its selected first row on screen in the write itself — for the model confirm, the WHOLE `❯ 1. Yes, switch to <model>` row as the frame read it, so a redraw naming another model between the frame and the key presses nothing): there is no second key-presser. The control reports the switch done once the answer went; the ferret's own view then shows the model it now runs. Declared gap: the
+"Switch model?" fixture is composed from the owner's screenshot text and the strings in the 2.1.353 binary; it was not
+captured from a real cached conversation (that needs a real model endpoint).
