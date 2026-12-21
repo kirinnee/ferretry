@@ -110,7 +110,6 @@ export const LookSchema = z.object({
   at: InstantSchema,
   look: z.string().max(LOOK_TEXT_MAX),
 });
-
 export type HeadWire = { readonly epoch: number; readonly seq: number };
 export const DetachReplySchema = z
   .object({

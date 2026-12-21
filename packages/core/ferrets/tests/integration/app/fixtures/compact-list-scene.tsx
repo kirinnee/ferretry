@@ -43,7 +43,7 @@ const ferret = (id: string, title: string, folder: string, login: string) => ({
   state: 'working',
   createdAt: '2026-11-01T08:00:00.000Z',
   stateAt: '2026-11-14T09:30:00.000Z',
-  outdated: { sections: ['settings'] },
+  outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
 });
 const worst = params.get('worst') === '1';
 // All pinned, so the parent and its sub-ferrets sit together in the Pinned group and nest (and every pin button is drawn).

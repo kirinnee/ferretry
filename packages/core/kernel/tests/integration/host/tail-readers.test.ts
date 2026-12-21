@@ -94,8 +94,9 @@ async function harnessOf(plugin: string, key: string) {
 
 const translatesOwn = (key: string) =>
   tailHalves.some(half => {
-    const { translator, format } = half as { translator: { harness: string }; format?: string };
-    return format === undefined && translator.harness === key;
+    // A half that is only a service (MCP in the Tail host) has no translator.
+    const { translator, format } = half as { translator?: { harness: string }; format?: string };
+    return format === undefined && translator?.harness === key;
   });
 const formats = tailHalves.map(half => (half as { format?: string }).format);
 

@@ -15,14 +15,6 @@ const daemon = () =>
   fakeClient(
     {
       'GET /v1/ferrets/:ferretId': call => ferretSummary(call.params['ferretId'] ?? ''),
-      'GET /v1/ferrets/:ferretId/log-page': call => ({
-        v: 2,
-        ferret: call.params['ferretId'],
-        log: '',
-        start: 0,
-        end: 0,
-        file: 'f1',
-      }),
       'GET /v1/ferrets/:ferretId/sends': () => ({ sends: [] }),
       'GET /v1/ferrets/:ferretId/queue': () => ({ messages: [] }),
       'GET /v1/ferrets/:ferretId/question': () => ({ question: null }),

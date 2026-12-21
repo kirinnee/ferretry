@@ -12,7 +12,7 @@ const PROFILES = ['clean', 'A', 'B'] as const;
 const COLUMNS = (count: number): readonly (readonly [header: string, key: string])[] => [
   ['Held chat drawn', `warmPaintN${count}`],
   ['From the held copy?', `warmFromN${count}`],
-  ['Daemon answered the chat tail read', `warmTailN${count}`],
+  ['Drawn conversation confirmed current by sync', `warmTailN${count}`],
   ['LAST new message drawn', `warmLastN${count}`],
   ['Bytes to phone when it showed (delivered)', `warmDeliveredN${count}`],
   ['… offered', `warmOfferedN${count}`],

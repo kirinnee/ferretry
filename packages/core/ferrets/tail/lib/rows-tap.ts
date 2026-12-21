@@ -335,8 +335,14 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       }
     },
     drain,
-    // Another reader takes this session over: what the database still holds is read first, and a drain that was not whole is asked again.
-    retire: async () => await drain(),
+    // Another reader takes this session over: what the database still holds is read first. A drain that was not whole is said in the
+    // log (one gap row, never silence) before the old reader is let go; a log that does not take the row keeps the old reader.
+    retire: async () => {
+      if (stopped) return false;
+      if (await drain()) return !stopped;
+      if (stopped) return false;
+      return decodeReader(deps.runtime.reader('protocol')).open === opaque(target) || (await sayLost(undefined));
+    },
     state: () => state,
     unreleased: () => unreleased,
     // Settled means the looks are over AND the file is let go (a close that failed is still a close).

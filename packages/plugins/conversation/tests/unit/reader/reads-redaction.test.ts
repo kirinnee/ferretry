@@ -68,15 +68,6 @@ const service = (redactor: TranscriptReadRedactor): TranscriptReadService =>
     CODEC,
     redactor,
     {
-      page: async () => ({
-        kind: 'read',
-        events: [message(`an older ${SECRET}`)],
-        start: 0,
-        end: 10,
-        file: 'file-token',
-      }),
-    },
-    {
       search: async () => ({
         kind: 'read',
         events: [message(`found ${SECRET} here`)],
@@ -91,12 +82,6 @@ describe('the transcript reads are scrubbed', () => {
     const text = await service(masking()).logs('s1', undefined);
     expect(text).toContain('[redacted:TOKEN]');
     expect(text).not.toContain(SECRET);
-  });
-
-  test('R265 a log page carries no secret and keeps where it sits', async () => {
-    const page = await service(masking()).logPage('s1', {});
-    expect(JSON.stringify(page)).not.toContain(SECRET);
-    expect(page).toMatchObject({ v: 2, ferret: 's1', start: 0, end: 10, file: 'file-token' });
   });
 
   test('R265 a search snippet is cut from masked text, so a match inside a secret finds nothing to quote', async () => {
@@ -116,7 +101,6 @@ describe('the transcript reads are scrubbed', () => {
     const damaged = service(masking(true));
     for (const read of [
       () => damaged.logs('s1', undefined),
-      () => damaged.logPage('s1', {}),
       () => damaged.logSearch('s1', { q: 'found' }),
       () => damaged.messages('s1', undefined, undefined),
     ]) {
@@ -160,7 +144,7 @@ describe('a log search cannot tell whether a secret appears (the probe of review
         }),
     };
   };
-  const reads = () => new TranscriptReadService(source, source, CODEC, hiding(), source, source);
+  const reads = () => new TranscriptReadService(source, source, CODEC, hiding(), source);
 
   test('G164 a log search for a guessed secret answers exactly what a word nobody wrote answers', async () => {
     const guessed = await reads().logSearch('f1', { q: HIDDEN, limit: 1 });
@@ -198,7 +182,6 @@ describe('every kind of event a log prints is masked before it is rendered', () 
       { read: async () => ({ kind: 'unreadable' }) },
       CODEC,
       redactor,
-      { page: async () => ({ kind: 'unreadable' }) },
       { search: async () => ({ kind: 'unreadable' }) },
     );
 

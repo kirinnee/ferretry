@@ -8,11 +8,11 @@
 import type { FerretView } from '@ferretry/core-ferrets/contract';
 import { createRoot } from 'react-dom/client';
 import { type DaemonId, ReferenceSurfaceProvider, ScreenHrefProvider } from '@ferretry/app';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { fleetAgentResolver } from '../../../support/app/agents.ts';
-import { CODEX_QUEUED_LOG } from '../../../support/codex-queued-log.ts';
+import { CODEX_QUEUED_ROWS } from '../../../support/codex-queued-log.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -40,7 +40,7 @@ function Scene() {
           <Transcript
             agentName="Janella"
             daemonId={daemon.daemonId}
-            entries={transcriptEntriesFromLog(CODEX_QUEUED_LOG, Date.parse('2026-11-16T10:05:00.000Z'))}
+            entries={conversationEntries(CODEX_QUEUED_ROWS)}
             onSubmit={async () => true}
             sessionId={SESSION}
           />

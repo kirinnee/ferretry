@@ -103,23 +103,6 @@ describe('the transcript routes', () => {
     expect(second.status).toBe(200);
   });
 
-  test('R266 a page of another file than the earlier pages came from is a 409 log_cursor_stale', async () => {
-    const page = JSON.parse((await routes['GET /v1/ferrets/:ferretId/log-page'](call({ limit: '2' }))).body) as {
-      file: string;
-      start: number;
-    };
-    const next = await routes['GET /v1/ferrets/:ferretId/log-page'](
-      call({ before: String(page.start), file: page.file }),
-    );
-    expect(next.status).toBe(200);
-    const stale = await refusal(
-      Promise.resolve(
-        routes['GET /v1/ferrets/:ferretId/log-page'](call({ before: String(page.start), file: 'other' })),
-      ),
-    );
-    expect(stale).toMatchObject({ status: 409, code: 'log_cursor_stale' });
-  });
-
   test('G41 messages are bounded rows with a binding, and a cursor walks to the end without a row twice', async () => {
     const first = JSON.parse((await routes['GET /v1/ferrets/:ferretId/messages'](call({ limit: '2' }))).body) as {
       messages: { text: string; selectionBinding: string; point: string }[];
@@ -173,10 +156,33 @@ describe('the transcript routes', () => {
 });
 
 describe('the transcript image route with a real handle', () => {
-  test('G162 a dotted handle (offset.length.ordinal) is served and its answer passes the download schema', async () => {
+  test('an earlier-file image handle returns words and never reads the current picture', async () => {
+    const transcript = new MemoryTranscript([claudeUserImage(1, [pngBase64()])]);
+    const routes = readerRoutes({ reads: {} as never, images: transcript.reader(), exists: async () => true });
+    const rejected = await refusal(
+      Promise.resolve(
+        routes.transcriptImage(
+          call(
+            {},
+            {},
+            {
+              handle: transcript.handle(0).replace('0123456789abcdef', 'fedcba9876543210'),
+            },
+          ),
+        ),
+      ),
+    );
+    expect(rejected).toMatchObject({
+      status: 409,
+      code: 'image_source_changed',
+      message: 'This picture is in an earlier file of this conversation.',
+    });
+    expect(transcript.reads).toBe(0);
+  });
+  test('G162 a file-bound handle (identity@offset.length.ordinal) is served and its answer passes the download schema', async () => {
     const transcript = new MemoryTranscript([claudeText(1), claudeUserImage(2, [pngBase64()])]);
     const handle = transcript.handle(1, 0);
-    expect(handle).toMatch(/^\d+\.\d+\.\d+$/u);
+    expect(handle).toMatch(/^[a-f0-9]{16}@\d+\.\d+\.\d+$/u);
     const routes = readerRoutes({
       reads: {} as never,
       images: transcript.reader(),
