@@ -209,6 +209,24 @@ describe('the ACP record file as log rows', () => {
     expect(read('\n\n').gaps).toEqual([]);
   });
 
+  test('a complete line with bytes that are not UTF-8 is a gap, never a record with replacement characters', () => {
+    // A valid record whose text holds a lone 0xff byte: lenient decoding would turn it into U+FFFD and keep the row.
+    const bad = [...bytesOf(`{"format":1,"v":1,"at":"${AT}","kind":"user","text":"x`), 0xff, ...bytesOf('"}\n')];
+    const joined = new Uint8Array([...bad, ...bytesOf(lineOf(EVERY[0]!))]);
+    const out = acpTailImplementation.translator.translate({
+      input: { source: 'transcript', bytes: joined, from: 0, file: FILE },
+    });
+    expect(out.records.map(record => record.text)).toEqual(['plant the oak']);
+    expect(out.gaps).toEqual([{ reason: 'source-rotated' }]);
+    expect(out.consumed).toBe(joined.length);
+  });
+
+  test('a blank complete line (empty or only spaces) is ignored: the runner never writes one and it carries no data', () => {
+    expect(read('\n').gaps).toEqual([]);
+    expect(read('  \t \r\n').gaps).toEqual([]);
+    expect(read(`   \n${lineOf(EVERY[0]!)}`).records).toHaveLength(1);
+  });
+
   test('records the runner could not write are a gap row in their place, and a note that says how many', () => {
     const out = read(lineOf({ v: 1, at: AT, kind: 'gap', missing: 12, bytes: 40_000 }));
     expect(out.gaps).toEqual([{ reason: 'source-rotated' }]);

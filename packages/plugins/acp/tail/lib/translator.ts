@@ -37,6 +37,15 @@ function heldBy(cursor: string | undefined): z.infer<typeof cursorSchema> | unde
   }
 }
 
+/** The line's text, or `undefined` when its bytes are not valid UTF-8. */
+function decoded(decoder: TextDecoder, bytes: Uint8Array): string | undefined {
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 function fromFile(
   input: Extract<TranslatorInput<never>['input'], { source: 'transcript' }>,
   cursor: string | undefined,
@@ -52,16 +61,20 @@ function fromFile(
   const proofs: SendProof[] = [];
   let turn: TurnValue | undefined;
   let usage: UsageValue | undefined;
-  const decoder = new TextDecoder();
+  // Strict: a line with bytes that are not UTF-8 is not the runner's line (it would otherwise read as replacement characters).
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   let begin = 0;
   // Whole lines only: a line counts once its newline is written.
   for (let end = input.bytes.indexOf(0x0a); end >= 0; end = input.bytes.indexOf(0x0a, begin)) {
     const offset = input.from + begin;
     const length = end - begin;
-    const read = interpretLine(decoder.decode(input.bytes.subarray(begin, end)), own);
+    const text = decoded(decoder, input.bytes.subarray(begin, end));
     begin = end + 1;
+    // A blank line (empty, or only spaces) carries no data and the runner never writes one: it is no loss.
+    if (text !== undefined && text.trim() === '') continue;
+    const read = text === undefined ? undefined : interpretLine(text, own);
     if (read === undefined) {
-      if (length > 0) unreadable = true;
+      unreadable = true;
       continue;
     }
     if (read.gap === true) unreadable = true;
