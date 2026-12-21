@@ -91,12 +91,13 @@
   padding: var(--gap-xs) 0 0;
   border-top: var(--stroke-control) solid var(--border);
 }
-/* The door fills the footer, at a finger's height: the list is a narrow column, and a small button floating in the middle of it
-   reads as unfinished (owner, 10 Dec 2026: "shouldn't buttons be balanced when it's small, full width"). */
+/* The door fills the footer: the list is a narrow column, and a small button floating in the middle of it reads as unfinished
+   (owner, 10 Dec 2026: "shouldn't buttons be balanced when it's small, full width"). Its height is the style's control height
+   (compact, owner 20 Dec 2026), which the touch floor lifts to a finger's height on a phone. */
 .fy-sbar__footer .kt-btn {
   flex: 1 1 auto;
   justify-content: center;
-  min-height: max(var(--control-h-desktop), var(--target-min));
+  min-height: max(var(--control-h), var(--target-min));
 }
 .fy-sbar__empty {
   margin: 0;
