@@ -309,6 +309,10 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   another launch is never served, so a daemon restart cannot bring an earlier launch's record back). No record, no `launchId`, no position, a call with no byte offset, or another
   conversation's file refuses. Another unanswered shell call written BEFORE the position (a dead process's) does not compete with the live one; one that names no place in its
   file still does. Declared residual: a process the daemon did not stop that still writes after the position was measured.
+  Declared residual (stop window): a stop marks the launch unproved before its pane is killed, but a read already past that check, and a crash,
+  an external kill or a first-turn cleanup that bypasses the mark, can still offer the dying pane's call until `stopped` is published. Any
+  answer then lands in a pane that is gone, and a later launch's record (another `launchId`) refuses that call. In the other direction, a stop
+  whose runner fails before the kill keeps the mark, so that launch offers nothing more (the old behaviour) until a later launch commits.
   The same rules hold with the turn in the message's place (the window holds the
   turn's start after a record of another turn, nothing of another turn follows, one waiting call), and the command is the `cmd` of an
   `exec_command` call, MEASURED against codex 0.170.0 to be exactly what its approval prompt prints after `$ ` (any other tool form, `shell`,
