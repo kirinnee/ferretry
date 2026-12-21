@@ -54,6 +54,7 @@ export function ProxyRowSignIn({
         primary={
           <Button
             type="button"
+            size="lg"
             data-proxy-finish={name}
             disabled={!mayChange || entry === undefined}
             onClick={() => setOpen(true)}
@@ -84,6 +85,7 @@ export function ProxyRowSignIn({
         primary={
           <Button
             type="button"
+            size="lg"
             variant="primary"
             data-proxy-row-save={name}
             disabled={!mayChange || !user.filled || !pass.filled}
@@ -96,6 +98,7 @@ export function ProxyRowSignIn({
           <>
             <Button
               type="button"
+              size="lg"
               variant="quiet"
               onClick={() => {
                 user.clear();

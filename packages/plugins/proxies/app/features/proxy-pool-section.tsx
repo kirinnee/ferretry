@@ -209,6 +209,7 @@ export function ProxyPoolSection({
             const remove = (
               <Button
                 type="button"
+                size="lg"
                 variant="destructive-quiet"
                 disabled={!mayChange}
                 aria-label={`Remove the proxy ${one.name}`}
