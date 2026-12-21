@@ -14,7 +14,7 @@ const SHARING_USE = { capability: CAPABILITIES.sharing, axis: 'use' } as const;
 /** Making a registry public, or private again, is the owner's setting: `sharing.configure`, not only `sharing.use`. */
 const SHARING_CONFIGURE = { capability: CAPABILITIES.sharing, axis: 'configure' } as const;
 /** Said to anyone refused: the CLI repeats it, so a person at a terminal learns where the passkey lives. */
-export const PUBLISH_NEEDS_PASSKEY =
+const PUBLISH_NEEDS_PASSKEY =
   'Making a registry public needs a fresh passkey confirmation. Do it from the app: Registries › the registry › Public.';
 function idOf(context: RouteContext): string {
   const id = SharedRegistryIdSchema.safeParse(decodeParameter(context.params.get('id') ?? ''));

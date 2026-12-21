@@ -13,7 +13,6 @@ import {
 import type { ApiResponse } from '@ferretry/kernel/contract';
 import {
   ADMIN,
-  admit,
   declaredRoute,
   FERRET_TOKEN,
   local,

@@ -9,7 +9,7 @@ type Fixture = Awaited<ReturnType<typeof registriesFixture>>;
  * Publishing is the only act the host's admin token can NOT do: a governed device holding a fresh, single-use
  * `publish-registry` proof does it, exactly as the app does.
  */
-export async function publish(fx: Fixture, id: string, visibility: 'public' | 'members' = 'public') {
+async function publish(fx: Fixture, id: string, visibility: 'public' | 'members' = 'public') {
   fx.callers.device.stepUp = true;
   fx.callers.fresh.add(STEP_UP_ACTS.publishRegistry);
   return await fx.host.request('PUT', `/v1/registries/${id}/visibility`, { as: device, body: { visibility } });
