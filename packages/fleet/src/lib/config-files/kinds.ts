@@ -578,7 +578,7 @@ export const CONFIG_FILE_STARTERS: Readonly<Record<ConfigSchemaId, string>> = {
   limits:
     '# How much of the machine ferrets may take (docs/ferret-limits.md). Every setting is optional: what you leave out is computed from this machine.\nenabled: true\n',
   modelsGuide:
-    '# The routing prompt (docs/pack-mode.md): which model runs which kind of sub-task, in plain words.\n# Leave prompt out to use the one built from the model catalogs.\nprompt: |\n  Planning and review: claude-opus-5-5 at max. Everyday coding: claude-sonnet-5-5.\n  Chores and bulk edits: claude-haiku-5-5 at low. Prefer a login with quota left.\n',
+    '# The routing prompt (docs/pack-mode.md): which model runs which kind of sub-task, in plain words.\n# Leave prompt out to use the one built from the model catalogs.\nprompt: |\n  Planning and review: claude-opus-5-6 at max. Everyday coding: claude-sonnet-5-5.\n  Chores and bulk edits: claude-haiku-5-5 at low. Prefer a login with quota left.\n',
   accountDefaults:
     '# Which account a sign-in card offers first. It only orders buttons: your tap is still the permission.\n# A change here waits for you to confirm it, so a ferret can suggest a default but never set one.\nsites:\n  github.com: MY_ACCOUNT\n',
   voice:

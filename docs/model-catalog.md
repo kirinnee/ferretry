@@ -222,8 +222,8 @@ published API price. It is never a bill. A subscription login (a Claude or ChatG
 exactly that, and a negotiated discount, a batch discount or a free tier is not in it.
 
 ```yaml
-- id: claude-opus-5-5
-  label: Opus 5.5
+- id: claude-opus-5-6
+  label: Opus 5.6
   price:
     provider: anthropic # whose billing rules apply: anthropic | openai | deepseek | moonshot | zai | minimax | alibaba
     input: 4 # USD per million tokens, to six decimals
@@ -268,9 +268,9 @@ each of those spellings.
 
 ### One row per model: the short tier names
 
-A transcript may say `opus`, `sonnet` or `haiku` where another says `claude-opus-5-5`. Those three words
+A transcript may say `opus`, `sonnet` or `haiku` where another says `claude-opus-5-6`. Those three words
 are the Anthropic catalog's tier slots (`tiers`), so they are **aliases of the model that catalog pins**:
-`opus` prices and groups as `claude-opus-5-5`, and Analytics shows one row for it. Another catalog that
+`opus` prices and groups as `claude-opus-5-6`, and Analytics shows one row for it. Another catalog that
 lists a model literally called `opus` (Microsoft Foundry does) does not make a second identity — only the
 maker's own catalog decides what a tier name means (`anthropicTierAliases` in
 `packages/daemon/src/lib/models/pricing.ts`; tests in `tests/unit/models/pricing.test.ts`).
