@@ -304,6 +304,11 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
    * Never on the list, which does not open the document.
    */
   observedModel: z.string().min(1).optional(),
+  /**
+   * When the harness last NAMED a model (the same one again included), as the same read serves it: the marker that proves a
+   * model report is newer than a choice. Not `observedModelAt`, which also moves for an effort or fast-mode record.
+   */
+  observedModelEvidenceAt: InstantSchema.optional(),
   /** The startup reasoning choice it was launched with (opaque: the runtime validated it). */
   effort: z.string().min(1).optional(),
   /** Whether it was launched in the harness's fast mode. */

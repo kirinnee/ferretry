@@ -139,6 +139,7 @@ describe('the model chip after a model is chosen', () => {
     const state = daemon();
     const root = await chooseOpus(state);
     state.observed = 'claude-opus-5';
+    state.observedAt = '2026-12-21T10:05:00.000Z';
     state.finish('ok');
     await settle();
 
@@ -151,6 +152,7 @@ describe('the model chip after a model is chosen', () => {
     const state = daemon();
     const root = await chooseOpus(state);
     state.observed = 'claude-haiku-5';
+    state.observedAt = '2026-12-21T10:05:00.000Z';
     state.finish('ok');
     await settle();
 
@@ -191,7 +193,8 @@ describe('the model chip when the harness answers with the model that was alread
   it('settles on a fresh report of Sonnet: names Sonnet, no longer pending, and says Opus was asked for', async () => {
     const { state, root } = await sonnetAgain();
     state.observedAt = '2026-12-21T10:05:00.000Z';
-    // Opening the list reads the ferret again.
+    // The choice left the list open: closing and opening it again reads the ferret again.
+    await interact(() => chipOf(root).click());
     await interact(() => chipOf(root).click());
     await settle();
     await settleUntil(

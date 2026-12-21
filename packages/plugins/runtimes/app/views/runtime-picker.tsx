@@ -31,6 +31,7 @@ import type { LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
 import { readRuntimeSessionView, runtimeControlApi } from '../lib/runtime-switch.ts';
 import {
+  answersChoice,
   type ChosenModel,
   modelReadout,
   type RuntimeParts,
@@ -105,6 +106,12 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
     };
     const phone = useLayoutMode() === 'drawer';
     const open = section !== null;
+    // A choice settles ONCE: the first model report after it is the harness's answer, remembered so that a later switch
+    // (another client, the pane) is followed as what runs, never read as the old choice coming back.
+    useEffect(() => {
+      if (view === null || chosen === undefined || chosen.settled !== undefined || !answersChoice(view, chosen)) return;
+      setChosen({ ...chosen, settled: view.state.observedModel });
+    }, [view, chosen]);
     useEffect(() => {
       if (subject === undefined) return;
       let live = true;
@@ -260,8 +267,9 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
         onClose: () => close(true),
         onModelChosen: (model: string) => {
           const baseline = viewRef.current?.state.observedModel?.trim() || undefined;
+          const baselineAt = viewRef.current?.state.observedModelEvidenceAt;
           // The model already reported running is no change to wait for.
-          setChosen(baseline !== undefined && sameModel(baseline, model) ? undefined : { model, baseline });
+          setChosen(baseline !== undefined && sameModel(baseline, model) ? undefined : { model, baseline, baselineAt });
         },
         onSwitchFailed: () => setChosen(undefined),
         onModelSent: (_model: string, effort?: string) => {

@@ -24,6 +24,8 @@ export interface RuntimeSessionView {
     readonly turnState?: string | undefined;
     readonly promptReady?: boolean | undefined;
     readonly observedModel?: string | undefined;
+    /** When the harness last NAMED a model: what proves a model report is newer than a choice. */
+    readonly observedModelEvidenceAt?: string | undefined;
     readonly observedReasoningEffort?: string | undefined;
     readonly observedFast?: boolean | undefined;
   };
@@ -116,13 +118,24 @@ export const runtimeReadout = (view: RuntimeSessionView, modelName: (id: string)
 };
 
 /**
- * A model this browser chose that the harness has not reported yet. `baseline` is what the harness reported when it was
- * chosen, so a LATER report (any value other than that one) is the harness answering for it.
+ * A model this browser chose. `baseline` and `baselineAt` are what the harness had reported, and when it last NAMED a model,
+ * at the moment of the choice: only a report made AFTER `baselineAt` is the harness answering for it — whether or not it
+ * names a different model. `settled` is the model that first answered; once set the choice is over, and the chip follows
+ * the observed model (naming the pair only while the harness still reports the model it settled on).
  */
 export interface ChosenModel {
   readonly model: string;
   readonly baseline: string | undefined;
+  readonly baselineAt?: string | undefined;
+  readonly settled?: string | undefined;
 }
+
+/** Whether the harness has named a model since the choice was made. */
+export const answersChoice = (view: RuntimeSessionView, chosen: ChosenModel): boolean => {
+  const at = view.state.observedModelEvidenceAt;
+  if (present(view.state.observedModel) === undefined || at === undefined) return false;
+  return chosen.baselineAt === undefined || Date.parse(at) > Date.parse(chosen.baselineAt);
+};
 
 /** The model chip's one fact: which model it names, whether that is still only a choice, and any disagreement to explain. */
 export interface ModelReadout {
@@ -151,10 +164,12 @@ export const modelReadout = (view: RuntimeSessionView, chosen: ChosenModel | und
       ...(mismatch === undefined ? {} : { mismatch }),
     };
   }
-  if (served === undefined || served === chosen.baseline) return { model: chosen.model, pending: true };
+  if (served === undefined || !answersChoice(view, chosen)) return { model: chosen.model, pending: true };
+  // A choice settles once: after the model that answered it changes, the choice is history and the chip follows what runs.
+  const explains = chosen.settled === undefined || sameModel(chosen.settled, served);
   return {
     model: served,
     pending: false,
-    ...(sameModel(chosen.model, served) ? {} : { mismatch: { asked: chosen.model, served } }),
+    ...(explains && !sameModel(chosen.model, served) ? { mismatch: { asked: chosen.model, served } } : {}),
   };
 };
