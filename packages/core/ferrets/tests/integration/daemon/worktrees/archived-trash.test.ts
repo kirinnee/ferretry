@@ -142,7 +142,7 @@ test.each([false, true, 'unreadable-at-purge'] as const)(
         file.plant(FerretFiles, '{broken', reserved.value);
         await port.purgeTrashed!();
         expect(JSON.parse(file.raw(WorktreesFile)!).worktrees[0].trash.phase).toBe('held');
-        await port.restoreWorktree!(row.path);
+        expect((await host.request('POST', '/v1/worktrees/restore', { body: { path: row.path } })).status).toBe(200);
         expect(await world.io!.fileSystem.type(row.path)).toBe('directory');
       }
     } finally {

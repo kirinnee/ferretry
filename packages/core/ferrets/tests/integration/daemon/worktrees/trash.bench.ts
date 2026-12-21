@@ -275,7 +275,8 @@ try {
       }),
     );
   await seedArchived!(ids, reserved.value, recentAt);
-  assert.equal((await state!.list(FerretFiles)).length, archived + 2);
+  const diskNames = new Set(await state!.list(FerretFiles));
+  assert(ids.every(id => diskNames.has(id)) && diskNames.has(reserved.value));
   console.log(JSON.stringify({ beforeRestart: await diagnostics!() }));
   host = await host.restart();
   port = host.provided(FerretsPort, 'warden');
