@@ -482,17 +482,21 @@ export class ProjectKeyService {
    */
   async warm(): Promise<void> {
     await this.reconcile();
-    for (const key of (await this.#file()).keys.filter(each => each.complete))
-      await this.launchKit(key.accountId, key.projectId)
-        .then(async kit => {
-          if (kit.signing) await this.deps.signingSocket?.(key.accountId, key.projectId, kit.socket);
-        })
-        .catch(() => {
-          this.deps.log.warn('git-accounts: a project key agent was not brought back at boot', {
-            project: key.projectId,
-            account: key.accountId,
-          });
-        });
+    for (const key of (await this.#file()).keys.filter(each => each.complete)) {
+      const at = { project: key.projectId, account: key.accountId };
+      const kit = await this.launchKit(key.accountId, key.projectId).catch(() => undefined);
+      if (kit === undefined) {
+        this.deps.log.warn('git-accounts: a project key agent was not brought back at boot', at);
+        continue;
+      }
+      // The agent is back; only its signing-only socket failed, and the warning says exactly that.
+      if (!kit.signing) continue;
+      try {
+        await this.deps.signingSocket?.(key.accountId, key.projectId, kit.socket);
+      } catch {
+        this.deps.log.warn('git-accounts: a project key signing socket was not brought back at boot', at);
+      }
+    }
   }
 
   #socket(record: GitProjectKey): Promise<string | undefined> {
