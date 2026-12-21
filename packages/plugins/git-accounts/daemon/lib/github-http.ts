@@ -23,13 +23,17 @@ export interface GithubLogRequest {
   readonly url: string;
   readonly bearer: string;
   readonly maxBytes: number;
+  /**
+   * Called once, with what `api.github.com` itself answered to the token-carrying request, THE MOMENT it arrives and before
+   * any redirected download starts: the only status that says anything about the sign-in. A download that then fails,
+   * stalls or times out can neither hide nor outlive it.
+   */
+  readonly onApiStatus: (status: number) => void;
 }
 /** `log` is set only on a 200 (the tail of the text, cut when it was longer than `maxBytes`); another status is GitHub's own answer. */
 export interface GithubLogResponse {
   /** What the log reader ends on: the blob host's answer after a redirect, or GitHub's own when there was none. */
   readonly status: number;
-  /** What `api.github.com` itself answered to the token-carrying request, before any redirect: the only status that says anything about the sign-in. */
-  readonly apiStatus: number;
   readonly log?: {
     readonly text: string;
     readonly truncated: boolean;

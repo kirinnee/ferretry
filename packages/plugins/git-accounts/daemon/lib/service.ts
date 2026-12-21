@@ -186,9 +186,11 @@ export class GitAccountsService {
       url: `https://api.github.com/repos/${job.owner}/${job.repo}/actions/jobs/${job.jobId}/logs`,
       bearer: token,
       maxBytes,
+      // Only what `api.github.com` answered counts (its 401 is a refusal, its 302 a good answer), and it counts the moment it
+      // arrives: the blob host's status never does, and a slow or failing download can neither erase a newer sign-out
+      // nor keep a recovery from being noticed.
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
     });
-    // Only what `api.github.com` answered counts (its 401 is a refusal, its 302 a good answer): the blob host's status after the redirect never does.
-    this.#noteStatus(id, answer.apiStatus, epoch);
     if (answer.status === 200 && answer.log !== undefined) return answer.log;
     if (answer.status === 404 || answer.status === 410)
       throw new ApiError(

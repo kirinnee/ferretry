@@ -248,13 +248,21 @@ describe('what counts as signed out', () => {
     let logStatus = 200;
     let logApi: number | undefined;
     let hold: Promise<void> | undefined;
+    let logHold: Promise<void> | undefined;
+    let logThrows: Error | undefined;
     const http = {
       request: async () => {
         const answer = status;
         await hold;
         return { status: answer, body: {}, headers: {} };
       },
-      logText: async () => ({ status: logStatus, apiStatus: logApi ?? logStatus }),
+      // What the real reader does: report the API host's own answer the moment it arrives, THEN read the blob host.
+      logText: async (request: { onApiStatus: (status: number) => void }) => {
+        request.onApiStatus(logApi ?? logStatus);
+        await logHold;
+        if (logThrows !== undefined) throw logThrows;
+        return { status: logStatus };
+      },
     };
     const service = new GitAccountsService(
       book,
@@ -284,7 +292,16 @@ describe('what counts as signed out', () => {
       logStatus = answer;
       logApi = api;
     };
-    return { service, heard, call, holdNext, setStatus, setLogStatus };
+    const holdLogBlob = () => {
+      let release = () => {};
+      logHold = new Promise<void>(resolve => (release = resolve));
+      return () => {
+        logHold = undefined;
+        release();
+      };
+    };
+    const failLogBlob = (error: Error | undefined) => (logThrows = error);
+    return { service, heard, call, holdNext, setStatus, setLogStatus, holdLogBlob, failLogBlob };
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -378,5 +395,31 @@ describe('what counts as signed out', () => {
     await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
     expect(it.heard).toEqual([false, false, true]);
     expect((await it.service.list())[0]?.needsReconnect).toBe(true);
+  });
+
+  test('a job log: a blob download still running cannot erase a sign-out recorded meanwhile', async () => {
+    const it = rig();
+    const job = { owner: 'o', repo: 'r', jobId: 7 };
+    it.setLogStatus(200, 302);
+    const release = it.holdLogBlob();
+    const older = it.service.jobLog(ID, job).catch(() => undefined);
+    await settle();
+    expect(it.heard).toEqual([false]);
+    await it.call(401);
+    expect(it.heard).toEqual([false, true]);
+    expect((await it.service.list())[0]?.needsReconnect).toBe(true);
+    release();
+    await older;
+    expect(it.heard).toEqual([false, true]);
+    expect((await it.service.list())[0]?.needsReconnect).toBe(true);
+  });
+
+  test('a job log: GitHub accepted the account, then the blob host failed: the recovery still counts', async () => {
+    const it = rig([account({ signedOut: { at: '2026-12-21T09:00:00.000Z', told: true } })]);
+    await it.service.restore();
+    it.setLogStatus(200, 302);
+    it.failLogBlob(new Error('blob host timed out'));
+    await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
+    expect(it.heard).toEqual([false]);
   });
 });
