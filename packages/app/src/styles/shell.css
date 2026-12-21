@@ -1009,7 +1009,7 @@
   .fy-frame[data-chat-chrome] {
     --chat-head-h: 44px;
   }
-  .fy-slot[data-slot='ferret.toolbar'] button {
+  :root .fy-frame .fy-slot[data-slot='ferret.toolbar'] button {
     min-height: 44px;
     min-width: 44px;
   }
