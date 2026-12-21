@@ -1,0 +1,39 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { createServer } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { loadGrantKey } from '../../../daemon/adapters/ssh-grant-agent.ts';
+
+const clean: Array<() => Promise<unknown>> = [];
+afterEach(async () => {
+  for (const undo of clean.splice(0).reverse()) await undo();
+});
+
+describe('the key loader authenticates the receiving agent before opening a key', () => {
+  test('a socket whose peer is not the spawned agent receives no key and the vault stays sealed', async () => {
+    const dir = await mkdtemp(`${tmpdir()}/agent-peer-`);
+    clean.push(async () => await rm(dir, { recursive: true, force: true }));
+    let received = 0;
+    const server = createServer(socket =>
+      socket.on('data', chunk => {
+        received += chunk.length;
+      }),
+    );
+    await new Promise<void>(resolve => server.listen(`${dir}/agent.sock`, resolve));
+    clean.push(async () => await new Promise<void>(resolve => server.close(() => resolve())));
+    let opened = false;
+    await expect(
+      loadGrantKey(
+        `${dir}/agent.sock`,
+        process.pid + 1,
+        async () => {
+          opened = true;
+          return 'private';
+        },
+        { user: 'deploy', host: 'box.example', hostKeys: [], lifetimeSeconds: 1 },
+      ),
+    ).rejects.toThrow('agent peer');
+    expect(opened).toBe(false);
+    expect(received).toBe(0);
+  });
+});

@@ -201,6 +201,22 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
       env: { SSH_AUTH_SOCK: socket },
     });
     expect(listed.stdout).toContain(made.ssh?.fingerprint as string);
+    // Another legitimate test server accepts the same public key, but this grant does not cover its host key.
+    const otherDir = mkdtempSync(`${tmpdir()}/ssh-other-`);
+    cleanup.push(() => rmSync(otherDir, { recursive: true, force: true }));
+    const other = await sshServer(otherDir, publicKey);
+    const otherKnown = `${otherDir}/known_hosts`;
+    writeFileSync(otherKnown, `[127.0.0.1]:${String(other.port)} ${readFileSync(`${otherDir}/host-real.pub`, 'utf8')}`);
+    const otherArgv = plan.argv.map(word =>
+      word === String(port)
+        ? String(other.port)
+        : word.startsWith('UserKnownHostsFile=')
+          ? `UserKnownHostsFile=${otherKnown}`
+          : word,
+    );
+    const outsideGrant = await exec(plan.program, otherArgv);
+    expect(outsideGrant.status).not.toBe(0);
+    expect(outsideGrant.stdout).toBe('');
     chmodSync(w.dir, 0o700);
   }, 60_000);
 
