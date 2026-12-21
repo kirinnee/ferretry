@@ -10,6 +10,10 @@ import {
 import { npmrcText, npmTokenVariable } from '../../../daemon/features/registry-run/lib/files.ts';
 import { refusedArgument } from '../../../daemon/features/registry-run/lib/guard.ts';
 
+const ARCHIVE = await new Bun.Archive(
+  { 'package/package.json': '{"name":"fixture","version":"1.0.0"}' },
+  { compress: 'gzip' },
+).bytes();
 const TOKEN = 'DUMMY-REGISTRY-TOKEN-5d1f09aa';
 const AT = '2026-12-21T09:00:00.000Z';
 const LISTING = AccountListSchema.parse({
@@ -73,7 +77,7 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
       return TOKEN;
     },
     program: async () => ({ path: '/usr/bin/npm', searchPath: '/usr/bin:/bin', verify: async () => true }),
-    archive: async () => new Uint8Array([0x1f, 0x8b]),
+    archive: async () => ARCHIVE,
     folder: async () => folder,
     use: async (_ferret, command, boundary: SecretUseBoundary) => {
       if (!(await boundary.verify()) || !boundary.holds()) return undefined;
@@ -198,6 +202,7 @@ describe('constrained npm account use', () => {
         },
       },
       { archive: async () => undefined },
+      { archive: async () => new Uint8Array([0x1f, 0x8b]) },
       { token: async () => '' },
       { token: async () => '${secret:OTHER}' },
       {

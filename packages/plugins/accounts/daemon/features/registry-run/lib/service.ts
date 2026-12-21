@@ -1,3 +1,4 @@
+import { publishableArchive } from './archive.ts';
 import type { SecretUseBoundary, SecretUseCommand, SecretUseResult } from '@ferretry/core-vault/contract';
 import { type AccountId, type AccountList, type SignInSummary, placeHosts } from '../../../../contract/routes/index.ts';
 import {
@@ -78,9 +79,9 @@ export class RegistryRunService {
       let args = request.args;
       if (request.args[0] === 'publish') {
         const archive = await this.deps.archive(request.args[1] as string);
-        if (archive === undefined)
+        if (archive === undefined || !publishableArchive(archive))
           return refused(
-            'Publishing requires a regular gzip .tgz file of at most 64 MiB outside Ferretry’s private folders. Run npm pack without the token first.',
+            'Publishing requires an ordinary npm-pack .tgz outside Ferretry’s private folders: at most 64 MiB compressed and 128 MiB unpacked, with no publishConfig, duplicate paths, links or PAX/GNU extensions. Remove publishConfig and run npm pack without the token first.',
           );
         await folder.writeFile('package.tgz', archive, 0o600);
         args = ['publish', `${folder.path}/package.tgz`, ...request.args.slice(2)];

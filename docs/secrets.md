@@ -3231,8 +3231,9 @@ on `fy account run`. The result contains the program's masked output, never a cr
 
 **Prepare first, without the token.** Run package preparation, lifecycle hooks and `npm pack` in the normal working
 folder before this command. The authenticated phase accepts only an absolute prepared `.tgz`, never a directory,
-workspace, URL or package script. The daemon reads a regular gzip file of at most 64 MiB through the kernel fence and snapshots it in the private run folder before opening the token; swapping the original path afterward changes nothing. It always passes `--ignore-scripts=true`, pins the HTTPS registry, and runs in a private
+workspace, URL or package script. The daemon reads a regular gzip file of at most 64 MiB (128 MiB unpacked) through the kernel fence and snapshots it in the private run folder before opening the token; swapping the original path afterward changes nothing. It always passes `--ignore-scripts=true`, pins the HTTPS registry, and runs in a private
 empty folder. The npmrc contains a reference (`${NPM_TOKEN_0}`); only that child's environment holds its value.
+Before token access, the daemon rejects any package.json `publishConfig` (npm lets it change transport/configuration), duplicate paths, links and PAX/GNU extensions. Only ordinary ustar files/directories with an unambiguous `package/package.json` are supported, with at most 10,000 entries. Remove `publishConfig` and run `npm pack` again when refused.
 Supported publish options are `--tag <tag>`, `--access public|restricted`, `--json` and `--dry-run`.
 Queries accept only `--json`. Every other command, option, alias or abbreviated spelling is refused.
 

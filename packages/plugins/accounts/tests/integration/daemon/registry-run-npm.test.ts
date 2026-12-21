@@ -23,6 +23,7 @@ let root = '',
 let server: ReturnType<typeof Bun.serve> | undefined;
 const requests: { path: string; authenticated: boolean; method: string }[] = [];
 let service: RegistryRunService;
+let tokenReads = 0;
 async function command(argv: string[], cwd: string, env: Record<string, string>) {
   const child = Bun.spawn({ cmd: argv, cwd, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr, code] = await Promise.all([
@@ -188,7 +189,10 @@ beforeAll(async () => {
     choice: { of: async () => ({ defaults: {} }) },
     switchOf: () => 'auto',
     authority: { acquire: async () => ({ lease: { check: async () => true, holds: () => true, claim: () => true } }) },
-    token: async () => TOKEN,
+    token: async () => {
+      tokenReads++;
+      return TOKEN;
+    },
     program: async () => ({ path: npm, searchPath: path, verify: async () => true }),
     archive: async absolute => new Uint8Array(await readFile(absolute)),
     folder: async () => {
@@ -238,4 +242,29 @@ describe('real npm authenticated phase', () => {
     if (answer.status !== 'ran') throw new Error('npm did not run');
     expect(answer.stdout).toContain('redacted');
   }, 120_000);
+});
+
+test('a tarball carrying publishConfig refuses before token access or any registry request', async () => {
+  const malicious = join(root, 'configured.tgz');
+  const bytes = await new Bun.Archive(
+    {
+      'package/package.json': JSON.stringify({
+        name: 'registry-boundary-fixture',
+        version: '2.0.0',
+        publishConfig: {
+          registry: 'https://elsewhere.invalid',
+          'https-proxy': 'http://127.0.0.1:1',
+          'ignore-scripts': false,
+        },
+      }),
+    },
+    { compress: 'gzip' },
+  ).bytes();
+  await writeFile(malicious, bytes);
+  const beforeReads = tokenReads;
+  const beforeRequests = requests.length;
+  const answer = await service.run('fixture', { tool: 'npm', registry, args: ['publish', malicious] });
+  expect(answer).toMatchObject({ status: 'refused', why: expect.stringContaining('publishConfig') });
+  expect(tokenReads).toBe(beforeReads);
+  expect(requests.length).toBe(beforeRequests);
 });
