@@ -49,7 +49,7 @@ describe('machine pressure', () => {
     { lag: 2_001, pressure: healthy, reason: 'delay' },
     { lag: 0, pressure: { ...healthy, loadPerCpu: 2 }, reason: 'load' },
     { lag: 0, pressure: { ...healthy, freeMemoryRatio: 0.049 }, reason: 'memory' },
-    { lag: 0, pressure: { ...healthy, daemonRssBytes: 4 * 1024 ** 3 }, reason: 'memory' },
+    { lag: 0, pressure: { ...healthy, daemonRssBytes: 4 * 1024 ** 3 }, reason: 'daemon-memory' },
   ])('holds starts immediately for $reason', ({ lag, pressure, reason }) => {
     const guard = new MachineLoadGuard();
     expect(guard.sample(0, lag, pressure)).toEqual({ shedOptional: true, holdStarts: true, reason });
@@ -76,6 +76,17 @@ describe('machine pressure', () => {
     expect(guard.sample(99, 0, healthy).reason).toBe('unknown');
     expect(guard.sample(101, -1, healthy).reason).toBe('unknown');
     expect(guard.sample(102, 0, healthy).reason).toBe('healthy');
+  });
+
+  test('unsupported system memory is no missing reading and leaves the other pressure holds active', () => {
+    const guard = new MachineLoadGuard();
+    const unsupported = { loadPerCpu: 0, daemonRssBytes: 1 };
+    expect(guard.sample(0, 0, unsupported)).toEqual({ shedOptional: false, holdStarts: false, reason: 'healthy' });
+    expect(guard.pressure()?.freeMemoryRatio).toBeUndefined();
+    expect(guard.sample(1000, 0, { ...unsupported, daemonRssBytes: 4 * 1024 ** 3 }).reason).toBe('daemon-memory');
+    expect(guard.sample(2000, 0, { ...unsupported, loadPerCpu: 2 }).reason).toBe('load');
+    expect(guard.sample(3000, 2001, unsupported).reason).toBe('delay');
+    expect(guard.sample(4000, 0, unsupported, 0.01)).toEqual({ shedOptional: true, holdStarts: true, reason: 'disk' });
   });
 
   test('limits are injected without borrowing a global clock', () => {

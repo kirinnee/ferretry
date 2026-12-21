@@ -1,4 +1,5 @@
 import { reserveForLogin } from './login-owned-env.ts';
+import { machineStartRefusal } from './machine-start-hold.ts';
 import { posix } from 'node:path';
 import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
@@ -171,6 +172,8 @@ const DEFAULT_STOP_REASON = 'stopped by client';
 
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
 export interface FerretsPorts {
+  /** Kernel's shared read-only opinion; absent or unknown does not hold a start. */
+  machineHold?(): import('@ferretry/kernel/contract').MachineHold | undefined;
   readonly mutationAllowed?: (ferret: FerretId) => void;
   /** Resolves once the held ferret records are loaded (a read before then would see no ferret). */
   ready?(): Promise<void>;
@@ -919,6 +922,12 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
+    const busy = machineStartRefusal(
+      origin,
+      admission.ferret !== undefined && this.registry.get(admission.ferret) !== undefined,
+      this.ports.machineHold,
+    );
+    if (busy !== undefined) return err(busy);
     // Secure browsing is decided HERE, for every caller of `FerretsApi.start`: a helper inherits it from its parent and a project's
     // default applies, whatever the request carries; the effective value is what the record persists.
     try {
