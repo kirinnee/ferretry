@@ -1084,7 +1084,7 @@ async function run(request: Request): Promise<Record<string, unknown>> {
   return await act(request);
 }
 
-const passwordWindows = new PasswordWindows();
+const passwordWindows = new PasswordWindows(pageSession);
 
 async function act(request: Request): Promise<Record<string, unknown>> {
   const params = request.params;
