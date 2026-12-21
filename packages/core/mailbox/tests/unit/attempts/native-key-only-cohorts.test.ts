@@ -38,6 +38,9 @@ test('an unresolved native send reserves equal-word records until its exact key 
     expect((await f.ledger.status('invented-native'))?.state).toBe('unconfirmed');
     expect((await f.ledger.status('invented-typed'))?.state).toBe('awaiting-proof');
     f.port.settle(native, { result: 'acked', key: 'invented-native-key' });
+    await flush();
+    expect((await f.ledger.status('invented-native'))?.state).toBe('unconfirmed');
+    expect((await f.ledger.status('invented-typed'))?.state).toBe('awaiting-proof');
     f.port.proof({ key: 'invented-native-key', recordId: 'invented-first-record', via: 'transcript' });
     await flush();
     expect((await f.ledger.status('invented-native'))?.state).toBe('proven');

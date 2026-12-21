@@ -592,7 +592,10 @@ export class AttemptLedger {
     let updated = entry;
     if (last.key === undefined) {
       const { words: _words, ...rest } = entry;
-      updated = { ...rest, attempts: [...entry.attempts.slice(0, -1), { ...last, key }] };
+      updated = {
+        ...(this.nativeReservation(entry) ? entry : rest),
+        attempts: [...entry.attempts.slice(0, -1), { ...last, key }],
+      };
       await this.deps.store.put(updated);
       this.dirty = true;
     }
@@ -1134,13 +1137,30 @@ export class AttemptLedger {
   private async move(entry: SendEntry, n: number, to: StoredAttempt['phase'], move: Move = {}): Promise<SendEntry> {
     const moved = moveAttempt(entry, n, to, this.now(), move);
     if (!moved.ok) throw new Error(moved.error);
-    await this.deps.store.put(moved.value);
+    const value =
+      this.nativeReservation(entry) && to !== 'proven' && to !== 'refused' && move.words !== null
+        ? {
+            ...moved.value,
+            words: entry.words,
+            ...(entry.text === undefined ? {} : { text: entry.text }),
+            ...(entry.matchWords === undefined ? {} : { matchWords: entry.matchWords }),
+          }
+        : moved.value;
+    await this.deps.store.put(value);
     this.dirty = true;
     if (to === 'unconfirmed') {
       this.awaited.delete(entry.sendId);
       this.cancel(entry.sendId);
     }
-    return moved.value;
+    return value;
+  }
+
+  /** Learning a native key does not yet identify its canonical record. Keep its compatibility reservation until proof. */
+  private nativeReservation(entry: SendEntry): entry is SendEntry & { readonly words: string } {
+    const channel = lastAttempt(entry)?.channel;
+    return (
+      this.deps.nativeKeysOnly === true && entry.words !== undefined && channel !== undefined && channel !== 'typed'
+    );
   }
 }
 
