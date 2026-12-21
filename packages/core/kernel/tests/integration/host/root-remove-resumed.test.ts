@@ -14,7 +14,7 @@ afterEach(async () => {
 
 const NAMES = ['one', 'a/two', 'a/three', 'b/four'];
 
-async function fixture(descriptorPath: boolean, foreign?: string) {
+async function fixture(descriptorPath: boolean, foreign?: string, extra = 0) {
   const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-remove-resumed-`));
   cleanup.push(parent);
   const home = `${parent}/home`,
@@ -23,6 +23,12 @@ async function fixture(descriptorPath: boolean, foreign?: string) {
   await mkdir(`${worktrees}/tree/a`, { recursive: true, mode: 0o700 });
   await mkdir(`${worktrees}/tree/b`, { recursive: true, mode: 0o700 });
   for (const name of NAMES) await writeFile(`${worktrees}/tree/${name}`, name);
+  // Past the pre-pass's reach: folder `a` holds many names, and folder `z` sorts after all of them.
+  if (extra > 0) {
+    await mkdir(`${worktrees}/tree/z`, { mode: 0o700 });
+    await writeFile(`${worktrees}/tree/z/last`, 'x');
+    for (let at = 0; at < extra; at++) await writeFile(`${worktrees}/tree/a/f${String(at).padStart(5, '0')}`, 'x');
+  }
   const base = nodeFs(
     () => crypto.randomUUID(),
     descriptorPath
@@ -83,3 +89,29 @@ for (const resumed of [false, true]) {
     },
   );
 }
+
+for (const descriptorPath of [true, false]) {
+  test.skipIf(process.platform !== 'linux')(
+    `a resumed removal of a tree longer than the pre-pass reaches still removes every name (descriptor path ${descriptorPath})`,
+    async () => {
+      const f = await fixture(descriptorPath, undefined, 1500);
+      await f.remove(true);
+      expect(existsSync(f.tree)).toBe(false);
+      expect(f.vetoed).toHaveLength(1500 + 4 + 1 + 3 + 1);
+    },
+  );
+}
+
+test.skipIf(process.platform !== 'linux')(
+  'the device pre-pass covers the next stretch of the walk, not the whole tree: a folder beyond it is refused when the walk reaches it',
+  async () => {
+    const whole = await fixture(true, '/z', 1500);
+    await expect(whole.remove(false)).rejects.toThrow();
+    expect(whole.vetoed).toEqual([]);
+    const resumed = await fixture(true, '/z', 1500);
+    await expect(resumed.remove(true)).rejects.toThrow();
+    // The first thousand names were looked at and the folder was not among them; it is refused on arrival, after earlier names went.
+    expect(resumed.vetoed.length).toBeGreaterThan(0);
+    expect(existsSync(`${resumed.tree}/z/last`)).toBe(true);
+  },
+);

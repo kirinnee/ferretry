@@ -45,6 +45,18 @@ interface RemovalScope {
 }
 
 /** Ignore rules must outlive every sibling they classify, including after an interrupted walk reopens. */
+/**
+ * The device pre-pass of a continued removal: how many names it may look at, counted down as it walks. A chunk of a long
+ * purge unlinks at most a few hundred entries, in the walk's own order, so this reaches everything the chunk will touch (and
+ * the folders on its path) while costing the chunk, not the whole remaining tree: looking at all of it every chunk made a
+ * 100,000-file purge square its size (measured: 581 s against 64 s). A folder beyond the reach is still proven the same
+ * device when the walk gets to it.
+ */
+interface DeviceReach {
+  left: number;
+}
+const RESUMED_REACH = 1024;
+
 const ignoreLast = (left: string, right: string): number =>
   Number(left.toLowerCase() === '.gitignore') - Number(right.toLowerCase() === '.gitignore');
 
@@ -74,12 +86,16 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     through: string,
     expected: FileIdentity,
     device: bigint,
-    inspect: boolean | 'devices' = false,
+    inspect: boolean | DeviceReach = false,
     beforeDelete?: (relativePath?: string) => Promise<void>,
     relative = '',
   ): Promise<void> {
-    // The 'devices' pre-pass of a continued walk looks at folders only: a file is never a mount.
-    if (inspect === 'devices' && expected.kind !== 'directory') return;
+    // The device pre-pass of a continued walk looks at folders only (a file is never a mount), and only as far as the chunk reaches.
+    if (typeof inspect === 'object') {
+      if (inspect.left <= 0) return;
+      inspect.left--;
+      if (expected.kind !== 'directory') return;
+    }
     if (await heldMember(scope, expected)) refuse('fenced');
     if (expected.kind !== 'directory') {
       if (!inspect) {
@@ -96,6 +112,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       const self = folder.entryPath('');
       if (self === undefined) return refuse('no_descriptor_reach');
       for (const name of [...(await scope.fs.list(self))].sort(ignoreLast)) {
+        if (typeof inspect === 'object' && inspect.left <= 0) break;
         const child = folder.entryPath(name) as string;
         const identity = await scope.fs.identity(child);
         if (identity !== undefined)
@@ -126,11 +143,15 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     name: string,
     expected: FileIdentity,
     device: bigint,
-    inspect: boolean | 'devices' = false,
+    inspect: boolean | DeviceReach = false,
     beforeDelete?: (relativePath?: string) => Promise<void>,
     relative = '',
   ): Promise<void> {
-    if (inspect === 'devices' && expected.kind !== 'directory') return;
+    if (typeof inspect === 'object') {
+      if (inspect.left <= 0) return;
+      inspect.left--;
+      if (expected.kind !== 'directory') return;
+    }
     if (await heldMember(scope, expected)) refuse('fenced');
     if (expected.kind !== 'directory') {
       if (!inspect) {
@@ -146,6 +167,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       if (!same(expected, child.identity)) refuse('changed');
       const inside = child.steps.removal as FolderRemoval;
       for (const member of [...(await inside.list().catch(error => heldFailure(error)))].sort(ignoreLast)) {
+        if (typeof inspect === 'object' && inspect.left <= 0) break;
         const identity = await inside.lstat(member).catch(error => heldFailure(error));
         if (identity !== undefined)
           await removeWithinHeld(
@@ -209,7 +231,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         leaf,
         identity,
         identity.device,
-        resumed === true ? 'devices' : true,
+        resumed === true ? { left: RESUMED_REACH } : true,
       );
     await removeWithinHeld(scope, steps, removal, leaf, identity, identity.device, false, beforeDelete);
     if (expectedIdentity !== undefined && (await removal.lstat(leaf).catch(error => heldFailure(error))) !== undefined)
@@ -298,7 +320,13 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         return result;
       }
       if (expectedIdentity !== undefined)
-        await removeWithin(scope, through, identity, identity.device, resumed === true ? 'devices' : true);
+        await removeWithin(
+          scope,
+          through,
+          identity,
+          identity.device,
+          resumed === true ? { left: RESUMED_REACH } : true,
+        );
       await removeWithin(scope, through, identity, identity.device, false, beforeDelete);
       if (expectedIdentity !== undefined && (await scope.fs.identity(through)) !== undefined) refuse('changed');
       if (expectedIdentity !== undefined) await folder.sync();
