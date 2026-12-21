@@ -2,6 +2,7 @@ import type { BusPeer, ProcessKind, ProcessState, ProcessStatus, SendableApi } f
 import type { PluginId } from '../../../contract/ids.ts';
 import type { Cancel } from '../../../contract/ports/clock.ts';
 import type { HostedPort } from '../../../contract/ports/hosted.ts';
+import { JoinedPeers } from './confined-peer.ts';
 import { ForwardingPeer } from './forwarding-peer.ts';
 import type { HostedSupervisor } from './supervisor.ts';
 
@@ -17,6 +18,8 @@ interface Entry {
   readonly listeners: Set<(state: ProcessState) => void>;
   /** The one peer the owner keeps, whatever the process does (see {@link ForwardingPeer}). */
   readonly forwarding: ForwardingPeer<never>;
+  /** The confined peers of the plugins that JOIN this process (`tail.joins`): never its owner. */
+  readonly joined: JoinedPeers;
 }
 
 /**
@@ -32,7 +35,8 @@ export class HostedRegistry {
       supervisor.peer<never>({ caller: owner, principal: { kind: 'owner' } }),
     );
     if (supervisor.status().state === 'up') forwarding.attach();
-    this.entries.set(kind, { owner, supervisor, listeners: new Set(), forwarding });
+    const joined = new JoinedPeers(supervisor, supervisor.status().state === 'up');
+    this.entries.set(kind, { owner, supervisor, listeners: new Set(), forwarding, joined });
   }
 
   /** The plugin that owns `kind`, or nothing when no process of that kind is registered. */
@@ -43,8 +47,13 @@ export class HostedRegistry {
   /** The state of `kind` moved: tells whoever listens. A listener that throws never stops the others. */
   notify(kind: ProcessKind, state: ProcessState): void {
     const entry = this.entries.get(kind);
-    if (state === 'up') entry?.forwarding.attach();
-    else entry?.forwarding.detach();
+    if (state === 'up') {
+      entry?.forwarding.attach();
+      entry?.joined.attach();
+    } else {
+      entry?.forwarding.detach();
+      entry?.joined.detach();
+    }
     for (const listener of [...(entry?.listeners ?? [])]) {
       try {
         listener(state);
@@ -54,17 +63,25 @@ export class HostedRegistry {
     }
   }
 
-  portFor(plugin: PluginId): HostedPort {
+  /** `joins` is the hosted word the plugin's manifest says it joins (`tail.joins`): a process it does not own, reached only by its own names. */
+  portFor(plugin: PluginId, joins?: string): HostedPort {
     const own = (kind: string): Entry | undefined => {
       const entry = this.entries.get(kind as ProcessKind);
       return entry?.owner === plugin ? entry : undefined;
     };
+    const joinedEntry = (kind: string): Entry | undefined =>
+      // A host linked from another machine is `tails@<id>`: a join names a plain kind, never one of those.
+      joins !== undefined && kind === joins && !kind.includes('@') && own(kind) === undefined
+        ? this.entries.get(kind as ProcessKind)
+        : undefined;
     return {
       peer: <Remote extends SendableApi<Remote>>(kind: string): BusPeer<Remote> | undefined => {
+        const joined = joinedEntry(kind);
+        if (joined !== undefined) return joined.joined.peerFor(plugin) as unknown as BusPeer<Remote>;
         return own(kind)?.forwarding.peer as unknown as BusPeer<Remote> | undefined;
       },
       onState: (kind, listener): Cancel => {
-        const entry = own(kind);
+        const entry = own(kind) ?? joinedEntry(kind);
         if (entry === undefined) return () => undefined;
         try {
           listener(entry.supervisor.status().state);

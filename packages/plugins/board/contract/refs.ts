@@ -86,6 +86,13 @@ export type BoardSkip = z.infer<typeof BoardSkipSchema>;
 export const CardActorViaSchema = z.literal('admin-token');
 export type TaskActorVia = z.infer<typeof CardActorViaSchema>;
 
+/**
+ * How an `owner` actor of a TASK acted: the admin token (above), or a paired device that holds no `fleet.configure` (`limited-device`), so a
+ * start the scheduler would make for a task that device moved into work can be refused (Work E6h item 6). A lane set's `confirmedVia` stays the first.
+ */
+export const CardActorHowSchema = z.enum(['admin-token', 'limited-device']);
+export type TaskActorHow = z.infer<typeof CardActorHowSchema>;
+
 /** What an `admin-token` actor may be: the truth, which is that it could be either. */
 export const ADMIN_TOKEN_ACTOR_NOTE = 'the owner at this machine, or a ferret without its own credential';
 

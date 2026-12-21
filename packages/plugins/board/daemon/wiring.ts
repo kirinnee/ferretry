@@ -1,4 +1,4 @@
-import { type ApplyingAnswer, type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
+import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import {
   FerretIdSchema,
   type FerretsApi,
@@ -25,7 +25,6 @@ import {
   type OrphanedTasks,
   BoardQuerySchema,
   parseGateReference,
-  parseLaneProposalReference,
   type SweepFile,
   type AnswersFile,
 } from '../contract/index.ts';
@@ -43,6 +42,8 @@ import {
   isGateEffect,
 } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
+import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
+import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -73,7 +74,8 @@ import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { TaskSearch } from './adapters/store/task-search.ts';
 import { WaitingTasks } from './adapters/store/waiting-tasks.ts';
-import { CountsReader, FindReader } from './find/index.ts';
+import { CountsReader, FindReader, ProjectHistoryReader } from './find/index.ts';
+import { readProjectHistory } from './adapters/store/project-history.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
@@ -119,6 +121,7 @@ import { writeStamp } from './lib/board/working-index.ts';
 import { ProveService } from './lib/work/prove-service.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
+import { specWiring } from './spec-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -130,9 +133,9 @@ import {
   SCRATCH_ROOTS,
   ProjectAdoption,
   expandProjectRoots,
-  LANE_PROPOSAL_SOURCE,
   LaneProposalAcceptance,
 } from './lib/lanes/index.ts';
+import { prHistory } from '../contract/pr-selection.ts';
 
 /** The state files and config this half reads, from the manifest's own declarations. */
 export interface BoardDefs {
@@ -162,15 +165,22 @@ export interface BoardWiringNeeds {
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
+  /** The board's topics: a topic's tree and to-do list, a split's move and the ranked decisions (Work wiring E7b). */
+  readonly topics: TopicsService;
+  readonly topicHooks: BoardTopics;
   readonly service: BoardService;
   readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
+  /** A Work task's spec, its yes and a change of mind (E3'). */
+  readonly spec: ReturnType<typeof specWiring>['service'];
   /** What the end of a watch window does to a task (E14). */
   readonly prove: ProveService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
+  /** What happened to tasks across a project or a topic, newest first (E20b). */
+  readonly projectHistory: ProjectHistoryReader;
   /** Board's tasks as work, for Conversation's `search.sources`: `fy search` and `search_work` find them. */
   readonly workSource: BoardWorkSource;
   /** Starts the task index job (never waited for): once when the plugin starts, so marks left from before a restart are taken with no write and no search. */
@@ -306,6 +316,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     machineId,
     now: clock.now,
+    attached: topicAttached(asks),
     // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit). A Work
     // card's comes from its stage alone: a damaged lane file never stops a write to one (a deadline fail among them).
     categoryOf: async task => await storedCategory(task, async project => await lanes.laneSet(project)),
@@ -421,7 +432,15 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
   };
-  const work = new WorkService(workPorts, service);
+  // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
+  const specs = specWiring({
+    ports: workPorts,
+    host: service,
+    asks,
+    projectName: async project => (await lanes.project(project))?.name ?? project,
+  });
+  // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
+  const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const prove = new ProveService(workPorts, service);
 
@@ -757,32 +776,19 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
    * sentence the owner is told. A replay finds the task gone from that gate and moves nothing.
    */
   const proposalAcceptance = new LaneProposalAcceptance(lanes);
-  const appliedProposals = new Set<string>();
   type Applied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
   const refusal = (refused: string, kind: 'gone' | 'transient' | 'final'): Applied => ({ refused, kind });
-  const applyDetailed = async (answer: ApplyingAnswer): Promise<Applied> => {
+  /** `committed`: Asks has recorded the answer (the feed); the apply hook runs BEFORE it does, and a spec's agenda writes nothing then. */
+  const applyDetailed = async (answer: ApplyingAnswer, committed: boolean): Promise<Applied> => {
     const entry = entryOfKey(answer.raiseKey ?? '');
     // The board applies only answers to asks in its own key namespace.
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
+    // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
+    const specAnswer = await specs.apply(entry, answer, committed);
+    if (specAnswer !== undefined) return specAnswer;
     // A lane proposal's Accept (a daemon ask whose key names the project and version), once per answer id.
-    if (parseGateReference(entry) === undefined) {
-      if (parseLaneProposalReference(entry) === undefined)
-        return refusal('that question is not a task’s gate, so nothing was moved', 'final');
-      // Only the owner accepts a lane change: a lead may answer its sub-ferret's ask, but never as the owner (H1).
-      if (!isOwner(answer.by)) return refusal('only the owner accepts a lane change', 'final');
-      if (appliedProposals.has(answer.answerId)) return 'applied';
-      const written = await proposalAcceptance.answered({
-        source: LANE_PROPOSAL_SOURCE,
-        entry,
-        effect: answer.answer.effect,
-        choice: answer.answer.choice,
-      });
-      // Applied only when the write happened: a failed one is tried again (the feed counts the tries), never lost.
-      if (!written) return refusal('the lanes could not be written, so nothing was moved', 'transient');
-      appliedProposals.add(answer.answerId);
-      return 'applied';
-    }
+    if (parseGateReference(entry) === undefined) return await proposalAcceptance.applyAnswer(entry, answer);
     // Any other act of the owner (a dismissal, a done, an approve) is not an answer to a gate: nothing to apply.
     if (!isGateEffect(answer.answer.effect)) return 'applied';
     const shaped = await gateAnswerOf(asks, answer);
@@ -800,14 +806,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   /** The apply hook: Asks keeps the ask open on any refusal, so the owner can answer again. */
   const applyAnswer = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
-    const outcome = await applyDetailed(answer);
+    const outcome = await applyDetailed(answer, false);
     return outcome === 'applied' ? 'applied' : { refused: outcome.refused };
   };
   /** The answers feed: the answer is already committed, so what happens next is about the CURSOR, not the ask. */
   const applyFromFeed = async (answer: ApplyingAnswer): Promise<FeedOutcome> => {
     // A throw is an unknown outcome (the write may have committed): the feed counts it and tries the answer again, which finds
     // its first write by the answer id.
-    const outcome = await applyDetailed(answer).catch(
+    const outcome = await applyDetailed(answer, true).catch(
       (error: unknown): Applied => refusal(`the board could not tell whether it wrote: ${String(error)}`, 'transient'),
     );
     if (outcome === 'applied') return 'applied';
@@ -871,12 +877,28 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
 
   return {
+    topics: assembleTopics({
+      asks,
+      db: cardsDb,
+      store,
+      lanes,
+      names: new FerretsNames(ferrets),
+      changed: event => kernel.events.publish(BoardChanged, event),
+      clock,
+      machineId,
+      diagnostics,
+    }),
+    topicHooks: topicsWiring(cardsDb, store),
     service,
     store,
     work,
+    spec: specs.service,
     prove,
     find,
     counts,
+    projectHistory: new ProjectHistoryReader({
+      read: (scope, after, limit) => readProjectHistory(cardsDb, scope, after, limit),
+    }),
     kickSearchIndex: indexed,
     closeSearchIndex: async () => await taskSearch.close(),
     workSource: new BoardWorkSource(service, {
@@ -932,7 +954,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const laneSets = await service.laneSetsFor(held.map(task => task.projectId));
       return held.map(task => {
         const lane = laneSets.get(task.projectId)?.lanes.find(candidate => candidate.id === task.laneId)?.name;
-        const pr = prOf(task.links.prs);
+        const pr = prOf(prHistory(task));
         return {
           kind: 'card' as const,
           text: `${task.title}${task.progress?.now ? `: ${task.progress.now}` : ''}`,

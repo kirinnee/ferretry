@@ -69,9 +69,9 @@ export function renderFindPage(answer: RegistryFindAnswer, nextCommand: (cursor:
 
 export const NOT_REVIEWABLE = REGISTRY_FIND_NOT_REVIEWABLE;
 
-/** Whether the app can open this row for review today: a registry's item can; a public list's cannot until RG-5. */
+/** A public opening also needs the exact version that its list will read again for review. */
 export const isReviewable = (opened: RegistryFindOpened): boolean =>
-  opened.open !== undefined && opened.open.sheet !== 'public-item';
+  opened.open?.sheet === 'shared-item' || (opened.open?.sheet === 'public-item' && opened.item.version !== undefined);
 
 /** An item's page: what it is, who made it, where it is from, and whether it can be opened for review. */
 export function renderFindItem(opened: RegistryFindOpened): string {

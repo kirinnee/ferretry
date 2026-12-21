@@ -610,3 +610,31 @@ describe('a note that cannot be written is dropped with the run (coverage of the
     expect(toLead(r)).toEqual([]);
   });
 });
+
+describe('the round store says which unended role belongs to a round that has closed (E6h item 1)', () => {
+  test('a role of an ended round reads open 0, a role of the open round open 1', async () => {
+    const r = await rig(CONFIG, () => undefined);
+    await r.w.db.exec(
+      "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F98', 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
+      [JSON.stringify(CONFIG)],
+    );
+    await r.rounds.openRound('o98a', { task: 'F98', n: 1, startedAt: 1, specDigest: digestOf(SPEC) });
+    await r.rounds.openRound('o98b', { task: 'F98', n: 2, startedAt: 2, specDigest: digestOf(SPEC) });
+    for (const [round, ferret] of [
+      [1, 'fy-r1'],
+      [2, 'fy-r2'],
+    ] as const)
+      await r.rounds.addRole(`a98-${String(round)}`, {
+        task: 'F98',
+        round,
+        ferret,
+        role: 'reviewer',
+        lead: 'fy-lead',
+        startedAt: round,
+      });
+    await r.rounds.updateRound('c98', 'F98', 1, { endedAt: 5 } as never);
+    const open = new Map((await r.rounds.unendedRoles()).map(role => [role.ferret, role.open]));
+    expect(open.get('fy-r1')).toBe(0);
+    expect(open.get('fy-r2')).toBe(1);
+  });
+});

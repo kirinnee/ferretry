@@ -34,6 +34,7 @@ import { TAILS } from '../../hosted/lib/kinds.ts';
 import { SessionClient, type CarrierEnd, type ClientCarrier } from '../../session/client/lib/client.ts';
 import { SESSION_CLOSE_CODES, type SessionCrypto } from '../../session/wire/index.ts';
 import { HostLink, LINK_ATTEMPT_DEADLINE_MS, type LinkCarrierName, type LinkDial } from './host-link.ts';
+import type { LinkedRunning } from './linked-ferrets.ts';
 import type { HostKeySigner } from './open-link.ts';
 import { createRevocation } from './revocation.ts';
 import { redeemHostCode, type HostKeyPair, type Redeemed } from './redeem.ts';
@@ -85,6 +86,11 @@ export interface TailsLinkPorts {
     readonly folder: (daemonId: string, name: string) => ReturnType<LinkConsent['folder']>;
     readonly stops: (daemonId: string) => Promise<readonly string[]>;
   };
+  /** Running ferrets here, for the consent above; a sentence when this machine cannot. Absent: none is ever started. */
+  readonly ferrets?: (link: {
+    readonly stateFolder: string;
+    readonly folder: LinkConsent['folder'];
+  }) => LinkedRunning | { readonly refused: string };
   /** What this machine offers a daemon (`fyd tails allow`, and its logins), read fresh at each ask. */
   readonly offer?: (daemonId: string) => Promise<LinkHostOffer>;
   /** Resolves when the operator asks the host to stop; asked for once, when the host is about to run. */
@@ -226,6 +232,12 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
             folders: await places.stops(daemonId),
           }),
         };
+  const ferrets = consent === undefined ? undefined : ports.ferrets?.({ stateFolder, folder: consent.folder });
+  if (ferrets !== undefined && 'refused' in ferrets) {
+    ports.say(ferrets.refused);
+    return CHILD_EXIT.notStarted;
+  }
+  await ferrets?.sweep().catch(() => ports.say('tails link: the homes of ended ferrets could not be cleared'));
   const offer = ports.offer;
   const offered =
     offer === undefined
@@ -246,6 +258,7 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     environment: { STATE: stateFolder, ROOTS: JSON.stringify(ports.transcriptRoots) },
     ...(offered === undefined ? {} : { offer: offered }),
     ...(consent === undefined ? {} : { consent }),
+    ...(ferrets === undefined ? {} : { ferrets }),
     clock: ports.clock,
     say: line => ports.say(`tails link: ${line}`),
     stopped: Promise.race([ports.stopped(), overtaken.promise]),

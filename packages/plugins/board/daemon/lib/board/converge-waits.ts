@@ -1,5 +1,6 @@
 /** Retargeting preserves every independent hold. Implication comes from event facts, never event enumeration order. */
 import { isCardBlockEvent, isStoredUntil, type BoardDependency, type Task } from '../../../contract/index.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 import { freedEventOf } from '../work/open.ts';
 import { BoardError } from './errors.ts';
 
@@ -62,7 +63,8 @@ export function convergeWaits(
         : target.work.kind === 'make'
           ? MAKE_IMPLIES
           : OTHER_WORK_IMPLIES;
-  const hasPr = (target?.links.prs.length ?? 0) > 0;
+  // The PRs of the spec that stands (E3' PR selection): an old version's PR does not make 'released' imply 'merged'.
+  const hasPr = target !== undefined && livePrs(target).length > 0;
   if (Object.hasOwn(implies, first) && implies[first]!.includes(second) && (second !== 'merged' || hasPr)) return [a];
   if (Object.hasOwn(implies, second) && implies[second]!.includes(first) && (first !== 'merged' || hasPr)) return [b];
   return pair;

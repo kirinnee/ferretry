@@ -44,7 +44,7 @@ import {
   MAX_BOARD_REOPEN_ATTACHMENTS,
   type TaskRef,
   CardRefSchema,
-  CardActorViaSchema,
+  CardActorHowSchema,
   FerretRefSchema,
 } from './refs.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
@@ -52,7 +52,13 @@ import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { CardFactsSchema } from './facts.ts';
 import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
 import { DEFAULT_WORK_CONFIG, WorkConfigSchema } from './work-config.ts';
-import { STAGED_EVENT_FIELDS, TRIAGED_EVENT_FIELDS } from './work-events.ts';
+import {
+  SPEC_APPROVED_EVENT_FIELDS,
+  SPEC_WRITTEN_EVENT_FIELDS,
+  STAGED_EVENT_FIELDS,
+  SUPERSEDED_EVENT_FIELDS,
+  TRIAGED_EVENT_FIELDS,
+} from './work-events.ts';
 import { WorkBlockSchema } from './work-wire.ts';
 import {
   BlockExtrasShape,
@@ -142,7 +148,7 @@ export const formatAskRef = (ref: AskRef): string => askReference(ref.id);
  * The union is CLOSED and each member strict, so a stored actor is exactly one of these three shapes.
  */
 export const CardActorSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('owner'), via: CardActorViaSchema.optional() }),
+  z.strictObject({ kind: z.literal('owner'), via: CardActorHowSchema.optional() }),
   z.strictObject({ kind: z.literal('ferret'), name: z.string().min(1), ferret: FerretRefSchema }),
   z.strictObject({ kind: z.literal('daemon'), ferret: FerretRefSchema.optional() }),
 ]);
@@ -274,6 +280,18 @@ export const PrLinkSchema = z
       .string()
       .regex(/^[0-9a-f]{40}$/u)
       .optional(),
+    /**
+     * The version of the task's spec this PR was linked under: the build and the checks it holds cover THAT version only, so a
+     * superseding spec is never built by an older version's PR. Absent on a link made before it was kept (read as version 1) or on
+     * a task with no spec.
+     */
+    specVersion: PositiveIntegerSchema.optional(),
+    /**
+     * When this row was linked AGAIN for the spec version that stands (a retained branch's open PR carried over a revised spec). The
+     * boundary of its evidence: a merge timestamped at or before it, and any check read before it, is the older version's and never
+     * builds, checks or proves this one. Absent on a PR linked fresh under its version.
+     */
+    reassociatedAt: InstantSchema.optional(),
   })
   .superRefine((value, context) => {
     const parts = prUrlParts(value.url);
@@ -303,7 +321,11 @@ export const CardLinksSchema = z.object({
   prs: z
     .array(PrLinkSchema)
     .max(MAX_BOARD_LINKS_PER_FIELD)
-    .refine(prs => new Set(prs.map(pr => pr.url)).size === prs.length, 'each PR is linked once'),
+    // Once per spec version: a revised spec keeps its branch's open PR, so the history row of the older version stays beside the new one.
+    .refine(
+      prs => new Set(prs.map(pr => `${pr.url}\n${String(pr.specVersion ?? 1)}`)).size === prs.length,
+      'each PR is linked once per spec version',
+    ),
   branch: linkValue.nullable(),
   commits: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD),
   docs: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD),
@@ -466,6 +488,12 @@ export const CardEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...EventBase, type: z.literal('triaged'), ...TRIAGED_EVENT_FIELDS }),
   /** A Work task moved from one stage to another (a stage can move while its lane stays). */
   z.strictObject({ ...EventBase, type: z.literal('staged'), ...STAGED_EVENT_FIELDS }),
+  /** A Work task's spec was written: a new version (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('spec-written'), ...SPEC_WRITTEN_EVENT_FIELDS }),
+  /** A Work task's spec got its yes (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('spec-approved'), ...SPEC_APPROVED_EVENT_FIELDS }),
+  /** A change of mind replaced an approved spec by its next version (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('superseded'), ...SUPERSEDED_EVENT_FIELDS }),
 ]);
 export type TaskEvent = z.infer<typeof CardEventSchema>;
 export type TaskEventType = TaskEvent['type'];

@@ -36,6 +36,8 @@ export function publicWeb(io: PublicWebIO): PublicWebPort {
           const budget = { wire: 0, decoded: 0, headers: 0, plaintext: 0 };
           for (let redirects = 0; ; redirects++) {
             check();
+            if (limits.allowedHosts !== undefined && !limits.allowedHosts.includes(url.hostname))
+              throw new Error('undeclared host');
             const name = url.hostname.replace(/^\[|\]$/gu, '');
             const literal = /^[\d.]+$/u.test(name) || name.includes(':');
             const addresses = literal ? [name] : await io.resolve(name, controller.signal);

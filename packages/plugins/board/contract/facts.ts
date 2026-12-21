@@ -87,6 +87,7 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
       };
     case 'triaged':
     case 'staged':
+    case 'superseded':
       return { ...facts, landed: { laneId: event.lane, seq: event.seq } };
     case 'file-claimed':
       return { ...facts, claims: { ...facts.claims, [event.path]: event.at } };
