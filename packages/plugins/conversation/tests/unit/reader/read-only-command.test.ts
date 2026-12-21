@@ -166,3 +166,88 @@ describe('namesPlaceOutright', () => {
     expect(namesPlaceOutright(command)).toBe(false);
   });
 });
+
+describe('quoted words are decoded before they are judged', () => {
+  test.each([
+    "sort '-o' out.txt in.txt",
+    'sort "--output=out.txt" in.txt',
+    "sort --out'put'=out.txt in.txt",
+    'sort -\\o out.txt in.txt',
+    "sort --compress-program='./run' a.txt",
+    "sed -n 5p '-i' file.ts",
+    "sed '-i' -n 5p file.ts",
+    "sed -n '5p' '--in-place=.bak' file.ts",
+    "sed -n -e '5p' '-f' script.sed",
+    "find . '-delete'",
+    'find . "-exec" rm {} +',
+    "git diff '--output=out.patch'",
+    "git grep '-O' less needle",
+    "rg '--pre' ./run needle",
+    "tree '-o' listing.txt",
+    'uniq "in.txt" "out.txt"',
+    "file '-C' -m magic",
+    "cat 'a.txt' 'unterminated",
+    'cat "a.txt',
+    'cat a\\',
+    'sort "$HOME" -o out.txt',
+    'cat a.txt | | wc',
+  ])('does not provably read only: %j', command => {
+    expect(isReadOnlyCommand(command)).toBe(false);
+  });
+
+  test.each([
+    "rg 'two words' src",
+    'rg "needle" /p/src | head -5',
+    "rg 'a|b' /p/src",
+    "find . -name '*.ts'",
+    "sed -n '10,40p' file.ts",
+    "grep -n 'a b' file.ts",
+    "sort '-r' a.txt",
+    "uniq 'in.txt'",
+    'rg "say \\"hi\\" \\\\ now" /p/src',
+    'grep "a\\b" /p/a.txt',
+  ])('still reads only once decoded: %j', command => {
+    expect(isReadOnlyCommand(command)).toBe(true);
+  });
+
+  test('a quoted tilde is a relative name, an unquoted one is the home folder', () => {
+    expect(namesPlaceOutright("cat '~/a.txt'")).toBe(false);
+    expect(namesPlaceOutright('cat ~/a.txt')).toBe(true);
+  });
+});
+
+describe('a pattern file or search path must itself be absolute', () => {
+  test.each([
+    'rg -f /tmp/p.txt',
+    'rg --file /tmp/p.txt',
+    'rg -f /tmp/p.txt | wc -l',
+    'grep -f 123 /tmp/in.txt',
+    'grep --file=123 /tmp/in.txt',
+    'jq -f 123 /tmp/in.json',
+    'grep pat 123',
+    'cat 123',
+    'cat -n 123',
+    'head -n 5 123',
+    'cat /p/a.txt | ls',
+    'cat /p/a.txt | grep -r pat',
+    'cat /p/a.txt | rg -r x -f /tmp/p.txt',
+    'grep -rn needle',
+    'rg needle -m 5',
+  ])('depends on the folder it runs in: %s', command => {
+    expect(namesPlaceOutright(command)).toBe(false);
+  });
+
+  test.each([
+    'rg -f /tmp/p.txt /tmp/src',
+    'grep -f /tmp/p.txt /tmp/in.txt',
+    'head -n 5 /p/a.txt',
+    'grep -m 5 needle /p/a.txt',
+    'grep -nA 3 needle /p/a.txt',
+    'tail --lines 5 /p/a.txt',
+    'cat /p/a.txt | rg needle',
+    'cat /p/a.txt | grep -c x | wc -l',
+    'grep -rn needle /p/src',
+  ])('does not depend on the folder it runs in: %s', command => {
+    expect(namesPlaceOutright(command)).toBe(true);
+  });
+});
