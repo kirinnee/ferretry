@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { state as kernelState } from '@ferretry/kernel/host';
@@ -31,7 +31,7 @@ test('ten thousand equal and fenced attempts retain their original claims throug
     },
     'invented-ferret',
   );
-  const file = state.pathOf(AttemptsFile, 'invented-ferret');
+  const size = async () => (await state.version(AttemptsFile, 'invented-ferret'))?.size ?? 0;
   const started = performance.now();
   let longest = 0;
   let tick = performance.now();
@@ -77,7 +77,7 @@ test('ten thousand equal and fenced attempts retain their original claims throug
       if (!uncertain.ok) throw new Error(uncertain.error);
       await store.put(uncertain.value);
     }
-    const before = (await stat(file)).size;
+    const before = await size();
     await store.putGroup([], undefined, undefined, undefined, 20001);
     const reopened = await AttemptStateStore.open(state, 'invented-ferret');
     const snapshot = await reopened.snapshot();

@@ -64,15 +64,15 @@ export class NativeProofs implements AttemptEvidence {
 
   follow(): void {
     if (this.stopped || this.stopView !== undefined) return;
-    const remember = (record: TailRecord): void => {
-      if (record.sent !== undefined) this.remember({ ...record.sent, recordId: record.recordId });
+    const remember = (record: TailRecord, snapshot = false): void => {
+      if (record.sent !== undefined) this.remember({ ...record.sent, recordId: record.recordId }, snapshot);
     };
     // Subscribe before the snapshot so no committed receipt falls between them.
     this.stopView = this.view.subscribe(event => {
       if (event.type === 'reset') this.proofs.clear();
       else remember(event.record);
     });
-    for (const record of this.view.all()) remember(record);
+    for (const record of this.view.all()) remember(record, true);
   }
 
   dispose(): void {
@@ -84,13 +84,13 @@ export class NativeProofs implements AttemptEvidence {
     this.proofs.clear();
   }
 
-  private remember(proof: SendProof): void {
+  private remember(proof: SendProof, snapshot = false): void {
     if (this.stopped) return;
     const id = JSON.stringify([proof.recordId, proof.key]);
     const fresh = !this.proofs.has(id);
     this.proofs.set(id, proof);
     while (this.proofs.size > PROOFS_LIMIT) this.proofs.delete(this.proofs.keys().next().value!);
-    for (const listener of this.listeners) this.tell(listener, proof);
+    if (fresh || !snapshot) for (const listener of this.listeners) this.tell(listener, proof);
     if (fresh && this.alias !== undefined) this.tell(this.alias, proof);
   }
 

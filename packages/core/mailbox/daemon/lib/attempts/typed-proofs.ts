@@ -29,6 +29,7 @@ export class TypedProofs implements RecordTexts, AttemptEvidence {
   private readonly listeners = new Set<(proof: SendProof) => void>();
   private stop: (() => void) | undefined;
   private stopped = false;
+  private readonly heard = new WeakSet<TailRecord>();
 
   constructor(
     private readonly view: FerretTailView,
@@ -45,7 +46,7 @@ export class TypedProofs implements RecordTexts, AttemptEvidence {
         if (this.stopped) return () => {};
         const stop = this.native.port.onProof(listener);
         this.listeners.add(listener);
-        for (const record of view.all()) if (complete(record)) this.tell(listener, record);
+        for (const record of view.all()) if (complete(record) && record.sent === undefined) this.tell(listener, record);
         return () => {
           stop();
           this.listeners.delete(listener);
@@ -103,7 +104,11 @@ export class TypedProofs implements RecordTexts, AttemptEvidence {
 
   private hear(record: TailRecord): void {
     if (record.kind === 'turn' && record.recordId.startsWith('gap:')) this.gap?.();
-    else if (complete(record)) for (const listener of this.listeners) this.tell(listener, record);
+    else if (complete(record) && record.sent === undefined && !this.heard.has(record)) {
+      // The immutable window keeps these objects: refollowing it need not fill the event queue with old receipts.
+      this.heard.add(record);
+      for (const listener of this.listeners) this.tell(listener, record);
+    }
   }
 
   dispose(): void {
