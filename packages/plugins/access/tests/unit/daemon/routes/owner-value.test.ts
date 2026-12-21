@@ -119,3 +119,21 @@ test('exports use their own live stage and alert the other devices without selec
   expect(buzzes[0]?.body).toContain('exported A, B, C and other selected accounts');
   expect(JSON.stringify(buzzes)).not.toContain(subject);
 });
+
+test('an export without a live stage provider receives no passkey options', async () => {
+  const service = {
+    stepUpOptions: async () => {
+      throw new Error('no export stage exists');
+    },
+  } as unknown as StepUpService;
+  const routes = stepUpRoutes(service);
+  const answer = await respond(routes, 'POST /v1/step-up/options', {
+    device: phone,
+    body: JSON.stringify({
+      origin: 'https://app.example.test',
+      act: 'export-accounts',
+      subject: `ax_${'1'.repeat(64)}_${'2'.repeat(24)}`,
+    }),
+  });
+  expect(JSON.parse(answer.body).code).toBe('stage_not_found');
+});
