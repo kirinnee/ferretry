@@ -1,5 +1,6 @@
 import type { McpLaunchSubject } from '../launch-parts.ts';
 import { credentialDigest } from './digest.ts';
+import { MCP_WRAPPER_ATTEMPT_MAX_MS } from '../../../contract/wrapper.ts';
 
 /** A committed launch, proved from Ferrets' durable launch record and its current runner handle. */
 export interface WrapperLaunch {
@@ -46,6 +47,20 @@ export class WrapperLaunches {
       pending.complete = true;
       pending.servers = new Set(servers);
     }
+  }
+
+  /** Superseded, removed and timed-out preparations no longer hold a credential open. */
+  active(now: number): ReadonlyMap<string, string> {
+    const active = new Map<string, string>();
+    for (const [ferret, pending] of this.pending) {
+      if (now - pending.at >= MCP_WRAPPER_ATTEMPT_MAX_MS) this.pending.delete(ferret);
+      else active.set(ferret, pending.attempt);
+    }
+    return active;
+  }
+
+  abandon(ferret: string): void {
+    this.pending.delete(ferret);
   }
 
   commit(

@@ -412,6 +412,42 @@ describe('"I do not know" is not a confirmed end, whichever timer runs out first
 });
 
 describe('the directory', () => {
+  test('a URL change stays refused after an unconfirmed Tail exit; only real exit allows the next wrapper', async () => {
+    const t = linkRig();
+    const wrappers = new McpWrappers({
+      launcher: t.launcher,
+      clock: t.clock,
+      address: () => ({ host: '127.0.0.1', port: 0 }),
+      credential: () => credentialOf(1),
+      tokens: () => ({ renew: async () => undefined, current: async () => ({ token: TOKEN }) }),
+    });
+    const req = { server: 's', url: 'https://old.example.test/mcp', access: 'a', ferret: 'f1' };
+    const first = wrappers.endpoint(req);
+    await t.settle();
+    const old = (t.calls.find(call => call.method === 'mcp.wrapper.start')!.body as { wrapper: string }).wrapper;
+    t.emit('mcp.wrapper.event', { wrapper: old, event: { type: 'ready', port: 4321 } });
+    await first;
+    const changed = { ...req, url: 'https://next.example.test/mcp' };
+    const replacing = wrappers.endpoint(changed);
+    await t.settle();
+    await t.clock.advance(5_000);
+    expect(await replacing).toBeUndefined();
+    expect(await wrappers.endpoint(changed)).toBeUndefined();
+    await wrappers.signInChanged('s');
+    wrappers.heal();
+    expect(t.calls.filter(call => call.method === 'mcp.wrapper.start')).toHaveLength(1);
+    t.emit('mcp.wrapper.exit', { wrapper: old, code: 0 });
+    await t.settle();
+    const fresh = wrappers.endpoint(changed);
+    await t.settle();
+    const started = t.calls.filter(call => call.method === 'mcp.wrapper.start');
+    expect(started).toHaveLength(2);
+    const next = (started[1]!.body as { wrapper: string }).wrapper;
+    t.emit('mcp.wrapper.event', { wrapper: next, event: { type: 'ready', port: 4322 } });
+    expect(await fresh).toContain(':4322/');
+    wrappers.stopAll();
+    t.launcher.close();
+  });
   test('answers true for a server with no wrapper, and the lane’s answer for one with', async () => {
     const clock = new FakeClock();
     const launcher = new FakeLauncher();

@@ -104,6 +104,100 @@ const ask = async (feature: ReturnType<typeof rig>['feature'], ferret: string, s
   return url;
 };
 
+describe('staged relaunch lifecycle', () => {
+  const subject = { ferret: 'f1', harness: 'claude-code', folder: '/w/f1' } as never;
+  const nextId = credentialDigest('next');
+
+  async function staged() {
+    const t = rig({ running: ['f1'] });
+    let current: readonly WrapperLaunch[] = [
+      { id: 'f1', subject, launchId: credentialDigest('f1'), launchedAt: 999_999 },
+    ];
+    t.feature.keep({ ...t.keep, running: async () => current });
+    await ask(t.feature, 'f1');
+    const attempt = await t.feature.launch.preparing!(subject);
+    await t.feature.launch.endpoint({ server: 'a', url: URL_A, access: 'ACCESS_a' as never, ferret: 'f1', attempt });
+    t.feature.launch.launched!('f1', new Set(['a']), attempt);
+    return {
+      ...t,
+      current: (next: readonly WrapperLaunch[]) => {
+        current = next;
+      },
+    };
+  }
+
+  test('the real stopped subscriber ends the old pane grant and preserves the staged credential through commit', async () => {
+    const t = await staged();
+    const prepared = t.feature.wrappers.grants()[1]!.digest;
+    t.current([]);
+    await t.feature.ferretChanged({ ferret: 'f1', state: 'stopped' });
+    expect(t.feature.wrappers.grants().map(grant => grant.digest)).toEqual([prepared]);
+    t.current([{ id: 'f1', subject, launchId: nextId, launchedAt: 1_000_001 }]);
+    await t.feature.committed('f1');
+    expect(t.feature.wrappers.snapshot().grants.map(grant => grant.grantDigest)).toEqual([prepared]);
+    // A queued notification about the old pane must not cut off the already committed replacement.
+    await t.feature.ferretChanged({ ferret: 'f1', state: 'stopped' });
+    expect(t.feature.wrappers.grants().map(grant => grant.digest)).toEqual([prepared]);
+    await t.feature.ferretChanged({ ferret: 'f1', state: 'working' });
+    await t.feature.ferretChanged({ ferret: 'f1', gone: true });
+    expect(t.feature.wrappers.grants()).toEqual([]);
+  });
+
+  test('a slow launch keeps its pending grant across sweeps, and a missed commit is reconciled before expiry', async () => {
+    const t = await staged();
+    const prepared = t.feature.wrappers.grants()[1]!.digest;
+    await t.clock.advance(2 * MCP_WRAPPER_SWEEP_MS);
+    await t.sweep();
+    expect(t.feature.wrappers.grants().map(grant => grant.digest)).toContain(prepared);
+    t.current([{ id: 'f1', subject, launchId: nextId, launchedAt: 1_000_001 }]);
+    await t.sweep();
+    expect(t.feature.wrappers.grants().map(grant => [grant.digest, grant.launchId])).toEqual([[prepared, nextId]]);
+  });
+
+  test('a commit during sweep reads cannot revoke the same digest after its launch identity changes', async () => {
+    const t = await staged();
+    const prepared = t.feature.wrappers.grants()[1]!.digest;
+    await t.clock.advance(2 * MCP_WRAPPER_SWEEP_MS);
+    let read!: () => void;
+    let release!: () => void;
+    const reading = new Promise<void>(resolve => {
+      read = resolve;
+    });
+    t.feature.keep({
+      ...t.keep,
+      running: async () => [{ id: 'f1', subject, launchId: credentialDigest('f1') }],
+      wrappedBy: async () => {
+        read();
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        return new Set();
+      },
+    });
+    const sweeping = t.sweep();
+    await reading;
+    t.feature.keep({
+      ...t.keep,
+      running: async () => [{ id: 'f1', subject, launchId: nextId, launchedAt: 1_000_001 }],
+    });
+    await t.feature.committed('f1');
+    release();
+    await sweeping;
+    expect(t.feature.wrappers.grants().map(grant => [grant.digest, grant.launchId])).toEqual([[prepared, nextId]]);
+  });
+
+  test('an attempt that never commits expires at the fixed five-minute bound', async () => {
+    const t = await staged();
+    const old = t.feature.wrappers.grants()[0]!.digest;
+    await t.clock.advance(5 * 60_000 - 1);
+    await t.sweep();
+    expect(t.feature.wrappers.grants()).toHaveLength(2);
+    await t.clock.advance(1);
+    await t.sweep();
+    expect(t.feature.wrappers.grants().map(grant => grant.digest)).toEqual([old]);
+  });
+});
+
 test('only a matching durable launch commit replaces and persists the prepared grants', async () => {
   const t = rig({ running: ['f1'] });
   const subject = { ferret: 'f1', harness: 'claude-code', folder: '/w/f1' } as never;

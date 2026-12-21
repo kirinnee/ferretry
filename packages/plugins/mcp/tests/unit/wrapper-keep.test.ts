@@ -45,6 +45,22 @@ describe('which grants end', () => {
     expect(grantsToEnd({ grants: [grant('a', 'up')], now, running: new Set(['up']), bound: new Map() })).toEqual([]);
   });
 
+  test('a missed launch event still ends superseded or unproved grants even when the server and bindings are unchanged', () => {
+    const current = { ...grant('a', 'up'), launchId: hex('a'), upstreamDigest: hex('b') };
+    const superseded = { ...current, launchId: hex('c') };
+    const unproved = { ...grant('a', 'up'), upstreamDigest: hex('b') };
+    expect(
+      grantsToEnd({
+        grants: [superseded, current, unproved],
+        now,
+        running: new Set(['up']),
+        bound: new Map([['up', new Set(['a'])]]),
+        upstreams: new Map([['a', hex('b')]]),
+        launches: new Map([['up', hex('a')]]),
+      }),
+    ).toEqual([superseded, unproved]);
+  });
+
   test('a grant younger than one sweep is kept (its launch may not be recorded as running yet)', () => {
     expect(
       grantsToEnd({

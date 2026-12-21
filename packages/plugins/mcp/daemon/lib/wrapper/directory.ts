@@ -58,6 +58,7 @@ export interface McpWrapperGrantView {
   readonly grantedAt: number;
   readonly digest: string;
   readonly launchId?: string;
+  readonly attempt?: string;
   readonly upstreamDigest: string;
 }
 
@@ -74,7 +75,9 @@ export class McpWrappers {
   async endpoint(request: McpWrapperRequest): Promise<string | undefined> {
     let lane = this.lanes.get(request.server);
     if (lane !== undefined && lane.upstream !== request.url) {
-      lane.stop();
+      if (!(await lane.retire())) return undefined;
+      // Another caller may have completed this same retirement while we waited.
+      if (this.lanes.get(request.server) !== lane) return await this.endpoint(request);
       lane = undefined;
     }
     if (lane === undefined) lane = this.open(request.server, request.url, request.access);
@@ -108,8 +111,8 @@ export class McpWrappers {
   }
 
   /** One launch's grant on one server ends. */
-  revokeGrant(server: string, ferret: string, digest?: string): void {
-    this.lanes.get(server)?.revoke(ferret, digest);
+  revokeGrant(server: string, ferret: string, digest?: string, version?: Pick<LaneGrant, 'launchId'>): void {
+    this.lanes.get(server)?.revoke(ferret, digest, version);
   }
 
   /** Every grant that is live now. */
@@ -125,6 +128,7 @@ export class McpWrappers {
           digest: grant.digest,
           upstreamDigest: upstreamDigest(lane.upstream),
           ...(grant.launchId === undefined ? {} : { launchId: grant.launchId }),
+          ...(grant.attempt === undefined ? {} : { attempt: grant.attempt }),
         })),
     );
   }
