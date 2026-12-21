@@ -223,6 +223,20 @@ describe('the closed agendas stay whole and in order while the live first page m
     expect(ids(root)).toEqual(['A1', 'A2', ...range(22, 3)]);
   });
 
+  it('reads a long loaded interval again page by page (more than one page of fifty)', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 100 }, (_, at) => at + 2));
+    const root = await draw(world);
+    for (let press = 0; press < 4; press += 1) await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(101, 2));
+    state.rows.push(ended(102));
+    await refresh();
+    expect(ids(root)).toEqual(range(102, 2));
+    // The interval was read again in pages of fifty: a first page that ends where the next goes on.
+    expect(
+      reads(world).filter(each => (each.init as { query?: { limit?: string } }).query?.limit === '50'),
+    ).toHaveLength(2);
+  });
+
   it('drops a row that was brought back (open again) and one that closed again later moves to its new place', async () => {
     const { world, state } = daemon(Array.from({ length: 30 }, (_, at) => at + 2));
     const root = await draw(world);
