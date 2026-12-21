@@ -1229,7 +1229,7 @@ pairing code, widening a device or any other act takes. Both directions are test
   seed (that still takes your passkey). A paired device always keeps its own slot, so the app can always stage.
 - **The old seed path is refused in the store itself** (`applySeed`), not only at its route: no caller, now or later,
   writes a seed except through the passkey-bound save.
-- **Write-only.** No route, command, log, agenda item or push answers a seed or a code made from it. After the save
+- **Write-only seeds.** No route, command, log, agenda item or push answers a seed. The owner’s separately guarded `totp-code-now` reveal answers one current code after its own passkey and masks that code from other reads for two minutes. After the save
   the owner sees "Automatic codes: on".
 - **Removing a key never asks for a passkey**: it only narrows what this machine can do. Its seed is swept with it.
 
@@ -2117,7 +2117,7 @@ answers a SANITIZED reply, so the plugin never holds it.
 
 ## The one exception: a running ferret gets its own renewed MCP token
 
-"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once; besides those two routes there is **one bus command** that carries a token, which is not a route and returns nothing to a caller ([below](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). The first is MCP's:
+Besides [the owner’s reveal and export](#the-owners-reveal-and-export), there are **two token-renewal exceptions**, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once; besides those two routes there is **one bus command** that carries a token, which is not a route and returns nothing to a caller ([below](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). The first is MCP's:
 `POST /v1/ferrets/:ferretId/mcp/token` (MCP, [mcp-oauth.md](mcp-oauth.md#a-ferret-that-outlives-its-token)) hands a RUNNING
 Claude ferret the renewed access token of an MCP server its own launch already holds, so Claude's `headersHelper`
 (`fy mcp token <VARIABLE>`) can keep a ferret that outlives a twelve-hour token working.

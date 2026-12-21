@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { RevealedSecretValueSchema } from '../../../contract/index.ts';
 /**
  * The live, machine-bound secret surface (Settings › ‹machine› › Secrets).
  *
@@ -96,7 +96,7 @@ export function SecretsSurface({ client }: { readonly client: VaultClient }) {
     <SecretsCard
       list={list}
       onReveal={async secret =>
-        z.strictObject({ value: z.string() }).parse(
+        RevealedSecretValueSchema.parse(
           await client.call('POST /v1/secrets/reveal', {
             body: {
               name: secret.name,

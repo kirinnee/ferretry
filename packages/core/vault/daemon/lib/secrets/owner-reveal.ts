@@ -1,11 +1,8 @@
 import { ApiError, type CallContext, errorResponse, jsonResponse } from '@ferretry/kernel/contract';
 import { claimOwnerValue, type GateApi, ownerValueDevice, type OwnerValueTarget } from '@ferretry/core-gate/contract';
-import { z } from 'zod';
-import { scopedKey, SecretNameSchema, SecretTargetSchema, type SecretTarget } from '../../../contract/index.ts';
+import { scopedKey, RevealSecretRequestSchema, type SecretTarget } from '../../../contract/index.ts';
 import { parseBody } from '../api/body.ts';
 import type { SecretCipherPort, SecretDocumentStore } from './types.ts';
-
-export const RevealSecretRequestSchema = z.strictObject({ name: SecretNameSchema, scope: SecretTargetSchema });
 
 /** The seventh named holder: one exact scoped entry, only to the governed owner's passkey-bound reveal route. */
 export class SecretOwnerReveal {
