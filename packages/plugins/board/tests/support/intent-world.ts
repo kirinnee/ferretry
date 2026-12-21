@@ -19,7 +19,7 @@ import {
 } from '../../contract/index.ts';
 import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../daemon/work-wiring.ts';
 import { type Delivery, type HandOver, configDigestOf } from '../../daemon/lib/work/intent.ts';
-import { lanes, MACHINE, MemoryBoardStore, OTHER_PROJECT, PROJECT } from './board.ts';
+import { MACHINE, MemoryBoardStore } from './board.ts';
 
 /** A third project, for the machine shapes that carry three. */
 export const THIRD_PROJECT = '33333333-3333-4333-8333-333333333333';
@@ -577,15 +577,6 @@ export const buildWorld = (options: WorldOptions): World => {
       events: { publish: () => undefined },
     } as never,
     store: wrapped,
-    service: {
-      laneSetsFor: async () =>
-        new Map([
-          [PROJECT, lanes(PROJECT)],
-          [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-          [THIRD_PROJECT, lanes(THIRD_PROJECT)],
-        ]),
-    } as never,
-    obligations: { openAll: async () => new Map() },
     ferrets: ferrets as never,
     machineId: () => MACHINE,
     config,

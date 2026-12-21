@@ -6,10 +6,9 @@ import { convergeWaits } from '../../../daemon/lib/board/converge-waits.ts';
 import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
 import { retarget } from '../../../daemon/lib/work/join-copy.ts';
 import { joinIntent } from '../../../daemon/lib/work/join.ts';
-import { MACHINE, PROJECT, oldQuickLanes } from '../../support/board.ts';
+import { MACHINE } from '../../support/board.ts';
 import { JOIN_AT, joinBoard, joinGreen, joinTask, noJoinTrains } from '../../support/join.ts';
 
-const laneSets = new Map([[PROJECT, oldQuickLanes()]]);
 const run = async (tasks: ReturnType<typeof joinTask>[], intent = 'F3') =>
   await joinIntent(
     { intent: intent as never, board: joinBoard(tasks), running: new Set(), replaces: [], now: JOIN_AT },
@@ -22,7 +21,6 @@ describe('the join preview reports every clash, whether or not the queue still h
     const bare = joinTask('F3');
     const queued = queueBehindClashes(bare, bare.files, {
       index: new BoardIndex([first, bare], MACHINE),
-      laneSets,
       now: JOIN_AT,
     });
     expect(queued.dependsOn).toHaveLength(1);
@@ -87,7 +85,6 @@ describe('the claim queue keeps an independent remote hold when it adds the loca
     const incoming = joinTask('F3', {}, { dependsOn: [remote] });
     const queued = queueBehindClashes(incoming, incoming.files, {
       index: new BoardIndex([first, incoming], MACHINE),
-      laneSets,
       now: JOIN_AT,
     });
     expect(queued.dependsOn).toContainEqual(remote);
@@ -145,14 +142,14 @@ describe('W4f round 1: the preview lists only the recorded holds that still hold
       { files: [] },
     );
 
-  test('a fan-out to a legacy task on the closed lane is finished: it is not listed (the board still keeps the edge for cycle checks)', async () => {
-    const finished = joinTask('F9', {}, { work: undefined, laneId: 'closed', files: [] });
+  test('a fan-out to a finished task is not listed (the board still keeps the edge for cycle checks)', async () => {
+    const finished = joinTask('F9', { stage: 'done' }, { files: [] });
     const report = await run([fannedTo('F9'), finished]);
     expect(report.waits).toEqual([]);
   });
 
-  test('a fan-out to a legacy task still open is listed', async () => {
-    const open = joinTask('F9', {}, { work: undefined, files: [] });
+  test('a fan-out to a task still open is listed', async () => {
+    const open = joinTask('F9', {}, { files: [] });
     expect((await run([fannedTo('F9'), open])).waits).toEqual([{ task: 'F3', on: 'F9', reason: 'hold' }]);
   });
 });

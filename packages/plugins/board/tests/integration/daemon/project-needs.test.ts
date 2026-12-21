@@ -180,10 +180,9 @@ describe('the tasks that wait on the owner in a project', () => {
 describe('the tasks that wait, when the board store cannot answer', () => {
   it('should fail with the store’s reason, never count or name a task, when the read is refused', async () => {
     // Arrange: a store that refuses every read (a busy worker)
-    const refused = new WaitingTasks(
-      { read: async () => ({ ok: false as const, error: { kind: 'busy' as const } }) },
-      () => 0,
-    );
+    const refused = new WaitingTasks({
+      read: async () => ({ ok: false as const, error: { kind: 'busy' as const } }),
+    });
 
     // Act + Assert: each of the three reads fails loudly, naming the reason
     await should(refused.counts(PROJECT, ['tested'])).be.rejectedWith('the tasks that wait could not be read: busy');
