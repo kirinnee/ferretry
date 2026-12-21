@@ -91,7 +91,8 @@ import { type PointerPage, performPointerAct, pointerActParam } from '../pages/p
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
 import { CastRearm } from './cast-rearm.ts';
-import { FaviconCache, type FaviconReading, readFaviconVia } from './favicon.ts';
+import { readFaviconVia } from './adapters/favicon-read.ts';
+import { FaviconCache, type FaviconReading } from './favicon.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
 const endpoint = process.argv[2];

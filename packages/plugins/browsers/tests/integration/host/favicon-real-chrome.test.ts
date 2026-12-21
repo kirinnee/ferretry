@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, BrowserContext } from 'playwright-core';
-import { FAVICON_MAX_BYTES, type FaviconReading, readFaviconVia } from '../../../daemon/worker/favicon.ts';
+import { readFaviconVia } from '../../../daemon/worker/adapters/favicon-read.ts';
+import { FAVICON_MAX_BYTES, type FaviconReading } from '../../../daemon/worker/favicon.ts';
 
 /**
  * THE ICON READER AGAINST A REAL CHROME. The unit tests prove what is believed of an answer; this proves what Chrome does
