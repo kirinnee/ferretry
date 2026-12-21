@@ -30,3 +30,5 @@ route	DELETE /v1/sign-in-rules/suggestions/:sid	removed	W1-12b: a ferret can no 
 route	GET /v1/sessions/:sessionId/input-quarantines	removed	the terminal quarantine is deleted with its owner list and end routes: no lock after an answer (owner decisions !A607, 2026-11-23, and 2026-12-17)
 route	GET /v1/sign-in-rules/suggestions	removed	W1-12b: a ferret can no longer suggest a standing rule; a website account's one rule is its switch
 route	POST /v1/sessions/:sessionId/input-quarantines/:key/end	removed	the terminal quarantine is deleted with its owner list and end routes: no lock after an answer (owner decisions !A607, 2026-11-23, and 2026-12-17)
+route	GET /v1/board/projects/:projectId/lanes	removed	lane sets are retired: the board has the nine Work lanes and no lane set to read; E18, owner rule !A702 (no backward compatibility)
+route	POST /v1/board/projects/:projectId/lanes	removed	lane sets are retired: nothing proposes, edits or confirms a project lane set any more; E18, owner rule !A702 (no backward compatibility)

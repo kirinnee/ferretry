@@ -1,4 +1,4 @@
-import type { BoardSkip, TaskResponse, TaskRef } from '../../../contract/index.ts';
+import { workLaneCategory, type BoardSkip, type TaskResponse, type TaskRef } from '../../../contract/index.ts';
 import type { TranscriptEvent } from './transcript-events.ts';
 import { BoardError } from './errors.ts';
 
@@ -106,12 +106,9 @@ export const boardCheckMessage = (binary: string): string =>
 export const boardCheckSendId = (ferret: string, now: number): string =>
   `board-check-${ferret}-${Math.floor(now / BOARD_CHECK_INTERVAL_MS)}`;
 
-/** Whether a task is still being worked: in a lane that is not `closed`, and not dropped. */
-export const isOpenTask = (response: TaskResponse): boolean => {
-  if (response.card.dropped !== null) return false;
-  const lane = response.laneSet?.lanes.find(candidate => candidate.id === response.card.laneId);
-  return lane !== undefined && lane.category !== 'closed';
-};
+/** Whether a task is still being worked: not dropped, and not in a closed lane. */
+export const isOpenTask = (response: TaskResponse): boolean =>
+  response.card.dropped === null && workLaneCategory(response.card.laneId) !== 'closed';
 
 /** What the check reads and how it sends. */
 export interface BoardTurnCheckPorts {

@@ -1,9 +1,9 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { BoardProjectId } from '../../../contract/index.ts';
-import type { FerretProjectFactSource, FerretProjectFacts } from '../../lib/lanes/ferret-projects.ts';
-import type { FerretProjectStamp } from '../../lib/lanes/project-adoption.ts';
-import type { FerretParents } from '../../lib/lanes/lineage.ts';
+import type { FerretProjectFactSource, FerretProjectFacts } from '../../lib/projects/ferret-projects.ts';
+import type { FerretProjectStamp } from '../../lib/projects/project-adoption.ts';
+import type { FerretParents } from '../../lib/projects/lineage.ts';
 import { UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 
 /**

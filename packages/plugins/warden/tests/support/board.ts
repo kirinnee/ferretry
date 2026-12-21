@@ -1,36 +1,38 @@
 /** The board fixtures the warden's tests build tasks from: the classic lanes and a stored task, in Board's own types. */
-import type { Task, LaneSet } from '@ferretry/plugin-board/contract';
+import { type Task, workLaneOfTask } from '@ferretry/plugin-board/contract';
 import type { Instant } from '@ferretry/std';
 
 export const PROJECT = '11111111-1111-4111-8111-111111111111';
 const NOW = '2026-07-31T12:00:00.000Z' as Instant;
 
-export const lanes = (projectId: string = PROJECT): LaneSet => ({
-  projectId,
-  version: 1,
-  confirmedBy: null,
-  proposedBy: 'daemon',
-  lanes: [
-    { id: 'todo', name: 'Todo', category: 'backlog' },
-    { id: 'plan', name: 'Plan/Design', category: 'active' },
-    { id: 'implement', name: 'Implement', category: 'active' },
-    { id: 'review', name: 'Review/CI', category: 'review' },
-    { id: 'merged', name: 'Merged', category: 'shipped' },
-    { id: 'released', name: 'Released', category: 'shipped' },
-    { id: 'tested', name: 'To test', category: 'verify' },
-    { id: 'closed', name: 'Closed', category: 'closed' },
-  ],
-  variants: {},
-  doneLane: 'closed',
-  notGoodLane: 'implement',
-});
-
 const ferret = (id: string) => ({ kind: 'ferret' as const, name: id, ferret: id });
 
-/** A stored task: `F1` by ferret `lead`, in Todo, unless told otherwise. */
-export const task = (overrides: Partial<Task> = {}): Task => {
+/** The stage (and whether a ferret holds it) of each lane name the tests spell; the lane itself is derived from the stage. */
+const STAGES: Readonly<
+  Record<string, { readonly stage: 'triage' | 'spec' | 'work' | 'built' | 'done'; readonly held?: true }>
+> = {
+  new: { stage: 'triage' },
+  todo: { stage: 'triage' },
+  plan: { stage: 'spec' },
+  spec: { stage: 'spec' },
+  implement: { stage: 'work', held: true },
+  doing: { stage: 'work', held: true },
+  review: { stage: 'built' },
+  merged: { stage: 'built' },
+  released: { stage: 'built' },
+  tested: { stage: 'built' },
+  closed: { stage: 'done' },
+  done: { stage: 'done' },
+};
+
+/** A stored task: `F1` by ferret `lead`, in New (stage triage), unless told otherwise (`laneId` names the lane it should read as). */
+export const task = (given: Omit<Partial<Task>, 'laneId'> & { readonly laneId?: string } = {}): Task => {
+  const { laneId: named, ...overrides } = given;
   const id = overrides.id ?? 'F1';
-  const laneId = overrides.laneId ?? 'todo';
+  const fixture = named === undefined ? undefined : STAGES[named];
+  const work: Task['work'] = overrides.work ?? { kind: 'make', stage: fixture?.stage ?? 'triage' };
+  const assignee = 'assignee' in overrides ? (overrides.assignee ?? null) : fixture?.held === true ? 'worker' : null;
+  const laneId = workLaneOfTask({ work, assignee });
   return {
     format: 1,
     id,
@@ -48,12 +50,12 @@ export const task = (overrides: Partial<Task> = {}): Task => {
     brief: '',
     howToTest: '',
     owner: 'lead',
-    assignee: null,
+    assignee,
     parent: null,
     dependsOn: [],
     blocked: null,
     dropped: null,
-    workflow: 'design-first',
+    work,
     links: { prs: [], branch: null, commits: [], docs: [] },
     files: [],
     order: null,

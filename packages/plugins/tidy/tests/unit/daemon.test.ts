@@ -170,7 +170,6 @@ describe('tidy on the test host', () => {
       terms: [],
       brief: '',
       howToTest: '',
-      workflow: 'quick',
       parent: null,
       assignee: null,
       dependsOn: [],

@@ -8,28 +8,16 @@ import {
   type BoardSwitch,
   BoardSwitchRequestSchema,
   BOARD_SWITCH_OWNER_ONLY,
-  type LaneSetActionRequest,
-  LaneSetActionRequestSchema,
-  type LaneSetChangeResponse,
   type ProjectNeeds,
 } from '../../contract/index.ts';
 import { ProjectNeedsIncomplete } from '../lib/board/index.ts';
-import { describeLaneSetFailure, type LaneActor, type LaneSetFailure } from '../lib/lanes/index.ts';
 import { answer, parseBody, pathParameter } from './http.ts';
 
-/** The board's projects and their lanes, as the routes need them. */
+/** The board's projects, as the routes need them. */
 export interface BoardProjectsSubsystem {
   projects(): Promise<readonly BoardProject[]>;
   project(projectId: BoardProjectId): Promise<BoardProject | undefined>;
   projectOf(ferret: string): Promise<BoardProjectId>;
-  apply(
-    projectId: BoardProjectId,
-    request: LaneSetActionRequest,
-    actor: LaneActor,
-  ): Promise<
-    | { readonly ok: true; readonly value: LaneSetChangeResponse }
-    | { readonly ok: false; readonly error: LaneSetFailure }
-  >;
 }
 
 /** Whether each board is used (`docs/board.md` § The board is opt-in): read by anybody, switched by the owner. */
@@ -42,25 +30,6 @@ export interface BoardSwitchSubsystem {
 export interface ProjectNeedsSubsystem {
   read(projectId: BoardProjectId, mayReadAsks: boolean): Promise<ProjectNeeds>;
 }
-
-/** The ferrets, as the lane routes need them: a name for the record and who started whom. */
-export interface LaneRouteFerrets {
-  nameOf(ferret: string): Promise<string>;
-  /** The refusal a helper reads for an edit of the lanes, or `null` when it is a lead. */
-  helperRefusal(ferret: string): Promise<string | null>;
-}
-
-const FAILURE_STATUS: Readonly<Record<LaneSetFailure['code'], number>> = {
-  'not-found': 404,
-  'unknown-lane': 400,
-  'relocation-missing': 400,
-  'owner-gate': 403,
-  'version-conflict': 409,
-  'already-confirmed': 409,
-  'no-lane-set': 409,
-  'owner-only': 403,
-  'proposal-waiting': 409,
-};
 
 type Call = Parameters<RouteHandler>[0];
 
@@ -77,14 +46,6 @@ const ferretOf = (call: Call): string | undefined => {
   return id;
 };
 
-const laneActor = async (call: Call, ferrets: LaneRouteFerrets): Promise<LaneActor> => {
-  const ferret = ferretOf(call);
-  // The admin token with no ferret's credential is the owner's authority, RECORDED as the token.
-  if (ferret === undefined)
-    return call.credential?.tokenClass === 'admin' ? { kind: 'owner', via: 'admin-token' } : { kind: 'owner' };
-  return { kind: 'ferret', name: await ferrets.nameOf(ferret), ferretId: ferret } as LaneActor;
-};
-
 const projectId = (call: Call): BoardProjectId => {
   const parsed = BoardProjectIdSchema.safeParse(pathParameter(call, 'projectId', 'project id'));
   if (!parsed.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
@@ -92,18 +53,15 @@ const projectId = (call: Call): BoardProjectId => {
 };
 
 /**
- * The board's project list, each project's lanes and whether it uses the board. Project paths are private daemon state,
- * so these are operator-scoped like the project registry, and no-store because a lane change must show at once.
+ * The board's project list and whether each project uses the board. Project paths are private daemon state,
+ * so these are operator-scoped like the project registry.
  */
 export function boardProjectRoutes(
   boards: BoardProjectsSubsystem,
   switches: BoardSwitchSubsystem,
-  ferrets: LaneRouteFerrets,
   needs: ProjectNeedsSubsystem,
 ): {
   readonly 'GET /v1/board/projects': RouteHandler;
-  readonly 'GET /v1/board/projects/:projectId/lanes': RouteHandler;
-  readonly 'POST /v1/board/projects/:projectId/lanes': RouteHandler;
   readonly 'GET /v1/board/projects/:projectId/needs': RouteHandler;
   readonly 'GET /v1/board/projects/:projectId/switch': RouteHandler;
   readonly 'PUT /v1/board/projects/:projectId/switch': RouteHandler;
@@ -119,32 +77,10 @@ export function boardProjectRoutes(
         const body: BoardProjectsResponse = { projects: [...(await boards.projects())], current };
         return body;
       }),
-    'GET /v1/board/projects/:projectId/lanes': async call =>
-      await answer(async () => {
-        const id = projectId(call);
-        const board = await boards.project(id);
-        if (board === undefined) throw new ApiError(404, `no board for project ${id}`, 'not-found');
-        return board;
-      }),
-    'POST /v1/board/projects/:projectId/lanes': async call => {
-      const id = projectId(call);
-      const request = await parseBody(call, LaneSetActionRequestSchema);
-      const caller = ferretOf(call);
-      if (caller !== undefined) {
-        const refusal = await ferrets.helperRefusal(caller);
-        if (refusal !== null) throw new ApiError(403, refusal, 'helper');
-      }
-      return await answer(async () => {
-        const result = await boards.apply(id, request, await laneActor(call, ferrets));
-        if (result.ok) return result.value;
-        throw new ApiError(FAILURE_STATUS[result.error.code], describeLaneSetFailure(result.error), result.error.code);
-      });
-    },
     'GET /v1/board/projects/:projectId/needs': async call =>
       await answer(async () => {
         const id = projectId(call);
-        // A project the registry does not know (or has forgotten) is 404 before anything is read; a known one with no lane
-        // set answers its asks and no tasks.
+        // A project the registry does not know (or has forgotten) is 404 before anything is read;
         await known(id);
         try {
           // A ferret reads no owner's asks: the tasks alone, said out loud.

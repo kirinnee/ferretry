@@ -11,11 +11,11 @@
  *   against the snapshot with a write port that applies the board's own action rule (`applyAction`) to the copy and writes nothing.
  * - WHAT A MERGE FREES: the board's own transitions, applied to the copy (`applyPrUpdate` for the merge, `githubMoved` for the build
  *   a green merge makes when the spec asks for it). A `built` wait is freed only when the rules build the task; a release or a proof never.
- * - READY: the board's head-bound checks evidence (`mergedGreen`): a green with no head to belong to is no evidence.
+ * - READY: the board's head-bound checks evidence (green checks on a named head): a green with no head to belong to is no evidence.
  * - UNREADABLE tasks: the gate cannot be answered while the board holds one, so the read refuses and offers no train.
  * - W2's work units stay the PLANNING grouping (one agent, one branch): here they only say when a unit is too big for one train.
  */
-import type { BoardMergeGateResponse, BoardProjectId, PrLink, Task, TaskId } from '../../../contract/index.ts';
+import type { BoardMergeGateResponse, PrLink, Task, TaskId } from '../../../contract/index.ts';
 import {
   DEFAULT_TRAIN_CAP,
   type WorkPrKey,
@@ -25,13 +25,13 @@ import {
 import { livePrs, prHistory } from '../../../contract/pr-selection.ts';
 import { claimsOf } from '../board/claim-order.ts';
 import { BoardError } from '../board/errors.ts';
-import { BoardIndex, blockedBy, type LaneSets } from '../board/graph.ts';
+import { BoardIndex, blockedBy } from '../board/graph.ts';
 import { mergeGateOf, repoOrdersOf } from '../board/merge-gate.ts';
-import type { BoardStore, LaneSetSource } from '../board/ports.ts';
+import type { BoardStore, ProjectBoards } from '../board/ports.ts';
 import { applyPrUpdate, type PrUpdate } from '../board/pr-cache.ts';
 import { applyAction, cachedElsewhere, type TaskContext } from '../board/task-actions.ts';
 import { openWorking } from '../board/working-index.ts';
-import { githubMoved, mergedGreen } from './github-moves.ts';
+import { githubMoved } from './github-moves.ts';
 import { StackKeeper } from './stack-keeper.ts';
 import { composeTrains, type GateVerdict, type TrainBoard, type TrainPr } from './trains.ts';
 import { deriveUnits, isEligible, UNIT_READ_STAGES, unitTasksOf } from './units.ts';
@@ -81,11 +81,10 @@ const evidenceOf = (index: BoardIndex): ReadonlyMap<WorkPrKey, Evidence> => {
   return found;
 };
 
-/** What the sim needs of the board: every task (read in full where a spec matters), each project's lanes and repo order. */
+/** What the sim needs of the board: every task (read in full where a spec matters), each project's repo order. */
 interface Snapshot {
   readonly cards: readonly Task[];
   readonly machineId: string;
-  readonly laneSets: LaneSets;
   readonly repoOrders: ReadonlyMap<string, readonly string[]>;
   readonly now: string;
 }
@@ -128,7 +127,6 @@ class BoardCopy implements TrainBoard {
   gate(url: string): BoardMergeGateResponse {
     const answer = mergeGateOf(url, {
       index: this.view(),
-      laneSets: this.board.laneSets,
       unreadable: [],
       repoOrders: this.board.repoOrders,
     });
@@ -144,32 +142,21 @@ class BoardCopy implements TrainBoard {
     };
   }
 
-  /** What the board decides when a task of a project with lanes is acted on: the daemon, with the board's own lanes. */
-  context(task: Task): TaskContext | undefined {
-    const laneSet = this.board.laneSets.get(task.projectId);
-    return laneSet === undefined
-      ? undefined
-      : {
-          now: this.board.now,
-          actor: { kind: 'daemon' },
-          standing: 'daemon',
-          laneSet,
-          index: this.view(),
-          laneSets: this.board.laneSets,
-        };
+  /** What the board decides when a task is acted on: the daemon. */
+  context(): TaskContext {
+    return { now: this.board.now, actor: { kind: 'daemon' }, standing: 'daemon', index: this.view() };
   }
 
   /** The keeper's write port: the board's own action rule on the copy; a refusal is thrown as the board throws it. */
   async act(id: TaskId, request: Parameters<typeof applyAction>[1]): Promise<unknown> {
     const task = this.tasks.get(id);
-    const context = task === undefined ? undefined : this.context(task);
-    if (task === undefined || context === undefined) throw new BoardError('invalid', `no lanes to act on ${id}`);
-    const outcome = applyAction(task, request, context);
+    if (task === undefined) throw new BoardError('not-found', `no task ${id} to act on`);
+    const outcome = applyAction(task, request, this.context());
     if (outcome.task !== null) this.replace(outcome.task);
     return outcome;
   }
 
-  /** One link as the board's merge handling leaves it: merged (a project without lanes has no lane moves to make, only the link). */
+  /** One link as the board's merge handling leaves it: merged. */
   private merged(task: Task, link: PrLink, seen: PrLink): Task {
     const update: PrUpdate = {
       link: [],
@@ -185,16 +172,8 @@ class BoardCopy implements TrainBoard {
         },
       ],
       releases: [],
-      runningVersion: null,
     };
-    const context = this.context(task);
-    if (context !== undefined) return applyPrUpdate(task, update, context).task ?? task;
-    const prs = prHistory(task).map(each =>
-      each.url === link.url
-        ? { ...each, state: 'merged' as const, mergedAt: this.board.now, mergeSha: PLANNED_MERGE_SHA }
-        : each,
-    );
-    return { ...task, links: { ...task.links, prs } };
+    return applyPrUpdate(task, update, this.context()).task ?? task;
   }
 
   async planMerge(pr: WorkPrKey): Promise<void> {
@@ -215,7 +194,7 @@ class BoardCopy implements TrainBoard {
         task,
         { task: null, nudges: [] },
         { now: this.board.now, actor: { kind: 'daemon' } },
-        async held => blockedBy(held, this.view(), this.board.laneSets).map(ref => ({ ref })),
+        async held => blockedBy(held, this.view()).map(ref => ({ ref })),
       );
       if (moved.task !== null) this.replace(moved.task);
     }
@@ -227,13 +206,14 @@ const readyEvidence = (evidence: Evidence): boolean =>
   !evidence.contested &&
   evidence.link.state === 'open' &&
   !evidence.link.draft &&
-  mergedGreen({ links: { prs: [{ ...evidence.link, state: 'merged' }], branch: null, commits: [], docs: [] } });
+  evidence.link.checks === 'passing' &&
+  evidence.link.checksRevision !== undefined;
 
 export interface WorkTrainsPorts {
   /** The open board's tasks and the ones they name (the merge gate's own read), and one task in full (a spec's text). */
   readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf' | 'get' | 'workAt'>;
-  /** Each project's REAL lane set and repo order: the gate reads a legacy blocker through the first and the order of a card's PRs through the second. */
-  readonly lanes: Pick<LaneSetSource, 'laneSet' | 'repoOrder'>;
+  /** Each project's repo order: the gate reads the order of a card's PRs through it. */
+  readonly projects: Pick<ProjectBoards, 'repoOrder'>;
   /** This machine's id (a wait on a task of another machine is no wait of a train). */
   readonly machineId: () => string | undefined;
   /** The injected clock's instant. */
@@ -286,17 +266,11 @@ export class WorkTrainsRead {
           : task,
       ),
     );
-    const projects = [...new Set(hydrated.map(task => task.projectId))];
-    const found = await Promise.all(
-      projects.map(async (project: BoardProjectId) => [project, await this.ports.lanes.laneSet(project)] as const),
-    );
-    const laneSets: LaneSets = new Map(found.flatMap(([project, lanes]) => (lanes === null ? [] : [[project, lanes]])));
     return {
       snapshot: {
         cards: hydrated,
         machineId: this.ports.machineId() ?? hydrated[0]?.machineId ?? '',
-        laneSets,
-        repoOrders: await repoOrdersOf(hydrated, async project => await this.ports.lanes.repoOrder(project)),
+        repoOrders: await repoOrdersOf(hydrated, async project => await this.ports.projects.repoOrder(project)),
         now: this.ports.now(),
       },
       unreadable: open.quarantined.map(task => task.id),

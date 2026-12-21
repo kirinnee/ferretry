@@ -99,7 +99,7 @@ export class SpecController {
       refuse('give the spec as a Markdown file: --file spec.md (the template is --template <kind>)');
     const ref = requireTaskRef(idText);
     const markdown = await this.deps.files.readText(flags.file);
-    const response = await explainingRefusals({ binary: this.deps.binary }, async () => {
+    const response = await explainingRefusals(async () => {
       return await this.deps.gateway.write(ref.id, { markdown });
     });
     if (flags.json === true) return this.deps.output.success(asJson(response));
@@ -112,7 +112,7 @@ export class SpecController {
     const ref = requireTaskRef(idText);
     const version = flags.version === undefined ? undefined : Number(flags.version);
     if (version !== undefined && !Number.isInteger(version)) refuse('--version is the spec version number you read');
-    const response = await explainingRefusals({ binary: this.deps.binary }, async () => {
+    const response = await explainingRefusals(async () => {
       return await this.deps.gateway.approve(ref.id, version === undefined ? {} : { version });
     });
     if (flags.json === true) return this.deps.output.success(asJson(response));
@@ -124,7 +124,7 @@ export class SpecController {
     if (flags.words === undefined || flags.words.trim() === '')
       refuse('say the new words that contradict the approved spec: --words "..."');
     const markdown = flags.file === undefined ? undefined : await this.deps.files.readText(flags.file);
-    const response = await explainingRefusals({ binary: this.deps.binary }, async () => {
+    const response = await explainingRefusals(async () => {
       return await this.deps.gateway.supersede(ref.id, {
         words: flags.words as string,
         ...(markdown === undefined ? {} : { markdown }),

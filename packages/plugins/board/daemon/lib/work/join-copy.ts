@@ -91,14 +91,14 @@ export function joinQueue(
   const clashes: WorkJoinImpact['clashes'] = [];
   const files = new Set<string>();
   for (const task of board.index.cards) {
-    if (joinFinished(task, copy)) continue;
+    if (joinFinished(task)) continue;
     const current = copy.index.get({ id: task.id }) as Task;
-    const plan = planClashes(current, current.files, copy.index, copy.laneSets);
+    const plan = planClashes(current, current.files, copy.index);
     const original = before.index.get({ id: task.id });
     const old =
       plan.unqueued.length === 0 || original === undefined
         ? []
-        : planClashes(original, original.files, before.index, before.laneSets).unqueued;
+        : planClashes(original, original.files, before.index).unqueued;
     const newRefusal = plan.unqueued.find(
       item => !old.some(prior => prior.card.id === item.card.id && prior.why === item.why),
     );
@@ -118,7 +118,7 @@ export function joinQueue(
         ],
       };
     for (const item of plan.waits) files.add(`${task.id}:${item.card.id}`);
-    const queued = queueBehindClashes(current, current.files, { index: copy.index, laneSets: copy.laneSets, now });
+    const queued = queueBehindClashes(current, current.files, { index: copy.index, now });
     if (queued !== current)
       copy = copyBoard(
         copy,
@@ -131,7 +131,7 @@ export function joinQueue(
 export const joinWaits = (board: JoinBoard): ReadonlyMap<string, { task: TaskId; on: TaskId }> =>
   new Map(
     board.index.cards.flatMap(task =>
-      blockedBy(task, board.index, board.laneSets)
+      blockedBy(task, board.index)
         .filter(ref => board.index.isLocal(ref) && board.index.get(ref) !== undefined)
         .map(ref => [`${task.id}:${ref.id}`, { task: task.id, on: ref.id }] as const),
     ),

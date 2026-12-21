@@ -25,7 +25,6 @@ import {
   type BoardDependency,
   type BoardProjectId,
   CardCreateRequestSchema,
-  type LaneSet,
   type Task,
   type TaskId,
   type TaskResponse,
@@ -40,7 +39,7 @@ import {
 } from '../../../contract/index.ts';
 import type { BoardCaller, BoardStanding } from '../board/authority.ts';
 import { BoardError, BoardUnavailableError } from '../board/errors.ts';
-import { taskCategory, BoardIndex } from '../board/graph.ts';
+import { BoardIndex } from '../board/graph.ts';
 import { helperRefusal, NO_HELPERS } from '../board/helper-limits.ts';
 import type { BoardWrite, WriteOptions, WriteStamp } from '../board/ports.ts';
 import { queueMoved } from '../board/queue-view.ts';
@@ -89,7 +88,7 @@ export interface WorkHost {
 /** The board's ports the Work service reads; the same objects the board service was built with. */
 export type WorkPorts = Pick<
   BoardServiceDependencies,
-  'store' | 'lanes' | 'clock' | 'names' | 'machineId' | 'helpers' | 'serial' | 'archived'
+  'store' | 'clock' | 'names' | 'machineId' | 'helpers' | 'serial' | 'archived'
 > & {
   /** The refusal-or-task check the board applies to every task it stores (`CardSchema`). */
   readonly valid: (task: Task) => Task;
@@ -183,7 +182,7 @@ export class WorkService {
         // parent pointer or of an edge can release them.
         const work: WorkBlock =
           born.length === 0 ? decided.value.work : { ...decided.value.work, made: born.map(made => made.id) };
-        const lane = workLaneOfTask({ work, assignee: held.assignee }) ?? 'new';
+        const lane = workLaneOfTask({ work, assignee: held.assignee });
         let written: Task = withEvent(
           { ...held, work, laneId: lane },
           {
@@ -250,7 +249,7 @@ export class WorkService {
           const decided = stagedWork(held, request, now, waiting, await this.holdsOn(held));
           if (!decided.ok) throw refusal(decided.error);
           const { work, from, to, reason } = decided.value;
-          const lane = workLaneOfTask({ work, assignee: held.assignee }) ?? 'new';
+          const lane = workLaneOfTask({ work, assignee: held.assignee });
           const actor = await this.ports.actorOf(caller);
           let written: Task = withEvent(
             { ...held, work, laneId: lane },
@@ -286,7 +285,7 @@ export class WorkService {
     if ((fanning || (admitting && queued)) && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
-    if (request.stage === 'work' && next.task.work?.stage === 'work') await this.workStarted?.(next.task, caller);
+    if (request.stage === 'work' && next.task.work.stage === 'work') await this.workStarted?.(next.task, caller);
     return next.response;
   }
 
@@ -337,21 +336,13 @@ export class WorkService {
 
   /** The holds on a task, read from what was stored (`holds.ts`): the tasks its triage made (ids on its block) and the tasks its discovery fanned into. */
   private async holdsOn(task: Task): Promise<Holds> {
-    if (task.work === undefined) return holdsOf(task, [], [], [], () => false);
     const outcome = task.work.discovery?.outcome;
     const fannedOut = outcome?.outcome === 'fanned-out' ? outcome.children : [];
     // The tasks triage made for this one, by the ids stored on this block: where they sit in the tree does not matter.
     const made = task.work.made ?? [];
     const children = made.length === 0 ? [] : await this.ports.store.many(made);
     const fanned = fannedOut.length === 0 ? [] : await this.ports.store.many(fannedOut);
-    // A task with no Work block is finished where the board's ordinary rule says: the lane it sits in is a closed one.
-    const old = [...children, ...fanned].filter(each => each.work === undefined);
-    const laneSets = new Map<BoardProjectId, LaneSet>();
-    for (const project of new Set(old.map(each => each.projectId))) {
-      const laneSet = await this.ports.lanes.laneSet(project);
-      if (laneSet !== null) laneSets.set(project, laneSet);
-    }
-    return holdsOf(task, children, fannedOut, fanned, each => taskCategory(each, laneSets) === 'closed');
+    return holdsOf(task, children, fannedOut, fanned);
   }
 
   /**
@@ -408,16 +399,13 @@ export class WorkService {
   }
 
   private async triageFacts(task: Task) {
-    const laneSet = task.work === undefined ? await this.ports.lanes.laneSet(task.projectId) : null;
-    const category =
-      laneSet === null ? undefined : taskCategory(task, new Map<BoardProjectId, LaneSet>([[task.projectId, laneSet]]));
     // Live work under the task, or live work its triage made wherever it sits now (a reparent does not free the route).
-    const made = task.work?.made ?? [];
+    const made = task.work.made ?? [];
     const kept = [
       ...(await this.ports.store.childrenOf([task.id])),
       ...(made.length === 0 ? [] : await this.ports.store.many(made)),
     ];
-    return { closedLane: category === 'closed', hasChildren: kept.some(child => child.dropped === null) };
+    return { hasChildren: kept.some(child => child.dropped === null) };
   }
 
   /**
@@ -485,12 +473,6 @@ export class WorkService {
    */
   private async childTask(parent: Task, child: TriageChild, id: TaskId, caller: BoardCaller): Promise<Task> {
     const machineId = this.requireMachine();
-    const laneSet = await this.ports.lanes.laneSet(parent.projectId);
-    if (laneSet === null)
-      throw new BoardError(
-        'no-lane-set',
-        'this project has no lanes yet; propose them first with `fy board lanes propose`',
-      );
     const request = CardCreateRequestSchema.parse({
       kind: 'feature',
       title: child.title,
@@ -498,7 +480,6 @@ export class WorkService {
       brief: child.brief,
       parent: { id: parent.id },
       projectId: parent.projectId,
-      workflow: parent.workflow,
     });
     const work: WorkBlock = {
       kind: child.kind,
@@ -514,7 +495,6 @@ export class WorkService {
       standing: 'owner',
       owner: parent.owner,
       projectId: parent.projectId,
-      laneSet,
       index: new BoardIndex([parent], machineId),
     });
     return {
@@ -523,7 +503,7 @@ export class WorkService {
       visibility: 'private',
       visibilitySource: 'default',
       work,
-      laneId: workLaneOfTask({ work, assignee: null }) ?? 'new',
+      laneId: workLaneOfTask({ work, assignee: null }),
     };
   }
 }

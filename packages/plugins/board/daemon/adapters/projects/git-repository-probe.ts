@@ -1,8 +1,8 @@
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
 import { posix } from 'node:path';
-import type { RepositoryLocation, RepositoryLocator } from '../../lib/lanes/project-adoption.ts';
-import type { RepositoryProbe } from '../../lib/lanes/ferret-projects.ts';
+import type { RepositoryLocation, RepositoryLocator } from '../../lib/projects/project-adoption.ts';
+import type { RepositoryProbe } from '../../lib/projects/ferret-projects.ts';
 
 const GIT = 'git';
 const GIT_TIMEOUT = seconds(10);

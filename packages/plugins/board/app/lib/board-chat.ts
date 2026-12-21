@@ -152,10 +152,6 @@ export const chatTasks = (model: BoardModel, who: ChatWho): ChatTasks => {
       const tasks = lane.cards.filter(task => owned.has(task));
       if (tasks.length > 0) groups.push({ key: `${group.key}/${lane.id}`, laneName: lane.name, cards: arrange(tasks) });
     }
-    const unplaced = group.unplaced.filter(task => owned.has(task));
-    if (unplaced.length > 0) {
-      groups.push({ key: `${group.key}/unplaced`, laneName: 'Unplaced', cards: arrange(unplaced) });
-    }
   }
 
   return {
@@ -262,8 +258,8 @@ interface ChatKanbanLane {
   readonly key: string;
   /** The project board (`BoardGroup.key`) the lane belongs to. */
   readonly groupKey: string;
-  /** The lane's id; `null` for the `Unplaced` column. */
-  readonly laneId: string | null;
+  /** The Work lane's id. */
+  readonly laneId: string;
   readonly name: string;
   readonly category: LaneCategory | null;
   readonly cards: readonly BoardTaskOf[];
@@ -281,8 +277,7 @@ export const chatDrawn = (tasks: ChatTasks): readonly BoardTaskOf[] => [
 
 /**
  * The chat's tasks as Kanban columns. A lane with none of this ferret's tasks is left out, since a pane this
- * narrow has no room for empty columns and the task count already says what is there. A project with no lane
- * set (a daemon from before lanes) keeps its tasks in one `Unplaced` column rather than losing them.
+ * narrow has no room for empty columns and the task count already says what is there.
  */
 const chatKanban = (
   model: BoardModel,
@@ -305,17 +300,6 @@ const chatKanban = (
           cards: arrange(held),
         });
       }
-    }
-    const unplaced = group.unplaced.filter(task => drawn.has(task));
-    if (unplaced.length > 0) {
-      lanes.push({
-        key: `${group.key}/unplaced`,
-        groupKey: group.key,
-        laneId: null,
-        name: 'Unplaced',
-        category: null,
-        cards: arrange(unplaced),
-      });
     }
   }
   return lanes;

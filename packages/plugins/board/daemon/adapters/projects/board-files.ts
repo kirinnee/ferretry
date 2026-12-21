@@ -1,10 +1,9 @@
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import type { z } from 'zod';
 import type { BoardFileSchema, BoardProjectId, BoardSwitch } from '../../../contract/index.ts';
-import { BoardSwitchUnavailableError, LaneSetUnavailableError } from '../../lib/lanes/errors.ts';
-import { type LaneSet, LaneSetSchema } from '../../lib/lanes/model.ts';
-import type { BoardSwitchStore, LaneSetMutation, LaneSetStore } from '../../lib/lanes/ports.ts';
-import { KeyedSerial, type SerialRun } from '../../lib/lanes/serial.ts';
+import { BoardSwitchUnavailableError } from '../../lib/projects/errors.ts';
+import type { BoardSwitchStore } from '../../lib/projects/ports.ts';
+import { KeyedSerial, type SerialRun } from '../../lib/projects/serial.ts';
 
 export type BoardFile = z.infer<typeof BoardFileSchema>;
 
@@ -19,18 +18,10 @@ class BoardFileDamaged extends Error {
   }
 }
 
-const unswitched = (project: BoardProjectId): BoardSwitch => ({
-  projectId: project,
-  on: false,
-  setBy: 'default',
-  setAt: null,
-});
-
 /**
- * ONE FILE PER PROJECT: `boards/<project>.json` holds its lane set and whether it uses the board, so a lane set and
- * its switch are written together and read together. A project id is a UUID or `unfiled`, never a path, so it cannot
+ * ONE FILE PER PROJECT: `boards/<project>.json` holds whether it uses the board. A project id is a UUID or `unfiled`, never a path, so it cannot
  * escape the folder. A document the kernel's store calls damaged (unparsable, another format, not its schema) is
- * refused and never overwritten: the evidence stays for an operator, and nobody is told the project has no lanes.
+ * refused and never overwritten: the evidence stays for an operator,.
  */
 export class BoardFiles {
   constructor(
@@ -63,50 +54,6 @@ export class BoardFiles {
   }
 }
 
-/** The lane sets of {@link BoardFiles}. */
-export class LaneSetFiles implements LaneSetStore {
-  constructor(private readonly files: BoardFiles) {}
-
-  async read(projectId: BoardProjectId): Promise<LaneSet | null> {
-    return await this.guarded(projectId, async () => this.laneSetOf(projectId, await this.files.read(projectId)));
-  }
-
-  async transact<T>(projectId: BoardProjectId, decide: (current: LaneSet | null) => LaneSetMutation<T>): Promise<T> {
-    return await this.guarded(projectId, async () =>
-      this.files.transact(projectId, current => {
-        const mutation = decide(this.laneSetOf(projectId, current));
-        if (mutation.next === undefined) return { result: mutation.result };
-        const next: BoardFile = {
-          format: 1,
-          project: projectId,
-          switch: current?.switch ?? unswitched(projectId),
-          // Ours is the stricter schema of the same document; the stored file is read back through it.
-          laneSet: mutation.next as BoardFile['laneSet'],
-        };
-        return { next, result: mutation.result };
-      }),
-    );
-  }
-
-  private laneSetOf(projectId: BoardProjectId, file: BoardFile | null): LaneSet | null {
-    if (file?.laneSet === null || file === null) return null;
-    const parsed = LaneSetSchema.safeParse(file.laneSet);
-    if (!parsed.success) {
-      throw new BoardFileDamaged(`refusing to use a damaged lane set for ${projectId}: ${parsed.error.message}`);
-    }
-    return parsed.data;
-  }
-
-  private async guarded<T>(_projectId: BoardProjectId, work: () => Promise<T>): Promise<T> {
-    try {
-      return await work();
-    } catch (error) {
-      if (error instanceof BoardFileDamaged) throw new LaneSetUnavailableError(error.detail);
-      throw error;
-    }
-  }
-}
-
 /** The switches of {@link BoardFiles}. */
 export class BoardSwitchFiles implements BoardSwitchStore {
   constructor(private readonly files: BoardFiles) {}
@@ -120,12 +67,11 @@ export class BoardSwitchFiles implements BoardSwitchStore {
 
   async set(projectId: BoardProjectId, on: boolean, at: string): Promise<BoardSwitch> {
     return await this.guarded(async () =>
-      this.files.transact(projectId, current => {
+      this.files.transact(projectId, () => {
         const next: BoardFile = {
           format: 1,
           project: projectId,
           switch: { projectId, on, setBy: 'owner', setAt: at as BoardSwitch['setAt'] },
-          laneSet: current?.laneSet ?? null,
         };
         return { next, result: next.switch };
       }),

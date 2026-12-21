@@ -5,7 +5,7 @@ import {
   type RegisterProjectRequest,
   repoMergeOrder,
 } from '@ferretry/plugin-projects/contract';
-import type { ProjectRegistrar, ProjectRegistry } from '../../lib/lanes/ports.ts';
+import type { ProjectRegistrar, ProjectRegistry } from '../../lib/projects/ports.ts';
 
 /**
  * The project list, through Projects when that plugin is on. Off, there are no registered projects: only the Unfiled

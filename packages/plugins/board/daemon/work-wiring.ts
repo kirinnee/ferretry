@@ -21,7 +21,7 @@ import type { ConversationMessages } from './adapters/messages.ts';
 import { UNIT_READ_STAGES } from './lib/work/units.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
-import { type BoardService, type BoardStore, readAtOneRevision, type TaskObligations } from './lib/board/index.ts';
+import { type BoardStore, readAtOneRevision } from './lib/board/index.ts';
 import { openWorking } from './lib/board/working-index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
 import { rosterHolds } from './lib/work/roster-holds.ts';
@@ -35,8 +35,6 @@ import { WorkPlanner } from './lib/work/planner.ts';
 export interface WorkPlannerNeeds {
   readonly kernel: KernelPorts;
   readonly store: BoardStore;
-  readonly service: Pick<BoardService, 'laneSetsFor'>;
-  readonly obligations: Pick<TaskObligations, 'openAll'>;
   readonly ferrets: Pick<FerretsApi, 'list'>;
   readonly machineId: () => string | undefined;
   readonly config: () => BoardConfig | undefined;
@@ -160,7 +158,6 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
   const planner = new WorkPlanner({
     ...shared,
     board: snapshot,
-    laneSets: async projects => await needs.service.laneSetsFor(projects),
     live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
     // The live round ferrets, one row each, read from every source with the tick's ONE roster. A source that throws (or answers
     // a row that is no `{task, ferret, project}`) is not skipped: it throws here, and the planner then takes capacity as unknown.
@@ -197,15 +194,6 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
             return weights;
           },
         }),
-    asks: async () => {
-      const open = await needs.obligations.openAll();
-      return new Map(
-        [...open].flatMap(([task, entries]) => {
-          const first = entries[0];
-          return first === undefined ? [] : [[task, `${first.ferret}/${first.ask}`] as const];
-        }),
-      );
-    },
     spent: async scopes => {
       const usage = needs.usage();
       if (usage === undefined) throw new Error('Usage is off, so what was spent today is unknown');

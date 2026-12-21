@@ -9,7 +9,6 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import daemon from '../../../daemon/index.ts';
 import { wardenAsks } from '../../support/asks.ts';
-import { lanes, PROJECT } from '../../support/board.ts';
 import { findAll } from '../../../daemon/ask-reads.ts';
 import { taskView } from '../board-fixtures.ts';
 
@@ -50,7 +49,7 @@ function boardWithOrphan(task: TaskView | readonly TaskView[] = orphaned): {
     ...fakeBoard(),
     orphanedCards: async () => {
       reads.push(reads.length + 1);
-      return { cards: [...all], laneSets: [lanes(PROJECT)] };
+      return { cards: [...all] };
     },
   };
   return {

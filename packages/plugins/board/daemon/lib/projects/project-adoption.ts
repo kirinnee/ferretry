@@ -1,18 +1,15 @@
 /**
  * A FERRET REGISTERS THE REPOSITORY IT WORKS IN. The owner never has to: the first card a ferret makes while it
  * is on the Unfiled board, standing in a git repository under one of the daemon's `projectRoots`, registers that
- * repository as a project, puts the ferret on its board and has the project's lanes proposed (one agenda choice
- * for the owner). A folder that is not a repository, the home folder itself, a temp or scratch folder, and a
+ * repository as a project and puts the ferret on its board. A folder that is not a repository, the home folder itself, a temp or scratch folder, and a
  * repository outside every project root all stay Unfiled.
  *
- * Idempotent and race-safe: the registry dedupes on the repository, a project that already has lanes is never
- * proposed again, and the whole step runs serialized per repository, so two ferrets in the same repository at
- * once make one project and one proposal.
+ * Idempotent and race-safe: the registry dedupes on the repository, and the whole step runs serialized per
+ * repository, so two ferrets in the same repository at once make one project.
  */
 import { posix } from 'node:path';
 import { type BoardProjectId, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import type { FerretProjectFactSource } from './ferret-projects.ts';
-import type { LaneSet } from './model.ts';
 import { projectRootFor } from './paths.ts';
 import type { ProjectRegistrar } from './ports.ts';
 import { isUnderScratchRoot } from './project-resolution.ts';
@@ -27,15 +24,6 @@ export interface RepositoryLocation {
 export interface RepositoryLocator {
   /** The repository containing `cwd`, or `null` outside one. Never rejects. */
   locate(cwd: string): Promise<RepositoryLocation | null>;
-}
-
-interface AdoptionLaneSets {
-  laneSet(projectId: BoardProjectId): Promise<LaneSet | null>;
-}
-
-/** Proposes the lanes a project's folder suggests, as `ferretId`; `null` when it could not. */
-interface AdoptionLaneProposer {
-  propose(projectId: BoardProjectId, ferretId: string): Promise<LaneSet | null>;
 }
 
 export interface FerretProjectStamp {
@@ -54,8 +42,6 @@ export interface ProjectAdoptionPorts {
   readonly ferrets: FerretProjectFactSource;
   readonly repositories: RepositoryLocator;
   readonly registry: ProjectRegistrar;
-  readonly lanes: AdoptionLaneSets;
-  readonly proposer: AdoptionLaneProposer;
   readonly stamp: FerretProjectStamp;
   /** Read on every adoption, so an edited `projectRoots` applies without a restart. */
   readonly places: () => Promise<AdoptionPlaces>;
@@ -64,8 +50,6 @@ export interface ProjectAdoptionPorts {
 
 export interface AdoptedProject {
   readonly projectId: BoardProjectId;
-  /** Whether this adoption proposed the project's lanes (and so raised the owner's agenda choice). */
-  readonly proposed: boolean;
 }
 
 /** `~` and `~/…` against the home folder; every other root is taken as written. */
@@ -90,10 +74,9 @@ export class ProjectAdoption {
 
   /**
    * Registers the repository `ferretId` stands in and moves it onto that project's board, when it is on the
-   * Unfiled board and its repository may be registered. `proposer` is the ferret the lane proposal (and the
-   * owner's ask) is raised as. `null` leaves the ferret where it was.
+   * Unfiled board and its repository may be registered. `null` leaves the ferret where it was.
    */
-  async adopt(ferretId: string, proposer: string = ferretId): Promise<AdoptedProject | null> {
+  async adopt(ferretId: string): Promise<AdoptedProject | null> {
     const facts = await this.ports.ferrets.read(ferretId);
     if (facts === null) return null;
     if (facts.projectId !== undefined && facts.projectId !== UNFILED_PROJECT_ID) return null;
@@ -104,11 +87,8 @@ export class ProjectAdoption {
     return await this.ports.serial.run(`project-adoption:${location.commonDirectory}`, async () => {
       const project = await this.ports.registry.register({ kind: 'confirmed-discovery', path: root });
       const projectId = project.id as BoardProjectId;
-      const existing = await this.ports.lanes.laneSet(projectId);
-      const proposed = existing === null ? await this.ports.proposer.propose(projectId, proposer) : null;
-      if (existing === null && proposed === null) return null;
       await this.ports.stamp.stamp(ferretId, projectId);
-      return { projectId, proposed: proposed !== null };
+      return { projectId };
     });
   }
 }

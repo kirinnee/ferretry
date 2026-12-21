@@ -10,7 +10,6 @@ import {
   type WardenFocusTask,
   wardenResumeMessage,
 } from '../../daemon/lib/index.ts';
-import { lanes, PROJECT } from '../support/board.ts';
 import { taskView } from './board-fixtures.ts';
 
 const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
@@ -35,7 +34,7 @@ const note = (seq: number, text: string): TaskEvent => ({
   text,
 });
 
-const focus = (task = taskView({ title: 'Ship the thing' })): WardenFocusTask => ({ task, laneSet: lanes(PROJECT) });
+const focus = (task = taskView({ title: 'Ship the thing' })): WardenFocusTask => ({ task });
 
 describe('focusCardBrief', () => {
   it('should name the card and its lane, and quote the ask verbatim with where it came from', () => {
@@ -136,7 +135,7 @@ describe('focusCardBrief', () => {
 
   it('should name lanes by id when the board’s lanes are unknown', () => {
     // Act
-    const text = focusTaskBrief({ task: taskView(), laneSet: null });
+    const text = focusTaskBrief({ task: taskView() });
 
     // Assert
     should(text).containEql('Lane: implement');
