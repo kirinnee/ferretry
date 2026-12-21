@@ -32,9 +32,9 @@ const BINARY = process.env.FY_BINARY_NAME ?? PRODUCT_BINARIES.client;
 async function main(): Promise<number> {
   // FIRST: the yaml library prints what it parses when these are set, and a config may hold a credential.
   clearYamlLogSwitches();
-  exitWithParent(process.env); // an update's probe (FY_EXIT_WITH_PARENT=<pid>) ends with its parent
   // SECOND: no core file may ever hold what this process learns (docs/secrets.md).
   closeCoreDumpsAtStart(line => void process.stderr.write(`fyd: ${line}\n`));
+  exitWithParent(process.env); // an update's probe (FY_EXIT_WITH_PARENT=<pid>) ends with its parent
   if (isChildWord(process.argv)) return await runChildWord(process.argv); // a plugin's child or a hosted process, not a daemon
   // The command line is answered BEFORE anything with a side effect: a query (--version, --help) stays a query.
   const usage = { daemonName: PRODUCT_BINARIES.daemon, clientName: BINARY, version: VERSION };
