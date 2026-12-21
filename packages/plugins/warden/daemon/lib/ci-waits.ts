@@ -121,10 +121,14 @@ export function recordSamples(
   const next: Record<string, readonly Sample[]> = { ...history };
   for (const check of checks) {
     const ended = check.end === undefined ? Number.NaN : Date.parse(check.end);
-    if (check.status !== 'passed' || check.live === true || !Number.isFinite(ended)) continue;
     const key = historyKey(repo, check.name);
     const held = next[key] ?? [];
     const id = `${check.jobId ?? check.runId}.${check.attempt}`;
+    if (check.status !== 'passed' || check.live === true || !Number.isFinite(ended)) {
+      // A run kept as a pass that GitHub now reports otherwise (an updated check run) is no sample any more.
+      if (held.some(each => each.id === id)) next[key] = held.filter(each => each.id !== id);
+      continue;
+    }
     const sample = { id, run: check.runMs, queued: check.queuedMs, ended };
     const known = held.find(each => each.id === id);
     if (
@@ -161,11 +165,11 @@ export function githubNow(checks: readonly CiCheckTiming[]): number | undefined 
 }
 
 /**
- * How an episode names a repository: by the GitHub id the pull request answer gives (a rename or a transfer keeps it, so one pull
- * request is one episode whatever it is called), and by its lower-cased name only when the answer does not say.
+ * How an episode names a repository: ONLY by the GitHub id its pull request answer gives (a rename or a transfer keeps it), so one
+ * fact has one key, ever. An answer that does not give it names no episode: that pull request is not judged (a missed notice).
  */
-export const episodeRepo = (repo: string, answer: Extract<CiRunsRead, { kind: 'read' }>): string =>
-  answer.pull?.repoId === undefined ? repo : `id:${answer.pull.repoId}`;
+export const episodeRepo = (answer: Extract<CiRunsRead, { kind: 'read' }>): string | undefined =>
+  answer.pull?.repoId === undefined ? undefined : `id:${answer.pull.repoId}`;
 
 /**
  * The checks of one head that are hung or queued past their usual, each with its episode key. `repo` names the samples;
@@ -177,7 +181,7 @@ export function waitsOf(
   sha: string,
   checks: readonly CiCheckTiming[],
   history: CiMemory['history'],
-  keyRepo: string = repo,
+  keyRepo: string,
 ): readonly CiWait[] {
   const waits: CiWait[] = [];
   const now = githubNow(checks);
@@ -218,13 +222,13 @@ export function waitsOf(
 const conflicting = (answer: Extract<CiRunsRead, { kind: 'read' }>): boolean =>
   answer.pull?.mergeState === 'dirty' && !answer.pull.seen;
 
-/** The episode of a pull request whose head conflicts with its base while no CI run has been seen for it, or `undefined`. */
-export function conflictKey(
-  repo: string,
-  number: number,
-  answer: Extract<CiRunsRead, { kind: 'read' }>,
-): string | undefined {
-  return conflicting(answer) ? `conflict|${episodeRepo(repo, answer)}#${number}|${answer.sha}` : undefined;
+/**
+ * The episode of a pull request whose head conflicts with its base while no CI run has been seen for it; `undefined` when it does
+ * not, or when the answer names no repository id ({@link episodeRepo}).
+ */
+export function conflictKey(number: number, answer: Extract<CiRunsRead, { kind: 'read' }>): string | undefined {
+  const repo = episodeRepo(answer);
+  return conflicting(answer) && repo !== undefined ? `conflict|${repo}#${number}|${answer.sha}` : undefined;
 }
 
 /**

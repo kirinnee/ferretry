@@ -11,7 +11,7 @@ import { CI_WAITS_REF } from '../../daemon/lib/ci-waits.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 import { PROJECT } from '../support/board.ts';
-import { at, check, clock } from '../support/ci.ts';
+import { asGithub, at, check, clock } from '../support/ci.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
 /**
@@ -124,9 +124,12 @@ function world(options: Options) {
       if ('pr' in args[2]) {
         prReads += 1;
         if (prReads === options.prUnknownAt) return { kind: 'unknown' as const, why: 'paused' };
-        return options.prCleanAfter !== undefined && prReads > options.prCleanAfter
-          ? { kind: 'read' as const, sha: SHA, checks: [], pull: { mergeState: 'clean' as const, seen: false } }
-          : answer;
+        return asGithub(
+          args[2],
+          options.prCleanAfter !== undefined && prReads > options.prCleanAfter
+            ? { kind: 'read' as const, sha: SHA, checks: [], pull: { mergeState: 'clean' as const, seen: false } }
+            : answer,
+        );
       }
       if (!('branch' in args[2])) return answer;
       baseReads += 1;

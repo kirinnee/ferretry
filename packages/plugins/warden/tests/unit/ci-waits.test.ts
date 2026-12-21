@@ -88,7 +88,7 @@ describe('a check that waits (by the clock of GitHub only)', () => {
     'h|o/r|build': samples(1_000, 1_000, 1_000, 1_000, 1_000),
     'h|o/r|few': samples(MIN, MIN),
   };
-  const waits = (...checks: CiCheckTiming[]) => waitsOf('o/r', 7, SHA, checks, history);
+  const waits = (...checks: CiCheckTiming[]) => waitsOf('o/r', 7, SHA, checks, history, 'o/r');
   const running = (name: string, more: Partial<CiCheckTiming> = {}) =>
     check(name, 'running', { start: at(0), createdAt: at(0), ...more });
 
@@ -117,7 +117,7 @@ describe('a check that waits (by the clock of GitHub only)', () => {
   it('should give no verdict when the read holds no time of GitHub, or the check has no start', () => {
     should(waits(running('integration', { createdAt: 'x', start: 'y' }))).eql([]);
     should(waits(check('integration', 'running', { createdAt: at(0) }), clock(99 * MIN))).eql([]);
-    should(waitsOf('o/r', 7, SHA, [], history)).eql([]);
+    should(waitsOf('o/r', 7, SHA, [], history, 'o/r')).eql([]);
   });
 
   it('should give no verdict for a check GitHub gave no creation time (a queued check run of another CI), and never use the daemon clock for it', () => {
@@ -155,7 +155,7 @@ describe('a check that waits (by the clock of GitHub only)', () => {
 
   it('should not call a check with a usual time of nothing hung', () => {
     const zero = { 'h|o/r|x': samples(0, 0, 0, 0, 0) };
-    should(waitsOf('o/r', 1, SHA, [running('x'), clock(MIN)], zero)).eql([]);
+    should(waitsOf('o/r', 1, SHA, [running('x'), clock(MIN)], zero, 'o/r')).eql([]);
   });
 });
 

@@ -14,13 +14,13 @@ import { ciEpisode, encodeCiMemory, MAX_TOLD, type Sample } from '../../daemon/l
 import { WardenCiWaits, type CiPull } from '../../daemon/lib/ci-waits-service.ts';
 import { parseLeadToldMemory, WardenLeadTeller, type LeadToldMemory } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
-import { check, clock } from '../support/ci.ts';
+import { asGithub, check, clock } from '../support/ci.ts';
 import { session } from './sweep-harness.ts';
 
 const MIN = 60_000;
 const SHA = 'a'.repeat(40);
-const CONFLICT = `conflict|o/r#7|${SHA}`;
-const HUNG_KEY = `hung|o/r#7|${SHA}|integration`;
+const CONFLICT = `conflict|id:42#7|${SHA}`;
+const HUNG_KEY = `hung|id:42#7|${SHA}|integration`;
 
 /** What the Mailbox does with the NEXT send it accepts for an episode (then it goes back to `commit`). */
 type Fate =
@@ -89,7 +89,7 @@ const view = (id: string, parent?: string, status: 'running' | 'stopped' = 'runn
 };
 
 const samples = (run: number): readonly Sample[] =>
-  [1, 2, 3, 4, 5].map(i => ({ id: `${i}.1`, run, queued: run, ended: i * 1000 }));
+  [1, 2, 3, 4, 5].map(i => ({ id: `past-${i}.1`, run, queued: run, ended: i * 1000 }));
 
 const pull = (number: number, holder = 'worker'): CiPull => ({
   holder,
@@ -164,7 +164,7 @@ function machine(mailbox = new Mailbox()) {
         const change = state.duringLook;
         state.duringLook = undefined;
         change?.();
-        return answer;
+        return asGithub(target, answer);
       },
       lead: async request => {
         const change = state.beforeLead;
@@ -250,7 +250,7 @@ describe('one episode is told at most once, to anyone, by the Mailbox (4057 r6�
     await m.look();
     m.state.ciMemory = encodeCiMemory({
       history: {},
-      told: Array.from({ length: MAX_TOLD }, (_, i) => `queued|o/r#${1000 + i}|${SHA}|x`),
+      told: Array.from({ length: MAX_TOLD }, (_, i) => `queued|id:42#${1000 + i}|${SHA}|x`),
     });
     m.resume('worker');
 
@@ -445,7 +445,7 @@ describe('a lead report about a run, a base or a holder that changed during the 
       m.state.pulls = [];
     };
     await m.look();
-    should(m.mailbox.count(ciEpisode(`base|o/r|main|${baseSha}|unit`))).equal(0);
+    should(m.mailbox.count(ciEpisode(`base|id:42|main|${baseSha}|unit`))).equal(0);
   });
 
   it('should not commit a conflict report about the former holder after the PR is reassigned to a running builder', async () => {
@@ -485,7 +485,7 @@ describe('the last re-read also checks the base, the recipient and the holder (r
 
     await m.look();
 
-    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+    should(m.mailbox.count(ciEpisode(`base|id:42|main|${BASE_SHA}|unit`))).equal(0);
   });
 
   it('should tell the top lead of the pull requests that still fail, never one whose only pull request left the board', async () => {
@@ -586,7 +586,7 @@ describe('a lead report is built again, whole, before it is sent, and anything c
 
     await m.look();
 
-    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+    should(m.mailbox.count(ciEpisode(`base|id:42|main|${BASE_SHA}|unit`))).equal(0);
   });
 
   it('should still tell, once, a report nothing changed under (the control)', async () => {
@@ -644,7 +644,7 @@ describe('the rebuilt report also holds GitHub’s answer for each pull request 
 
     await m.look();
 
-    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+    should(m.mailbox.count(ciEpisode(`base|id:42|main|${BASE_SHA}|unit`))).equal(0);
   });
 
   it('should not report a hung check after a newer run elsewhere in the repository moved its usual time', async () => {
@@ -698,7 +698,7 @@ describe('the rebuilt report also holds GitHub’s answer for each pull request 
 
     await m.look();
 
-    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+    should(m.mailbox.count(ciEpisode(`base|id:42|main|${BASE_SHA}|unit`))).equal(0);
   });
 
   it('should judge nothing of a pull request GitHub already calls closed', async () => {
@@ -747,7 +747,7 @@ describe('the rebuilt report also holds which pull requests fail and the runs th
 
     await m.look();
 
-    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+    should(m.mailbox.count(ciEpisode(`base|id:42|main|${BASE_SHA}|unit`))).equal(0);
   });
 
   it('should drop a hung report when its required fifth passing sample comes from a different head and run', async () => {
@@ -875,5 +875,59 @@ describe('a past run GitHub corrects, and a repository renamed (r19)', () => {
     await m.look();
 
     should(m.mailbox.committed.map(row => row.ferret)).eql(['worker']);
+  });
+});
+
+describe('one key per fact, and no sample of a run GitHub no longer calls a pass (r20)', () => {
+  it('should drop a hung report when a run its usual time came from is no longer a pass', async () => {
+    const sample = (status: 'passed' | 'failed'): CiRunsRead => ({
+      kind: 'read',
+      sha: 'b'.repeat(40),
+      checks: [
+        check('integration', status, { runId: 100, start: clock(0).start, end: clock(10 * MIN).end, runMs: 10 * MIN }),
+      ],
+    });
+    const m = machine();
+    m.state.ciMemory = encodeCiMemory({
+      history: {
+        'h|o/r|integration': [
+          ...samples(10 * MIN).slice(0, 4),
+          { id: '100.1', run: 10 * MIN, queued: 0, ended: Date.parse(clock(10 * MIN).end ?? '') },
+        ],
+      },
+      told: [],
+    });
+    m.state.pulls = [pull(6), pull(7)];
+    m.state.reads = {
+      'pr:6': sample('passed'),
+      'pr:7': {
+        kind: 'read',
+        sha: SHA,
+        checks: [check('integration', 'running', { runId: 101, start: clock(0).start, live: true }), clock(25 * MIN)],
+      },
+    };
+    m.state.beforeLead = () => {
+      m.state.reads['pr:6'] = sample('failed');
+    };
+
+    await m.look();
+
+    should(m.mailbox.committed).eql([]);
+  });
+
+  it('should judge nothing of an answer that names no repository id, so one conflict is never under two keys', async () => {
+    const m = machine();
+    const read = dirty();
+    if (read.kind !== 'read' || read.pull === undefined) throw new Error('fixture');
+    m.state.reads['pr:7'] = { ...read, pull: { ...read.pull, repoId: undefined } };
+    await m.look();
+    should(m.mailbox.committed).eql([]);
+
+    m.stop('worker');
+    m.state.reads['pr:7'] = { ...read, pull: { ...read.pull, repoId: 42 } };
+    await m.look();
+    await m.look();
+
+    should(m.mailbox.committed.map(row => [row.ferret, row.episode])).eql([['boss', ciEpisode(CONFLICT)]]);
   });
 });

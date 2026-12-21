@@ -239,11 +239,14 @@ export class WardenCiWaits {
 
       for (const pull of watchedOf(view)) {
         const answer = await view.read(pull, { pr: pull.number });
-        // A pull request GitHub says is closed or merged is not judged, whatever the board still links.
+        // A pull request GitHub says is closed or merged is not judged, whatever the board still links; nor one whose answer names
+        // no repository id, since an episode is named by it alone.
         if (answer.kind !== 'read' || !openOn(answer)) continue;
+        const repoKey = episodeRepo(answer);
+        if (repoKey === undefined) continue;
         const identity = identityOf(pull);
         const running = runningIn(byId, pull.holder);
-        const conflict = conflictKey(repoOf(pull), pull.number, answer);
+        const conflict = conflictKey(pull.number, answer);
         if (conflict !== undefined && !told.has(conflict) && (!running || config.mayNudge)) {
           const facts = { kind: 'conflict', repo: repoOf(pull), pr: pull.number };
           spent(
@@ -256,15 +259,8 @@ export class WardenCiWaits {
         // A pull request whose ferret has ended has no wait to name but the conflict: nobody is stuck on its checks.
         if (!running) continue;
         memory = { ...memory, history: recordSamples(memory.history, repoOf(pull), answer.checks) };
-        failing.push({ pull, names: failedNames(answer.checks), repoKey: episodeRepo(repoOf(pull), answer) });
-        for (const wait of waitsOf(
-          repoOf(pull),
-          pull.number,
-          answer.sha,
-          answer.checks,
-          memory.history,
-          episodeRepo(repoOf(pull), answer),
-        )) {
+        failing.push({ pull, names: failedNames(answer.checks), repoKey });
+        for (const wait of waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, memory.history, repoKey)) {
           if (told.has(wait.key)) continue;
           const facts = {
             kind: wait.kind,
@@ -350,8 +346,7 @@ export class WardenCiWaits {
     const pull = watchedOf(view).find(each => identityOf(each) === identity);
     if (pull === undefined || runningIn(view.byId, pull.holder)) return undefined;
     const answer = await view.read(pull, { pr: pull.number });
-    if (answer.kind !== 'read' || !openOn(answer) || conflictKey(repoOf(pull), pull.number, answer) !== key)
-      return undefined;
+    if (answer.kind !== 'read' || !openOn(answer) || conflictKey(pull.number, answer) !== key) return undefined;
     // The base branch is what GitHub's own pull request answer says, never the board's copy of it.
     const base = answer.pull?.base;
     return {
@@ -374,22 +369,20 @@ export class WardenCiWaits {
     if (pull === undefined || !runningIn(view.byId, pull.holder)) return undefined;
     const answer = await view.read(pull, { pr: pull.number });
     if (answer.kind !== 'read' || !openOn(answer)) return undefined;
+    const repoKey = episodeRepo(answer);
+    if (repoKey === undefined) return undefined;
     // The usual time from what the look started with and every run this view reads in the repository (the same pull requests
     // the look samples): a newer run elsewhere that moves the median is another report.
     let history = known;
     for (const each of watchedOf(view)) {
       if (!runningIn(view.byId, each.holder) || repoOf(each) !== repoOf(pull)) continue;
       const read = await view.read(each, { pr: each.number });
-      if (read.kind === 'read' && openOn(read)) history = recordSamples(history, repoOf(each), read.checks);
+      if (read.kind === 'read' && openOn(read) && episodeRepo(read) !== undefined)
+        history = recordSamples(history, repoOf(each), read.checks);
     }
-    const wait = waitsOf(
-      repoOf(pull),
-      pull.number,
-      answer.sha,
-      answer.checks,
-      history,
-      episodeRepo(repoOf(pull), answer),
-    ).find(each => each.kind === 'hung' && each.key === key);
+    const wait = waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, history, repoKey).find(
+      each => each.kind === 'hung' && each.key === key,
+    );
     if (wait === undefined) return undefined;
     return {
       sessionId: pull.holder,
@@ -469,17 +462,20 @@ export class WardenCiWaits {
       const answer = await view.read(pull, { pr: pull.number });
       if (answer.kind !== 'read' || !openOn(answer)) continue;
       if (answer.pull?.base !== undefined && answer.pull.base !== base) continue;
+      const repoKey = episodeRepo(answer);
+      if (repoKey === undefined) continue;
       const names = failedNames(answer.checks);
       entries.push({
         pull,
         names,
-        repoKey: episodeRepo(repoOf(pull), answer),
+        repoKey,
         evidence: { ...evidenceOf(pull, answer, check), fails: names.has(check) },
       });
     }
     const reader = entries[0]?.pull;
     const repoKey = entries[0]?.repoKey;
-    if (reader === undefined || repoKey === undefined) return undefined;
+    if (reader === undefined || repoKey === undefined || entries.some(entry => entry.repoKey !== repoKey))
+      return undefined;
     if (!widelyFailing(entries.map(entry => entry.names)).includes(check)) return undefined;
     const onBase = await view.read(reader, { branch: base });
     if (onBase.kind !== 'read' || `base|${repoKey}|${base}|${onBase.sha}|${check}` !== key) return undefined;

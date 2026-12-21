@@ -12,7 +12,7 @@ import {
 import type { EpisodeOutcome, EpisodeRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
-import { at, check, clock } from '../support/ci.ts';
+import { asGithub, at, check, clock } from '../support/ci.ts';
 
 const MIN = 60_000;
 const SHA = 'a'.repeat(40);
@@ -40,11 +40,16 @@ const view = (
 };
 
 const samples = (...runs: number[]): readonly Sample[] =>
-  runs.map((run, i) => ({ id: `${i}.1`, run, queued: run, ended: i * 1000 }));
+  runs.map((run, i) => ({ id: `past-${i}.1`, run, queued: run, ended: i * 1000 }));
 /** Five good integration runs of ten minutes and a quarter-minute queue. */
 const USUAL = { 'h|o/r|integration': samples(10 * MIN, 10 * MIN, 10 * MIN, 10 * MIN, 10 * MIN) };
 const QUEUE = {
-  'h|o/r|integration': [1, 2, 3, 4, 5].map(i => ({ id: `${i}.1`, run: 10 * MIN, queued: 15_000, ended: i * 1000 })),
+  'h|o/r|integration': [1, 2, 3, 4, 5].map(i => ({
+    id: `past-${i}.1`,
+    run: 10 * MIN,
+    queued: 15_000,
+    ended: i * 1000,
+  })),
 };
 
 const pull = (number: number, holder: string, more: Partial<CiPull> = {}): CiPull => ({
@@ -119,7 +124,7 @@ function world(options: Options = {}) {
       const later = seen > 1 ? options.readsThen?.[key] : undefined;
       const answer = later ?? (replaced ?? options.reads)?.[key] ?? UNKNOWN;
       if (answer === 'throws') throw new Error('network');
-      return answer;
+      return asGithub(target, answer);
     },
     lead: async full => {
       const { rebuild: _rebuild, ...request } = full;
@@ -198,7 +203,7 @@ describe('a check that hung', () => {
     should(w.told).have.length(1);
     should(w.told[0]).eql({
       sessionId: 'worker',
-      episode: ciEpisode(`hung|o/r#7|${SHA}|integration`),
+      episode: ciEpisode(`hung|id:42#7|${SHA}|integration`),
       cause: {
         kind: 'ci_wait',
         why: { code: 'hung', check: 'integration', pr: 'https://github.com/o/r/pull/7', runMin: 25, usualMin: 10 },
@@ -247,7 +252,7 @@ describe('a check that hung', () => {
 
     should(other.told).have.length(1);
     should(other.told[0]?.episode).containEql('c'.repeat(40));
-    should(other.stored().told).containEql(`hung|o/r#7|${'c'.repeat(40)}|integration`);
+    should(other.stored().told).containEql(`hung|id:42#7|${'c'.repeat(40)}|integration`);
   });
 
   it('should never tell one head and check hung twice, even once its median moved and the cache was lost (r12 #1)', async () => {
@@ -274,7 +279,7 @@ describe('a check that hung', () => {
     should(first.told).have.length(1);
     should(calm.told).eql([]);
     should(later.told).eql([]);
-    should(later.stored().told).eql([`hung|o/r#7|${SHA}|integration`]);
+    should(later.stored().told).eql([`hung|id:42#7|${SHA}|integration`]);
   });
 
   it('should try again next look when nothing was sent (no receipt, a refusal), remembering nothing of it', async () => {
@@ -287,7 +292,7 @@ describe('a check that hung', () => {
     should(refused.stored().told).eql([]);
     should(refused.types()).eql([]);
     should(retry.told).have.length(1);
-    should(retry.stored().told).eql([`hung|o/r#7|${SHA}|integration`]);
+    should(retry.stored().told).eql([`hung|id:42#7|${SHA}|integration`]);
   });
 
   it('should say a wait with no lead to tell in Activity once, and never put it anywhere else', async () => {
@@ -384,12 +389,12 @@ describe('a broken base', () => {
     // Assert
     should(w.told).have.length(1);
     should(w.told[0]?.sessionId).equal('lead');
-    should(w.told[0]?.episode).equal(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`));
+    should(w.told[0]?.episode).equal(ciEpisode(`base|id:42|main|${BASE_SHA}|unit`));
     should(w.told[0]?.cause).eql({
       kind: 'ci_wait',
       why: { code: 'base_broken', check: 'unit', repo: 'o/r', base: 'main', since: at(5 * MIN) },
     });
-    should(w.stored().told).eql([`base|o/r|main|${BASE_SHA}|unit`]);
+    should(w.stored().told).eql([`base|id:42|main|${BASE_SHA}|unit`]);
   });
 
   it('should tell nobody when the base itself is green, or when fewer than three pull requests fail', async () => {
@@ -514,7 +519,7 @@ describe('a broken base', () => {
 
     should(first.told).have.length(1);
     should(other.told).eql([]);
-    should(first.stored().told).eql([`base|o/r|main|${BASE_SHA}|unit`]);
+    should(first.stored().told).eql([`base|id:42|main|${BASE_SHA}|unit`]);
   });
 
   it('should speak through the lowest id under the top lead, whichever pull requests there are', async () => {
@@ -581,7 +586,7 @@ describe('a broken base', () => {
     should(broken.told).have.length(1);
     should(green.told).eql([]);
     should(again.told).eql([]);
-    should(again.stored().told).eql([`base|o/r|main|${BASE_SHA}|unit`]);
+    should(again.stored().told).eql([`base|id:42|main|${BASE_SHA}|unit`]);
     should(moved.told).have.length(1);
   });
 
@@ -621,7 +626,7 @@ describe('what is not read is not judged', () => {
   });
 
   it('should skip a pull request whose checks did not answer, or whose read threw, and keep its told episode', async () => {
-    const kept = `hung|o/r#7|${SHA}|integration`;
+    const kept = `hung|id:42#7|${SHA}|integration`;
     const w = world({
       pulls: [pull(7, 'worker'), pull(8, 'worker')],
       memory: encodeCiMemory({ history: USUAL, told: [kept] }),
@@ -702,7 +707,7 @@ describe('a conflict that stops CI', () => {
   ): Record<string, CiRunsRead> => ({
     'pr:7': answer({ mergeState: 'dirty', base: 'main', seen: false, ...more }, checks, sha),
   });
-  const KEY = `conflict|o/r#7|${SHA}`;
+  const KEY = `conflict|id:42#7|${SHA}`;
   const stopped = [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })];
 
   it('should type the builder to merge the base within one look, once, under a stable id, and tell nobody else', async () => {
@@ -938,7 +943,7 @@ describe('a conflict that stops CI', () => {
 
 describe('the told list is a cache, never what keeps a notice from doubling (r10 #3, r11)', () => {
   const others = (count: number): string[] =>
-    Array.from({ length: count }, (_, i) => `queued|o/r#${1000 + i}|${SHA}|x`);
+    Array.from({ length: count }, (_, i) => `queued|id:42#${1000 + i}|${SHA}|x`);
   const conflicting: CiRunsRead = {
     kind: 'read',
     sha: SHA,
@@ -956,7 +961,7 @@ describe('the told list is a cache, never what keeps a notice from doubling (r10
 
     should(w.typed).have.length(1);
     should(w.stored().told).have.length(MAX_TOLD);
-    should(w.stored().told?.at(-1)).equal(`conflict|o/r#7|${SHA}`);
+    should(w.stored().told?.at(-1)).equal(`conflict|id:42#7|${SHA}`);
   });
 
   it('should tell nobody again an episode the cache evicted: the Mailbox answers told, to the builder and to every lead', async () => {
@@ -981,7 +986,7 @@ describe('the told list is a cache, never what keeps a notice from doubling (r10
     should(first.typed).have.length(1);
     should(builder.typed).eql([]);
     should(ancestor.told).eql([]);
-    should(builder.stored().told?.at(-1)).equal(`conflict|o/r#7|${SHA}`);
+    should(builder.stored().told?.at(-1)).equal(`conflict|id:42#7|${SHA}`);
   });
 });
 
