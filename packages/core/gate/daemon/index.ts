@@ -1,4 +1,4 @@
-import { OwnerRevealLedgerFile } from '../contract/owner-reveal-ledger.ts';
+import { StateOwnerRevealBudget } from './adapters/owner-reveal-budget.ts';
 import { randomBytes as ownerValueRandomBytes } from 'node:crypto';
 import { OwnerValueDisclosed, type OwnerValueSubject } from '../contract/owner-values.ts';
 import { OwnerValueStages } from './lib/owner-values.ts';
@@ -222,19 +222,11 @@ export default implementDaemon(manifest, {
 
     const routes = gateRoutes({ audit, security });
     const grantHandlers = grantRoutes(grants);
+    const revealBudget = new StateOwnerRevealBudget(kernel.state);
     const ownerValues = new OwnerValueStages({
       now: () => kernel.clock.nowMs(),
       newSubject: () => `rv_${ownerValueRandomBytes(12).toString('hex')}` as OwnerValueSubject,
-      takeReveal: async (device, now) => {
-        let allowed = false;
-        const written = await kernel.state.update(OwnerRevealLedgerFile, current => {
-          const reveals = (current?.reveals ?? []).filter(each => each.at > now - 3_600_000);
-          allowed = reveals.length < 10 && reveals.filter(each => each.device === device).length < 10;
-          return { format: 1 as const, reveals: allowed ? [...reveals, { device, at: now }] : reveals };
-        });
-        if (!written.ok) throw new Error('The reveal budget could not be checked. Nothing was revealed.');
-        return allowed;
-      },
+      takeReveal: (device, now) => revealBudget.take(device, now),
       record: async (device, target, outcome) => {
         await record({
           event: auditKind('secrets.revealed'),

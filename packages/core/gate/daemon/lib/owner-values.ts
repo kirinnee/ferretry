@@ -7,6 +7,17 @@ interface Stage {
   readonly expires: number;
 }
 
+/** The machine and device share one sliding-hour ledger. A refused slot adds nothing. */
+export function reserveReveal(
+  entries: readonly { readonly device: string; readonly at: number }[],
+  device: string,
+  now: number,
+) {
+  const live = entries.filter(each => each.at > now - 3_600_000);
+  const allowed = live.length < 10 && live.filter(each => each.device === device).length < 10;
+  return { allowed, reveals: allowed ? [...live, { device, at: now }] : live };
+}
+
 /** Names only, five-minute stages, and a sliding machine/device reveal budget. No plaintext is retained. */
 export class OwnerValueStages implements OwnerValues {
   private readonly stages = new Map<OwnerValueSubject, Stage>();

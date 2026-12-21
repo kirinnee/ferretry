@@ -11,7 +11,7 @@ import {
   type OwnerValueTarget,
 } from '../../contract/index.ts';
 import { deviceStanding, ferretStanding, ownerStanding } from '../../contract/testing/index.ts';
-import { OwnerValueStages } from '../../daemon/lib/owner-values.ts';
+import { reserveReveal, OwnerValueStages } from '../../daemon/lib/owner-values.ts';
 
 const target: OwnerValueTarget = { kind: 'account', account: 'WORK', field: 'password' };
 function world() {
@@ -173,5 +173,16 @@ describe('the owner value authority', () => {
       ['phone', target, 'refused'],
     ]);
     expect(JSON.stringify(records)).not.toMatch(/value|prefix|length|hash/u);
+  });
+});
+
+test('the pure reveal budget drops expired slots and adds none when full', () => {
+  let entries: { device: string; at: number }[] = [];
+  for (let i = 0; i < 10; i++) entries = reserveReveal(entries, 'phone', 0).reveals;
+  expect(reserveReveal(entries, 'phone', 0)).toEqual({ allowed: false, reveals: entries });
+  expect(reserveReveal(entries, 'tablet', 0).allowed).toBe(false);
+  expect(reserveReveal(entries, 'phone', 3_600_000)).toEqual({
+    allowed: true,
+    reveals: [{ device: 'phone', at: 3_600_000 }],
   });
 });
