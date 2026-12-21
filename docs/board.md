@@ -1138,10 +1138,13 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
   topic and the spec text (`approvalInputOf`). The caller claims none of it, and a fact that cannot be read is read in the direction
   that ASKS the owner: an act is **reversible only in the strict `Steps` form** and nothing else is read: numbered steps, each
-  followed by its own `Undo: <instruction>` line (a real instruction: not empty, not `none`, `n/a`, `TBD` or `?`) and optionally one
-  `Check:` line, one `Undo:` line per step. Any other shape is NOT reversible and asks the owner (`step-without-undo`): a fenced or
+  followed by its own `Undo: <instruction>` line (a real instruction: not empty, not `none`, `n/a`, `N.A.`, `not applicable`, `TBD`, `?` or nothing but punctuation) and optionally one
+  `Check:` line, one `Undo:` line per step. The form follows MARKDOWN BLOCKS: the steps are a real top-level ordered list (a step
+  written as an indented code block, four or more spaces outside a list, is no step), the `## Steps` heading appears once (a second
+  `## Steps`, or a step and its `Undo:` held apart by another heading, is not strict), and an `Undo:` line after a blank line stays
+  indented under its own step. Any other shape is NOT reversible and asks the owner (`step-without-undo`): a fenced or
   prose step, a bullet instead of a number, a step without its `Undo:` line, an undo written on the step's own line, two `Undo:` lines,
-  an unlabelled line, a comment beside words, a line that says it cannot be undone, a missing or empty section. No word is ever read
+  an indented code block, a second `## Steps` section, an unlabelled line, a comment beside words, a line that says it cannot be undone, a missing or empty section. No word is ever read
   as an undo: "rollback", "revert" or "restore" in a check says nothing, and only the labelled line counts. There is ONE reader:
   the section scanner classifies every line (fence, comment, words), the validator fills `Steps` from it and the approval input
   reads the same lines, so a fenced step cannot fill the section for one and vanish for the other. The act spec template shows the

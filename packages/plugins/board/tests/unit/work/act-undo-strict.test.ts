@@ -58,6 +58,26 @@ describe('an act is reversible only in the strict Undo form (the e2e review, blo
     ['prose before the steps', 'Do these in order.\n1. Publish it.\n   Undo: delete it.'],
     ['an unlabelled detail line', '1. Publish it.\n   then wait.\n   Undo: delete it.'],
     ['a bullet instead of a number', '- Publish it.\n  Undo: delete it.'],
+    ['an Undo that says not applicable (the e2e review, round 1)', '1. Move the marker.\n   Undo: not applicable.'],
+    ['an Undo that is only a dash', '1. Move the marker.\n   Undo: —'],
+    ['an Undo written N.A.', '1. Move the marker.\n   Undo: N.A.'],
+    [
+      'steps written as an indented code block (the e2e review, round 1)',
+      '    1. Move the marker.\n       Undo: Move the marker back.',
+    ],
+    [
+      'an Undo indented four columns past its step after a blank line (a code block)',
+      '1. Move the marker.\n\n          Undo: Move the marker back.',
+    ],
+    ['an Undo outside its step after a blank line', '1. Move the marker.\n\nUndo: Move the marker back.'],
+    [
+      'a step and its Undo split by another heading (the e2e review, round 1)',
+      '1. Move the marker.\n\n## Abort if\n\nThe marker is locked.\n\n## Steps\n\n   Undo: Move the marker back.',
+    ],
+    [
+      'a second Steps section that is itself in the strict form',
+      '1. Move the marker.\n   Undo: Move the marker back.\n\n## Steps\n\n1. Send the mail.\n   Undo: send a correction.',
+    ],
   ])('%s asks the owner even on an own topic', async (_name, steps) => {
     const response = await writeAct(steps);
     expect(response.approval.state).toBe('waiting-owner');
@@ -66,6 +86,15 @@ describe('an act is reversible only in the strict Undo form (the e2e review, blo
 
   test('a strict two-step act with Undo lines on an own, low-risk topic is approved', async () => {
     const response = await writeAct(STRICT);
+    expect(response.approval).toMatchObject({ state: 'approved', approver: 'none' });
+  });
+
+  test.each([
+    ['a loose list: a blank line, then the Undo under its step', '1. Publish it.\n\n   Undo: delete it.'],
+    ['a step indented one space', ' 1. Publish it.\n    Undo: delete it.'],
+    ['a step numbered with a bracket', '1) Publish it.\n   Undo: delete it.'],
+  ])('%s is still strict and approved', async (_name, steps) => {
+    const response = await writeAct(steps);
     expect(response.approval).toMatchObject({ state: 'approved', approver: 'none' });
   });
 

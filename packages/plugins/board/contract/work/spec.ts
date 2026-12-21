@@ -137,7 +137,7 @@ const LEADING_SPACE = /^[ \t]*/;
 const TAB_WIDTH = 4;
 
 /** The column a line's words start in (a tab runs to the next multiple of four). */
-const indentOf = (line: string): number =>
+export const indentOf = (line: string): number =>
   [...(LEADING_SPACE.exec(line)?.[0] ?? '')].reduce(
     (column, char) => (char === '\t' ? column + TAB_WIDTH - (column % TAB_WIDTH) : column + 1),
     0,
@@ -203,8 +203,11 @@ const stripComments = (line: string, inComment: boolean): { readonly text: strin
  * fence closes only on its own character at its own length or longer, and an unclosed one runs to the end, so a heading
  * shown inside a code block is never read as a heading. A section named twice is one section (its lines in order).
  */
-const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly SpecLine[]> => {
+const scanSections = (
+  markdown: string,
+): { readonly sections: ReadonlyMap<string, readonly SpecLine[]>; readonly counts: ReadonlyMap<string, number> } => {
   const sections = new Map<string, SpecLine[]>();
+  const counts = new Map<string, number>();
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
@@ -232,6 +235,7 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
     if (heading?.[1] !== undefined) {
       current = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
       if (!sections.has(current)) sections.set(current, []);
+      counts.set(current, (counts.get(current) ?? 0) + 1);
       continue;
     }
     if (ANY_HEADING.test(line)) {
@@ -240,8 +244,11 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
     }
     put(raw, line, false, false);
   }
-  return sections;
+  return { sections, counts };
 };
+
+const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly SpecLine[]> =>
+  scanSections(markdown).sections;
 
 const readSectionLines = (markdown: string): ReadonlyMap<string, readonly string[]> =>
   new Map(
@@ -284,6 +291,14 @@ export const specFirstSectionWords = (markdown: string): string | undefined => {
  */
 export const specSectionScan = (markdown: string, name: string): readonly SpecLine[] | undefined =>
   readSectionEntries(markdown).get(name.toLowerCase());
+
+/**
+ * How many times a spec writes the heading `## <name>` (outside code fences and comments), or 0 when it never does. The scanner
+ * merges a section named twice into one, so a reader that needs the section to be ONE contiguous block (the strict `Steps`
+ * form: a step and its `Undo:` line may not be split by another heading) asks this too.
+ */
+export const specSectionCount = (markdown: string, name: string): number =>
+  scanSections(markdown).counts.get(name.toLowerCase()) ?? 0;
 
 /**
  * The required sections this spec lacks, in template order; empty means it passes. A heading with nothing under it

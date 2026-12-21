@@ -33,7 +33,12 @@ describe('approvalInputOf: derived from the spec text', () => {
   });
   test('a step with NO undo clause at all counts as no undo (the direction that asks the owner)', () => {
     const md = '## Steps\n\n1. Drop the prod table\n2. Rebuild the index\n   - check: it is fast\n\nundo: none\n';
-    expect(approvalInputOf(facts({ kind: 'act' }), md).steps).toEqual([{ undo: false }, { undo: false }]);
+    // the loose `undo: none` line is not under a step: the strict reader cannot place it, which adds one more step with no undo
+    expect(approvalInputOf(facts({ kind: 'act' }), md).steps).toEqual([
+      { undo: false },
+      { undo: false },
+      { undo: false },
+    ]);
   });
   test('"undo: none" and "irreversible" read as no undo; only an `Undo:` line reads as an undo (a bare rollback or revert does not)', () => {
     const steps = (text: string) => approvalInputOf(facts({ kind: 'act' }), `## Steps\n\n${text}\n`).steps;
@@ -424,5 +429,19 @@ describe('an act step is undoable only by its own `Undo:` line (train-16 fix: th
   test('a fenced line beside readable steps adds a step with no undo', () => {
     const md = complete('1. turn the flag off\n   - Undo: turn it back on\n\n```sh\nrm -rf /srv/data\n```');
     expect(approvalInputOf(mitigation, md).steps).toContainEqual({ undo: false });
+  });
+});
+
+describe('an Undo line must hold an instruction (train-16 fix: #4096 r1 GPT blocker 1)', () => {
+  const mitigation = facts({ kind: 'act', mitigation: true });
+  const step = (undo: string) => `## Goal\n\nstop the harm\n\n## Steps\n\n1. move the marker\n   - Undo: ${undo}\n`;
+  test('"not applicable", a lone dash and "N.A." say nothing, so the owner is asked', () => {
+    for (const nothing of ['not applicable.', 'Not needed', '—', '– –', 'N.A.', '...']) {
+      expect(approvalInputOf(mitigation, step(nothing)).steps).toEqual([{ undo: false }]);
+      expect(whoApproves(approvalInputOf(mitigation, step(nothing))).approver).toBe('owner');
+    }
+  });
+  test('a real instruction still counts (control)', () => {
+    expect(approvalInputOf(mitigation, step('roll back the release.')).steps).toEqual([{ undo: true }]);
   });
 });
