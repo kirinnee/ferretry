@@ -127,6 +127,15 @@ describe('the topic page', () => {
           const gate = tab.locator('[data-agenda="A5"] [data-spec-gate="F1"]');
           expect(await gate.textContent()).toContain('Spec version 2 of &F1');
           expect(await gate.locator('button').textContent()).toBe('Approve version 2');
+          // The row drops its own Approve one render after the gate appears; reading at once lost that race on CI (train 15).
+          await tab.waitForFunction(
+            () =>
+              ![...document.querySelectorAll('[data-agenda="A5"] .fy-topic__answers button')].some(
+                button => button.textContent === 'Approve',
+              ),
+            undefined,
+            { timeout: 5_000 },
+          );
           expect(await tab.locator('[data-agenda="A5"] .fy-topic__answers button').allTextContents()).toEqual([
             'Change',
             'Not now',
