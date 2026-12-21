@@ -13,7 +13,15 @@ import { BoardMoved, RANKING_DEBOUNCE_MS } from '../../../../app/hooks/use-decis
 import { MAX_OPEN_PAGES } from '../../../../app/hooks/use-open-agendas.ts';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
-import { openAgenda, placeOf, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
+import {
+  closedServer,
+  ended,
+  openAgenda,
+  placeOf,
+  summary,
+  topicRead,
+  topicWorld,
+} from '../../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -388,23 +396,19 @@ describe('the Log belongs to its topic and follows the topic read', () => {
     expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(true);
   });
 
-  it('keeps the page’s own continuation once it began paging', async () => {
+  it('reads the loaded interval again on a new topic read, though the first page did not move', async () => {
     const world = topicWorld();
-    world.topic = topicRead({ agendas: [summary(5, { state: 'answered' })], moreClosed: placeOf(5) });
-    world.closed = { agendas: [summary(3, { state: 'answered', at: '2026-12-10T09:00:00.000Z' })], next: placeOf(3) };
+    const rows = [ended(5), ended(3)];
+    world.closedFn = closedServer(() => rows);
+    world.topic = topicRead({ agendas: [ended(5)], moreClosed: placeOf(5) });
     const root = await draw(world, { tab: 'log' });
     await click(root, { text: 'Earlier' });
-    world.closed = { agendas: [summary(1, { state: 'dismissed', at: '2026-12-01T09:00:00.000Z' })] };
-    world.topic = topicRead({
-      agendas: [summary(5, { state: 'answered' })],
-      moreClosed: placeOf(5),
-      updatedAt: LATER,
-    });
+    rows.push(ended(1));
+    world.topic = topicRead({ agendas: [ended(5)], moreClosed: placeOf(5), updatedAt: LATER });
     await moved(world);
-    await click(root, { text: 'Earlier' });
     expect(world.asked.filter(each => each.route === 'GET /v1/agendas').map(each => each.init)).toEqual([
-      expect.objectContaining({ query: expect.objectContaining({ before: placeOf(5) }) }),
-      expect.objectContaining({ query: expect.objectContaining({ before: placeOf(3) }) }),
+      expect.objectContaining({ query: expect.objectContaining({ before: placeOf(5), limit: '20' }) }),
+      expect.objectContaining({ query: expect.objectContaining({ before: placeOf(5), limit: '50' }) }),
     ]);
     expect(
       [...root.querySelectorAll('[data-log] [data-agenda]')].map(each => each.getAttribute('data-agenda')),
