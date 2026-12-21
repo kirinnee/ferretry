@@ -31,3 +31,5 @@ route	GET /v1/sign-in-stops	added	new in 5.0: the stopped sign-in requests the R
 route	POST /v1/sign-in-stops/:id/answer	added	new in 5.0: the owner's choice for one stopped sign-in, I'll finish it or Stop (W1-17; no v4 route)
 route	GET /v1/device-codes	added	device codes for any terminal program (W3-2): the owner's card reads the request
 route	POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss	added	device codes for any terminal program (W3-2): "Not me"
+route	POST /v1/account-run	added	npm and docker with an account's registry token (W3-3a): a ferret's call, switch decides, no v4 route
+route	POST /v1/account-run/credential	added	the docker helper's one-run nonce call (W3-3a): answers a live nonce for its own registry once, no v4 route

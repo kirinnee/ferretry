@@ -12,7 +12,7 @@ import type { RegistryRunService } from './lib/service.ts';
 
 /**
  * The two routes of `fy account run` (W3-3a). `run` is a FERRET's call (a caller with no ferret is refused: the owner's
- * shell has its own npm and docker). `registry-credential` is the docker helper's: the one-run nonce is its credential,
+ * shell has its own npm and docker). `registry-secret` is the docker helper's: the one-run nonce is its credential,
  * so a call without a live nonce for that registry answers the same refusal whoever makes it.
  */
 export function registryRunRoutes(service: RegistryRunService): readonly MountedRoute[] {

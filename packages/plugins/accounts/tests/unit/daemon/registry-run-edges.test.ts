@@ -121,12 +121,12 @@ describe('fy account run', () => {
   });
 });
 
-describe('fy account registry-credential', () => {
+describe('fy account registry-secret', () => {
   const nonce = { FY_REGISTRY_NONCE: 'nonce-nonce-nonce-nonce' };
 
   it("should print docker's credential JSON for the daemon's answer", async () => {
     const { handlers, out, calls } = verbs({ ServerURL: 's', Username: '<token>', Secret: 'S' }, nonce);
-    should(await handlers['account registry-credential']?.(say([]))).equal(0);
+    should(await handlers['account registry-secret']?.(say([]))).equal(0);
     should(out).eql([`${JSON.stringify({ ServerURL: 's', Username: '<token>', Secret: 'S' })}\n`]);
     should(calls).eql([
       [
@@ -143,7 +143,7 @@ describe('fy account registry-credential', () => {
       verbs(new Error('403'), nonce),
       verbs({ nope: 1 }, nonce),
     ]) {
-      should(await rig.handlers['account registry-credential']?.(say([]))).equal(1);
+      should(await rig.handlers['account registry-secret']?.(say([]))).equal(1);
       should(rig.out).eql([]);
     }
   });

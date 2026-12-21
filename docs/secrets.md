@@ -3242,7 +3242,7 @@ token only in **that child's** environment. Output is masked.
 
 **docker.** The run folder holds `docker/config.json` with `credHelpers: { "<registry>": "ferretry" }` and **no `auths`**, and a
 `docker-credential-ferretry` helper first on that child's `PATH`. The helper answers `get` only, by calling
-`fy account registry-credential`, which asks the daemon with a **one-run nonce** that sits in that docker child's environment.
+`fy account registry-secret`, which asks the daemon with a **one-run nonce** that sits in that docker child's environment.
 The daemon answers a nonce **only** for its own registry, **once**, **while** the pid it was bound to lives and the run has not
 ended; any other call, a reused, unknown or dead nonce, answers the same refusal. `store`, `erase` and `list` are refused, so a
 `docker login` by a ferret never writes a credential.

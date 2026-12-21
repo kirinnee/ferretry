@@ -2,7 +2,7 @@ import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/m
 import { RegistryCredentialSchema, RegistryRunResultSchema, RegistryToolSchema } from '../../contract/registry-run.ts';
 
 /**
- * `fy account run <npm|docker> [--registry <host>] -- <args>` (W3-3a) and the docker helper's `fy account registry-credential`.
+ * `fy account run <npm|docker> [--registry <host>] -- <args>` (W3-3a) and the docker helper's `fy account registry-secret`.
  * The daemon alone decides; nothing here holds a token. The helper reads docker's server URL on stdin and the run's
  * one-time nonce from the environment, and prints docker's credential JSON only when the daemon answered one.
  */
@@ -53,7 +53,7 @@ export function registryVerbs(
         return FAILED;
       }
     },
-    'account registry-credential': async () => {
+    'account registry-secret': async () => {
       const nonce = context.env?.FY_REGISTRY_NONCE ?? '';
       const serverUrl = ((await context.readText?.('-').catch(() => '')) ?? '').trim();
       if (nonce === '' || serverUrl === '') return FAILED;

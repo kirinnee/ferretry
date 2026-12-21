@@ -2,7 +2,7 @@
  * THE FILES A REGISTRY RUN IS GIVEN (W3-3a), as pure text. None of them ever holds a token:
  * - the npm user config names an ENVIRONMENT VARIABLE (`${NPM_TOKEN_0}`), which only that npm child carries;
  * - the docker config names a credential HELPER and has no `auths`, so a `docker login` has nothing to write into;
- * - the helper is a two-line `sh` file that hands docker's call to `fy account registry-credential`.
+ * - the helper is a two-line `sh` file that hands docker's call to `fy account registry-secret`.
  */
 
 /** The variable one registry's npm token travels in. */
@@ -30,7 +30,7 @@ const word = (text: string): string => (/^[A-Za-z0-9_./-]+$/u.test(text) ? text 
  */
 export const helperScript = (client: string): string => `#!/bin/sh
 case "$1" in
-  get) exec ${word(client)} account registry-credential ;;
+  get) exec ${word(client)} account registry-secret ;;
   *) printf '%s\\n' 'ferretry: this registry login is read-only' >&2; exit 1 ;;
 esac
 `;

@@ -338,7 +338,7 @@ describe('registry run: the files hold references and helpers, never a value', (
 
   it('should write a helper that only answers get and refuses store, erase and list', () => {
     const script = helperScript('/usr/bin/fy');
-    should(script).containEql('get) exec /usr/bin/fy account registry-credential');
+    should(script).containEql('get) exec /usr/bin/fy account registry-secret');
     should(script).containEql('exit 1');
     should(helperScript("/o'dd/fy")).containEql("'/o'\\''dd/fy'");
   });
