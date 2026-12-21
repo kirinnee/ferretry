@@ -24,6 +24,7 @@ import { definePlugin, panel, renderer, route, settingsTab, tool, verb } from '@
 import {
   ACCOUNTS_WORDS,
   AccountsConfigSchema,
+  AccountsGitView,
   ACCESS_DEVICE_NOTE_SLOT,
   BROWSER_IDENTITY_ACCOUNTS_SLOT,
   AccountsPort,
@@ -344,6 +345,16 @@ export default definePlugin({
           'links a forgotten edge back; a repeat finds it no longer forgotten, is refused as stale and changes nothing',
       }),
       route('GET /v1/accounts/health', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // The Git accounts Ferretry holds (token status, project keys, signing key): public facts read from Git accounts through
+      // `accounts.git-view`, never a token or a private key. The owner's view, like the list it joins.
+      route('GET /v1/accounts/git-accounts', {
         minimum: 'operator',
         caller: 'person',
         capability: CONFIGURE.secrets,
@@ -1200,6 +1211,8 @@ export default definePlugin({
   },
 
   hooks: {
+    /** Git accounts answers what the list shows of a connected Git account: public facts only (W4-5). */
+    offers: [{ hook: AccountsGitView }],
     takes: [
       { hook: RedactionSources, key: 'source' },
       /** The Vault's `push: true` raise and `input_wait` on a `pa_` id are answered here: an approval is a sign-in's. */
