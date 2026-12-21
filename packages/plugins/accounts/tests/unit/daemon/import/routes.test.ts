@@ -26,7 +26,10 @@ function routes() {
       lock: new LoginStoreLock(),
     },
   );
-  return { directory, routes: importRoutes(new AccountImports({ directory, clock: { now: () => 1 } })) };
+  return {
+    directory,
+    routes: importRoutes(new AccountImports({ directory, clock: { now: () => 1 }, schedule: () => () => {} })),
+  };
 }
 
 const callOf = (standing: Standing, body: string, params: Record<string, string> = {}): CallContext => {

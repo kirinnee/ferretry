@@ -229,7 +229,7 @@ describe('G105 one prompt, one ceremony', () => {
       CLOCK,
       { lock: new LoginStoreLock() },
     );
-    const imports = new AccountImports({ directory, clock: { now: () => 1 } });
+    const imports = new AccountImports({ directory, clock: { now: () => 1 }, schedule: () => () => {} });
     const preview = await imports.stage(
       'Title,Url,Username,Password,OTPAuth,Favorite\nMail,mail.example,u,pw-long-enough,JBSWY3DPEHPK3PXP,0',
     );

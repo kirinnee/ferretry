@@ -238,7 +238,11 @@ export function buildAccounts(
     });
   });
 
-  const imports = new AccountImports({ directory: accounts, clock: { now: () => kernel.clock.nowMs() } });
+  const imports = new AccountImports({
+    directory: accounts,
+    clock: { now: () => kernel.clock.nowMs() },
+    schedule: (expire, delay) => kernel.clock.after(milliseconds(delay), expire),
+  });
   const routes = {
     ...importRoutes(imports),
     ...accountRoutes({

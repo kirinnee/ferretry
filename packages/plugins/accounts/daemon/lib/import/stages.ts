@@ -75,7 +75,7 @@ export interface ImportPorts {
   /** A fresh import id; random by default. */
   readonly importId?: () => ImportId;
   /** Schedule expiry even when no further import request arrives; returns a cancellation. */
-  readonly schedule?: (expire: () => void, delayMs: number) => () => void;
+  readonly schedule: (expire: () => void, delayMs: number) => () => void;
 }
 
 /** The normalised selection a proof is bound to: rows ascending, each with its replace flag, and the rows whose seeds go. */
@@ -189,14 +189,7 @@ export class AccountImports {
     };
     this.#held.set(held.id, held);
     const expire = () => this.#drop(held);
-    const schedule =
-      this.ports.schedule ??
-      ((work: () => void, delay: number) => {
-        const timer = setTimeout(work, delay);
-        timer.unref();
-        return () => clearTimeout(timer);
-      });
-    this.#expiry.set(held.id, schedule(expire, IMPORT_TTL_MS));
+    this.#expiry.set(held.id, this.ports.schedule(expire, IMPORT_TTL_MS));
     try {
       return await this.#preview(held, file);
     } catch (error) {

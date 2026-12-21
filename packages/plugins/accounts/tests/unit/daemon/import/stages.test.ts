@@ -1,5 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { milliseconds } from '@ferretry/std';
 import {
   IMPORT_MAX_BYTES,
   IMPORT_MAX_ROWS,
@@ -48,12 +50,12 @@ function world(options: { failSeal?: () => boolean; schedule?: ImportPorts['sche
     newKey: () => `L${(++key).toString(16).toUpperCase().padStart(24, '0')}`,
   });
   const vault = new AccountVault(index, sealed, cipher, { lock, clock: CLOCK });
-  let nowMs = 1_000_000;
+  const clock = fixedClock('2026-12-21T00:00:00.000Z');
   let id = 0;
   const imports = new AccountImports({
     directory,
-    clock: { now: () => nowMs },
-    ...(options.schedule === undefined ? {} : { schedule: options.schedule }),
+    clock: { now: () => clock.nowMs() },
+    schedule: options.schedule ?? ((expire, delay) => clock.after(milliseconds(delay), expire)),
     importId: () => `ims_${String(++id).padStart(24, '0')}` as ImportId,
   });
   return {
@@ -61,9 +63,7 @@ function world(options: { failSeal?: () => boolean; schedule?: ImportPorts['sche
     directory,
     vault,
     imports,
-    advance: (ms: number) => {
-      nowMs += ms;
-    },
+    advance: (ms: number) => clock.advance(ms),
   };
 }
 
@@ -394,17 +394,7 @@ describe('the commit', () => {
 
 describe('what is held', () => {
   it('should zero an idle file at scheduled expiry without a further import operation', async () => {
-    let expire: (() => void) | undefined;
-    let cancelled = 0;
-    const { imports } = world({
-      schedule: (work, delay) => {
-        should(delay).equal(IMPORT_TTL_MS);
-        expire = work;
-        return () => {
-          cancelled += 1;
-        };
-      },
-    });
+    const { imports, advance } = world();
     await imports.stage(FILE);
     const original = Buffer.prototype.fill;
     const zeroed: number[] = [];
@@ -413,13 +403,11 @@ describe('what is held', () => {
       return original.apply(this, args);
     } as Buffer['fill'];
     try {
-      should(expire).be.a.Function();
-      expire?.();
+      await advance(IMPORT_TTL_MS);
     } finally {
       Buffer.prototype.fill = original;
     }
     should(zeroed).eql([Buffer.byteLength(FILE)]);
-    should(cancelled).equal(1);
     should(await imports.list()).eql([]);
   });
   it('should drop a staged import at its time to live and when cancelled', async () => {
@@ -428,9 +416,9 @@ describe('what is held', () => {
     const second = await imports.stage(FILE);
     should(imports.cancel(second.id)).be.true();
     should(imports.cancel(second.id)).be.false();
-    advance(IMPORT_TTL_MS - 1);
+    await advance(IMPORT_TTL_MS - 1);
     should((await imports.view(first.id)).id).equal(first.id);
-    advance(1);
+    await advance(1);
     should((await refusalOf(imports.view(first.id)))?.status).equal(404);
     should(await imports.list()).eql([]);
   });
