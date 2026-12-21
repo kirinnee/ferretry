@@ -277,9 +277,9 @@ export class McpCatchUp {
   }
 
   /** Writes what is waiting now. Never over rows that were not read; a write that fails leaves memory as it is. */
-  async #save(): Promise<void> {
-    if (!this.#loaded) return;
-    await this.#writes.run(async () => {
+  async #save(): Promise<boolean> {
+    if (!this.#loaded) return false;
+    return await this.#writes.run(async () => {
       const ledger = new Map<string, { server: string; at: number }[]>();
       for (const [key, at] of this.#queuedAt) {
         const [ferret, server] = JSON.parse(key) as [string, string];
@@ -305,9 +305,13 @@ export class McpCatchUp {
           ];
         }),
       );
-      await this.ports.store.write(rows).catch(() => {
+      try {
+        await this.ports.store.write(rows);
+        return true;
+      } catch {
         this.ports.log('warden.mcp_catch_up_unsaved', { why: 'what is waiting could not be written' });
-      });
+        return false;
+      }
     });
   }
 
@@ -378,6 +382,16 @@ export class McpCatchUp {
         !(await this.#blocked(ferret))
       );
     };
+    if (!(await stillAllowed())) return false;
+    // Claim the whole attempt durably BEFORE it can restart. If the process dies or the completion write fails,
+    // the saved pending row cannot run again until this window expires. Other saves carry the same claim too.
+    const notBefore = entry.notBefore;
+    entry.notBefore = this.ports.now() + MCP_CATCH_UP_WINDOW_MS;
+    for (const server of entry.servers) this.#queuedAt.set(pairKey(ferret, server), this.ports.now());
+    if (!(await this.#save())) {
+      entry.notBefore = notBefore;
+      return false;
+    }
     if (!(await stillAllowed())) return false;
     const outcome = await restart(ferret, decision.runtime, live, stillAllowed).catch(
       () => ({ ok: false, code: 'failed' }) as const,

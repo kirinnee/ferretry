@@ -562,19 +562,55 @@ describe('McpCatchUp', () => {
     });
   });
 
-  it('should keep acting from memory when the rows cannot be written', async () => {
+  it('should refuse without a durable claim and retry queued work after writes recover', async () => {
+    let broken = true;
+    let rows: Rows = {};
     const { state, catchUp } = world({
       store: {
-        read: async () => ({}),
-        write: async () => {
-          throw new Error('read only');
+        read: async () => rows,
+        write: async saved => {
+          if (broken) throw new Error('read only');
+          rows = saved;
         },
       },
     });
     await behind(catchUp);
     await catchUp.look();
-    should(state.restarts).eql(['a@claude-a']);
+    should(state.restarts).eql([]);
     should(state.logs).containEql('warden.mcp_catch_up_unsaved');
+    broken = false;
+    await catchUp.look();
+    should(state.restarts).eql(['a@claude-a']);
+  });
+
+  it('should retain a durable claim across boot when completion cannot be saved', async () => {
+    let rows: Rows = {};
+    let completed = false;
+    const before = world({
+      store: {
+        read: async () => rows,
+        write: async saved => {
+          if (completed) throw new Error('disk became read only');
+          rows = saved;
+        },
+      },
+      restart: async () => {
+        before.state.restarts.push('a@claude-a');
+        completed = true;
+        return { ok: true };
+      },
+    });
+    await behind(before.catchUp);
+    await before.catchUp.look();
+    should(before.state.restarts).have.length(1);
+    const after = world({}, rows);
+    after.state.now += 60_000;
+    await behind(after.catchUp);
+    await after.catchUp.look();
+    should(after.state.restarts).eql([]);
+    after.state.now += MCP_CATCH_UP_WINDOW_MS;
+    await after.catchUp.look();
+    should(after.state.restarts).have.length(1);
   });
 
   it('should back off when the restart throws, and survive a listing that throws', async () => {
