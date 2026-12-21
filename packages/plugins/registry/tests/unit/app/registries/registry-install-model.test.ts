@@ -256,7 +256,7 @@ describe('safety signals in the model', () => {
   const NOW = Date.parse('2026-12-21T12:00:00.000Z');
   const DAY = 86_400_000;
   const at = (ms: number) => new Date(ms).toISOString();
-  it('says the age, yellow only under 3 days, and nothing when the source gave no date', () => {
+  it('says the age, yellow only under 3 days, and "Age unknown" when no trusted source gave a date', () => {
     should(ageLine(installPreview({ publishedAt: at(NOW - 2 * DAY) }), NOW)).eql({
       text: 'Published 2 days ago',
       fresh: true,
@@ -265,7 +265,9 @@ describe('safety signals in the model', () => {
       text: 'Published 3 days ago',
       fresh: false,
     });
-    should(ageLine(installPreview(), NOW)).be.null();
+    // Unknown is yellow only when the item waits as if it were new.
+    should(ageLine(installPreview(), NOW)).eql({ text: 'Age unknown', fresh: false });
+    should(ageLine(installPreview({ waitsUntil: at(NOW + 3 * DAY) }), NOW)).eql({ text: 'Age unknown', fresh: true });
   });
   it('words the install button for a waiting item, and for none that is not waiting', () => {
     should(waitLine(installPreview({ waitsUntil: at(NOW + 2 * DAY) }), NOW)).equal('Opens in 2 days');

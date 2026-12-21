@@ -5,7 +5,12 @@ export const ROW_TITLE = 'MCP Registry';
 
 /** Before the person says yes: what it is, and what it costs. */
 export const BEFORE_ADDING =
-  'Public list of MCP servers. Not signed by a person. First download about 90 MB, then small updates. It lists what it installs, not what it does.';
+  'Public list of MCP servers. Not signed by a person. First download about 90 MB, then small updates.';
+
+/** The will-install list for this row: what it offers, by kind. Its servers are named in Find once it is read. */
+export const OFFERS_HEADING = 'It offers MCP servers from many publishers.';
+export const OFFERS_KIND = 'MCP server';
+export const OFFERS_DETAIL = 'Each one is reviewed in full before anything installs.';
 
 export const ADD_LABEL = 'Add';
 export const REMOVE_LABEL = 'Remove';

@@ -812,16 +812,14 @@ export function Confirm({
             {preview.provenance.source === 'link' ? 'First time you install from this signer.' : FIRST_INSTALL_NOTE}
           </p>
         ) : null}
-        {age === null ? null : (
-          <Fact label="Age">
-            <span
-              className={age.fresh ? 'font-semibold text-warn' : undefined}
-              data-registry-age={age.fresh ? 'new' : 'old'}
-            >
-              {age.text}
-            </span>
-          </Fact>
-        )}
+        <Fact label="Age">
+          <span
+            className={age.fresh ? 'font-semibold text-warn' : undefined}
+            data-registry-age={age.fresh ? 'new' : 'old'}
+          >
+            {age.text}
+          </span>
+        </Fact>
         <Fact label="Into">{preview.destination}</Fact>
         <Fact label="Version">
           {preview.provenance.name} ·{' '}

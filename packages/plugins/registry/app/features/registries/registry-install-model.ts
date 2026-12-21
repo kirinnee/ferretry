@@ -13,6 +13,7 @@ import {
   type RegistryInstallPreviewRequest,
   type RegistryInstallRequest,
   type RegistrySecretBindings,
+  AGE_UNKNOWN,
   ageWords,
   isBrandNew,
   opensWords,
@@ -309,13 +310,16 @@ export function installRequest(
   };
 }
 
-/** "Published 2 days ago", and whether it is under 3 days (the line turns yellow). `null` when the source gave no date. */
+/**
+ * "Published 2 days ago", and whether it is under 3 days (the line turns yellow). With no trusted date it says
+ * "Age unknown", yellow when the item waits as if it were new.
+ */
 export function ageLine(
   preview: RegistryInstallPreview,
   now: number,
-): { readonly text: string; readonly fresh: boolean } | null {
+): { readonly text: string; readonly fresh: boolean } {
   return preview.publishedAt === undefined
-    ? null
+    ? { text: AGE_UNKNOWN, fresh: preview.waitsUntil !== undefined }
     : { text: ageWords(preview.publishedAt, now), fresh: isBrandNew(preview.publishedAt, now) };
 }
 

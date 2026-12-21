@@ -1,7 +1,7 @@
 import { visibleText, visibleLine } from '../registry/render.ts';
 import type { RegistryInstall, RegistryInstallPreview } from '../../../contract/wire/index.ts';
 import { publicOriginWords, linkOriginWords } from '../../../contract/wire/provenance-words.ts';
-import { ageWords, opensWords, stillWaiting } from '../../../contract/wire/safety-signals.ts';
+import { AGE_UNKNOWN, ageWords, opensWords, stillWaiting } from '../../../contract/wire/safety-signals.ts';
 
 const indent = (text: string, by: string): string =>
   text
@@ -25,7 +25,7 @@ export const renderPreview = (preview: RegistryInstallPreview, now: number = Dat
                   `Published by ${publisher.name} (${publisher.daemonId})${publisher.firstSeen ? ' - first time you install from them; this fingerprint is pinned from now on' : ''}`,
                 ]),
           ]),
-    ...(preview.publishedAt === undefined ? [] : [ageWords(preview.publishedAt, now)]),
+    preview.publishedAt === undefined ? AGE_UNKNOWN : ageWords(preview.publishedAt, now),
     `Digest ${provenance.digest}`,
     `Lands in: ${preview.destination}`,
   ];

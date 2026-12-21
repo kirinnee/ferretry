@@ -4,12 +4,15 @@
  */
 import { Button } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import type { AddListState } from '@ferretry/plugin-registry/contract';
+import { WILL_INSTALL_LINE, type AddListState } from '@ferretry/plugin-registry/contract';
 import { useMcpRegistryRow } from '../lib/use-status.ts';
 import {
   ADD_LABEL,
   BADGE_OF,
   lineOf,
+  OFFERS_DETAIL,
+  OFFERS_HEADING,
+  OFFERS_KIND,
   REMOVE_HINT,
   REMOVE_LABEL,
   ROW_TITLE,
@@ -50,6 +53,22 @@ export function McpRegistryRow({
         <p className="m-0 min-w-0 text-meta text-muted" data-add-list-line="">
           {lineOf(status)}
         </p>
+        {state === 'off' ? (
+          <section className="flex min-w-0 flex-col gap-xs" aria-label="What it offers" data-will-install="">
+            <h4 className="m-0 break-words text-cell font-semibold text-fg">
+              {ROW_TITLE} · {OFFERS_HEADING}
+            </h4>
+            <ul className="kt-groupcard m-0 list-none p-0" aria-label="Offered items">
+              <li className="kt-grouprow min-w-0" data-will-install-item={OFFERS_KIND}>
+                <span className="min-w-0 flex-1 text-cell text-fg">{OFFERS_KIND}s</span>
+                <span className="text-meta text-muted">{OFFERS_DETAIL}</span>
+              </li>
+            </ul>
+            <p className="m-0 text-cell font-semibold text-warn" data-will-install-line="">
+              {WILL_INSTALL_LINE}
+            </p>
+          </section>
+        ) : null}
         {failed ? (
           <p className="m-0 text-meta text-err" role="alert">
             {SWITCH_FAILED}

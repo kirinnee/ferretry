@@ -50,6 +50,9 @@ describe('registry install rendering', () => {
     const settled = renderPreview(previewOf({ publishedAt: published, waitsUntil: published }), now);
     should(settled).not.containEql('waits');
     should(renderPreview(previewOf(), now)).not.containEql(' ago');
+    // No trusted date is said out loud, never left blank.
+    should(renderPreview(previewOf(), now)).containEql('Age unknown');
+    should(renderPreview(previewOf({ waitsUntil: waits }), now)).containEql('Age unknown');
   });
 
   it('should list no installs plainly', () => {

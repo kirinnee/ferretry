@@ -333,6 +333,27 @@ test('a source that offers several items lists each with its kind, and says it l
   await w.view.unmount();
 });
 
+test('a source that offers ONE item names it with its kind and says the same honest line', async () => {
+  const url = 'https://example.org/export.json';
+  const w = await show(
+    {
+      'POST /v1/registry/public/open': () => ({
+        locator: { type: 'https', url },
+        source: 'registry',
+        fetchedFrom: url,
+        items: [{ kind: 'skill', name: 'notes', summary: 'Meeting notes' }],
+      }),
+    },
+    null,
+  );
+  await typeInto(q('[data-public-address]'), url);
+  await click(q('[data-public-open]'));
+  await settle();
+  expect([...document.querySelectorAll('[data-public-item-kind]')].map(node => node.textContent)).toEqual(['Skill']);
+  expect(q('[data-will-install-line]')?.textContent).toBe('This lists what it installs, not what it does.');
+  await w.view.unmount();
+});
+
 test('a signed export retains the unknown signer warning and shows its fetched address without unsigned wording', async () => {
   const preview = installPreview({
     target: { scope: 'machine' },

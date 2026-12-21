@@ -254,6 +254,19 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
               </p>
             </fieldset>
           ) : null}
+          {opened.items.length === 1 && opened.items[0] !== undefined ? (
+            <div className="flex min-w-0 flex-col gap-xs" data-public-one-item="">
+              <p className="m-0 min-w-0 break-words text-cell">
+                <strong>{opened.items[0].name}</strong>
+                <span className="block text-meta text-muted" data-public-item-kind="">
+                  {registryItemKindLabel(opened.items[0].kind)}
+                </span>
+              </p>
+              <p className="m-0 text-cell font-semibold text-warn" data-will-install-line="">
+                {WILL_INSTALL_LINE}
+              </p>
+            </div>
+          ) : null}
           {entry?.kind === 'plugin' ? (
             <p className="m-0 text-cell text-warn">{CODE_REGISTRY_NOTE}</p>
           ) : entry?.kind === 'artifact' ? (

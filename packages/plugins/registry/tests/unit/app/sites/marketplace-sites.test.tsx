@@ -61,6 +61,10 @@ describe('Marketplace sites', () => {
     await click(q('[data-site-add]'));
     await settle();
     expect(q('[data-will-install]')?.textContent).toContain('It offers 2 MCP servers.');
+    // The add fetches the site again, so the preview is a sample of today's catalog and says so.
+    expect(q('[data-will-install-note]')?.textContent).toBe(
+      'A first look at what this site lists today; it can change.',
+    );
     expect(q('[data-will-install-item="io.example/weather"]')?.textContent).toContain('MCP server · 1.2.3');
     expect(q('[data-will-install-more]')).toBeNull();
     await click(q('[data-site-cancel]'));

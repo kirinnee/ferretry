@@ -14,6 +14,8 @@ export const REGISTRY_SITE_OFFERS_PATH = '/v1/registry-sites/offers' as const;
 
 /** The honest line under every will-install list: what is listed is what lands on this machine, not what it does there. */
 export const WILL_INSTALL_LINE = 'This lists what it installs, not what it does.';
+/** Said over a site's list: adding it reads the site again, so what was shown is a sample, not the catalog added. */
+export const SITE_OFFERS_NOTE = 'A first look at what this site lists today; it can change.';
 /** The most offers one will-install list names; the rest are counted. */
 export const SITE_OFFERS_SHOWN = 25;
 
