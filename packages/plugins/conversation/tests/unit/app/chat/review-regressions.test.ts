@@ -306,3 +306,81 @@ test('X10 a proved held row wins over the same durable id with a damaged version
   expect(history.get().rows.map(r => r.id)).toEqual(['r100', 'r101', 'r102']);
   expect(history.get().rows[1]?.kind).toBe('assistant-text');
 });
+
+test.each([false, true])('X10 a damaged place keeps its durable id across anonymous windows, reverse=%s', reverse => {
+  const history = new ConversationHistory({ page: async () => page([]) });
+  const identified = { id: 'r101', version: null };
+  history.accept({
+    ...view([100, 102]),
+    value: JsonValueSchema.parse([row(100), reverse ? null : identified, row(102)]),
+  });
+  history.accept({
+    ...view([102, 103]),
+    value: JsonValueSchema.parse([reverse ? identified : null, row(102), row(103)]),
+  });
+  expect(history.get().rows.map(r => r.id)).toEqual(['r100', 'r101', 'r102', 'r103']);
+});
+
+test.each([false, true])(
+  'X10 a partial repair preserves the next damaged place in order, anonymous=%s',
+  async anonymous => {
+    const history = new ConversationHistory({ page: async () => page([]), around: async () => around(101) });
+    history.accept({
+      ...view([100, 103]),
+      value: JsonValueSchema.parse([
+        row(100),
+        anonymous ? null : { id: 'r101', version: null },
+        anonymous ? null : { id: 'r102', version: null },
+        row(103),
+      ]),
+    });
+    await history.reach(101, source.identity);
+    expect(history.get().rows.map(r => r.kind)).toEqual(['assistant-text', 'assistant-text', 'gap', 'assistant-text']);
+    expect(history.get().rows[1]?.id).toBe('r101');
+  },
+);
+
+test('X10 mixed damaged-field windows retain unique places and a whole page repairs them all', async () => {
+  const broken = [
+    (_seq: number) => null,
+    (seq: number) => ({ id: `r${seq}`, version: null }),
+    (seq: number) => ({ id: null, version: row(seq).version, kind: 'invalid' }),
+    (seq: number) => ({ ...row(seq), text: 123 }),
+  ];
+  for (const first of broken)
+    for (const later of broken) {
+      const history = new ConversationHistory({
+        page: async () => page([]),
+        around: async () => ({ ...around(108), rows: Array.from({ length: 9 }, (_, i) => row(100 + i)) }),
+      });
+      for (let start = 100; start <= 104; start++) {
+        const seqs = Array.from({ length: 4 }, (_, i) => start + i);
+        history.accept({
+          ...view(seqs),
+          value: JsonValueSchema.parse(
+            seqs.map(seq => ([101, 102, 105].includes(seq) ? (start === 100 ? first : later)(seq) : row(seq))),
+          ),
+        });
+        const rows = history.get().rows;
+        expect(new Set(rows.map(r => r.id)).size).toBe(rows.length);
+        expect(rows.filter(r => r.kind === 'gap').length).toBeLessThanOrEqual(3);
+        expect(history.get().holes.size).toBe(0);
+      }
+      expect(await history.reach(108, source.identity)).toBe(true);
+      expect(history.get().rows.map(r => r.id)).toEqual(Array.from({ length: 9 }, (_, i) => `r${100 + i}`));
+    }
+});
+
+test('X10 separately proved id and version remain usable through a later damaged copy', () => {
+  const history = new ConversationHistory({ page: async () => page([]) });
+  for (const bad of [
+    { id: null, version: row(101).version },
+    { id: 'r101', version: null },
+    { id: null, version: row(101).version },
+  ]) {
+    history.accept({ ...view([100, 102]), value: JsonValueSchema.parse([row(100), bad, row(102)]) });
+  }
+  const held = history.get().rows[1]!;
+  expect(held.id).toBe('r101');
+  expect(held.damaged).toEqual({ id: 'r101', version: row(101).version });
+});
