@@ -691,9 +691,11 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     loaded = true;
     // Only the files that are there keep their checks: one removed (or never written) is forgotten.
     checks.keepOnly(next);
+    // Policy revocation must share the effective snapshot's synchronous turn, before diagnostic IO can yield.
+    if (wasLoaded) announce(previous, next);
     const held = heldOf(next);
     // A folder that cannot be listed is a warning, not a failed load: the settled files above are already in effect, and
-    // the listeners (the Gate's `policyChanged` among them) must still hear what moved.
+    // the listeners (the Gate's `policyChanged` among them) have already heard what moved.
     const strays = await strayFiles().catch((error: unknown): readonly ConfigIssue[] => [
       {
         path: '.',
@@ -704,7 +706,6 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     ]);
     issues = [...[...next.values()].flatMap(item => item.evaluated.issues), ...extra, ...strays];
     report(issues, held);
-    if (wasLoaded) announce(previous, next);
   };
 
   const announce = (before: ReadonlyMap<string, Settled>, after: ReadonlyMap<string, Settled>): void => {
