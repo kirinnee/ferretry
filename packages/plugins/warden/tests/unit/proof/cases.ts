@@ -34,16 +34,14 @@ export const CASES: readonly ProofCase[] = [
     group: 'screens',
     title: 'Command prompt',
     test: 'a fake prompt for each of the 5 kinds seen, safe and unsafe. Answered within 15 s, zero cards.',
-    status: 'pending',
-    slice: 'slice 2 (Yes if safe)',
+    status: 'scenario',
   },
   {
     id: 'screens-2',
     group: 'screens',
     title: 'One prompt, sixty cards',
     test: 'a prompt whose countdown ticks for 2 minutes. Exactly one episode recorded.',
-    status: 'pending',
-    slice: 'slice 2 (countdown-free episode id)',
+    status: 'scenario',
   },
   {
     id: 'screens-3',
@@ -121,8 +119,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'screens',
     title: "Prompt we can't read",
     test: 'two unreadable prompts in one session. Both refused; both nudged.',
-    status: 'pending',
-    slice: 'slice 11 (read the prompt)',
+    status: 'scenario',
   },
   {
     id: 'screens-13',
