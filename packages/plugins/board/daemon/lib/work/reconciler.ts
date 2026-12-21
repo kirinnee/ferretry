@@ -66,7 +66,7 @@ const MAX_ORPHANS_PER_PASS = 8;
 const UNGATED: ReadonlySet<Step['step']> = new Set(['wait', 'undo', 'cancel']);
 
 /** What {@link ReconcilerPorts.carrier} saw. */
-export type CarrierView =
+type CarrierView =
   | { readonly kind: 'idle'; readonly task: Task | undefined }
   | { readonly kind: 'busy' }
   | { readonly kind: 'churn' };
