@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { TailRecord } from '@ferretry/core-ferrets/contract';
-import { olderOf, OLDER_PAGE_BYTES, type OlderDeps } from '../../../daemon/lib/tail/older.ts';
+import { olderOf, OLDER_PAGE_BYTES, type OlderDeps, type StoredMasks } from '../../../daemon/lib/tail/older.ts';
 
 /** The retained counter now measures the log-backed page the chat actually reads. Invented records only. */
 const ANSWER_BUDGET_BYTES = 196_608;
+/** Invented words contain no secrets; the separate masking suite exercises growing and clipped masks. */
+const NO_MASKS: StoredMasks = { text: async text => text, heldBack: () => 0 };
 const records = Array.from(
   { length: 300 },
   (_, index): TailRecord => ({
@@ -47,7 +49,12 @@ describe('the conversation-log page wire budget', () => {
     const ids: string[] = [];
     let before: { epoch: number; seq: number } | undefined;
     for (;;) {
-      const answer = await olderOf(deps, 'invented', { max: 50, ...(before === undefined ? {} : { before }) });
+      const answer = await olderOf(
+        deps,
+        'invented',
+        { max: 50, ...(before === undefined ? {} : { before }) },
+        NO_MASKS,
+      );
       if (!answer.ok) throw new Error(answer.sentence);
       expect(Buffer.byteLength(JSON.stringify(answer.value))).toBeLessThanOrEqual(ANSWER_BUDGET_BYTES);
       ids.unshift(...answer.value.rows.map(row => String(row.id)));
