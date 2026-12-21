@@ -1,5 +1,5 @@
 import type { AutoResumeDecideInput } from '@ferretry/core-ferrets/contract';
-import type { HookDecision } from '@ferretry/kernel/contract';
+import type { HookDecision, RouteHandler } from '@ferretry/kernel/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi, JobKeeperSource } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
@@ -26,6 +26,10 @@ import type {
 
 /** What the warden needs of the rest of the daemon: ports it was handed, and the optional Usage and Board. */
 export interface WardenHost {
+  /** Routes the features add while they register (`contributeRoutes`); the daemon index serves them beside its own. */
+  readonly routes?: Record<string, RouteHandler>;
+  /** Called by the daemon index when a launch is announced for a ferret (`ferret.changed`); a feature adds its own. */
+  readonly launchListeners?: ((ferret: string, left: boolean) => void)[];
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
