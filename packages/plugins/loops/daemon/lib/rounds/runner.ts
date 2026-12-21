@@ -332,7 +332,12 @@ export class RoundRunner {
     if (!(await ferrets.leadExists(run.lead)))
       return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
-      return await this.end(run, 'passed', `${run.task} is already ${facts.stage}`);
+      // Built by somebody else's hand (a lead's move, the watcher): the run is COMPLETED from outside. It is never a judged pass, and a merge proof reads only the judge's.
+      return await this.end(
+        run,
+        'completed',
+        `${run.task} was moved to ${facts.stage} outside the rounds (no judged pass)`,
+      );
     if (facts.stage !== 'work')
       return await this.end(run, 'stopped', `${run.task} is ${facts.stage ?? 'not on the Work model'}`);
     if (facts.deadlineMs !== undefined && this.deps.nowMs() >= facts.deadlineMs)
@@ -487,16 +492,16 @@ export class RoundRunner {
       // answered is kept so a retry tells the same words. A refusal throws and the row is tried again.
       let built = entry.built;
       if (built === null) {
-        const moved = await board.stage(entry.task, message.stage, message.text);
-        await this.deps.inbox.raise(
-          tripAsk({
-            task: entry.task,
-            generation: entry.generation,
-            round: entry.round,
-            outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
-            choices: message.choices,
-          }),
-        );
+        const ask = tripAsk({
+          task: entry.task,
+          generation: entry.generation,
+          round: entry.round,
+          outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
+          choices: message.choices,
+        });
+        // The hold the Board writes names this question: the owner's disposition is the answer to it.
+        const moved = await board.stage(entry.task, { stage: message.stage, words: message.text, ask: ask.key });
+        await this.deps.inbox.raise(ask);
         built = JSON.stringify(moved);
         await ledger.progress(entry, { built });
         current = { ...entry, built };
@@ -521,7 +526,7 @@ export class RoundRunner {
     message: Extract<PendingEntry['message'], { type: 'trip' }>,
   ): string {
     const board = moved.moved
-      ? `${entry.task} is now ${message.stage}.`
+      ? `${entry.task} is now ${message.stage}${message.stage === 'stalled' ? ', held for the owner: only the owner sends it back to work' : ''}.`
       : `${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself.`;
     return `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text} ${board} The owner has one Inbox item with the choices (${message.choices.join(' | ')}); do not start the rounds again until they answer.`;
   }
@@ -1280,7 +1285,7 @@ export class RoundRunner {
    */
   private async end(
     run: RoundRunRow,
-    state: 'passed' | 'stopped' | 'tripped',
+    state: 'completed' | 'stopped' | 'tripped',
     reason: string,
     trip?: BreakerTrip,
   ): Promise<void> {

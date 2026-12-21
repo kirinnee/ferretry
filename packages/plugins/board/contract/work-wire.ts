@@ -14,6 +14,7 @@ import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discove
 import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
 import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
+import { WorkOwnerHoldSchema } from './work-round.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
 /** The most bytes of a stored spec (Markdown). Every older version is a history event, not kept here. */
@@ -227,11 +228,23 @@ export const WorkBlockSchema = z
      * The dispatcher's ONE durable intent for this task: the latest it wrote. Open while it has no `outcome`. Written only by the
      * planner (in its revision-guarded chain) and the deadline sweep, and closed only by the reconciler; see {@link WorkIntentSchema}.
      */
+    /**
+     * Set by a breaker trip: the rounds stopped this task and only the OWNER's disposition lets it go back to work. A stage move out of
+     * `stalled` or `parked` into a phase is refused while it stands (unless the owner moves it), the
+     * scheduler never resumes it and a new round start cannot release it. Any move to an end (dropped, superseded, failed) drops it.
+     */
+    ownerHold: WorkOwnerHoldSchema.optional(),
     intent: WorkIntentSchema.optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')
       context.addIssue({ code: 'custom', message: 'a proof is live only on a built task', path: ['proof'] });
+    if (work.ownerHold !== undefined && work.stage !== 'stalled' && work.stage !== 'parked')
+      context.addIssue({
+        code: 'custom',
+        message: 'an owner hold stands only on a stalled or parked task',
+        path: ['ownerHold'],
+      });
   });
 export type WorkBlock = z.infer<typeof WorkBlockSchema>;
 

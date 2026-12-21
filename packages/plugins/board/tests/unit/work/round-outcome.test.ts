@@ -1,0 +1,210 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
+import { BoardError } from '../../../daemon/lib/board/index.ts';
+import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
+import { boardTask, NOW } from '../../support/board.ts';
+import { named, rig, stageOf } from '../../support/work-plan-rig.ts';
+import { workWorld } from '../../support/work.ts';
+import { triage } from './fixtures.ts';
+
+const SHA = 'a'.repeat(40);
+const ASK = 'loops.trip:F12:g1:3';
+const OWNER = { kind: 'owner' } as const;
+const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
+const approved = (version: number) =>
+  workSpecOf({ version, markdown: '## Goal\n\nit is said\n', approved: { via: 'owner', at: NOW, by: 'owner' } });
+
+/** F12, a make task at work with spec version 2 approved, held by `lead`. */
+const make = (work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
+  boardTask({
+    id: 'F12',
+    owner: 'lead',
+    assignee: 'lead',
+    work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }), spec: approved(2), ...work },
+    ...over,
+  });
+
+const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof BoardError) return error;
+    throw error;
+  }
+  throw new Error('expected a refusal');
+};
+
+const stored = (world: ReturnType<typeof workWorld>, id = 'F12'): Task => {
+  const task = world.store.cards.get(id as TaskId);
+  if (task === undefined) throw new Error(`no task ${id}`);
+  return task;
+};
+
+describe('a judged pass builds the task through the stage rules', () => {
+  it('should move work to built, stamp the milestone and say which spec version it was judged under', async () => {
+    const world = workWorld([make()]);
+
+    const answer = await world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 });
+
+    should(answer).deepEqual({ outcome: 'moved', stage: 'built' });
+    should(stored(world).work.stage).equal('built');
+    should(stored(world).work.milestones?.builtAt).be.a.String();
+    should(JSON.stringify(stored(world).history.at(-1))).containEql('spec version 2');
+  });
+
+  it('should refuse a pass judged against a spec version the task no longer holds, and leave it at work', async () => {
+    const world = workWorld([make()]);
+
+    const error = await refusal(world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 1 }));
+
+    should(error.message).containEql('judged spec version 1');
+    should(error.message).containEql('holds version 2');
+    should(stored(world).work.stage).equal('work');
+  });
+
+  it('should refuse when the spec has no approval now', async () => {
+    const world = workWorld([make({ spec: workSpecOf({ version: 2, markdown: '## Goal\n\nx\n' }) })]);
+
+    const error = await refusal(world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 }));
+
+    should(error.message).containEql('no approved spec');
+    should(stored(world).work.stage).equal('work');
+  });
+
+  it('should refuse while a build-after dependency is open, by the same words as any move', async () => {
+    const blocker = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work' } });
+    const waiting = make({}, { dependsOn: [{ task: { id: 'F1' }, until: 'build-after' }] });
+    const world = workWorld([blocker, waiting]);
+
+    const error = await refusal(world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 }));
+
+    should(error.code).equal('blocked-by');
+    should(stored(world).work.stage).equal('work');
+  });
+
+  it('should refuse a task whose deadline has passed: it fails, it is not built', async () => {
+    const world = workWorld([make({ deadline: '2020-01-01T00:00:00.000Z' })]);
+
+    const error = await refusal(world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 }));
+
+    should(error.message).containEql('deadline has passed');
+    should(stored(world).work.stage).equal('work');
+  });
+
+  it('should answer already for a task someone built, and refuse a task that is not at work or not a make task', async () => {
+    const world = workWorld([
+      make({ stage: 'built' }),
+      make({ stage: 'spec' }, { id: 'F13' }),
+      make({ kind: 'act' }, { id: 'F14' }),
+    ]);
+
+    should(await world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 })).deepEqual({
+      outcome: 'already',
+      stage: 'built',
+    });
+    should((await refusal(world.rounds.passed('F13' as TaskId, { sha: SHA, specVersion: 2 }))).message).containEql(
+      'at spec',
+    );
+    should((await refusal(world.rounds.passed('F14' as TaskId, { sha: SHA, specVersion: 2 }))).message).containEql(
+      'only a make task',
+    );
+    should((await refusal(world.rounds.passed('F99' as TaskId, { sha: SHA, specVersion: 2 }))).code).equal('not-found');
+    should((await refusal(world.rounds.passed('F12' as TaskId, { sha: 'nope', specVersion: 2 } as never))).code).equal(
+      'invalid',
+    );
+  });
+});
+
+describe('a breaker trip stalls the task under a hold only the owner lifts', () => {
+  const trip = { stage: 'stalled', words: 'The same needs stayed open (same-needs-open)', ask: ASK } as const;
+
+  it('should stall the task, record the hold and the key of the owner question, and answer already the second time', async () => {
+    const world = workWorld([make()]);
+
+    const first = await world.rounds.tripped('F12' as TaskId, trip);
+    const second = await world.rounds.tripped('F12' as TaskId, trip);
+
+    should(first).deepEqual({ outcome: 'moved', stage: 'stalled' });
+    should(second).deepEqual({ outcome: 'already', stage: 'stalled' });
+    const work = stored(world).work;
+    should(work.stage).equal('stalled');
+    should(work.resumeTo).equal('work');
+    should(work.ownerHold).containEql({ by: 'rounds', ask: ASK });
+  });
+
+  it('should refuse to stall a task that is not at work, and leave a deadline trip to the deadline sweep', async () => {
+    const world = workWorld([
+      make({ stage: 'built' }),
+      make({}, { id: 'F13' }),
+      make({ stage: 'failed' }, { id: 'F14' }),
+    ]);
+
+    should((await refusal(world.rounds.tripped('F12' as TaskId, trip))).message).containEql('only a task at work');
+    should((await refusal(world.rounds.tripped('F13' as TaskId, { ...trip, stage: 'failed' }))).message).containEql(
+      'deadline sweep',
+    );
+    should(stored(world, 'F13').work.stage).equal('work');
+    should(await world.rounds.tripped('F14' as TaskId, { ...trip, stage: 'failed' })).deepEqual({
+      outcome: 'already',
+      stage: 'failed',
+    });
+  });
+
+  it('should refuse a lead moving it back to work, however it gets there (a direct move, or park then resume)', async () => {
+    const world = workWorld([make()]);
+    await world.rounds.tripped('F12' as TaskId, trip);
+
+    const direct = await refusal(world.work.move('F12' as TaskId, { stage: 'work', reason: 'again' }, LEAD));
+    should(direct.code).equal('blocked-by');
+    should(direct.message).containEql('held for the owner');
+    // parking keeps the hold: the way round it is closed too
+    await world.work.move('F12' as TaskId, { stage: 'parked', reason: 'later' }, LEAD);
+    should(stored(world).work.ownerHold).containEql({ ask: ASK });
+    const resume = await refusal(world.work.move('F12' as TaskId, { stage: 'work', reason: 'again' }, LEAD));
+    should(resume.code).equal('blocked-by');
+    should(stored(world).work.stage).equal('parked');
+  });
+
+  it('should let the owner send it back to work, which drops the hold, and let a lead end it (drop)', async () => {
+    const world = workWorld([make(), make({}, { id: 'F13' })]);
+    await world.rounds.tripped('F12' as TaskId, trip);
+    await world.rounds.tripped('F13' as TaskId, { ...trip, ask: 'loops.trip:F13:g1:2' });
+
+    await world.work.move('F12' as TaskId, { stage: 'work', reason: 'owner chose more rounds' }, OWNER);
+    await world.work.move('F13' as TaskId, { stage: 'dropped', reason: 'owner chose drop' }, LEAD);
+
+    should(stored(world).work.stage).equal('work');
+    should(stored(world).work.ownerHold).be.undefined();
+    should(stored(world, 'F13').work.stage).equal('dropped');
+    should(stored(world, 'F13').work.ownerHold).be.undefined();
+  });
+
+  it('should keep the rule in the pure table: a held task needs the disposition to reach a phase', () => {
+    const held = make({
+      stage: 'stalled',
+      resumeTo: 'work',
+      ownerHold: { by: 'rounds', ask: ASK, since: NOW, words: 'x' },
+    });
+
+    should(stagedWork(held, { stage: 'work' }, NOW).ok).be.false();
+    should(stagedWork(held, { stage: 'work' }, NOW, [], undefined, true).ok).be.true();
+    should(stagedWork(held, { stage: 'dropped' }, NOW).ok).be.true();
+  });
+});
+
+describe('the planner never resumes a task the rounds stopped', () => {
+  it('should keep it stalled on a tick with a free slot, and resume the same task once the hold is gone', async () => {
+    const hold = { by: 'rounds', ask: ASK, since: NOW, words: 'stopped' } as const;
+    const r = rig([
+      named('F1', { stage: 'stalled', resumeTo: 'work', ownerHold: hold }),
+      named('F2', { stage: 'stalled', resumeTo: 'work' }),
+    ]);
+
+    const report = await r.planner.tick();
+
+    should(report.resumed).deepEqual(['F2']);
+    should(stageOf(r, 'F1')).equal('stalled');
+    should(stageOf(r, 'F2')).equal('work');
+  });
+});

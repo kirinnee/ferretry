@@ -276,7 +276,7 @@ export class WorkService {
           // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
           const waiting = await waitingOn(held, this.ports);
           const fannedInto = await this.fannedInto(held, request);
-          const decided = stagedWork(held, request, now, waiting, await this.holdsOn(held));
+          const decided = stagedWork(held, request, now, waiting, await this.holdsOn(held), caller.kind === 'owner');
           if (!decided.ok) throw refusal(decided.error);
           const { work, from, to, reason } = decided.value;
           const lane = workLaneOfTask({ work, assignee: held.assignee });

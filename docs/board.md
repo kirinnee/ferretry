@@ -1115,6 +1115,19 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes (`probe-error`,
   or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
   proof even when the fix held. The lead can still move the task by hand.
+- **A round run's end is written by the Board (Work wiring, the round outcome).** The loops runner judges rounds and tells the board ONE of two facts
+  through `BoardApi.work`; the BOARD writes the stage (`daemon/lib/work/round-outcome-service.ts`, the board's own task write, never a second copy of the rules).
+  **`roundPassed(task, {sha, specVersion})`**: a judged pass moves a make task `work → built` through `stagedWork` (open waits refuse it like any move; a
+  deadline that passed refuses it), and the write checks the approved spec **version** the run was judged against, so a spec replaced since refuses the pass
+  with a sentence and the task stays at work. **`roundTripped(task, {stage, words, ask})`**: a breaker trip moves the task `work → stalled` and records
+  `work.ownerHold` (who: the rounds, the key of the owner's one Inbox question, when, the words). **The hold is cleared only by the owner's disposition**:
+  the scheduler never resumes a held task (it is read as kept, and a free slot is no disposition), a new round start is refused (the task is not at work), and a stage
+  move out of `stalled` or `parked` into a phase is refused unless the OWNER makes it (a lead's move, or parking and resuming, does not get round it); a move to an
+  end (drop, supersede) leaves the hold behind with the stage. A trip for the deadline is the deadline sweep's to write (`failed`): the write answers it and writes
+  nothing. Each write is idempotent by the task's own stage (`already`). **Declared GAP:** the owner's answer to the trip's Inbox question does not lift the hold by
+  itself (Asks lets only the raiser read its asks, and Loops registers no answer source yet): the owner moves the task, `fy task stage <id> --stage work`.
+  A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
+  proof for a merge (`judgePassed`).
 
 ### The spec and its yes
 

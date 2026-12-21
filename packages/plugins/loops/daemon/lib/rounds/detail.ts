@@ -43,7 +43,7 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
       ? null
       : run.state === 'passed'
         ? { outcome: 'pass' as const }
-        : run.state === 'stopped'
+        : run.state === 'stopped' || run.state === 'completed'
           ? { outcome: 'stopped' as const, reason: run.reason ?? 'The run stopped.' }
           : run.state === 'tripped' && message?.type === 'trip'
             ? {
