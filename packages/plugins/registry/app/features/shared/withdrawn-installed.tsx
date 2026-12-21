@@ -18,10 +18,13 @@ export function WithdrawnInstalled({
   itemId,
   installed,
   installHost,
+  line,
   onRemoved,
 }: {
   readonly itemId: string;
   readonly installed: InstalledItem;
+  /** Said instead of the withdrawn sentence: the same copy, the same Remove, another reason (access ended). */
+  readonly line?: string;
   readonly installHost?: InstallHost;
   readonly onRemoved: () => void;
 }) {
@@ -44,7 +47,7 @@ export function WithdrawnInstalled({
   return (
     <div className="flex min-w-0 flex-col items-start gap-xs" data-withdrawn-installed-row={itemId}>
       <p className="m-0 break-words text-meta text-muted" data-shared-withdrawn-installed={itemId}>
-        {withdrawnInstalledLine(name, installed.install.codePlugin === true)}
+        {line ?? withdrawnInstalledLine(name, installed.install.codePlugin === true)}
       </p>
       {confirming ? (
         <fieldset className="m-0 flex min-w-0 flex-col items-start gap-xs border-0 p-0" aria-label="Remove it">

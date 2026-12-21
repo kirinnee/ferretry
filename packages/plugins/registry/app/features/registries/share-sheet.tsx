@@ -41,9 +41,15 @@ import { endShare, listMembers, mintShare } from './registry-shares-api.ts';
 import {
   CAP_PROBLEM,
   DEFAULT_CAP_TEXT,
+  DEFAULT_EXPIRY,
   EXPIRY_CHOICES,
   emptyDraft,
   expiryLine,
+  NO_TIME_LIMIT,
+  SHARE_CODE_NAME_HELP,
+  SHARE_CODE_NAME_LABEL,
+  SHARE_CODE_NAME_PLACEHOLDER,
+  SHARE_NO_LIMIT_WORDS,
   mintRequest,
   newPasskeyChoice,
   newPasskeyHelp,
@@ -230,18 +236,24 @@ function ShareForm({
   const suggestions = suggestPeople(draft.userId, members);
   const person = personWithId(draft.userId, members);
   const passkey = newPasskeyChoice(draft, members);
+  const sharing = draft.howMany.kind === 'multi';
+  const expiryChoices = [
+    ...EXPIRY_CHOICES.map(choice => ({ value: choice.value as string, label: choice.label })),
+    // No time limit is only for a sharing code, which then needs a limit on people.
+    ...(sharing ? [{ value: NO_TIME_LIMIT as string, label: SHARE_NO_LIMIT_WORDS }] : []),
+  ];
 
   return (
     <form className="flex min-w-0 flex-col gap-sm" onSubmit={submit} data-share-form="">
       <div className="flex min-w-0 flex-col gap-1">
         <label htmlFor={idField} className="text-meta font-semibold text-muted">
-          {SHARE_USER_ID_LABEL}
+          {sharing ? SHARE_CODE_NAME_LABEL : SHARE_USER_ID_LABEL}
         </label>
         <input
           id={idField}
           className="kt-input"
           value={draft.userId}
-          placeholder={SHARE_USER_ID_PLACEHOLDER}
+          placeholder={sharing ? SHARE_CODE_NAME_PLACEHOLDER : SHARE_USER_ID_PLACEHOLDER}
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
@@ -251,9 +263,9 @@ function ShareForm({
           data-share-user-id=""
         />
         <p id={`${idField}-help`} className="m-0 text-meta text-muted" data-share-user-id-help="">
-          {SHARE_USER_ID_HELP}
+          {sharing ? SHARE_CODE_NAME_HELP : SHARE_USER_ID_HELP}
         </p>
-        {suggestions.length === 0 ? null : (
+        {sharing || suggestions.length === 0 ? null : (
           <ul
             className="m-0 flex min-w-0 list-none flex-wrap gap-xs p-0"
             aria-label="People already here"
@@ -281,7 +293,7 @@ function ShareForm({
           aria-live="polite"
           data-share-user-id-line=""
         >
-          {hidden !== null || failure !== null || line === null ? null : (
+          {sharing || hidden !== null || failure !== null || line === null ? null : (
             <>
               {line.before}
               <strong>{line.id}</strong>
@@ -301,7 +313,7 @@ function ShareForm({
             label="The link works for"
             value={draft.expiresIn}
             onChange={next => onDraft({ ...draft, expiresIn: next as ShareDraft['expiresIn'] })}
-            options={EXPIRY_CHOICES.map(choice => ({ value: choice.value, label: choice.label }))}
+            options={expiryChoices}
           />
         </div>
       </div>
@@ -315,7 +327,13 @@ function ShareForm({
             type="radio"
             name={usesGroup}
             checked={draft.howMany.kind === 'single'}
-            onChange={() => onDraft({ ...draft, howMany: { kind: 'single' } })}
+            onChange={() =>
+              onDraft({
+                ...draft,
+                howMany: { kind: 'single' },
+                expiresIn: draft.expiresIn === NO_TIME_LIMIT ? DEFAULT_EXPIRY : draft.expiresIn,
+              })
+            }
             data-share-uses-single=""
           />
           {SHARE_ONE_LABEL}

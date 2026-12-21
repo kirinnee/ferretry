@@ -3113,10 +3113,13 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
      constant time against a dummy when nothing is live); check it is live; check room — the publisher's
      128 members and 512 keys, the member's own 200 keys, and this SHARE's hourly count of successful
      joins and redeems (60). **A refusal for room or the hourly count leaves the code live**, as a full pairing does.
-     Then burn the code (single use) or count one use (multi use), and reserve the key's slot.
+     Then burn the code (single use), or (a sharing code) check that a place is left under its cap counting the joins in
+     flight and add one success to its hourly count, and reserve the key's slot.
   3. Then **persist** the member and the key. Only after the write succeeds does the publisher seal
-     `joined`. A write that fails refuses, and the code stays spent: the owner sees the share as used with
-     no key behind it, and mints another.
+     `joined`. A write that fails refuses, and a single-use code stays spent: the owner sees the share as used with
+     no key behind it, and mints another. A sharing code's exchange is counted here, when the join commits, and not
+     before: a join that is refused or fails before its use is saved (a key already registered, a registry gone)
+     spends nothing, and the count and the history stay inside the share file's bounds.
      So two concurrent joins cannot both spend one code, and nothing a stranger sends can spend one at all.
 - **`joined.response` is `MemberJoinedResponseSchema`, whole**, `carriers` included, for the reason
   `paired.response` is whole. It has no field for a key, a proof or a fingerprint.
@@ -3134,14 +3137,16 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
 - **The passkey window.** A new key can do exactly one thing for ten minutes: register ONE passkey
   (zero-trust B2). More passkeys for that key are registered only from inside a member session that is
   already **unlocked** with an earlier one, never on the key alone. A key that registered no passkey when
-  its window closes is **removed** — it could never do anything — so keys pressed through a leaked
-  multi-use code drain on their own instead of filling the publisher.
+  its window closes is **removed** — it could never do anything — and so is a person a sharing code made
+  that is left with no browser, so keys pressed through a leaked sharing code drain on their own instead of
+  filling the publisher.
 - **Budgets stop floods; a stranger can at most delay the real recipient, never refuse them.** A code
   cannot be guessed, so unlike pairing's five-per-code budget, **no failed attempt is counted against a
   code or a share**: nothing a stranger sends can spend, expire or lock somebody else's code. The hourly
-  count is of successful joins, which need a live code, and it is **per share**, so a leaked multi-use code
+  count is of successful joins, which need a live code, and it is **per share**, so a leaked sharing code
   spends only its own share's hour, never another invitee's. What a leaked code CAN fill is shared room:
-  its member's 200 keys, and with three such leaks the publisher's 512. Keys that never register a passkey
+  members (each exchange makes one, until the code's cap, time limit or the owner's End code), and so the
+  publisher's 128 members and 512 keys. Keys that never register a passkey
   drain when their ten-minute windows close; keys that register a throwaway passkey stay until the owner
   ends that share and revokes its member, which is one press each. Until then a further join is refused
   for room and its code stays live. Failed attempts are bounded by the
@@ -3285,9 +3290,10 @@ join. The rules, said once:
 - A **single-use** code is burned whatever happens next, then compared: minted for this member, it adds
   any catalogs it grants; minted for a different member or for a new one, it is refused and the owner is
   told (owner decision Q5).
-- A **multi-use** code counts a use only when the redeem succeeds and adds a catalog. Reopening a
-  workshop link this browser already joined adds nothing and spends nothing; a browser of a different
-  member is refused and spends nothing, because the code was never single use.
+- A **sharing** code (multi-use) spends nothing on a redeem. A browser whose member this very code made, or
+  that already holds every catalog it gives, is recognised and given nothing; a browser of any other member is
+  refused and spends nothing, because the code was never single use. A `join` makes a new member each time
+  (docs/registry.md "Sharing mode").
 - **Q5 holds only for a browser that uses `redeem`.** A `join` carries a fresh key that links to no
   member, so a browser that chooses to join instead of redeem — or a person in a second browser profile —
   becomes whichever member the code names. That is not a leak (the code was a credential for that member

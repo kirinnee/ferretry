@@ -38,3 +38,4 @@ route	GET /v1/registry-pulls	added	RG-16: the publishers this machine blocks, re
 route	POST /v1/registry-pulls/withdrawn	added	RG-16: a person hands the machine a publisher's signed list; the machine checks the signature itself and marks withdrawn installs, parking a withdrawn code plugin. It only stops things, so fleet.use; recorded as fleet.configured.
 route	POST /v1/registry-pulls/blocked	added	RG-16: a person blocks a publisher's code plugins; fleet.configure with the same fresh passkey as installing a code plugin.
 route	DELETE /v1/registry-pulls/blocked/:publisher	added	RG-16: a person lifts a block, which lets code run again; fleet.configure with the same fresh passkey as installing a code plugin.
+route	DELETE /v1/registry-shares/:shareId/members	added	new in 5.0 (sharing mode security round): remove every identity one sharing code made, run by the daemon in the same queue as the joins (sharing.use, a person only, no-store, audited as a member removal)

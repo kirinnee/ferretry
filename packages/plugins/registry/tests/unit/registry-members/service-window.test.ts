@@ -138,17 +138,5 @@ describe('RegistryMemberService share window', () => {
       should(r.service.window.live()).be.true();
       should(r.service.window.liveSince(T0 + 5 * MINUTE + 1)).be.true();
     });
-
-    it('should protect a freshly minted share while its first write is still pending', async () => {
-      const r = await rig();
-      const release = r.shares.hold();
-
-      const minting = r.service.mint(singleFor('Alice', [registryId(1)]));
-      await settle();
-      should(r.service.window.live()).be.true();
-      release();
-      await minting;
-      should(r.service.window.live()).be.true();
-    });
   });
 });

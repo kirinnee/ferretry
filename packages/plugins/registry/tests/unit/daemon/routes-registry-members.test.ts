@@ -71,6 +71,19 @@ describe('registry member routes', () => {
     expect(calls.map(call => call.name)).toEqual(['listShares', 'endShare']);
   });
 
+  it('removes every identity one code made, for the owner only, and says which share it means', async () => {
+    const { routes, calls } = table();
+    const path = '/v1/registry-shares/:shareId/members';
+    expect(status(await callRoute(routes, 'DELETE', path, { params: { shareId: SHARE } }))).toBe(200);
+    expect(
+      (await callRoute(routes, 'DELETE', path, { params: { shareId: SHARE }, ferret: true })).error?.message,
+    ).toContain('remove the people a code made');
+    expect((await callRoute(routes, 'DELETE', path, { params: { shareId: 'nope' } })).error?.code).toBe(
+      'share_unknown',
+    );
+    expect(calls.map(call => [call.name, call.args])).toEqual([['removeIdentitiesOf', [SHARE]]]);
+  });
+
   it('lists people, looks one up by name, and refuses any other parameter or a name that could never be one', async () => {
     const { routes, calls } = table();
     await callRoute(routes, 'GET', '/v1/registry-members', { ferret: true });

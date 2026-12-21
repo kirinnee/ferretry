@@ -9,7 +9,6 @@ import {
   HOUR,
   iso,
   joinOf,
-  keyId,
   memberId,
   membersDoc,
   multiFor,
@@ -214,21 +213,7 @@ describe('RegistryMemberService.admitJoin: single and multi use', () => {
     should(refusedOf(third).reason).equal('spent');
   });
 
-  it('should keep admitting strangers to a group link after the owner removes every browser of its person', async () => {
-    // Arrange
-    const r = await rig();
-    const { code } = await r.service.mint(multiFor('Team', 5));
-    const joined = await r.service.commit(joinOf(r.service.admitJoin(code, T0)), newKey(1));
-    await r.service.removeKey(joined.memberId, joined.keyId);
-
-    // Act
-    const next = r.service.admitJoin(code, T0);
-
-    // Assert
-    should(joinOf(next).memberId).equal(joined.memberId);
-  });
-
-  it('should give every browser of a multi-use code the one member it names', async () => {
+  it('should give every browser of a sharing code a member of its own', async () => {
     // Arrange
     const r = await rig();
     const { code } = await r.service.mint(multiFor('Crowd', 5));
@@ -238,7 +223,7 @@ describe('RegistryMemberService.admitJoin: single and multi use', () => {
     const second = joinOf(r.service.admitJoin(code, T0));
 
     // Assert
-    should(second.memberId).equal(first.memberId);
+    should(second.memberId).not.equal(first.memberId);
     should(second.reservationId).not.equal(first.reservationId);
     should(second.memberLabel).equal('Crowd');
   });
@@ -420,76 +405,6 @@ describe('RegistryMemberService.admitRedeem: owner decision Q5', () => {
     should(result.leftLive).be.false();
     should(join.reason).equal('spent');
     should(r.audit.entries.map(entry => entry.event)).eql(['registry.share.cross-member']);
-  });
-
-  it('should refuse a multi-use new-member code without counting a use or telling the owner', async () => {
-    // Arrange
-    const r = await rig({ members: holders() });
-    const { code } = await r.service.mint(multiFor('Crowd', 2));
-
-    // Act
-    const result = refusedOf(r.service.admitRedeem(code, memberId(7), T0));
-    const first = r.service.admitJoin(code, T0);
-    const second = r.service.admitJoin(code, T0);
-    await flush();
-
-    // Assert
-    should(result.reason).equal('new-member');
-    should(result.leftLive).be.true();
-    should(first.ok).be.true();
-    should(second.ok).be.true();
-    should(r.audit.entries).eql([]);
-  });
-
-  it('R621 should count a use of a multi-use code only when the redeem adds a registry', async () => {
-    // Arrange: member 5 holds registry 1; a two-use code names member 5 and offers registries 1 and 2
-    const members = membersDoc(storedMember(5, { registryIds: [registryId(1)], keys: [storedKey(5)] }));
-    const shares = sharesDoc(
-      storedShare(1, {
-        memberId: memberId(5),
-        uses: { kind: 'multi', cap: 2 },
-        registryIds: [registryId(1), registryId(2)],
-      }),
-    );
-    const r = await rig({ members, shares });
-    const adds = redeemOf(r.service.admitRedeem(codeOf(1), memberId(5), T0));
-    await r.service.commitRedeem(adds, { keyId: keyId(5), clientName: 'Browser 5' });
-
-    // Act
-    const adding = redeemOf(r.service.admitRedeem(codeOf(1), memberId(5), T0));
-    const stateBefore = (await r.service.listShares()).shares[0]?.state;
-    const join = r.service.admitJoin(codeOf(1), T0);
-    const after = refusedOf(r.service.admitJoin(codeOf(1), T0));
-
-    // Assert
-    should(adds.added).eql([registryId(2)]);
-    should(adding.added).eql([]);
-    should(stateBefore).equal('live');
-    should(join.ok).be.true();
-    should(after.reason).equal('spent');
-  });
-
-  it("should refuse a different member's browser for a multi-use code without counting", async () => {
-    // Arrange
-    const shares = sharesDoc(
-      storedShare(1, {
-        memberId: memberId(5),
-        memberKind: 'existing',
-        newPasskey: true,
-        uses: { kind: 'multi', cap: 2 },
-      }),
-    );
-    const r = await rig({ members: holders(), shares });
-
-    // Act
-    const result = refusedOf(r.service.admitRedeem(codeOf(1), memberId(7), T0));
-    await flush();
-
-    // Assert
-    should(result.refusal).equal('share_other_member');
-    should(result.leftLive).be.true();
-    should(r.audit.entries).eql([]);
-    should((await r.service.listShares()).shares[0]?.state).equal('live');
   });
 
   it('should refuse a browser whose member does not exist and keep the code', async () => {
