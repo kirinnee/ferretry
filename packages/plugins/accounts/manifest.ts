@@ -29,6 +29,7 @@ import {
   AccountsPort,
   AUDIT,
   CONFIGURE,
+  CONFIGURE_PROMPTS_AS_USE,
   GUARD_NONE,
   NARROW,
   NARROW_CONFIGURE,
@@ -203,6 +204,24 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent:
           'the merged-away account is gone after the first call; a repeat finds it missing, is refused and changes nothing',
+      }),
+      route('POST /v1/accounts/:id/password/generate', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE_PROMPTS_AS_USE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'not repeatable: each call makes a new password and keeps the old one, so a repeat is a second change the owner asked for',
+      }),
+      route('GET /v1/accounts/:id/history', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
       }),
       route('POST /v1/accounts/:id/rename', {
         minimum: 'operator',
@@ -1047,6 +1066,19 @@ export default definePlugin({
           { flag: '--no-username', help: 'remove the username' },
           { flag: '--password', help: 'replace the password (typed at a hidden prompt)' },
           { flag: '--totp', help: '(moved) a 2FA seed is saved with `account factor add <id> --totp`' },
+        ],
+      }),
+      verb('account password generate', {
+        summary: 'make a new password inside the daemon and keep it as the current one (the old one is kept)',
+        args: [{ name: 'id', help: 'the account' }],
+        options: [
+          { flag: '--words', help: 'four words with a separator instead of 24 characters' },
+          { flag: '--pin', help: '8 digits' },
+          { flag: '--length <n>', help: 'characters, words or digits' },
+          { flag: '--separator <s>', help: 'between words: - . _ a space, or empty' },
+          { flag: '--maxlength <n>', help: 'the field limit of the site' },
+          { flag: '--rules <text>', help: 'the passwordrules text of the site' },
+          { flag: '-y, --yes', help: 'do not ask before replacing the current password' },
         ],
       }),
       verb('account rename', {

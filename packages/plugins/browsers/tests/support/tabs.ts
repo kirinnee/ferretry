@@ -79,6 +79,8 @@ export class Tabs {
   readGate: Promise<void> | undefined;
   /** The host the live page reports, when a case sets one. */
   documentHost: string | undefined;
+  /** The origin the live page reports, when a case sets one. */
+  documentOrigin: string | undefined;
   /** The hosts of the frames inside the live page, and whether one of them cannot be told. */
   frameHosts: readonly string[] | undefined;
   framesUnreadable = false;
@@ -222,6 +224,7 @@ export class Tabs {
       return {
         navigationId: 'loader-1',
         ...(this.documentHost === undefined ? {} : { host: this.documentHost }),
+        ...(this.documentOrigin === undefined ? {} : { origin: this.documentOrigin }),
         ...(this.frameHosts === undefined ? {} : { frameHosts: this.frameHosts }),
         ...(this.framesUnreadable ? { framesUnreadable: true as const } : {}),
         ...(pairing.marked ? { pairingScreen: true } : {}),

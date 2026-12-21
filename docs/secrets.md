@@ -1050,9 +1050,51 @@ its body is read, exactly as for the vault (honest-client until a ferret has its
 | `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                                |
 | `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`        |
 | `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                         |
+| `POST /v1/accounts/:id/password/generate`                 | owner only: make a password in the daemon as the current one (below)        |
+| `GET /v1/accounts/:id/history`                            | owner only: when old passwords were replaced, and the uses (below)          |
 | `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                         |
 
 2FA keys have routes of their own: see [2FA keys](#2fa-keys).
+
+### The password generator and history
+
+The generator runs **inside the daemon** (`daemon/lib/generator.ts`, pure, its only chance an injected `Rng`; the default
+is `node:crypto` `randomInt`, which rejection-samples, and nothing takes a remainder of a random number). Three styles:
+random (24 characters with a lower, an upper, a digit and a symbol each), words (four words from the EFF short wordlist #1,
+CC BY 3.0 US, with a separator) and an 8 digit PIN (a saved value under 8 characters cannot be masked out of output, so none is made). A recipe step that saw the field's `maxlength` or a `passwordrules`
+attribute passes them in (`maxlength`, `rules`; the sheet has a field for each); the Apple/WHATWG grammar is read (`required`, `allowed`, `minlength`,
+`maxlength`, `max-consecutive`; the comma-separated classes of ONE `required` clause are ONE requirement that any of them
+meets, as in Apple's grammar), a rule it cannot read is skipped, and rules that cannot all be met are refused (409
+`invalid_change`) with a sentence that names no value. **The floor:** a generated value goes through the same minimum as
+any saved password (8 characters, `LOGIN_PASSWORD_MIN_LENGTH`), so the redaction can always hide it; a site whose field
+takes fewer than 8 is refused before anything is replaced, and the old password stays. Words falls back to random when the rules need a kind it cannot make.
+
+**`POST /v1/accounts/:id/password/generate` seals the made value straight in as the account's current password.** The
+answer is the style, the length, whether a site rule shaped it and whether an old password was kept: **never the value**
+(the schema has no field for one). `fy account password generate <account> [--words|--pin] [--length N] [--separator S]
+[--maxlength N] [--rules TEXT] [--yes]` asks first when a password exists. It is the owner's: a ferret is refused before the
+body is read. **Its grant is `secrets.configure` with `promptsAsUse`** (`CONFIGURE_PROMPTS_AS_USE`; the rule is
+`decideCapability` in `packages/core/gate/contract/capability-rule.ts`, the same one that lets a device start a ferret): the
+grant, the daemon-wide one and the device's own, must hold, and a passkey is asked only where a plain `use` would be. A
+paired owner device that is unlocked with per-act confirmation off is therefore not refused after the owner's own amber
+"Replace the current password?"; with it on, the passkey is asked as for any use. Seeing one is a later piece.
+
+**History.** Any replacement of a password (an edit, the generator, a saved-login "Update") moves the old seal into the
+account's `history` (sealed, oldest first, **at most 10**); the 11th drops the oldest, whose seal is no longer named by the
+index, so the next sweep deletes it (`sealedNamesOf` lists history seals, so a sweep keeps the kept ones and a test fails
+if a kept one is swept). A history value is masked under a **generic** name (`login:history:<12 hex of a digest>`), never the
+account handle or its position, so the marker an agent reads names neither. The same value typed again, a first password and a removed password add nothing. The owner's list
+says `history: { kept, lastChangedAt }`; `GET /v1/accounts/:id/history` says when each old password was replaced.
+An account written before history reads as having none; no upgrade step. **A merge keeps the source's history and uses**: the
+newest 10 old passwords of both are kept (the source's resealed under the destination's key, the rest swept), the uses are
+interleaved by time and the newest 200 kept; a daemon that cannot move sealed values refuses the merge with a sentence.
+
+**Uses.** The last **200** times the machine typed the account's password: who (`you` for the owner's tap or the machine's
+admin token, otherwise the ferret session), where (a host, or `tool@host`) and when. **Names and times only**, no value and
+no page text. They are written where a password typing is already recorded (the Vault's login observer sets `by` once per
+typing; `AccountDirectory.observeSignIn` appends it), do not change `updatedAt`, and are owner-only like the rest. A password the owner picks by hand at a place with no
+matching sign-in is still one use, by account and observed destination (`usedPassword`); no sign-in fact (steering, echo
+looks) is kept for it.
 
 **The default account per place** is `config/account-defaults.yaml`, not a part of the account store: its lines hold
 **handles only**, never a value, and every change to it is held for the owner when anyone else makes it, a ferret's removal included; the OWNER's own write

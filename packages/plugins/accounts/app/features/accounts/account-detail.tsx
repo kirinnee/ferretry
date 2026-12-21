@@ -45,6 +45,7 @@ import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@f
 import { AutomaticCodesPanel } from '../two-factor/automatic-codes.tsx';
 import { type AccountOps, INPUT, Refusal, SelectField, Tabs, useSubmitAction } from './accounts-parts.tsx';
 import { AccountLivesIn } from './account-lives-in.tsx';
+import { AccountHistory, AccountPassword } from './account-password.tsx';
 import { AccountSwitchPanel, OneFactorLine } from './account-switch.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
@@ -108,7 +109,17 @@ export function AccountDetail(props: AccountDetailProps): ReactNode {
   );
 }
 
-function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, client }: AccountDetailProps): ReactNode {
+function DetailsTab({
+  account,
+  signIns,
+  ops,
+  busy,
+  error,
+  onClosed,
+  onSaved,
+  rules,
+  client,
+}: AccountDetailProps): ReactNode {
   const [label, setLabel] = useState(account.label);
   const [username, setUsername] = useState(account.username ?? '');
   // The new password lives only in the field's own value (read on Save); state knows how long it is, never what it says.
@@ -214,6 +225,8 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
           )}
         </div>
       </form>
+      <AccountPassword account={account} busy={busy} client={client} onSaved={onSaved} signIns={signIns} />
+      <AccountHistory account={account} client={client} key={account.updatedAt} />
       <AccountSwitchPanel
         account={account.id}
         client={client}

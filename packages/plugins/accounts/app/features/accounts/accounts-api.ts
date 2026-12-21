@@ -10,6 +10,8 @@ import { z } from 'zod';
 
 const DroppedCodesSchema = z.strictObject({ account: z.string(), codes: z.literal(false) });
 import {
+  type AccountHistoryView,
+  AccountHistoryViewSchema,
   type AccountId,
   type AccountList,
   AccountListSchema,
@@ -20,6 +22,10 @@ import {
   AccountSummarySchema,
   type AddSignInRequest,
   AddSignInRequestSchema,
+  type GeneratedPassword,
+  GeneratedPasswordSchema,
+  type GeneratePasswordRequest,
+  GeneratePasswordRequestSchema,
   ForgottenIdentityLinkSchema,
   type IdentityLinksView,
   IdentityLinksViewSchema,
@@ -243,6 +249,23 @@ export async function putAccountSwitch(
     params: { id },
     body: PutAccountSwitchRequestSchema.parse({ switch: value }),
   });
+}
+
+/** The daemon makes a password and keeps it as the current one; the answer is its length, never the value. */
+export async function generatePassword(
+  client: AccountsClient,
+  id: AccountId,
+  body: GeneratePasswordRequest,
+): Promise<GeneratedPassword> {
+  return await ask(client, 'POST /v1/accounts/:id/password/generate', GeneratedPasswordSchema, {
+    params: { id },
+    body: GeneratePasswordRequestSchema.parse(body),
+  });
+}
+
+/** When each old password was replaced and who used the account: names and times. */
+export async function readAccountHistory(client: AccountsClient, id: AccountId): Promise<AccountHistoryView> {
+  return await ask(client, 'GET /v1/accounts/:id/history', AccountHistoryViewSchema, { params: { id } });
 }
 
 /** Seals a pasted key in the daemon's memory until a passkey commits it (S89); the value goes in once, never back. */
