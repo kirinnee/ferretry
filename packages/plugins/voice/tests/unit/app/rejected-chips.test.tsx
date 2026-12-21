@@ -8,6 +8,13 @@ import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 const AT = Date.UTC(2026, 11, 21, 3, 0, 0);
 const real = window.setTimeout;
+const realNow = performance.now.bind(performance);
+let elapsed = 0;
+/** `ms` pass: on the clock that only goes forward, and on the wall. */
+const pass = (ms: number) => {
+  elapsed += ms;
+  setSystemTime(new Date(Date.now() + ms));
+};
 let timers: { run: () => void; delay: number; off: boolean }[] = [];
 let mounted: Mounted | null = null;
 const undo: (() => void)[] = [];
@@ -15,6 +22,8 @@ const undo: (() => void)[] = [];
 beforeEach(() => {
   timers = [];
   setSystemTime(new Date(AT));
+  elapsed = 50_000;
+  performance.now = () => elapsed;
   globalThis.setTimeout = ((run: () => void, delay?: number) => {
     // The chip's own timer is what is left of its time: anything from a second up to the whole of it.
     if (delay === undefined || delay < 1_000 || delay > CHIP_MS) return real(run, delay);
@@ -31,6 +40,7 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
   setSystemTime();
+  performance.now = realNow;
   globalThis.setTimeout = realSet;
   globalThis.clearTimeout = realClear;
   for (const off of undo.splice(0)) off();
@@ -68,7 +78,7 @@ describe('the not-sent chip', () => {
     expect(chip()).not.toBeNull();
     // Another page: the chip and its timer go.
     await mounted.unmount();
-    setSystemTime(new Date(AT + CHIP_MS + 1_000));
+    pass(CHIP_MS + 1_000);
     mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
     expect(chip()).toBeNull();
   });
@@ -76,7 +86,7 @@ describe('the not-sent chip', () => {
   test('a turn rejected while the chat was not on screen counts from the rejection', async () => {
     const drafts = [draft(4)];
     noteRejected(drafts);
-    setSystemTime(new Date(AT + CHIP_MS + 1_000));
+    pass(CHIP_MS + 1_000);
     mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
     expect(chip()).toBeNull();
   });
@@ -84,15 +94,32 @@ describe('the not-sent chip', () => {
   test('come back to before its time, it has only what is left; left while focused, it counts from the leaving', async () => {
     const drafts = [draft(5)];
     noteRejected(drafts);
-    setSystemTime(new Date(AT + 4_000));
+    pass(4_000);
     mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
     expect(running().map(timer => timer.delay)).toEqual([CHIP_MS - 4_000]);
     await fire('focusin');
-    setSystemTime(new Date(AT + 20_000));
+    pass(16_000);
     await mounted.unmount();
     mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
     expect(chip()).not.toBeNull();
     expect(running().map(timer => timer.delay)).toEqual([CHIP_MS]);
+  });
+
+  test('a clock set back never gives a longer time, and one set forward never hides a chip just shown', async () => {
+    const drafts = [draft(6)];
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    await mounted.unmount();
+    pass(2_000);
+    // The wall clock jumps back an hour while the person is elsewhere.
+    setSystemTime(new Date(AT - 3_600_000));
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    expect(running().map(timer => timer.delay)).toEqual([CHIP_MS - 2_000]);
+    await mounted.unmount();
+    // ...and then a day forward: two seconds old by the page's own clock, it is still there.
+    setSystemTime(new Date(AT + 86_400_000));
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    expect(chip()).not.toBeNull();
+    expect(running().map(timer => timer.delay)).toEqual([CHIP_MS - 2_000]);
   });
 
   test('stays while it is hovered or holds the focus, and counts again from the moment it is let go', async () => {

@@ -13,22 +13,23 @@ import './speaker-lock.css';
 export const CHIP_MS = 6_000;
 
 /**
- * When each rejected turn's chip is over, as a wall-clock instant kept by the draft itself: leaving the chat does not stop
- * the time, so coming back after it neither shows the chip nor announces it again. `Infinity` while it is held.
+ * When each rejected turn's chip began its time, kept by the draft itself, on the page's monotonic clock: leaving the chat
+ * does not stop it, so coming back after it neither shows the chip nor announces it again, and setting the device's clock
+ * (either way) changes nothing. `Infinity` while it is held, `-Infinity` once it is over.
  */
-const deadlines = new WeakMap<LiveDraft, number>();
+const began = new WeakMap<LiveDraft, number>();
 
-const deadlineOf = (draft: LiveDraft): number => {
-  const known = deadlines.get(draft);
-  if (known !== undefined) return known;
-  const until = Date.now() + CHIP_MS;
-  deadlines.set(draft, until);
-  return until;
+/** What is left of a chip's time, always between none and the whole of it. */
+const leftOf = (draft: LiveDraft): number => {
+  const now = performance.now();
+  const from = began.get(draft) ?? now;
+  if (!began.has(draft)) began.set(draft, from);
+  return Math.min(CHIP_MS, Math.max(0, CHIP_MS - (now - from)));
 };
 
 /** Starts the time of each turn just rejected, whether or not its chat is on screen to draw it. */
 export function noteRejected(drafts: readonly LiveDraft[]): void {
-  for (const draft of drafts) if (draft.notSent !== undefined) deadlineOf(draft);
+  for (const draft of drafts) if (draft.notSent !== undefined) leftOf(draft);
 }
 
 function Chip({
@@ -46,17 +47,14 @@ function Chip({
   const held = hovered || focused;
   useEffect(() => {
     if (held) {
-      deadlines.set(draft, Number.POSITIVE_INFINITY);
+      began.set(draft, Number.POSITIVE_INFINITY);
       // Let go, or left with the chat while held: it counts again from now.
-      return () => void deadlines.set(draft, Date.now() + CHIP_MS);
+      return () => void began.set(draft, performance.now());
     }
-    const timer = setTimeout(
-      () => {
-        deadlines.set(draft, 0);
-        onGone();
-      },
-      Math.max(0, deadlineOf(draft) - Date.now()),
-    );
+    const timer = setTimeout(() => {
+      began.set(draft, Number.NEGATIVE_INFINITY);
+      onGone();
+    }, leftOf(draft));
     return () => clearTimeout(timer);
   }, [held, draft, onGone]);
   return (
@@ -107,8 +105,7 @@ export function RejectedChips({
   const [, setTick] = useState(0);
   const [gone] = useState(() => () => setTick(tick => tick + 1));
   const shown = drafts.filter(
-    draft =>
-      draft.notSent !== undefined && draft.text !== '' && draft.sendId === undefined && deadlineOf(draft) > Date.now(),
+    draft => draft.notSent !== undefined && draft.text !== '' && draft.sendId === undefined && leftOf(draft) > 0,
   );
   // The region stays while the composer does, so what appears in it is announced; it has no height either way.
   return (
