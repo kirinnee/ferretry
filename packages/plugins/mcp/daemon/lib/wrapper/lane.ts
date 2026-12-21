@@ -372,6 +372,7 @@ export class WrapperLane {
       this.deps.onChange?.();
     }
     for (const grant of this.grants.values()) if (!grant.moved) child.send({ type: 'grant', digest: grant.digest });
+    child.send({ type: 'granted' });
     await this.pushToken();
     if (moved) this.deps.onBehind?.('moved');
     else if (healed) this.deps.onBehind?.('unparked');
