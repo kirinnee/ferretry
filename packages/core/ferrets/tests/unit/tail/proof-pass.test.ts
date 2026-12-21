@@ -165,3 +165,47 @@ test('a reader that keeps answering with only the lead-in ends the pass uncertif
   expect(answer.value?.source).toBeUndefined();
   expect(answer.value?.unread).toBe(true);
 });
+
+for (const ending of ['fence', 'detach'] as const) {
+  test(`${ending}: a lead-in-only answer to a size beyond the saved offset is truncation evidence the verified retry cannot clear`, async () => {
+    const files = memoryFiles({ sourced: true });
+    const first = line('one');
+    let shorted = false;
+    const r = tailRig({
+      files: {
+        ...files,
+        watch: () => () => {},
+        read: async (file, from, max) => {
+          const real = await files.read(file, from, max);
+          // The first data read after the checkpoint reports the OLD size but returns only the lead-in (the file was cut back to the
+          // checkpoint between its stat and its bytes); before the retry an equal-length row is appended to the same inode.
+          if (max > 0 && !shorted && real.ok && from < first.length && real.value.size > first.length) {
+            shorted = true;
+            files.truncate(FILE, first + line('new'));
+            return { ...real, value: { ...real.value, bytes: real.value.bytes.slice(0, first.length - from) } };
+          }
+          return real;
+        },
+      },
+      translators: () => placingTranslator,
+    });
+    files.append(FILE, first);
+    await call(r.host, 'tails.attach', attach);
+    await settle();
+    expect(((await call(r.host, 'tails.fence', { ferretId: 'oak' })) as unknown as Reply).ok).toBe(true);
+    files.append(FILE, line('old')); // unread, then lost
+    const gapsBefore = gapTexts(r);
+    const answer = (await call(r.host, `tails.${ending}`, { ferretId: 'oak' })) as unknown as Reply;
+    await r.host.stop();
+    expect(shorted).toBe(true);
+    // The retry reads the new row, but the loss of the old one is said and nothing is certified by that pass.
+    expect(ids(r)).toContain('new');
+    expect(ids(r)).not.toContain('old');
+    expect(gapTexts(r)).toBeGreaterThan(gapsBefore);
+    if (ending === 'fence') expect(answer.ok).toBe(false);
+    else {
+      expect(answer.value?.source).toBeUndefined();
+      expect(answer.value?.unread).toBe(true);
+    }
+  });
+}

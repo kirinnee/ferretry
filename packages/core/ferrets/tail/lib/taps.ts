@@ -205,12 +205,22 @@ export function createTap(deps: TapDeps): Tap {
       }
       const data = resultRead.value.bytes.subarray(back);
       if (back > 0 && data.length === 0 && resultRead.value.size > from) {
-        // A short read: only the lead-in came back although the file reported more (a reader can answer short after a cut while it
-        // still reports the size from before). Read again WITH the lead-in, once: the retry verifies it in its own read, so nothing past
-        // the saved offset is ever consumed unverified. A second such read ends the pass uncertified: the next pass reads on.
+        // A short read: only the lead-in came back although the file reported MORE than the saved offset. The file was cut below the
+        // size it reported (a reader answers short after a cut while it still reports the size from before): that is truncation
+        // evidence, recorded once for this pass: a new generation, the loss said out loud, and nothing certified by the pass. The read
+        // is then repeated WITH the lead-in, so nothing past the saved offset is consumed unverified; the retry may read on, but it
+        // can never clear this evidence. A second such answer ends the pass: the next pass reads on.
         shortLead += 1;
-        if (shortLead > 1) {
+        if (shortLead === 1) {
+          generation += 1;
           rebuilt = true;
+          skipping = false;
+          if (!(await giveUp())) {
+            state = 'waiting';
+            return;
+          }
+        }
+        if (shortLead > 1) {
           state = 'idle';
           return;
         }
