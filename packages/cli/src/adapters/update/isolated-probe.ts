@@ -127,11 +127,7 @@ export async function sweepProbeHomes(directory: string, nowMs: number = Date.no
 
 /** EOF belongs to this child even after PID reuse. A probe that cannot answer keeps its home and refuses the update. */
 async function stopProbe(child: Bun.Subprocess<'pipe', 'ignore', 'ignore'>, root: string): Promise<void> {
-  try {
-    await child.stdin.end();
-  } catch {
-    // An already-exited child may have closed its end; the exit check below still decides cleanup.
-  }
+  await child.stdin.end();
   const deadline = Date.now() + STOP_GRACE_MS;
   while (child.exitCode === null && Date.now() < deadline) await Bun.sleep(25);
   if (child.exitCode === null) {
