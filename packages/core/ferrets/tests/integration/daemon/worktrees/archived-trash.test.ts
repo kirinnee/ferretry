@@ -22,12 +22,13 @@ import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts'
 
 afterAll(cleanupTempDirectories);
 const identity = (id: string) => ({ id, title: id, api: 5 as const, version: '5.0.0', core: false, kinds: [] });
-test.each([false, true, 'unreadable-at-purge'] as const)(
-  'an archived owner stays archived through trash; boundary %s',
+test.each([false, true, 'unreadable-at-purge', 'unreadable-lineage-at-purge'] as const)(
+  'an archived owner follows the guarded trash lifecycle; boundary %s',
   async scenario => {
     const race = scenario === true;
     const world = await composeWorktreeWorld('archived-trash');
     let atRename: (() => Promise<void>) | undefined;
+    let unreadableLineage = false;
     await tempRemote(world.repository.root, 'origin', 'main');
     const realFerrets: typeof ferrets = {
       ...ferrets,
@@ -38,6 +39,14 @@ test.each([false, true, 'unreadable-at-purge'] as const)(
             ...ctx.kernel,
             hostFacts: { ...ctx.kernel.hostFacts, platform: 'darwin' },
             spawn: world.spawn,
+            workers: {
+              ...ctx.kernel.workers,
+              start: (url, options) => {
+                if (unreadableLineage && url.pathname.endsWith('/lineage.worker.ts'))
+                  throw new Error('the lineage database cannot be opened');
+                return ctx.kernel.workers.start(url, options);
+              },
+            },
             roots: {
               ...ctx.kernel.roots,
               root: (name, scope) => {
@@ -58,7 +67,7 @@ test.each([false, true, 'unreadable-at-purge'] as const)(
         }),
     };
     const runner = new FakeRunner();
-    const host = await testHost({
+    let host = await testHost({
       everyDirectory: true,
       plugins: [
         realFerrets,
@@ -96,7 +105,7 @@ test.each([false, true, 'unreadable-at-purge'] as const)(
       fakes: { gate: new FakeGate(), asks: new StubAsksV2(), vault: new FakeVault() },
     });
     try {
-      const port = host.provided(FerretsPort, 'warden');
+      let port = host.provided(FerretsPort, 'warden');
       expect((await port.start({ folder: world.repository.root, by: 'owner' }, PERSON_ORIGIN)).ok).toBe(true);
       const reserved = await port.reserve('archive-owner', 'a'.repeat(64));
       if (!reserved.ok) throw new Error('reservation failed');
@@ -134,14 +143,22 @@ test.each([false, true, 'unreadable-at-purge'] as const)(
       expect((await port.list()).some(item => item.id === reserved.value)).toBe(false);
       expect(await host.retention.archive('ferret', reserved.value)).toEqual({ done: true });
       expect(await port.worktreeTrashCandidates?.()).toEqual([]);
-      if (scenario === 'unreadable-at-purge') {
+      if (scenario === 'unreadable-at-purge' || scenario === 'unreadable-lineage-at-purge') {
         const file = host.state('ferrets');
         const content = JSON.parse(file.raw(WorktreesFile)!);
         content.worktrees[0].trash.trashedAt = new Date(host.clock.nowMs() - 7 * 86400000).toISOString();
         file.plant(WorktreesFile, JSON.stringify(content));
-        file.plant(FerretFiles, '{broken', reserved.value);
+        if (scenario === 'unreadable-at-purge') file.plant(FerretFiles, '{broken', reserved.value);
+        else {
+          unreadableLineage = true;
+          host = await host.restart();
+          port = host.provided(FerretsPort, 'warden');
+          await port.worktreeTrashCandidates!();
+          // The boot can read every document while still knowing nothing of archived/purged membership.
+          expect(await port.rosterComplete()).toBe(true);
+        }
         await port.purgeTrashed!();
-        expect(JSON.parse(file.raw(WorktreesFile)!).worktrees[0].trash.phase).toBe('held');
+        expect(JSON.parse(host.state('ferrets').raw(WorktreesFile)!).worktrees[0].trash?.phase).toBe('held');
         expect((await host.request('POST', '/v1/worktrees/restore', { body: { path: row.path } })).status).toBe(200);
         expect(await world.io!.fileSystem.type(row.path)).toBe('directory');
       }
