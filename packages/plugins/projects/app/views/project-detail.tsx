@@ -82,7 +82,8 @@ function ProjectDetailView({
         project={project}
         runtime={runtime}
         boardOffered={offered.boardOffered}
-        folderMissing={folder.presence === 'missing'}
+        folder={folder.presence}
+        onCheckFolderAgain={folder.reload}
         onNavigate={onNavigate}
         onBack={onBack}
       />

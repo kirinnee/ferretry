@@ -269,8 +269,12 @@ describe('ProjectDetailPage', () => {
 
   it('starts a ferret from one fixed-width button that opens New ferret with this folder, and has no start form of its own', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(detail(client([], {}, calls)));
-    await shown(mounted);
+    const mounted = await mount(detail(client([], { 'GET /v1/projects/:id/folder': { present: true } }, calls)));
+    await settled(
+      mounted,
+      c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false,
+      'Start',
+    );
 
     const starts = [...mounted.container.querySelectorAll('button')].filter(button =>
       (button.textContent ?? '').includes('Start a ferret'),
@@ -318,24 +322,42 @@ describe('ProjectDetailPage header (follow-ups)', () => {
     await on.unmount();
   });
 
-  it('does not offer Start while the folder is missing, and does when it is there or unread', async () => {
+  const startOf = (mounted: Mounted) =>
+    must(mounted.container.querySelector<HTMLButtonElement>('[data-project-start]'), 'Start');
+  const noteOf = (mounted: Mounted) => mounted.container.querySelector('[data-project-start-note]')?.textContent ?? '';
+
+  it('offers Start only where the folder is CONFIRMED present: missing, pending and failed each keep it off and say why', async () => {
     const gone = await mount(detail(client([], { [FOLDER]: { present: false } })));
     await settled(gone, c => c.querySelector('[data-folder-missing]') !== null, 'Folder not found');
-    const start = must(gone.container.querySelector<HTMLButtonElement>('[data-project-start]'), 'Start');
-    expect(start.disabled).toBe(true);
-    expect(gone.container.textContent).toContain('The folder is missing');
+    expect(startOf(gone).disabled).toBe(true);
+    expect(noteOf(gone)).toContain('The folder is missing');
     await gone.unmount();
 
-    const there = await mount(detail(client([], { [FOLDER]: { present: true } })));
-    await shown(there);
-    expect(there.container.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled).toBe(false);
-    await there.unmount();
+    // The check has not answered yet: not "present", and not the missing notice either.
+    const pending = await mount(detail(client([], { [FOLDER]: () => new Promise(() => undefined) })));
+    await shown(pending);
+    expect(startOf(pending).disabled).toBe(true);
+    expect(noteOf(pending)).toContain('Checking that the folder is there');
+    expect(pending.container.querySelector('[data-folder-missing]')).toBeNull();
+    await pending.unmount();
 
-    // A read that failed says nothing about the folder: unknown is not gone.
-    const unknown = await mount(detail(client([], { [FOLDER]: new Error('no route') })));
-    await shown(unknown);
-    expect(unknown.container.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled).toBe(false);
-    await unknown.unmount();
+    // The check failed: nobody knows, so Start stays off, the missing notice stays away, and the check can be run again.
+    let answers: unknown[] = [new Error('no route'), { present: true }];
+    const failed = await mount(detail(client([], { [FOLDER]: () => answers.shift() })));
+    await settled(failed, c => c.querySelector('[data-project-folder-recheck]') !== null, 'the failed check');
+    expect(startOf(failed).disabled).toBe(true);
+    expect(noteOf(failed)).toContain('Could not check the folder');
+    expect(failed.container.querySelector('[data-folder-missing]')).toBeNull();
+    await press(must(failed.container.querySelector('[data-project-folder-recheck]'), 'Check again'));
+    await settled(failed, c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false, 'Start');
+    expect(failed.container.querySelector('[data-project-folder-recheck]')).toBeNull();
+    await failed.unmount();
+    answers = [];
+
+    const there = await mount(detail(client([], { [FOLDER]: { present: true } })));
+    await settled(there, c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false, 'Start');
+    expect(noteOf(there)).toContain('Starts in this project');
+    await there.unmount();
   });
 
   it('lists the ferrets of an attached repository and a managed worktree folder on the Ferrets tab', async () => {
@@ -686,10 +708,20 @@ describe('ProjectDetailPage setup (B5-19 S11)', () => {
   it('starts a ferret on the runtime the project names, and on none when it names none', async () => {
     const namedCalls: Call[] = [];
     const named = await mount(
-      detail(client([], { [FILE]: settingsFile('defaults:\n  runtime: "codex-default"\n') }, namedCalls)),
+      detail(
+        client(
+          [],
+          {
+            [FILE]: settingsFile('defaults:\n  runtime: "codex-default"\n'),
+            'GET /v1/projects/:id/folder': { present: true },
+          },
+          namedCalls,
+        ),
+      ),
     );
     await shown(named);
     await afterRead(namedCalls);
+    await settled(named, c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false, 'Start');
     await press(buttonSaying(named, 'Start a ferret here'));
     expect(`${window.location.pathname}${window.location.search}`).toBe(
       `/d/workstation/new?folder=${encodeURIComponent('/work/ferretry')}&agent=codex-default`,
