@@ -149,9 +149,18 @@ export interface ProjectBlockProps extends Shared {
 export function ProjectBlock({ client, view, filter, noRepo, onChanged, ...shared }: ProjectBlockProps) {
   const groups = groupsOf(view, filter);
   const reason = emptyReason(view, groups, filter, noRepo);
-  // What the owner opened or folded by hand, by repository: the first REPOS_OPEN repositories start open and the rest
-  // start folded, so a project with 50 repositories draws 50 headers and a bounded number of rows, never thousands.
+  // What the owner opened or folded by hand, by filter and repository, so a fold made on one filter is still there when they
+  // come back to it and never decides another. On every filter but Failing the first REPOS_OPEN repositories start open and the
+  // rest start folded, so a project with 50 repositories draws 50 headers and a bounded number of rows, never thousands. On
+  // Failing every repository with a matching PR starts open (that is what the red count promised), and one with only an error
+  // takes none of the open places. Coming back to Failing starts there again: a fold made on an earlier visit must not hide
+  // the rows the count just promised.
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [shown, setShown] = useState(filter);
+  if (shown !== filter) {
+    setShown(filter);
+    setChosen(previous => new Map([...previous].filter(([choice]) => !choice.startsWith('failing|'))));
+  }
   const listed = groups.filter(group => group.pulls.length > 0 || group.problem !== undefined);
   return (
     <div className="grid gap-sm" data-pulls-project={view.project}>
@@ -174,12 +183,13 @@ export function ProjectBlock({ client, view, filter, noRepo, onChanged, ...share
       {view.watch &&
         listed.map((group, index) => {
           const key = `${group.repo.owner}/${group.repo.name}`;
-          const open = chosen.get(key) ?? index < REPOS_OPEN;
+          const choice = `${filter}|${key}`;
+          const open = chosen.get(choice) ?? (filter === 'failing' ? group.pulls.length > 0 : index < REPOS_OPEN);
           return (
             <RepoList
               group={group}
               key={key}
-              onToggle={() => setChosen(previous => new Map(previous).set(key, !open))}
+              onToggle={() => setChosen(previous => new Map(previous).set(choice, !open))}
               open={open}
               project={view.project}
               shared={shared}

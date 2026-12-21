@@ -42,6 +42,10 @@ export interface MemberSubscription {
   readonly status: MemberSubscriptionStatus;
   readonly joinedAt: string;
   readonly refusedAt?: string;
+  /** The most recent VERIFIED /me grants, kept independently of the fallible copy database. */
+  readonly grantedRegistryIds?: readonly string[];
+  /** Recent grants the publisher removed; an explicit later grant takes its id out again. */
+  readonly removedRegistryIds?: readonly string[];
   readonly passkeyWindowEndsAt: string;
   readonly unlockDays: number;
   /** The addresses the publisher said it can be reached at, as of the last time it answered. */
@@ -166,6 +170,9 @@ export const readSubscription = (value: unknown): MemberSubscription | undefined
   ];
   if (!texts.every(isText)) return undefined;
   if (typeof record.unlockDays !== 'number' || !Array.isArray(record.carriers)) return undefined;
+  for (const ids of [record.grantedRegistryIds, record.removedRegistryIds]) {
+    if (ids !== undefined && (!Array.isArray(ids) || ids.length > 256 || !ids.every(isText))) return undefined;
+  }
   return record as unknown as MemberSubscription;
 };
 

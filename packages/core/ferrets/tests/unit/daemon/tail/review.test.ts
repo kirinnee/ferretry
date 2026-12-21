@@ -511,7 +511,7 @@ describe('safe checkpoint serialization', () => {
       expect(subject.asked[0]?.cursor).toBe(cursor);
       const saved = JSON.parse(subject.checkpoints.at(-1)!.cursors);
       expect(saved.version).toBe(1);
-      expect(Object.values(saved.sources)).toEqual([{ offset: 101, cursor }]);
+      expect(Object.values(saved.sources)).toEqual([{ offset: 101, cursor, file: 'session.jsonl' }]);
     });
   }
 

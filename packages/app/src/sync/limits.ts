@@ -9,6 +9,12 @@ export const MAX_FOLLOWED = 64;
 /** Changes are written to the cache this long after the last one: a burst is one transaction. */
 export const FLUSH_AFTER_MS = 250;
 
+/** One flush finishes its current commit and one coalesced commit; later arrivals wait for the next flush. */
+export const MAX_FLUSH_COMMITS = 2;
+
+/** A saved copy gets this long before the live link is dialled; a late read may still fill a blank copy. */
+export const CACHE_READ_MS = 300;
+
 /** The most rows the cache keeps for one daemon: the followed ones and as many more again. Over it, least recently used out. */
 export const MAX_HELD_ROWS = 128;
 

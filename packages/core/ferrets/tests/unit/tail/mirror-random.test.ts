@@ -101,7 +101,7 @@ function pretendHost(random: () => number) {
         return { ok: true, value: headOf(asked.ferretId) };
       case 'tails.detach':
         tails.delete(asked.ferretId);
-        return { ok: true, value: null };
+        return { ok: true, value: { head: headOf(asked.ferretId) } };
       default: {
         const top = rows.get(asked.ferretId) ?? 0;
         const page = world.chaos && random() < 0.05 ? 0 : 1 + Math.floor(random() * 6);
