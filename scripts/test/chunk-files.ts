@@ -11,7 +11,8 @@
  *
  * A PACKAGE STAYS WHOLE, for the reason `partition-files.ts` gives: coverage-ledger.sh passes a source only when ONE run
  * covers it to 100%, and a package's adapters are covered by that package's own tests. So a chunk may exceed
- * `<max-files>` when one package alone does. `packages/app` is the exception: it has no `adapters/` (the only sources
+ * `<max-files>` when one package alone does. `packages/core/ferrets` is split inside (`ferretsUnitOf` says how and why),
+ * and `packages/app` is the exception: it has no `adapters/` (the only sources
  * the integration ledger judges) and its files already span every group, so each of its files is a unit of its own.
  *
  * Units are taken in path order and packed into the current chunk while it stays within `<max-files>`, so the split is
@@ -25,6 +26,13 @@ if (!Number.isInteger(max) || max < 1) {
 }
 
 const ferretsTests = 'packages/core/ferrets/tests/integration/';
+
+/**
+ * `daemon/ferrets/` files each boot a daemon and keep about 0.28 GB of heap in the process (measured: 16 files, 4.4 GB; the
+ * 80 session files together, 2.4 GB), so each counts as this many files toward a chunk's size and a chunk holds a few.
+ */
+const ferretsHeavy = 'packages/core/ferrets/tests/integration/daemon/ferrets/';
+const ferretsHeavyWeight = 5;
 
 /**
  * `packages/core/ferrets` is the one package split INSIDE (measured on the test servers with `/usr/bin/time -v`, every
@@ -66,11 +74,12 @@ for (const file of [...files].sort()) {
 
 let chunk = 0;
 let size = 0;
-for (const members of units.values()) {
-  if (size > 0 && size + members.length > max) {
+for (const [unit, members] of units) {
+  const cost = members.length * (unit.startsWith(ferretsHeavy) ? ferretsHeavyWeight : 1);
+  if (size > 0 && size + cost > max) {
     chunk += 1;
     size = 0;
   }
   for (const file of members) console.log(`${String(chunk)} ${file}`);
-  size += members.length;
+  size += cost;
 }

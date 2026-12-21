@@ -63,6 +63,11 @@ describe('chunk-files: fresh processes of at most N files, packages kept whole',
     expect(Math.max(...chunks.map(files => files.length))).toBe(42);
   });
 
+  it('counts each daemon/ferrets/ file as 5, because each keeps a daemon in the heap: a chunk holds N/5 of them', () => {
+    const { chunks } = chunk('20', many('./packages/core/ferrets/tests/integration/daemon/ferrets', 10));
+    expect(chunks.map(files => files.length)).toEqual([4, 4, 2]);
+  });
+
   it('gives every file exactly one chunk, the same on every run', () => {
     const files = [...many('./packages/app/tests/integration', 5), ...many('./packages/cli/tests/integration', 4)];
     const first = chunk('4', files.toReversed());
