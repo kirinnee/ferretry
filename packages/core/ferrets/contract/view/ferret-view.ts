@@ -468,9 +468,7 @@ export type SessionState = z.infer<typeof SessionStateSchema>;
  * is the old binary until it is relaunched), or a launch setting the person changed that only a relaunch applies. NEVER
  * the words of Ferretry's own instructions: a Ferretry build rewording its prompt is not a reason to restart anyone.
  */
-export const OUTDATED_REASON_KINDS = ['harness', 'model', 'runtime', 'login', 'settings'] as const;
-export const OutdatedReasonKindSchema = z.enum(OUTDATED_REASON_KINDS);
-export type OutdatedReasonKind = z.infer<typeof OutdatedReasonKindSchema>;
+const OutdatedReasonKindSchema = z.enum(['harness', 'model', 'runtime', 'login', 'settings']);
 
 /** One reason, with the sentence a person reads ("Claude Code was upgraded (2.1.4 → 2.1.9)"). */
 export const OutdatedReasonSchema = z.strictObject({
