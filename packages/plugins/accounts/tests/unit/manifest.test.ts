@@ -15,7 +15,7 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
 
 describe('accounts manifest', () => {
   test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route and the four copy-save routes", () => {
-    expect(routes).toHaveLength(73);
+    expect(routes).toHaveLength(79);
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
@@ -66,6 +66,7 @@ describe('accounts manifest', () => {
     expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
       'account_hint',
       'sign_in',
+      'change_password',
       'secure_copy',
       'secure_list',
       'secure_discard',

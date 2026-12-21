@@ -626,9 +626,9 @@ export default definePlugin({
       route('POST /v1/accounts/:id/password/change', {
         minimum: 'operator',
         caller: 'person',
-        capability: { ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant },
+        capability: CONFIGURE.secrets,
         noStore: true,
-        audit: { record: AUDIT.securityChanged },
+        audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
         naturallyIdempotent:
           'a change of this account that is already running answers busy; a repeat starts no second one',
