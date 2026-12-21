@@ -4,7 +4,6 @@ import {
   MAX_CI_CHECKS,
   newestPerCheck,
   PULLS_CODES,
-  type CiRun,
   type CiRunsRead,
   type CiRunsTarget,
   type PullsApi,
@@ -33,12 +32,6 @@ const failed = (what: string, failure: ReadFailure): CiRunsRead =>
           ? `GitHub has no ${what}`
           : `GitHub did not answer the ${what} read`,
   );
-
-/** Whether a run has a check that began: a job that started, or a check run of another CI that did (a queued run with no job has not). */
-const anyStarted = (run: CiRun): boolean =>
-  run.jobs.length === 0
-    ? run.trigger === 'check' && run.start !== undefined
-    : run.jobs.some(job => job.start !== undefined);
 
 /** What the target names, or a sentence when it names nothing usable. */
 function aim(target: CiRunsTarget): { pr: number } | { branch: string } | { sha: string } | string {
@@ -86,7 +79,7 @@ export const ciRunsPort = (deps: CiRunsPortDeps): Pick<PullsApi, 'ciRuns'> => {
                 pull: {
                   mergeState: head.mergeState,
                   ...(head.base === undefined ? {} : { base: head.base }),
-                  started: runs.value.some(anyStarted),
+                  seen: runs.value.length > 0,
                 },
               };
         return { kind: 'read', sha: head.sha, checks, ...pull };

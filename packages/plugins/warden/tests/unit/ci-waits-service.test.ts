@@ -666,7 +666,7 @@ describe('a conflict that stops CI', () => {
     checks: CiCheckTiming[] = [],
     sha = SHA,
   ): Record<string, CiRunsRead> => ({
-    'pr:7': answer({ mergeState: 'dirty', base: 'main', started: false, ...more }, checks, sha),
+    'pr:7': answer({ mergeState: 'dirty', base: 'main', seen: false, ...more }, checks, sha),
   });
   const KEY = `conflict|o/r#7|${SHA}`;
   const stopped = [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })];
@@ -689,7 +689,7 @@ describe('a conflict that stops CI', () => {
 
   it('should quote the base from the live pull request answer, never the board copy; and leave it out when the answer names none', async () => {
     const stale = world({ pulls: [pull(7, 'worker', { base: 'stale-board-copy' })], reads: conflicting() });
-    const none = world({ reads: { 'pr:7': answer({ mergeState: 'dirty', started: false }) } });
+    const none = world({ reads: { 'pr:7': answer({ mergeState: 'dirty', seen: false }) } });
 
     await stale.look();
     await none.look();
@@ -702,11 +702,11 @@ describe('a conflict that stops CI', () => {
     should(none.typed[0]?.message).not.containEql('From GitHub');
   });
 
-  it('should not call a conflict one when mergeability is clean or unknown, or when any CI has started', async () => {
+  it('should not call a conflict one when mergeability is clean or unknown, or when any CI run has been seen, queued ones too', async () => {
     const reads = [
       conflicting({ mergeState: 'clean' }),
       conflicting({ mergeState: 'unknown' }),
-      conflicting({ started: true }),
+      conflicting({ seen: true }),
       { 'pr:7': read([]) },
     ];
     for (const each of reads) {
@@ -762,7 +762,7 @@ describe('a conflict that stops CI', () => {
     should(await after({ 'pr:7': read([]) })).eql([KEY]);
     should(await after(conflicting({ mergeState: 'unknown' }, [], 'c'.repeat(40)))).eql([KEY]);
     should(await after(conflicting({ mergeState: 'clean' }))).eql([]);
-    should(await after(conflicting({ started: true }))).eql([]);
+    should(await after(conflicting({ seen: true }))).eql([]);
     should(await after(conflicting({}, [], 'c'.repeat(40)))).eql([`conflict|o/r#7|${'c'.repeat(40)}`]);
   });
 
@@ -818,7 +818,7 @@ describe('a conflict that stops CI', () => {
   it("should word a stopped builder's conflict without a base the answer does not name, and retry a telling that was not recorded", async () => {
     const w = world({
       fleet: stopped,
-      reads: { 'pr:7': answer({ mergeState: 'dirty', started: false }) },
+      reads: { 'pr:7': answer({ mergeState: 'dirty', seen: false }) },
       outcome: 'unsent',
     });
 

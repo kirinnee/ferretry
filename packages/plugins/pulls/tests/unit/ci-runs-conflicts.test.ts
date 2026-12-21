@@ -90,42 +90,39 @@ describe('ciRuns says what a pull request’s own answer holds about its base', 
     expect(await port.ciRuns(PROJECT, REPO, { sha: SHA })).not.toHaveProperty('pull');
   });
 
-  test('started looks at EVERY run on the head: an older run that began counts when a newer queued one hides it', async () => {
-    const github = seeded('dirty', {
+  test('seen counts a run in ANY state: a queued workflow run is seen, an older run hidden by a newer one is too', async () => {
+    const queued = seeded('dirty', {
+      runs: [ghRun({ id: 2, created: 100, started: null })],
+      jobs: { 2: [ghJob({ id: 20, name: 'unit', status: 'queued', conclusion: null })] },
+    });
+    expect(await (await boot(queued)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { seen: true } });
+    const noJobs = seeded('dirty', { runs: [ghRun({ id: 3, created: 100, started: null })] });
+    expect(await (await boot(noJobs)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { seen: true } });
+    const hidden = seeded('dirty', {
       runs: [ghRun({ id: 1, created: 0, started: 1, updated: 30 }), ghRun({ id: 2, created: 100, started: null })],
       jobs: {
         1: [ghJob({ id: 10, name: 'unit', start: 10, end: 20 })],
         2: [ghJob({ id: 20, name: 'unit', status: 'queued', conclusion: null })],
       },
     });
-    const read = await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 });
-    expect(read).toMatchObject({ pull: { started: true } });
-    expect(read.kind === 'read' && read.checks.map(check => [check.name, check.status, check.start])).toEqual([
-      ['unit', 'queued', undefined],
-    ]);
+    const read = await (await boot(hidden)).ciRuns(PROJECT, REPO, { pr: 7 });
+    expect(read).toMatchObject({ pull: { seen: true } });
+    expect(read.kind === 'read' && read.checks.map(check => [check.name, check.status])).toEqual([['unit', 'queued']]);
   });
 
-  test('started is false while every run is queued with no job begun, and for a head with no run', async () => {
-    const queued = seeded('dirty', {
-      runs: [ghRun({ id: 2, created: 100, started: null })],
-      jobs: { 2: [ghJob({ id: 20, name: 'unit', status: 'queued', conclusion: null })] },
-    });
-    expect(await (await boot(queued)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { started: false } });
+  test('seen is false only for a complete read that found no run of any kind on the head', async () => {
     expect(await (await boot(seeded('dirty', { runs: [] }))).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({
-      pull: { started: false },
+      pull: { seen: false },
     });
   });
 
-  test('a check run of another CI that began counts as started, and one that has not does not', async () => {
-    const began = seeded('dirty', {
-      runs: [],
-      checks: [ghCheck({ id: 5, name: 'ext', start: 3, end: 9 })],
-    });
+  test('a check run of another CI is seen whether it began or is still waiting', async () => {
+    const began = seeded('dirty', { runs: [], checks: [ghCheck({ id: 5, name: 'ext', start: 3, end: 9 })] });
     const waiting = seeded('dirty', {
       runs: [],
       checks: [ghCheck({ id: 5, name: 'ext', status: 'queued', conclusion: null })],
     });
-    expect(await (await boot(began)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { started: true } });
-    expect(await (await boot(waiting)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { started: false } });
+    expect(await (await boot(began)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { seen: true } });
+    expect(await (await boot(waiting)).ciRuns(PROJECT, REPO, { pr: 7 })).toMatchObject({ pull: { seen: true } });
   });
 });

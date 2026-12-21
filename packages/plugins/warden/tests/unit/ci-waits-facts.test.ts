@@ -169,7 +169,7 @@ describe('whether a CI report is still true, at the moment of delivery', () => {
     kind: 'read',
     sha: HEAD,
     checks: [],
-    pull: { mergeState: 'dirty', started: false, ...more },
+    pull: { mergeState: 'dirty', seen: false, ...more },
   });
   const fleet = (status: 'running' | 'stopped') => [view('worker', status)];
 
@@ -207,7 +207,7 @@ describe('whether a CI report is still true, at the moment of delivery', () => {
 
   it('should be no for a conflict when the head moved, CI is running, it is clean or unknown, or the builder is live again', async () => {
     should(await stillTrueOf(answering({ ...dirty(), sha: 'c'.repeat(40) }))(conflictStill, [])).be.false();
-    should(await stillTrueOf(answering(dirty({ started: true })))(conflictStill, [])).be.false();
+    should(await stillTrueOf(answering(dirty({ seen: true })))(conflictStill, [])).be.false();
     should(await stillTrueOf(answering(dirty({ mergeState: 'clean' })))(conflictStill, [])).be.false();
     should(await stillTrueOf(answering(dirty({ mergeState: 'unknown' })))(conflictStill, [])).be.false();
     should(await stillTrueOf(answering({ kind: 'unknown', why: 'paused' }))(conflictStill, [])).be.false();

@@ -56,7 +56,7 @@ export type CiCheckTiming = z.infer<typeof CiCheckTimingSchema>;
  * `pull` is there only for a pull request's read, from the same pull request answer that names the head (no extra call):
  * `mergeState` is `dirty` when GitHub says the pull request conflicts with its base (CI does not start for such a head), `clean`
  * when it says it does not, and `unknown` while GitHub has not worked it out or did not say; `base` is the base branch that
- * answer names; `started` is whether ANY run on the head, not only the newest of each name, has a check that began.
+ * answer names; `seen` is whether the head has ANY run in ANY state (a workflow run or a check run, queued included); `false` only when the complete read found none.
  * `unknown`: the read did not answer (paused to stay inside the rate limit, refused, an odd or incomplete body, more runs,
  * checks or jobs than a limit keeps) or the head could not be named; Warden does not judge on it. A miss is `unknown`,
  * NEVER an empty `read`.
@@ -69,7 +69,7 @@ export type CiRunsRead =
       readonly pull?: {
         readonly mergeState: 'dirty' | 'clean' | 'unknown';
         readonly base?: string;
-        readonly started: boolean;
+        readonly seen: boolean;
       };
     }
   | { readonly kind: 'unknown'; readonly why: string };

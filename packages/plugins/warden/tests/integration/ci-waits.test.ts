@@ -76,7 +76,7 @@ function world(options: Options) {
       if ('pr' in args[2]) {
         prReads += 1;
         return options.prCleanAfter !== undefined && prReads > options.prCleanAfter
-          ? { kind: 'read' as const, sha: SHA, checks: [], pull: { mergeState: 'clean' as const, started: false } }
+          ? { kind: 'read' as const, sha: SHA, checks: [], pull: { mergeState: 'clean' as const, seen: false } }
           : answer;
       }
       if (!('branch' in args[2])) return answer;
@@ -243,7 +243,7 @@ describe('a conflict that stops CI', () => {
   const answers: FakeCiAnswer[] = [
     {
       target: { pr: 7 },
-      answer: { kind: 'read', sha: SHA, checks: [], pull: { mergeState: 'dirty', base: 'main', started: false } },
+      answer: { kind: 'read', sha: SHA, checks: [], pull: { mergeState: 'dirty', base: 'main', seen: false } },
     },
   ];
   const mine = async (w: ReturnType<typeof world>, ferret: string) =>

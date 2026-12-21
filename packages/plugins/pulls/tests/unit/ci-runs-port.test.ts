@@ -146,7 +146,7 @@ describe('ciRuns through the pulls port', () => {
     const github = new FakeGithub();
     seedCi(github, { pr: 7, runs: [] });
     const read = await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 });
-    expect(read).toEqual({ kind: 'read', sha: SHA, checks: [], pull: { mergeState: 'unknown', started: false } });
+    expect(read).toEqual({ kind: 'read', sha: SHA, checks: [], pull: { mergeState: 'unknown', seen: false } });
   });
 
   test('a queued run whose jobs are not created yet is one live, queued check that has not started', async () => {

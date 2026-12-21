@@ -222,7 +222,7 @@ describe('an incomplete read is unknown', () => {
       kind: 'read',
       sha: SHA,
       checks: [],
-      pull: { mergeState: 'unknown', started: false },
+      pull: { mergeState: 'unknown', seen: false },
     });
     const onlyActions = new FakeGithub();
     seedCi(onlyActions, {

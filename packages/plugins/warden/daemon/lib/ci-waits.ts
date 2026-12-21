@@ -8,7 +8,7 @@
  * - HUNG: a check still running at twice its usual time. The lead is told.
  * - QUEUED: a check waiting for a runner past its usual wait. Waiting in a queue is not stuck: nobody is told, the wait
  *   is noted in the journal and the ferret is left alone.
- * - CONFLICT: the pull request conflicts with its base and no check started (CI does not run for a conflicting head). The ferret
+ * - CONFLICT: the pull request conflicts with its base and no CI run was seen for its head (CI does not run for a conflicting head). The ferret
  *   holding it is told to merge the base; if it is stopped, its lead is told.
  * - BROKEN BASE: one check fails on {@link BROKEN_PULLS} or more open pull requests AND on their base branch. The top lead
  *   is told once, whoever's pull requests they are. Nothing is held back: the base fix goes on.
@@ -193,13 +193,13 @@ export const greenOnBase = (read: Extract<CiRunsRead, { kind: 'read' }>, check: 
   read.checks.some(each => each.name === check && each.status === 'passed');
 
 /**
- * Whether a read says the head of a pull request conflicts with its base and no CI has begun on it. Pulls says both: mergeability
- * is dirty (a clean or unknown one is not a conflict), and no check of ANY run on the head began (not only the newest of each name).
+ * Whether a read says the head of a pull request conflicts with its base and has no CI run at all. Pulls says both: mergeability
+ * is dirty (a clean or unknown one is not a conflict), and the complete read found no run in ANY state on the head (a queued one is seen).
  */
 const conflicting = (answer: Extract<CiRunsRead, { kind: 'read' }>): boolean =>
-  answer.pull?.mergeState === 'dirty' && !answer.pull.started;
+  answer.pull?.mergeState === 'dirty' && !answer.pull.seen;
 
-/** The episode of a pull request whose head conflicts with its base while no check has started, or `undefined`. */
+/** The episode of a pull request whose head conflicts with its base while no CI run has been seen for it, or `undefined`. */
 export function conflictKey(
   repo: string,
   number: number,
