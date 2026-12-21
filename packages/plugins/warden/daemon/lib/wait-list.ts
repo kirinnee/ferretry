@@ -70,7 +70,7 @@ export function waitNotices(
   now: number,
 ): readonly WaitNotice[] {
   const fleet = new Map(sessions.map(session => [session.config.id, session]));
-  const live = waits.filter(wait => {
+  const sendable = (wait: FerretWait): boolean => {
     const from = fleet.get(wait.from);
     const to = fleet.get(wait.to);
     return (
@@ -82,14 +82,13 @@ export function waitNotices(
       Number.isFinite(wait.since) &&
       wait.since <= now
     );
-  });
+  };
   const notices: WaitNotice[] = [];
   const words = (wait: FerretWait): string => `${wait.from} on &${wait.card} waits for ${wait.to} on &${wait.on}`;
-  for (const wait of live) {
+  for (const wait of waits.filter(sendable)) {
     const target = fleet.get(wait.to)!;
-    if (target.config.mode !== 'auto' || target.state.turnState !== 'your-turn') continue;
     const age = now - wait.since;
-    if (age >= 15 * 60_000)
+    if (age >= 15 * 60_000 && target.config.mode === 'auto' && target.state.turnState === 'your-turn')
       notices.push({
         key: wait.key,
         step: 'nudge',
@@ -105,7 +104,8 @@ export function waitNotices(
         message: `Warden wait list: ${words(wait)} (open ${Math.floor(age / 60_000)} minutes). You lead ${wait.to}; please look at the wait.`,
       });
   }
-  for (const loop of waitLoops(live)) {
+  // A loop is one episode over every open wait in it: it is told only while all of them can be, and under one key.
+  for (const loop of waitLoops(waits).filter(members => members.every(sendable))) {
     const members = [...new Set(loop.map(wait => wait.from))].sort();
     const ancestors = members.map(id => leads(id, fleet));
     const shared = ancestors[0]!.find(id => ancestors.every(chain => chain.includes(id)));

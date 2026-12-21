@@ -1,5 +1,5 @@
 import type { BoardApi } from '@ferretry/plugin-board/contract';
-import { waitLive, type FerretWait } from '../lib/wait-list.ts';
+import type { FerretWait } from '../lib/wait-list.ts';
 import type { WardenSessionView } from '../lib/types.ts';
 import type { WaitListSnapshot } from '../lib/wait-list-service.ts';
 import type { StatePort } from '@ferretry/kernel/contract';
@@ -22,16 +22,17 @@ export class StateWaitList {
   }
 }
 
-/** Read only Board's public port. blockedBy is Board's judgement, including typed task blocks and overrides. */
+/**
+ * Read only Board's public port. blockedBy is Board's judgement, including typed task blocks and overrides.
+ * Only Board decides whether a wait is open: what a ferret is doing at this moment gates a send, never an episode.
+ */
 export async function readWaitList(
   board: BoardApi | undefined,
   fleet: readonly WardenSessionView[],
 ): Promise<WaitListSnapshot | undefined> {
   if (board === undefined) return undefined;
-  const live = new Set(fleet.filter(waitLive).map(ferret => ferret.config.id));
   const waits: FerretWait[] = [];
   for (const { card, target } of await board.cardWaits()) {
-    if (!live.has(card.owner)) continue;
     for (const dependency of card.dependsOn) {
       const on = dependency.task;
       if (on.machineId !== undefined && on.machineId !== card.machineId) continue;
@@ -39,13 +40,7 @@ export async function readWaitList(
         continue;
       if (!card.blockedBy.some(block => block.id === on.id && (block.machineId ?? card.machineId) === card.machineId))
         continue;
-      if (
-        target.id !== on.id ||
-        target.machineId !== card.machineId ||
-        !live.has(target.owner) ||
-        target.owner === card.owner
-      )
-        continue;
+      if (target.id !== on.id || target.machineId !== card.machineId || target.owner === card.owner) continue;
       const since = Date.parse(dependency.since);
       if (!Number.isFinite(since)) continue;
       waits.push({

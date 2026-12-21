@@ -34,12 +34,15 @@ describe('wait deadlines and loop routing', () => {
       { ...b, hasLiveMonitor: false },
       { ...b, state: { ...b.state, status: 'stopped' as const } },
       { ...b, state: { ...b.state, finishedAt: '2026-12-20T00:00:00Z' } },
+    ])
+      expect(waitNotices([edge()], [a, target, top], NOW)).toEqual([]);
+    for (const target of [
       { ...b, config: { ...b.config, mode: 'interactive' as const } },
       { ...b, state: { ...b.state, turnState: 'working' as const } },
       { ...b, state: { ...b.state, turnState: 'needs-input' as const } },
       { ...b, state: { status: 'running' as const } },
     ])
-      expect(waitNotices([edge()], [a, target, top], NOW)).toEqual([]);
+      expect(waitNotices([edge()], [a, target, top], NOW).map(notice => notice.step)).toEqual(['lead']);
     expect(waitNotices([edge()], [{ ...a, hasLiveMonitor: false }, b], NOW)).toEqual([]);
     expect(waitLive({ ...a, state: { status: 'starting' } })).toBe(false);
     expect(waitNotices([edge()], [a, b, top], NOW)).toHaveLength(2);
@@ -135,6 +138,23 @@ function world() {
   };
 }
 
+describe('a loop is judged on every open wait, not only the live ones', () => {
+  const c = ferret('c', 'top');
+  const ring = [edge(), edge('b', 'c'), edge('c', 'a')];
+  it('tells the lead of a loop only while every member is live, under one stable key', () => {
+    const whole = waitNotices(ring, [a, b, c, top], 0);
+    expect(whole.map(notice => notice.step)).toEqual(['cycle']);
+    const gone = waitNotices(ring, [a, b, { ...c, hasLiveMonitor: false }, top], 0);
+    expect(gone).toEqual([]);
+    expect(whole[0]!.key).toBe(JSON.stringify(['cycle', ring.map(wait => wait.key).sort()]));
+  });
+  it('does not make a smaller loop of the live members while a third member is away', () => {
+    const waits = [edge(), edge('b', 'a'), edge('b', 'c'), edge('c', 'b')];
+    expect(waitNotices(waits, [a, b, c, top], 0).map(notice => notice.step)).toEqual(['cycle']);
+    expect(waitNotices(waits, [a, b, { ...c, state: { status: 'starting' as const } }, top], 0)).toEqual([]);
+  });
+});
+
 describe('durable wait episodes', () => {
   it('sends each step once across a restart, retaining masked text and a stable send id', async () => {
     const w = world();
@@ -160,6 +180,29 @@ describe('durable wait episodes', () => {
       'warden-wait-token-1-lead',
       'warden-wait-token-2-nudge',
       'warden-wait-token-2-lead',
+    ]);
+  });
+  it('keeps one episode while a ferret is briefly away, for a wait and for a loop', async () => {
+    const w = world();
+    await w.look();
+    const away = { ...b, hasLiveMonitor: false };
+    w.set({ ...snapshot(), fleet: [a, away, top] });
+    await w.look();
+    w.set(snapshot());
+    await w.look();
+    w.ports.nowMs = () => 0;
+    const waits = [edge(), edge('b', 'a'), edge('b', 'c'), edge('c', 'b')];
+    const c = ferret('c', 'top');
+    w.set({ waits, fleet: [a, b, c, top] });
+    await w.look();
+    w.set({ waits, fleet: [a, b, { ...c, hasLiveMonitor: false }, top] });
+    await w.look();
+    w.set({ waits, fleet: [a, b, c, top] });
+    await w.look();
+    expect(w.sent.map(send => send.id)).toEqual([
+      'warden-wait-token-1-nudge',
+      'warden-wait-token-1-lead',
+      'warden-wait-token-2-cycle',
     ]);
   });
   it('does nothing when disabled, unreadable or the screen is held, including unknown holds', async () => {
@@ -191,7 +234,8 @@ describe('durable wait episodes', () => {
         return message;
       };
       await w.look();
-      expect(w.sent).toEqual([]);
+      // A blocker that went back to work is no longer nudged, but its lead is still due its notice.
+      expect(w.sent.map(send => send.to)).toEqual(change === 'working' ? ['top'] : []);
       w.ports.mask = async message => message;
       w.ports.allowed = async () => true;
       w.ports.held = async () => undefined;

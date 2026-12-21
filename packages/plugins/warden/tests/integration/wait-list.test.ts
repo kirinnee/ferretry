@@ -61,10 +61,9 @@ describe('board wait reader through its snapshot port', () => {
     };
     await expect(readWaitList(w.board, fleet)).rejects.toThrow('unreadable');
   });
-  it('ignores unowned cards, self waits, remote, freed, overridden and satisfied dependencies', async () => {
+  it('ignores self waits, remote, freed, overridden and satisfied dependencies', async () => {
     const w = boardWorld();
     for (const source of [
-      card('F1', 'owner'),
       { ...card(), dependsOn: [{ task: { id: 'F2', machineId: 'remote' }, until: 'build-after', since: SINCE }] },
       { ...card(), dependsOn: [{ task: { id: 'F2' }, until: 'build-after' }] },
       { ...card(), dependsOn: [{ task: { id: 'F2' }, until: 'build-after', since: SINCE, freedAt: SINCE }] },
@@ -87,20 +86,14 @@ describe('board wait reader through its snapshot port', () => {
       expect((await readWaitList(w.board, fleet))!.waits).toEqual([]);
     }
     w.set([card()]);
-    for (const target of [
-      undefined,
-      card('F2', 'a'),
-      card('F2', 'owner'),
-      card('F3', 'b'),
-      { ...card('F2', 'b'), machineId: 'remote' },
-    ]) {
+    for (const target of [undefined, card('F2', 'a'), card('F3', 'b'), { ...card('F2', 'b'), machineId: 'remote' }]) {
       w.target(target);
       expect((await readWaitList(w.board, fleet))!.waits).toEqual([]);
     }
     w.target(card('F2', 'b'));
     expect((await readWaitList(w.board, fleet))!.waits).toHaveLength(1);
   });
-  it('accepts explicit local machine refs and excludes non-live owners', async () => {
+  it('accepts explicit local machine refs and keeps every open wait whatever the ferrets are doing', async () => {
     const w = boardWorld();
     w.set([
       {
@@ -111,7 +104,8 @@ describe('board wait reader through its snapshot port', () => {
       },
     ]);
     expect((await readWaitList(w.board, fleet))!.waits).toHaveLength(1);
-    expect((await readWaitList(w.board, []))!.waits).toEqual([]);
+    expect((await readWaitList(w.board, []))!.waits).toHaveLength(1);
+    expect((await readWaitList(w.board, [{ ...fleet[1]!, hasLiveMonitor: false }]))!.waits).toHaveLength(1);
     w.board.cardWaits = async () => {
       throw new Error('target unreadable');
     };
@@ -205,6 +199,31 @@ describe('wait list in the armed Warden', () => {
     expect(told).toContain('a on &F1');
     expect(told).toContain('b on &F3');
     expect((await w.sent('top')).filter(send => JSON.stringify(send).includes('Warden wait loop'))).toHaveLength(1);
+    w.stop();
+  });
+  it('keeps one episode when a ferret is briefly away, for a wait and for a loop', async () => {
+    const w = subsystemWorld();
+    const first = card();
+    const second = {
+      ...card('F3', 'b'),
+      dependsOn: [{ task: { id: 'F4' }, until: 'custom', since: SINCE }],
+      blockedBy: [{ id: 'F4' }],
+    } as TaskView;
+    w.board.cardWaits = async () => [
+      { card: first, target: card('F2', 'b') },
+      { card: second, target: card('F4', 'a') },
+    ];
+    const total = async () => (await w.sent('b')).length + (await w.sent('top')).length;
+    await w.tick();
+    const heard = await total();
+    expect(heard).toBe(4);
+    for (const state of ['stopped', 'starting'] as const) {
+      w.ferrets.setState(ferretId('b'), state);
+      await w.tick();
+      w.ferrets.setState(ferretId('b'), 'idle');
+      await w.tick();
+    }
+    expect(await total()).toBe(heard);
     w.stop();
   });
   it('waits when held or Accounts is unknown, and resumes when proved clear', async () => {
