@@ -87,7 +87,7 @@ function build(state = new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS
     } as never,
     state,
     spawn: {
-      run: async (_program: string, args: readonly string[]) => {
+      run: async () => {
         return { exitCode: 0, signal: null, stdout: '', stderr: '' };
       },
     } as never,
