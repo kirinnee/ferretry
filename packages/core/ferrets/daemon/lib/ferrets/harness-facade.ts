@@ -502,7 +502,20 @@ export async function openHarness(
             const harness = record === undefined ? undefined : ports.harness(record.harness);
             if (harness === undefined)
               throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
-            return await harness.transcriptBytes?.(ferret);
+            const bytes = await harness.transcriptBytes?.(ferret);
+            const boundary = record?.spendFrom;
+            return bytes === undefined
+              ? undefined
+              : {
+                  ...bytes,
+                  read: bytes.read.bind(bytes),
+                  stat: bytes.stat.bind(bytes),
+                  close: bytes.close.bind(bytes),
+                  ...(record === undefined ? {} : { ownerCreatedAt: record.createdAt }),
+                  ...(boundary === undefined || boundary.conversation !== record?.harnessConversation
+                    ? {}
+                    : { spendFromOffset: boundary.offset }),
+                };
           },
         }
       : {}),

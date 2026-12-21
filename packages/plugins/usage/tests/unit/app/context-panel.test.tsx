@@ -1,0 +1,381 @@
+import { describe, expect, it } from 'bun:test';
+import { interact, mount } from '@ferretry/app/testing';
+import { compactionSentence } from '../../../app/features/context/growth-chart.tsx';
+import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
+import { refusalSentence } from '../../../app/features/context/use-context.ts';
+import {
+  agoText,
+  axisTicks,
+  clockText,
+  durationText,
+  estimate,
+  percentText,
+  tokensText,
+  usdText,
+} from '../../../app/features/context/format.ts';
+import { DaemonCallError } from '../../../app/shell.ts';
+import { bigPackAnalysis, contextAnalysis, IDS } from './support/context-analysis.ts';
+import { fakeClient, type RecordedCall, refusingClient } from './support/client.ts';
+
+const ROUTE = 'GET /v1/ferrets/:ferretId/context';
+const NOW = Date.UTC(2026, 11, 20, 9, 0, 0) + 192 * 60_000;
+const text = (container: HTMLElement): string => container.textContent ?? '';
+
+const open = async (answer: (call: RecordedCall) => unknown, scope: 'pack' | 'self' = 'pack') => {
+  const client = fakeClient({ [ROUTE]: answer });
+  const view = await mount(<ContextPanel client={client} subject={IDS.mara} initialScope={scope} now={() => NOW} />);
+  return { client, view };
+};
+
+describe('usage#0 Context panel (ferret.side)', () => {
+  it('draws the figures, the growth chart, where the input went, the turns and the tools', async () => {
+    const { client, view } = await open(call => contextAnalysis(call.query?.scope === 'self' ? 'self' : 'pack'));
+    try {
+      const shown = text(view.container);
+      for (const part of ['$19.57', '20.3M', '91%', '168k', 'Context growth', 'Where the input went', 'Turns', 'Tools'])
+        expect(shown).toContain(part);
+      expect(shown).toContain('~8.73M');
+      expect(shown).toContain('Fixed load');
+      expect(shown).toContain('mara');
+      expect(shown).toContain('C1 · tobi turn 2 auto 168k → 61.0k');
+      expect(view.container.querySelector('[data-context-chart] svg')).not.toBeNull();
+      expect(client.calls[0]).toMatchObject({ route: ROUTE, params: { ferretId: IDS.mara }, query: { scope: 'pack' } });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('marks every estimated figure with ~ and says why a turn has no cost', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const turns = view.container.querySelector('[data-context-turns]') as HTMLElement;
+      expect(text(turns)).toContain('unpriced');
+      expect(text(turns)).toContain('Read handlers.ts ~3.9k');
+      expect(text(view.container.querySelector('[data-context-tools]') as HTMLElement)).toContain('~214k');
+      expect(text(view.container.querySelector('[data-context-sources]') as HTMLElement)).toContain('~3.86M');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('opens a turn to what it added and why the cache missed', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('.ctx-rowbtn')];
+      const ttl = buttons.find(
+        button => text(button).includes('tobi') && text(button).includes('1'),
+      ) as HTMLButtonElement;
+      await interact(() => ttl.click());
+      expect(text(view.container)).toContain('Idle 6m 40s; the 5-minute cache expired');
+      expect(text(view.container)).toContain('Added this turn ~');
+      expect(ttl.getAttribute('aria-expanded')).toBe('true');
+      await interact(() => ttl.click());
+      expect(text(view.container)).not.toContain('Added this turn ~');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('narrows to one ferret from the scope switch, and back to the pack', async () => {
+    const { client, view } = await open(call => contextAnalysis(call.query?.scope === 'self' ? 'self' : 'pack'));
+    try {
+      const chips = view.container.querySelectorAll<HTMLButtonElement>('[data-context-scope] button');
+      expect([...chips].map(chip => text(chip))).toEqual(['Pack', 'This ferret', 'tobi', 'ines']);
+      await interact(() => chips[2]?.click());
+      expect(client.calls.at(-1)).toMatchObject({ params: { ferretId: IDS.tobi }, query: { scope: 'self' } });
+      await interact(() => chips[0]?.click());
+      expect(client.calls.at(-1)).toMatchObject({ params: { ferretId: IDS.mara }, query: { scope: 'pack' } });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('starts on the ferret alone when asked, and recomputes fresh', async () => {
+    const { client, view } = await open(() => contextAnalysis('self'), 'self');
+    try {
+      expect(client.calls[0]).toMatchObject({ query: { scope: 'self' } });
+      expect(view.container.querySelector('[data-context-scope]')).toBeNull();
+      const recompute = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        b => text(b) === 'Recompute',
+      );
+      await interact(() => recompute?.click());
+      expect(client.calls.at(-1)).toMatchObject({ query: { scope: 'self', fresh: '1' } });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says what was cut and what could not be read', async () => {
+    const analysis = contextAnalysis('pack', {
+      partial: { why: 'Stopped after 20 s; the next read continues.', readFerrets: 2, ofFerrets: 3 },
+      members: contextAnalysis().members.map(member =>
+        member.id === IDS.ines
+          ? { ...member, status: 'unreadable' as const, note: 'Its transcript is not on this machine.' }
+          : member,
+      ),
+    });
+    const { view } = await open(() => analysis);
+    try {
+      const notes = text(view.container.querySelector('[data-context-notes]') as HTMLElement);
+      expect(notes).toContain('Partial: Stopped after 20 s');
+      expect(notes).toContain('2 of 3 ferrets read in full');
+      expect(notes).toContain('ines — Its transcript is not on this machine.');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says why a figure is missing instead of drawing a zero', async () => {
+    const empty = contextAnalysis('self', {
+      kpis: {
+        ...contextAnalysis().kpis,
+        calls: 0,
+        turns: 0,
+        tokensIn: 0,
+        tokensInNew: 0,
+        tokensOut: 0,
+        cacheHitPercent: null,
+        inPerTurn: null,
+        peak: null,
+        wallMs: null,
+        cost: { usdMicros: 0, unpricedCalls: 0 },
+      },
+      growth: { window: null, series: [], omittedSeries: 0, misses: [] },
+      compactions: [],
+      turns: [],
+      turnsTotal: 0,
+      tools: [],
+      inputSources: [],
+    });
+    const { view } = await open(() => empty, 'self');
+    try {
+      expect(text(view.container)).toContain('No model request was found in the transcripts read');
+      expect(text(view.container)).toContain('no input billed');
+      expect(text(view.container)).toContain('no request stated one');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says an unpriced cost and an unknown window plainly, and a growth chart with no sizes', async () => {
+    const base = contextAnalysis('self');
+    const view1 = await open(
+      () =>
+        contextAnalysis('self', {
+          kpis: {
+            ...base.kpis,
+            cost: { usdMicros: 0, unpricedCalls: 34, why: 'No price is known for gpt-5-codex.' },
+            peak: { tokens: 58_000, window: null, ferret: IDS.ines, turn: 1 },
+          },
+          growth: { window: null, series: [], omittedSeries: 0, misses: [] },
+          tools: [],
+          inputSources: [],
+          turns: [],
+          turnsTotal: 0,
+          compactions: [],
+        }),
+      'self',
+    );
+    try {
+      const shown = text(view1.view.container);
+      expect(shown).toContain('34 of 34 calls unpriced');
+      expect(shown).toContain('window not stated');
+      expect(shown).toContain('no curve to draw');
+      expect(shown).toContain('nothing to split');
+      expect(shown).toContain('No tool was called');
+      expect(shown).toContain('No model request was found in the transcripts read, so there are no turns');
+    } finally {
+      view1.view.unmount();
+    }
+  });
+
+  it('shows a truncated list of turns with its count', async () => {
+    const { view } = await open(() => contextAnalysis('pack', { turnsTotal: 900 }));
+    try {
+      expect(text(view.container)).toContain('The newest 6 of 900 turns are shown; 894 older turns are left out.');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says a refusal in its own words and tries again on a press', async () => {
+    let busy = true;
+    const client = fakeClient({
+      [ROUTE]: () => {
+        if (busy)
+          throw new DaemonCallError(429, 'context_busy', 'Two analyses are already running; try again in a moment.');
+        return contextAnalysis('self');
+      },
+    });
+    const view = await mount(<ContextPanel client={client} subject={IDS.mara} initialScope="self" now={() => NOW} />);
+    try {
+      expect(view.container.querySelector('[role=alert]')?.textContent).toContain('Two analyses are already running');
+      busy = false;
+      const retry = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        b => text(b) === 'Try again',
+      );
+      await interact(() => retry?.click());
+      expect(text(view.container)).toContain('$19.57');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('draws nothing but a sentence without a ferret', async () => {
+    const view = await mount(<ContextPanel client={refusingClient(500, 'x', 'x')} subject={undefined} />);
+    try {
+      expect(text(view.container)).toContain('Open a ferret');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('refuses an answer in the wrong shape with a sentence, not a half-drawn page', async () => {
+    const { view } = await open(() => ({ v: 2 }), 'self');
+    try {
+      expect(view.container.querySelector('[role=alert]')?.textContent).toContain('could not be read');
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · a pack of 340 ferrets', () => {
+  const openBig = async () => {
+    const big = bigPackAnalysis();
+    const client = fakeClient({
+      [ROUTE]: (call: RecordedCall) =>
+        call.query?.scope === 'self' ? contextAnalysis('self', { ferret: call.params?.ferretId as never }) : big,
+    });
+    const view = await mount(<ContextPanel client={client} subject={big.ferret} now={() => NOW} />);
+    return { big, client, view };
+  };
+
+  it('keeps Pack and This ferret and puts the other 339 behind one searchable picker, not 340 chips', async () => {
+    const { view } = await openBig();
+    try {
+      const scope = view.container.querySelector('[data-context-scope]') as HTMLElement;
+      expect([...scope.querySelectorAll('button')].filter(b => !b.getAttribute('role')).map(b => text(b))).toEqual([
+        'Pack',
+        'This ferret',
+      ]);
+      expect(text(scope.querySelector('[role="combobox"]') as HTMLElement)).toContain('Another ferret (339)');
+      expect(scope.querySelectorAll('button').length).toBeLessThan(6);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('chooses another ferret from the picker and reads that ferret alone', async () => {
+    const { client, view } = await openBig();
+    try {
+      const box = view.container.querySelector('[data-context-pick] [role="combobox"]') as HTMLElement;
+      await interact(() => box.click());
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
+        (item.textContent ?? '').includes('old-77'),
+      );
+      expect(option).toBeDefined();
+      await interact(() => option?.click());
+      expect(client.calls.at(-1)).toMatchObject({ params: { ferretId: 'f-big-77' }, query: { scope: 'self' } });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says how many curves, compactions and turns are left out, and draws the newest 50 turns a page at a time', async () => {
+    const { view } = await openBig();
+    try {
+      const shown = text(view.container);
+      expect(shown).toContain('6 curves drawn: the ferrets with the largest context.');
+      expect(shown).toContain('334 more ferrets have a curve that is not drawn');
+      expect(shown).toContain('The newest 6 of 90 compactions are marked; the older ones are left out.');
+      expect(shown).toContain('The newest 50 of 12000 turns are shown; 11950 older turns are left out.');
+      const rows = () => view.container.querySelectorAll('[data-context-turns] tbody tr').length;
+      expect(rows()).toBe(50);
+      const more = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(b =>
+        text(b).startsWith('Show 50 older turns'),
+      ) as HTMLButtonElement;
+      await interact(() => more.click());
+      expect(rows()).toBe(100);
+      expect(text(view.container)).toContain(
+        'The newest 100 of 12000 turns are shown; 11900 older turns are left out.',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('gives a pack of a few ferrets a chip for each, and a ferret alone no scope switch', async () => {
+    const { view } = await open(() => contextAnalysis('pack'));
+    try {
+      expect(view.container.querySelector('[data-context-pick]')).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · spelling of numbers', () => {
+  it('writes sizes three or four figures wide and every estimate with a tilde', () => {
+    expect([912, 9_100, 67_300, 168_000, 1_750_000, 20_300_000].map(tokensText)).toEqual([
+      '912',
+      '9.1k',
+      '67.3k',
+      '168k',
+      '1.75M',
+      '20.3M',
+    ]);
+    expect(estimate(4_260_000)).toBe('~4.26M');
+    expect(percentText(91.4)).toBe('91%');
+  });
+  it('writes dollars, durations and times', () => {
+    expect([19_570_000, 4_000, 0].map(usdText)).toEqual(['$19.57', '$0.004', '$0.00']);
+    expect([400, 45_000, 250_000, 11_520_000].map(durationText)).toEqual(['<1s', '45s', '4m 10s', '3h 12m']);
+    expect(clockText(75 * 60_000)).toBe('1:15');
+    expect([10_000, 120_000, 3 * 3_600_000, 2 * 86_400_000].map(agoText)).toEqual([
+      'just now',
+      '2m ago',
+      '3h ago',
+      '2d ago',
+    ]);
+  });
+  it('puts round ticks on an axis, two at least', () => {
+    expect(axisTicks(168_000)).toEqual([0, 100_000, 200_000]);
+    expect(axisTicks(0)).toEqual([0, 1]);
+  });
+  it('writes a compaction with or without the sizes the harness recorded', () => {
+    const base = {
+      ferret: IDS.mara,
+      at: '2026-12-20T09:00:00.000Z',
+      turn: 3,
+      trigger: null,
+      before: null,
+      after: null,
+    };
+    expect(compactionSentence(base, 'mara', 2)).toBe('C2 · mara turn 3 compaction (the harness recorded no sizes)');
+  });
+  it('turns a refusal into a sentence and tells a busy daemon from a broken one', () => {
+    expect(refusalSentence(new DaemonCallError(429, 'context_busy', 'busy'))).toEqual({ why: 'busy', busy: true });
+    expect(refusalSentence(new DaemonCallError(403, 'forbidden', 'No.'))).toEqual({ why: 'No.', busy: false });
+    expect(refusalSentence('x').why).toBe('The read failed.');
+  });
+});
+
+it('shows a fork’s populated history chart even before it spends on a new call', async () => {
+  // Arrange
+  const base = contextAnalysis();
+  const input = {
+    ...base,
+    kpis: { ...base.kpis, calls: 0, tokensIn: 0, tokensOut: 0, cost: { usdMicros: 0, unpricedCalls: 0 } },
+  };
+  // Act
+  const { view } = await open(() => input);
+  try {
+    // Assert
+    expect(text(view.container)).toContain('Context growth');
+    expect(view.container.querySelector('[data-context-chart] svg')).not.toBeNull();
+    expect(text(view.container)).not.toContain('No model request was found');
+  } finally {
+    view.unmount();
+  }
+});

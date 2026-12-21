@@ -164,6 +164,15 @@ describe('the fork service', () => {
     expect(calls.discards).toEqual([]);
   });
 
+  test('passes the exact copied-prefix byte boundary only through trusted start admission', async () => {
+    const { service, calls } = world({
+      harness: { fork: async () => ({ from: SOURCE, harnessConversation: 'conv-new', spendFromOffset: 4_321 }) },
+    });
+    await service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+    expect(calls.starts[0]?.admission).toEqual({ conversationInPool: true, spendFromOffset: 4_321 });
+    expect(calls.starts[0]?.request).not.toHaveProperty('spendFromOffset');
+  });
+
   test('should carry a name only when one was asked for', async () => {
     // Arrange
     const named = world();

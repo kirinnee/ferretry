@@ -68,6 +68,15 @@ const ROWS: readonly Row[] = [
     ['host/state/memory-fs.ts', 'host/state/state-port.ts'].some(
       file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
+  // These two exact composition proofs read real Conversation records for accounting and bounded cold reads.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts`) &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'daemon' &&
+    edge.specifier === '@ferretry/plugin-conversation/daemon',
 
   // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
   // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.

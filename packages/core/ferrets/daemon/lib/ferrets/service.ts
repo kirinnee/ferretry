@@ -1183,6 +1183,11 @@ export class FerretsService
             folder: folder.value,
             state: 'starting',
             ...(request.harnessConversation === undefined ? {} : { harnessConversation: request.harnessConversation }),
+            ...(admission.conversationInPool !== true ||
+            request.harnessConversation === undefined ||
+            admission.spendFromOffset === undefined
+              ? {}
+              : { spendFrom: { conversation: request.harnessConversation, offset: admission.spendFromOffset } }),
             createdAt: at,
             stateAt: at,
           };
