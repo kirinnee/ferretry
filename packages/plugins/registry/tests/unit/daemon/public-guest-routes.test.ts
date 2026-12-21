@@ -64,3 +64,21 @@ it('serves version tags and item payloads, and hides malformed, withdrawn and re
   await r.service.setVisibility(id, 'members');
   await expect(versions.handle(context() as never)).rejects.toMatchObject({ status: 404, code: 'registry_unknown' });
 });
+
+it('preserves a signing refusal instead of offering an unsigned manifest', async () => {
+  const r = await rig();
+  const { id } = await r.service.create({ name: 'Public' });
+  await r.service.setVisibility(id, 'public');
+  r.identity = undefined;
+  const live = new LiveGuestSessions();
+  live.track(id, 's', () => undefined);
+  const route = publicGuestRoutes({ live, now: () => 0, registries: r.service })[0]!;
+  await expect(
+    route.handle({
+      holder: `guest:${id}`,
+      session: 's',
+      params: new Map([['registryId', id]]),
+      request: { headers: new Map() },
+    } as never),
+  ).rejects.toMatchObject({ status: 503, code: 'signing_unavailable' });
+});

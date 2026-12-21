@@ -594,6 +594,10 @@ export class SharedRegistryService {
   readonly #publicIds = new Set<string>();
   #documentGeneration = 0;
 
+  publicGeneration(): number {
+    return this.#documentGeneration;
+  }
+
   publicRegistryNow(registryId: string): boolean {
     return this.#publicIds.has(registryId);
   }

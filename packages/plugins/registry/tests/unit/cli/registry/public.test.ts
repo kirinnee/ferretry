@@ -76,7 +76,7 @@ it('uses the declared gateway routes and validates the response bodies', async (
   payload = registry({ visibility: 'public' });
   expect((await gateway.setVisibility(registry().id, 'public')).visibility).toBe('public');
   payload = { link: 'https://app.example/registry', notice: 'Relay notice.' };
-  expect(await gateway.link(registry().id)).toEqual(payload);
+  expect(await gateway.link(registry().id)).toEqual({ link: 'https://app.example/registry', notice: 'Relay notice.' });
   expect(calls.map(call => call.route)).toEqual([
     'GET /v1/registries',
     'PUT /v1/registries/:id/visibility',

@@ -112,3 +112,38 @@ it('names public access in the passkey prompt', async () => {
     'make a registry public so anyone can read and install it',
   );
 });
+
+it('keeps the share-link refusal when no carrier reaches the publisher', async () => {
+  const routes = registryPublicRoutes({
+    registries: { publicRegistry: async () => true, setVisibility: async () => ({}) },
+    target: () => ({ kind: 'unavailable', reason: 'No carrier reaches this machine.' }),
+    audit: { record: async () => undefined },
+  });
+  const refused = await callRoute(routes, 'GET', '/v1/registries/:id/public-link', { params: { id: ID } });
+  expect(refused.error?.code).toBe('share_link_unavailable');
+  expect(status(refused)).toBe(503);
+});
+
+it('preserves domain refusals and keeps visibility changes when audit storage fails', async () => {
+  const { RegistryRefusal } = await import('../../../daemon/lib/shared-registries/refusal.ts');
+  let missing = true;
+  const routes = registryPublicRoutes({
+    registries: {
+      publicRegistry: async () => true,
+      setVisibility: async () => {
+        if (missing) throw new RegistryRefusal('registry_unknown', 'there is no such registry');
+        return {};
+      },
+    },
+    target: () => ({ kind: 'unavailable', reason: 'No carrier.' }),
+    audit: {
+      record: async () => {
+        throw new Error('audit unavailable');
+      },
+    },
+  });
+  const call = { params: { id: ID }, body: { visibility: 'public' } };
+  expect(status(await callRoute(routes, 'PUT', '/v1/registries/:id/visibility', call))).toBe(404);
+  missing = false;
+  expect(status(await callRoute(routes, 'PUT', '/v1/registries/:id/visibility', call))).toBe(200);
+});
