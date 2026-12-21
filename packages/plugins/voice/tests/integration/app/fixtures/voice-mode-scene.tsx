@@ -12,7 +12,7 @@
  */
 import { createRoot } from 'react-dom/client';
 import type { ReplyState, StreamSnapshot } from '../../../../contract/index.ts';
-import { PANEL_CLASS, downUnit, replyUnit, unitOf } from '../../../support/app/stream-wire.ts';
+import { COLD_LINK_CLASS, downUnit, replyUnit, unitOf } from '../../../support/app/stream-wire.ts';
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
 import type { SpeakerPort } from '../../../../app/lib/voice-chat/ports.ts';
 import { VoiceModeSettings } from '../../../../app/features/settings/voice-mode-settings.tsx';
@@ -283,7 +283,7 @@ const client = {
 };
 
 const talk = params.get('talk') ?? 'heard';
-const snapshot = (patch: Partial<StreamSnapshot>): Uint8Array => downUnit(patch, [], PANEL_CLASS);
+const snapshot = (patch: Partial<StreamSnapshot>): Uint8Array => downUnit(patch, [], COLD_LINK_CLASS);
 const words = (text: string, final: boolean) => ({
   turn: 1,
   rev: final ? 2 : 1,
@@ -365,7 +365,7 @@ const talkClient = {
 
 const hear = params.get('hear') ?? 'ok';
 const replySnapshot = (state: ReplyState, patch: Partial<StreamSnapshot> = {}): Uint8Array =>
-  replyUnit({ reply: state, ...patch });
+  replyUnit({ reply: state, ...patch }, COLD_LINK_CLASS);
 
 const hearClient = {
   socket: (
