@@ -764,17 +764,17 @@ describe('the voice stream: malformed is fatal', () => {
     cycle.start(test_);
     cycle.stream.fromClient(unit);
     let accepted = 0;
-    let elapsed = 0;
+    let streamMs = 0;
     for (let round = 0; round < 48 && cycle.closes.length === 0; round += 1) {
       await cycle.clock.advance(2_500);
-      elapsed += 2_500;
+      streamMs += 2_500;
       for (let index = 0; index < 125 && cycle.closes.length === 0; index += 1) {
         cycle.stream.fromClient(unit);
         if (cycle.closes.length === 0) accepted += 1;
       }
     }
     expect(cycle.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
-    expect(elapsed).toBeLessThanOrEqual(10_000);
+    expect(streamMs).toBeLessThanOrEqual(10_000);
     expect(accepted).toBeLessThan(400);
 
     // The plain shape: a unit every 20 ms, with no stall at all, is also closed within 10 s.
@@ -822,13 +822,13 @@ describe('the voice stream: malformed is fatal', () => {
     ] as const) {
       const r = await rig();
       r.start(test_);
-      let elapsed = 0;
-      for (; elapsed < 120_000 && r.closes.length === 0; elapsed += every) {
+      let streamMs = 0;
+      for (; streamMs < 120_000 && r.closes.length === 0; streamMs += every) {
         await r.clock.advance(every);
         r.stream.fromClient(unit);
       }
       expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
-      expect(elapsed).toBeLessThanOrEqual(within);
+      expect(streamMs).toBeLessThanOrEqual(within);
     }
   });
 
