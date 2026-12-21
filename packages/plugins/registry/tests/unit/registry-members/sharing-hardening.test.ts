@@ -14,7 +14,6 @@ import {
 import { shareState } from '../../../daemon/lib/registry-members/admission.ts';
 import { SharesDocumentSchema, type StoredShare } from '../../../daemon/lib/registry-members/document.ts';
 import { pruneShares } from '../../../daemon/lib/registry-members/prune.ts';
-import { shareView } from '../../../daemon/lib/registry-members/views.ts';
 import {
   DAY,
   HOUR,
@@ -518,5 +517,21 @@ describe('what the API accepts', () => {
         uses: { kind: 'multi', cap: 5 },
       }).success,
     ).be.true();
+  });
+});
+
+describe('giving a place back', () => {
+  it('should write the shares best-effort and never throw when the disk that just failed fails again', async () => {
+    // Arrange
+    const r = await rig();
+    const { code } = await r.service.mint(multiNamed('Workshop', 5));
+    const admitted = joinOf(r.service.admitJoin(code, T0));
+    r.shares.failing = true;
+
+    // Act
+    const released = r.service.release(admitted);
+
+    // Assert
+    await should(released).be.fulfilled();
   });
 });

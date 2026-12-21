@@ -15,7 +15,7 @@ import { shareState } from './admission.ts';
 export const SHARE_KEEP_MS = 30 * 24 * 60 * 60 * 1_000;
 
 /** When a share that is not live stopped: its recorded end, else the time it ran out, else (an old file) its making. */
-export function endTime(share: StoredShare): number {
+function endTime(share: StoredShare): number {
   return Date.parse(share.endedAt ?? share.expiresAt ?? share.createdAt);
 }
 
