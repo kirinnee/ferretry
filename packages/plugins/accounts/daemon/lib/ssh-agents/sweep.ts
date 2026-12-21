@@ -8,7 +8,8 @@
  *
  * What is ever signalled is decided by three facts that must ALL hold, so a stranger's `ssh-agent` is never touched:
  *
- * - its command line is exactly what {@link AgentSupervisor} starts: `ssh-agent -D -a <this folder>/ak-<digest>.sock`
+ * - its command line is exactly a legacy agent or a per-grant agent this daemon starts: `ssh-agent -D -a <this folder>/ak-<digest>.sock`
+ *   or `ssh-agent -d -a <this folder>/sg-<random>/agent.sock -t <grant lifetime>`;
  *   (the folder is this daemon's own private `downloads` folder, so another daemon, another install and the person's
  *   own login agent have other paths);
  * - its owner is this daemon's own uid;
@@ -59,8 +60,14 @@ export function ownAgentKey(args: string, folder: string): string | undefined {
   if (space < 1) return undefined;
   const program = args.slice(0, space);
   if (program.slice(program.lastIndexOf('/') + 1) !== 'ssh-agent') return undefined;
-  const flags = `-D -a ${folder}/`;
   const rest = args.slice(space + 1);
+  const grantPrefix = `-d -a ${folder}/`;
+  if (rest.startsWith(grantPrefix)) {
+    const grant = /^(sg-[A-Za-z0-9]{6})\/agent\.sock -t ([1-9][0-9]{0,4})$/u.exec(rest.slice(grantPrefix.length));
+    if (grant === null || Number(grant[2]) > 28_800) return undefined;
+    return `${grant[1]}/agent`;
+  }
+  const flags = `-D -a ${folder}/`;
   if (!rest.startsWith(flags)) return undefined;
   const name = rest.slice(flags.length);
   // A name only: a path that goes anywhere else (a slash, a `..`) is not this plugin's.
