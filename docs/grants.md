@@ -859,7 +859,7 @@ The questions above, answered for it ([design/catalogs.md](design/catalogs.md) Â
 2. **Does switching it off also stop the thing that undoes it?** Not yet. With catalogs as files there is
    nothing a remote device has to undo: what was exported stays exported, a leaked device is revoked
    through `pairing`, and the host's own `fy registry` commands are ungoverned. Members (phase 2b-1) are
-   `sharing.use` too: minting a share needs a fresh `share-registry` passkey from a governed caller, and a
+   `sharing.use` too. Making a registry public needs a fresh `publish-registry` passkey from a governed device, claimed once; turning it off asks nothing. A guest reads one public registry and receives no device grants. Minting a share needs a fresh `share-registry` passkey from a governed caller, and a
    ferret may list shares and members but never mint, end or revoke. The same holds for the owner's mark
    "They need a new passkey" on an invite ([registry.md](registry.md#lost-devices-they-need-a-new-passkey)):
    `PUT /v1/registry-shares/:shareId/new-passkey` is `sharing.use` for a person caller only (a ferret is refused) and,

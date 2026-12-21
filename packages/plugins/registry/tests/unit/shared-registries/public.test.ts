@@ -55,3 +55,68 @@ it('serves a signed public manifest and refuses all public reads when off', asyn
   ])
     await expect(work()).rejects.toMatchObject({ refusal: 'registry_unknown' });
 });
+
+it('changes the signed revision once when visibility changes, including a narrowing PATCH', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Revisions' });
+  const published = await r.service.setVisibility(made.id, 'public');
+  expect(published.revision).toBe(made.revision + 1);
+  const writes = r.documents.writes;
+  expect((await r.service.setVisibility(made.id, 'public')).revision).toBe(published.revision);
+  expect(r.documents.writes).toBe(writes);
+  const privateAgain = await r.service.update(made.id, { visibility: 'members' });
+  expect(privateAgain.revision).toBe(published.revision + 1);
+});
+
+it('filters code plugins before signing and refuses their versions and payload, while members can still read them', async () => {
+  const { verifySignedRegistryManifest } = await import('../../../daemon/lib/relay-wire/index.ts');
+  const { crypto } = await import('./support.ts');
+  const text = 'export default {};\n';
+  const r = await rig({
+    parts: () => ({
+      kind: 'plugin',
+      source: async name => ({
+        part: {
+          id: 'plugin',
+          kind: 'plugin',
+          name,
+          payload: {
+            id: name,
+            files: [{ path: 'daemon/index.ts', encoding: 'text', size: text.length, content: text }],
+          },
+        },
+        summary: 'An approved plugin',
+        publishedAt: '2026-12-17T08:00:00.000Z',
+        review: [],
+        warnings: [],
+        problems: [],
+      }),
+      check: async () => undefined,
+      prepare: async () => {
+        throw new Error('not installing');
+      },
+      prepareRemove: async () => {
+        throw new Error('not removing');
+      },
+    }),
+  });
+  const made = await r.service.create({ name: 'Mixed' });
+  const source = { kind: 'plugin', plugin: 'greeting' } as const;
+  const preview = await r.service.previewItem(made.id, { source });
+  const plugin = await r.service.addItem(made.id, { source, digest: preview.digest }, () => undefined);
+  await r.service.setVisibility(made.id, 'public');
+  const member = await r.service.signedManifest(made.id);
+  const guest = await r.service.publicManifest(made.id);
+  expect(member.manifest.items.map(item => item.kind)).toEqual(['plugin']);
+  expect(guest.manifest.items).toEqual([]);
+  expect(guest.manifest.revision).toBe(member.manifest.revision);
+  expect((await verifySignedRegistryManifest(crypto, guest)).ok).toBe(true);
+  expect(JSON.stringify(guest)).not.toContain(plugin.itemId);
+  for (const work of [
+    () => r.service.publicVersionsRevision(made.id, plugin.itemId),
+    () => r.service.publicVersions(made.id, plugin.itemId),
+    () => r.service.publicItem(made.id, plugin.itemId, 1),
+  ])
+    await expect(work()).rejects.toMatchObject({ refusal: 'item_unknown' });
+  expect((await r.service.frozenItem(made.id, plugin.itemId, 1)).kind).toBe('plugin');
+});

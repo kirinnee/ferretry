@@ -18,6 +18,7 @@ The detailed contracts live elsewhere. This page links to them and does not repl
 - **You unlock each machine once with your passkey** (Face ID, Touch ID or a PIN). Until you do, the
   machine refuses everything. After it, you have full access for **8 hours** by default.
 - **Adding a device always asks for your passkey again**, even while unlocked.
+- **A public registry can be read by anyone.** Making it public asks for a fresh passkey. Guests read only that registry, code plugins stay members only, and turning it off ends live guest sessions. Copies already taken stay.
 - **Loosening any security setting only works at the machine**, with the `fy` command.
 - **Each machine is separate.** A hacked machine can't sign in to your other machines.
 - **The 5.0 daemon keeps moved private files private across restarts.** Its whole-home fence checks every open;

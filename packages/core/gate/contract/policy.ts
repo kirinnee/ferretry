@@ -232,6 +232,7 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
   'passkey.registered',
   'grants.changed',
   'secrets.changed',
+  'registry.public.changed',
   'registry.changed',
   'registry.exported',
   'registry.share.minted',
