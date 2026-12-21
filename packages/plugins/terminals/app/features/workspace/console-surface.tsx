@@ -16,6 +16,7 @@
  */
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { Info } from 'lucide-react';
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TerminalInputPort } from '../../components/session-terminal-deck.tsx';
 import { loadTerminalFont } from '../../components/terminal-font-loader.ts';
@@ -157,20 +158,18 @@ export function ConsoleSurface({
 
   return (
     <section aria-label="Console" className="flex min-h-0 flex-1 flex-col gap-2 p-2" data-workspace-console="">
-      {/* A desktop has the room for the whole sentence. A phone gets one short line — the sentence took
-          three lines above a pane that needs every one — and keeps the full wording as its tooltip and
-          for screen readers. */}
-      <p className="m-0 text-ui text-muted max-md:hidden">
-        {agentName === '' ? 'The agent’s' : whose} own CLI pane, live. What you type below goes straight into it, key by
-        key — Chat is still the place to send {whom} a turn.
-      </p>
-      <p
-        className="m-0 truncate text-meta text-muted md:hidden"
-        data-console-hint=""
-        title={`What you type goes straight into ${whose} pane, key by key. Chat is still the place to send ${whom} a turn.`}
-      >
-        Keys go straight to the pane · turns go in Chat
-      </p>
+      {/* ONE short line on every screen (owner, 2026-12-20: the paragraph above the pane took the room the pane needs); the whole
+          sentence sits behind the ⓘ tap, and stays in the page for screen readers. */}
+      <details className="group min-w-0 text-meta text-muted" data-console-hint="">
+        <summary className="flex min-h-[28px] cursor-pointer select-none items-center gap-1.5 truncate">
+          <Info aria-hidden="true" className="shrink-0" size={14} />
+          <span className="truncate">Keys go straight to the pane · turns go in Chat</span>
+        </summary>
+        <p className="m-0 mt-1">
+          {agentName === '' ? 'The agent’s' : whose} own CLI pane, live. What you type below goes straight into it, key
+          by key — Chat is still the place to send {whom} a turn.
+        </p>
+      </details>
       <TerminalSnapshotView
         daemon={connection}
         live
