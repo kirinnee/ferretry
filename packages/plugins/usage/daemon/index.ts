@@ -477,6 +477,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         'GET /v1/ferrets/:ferretId/context': context.handler,
+        'GET /v1/usage/cost': context.cost,
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>
           publicFeed()

@@ -178,6 +178,7 @@ export class ContextAnalyzer {
         why:
           this.deps.launchRecord === undefined ? 'Ferrets keeps no launch record on this daemon.' : 'No launch record',
       });
+      const launchesWhy = reads.map(read => read.fold.launchesWhy).find(why => why !== undefined);
       return assembleContext({
         ferret: root,
         scope,
@@ -187,16 +188,19 @@ export class ContextAnalyzer {
         resultBytes,
         packs: this.deps.packs?.(root) ?? [],
         partial:
-          limited === 0 && uncertain === 0 && stalled === 0 && !incomplete
+          limited === 0 && uncertain === 0 && stalled === 0 && !incomplete && launchesWhy === undefined
             ? null
             : {
-                why: incomplete
-                  ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
-                  : uncertain > 0
-                    ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage figures; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}${stalled > 0 ? ' Some readers are paused at an incomplete or oversized record.' : ''}`
-                    : stalled > 0
-                      ? 'Reading is paused at an incomplete or oversized record. Figures cover only the validated prefixes; a later request retries after a minute.'
-                      : `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
+                why:
+                  launchesWhy !== undefined
+                    ? launchesWhy
+                    : incomplete
+                      ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
+                      : uncertain > 0
+                        ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage figures; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}${stalled > 0 ? ' Some readers are paused at an incomplete or oversized record.' : ''}`
+                        : stalled > 0
+                          ? 'Reading is paused at an incomplete or oversized record. Figures cover only the validated prefixes; a later request retries after a minute.'
+                          : `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
                 readFerrets: reads.filter(read => read.status === 'read').length,
                 ofFerrets: members.length,
               },

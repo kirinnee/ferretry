@@ -149,3 +149,25 @@ describe('published prices are put back on the models they name', () => {
     should(priced?.price).match({ provider: 'zai', input: 1, output: 2 });
   });
 });
+
+describe('a catalog price with a long-context tier', () => {
+  const long = { above: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 };
+
+  it('should take the long-context rates a maker states for requests above a size', () => {
+    should(
+      CatalogPriceSchema.safeParse(flat({ provider: 'openai', cacheWrite: 10, longContext: long })).success,
+    ).be.true();
+  });
+
+  it('should refuse an unknown part, a size of zero and a split cache write in the tier', () => {
+    should(messages(flat({ longContext: { ...long, surprise: 1 } })).length).be.above(0);
+    should(messages(flat({ longContext: { ...long, above: 0 } })).length).be.above(0);
+    should(messages(flat({ longContext: { ...long, cacheWrite5m: 1 } })).length).be.above(0);
+  });
+
+  it('should refuse a long-context tier on an Anthropic price: its cache writes are priced by lifetime', () => {
+    should(messages(split({ longContext: long }))).containEql(
+      'an anthropic price has no long-context tier: its cache writes are priced by lifetime',
+    );
+  });
+});

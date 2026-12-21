@@ -128,6 +128,14 @@ export default definePlugin({
           "token counts, sizes, prices and short item names; every name was cut and masked by Conversation's reader before it left",
         ),
       }),
+      route('GET /v1/usage/cost', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read of token counts and estimated prices, from figures already held in memory' },
+        guard: none('ferret names, login names and dollar estimates; no transcript text'),
+      }),
       route('GET /v1/usage/pricing', {
         minimum: 'operator',
         caller: 'any',
@@ -183,6 +191,14 @@ export default definePlugin({
           },
         ],
         options: [{ flag: '--json', help: 'print the protocol response instead of the terminal table' }],
+      }),
+      verb('usage spend', {
+        summary:
+          'what live sessions spent over the last hour, day and week, per session, lead (with its helpers), sign-in and model: an API-equivalent estimate at list prices',
+        options: [
+          { flag: '--under <ferret>', help: 'only this ferret and everything below it' },
+          { flag: '--json', help: 'print the protocol response instead of the terminal table' },
+        ],
       }),
       verb('login budget', {
         summary:

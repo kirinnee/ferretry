@@ -62,6 +62,11 @@ const pageIdentity = (page: BrowserPageSummary): string =>
     page.identity ?? '',
     page.ownerSessionId ?? '',
     page.ownerName ?? '',
+    // The tab icon and the reason it is missing arrive after the first status (the worker looks in the background), and a
+    // check the page shows turns its tab to "needs you": both are what a reader sees.
+    page.favicon ?? '',
+    page.faviconWhy ?? '',
+    page.challenge?.provider ?? '',
   ].join('\u0002');
 
 /** The status's identity: its session, its state, the page in view and every page's own facts. */

@@ -30,7 +30,7 @@ import {
 import { BrowserControlError, type BrowserLoginLifecycle, type BrowserLoginStatus } from '../worker/control/index.ts';
 import { acted, maskedSnapshot, maskedStatus, opOfAction, targetOfAction, writeAct } from './acts.ts';
 import { parseBody } from './body.ts';
-import { ferretAnswer, ferretStatus } from './agent-view.ts';
+import { ferretAnswer, ferretStatus, withoutFavicon } from './agent-view.ts';
 import { type ProtectionWindows, pairingScreenGuard } from './pairing-screen-guard.ts';
 import {
   type BrowserActGuard,
@@ -202,7 +202,7 @@ async function withholdStatus(
   const active = (status as { readonly activePageId?: string }).activePageId;
   const top = status.pages.find(page => page.id === active) ?? status.pages.find(page => page.url === status.url);
   const shown = <T extends { readonly url: string; readonly title: string }>(page: T, covered: boolean): T =>
-    covered ? { ...page, url: originOnly(page.url), title: sealedWithheld.title } : page;
+    covered ? { ...withoutFavicon(page), url: originOnly(page.url), title: sealedWithheld.title } : page;
   return {
     ...shown(
       status as typeof status & { readonly url: string; readonly title: string },

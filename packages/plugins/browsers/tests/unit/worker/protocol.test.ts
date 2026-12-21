@@ -86,6 +86,60 @@ describe('browser worker snapshots', () => {
     ]);
   });
 
+  describe('a page’s tab icon', () => {
+    const PNG16 =
+      'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAA1JREFUOBFjYBgFoyEAAANwAAHMUuwtAAAAAElFTkSuQmCC';
+    const icon = `data:image/png;base64,${PNG16}`;
+    const favicons = (pages: Record<string, unknown>[]) => {
+      const normalized = normalizeWorkerSnapshot(snapshotReply({ pages }));
+      return normalized.ok ? normalized.value.pages.map(item => [item.favicon, item.faviconWhy]) : 'refused';
+    };
+
+    it('should keep an icon the worker checked and the reason a page has none', () => {
+      should(
+        favicons([
+          { ...page('p0'), favicon: icon },
+          { ...page('p1'), faviconWhy: 'too-large' },
+        ]),
+      ).deepEqual([
+        [icon, undefined],
+        [undefined, 'too-large'],
+      ]);
+    });
+
+    it('should show no icon and no reason for a page the worker withheld it from, whatever else the page carries', () => {
+      should(
+        favicons([
+          { ...page('p0'), favicon: icon, faviconWithheld: true },
+          { ...page('p1'), faviconWhy: 'unavailable', faviconWithheld: true },
+          { ...page('p2'), favicon: icon, faviconWithheld: false },
+        ]),
+      ).deepEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [icon, undefined],
+      ]);
+    });
+
+    it('should drop anything that is not exactly a checked raster data URL, and never fail the status for it', () => {
+      should(
+        favicons([
+          { ...page('p0'), favicon: 'data:image/svg+xml;base64,PHN2Zy8+' },
+          { ...page('p1'), favicon: 'https://tracker.example/icon.png' },
+          { ...page('p2'), favicon: 'data:image/png;base64,AAAA' },
+          { ...page('p3'), favicon: `${icon}"><script>1</script>` },
+          { ...page('p4'), favicon: 42, faviconWhy: '<b>' },
+        ]),
+      ).deepEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [undefined, undefined],
+        [undefined, undefined],
+        [undefined, undefined],
+      ]);
+    });
+  });
+
   it('should substitute a blank URL for a tab the worker described without one', () => {
     // Arrange: kteam emitted an empty string here, which the wire schema rejects outright.
     const reply = snapshotReply({ pages: [{ id: 'p1', title: 'new tab' }] });
@@ -310,6 +364,28 @@ describe('browser worker lines', () => {
     if (event.kind !== 'frame') return;
     should(event.frame).deepEqual({ dataBase64: 'AAAA', width: 800, height: 1, pageId: 'p1' });
     should(BrowserScreencastFrameSchema.safeParse(event.frame).success).be.true();
+  });
+
+  it('should keep the scale a frame was drawn at, and read an absent or unusable one as 1', () => {
+    // Arrange
+    const base = { type: 'screencast-frame', dataBase64: 'AAAA', width: 390, height: 700, pageId: 'p1' };
+
+    // Act
+    const sharp = parseWorkerLine(JSON.stringify({ ...base, scale: 2 }));
+    const none = parseWorkerLine(JSON.stringify(base));
+    const odd = parseWorkerLine(JSON.stringify({ ...base, scale: 2.3 }));
+    const flat = parseWorkerLine(JSON.stringify({ ...base, scale: 1 }));
+
+    // Assert: a worker that predates the field sends none, and the frame is then exactly what it was.
+    should(sharp.kind === 'frame' && sharp.frame.scale).equal(2);
+    should(none.kind === 'frame' && none.frame).deepEqual({
+      dataBase64: 'AAAA',
+      width: 390,
+      height: 700,
+      pageId: 'p1',
+    });
+    should(odd.kind === 'frame' && odd.frame.scale).be.undefined();
+    should(flat.kind === 'frame' && flat.frame.scale).be.undefined();
   });
 
   it('should carry a usable acknowledgement id and drop an unusable one', () => {

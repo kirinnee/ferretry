@@ -527,6 +527,8 @@ export interface PanelInstance {
    * content policy and would tell that site who looks). Absent: the tab draws a neutral globe.
    */
   readonly favicon?: string;
+  /** Why the tab draws a stand-in icon and not the page's own, as one short sentence for its tooltip. Absent: nothing to say. */
+  readonly iconNote?: string;
 }
 /**
  * What the shell calls on a registered instance. `close` is the panel's own close, ask included (the shell has no ask of

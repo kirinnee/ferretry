@@ -54,6 +54,9 @@ const summary = {
   title: 'Fixture running',
 };
 
+/** A 1 x 1 PNG: the fake page's "own" icon, drawn at tab-icon size. */
+const FAKE_ICON =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const PAGE_TITLES = ['Invoice 88', 'Grafana: latency', 'Claims queue', 'Release notes'];
 const askTitle = (n: number): string => (n === 1 ? 'Which fix should I apply?' : `Fake ask number ${n}`);
 
@@ -203,6 +206,9 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
             title,
             // the second page shows a check only a person can pass: its tab reads "Needs you"
             ...(index === 1 ? { challenge: { provider: 'cloudflare' } } : {}),
+            // fake icons: the first page has its own (a 1 px picture the tab draws at icon size), the third was too large to take
+            ...(index === 0 ? { favicon: FAKE_ICON } : {}),
+            ...(index === 2 ? { faviconWhy: 'too-large' } : {}),
           }))
         : [],
       activePageId: 'p2',

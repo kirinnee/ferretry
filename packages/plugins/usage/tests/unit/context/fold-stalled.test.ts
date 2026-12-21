@@ -69,3 +69,38 @@ test('validation-only polls keep the ORIGINAL retry deadline, so a completed rec
   expect(await read()).toMatchObject({ status: 'read' });
   expect(parsedAt).toEqual([0, STALLED_RETRY_MS]);
 });
+
+for (const finishesAt of [STALLED_RETRY_MS, STALLED_RETRY_MS + 1]) {
+  test(`a validation read that starts inside the pause and finishes at ${String(finishesAt)} grants no new minute`, async () => {
+    // Arrange: the first read pauses at 0; the next poll STARTS at 59 999 and is slow enough to finish after the deadline.
+    let now = 0;
+    let slow = false;
+    const parsedAt: number[] = [];
+    const subject = new FoldReads({
+      events: async (_ferret, options) => {
+        if (options.validateOnly === true) {
+          if (slow) now = finishesAt;
+          return ok({ v: 1, file: 'invented', from: 0, end: 0, size: 100, events: [] });
+        }
+        parsedAt.push(now);
+        return ok({ v: 1, file: 'invented', from: 0, end: 0, size: 100, events: [] });
+      },
+      store: { read: async () => undefined, write: async () => undefined },
+      nowMs: () => now,
+      yieldToLoop: async () => undefined,
+      pageBytes: 100,
+    });
+    const read = () => subject.read('invented' as FerretId, CATALOG, false, { bytes: 100, deadline: now + 1 });
+    expect(await read()).toMatchObject({ status: 'partial', stalled: true });
+    now = STALLED_RETRY_MS - 1;
+    slow = true;
+    expect(await read()).toMatchObject({ stalled: true });
+    slow = false;
+
+    // Act: the very next demand, after the ORIGINAL deadline.
+    await read();
+
+    // Assert: it parsed at once; the slow validation did not move the deadline to its own finish time.
+    expect(parsedAt).toEqual([0, finishesAt]);
+  });
+}

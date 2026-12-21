@@ -39,6 +39,7 @@ import type {
   BrowserUploadMode,
 } from '../pages/page-acts.ts';
 import { BrowserFrameGovernor } from '../stream/frame-governor.ts';
+import { type IconMemory, withRememberedIcons } from './icon-memory.ts';
 import {
   BrowserTransportError,
   boundedReadText,
@@ -67,6 +68,12 @@ const COPY_READ_LIMITS = { origin: 256, navigationId: 128 } as const;
  * the frame's origin and the document, or one of the two refusals. A malformed answer is refused in words that
  * quote none of it, because it may carry a value.
  */
+/** A viewport as the worker's requests carry it: the scale only when it is above 1, so a request for scale 1 is byte-for-byte what it always was. */
+function sizeOf(viewport: BrowserViewport): { width: number; height: number; scale?: number } {
+  const { width, height, scale } = viewport;
+  return scale !== undefined && scale > 1 ? { width, height, scale } : { width, height };
+}
+
 function parseCopyRead(raw: unknown): BrowserCopyRead {
   const read = (raw ?? {}) as Record<string, unknown>;
   if (read.ok === false && (read.reason === 'missing' || read.reason === 'empty' || read.reason === 'changed'))
@@ -150,6 +157,8 @@ export interface WorkerClientOptions {
   readonly stealth?: boolean;
   /** Put before every page id this worker mints (a non-default identity's), so page ids are unique across identities. */
   readonly pagePrefix?: string;
+  /** This identity's memory of page icons: a page of the profile gets the icon its origin was last shown with, and an icon the worker sends is added to it. */
+  readonly icons?: IconMemory;
   /** What a request waiting on the worker is told when the worker is lost, instead of the generic line (a worker on another machine). */
   readonly lostSentence?: string;
   readonly readyTimeoutMs?: number;
@@ -306,6 +315,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   private readonly requestTimeoutMs: number;
   private readonly shutdownTimeoutMs: number;
   private readonly lostSentence: string | undefined;
+  private readonly icons: IconMemory | undefined;
   readonly unexpectedExit = this.exit.promise;
 
   private constructor(
@@ -318,6 +328,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.clock = new KernelFrameClock(options.clock);
     this.frameIntervalMs = options.frameIntervalMs;
     this.lostSentence = options.lostSentence;
+    this.icons = options.icons;
     this.readOutput();
     void this.child.exited.then(code => this.onExit(code));
   }
@@ -483,7 +494,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   }
 
   resize(pageId: string, viewport: BrowserViewport): Promise<BrowserPageActed> {
-    return this.action('resize', { pageId, width: viewport.width, height: viewport.height });
+    return this.action('resize', { pageId, ...sizeOf(viewport) });
   }
 
   /** The page input seam's daemon side is ONE copy (`../target/lib/worker-port.ts`): every answer is parsed there. */
@@ -602,7 +613,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
     const cast = this.castOf(pageId);
     cast.listeners.add(listener);
     const request = (): Promise<void> =>
-      this.request('startScreencast', { pageId, width: viewport.width, height: viewport.height }).then(() => undefined);
+      this.request('startScreencast', { pageId, ...sizeOf(viewport) }).then(() => undefined);
     // A viewer that joins a cast that is already running asks again, after the one in flight: Chrome sends a still page
     // no frame of its own, so the newcomer (a screen that reconnected while its old stream was still counted) would
     // otherwise wait for one for ever. The restart's first frame is inspected like any other and reaches every viewer.
@@ -699,12 +710,14 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.pending.set(id, result);
     try {
       this.child.write(encodeWorkerRequest(id, method, params));
-      return await withTimeout(
+      const raw = await withTimeout(
         result.promise,
         this.requestTimeoutMs,
         () => new BrowserTransportError('upstream_failed', `browser ${method} timed out`, 504),
         this.clock,
       );
+      if (this.icons === undefined) return raw;
+      return await withRememberedIcons(raw, this.icons);
     } finally {
       this.pending.delete(id);
     }

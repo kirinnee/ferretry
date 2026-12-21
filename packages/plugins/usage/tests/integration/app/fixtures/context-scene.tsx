@@ -4,6 +4,9 @@
  *   ?scene=pack | self | empty | partial | big     what the fake daemon answers (big: a pack of 340 ferrets, bounded)
  *   &theme=<family>-<mode>
  *   &pane=<px>                                     the width of the side pane the panel sits in (400, 720); absent: the page
+ *   &shell=<px>|stacked                            the REAL ferret side column (`.fy-ferret-side`, the shell's own markup and
+ *                                                  stylesheet) at that width, `stacked`: the column the narrow row puts under the chat,
+ *                                                  the full width of a 700 px row
  */
 import { createRoot } from 'react-dom/client';
 import { ContextPanel } from '../../../../app/features/context/context-panel.tsx';
@@ -58,8 +61,35 @@ const client = {
     answer(scene, init?.query?.scope ?? 'pack'),
 } as unknown as UsageClient;
 
+const shell = params.get('shell');
+const panel = <ContextPanel client={client} subject={scene === 'big' ? big.ferret : IDS.mara} now={() => NOW} />;
 const root = document.getElementById('root');
-if (root !== null)
+if (root !== null && shell !== null)
+  // The markup `ferret-workspace.tsx` and `PanelSlot` draw around a `ferret.side` panel, so the shell's own rules (the column's
+  // width and padding, the panel's scroll, the row's container query) act on the panel exactly as they do in the app.
+  createRoot(root).render(
+    <div
+      className="fy-ferret-frame flex min-h-0 min-w-0"
+      style={{
+        height: 900,
+        background: 'var(--bg)',
+        // A window of 768+ whose row is under 720 (the open drawer takes the rest) stacks the column under the chat.
+        ...(shell === 'stacked' ? { width: 700 } : { ['--fy-w-ferret-side' as string]: `${shell}px` }),
+      }}
+    >
+      <div className="fy-ferret-row flex min-h-0 min-w-0 flex-1">
+        <div className="min-w-0 flex-1" data-chat="" />
+        <aside aria-label="Ferret side panel" className="fy-ferret-side" data-ferret-side="">
+          <div className="fy-slot" data-slot="ferret.side">
+            <div className="fy-panel" data-panel="usage.context" data-phone-shown="">
+              {panel}
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>,
+  );
+else if (root !== null)
   createRoot(root).render(
     <main
       style={{
@@ -68,6 +98,6 @@ if (root !== null)
         background: 'var(--bg)',
       }}
     >
-      <ContextPanel client={client} subject={scene === 'big' ? big.ferret : IDS.mara} now={() => NOW} />
+      {panel}
     </main>,
   );

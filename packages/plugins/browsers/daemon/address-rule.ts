@@ -351,7 +351,16 @@ export function mapStrings<T>(value: T, mask: (text: string) => string, depth = 
   if (Array.isArray(value)) return value.map(each => mapStrings(each as unknown, mask, depth + 1)) as T;
   if (typeof value === 'object' && plainObject(value))
     return Object.fromEntries(
-      Object.entries(value).map(([key, each]) => [key, mapStrings(each, mask, depth + 1)]),
+      Object.entries(value).flatMap(([key, each]) => {
+        // A page's tab icon is a `data:` URL the wire schema holds to one exact shape, and the reason it has none is one of four
+        // exact words. A mask that changes either (a page can put any base64 text in its icon, a sealed value included, and a
+        // saved secret can equal a reason word) would turn it into something the schema refuses, and the app refuses the WHOLE
+        // status or answer over it. So an icon or reason the mask would change is left out: the page keeps its title and
+        // address, and loses only its picture (or the sentence about it).
+        if ((key === 'favicon' || key === 'faviconWhy') && typeof each === 'string')
+          return mask(each) === each ? [[key, each]] : [];
+        return [[key, mapStrings(each, mask, depth + 1)]];
+      }),
     ) as T;
   return WITHHELD_VALUE as T;
 }
