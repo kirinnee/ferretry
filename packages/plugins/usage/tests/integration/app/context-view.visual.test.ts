@@ -61,9 +61,14 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['light', 'dark'] as const;
-type Viewport = (typeof VIEWPORTS)[number];
 
-const open = async (scene: string, viewport: Viewport, theme: (typeof THEMES)[number], pane?: number) => {
+const open = async (
+  scene: string,
+  viewport: { readonly width: number; readonly height: number; readonly phone: boolean },
+  theme: (typeof THEMES)[number],
+  pane?: number,
+  shell?: string,
+) => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -76,7 +81,9 @@ const open = async (scene: string, viewport: Viewport, theme: (typeof THEMES)[nu
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   const tab = await context.newPage();
-  await tab.goto(`${origin}/?scene=${scene}&theme=studio-${theme}${pane === undefined ? '' : `&pane=${String(pane)}`}`);
+  await tab.goto(
+    `${origin}/?scene=${scene}&theme=studio-${theme}${pane === undefined ? '' : `&pane=${String(pane)}`}${shell === undefined ? '' : `&shell=${shell}`}`,
+  );
   await tab.waitForSelector('[data-context-panel] .ctx-kpis, [data-context-panel] .ctx-cap');
   return { context, tab };
 };
@@ -112,7 +119,7 @@ const shoot = async (tab: Page, viewport: string, theme: string, name: string): 
     fullPage: true,
     path: join(shotsDir, `${viewport}-${theme}-${name}.png`),
   });
-  if (name === 'pack-chart-data')
+  if (name === 'pack-chart-data' || name === 'big')
     await tab.locator('[data-context-chart]').screenshot({
       animations: 'disabled',
       path: join(shotsDir, `${viewport}-${theme}-${name}-detail.png`),
@@ -139,7 +146,68 @@ const labelOverlaps = async (tab: Page): Promise<string[]> =>
     return found;
   });
 
+/** A compaction line that runs through a label's box (its own line starts outside it): the text would be struck through. */
+const labelCrossings = async (tab: Page): Promise<string[]> =>
+  await tab.evaluate(() => {
+    const lines = [...document.querySelectorAll<SVGLineElement>('[data-context-chart] .cmp')].map(line =>
+      line.getBoundingClientRect(),
+    );
+    const found: string[] = [];
+    for (const label of document.querySelectorAll<SVGTextElement>('[data-compaction-label]')) {
+      const box = label.getBoundingClientRect();
+      for (const line of lines)
+        if (line.left > box.left + 0.5 && line.left < box.right - 0.5 && line.top < box.bottom && line.bottom > box.top)
+          found.push(`a compaction line runs through "${label.textContent ?? ''}"`);
+    }
+    return found;
+  });
+
+/** Runs in the page: what the REAL side column clips or scrolls sideways (the panel scrolls up and down only), as short sentences. */
+const paneProblems = async (tab: Page): Promise<string[]> =>
+  await tab.evaluate(() => {
+    const found: string[] = [];
+    const aside = document.querySelector<HTMLElement>('[data-ferret-side]');
+    const host = document.querySelector<HTMLElement>('.fy-panel[data-phone-shown]');
+    if (aside === null || host === null) return ['the real side column is not on the page'];
+    if (host.scrollWidth > host.clientWidth + 1)
+      found.push(`the panel scrolls sideways by ${String(host.scrollWidth - host.clientWidth)}px`);
+    const edge = aside.getBoundingClientRect();
+    for (const el of host.querySelectorAll<HTMLElement>('*')) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1 || getComputedStyle(el).display === 'none') continue;
+      if (el.closest('.ctx-scope') !== null) continue; // a row of chips scrolls inside itself, by design
+      if (rect.right > edge.right + 1 || rect.left < edge.left - 1)
+        found.push(`"${(el.textContent ?? '').trim().slice(0, 30)}" is outside the column`);
+    }
+    return found;
+  });
+
 describe('the Context view in a browser', () => {
+  // The REAL side column (`.fy-ferret-side`, the shell's own markup and rules) at its default 400, at the widest a person can drag
+  // it (720), and stacked full width under the chat when the row is too narrow for both (a 700 px row: 300 + 420 > 700).
+  for (const shell of ['400', '720', 'stacked'] as const)
+    for (const theme of THEMES)
+      it(`in the real side column (${shell}) nothing clips or scrolls sideways, and the chart labels stay legible (${theme})`, async () => {
+        const window = { width: 1_280, height: 900, phone: false } as const;
+        for (const scene of ['pack', 'big']) {
+          const { context, tab } = await open(scene, window, theme, undefined, shell);
+          try {
+            expect(await paneProblems(tab), `${scene} in the ${shell} column`).toEqual([]);
+            expect(await labelOverlaps(tab)).toEqual([]);
+            expect(await labelCrossings(tab)).toEqual([]);
+            const wide = await tab.evaluate(() => {
+              const cell = document.querySelector<HTMLElement>('[data-context-fixed] th.ctx-wide');
+              return cell !== null && getComputedStyle(cell).display !== 'none';
+            });
+            // The panel's own container decides: a 400 column is 368 px inside its padding, a 720 one 688 and a 700 row about 668 (wide from 640).
+            expect(wide, 'wide columns follow the column width').toBe(shell !== '400');
+            await shoot(tab, `shell${shell}`, theme, scene);
+          } finally {
+            await context.close();
+          }
+        }
+      });
+
   // The real side pane: the page is wide, the panel is 400 or 720 px, and its layout follows the PANEL (container queries).
   for (const pane of [400, 720] as const)
     for (const theme of THEMES)
@@ -163,6 +231,7 @@ describe('the Context view in a browser', () => {
           for (const part of ['Compared with your packs', 'Insights', 'Fixed load at start', 'Repeats', 'Sub-ferrets'])
             expect(text).toContain(part);
           expect(await labelOverlaps(tab)).toEqual([]);
+          expect(await labelCrossings(tab)).toEqual([]);
           await shoot(tab, `pane${String(pane)}`, theme, 'pack');
         } finally {
           await context.close();
@@ -274,6 +343,7 @@ describe('the Context view in a browser', () => {
         try {
           expect(await problems(tab)).toEqual([]);
           expect(await labelOverlaps(tab)).toEqual([]);
+          expect(await labelCrossings(tab)).toEqual([]);
           const scope = await tab.evaluate(() => ({
             buttons: [...document.querySelectorAll('[data-context-scope] > button')].map(b => b.textContent),
             picker: document.querySelectorAll('[data-context-pick] [role="combobox"]').length,
