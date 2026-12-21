@@ -59,6 +59,7 @@ import {
   registryItemReview,
   registryItemWarnings,
   registrySecretPlaceholders,
+  stillWaiting,
   installHarnessFacts,
   installHarnessOfKey,
   newDiffBudget,
@@ -87,6 +88,7 @@ import {
 } from '../project-mcp-document.ts';
 import { type EditedHashes, editedView, editedWords, hasEdits, NO_EDITS, sameEdits } from './edited.ts';
 import { conservativeChanges } from './conservative-changes.ts';
+import { safetySignals } from './safety.ts';
 import {
   mcpAsInstalled,
   setupOfProjectEntry,
@@ -354,7 +356,7 @@ export class RegistryInstallService {
     const manifest = await verifySignedRegistryManifest(this.deps.crypto, request.signedManifest);
     if (!manifest.ok) return refuse('registry_signature_invalid', manifest.reason);
     // 2. The item is exactly the version, kind, name and bytes the manifest lists, or one the signed list offers.
-    const digest = await this.#verifiedDigest(request, manifest.value);
+    const { digest, publishedAt } = await this.#verifiedDigest(request, manifest.value);
     const provenance: RegistryProvenance = {
       source: 'registry',
       publisher: manifest.value.publisher,
@@ -367,7 +369,16 @@ export class RegistryInstallService {
       version: item.itemVersion,
       digest,
     };
-    return await this.#preparePreview(scope, request, caller, item, provenance, manifest.value.revision, publicDoor);
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      item,
+      provenance,
+      manifest.value.revision,
+      publicDoor,
+      publishedAt,
+    );
   }
 
   /** Fetches a public locator through the daemon's guarded reader, then uses the ordinary review and transaction. */
@@ -392,7 +403,16 @@ export class RegistryInstallService {
         caller,
         { fetchedFrom: read.fetchedFrom, ...(read.queryOmitted === true ? { queryOmitted: true } : {}) },
       );
-    return await this.#preparePreview(scope, request, caller, read.item, read.provenance, 0, { review: read.review });
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      read.item,
+      read.provenance,
+      0,
+      { review: read.review },
+      read.publishedAt,
+    );
   }
 
   async openPublic(locator: RegistryPublicLocator): Promise<RegistryPublicOpened> {
@@ -415,9 +435,17 @@ export class RegistryInstallService {
     caller: RegistryCaller,
   ): Promise<RegistryInstallPreview> {
     const held = this.#openedLinks.get(request.openedId, caller.id);
-    return await this.#preparePreview(scope, request, caller, held.bundle.item, held.provenance, 0, {
-      expiresAt: held.expiresAt,
-    });
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      held.bundle.item,
+      held.provenance,
+      0,
+      { expiresAt: held.expiresAt },
+      // The publisher's own machine signed when it issued this copy: the nearest thing a link has to a publish date.
+      held.bundle.signedLink.link.issuedAt,
+    );
   }
 
   async #preparePreview(
@@ -433,6 +461,7 @@ export class RegistryInstallService {
       readonly queryOmitted?: true;
       readonly expiresAt?: number;
     },
+    publishedAt?: string,
   ): Promise<RegistryInstallPreview> {
     const fetched = publicDoor?.fetchedFrom === undefined ? undefined : sourceAddress(publicDoor.fetchedFrom);
     const queryOmitted =
@@ -477,6 +506,13 @@ export class RegistryInstallService {
       parts?.parts.some(part => part.view.trustedSourceOnly === true)
     )
       refuse('registry_not_installable', 'This part requires a trusted source; install it from a registry you joined.');
+    const signals = safetySignals({
+      provenance,
+      itemKind: item.kind,
+      installed: state.installs,
+      publishedAt,
+      now: this.deps.now(),
+    });
     const placeholders = [
       ...new Set([
         ...registrySecretPlaceholders(item),
@@ -499,6 +535,7 @@ export class RegistryInstallService {
         provenance,
         revision,
         ...(publicDoor === undefined ? {} : { publicDoor: true }),
+        ...(signals.waitsUntil === undefined ? {} : { waitsUntil: signals.waitsUntil }),
         ...(mcpUse === undefined ? {} : { mcpUse }),
         target,
         allowOlder,
@@ -517,6 +554,8 @@ export class RegistryInstallService {
       ...(mcpUse === undefined ? {} : { mcpUse }),
       target,
       destination: resolved.destination.words,
+      ...(signals.publishedAt === undefined ? {} : { publishedAt: signals.publishedAt }),
+      ...(signals.waitsUntil === undefined ? {} : { waitsUntil: signals.waitsUntil }),
       review: [
         ...(publicDoor?.review ?? registryItemReview(item)),
         ...(fetched === undefined ? [] : [{ label: 'Fetched from', text: fetched.url, document: false }]),
@@ -540,6 +579,7 @@ export class RegistryInstallService {
               },
             ]),
         ...registryItemWarnings(item),
+        ...signals.warnings,
         ...(parts?.parts.flatMap(part => part.view.warnings) ?? []),
       ],
       ...(replaces === undefined
@@ -594,6 +634,11 @@ export class RegistryInstallService {
           'That preview ran out of time. Preview the item again and look it over.',
         );
       const held = lookup.preview;
+      if (stillWaiting(held.waitsUntil, this.deps.now()) && request.installBeforeWait !== true)
+        return refuse(
+          'registry_waiting',
+          'This public item is under 3 days old, so it waits. Nothing was installed. Choose "Install now anyway" to install it before then.',
+        );
       if (held.target.scope !== scope)
         return refuse(
           'registry_preview_unknown',
@@ -710,12 +755,15 @@ export class RegistryInstallService {
    * the list is for this registry at this revision, and the item is exactly a version it offers — a retired
    * version is not on the list, so it is refused here.
    */
-  async #verifiedDigest(request: RegistryInstallPreviewRequest, manifest: SharedRegistryManifest): Promise<string> {
+  async #verifiedDigest(
+    request: RegistryInstallPreviewRequest,
+    manifest: SharedRegistryManifest,
+  ): Promise<{ readonly digest: string; readonly publishedAt: string }> {
     const { item } = request;
     const current = manifest.items.find(candidate => candidate.itemId === item.itemId);
     if (current === undefined || current.version === item.itemVersion) {
       const line = await verifyRegistryItem(this.deps.crypto, manifest, item);
-      return line.ok ? line.value.digest : refuse('registry_item_mismatch', line.reason);
+      return line.ok ? line.value : refuse('registry_item_mismatch', line.reason);
     }
     if (request.signedVersions === undefined)
       return refuse(
@@ -729,7 +777,7 @@ export class RegistryInstallService {
       request.signedVersions,
       item,
     );
-    if (offered.ok) return offered.value.digest;
+    if (offered.ok) return offered.value;
     return refuse(
       offered.refusal === 'signature_invalid' ? 'registry_signature_invalid' : 'registry_item_mismatch',
       offered.reason,

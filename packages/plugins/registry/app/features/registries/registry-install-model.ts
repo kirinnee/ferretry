@@ -321,6 +321,8 @@ const INSTALL_REFUSALS: Readonly<Record<string, string>> = {
     'Something is already where this would go, and this install did not put it there. Or it was edited here since. Nothing was changed.',
   registry_install_edited: 'This install was edited here, so it was not updated.',
   registry_install_unknown: 'That install is already gone.',
+  registry_waiting:
+    'This public item is under 3 days old, so it waits. Nothing was installed. Choose Install now anyway to install it sooner.',
   grant_step_up_required:
     'Nothing was installed: the passkey wasn’t confirmed. Press Install and confirm again. Each install needs its own passkey.',
 };
