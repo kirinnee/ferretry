@@ -57,6 +57,12 @@ async function makeIdentity(): Promise<DaemonIdentity> {
   );
 }
 
+/** What a person asks a target to open: an import for these names from that source machine. */
+const openBody = (source: DaemonIdentity | undefined, names: readonly string[] = ['API_KEY']) => ({
+  sourceDaemonId: source?.daemonId ?? `fy_daemon_${'S'.repeat(43)}`,
+  names,
+});
+
 function subsystem(
   documents = new MemorySecretDocuments(),
   identityKey?: DaemonIdentity,
@@ -681,6 +687,136 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
 
     should([missing.status, missing.code]).eql([404, 'unknown_secret']);
     should([sameMachine.status, sameMachine.code]).eql([400, 'same_machine']);
+  });
+});
+
+describe('one offer is for one source and one selection, and seals once (the whole offer is signed)', () => {
+  /** Three machines: the source the offer names, another that holds the same keys, and the target that opens it. */
+  async function machines() {
+    const [sourceIdentity, otherIdentity, targetIdentity] = await Promise.all([
+      makeIdentity(),
+      makeIdentity(),
+      makeIdentity(),
+    ]);
+    const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
+    const other = subsystem(new MemorySecretDocuments(), otherIdentity);
+    const target = subsystem(new MemorySecretDocuments(), targetIdentity);
+    for (const machine of [source, other]) {
+      await machine.directory.put('API_KEY', TOKEN);
+      await machine.directory.put('DB_PASSWORD', 'fake-value-db-password');
+    }
+    const open = async (names: readonly string[]) => {
+      const opened = await target.handlers['POST /v1/secrets/imports'](
+        call(ownerStanding(), openBody(sourceIdentity, names)),
+      );
+      return JSON.parse(opened.body) as Record<string, unknown> & { readonly importId: string };
+    };
+    const seal = (machine: typeof source, offer: { readonly importId: string }, names: readonly string[]) =>
+      machine.handlers['POST /v1/secrets/exports/:importId'](
+        call(ownerStanding(), { offer, names }, { importId: offer.importId }),
+      );
+    return { source, other, target, open, seal, sourceIdentity };
+  }
+
+  it('answers the offer with the source, the scope and the names it was opened for', async () => {
+    const { open, sourceIdentity } = await machines();
+
+    const offer = await open(['API_KEY', 'DB_PASSWORD']);
+
+    should(offer).containEql({ sourceDaemonId: sourceIdentity.daemonId, scope: 'machine' });
+    should(offer.names).deepEqual(['API_KEY', 'DB_PASSWORD']);
+  });
+
+  it('refuses an offer signed for selection A when it is presented for selection B, and when A is edited into B', async () => {
+    // Arrange — the offer is for API_KEY alone; the source holds DB_PASSWORD too
+    const { source, open, seal } = await machines();
+    const offer = await open(['API_KEY']);
+
+    // Act
+    const other = await refusal(seal(source, offer, ['DB_PASSWORD']));
+    const wider = await refusal(seal(source, offer, ['API_KEY', 'DB_PASSWORD']));
+    const edited = await refusal(seal(source, { ...offer, names: ['DB_PASSWORD'] }, ['DB_PASSWORD']));
+
+    // Assert — each is refused as an offer that is not the target's word, and none consumed the offer
+    for (const error of [other, wider, edited]) should([error.status, error.code]).eql([400, 'offer_invalid']);
+    const sealed = await seal(source, offer, ['API_KEY']);
+    should(sealed.status).equal(200);
+    should((JSON.parse(sealed.body) as { names: string[] }).names).deepEqual(['API_KEY']);
+  });
+
+  it('refuses an offer opened for one source when another machine is asked to seal it, and when the source is edited', async () => {
+    // Arrange — the offer names the source machine; another machine holds the very same keys
+    const { source, other, open, seal } = await machines();
+    const offer = await open(['API_KEY']);
+
+    // Act
+    const elsewhere = await refusal(seal(other, offer, ['API_KEY']));
+    const retargeted = await refusal(
+      seal(other, { ...offer, sourceDaemonId: (await makeIdentity()).daemonId }, ['API_KEY']),
+    );
+
+    // Assert — and the machine it names still seals it
+    for (const error of [elsewhere, retargeted]) should([error.status, error.code]).eql([400, 'offer_invalid']);
+    should(other.seals()).equal(2);
+    should((await seal(source, offer, ['API_KEY'])).status).equal(200);
+  });
+
+  it('refuses a second seal of the same offer, even for the same selection, and seals no second bundle', async () => {
+    // Arrange
+    const { source, open, seal } = await machines();
+    const offer = await open(['API_KEY']);
+    const first = await seal(source, offer, ['API_KEY']);
+
+    // Act
+    const again = await refusal(seal(source, offer, ['API_KEY']));
+
+    // Assert
+    should(first.status).equal(200);
+    should([again.status, again.code]).eql([409, 'import_spent']);
+    should(again.message).not.containEql('bundle');
+  });
+
+  it('seals once when two requests race on one offer', async () => {
+    // Arrange
+    const { source, open, seal } = await machines();
+    const offer = await open(['API_KEY']);
+
+    // Act
+    const answers = await Promise.allSettled([seal(source, offer, ['API_KEY']), seal(source, offer, ['API_KEY'])]);
+
+    // Assert — one bundle, one refusal
+    should(answers.filter(answer => answer.status === 'fulfilled')).have.length(1);
+    const refused = answers.find(answer => answer.status === 'rejected') as PromiseRejectedResult;
+    should((refused.reason as ApiError).code).equal('import_spent');
+  });
+
+  it('refuses an open that names no source or no names, extra fields, or this very machine as the source', async () => {
+    const { target } = await machines();
+    const ids = await makeIdentity();
+    const bad: readonly unknown[] = [
+      undefined,
+      {},
+      { names: ['API_KEY'] },
+      { sourceDaemonId: ids.daemonId },
+      { sourceDaemonId: ids.daemonId, names: [] },
+      { sourceDaemonId: ids.daemonId, names: ['API_KEY'], scope: 'ferret' },
+    ];
+
+    for (const body of bad) {
+      const error = await refusal(target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), body)));
+      should(error.status).equal(400);
+    }
+  });
+
+  it('refuses an open that names this machine as the source: a machine cannot copy secrets to itself', async () => {
+    const identity = await makeIdentity();
+    const machine = subsystem(new MemorySecretDocuments(), identity);
+
+    const error = await refusal(
+      machine.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(identity))),
+    );
+
+    should([error.status, error.code]).eql([400, 'same_machine']);
   });
 });
 
