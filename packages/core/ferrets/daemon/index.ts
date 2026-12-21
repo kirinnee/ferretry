@@ -31,6 +31,7 @@ import {
   FerretStarted,
   FerretFiles,
   type FerretIngestEvidence,
+  type OutdatedReason,
   type FerretRecord,
   type FerretState,
   FerretsChanged,

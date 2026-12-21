@@ -339,7 +339,6 @@ export const LaunchInstructionSectionIdSchema = z.enum([
   'turn-file',
   'reaching-owner',
 ]);
-export type LaunchInstructionSectionId = z.infer<typeof LaunchInstructionSectionIdSchema>;
 
 /**
  * One appended section, by name and size. The text itself is never carried — only a short fingerprint of it
