@@ -11,3 +11,15 @@ export const check = (name: string, status: CiStatus, more: Partial<CiCheckTimin
   runMs: 0,
   ...more,
 });
+
+const T0 = Date.parse('2026-12-21T00:00:00.000Z');
+
+/** GitHub's text for the instant `ms` after the start of the test's day. */
+export const at = (ms: number): string => new Date(T0 + ms).toISOString();
+
+/**
+ * A check that passed and ended `ms` into the day: the GitHub time a read says it is at least (the Warden reads no other clock),
+ * so a check that started at `at(0)` has been running `ms`.
+ */
+export const clock = (ms: number): CiCheckTiming =>
+  check('clock', 'passed', { jobId: 999, createdAt: at(0), start: at(0), end: at(ms), runMs: ms });

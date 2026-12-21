@@ -9,7 +9,7 @@ import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 import { PROJECT } from '../support/board.ts';
-import { check } from '../support/ci.ts';
+import { at, check, clock } from '../support/ci.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
 /**
@@ -23,10 +23,10 @@ const START = '2026-12-21T20:00:00.000Z';
 const SHA = 'a'.repeat(40);
 
 const passes = [1, 2, 3, 4, 5].map(job =>
-  check('integration', 'passed', { runMs: 10 * MIN, jobId: job, end: '2026-12-21T19:00:00.000Z' }),
+  check('integration', 'passed', { runMs: 10 * MIN, jobId: job, end: at(10 * MIN) }),
 );
-const hung = check('integration', 'running', { runMs: 25 * MIN, jobId: 9 });
-const queued = check('integration', 'queued', { queuedMs: 20 * MIN, jobId: 9 });
+const hung = check('integration', 'running', { createdAt: at(0), start: at(0), live: true, jobId: 9 });
+const queued = check('integration', 'queued', { createdAt: at(0), jobId: 9 });
 const quick = passes.map(each => ({ ...each, queuedMs: 5_000 }));
 
 const link = (number: number) => ({
@@ -42,6 +42,8 @@ interface Options {
   readonly prs?: readonly number[];
   readonly top?: boolean;
   readonly pulls?: boolean;
+  /** After this many reads of the base branch it answers green (a fix landed meanwhile). */
+  readonly baseGreenAfter?: number;
   /** The lead's screen is one a person holds. */
   readonly held?: boolean;
 }
@@ -62,6 +64,17 @@ function world(options: Options) {
   const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
   const { asks } = wardenAsks();
   const ci = fakeCiRuns(options.answers);
+  let baseReads = 0;
+  const ciPort = {
+    ciRuns: async (...args: Parameters<typeof ci.port.ciRuns>) => {
+      const answer = await ci.port.ciRuns(...args);
+      if (!('branch' in args[2])) return answer;
+      baseReads += 1;
+      return options.baseGreenAfter !== undefined && baseReads > options.baseGreenAfter
+        ? { kind: 'read' as const, sha: 'b'.repeat(40), checks: [check('unit', 'passed')] }
+        : answer;
+    },
+  };
   const board = {
     cardsPage: async () => ({
       cards: [
@@ -86,7 +99,7 @@ function world(options: Options) {
       asks,
       usage: () => undefined,
       board: () => board as never,
-      ...(options.pulls === false ? {} : { pulls: () => ci.port as never }),
+      ...(options.pulls === false ? {} : { pulls: () => ciPort as never }),
       runtimes: () => fakeRuntimes(),
       terminals: () => fakeTerminals([], {}),
       monotonicMs: () => fake.kernel.clock.nowMs(),
@@ -120,7 +133,7 @@ const notices = async (w: ReturnType<typeof world>, ferret: string) =>
   (await w.typedTo(ferret)).filter(text => text.includes('Warden notice'));
 
 describe('a check that hung', () => {
-  const answers: FakeCiAnswer[] = [{ target: { pr: 7 }, answer: read([...passes, hung]) }];
+  const answers: FakeCiAnswer[] = [{ target: { pr: 7 }, answer: read([...passes, hung, clock(25 * MIN)]) }];
 
   it('should be told to the lead once, across a restart, and never to the ferret or the owner', async () => {
     // Arrange
@@ -134,7 +147,8 @@ describe('a check that hung', () => {
     // Assert
     const told = await notices(w, 'boss');
     should(told).have.length(1);
-    should(told[0]).containEql('The check "integration" on https://github.com/o/r/pull/7');
+    should(told[0]).containEql('A check on https://github.com/o/r/pull/7');
+    should(told[0]).containEql('From GitHub: check "integration"');
     should(told[0]).containEql('twice its usual 10 min');
     should(await notices(w, 'worker')).eql([]);
     should(await w.owner()).eql([]);
@@ -171,7 +185,7 @@ describe('a check that hung', () => {
 
 describe('a check that waits in a queue', () => {
   it('should be left alone: no nudge to the ferret, no word to the lead, nothing for the owner', async () => {
-    const w = world({ answers: [{ target: { pr: 7 }, answer: read([...quick, queued]) }] });
+    const w = world({ answers: [{ target: { pr: 7 }, answer: read([...quick, queued, clock(20 * MIN)]) }] });
 
     await w.pass(40 * 60);
 
@@ -183,7 +197,7 @@ describe('a check that waits in a queue', () => {
 });
 
 describe('a broken base', () => {
-  const failing = [check('unit', 'failed')];
+  const failing = [check('unit', 'failed', { end: at(5 * MIN) })];
   const prs = [7, 8, 9, 10, 11];
   const answers: FakeCiAnswer[] = [
     ...prs.map(pr => ({ target: { pr }, answer: read(failing) })),
@@ -199,8 +213,17 @@ describe('a broken base', () => {
 
     const told = await notices(w, 'boss');
     should(told).have.length(1);
-    should(told[0]).containEql('The base is broken by the check "unit"');
-    should(told[0]).containEql('fails on 5 open pull requests of o/r and on their base main');
+    should(told[0]).containEql('The base of o/r looks broken by a failing check since');
+    should(told[0]).containEql('From GitHub: check "unit" on base "main"');
+    should(await w.owner()).eql([]);
+  });
+
+  it('should be dropped, and told to no one, when the base is green again by the time it would be delivered', async () => {
+    const w = world({ answers, prs, baseGreenAfter: 1 });
+
+    await w.pass(40 * 60);
+
+    should(await notices(w, 'boss')).eql([]);
     should(await w.owner()).eql([]);
   });
 });

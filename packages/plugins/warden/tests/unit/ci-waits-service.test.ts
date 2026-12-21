@@ -6,7 +6,7 @@ import { CI_MAX_PULLS, WardenCiWaits, type CiPull, type CiWaitsPorts } from '../
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
-import { check } from '../support/ci.ts';
+import { at, check, clock } from '../support/ci.ts';
 
 const MIN = 60_000;
 const SHA = 'a'.repeat(40);
@@ -33,11 +33,12 @@ const view = (
   };
 };
 
-const samples = (...runs: number[]): readonly Sample[] => runs.map((run, i) => ({ id: `${i}.1`, run, queued: run }));
+const samples = (...runs: number[]): readonly Sample[] =>
+  runs.map((run, i) => ({ id: `${i}.1`, run, queued: run, ended: i * 1000 }));
 /** Five good integration runs of ten minutes and a quarter-minute queue. */
 const USUAL = { 'h|o/r|integration': samples(10 * MIN, 10 * MIN, 10 * MIN, 10 * MIN, 10 * MIN) };
 const QUEUE = {
-  'h|o/r|integration': [1, 2, 3, 4, 5].map(i => ({ id: `${i}.1`, run: 10 * MIN, queued: 15_000 })),
+  'h|o/r|integration': [1, 2, 3, 4, 5].map(i => ({ id: `${i}.1`, run: 10 * MIN, queued: 15_000, ended: i * 1000 })),
 };
 
 const pull = (number: number, holder: string, more: Partial<CiPull> = {}): CiPull => ({
@@ -107,7 +108,9 @@ function world(options: Options = {}) {
   };
 }
 
-const HUNG = { 'pr:7': read([check('integration', 'running', { runMs: 20 * MIN })]) };
+const running = (more: Partial<CiCheckTiming> = {}) =>
+  check('integration', 'running', { createdAt: at(0), start: at(0), live: true, ...more });
+const HUNG = { 'pr:7': read([running(), clock(25 * MIN)]) };
 
 describe('a check that hung', () => {
   it('should tell the lead of the ferret holding the pull request at twice its usual time', async () => {
@@ -124,7 +127,7 @@ describe('a check that hung', () => {
       causeKey: `hung|o/r#7|${SHA}|integration`,
       cause: {
         kind: 'ci_wait',
-        why: { code: 'hung', check: 'integration', pr: 'https://github.com/o/r/pull/7', runMin: 20, usualMin: 10 },
+        why: { code: 'hung', check: 'integration', pr: 'https://github.com/o/r/pull/7', runMin: 25, usualMin: 10 },
       },
     });
     should(w.types()).eql(['fleet.warden_ci_told']);
@@ -133,7 +136,7 @@ describe('a check that hung', () => {
   it('should not tell a check one minute short of twice its usual time, or one with too few past runs', async () => {
     const early = world({
       memory: encodeCiMemory({ history: USUAL, told: [] }),
-      reads: { 'pr:7': read([check('integration', 'running', { runMs: 20 * MIN - 1 })]) },
+      reads: { 'pr:7': read([running(), clock(20 * MIN - 1)]) },
     });
     const green = world({ reads: HUNG });
 
@@ -162,7 +165,7 @@ describe('a check that hung', () => {
     await w.look();
     const other = world({
       memory: w.stored(),
-      reads: { 'pr:7': read([check('integration', 'running', { runMs: 25 * MIN })], 'c'.repeat(40)) },
+      reads: { 'pr:7': read([running(), clock(25 * MIN)], 'c'.repeat(40)) },
     });
 
     await other.look();
@@ -177,7 +180,7 @@ describe('a check that hung', () => {
     await first.look();
     const done = world({
       memory: first.stored(),
-      reads: { 'pr:7': read([check('integration', 'running', { runMs: MIN })]) },
+      reads: { 'pr:7': read([running(), clock(MIN)]) },
     });
     await done.look();
     const again = world({ memory: done.stored(), reads: HUNG });
@@ -238,7 +241,7 @@ describe('a check that hung', () => {
 });
 
 describe('a check that waits in a queue', () => {
-  const queued = { 'pr:7': read([check('integration', 'queued', { queuedMs: 20 * MIN })]) };
+  const queued = { 'pr:7': read([check('integration', 'queued', { createdAt: at(0) }), clock(20 * MIN)]) };
 
   it('should not nudge: the wait is noted, once, and nobody is told', async () => {
     const w = world({ memory: encodeCiMemory({ history: QUEUE, told: [] }), reads: queued });
@@ -254,7 +257,7 @@ describe('a check that waits in a queue', () => {
   it('should say nothing for a queue inside its usual wait or for a check with no past runs', async () => {
     const quick = world({
       memory: encodeCiMemory({ history: QUEUE, told: [] }),
-      reads: { 'pr:7': read([check('integration', 'queued', { queuedMs: 10_000 })]) },
+      reads: { 'pr:7': read([check('integration', 'queued', { createdAt: at(0) }), clock(10_000)]) },
     });
     const fresh = world({ reads: queued });
 
@@ -286,7 +289,7 @@ describe('a broken base', () => {
     const w = world({
       fleet,
       pulls,
-      reads: reads(read([check('unit', 'failed', { runId: 2 }), check('lint', 'passed')], BASE_SHA)),
+      reads: reads(read([check('unit', 'failed', { runId: 2, end: at(5 * MIN) }), check('lint', 'passed')], BASE_SHA)),
     });
 
     // Act
@@ -298,9 +301,10 @@ describe('a broken base', () => {
     should(w.told[0]?.sessionId).equal('lead');
     should(w.told[0]?.cause).eql({
       kind: 'ci_wait',
-      why: { code: 'base_broken', check: 'unit', repo: 'o/r', base: 'main', prs: 5 },
+      why: { code: 'base_broken', check: 'unit', repo: 'o/r', base: 'main', since: at(5 * MIN) },
     });
-    should(w.stored().told).eql(['base|o/r|main|unit|top']);
+    should(w.told[0]?.still).eql({ project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', check: 'unit' });
+    should(w.stored().told).eql([`base|o/r|main|${BASE_SHA}|unit`]);
   });
 
   it('should tell nobody when the base itself is green, or when fewer than three pull requests fail', async () => {
@@ -388,22 +392,6 @@ describe('a broken base', () => {
     should(fixed.stored().told).eql([]);
   });
 
-  it('should tell each top lead once when the pull requests belong to two lines', async () => {
-    const two = [view('top-a'), view('top-b'), view('a1', { parent: 'top-a' }), view('b1', { parent: 'top-b' })];
-    const w = world({
-      fleet: two,
-      pulls: [pull(7, 'a1'), pull(8, 'b1'), pull(9, 'a1'), pull(10, 'b1')],
-      reads: {
-        ...Object.fromEntries([7, 8, 9, 10].map(n => [`pr:${n}`, failing('unit')])),
-        'branch:main': read([check('unit', 'failed')], BASE_SHA),
-      },
-    });
-
-    await w.look();
-
-    should(w.told.map(each => each.sessionId).sort()).eql(['a1', 'b1']);
-  });
-
   it('should say a base with no lead above its pull requests in Activity once, and tell no one', async () => {
     const w = world({
       fleet: [view('x1'), view('x2'), view('x3')],
@@ -419,6 +407,108 @@ describe('a broken base', () => {
 
     should(w.told).eql([]);
     should(w.types()).eql(['fleet.warden_ci_no_lead']);
+  });
+
+  it('should key the episode by the base head and the check, never by a pull request: the same words after the pull requests change', async () => {
+    const first = world({ fleet, pulls, reads: reads(read([check('unit', 'failed')], BASE_SHA)) });
+    await first.look();
+    const other = world({
+      fleet,
+      pulls: [...pulls.slice(1), pull(12, 'builder-a')],
+      memory: first.stored(),
+      reads: { ...reads(read([check('unit', 'failed')], BASE_SHA)), 'pr:12': failing('unit', 'lint') },
+    });
+
+    await other.look();
+
+    should(first.told).have.length(1);
+    should(other.told).eql([]);
+    should(first.stored().told).eql([`base|o/r|main|${BASE_SHA}|unit`]);
+  });
+
+  it('should speak through the lowest id under the top lead, whichever pull requests there are', async () => {
+    const lines = [
+      view('top'),
+      view('zed', { parent: 'top' }),
+      view('amy', { parent: 'top' }),
+      view('builder-a', { parent: 'zed' }),
+    ];
+    const w = world({
+      fleet: lines,
+      pulls: pulls.map(each => ({ ...each, holder: 'builder-a' })),
+      reads: reads(read([check('unit', 'failed')], BASE_SHA)),
+    });
+
+    await w.look();
+
+    should(w.told.map(each => each.sessionId)).eql(['amy']);
+  });
+
+  it('should tell the first top lead only, once, when the pull requests are under two', async () => {
+    const two = [view('top-b'), view('top-a'), view('a1', { parent: 'top-a' }), view('b1', { parent: 'top-b' })];
+    const w = world({
+      fleet: two,
+      pulls: [pull(7, 'b1'), pull(8, 'a1'), pull(9, 'b1'), pull(10, 'a1')],
+      reads: {
+        ...Object.fromEntries([7, 8, 9, 10].map(n => [`pr:${n}`, failing('unit')])),
+        'branch:main': read([check('unit', 'failed')], BASE_SHA),
+      },
+    });
+
+    await w.look();
+    await w.look();
+
+    should(w.told.map(each => each.sessionId)).eql(['a1']);
+  });
+
+  it('should end an episode only on a complete read of the base that is green, never on one that did not answer', async () => {
+    const broken = world({ fleet, pulls, reads: reads(read([check('unit', 'failed')], BASE_SHA)) });
+    await broken.look();
+    const key = `base|o/r|main|${BASE_SHA}|unit`;
+    const quiet = Object.fromEntries(five.map(n => [`pr:${n}`, read([check('lint', 'passed')])]));
+    const silent = world({ fleet, pulls, memory: broken.stored(), reads: { ...quiet, 'branch:main': UNKNOWN } });
+    await silent.look();
+    const stillRed = world({
+      fleet,
+      pulls,
+      memory: silent.stored(),
+      reads: { ...quiet, 'branch:main': read([check('unit', 'failed')], BASE_SHA) },
+    });
+    await stillRed.look();
+    const moved = world({
+      fleet,
+      pulls,
+      memory: stillRed.stored(),
+      reads: { ...quiet, 'branch:main': read([check('unit', 'failed')], 'c'.repeat(40)) },
+    });
+    await moved.look();
+    const green = world({
+      fleet,
+      pulls,
+      memory: broken.stored(),
+      reads: { ...quiet, 'branch:main': read([check('unit', 'passed')], BASE_SHA) },
+    });
+    await green.look();
+
+    should(silent.stored().told).eql([key]);
+    should(stillRed.stored().told).eql([key]);
+    should(moved.stored().told).eql([]);
+    should(green.stored().told).eql([]);
+    should(green.told).eql([]);
+  });
+
+  it('should keep the episode of a base whose pull requests are not read this look', async () => {
+    const key = `base|o/r|elsewhere|${BASE_SHA}|unit`;
+    const w = world({
+      fleet,
+      pulls,
+      memory: encodeCiMemory({ history: {}, told: [key] }),
+      reads: reads(read([check('unit', 'passed')], BASE_SHA)),
+    });
+
+    await w.look();
+
+    should(w.stored().told).eql([key]);
   });
 
   it('should try again when the telling was not recorded', async () => {
@@ -490,11 +580,12 @@ describe('what is not read is not judged', () => {
   });
 
   it('should learn what a good run takes from the passes it reads, and judge a hang only once it knows', async () => {
-    const pass = (n: number) =>
-      check('integration', 'passed', { runMs: 10 * MIN, jobId: n, end: '2026-12-21T00:10:00.000Z' });
-    const running = check('integration', 'running', { runMs: 30 * MIN, jobId: 6 });
-    const four = world({ reads: { 'pr:7': read([pass(1), pass(2), pass(3), pass(4), running]) } });
-    const five = world({ reads: { 'pr:7': read([pass(1), pass(2), pass(3), pass(4), pass(5), running]) } });
+    const pass = (n: number) => check('integration', 'passed', { runMs: 10 * MIN, jobId: n, end: at(10 * MIN) });
+    const hung = running({ jobId: 6 });
+    const four = world({ reads: { 'pr:7': read([pass(1), pass(2), pass(3), pass(4), hung, clock(30 * MIN)]) } });
+    const five = world({
+      reads: { 'pr:7': read([pass(1), pass(2), pass(3), pass(4), pass(5), hung, clock(30 * MIN)]) },
+    });
 
     await four.look();
     await five.look();

@@ -64,6 +64,7 @@ interface LeadPayload {
   readonly from?: string;
   readonly status?: string;
   readonly diedAt?: string;
+  readonly still?: LeadStill;
 }
 
 /** The durable delivery attempt/receipt for an incident. */
@@ -102,7 +103,8 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
         field => typeof p[field] === 'string',
       ) &&
       typeof p.unresolved === 'boolean' &&
-      (p.from === undefined || typeof p.from === 'string')
+      (p.from === undefined || typeof p.from === 'string') &&
+      (p.still === undefined || isStill(p.still))
         ? (p as unknown as LeadPayload)
         : undefined;
     memory[key] = {
@@ -133,6 +135,23 @@ export function pruneLeadTold(memory: LeadToldMemory, nowMs: number): LeadToldMe
   );
 }
 
+/** What must still be true at the moment a report is delivered: a check failing on a base, read again then. Else the report is dropped. */
+export interface LeadStill {
+  readonly project: string;
+  readonly repo: { readonly owner: string; readonly name: string };
+  readonly base: string;
+  readonly check: string;
+}
+
+const isStill = (value: unknown): value is LeadStill =>
+  isRecord(value) &&
+  typeof value.project === 'string' &&
+  isRecord(value.repo) &&
+  typeof value.repo.owner === 'string' &&
+  typeof value.repo.name === 'string' &&
+  typeof value.base === 'string' &&
+  typeof value.check === 'string';
+
 /** What a service asks the teller to say. */
 export interface LeadRequest {
   readonly sessionId: string;
@@ -145,6 +164,8 @@ export interface LeadRequest {
   readonly ownerItem?: string;
   /** A committed answer replaces the earlier proposal, including a pending or handoff report. */
   readonly supersedesOwnerItem?: string;
+  /** Checked at delivery, every attempt: not true (or not readable) then, the report is dropped and never sent. */
+  readonly still?: LeadStill;
 }
 
 /** The quiet notice the owner gets when no ferret leads this one. */
@@ -160,6 +181,8 @@ export interface WardenLeadTellerPorts {
   fleet(): Promise<readonly WardenSessionView[]>;
   /** Store through Mailbox’s passive live-lead route using the incident’s id. Only a confirmed inbox receipt succeeds. */
   nudge(lead: string, message: string, sendId?: string): Promise<void>;
+  /** Whether `still` holds right now. Absent, failing or false: a report that carries one is dropped. */
+  stillTrue?(still: LeadStill): Promise<boolean>;
   /** Whether the lead has read a notice stored under `sendId`. Absent or failing counts as unknown: nothing falls back. */
   passiveRead?(lead: string, sendId: string): Promise<'read' | 'unread' | 'absent'>;
   /** Vault masking at the notification boundary. A failure sends and stores nothing unmasked. */
@@ -324,6 +347,7 @@ export class WardenLeadTeller {
         why: await this.ports.mask(notice.why),
         sourceRef: `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey).slice(0, 40)}`,
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
+        ...(request.still === undefined ? {} : { still: request.still }),
         anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
@@ -513,6 +537,15 @@ export class WardenLeadTeller {
     const attempts = attempt === undefined ? {} : { tries: attempt, last: at };
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
     if (lead !== undefined) {
+      // A report that says something about the world is true when it is sent, or it is never sent: read again, not at the sweep that wrote it.
+      if (payload.still !== undefined && !(await this.ports.stillTrue?.(payload.still).catch(() => false))) {
+        this.ports.journal.record('fleet.warden_lead_dropped', {
+          sessionId: payload.sessionId,
+          anomalyKind: payload.anomalyKind,
+        });
+        await remember({ at, to: 'unsent', payload: { ...payload, unresolved: false } });
+        return 'unsent';
+      }
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);

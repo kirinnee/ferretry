@@ -144,7 +144,8 @@ type CiWaitWhy =
       readonly check: string;
       readonly repo: string;
       readonly base: string;
-      readonly prs: number;
+      /** When GitHub says the check failed on the base (an instant). */
+      readonly since: string;
     };
 
 /** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
@@ -182,6 +183,8 @@ export interface LeadReport {
   readonly ferret: LeadFerret;
   readonly happened: string;
   readonly why: string;
+  /** Words that came from GitHub (a check's or a branch's name): quoted on a line of their own, never part of the Warden's sentences. */
+  readonly fromGithub?: string;
   readonly options: readonly LeadOption[];
 }
 
@@ -500,28 +503,35 @@ function promptStuckReport(ferret: LeadFerret): LeadReport {
   };
 }
 
+/**
+ * A name GitHub gave, made safe to quote: control and formatting characters stripped, at most 80 characters, in quotes.
+ * A check or branch name is written by whoever wrote the workflow, so it is never read as the Warden's own words.
+ */
+export const githubText = (text: string): string =>
+  JSON.stringify([...text.replaceAll(/[\p{Cc}\p{Cf}]/gu, '')].slice(0, 80).join('').trim());
+
 function ciWaitReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'ci_wait' }>): LeadReport {
   const { why } = cause;
-  return why.code === 'hung'
-    ? {
-        kind: 'ci_wait',
-        ferret,
-        happened: `The check "${why.check}" on ${why.pr} (${ferret.name}) hung: it has run ${why.runMin} min, twice its usual ${why.usualMin} min.`,
-        why: 'The Warden compares a running check with the median of the last successful runs of the same check in this repository, and tells the lead at twice that. It stopped and re-ran nothing.',
-        options: [
-          { label: 'Look at the check, and re-run it if it is stuck; leave it if the job is only slow', commands: [] },
-        ],
-      }
-    : {
-        kind: 'ci_wait',
-        ferret,
-        happened: `The base is broken by the check "${why.check}": it fails on ${why.prs} open pull requests of ${why.repo} and on their base ${why.base}.`,
-        why: 'A check that fails on the base itself fails every pull request on it, so those pull requests are not the cause. The Warden holds nothing back: the fix for the base may go ahead.',
-        options: [
-          { label: 'Fix the base once; do not chase this check on each pull request', commands: [] },
-          { label: 'Tell the ferrets whose pull requests fail only this check to wait for the base fix', commands: [] },
-        ],
-      };
+  if (why.code === 'hung')
+    return {
+      kind: 'ci_wait',
+      ferret,
+      happened: `A check on ${why.pr} (${ferret.name}) hung: it has run ${why.runMin} min, twice its usual ${why.usualMin} min.`,
+      why: 'The Warden compares a running check with the median of the last successful runs of the same check in this repository, and tells the lead at twice that. It stopped and re-ran nothing.',
+      fromGithub: `check ${githubText(why.check)}`,
+      options: [
+        { label: 'Look at the check, and re-run it if it is stuck; leave it if the job is only slow', commands: [] },
+      ],
+    };
+  const since = when(why.since);
+  return {
+    kind: 'ci_wait',
+    ferret,
+    happened: `The base of ${why.repo} looks broken by a failing check${since === undefined ? '' : ` since ${since}`}.`,
+    why: 'The same check fails on the base itself and on several open pull requests. The Warden holds nothing back and gives no advice about them.',
+    fromGithub: `check ${githubText(why.check)} on base ${githubText(why.base)}`,
+    options: [{ label: 'Look at the check on the base', commands: [] }],
+  };
 }
 
 function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'stop_unfinished' }>): LeadReport {
@@ -581,6 +591,7 @@ export function leadMessage(report: LeadReport): string {
   return [
     `Warden notice about your ferret ${report.ferret.name} (${report.ferret.id}): ${report.happened}`,
     `Why: ${report.why}`,
+    ...(report.fromGithub === undefined ? [] : [`From GitHub: ${report.fromGithub}`]),
     'What you can do:',
     ...report.options.map((option, index) => optionLine(option, index + 1)),
     'You lead this ferret. Respect any owner decision or approval above when choosing what to do. No reply is needed.',

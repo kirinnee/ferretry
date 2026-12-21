@@ -164,7 +164,11 @@ export class WardenCiWaits {
     return true;
   }
 
-  /** The base rule: a check failing on enough open pull requests of one base is read on the base, and told once if it fails there too. */
+  /**
+   * The base rule: a check failing on enough open pull requests of one base is read on the base, and told once, to the top
+   * lead, if it fails there too. An episode is one base head and one check (never a pull request): it ends only when a COMPLETE
+   * read of the base says that head no longer fails the check, so a read that did not answer ends nothing.
+   */
   private async baseLook(look: {
     readonly failing: readonly Failing[];
     readonly byId: ReadonlyMap<string, WardenSessionView>;
@@ -182,80 +186,68 @@ export class WardenCiWaits {
     }
     for (const [scope, entries] of groups) {
       const candidates = widelyFailing(entries.map(entry => entry.names));
+      const open = [...look.told].filter(key => key.startsWith(`${scope}|`));
       const first = entries[0];
-      if (first === undefined || first.pull.base === undefined) continue;
-      if (candidates.length === 0) {
-        look.read.add(scope);
-        continue;
-      }
-      const base = await this.ports
+      if (first?.pull.base === undefined || (candidates.length === 0 && open.length === 0)) continue;
+      const answer = await this.ports
         .ciRuns(first.pull, { branch: first.pull.base })
         .catch((): CiRunsRead => ({ kind: 'unknown', why: 'read failed' }));
-      if (base.kind !== 'read') {
+      if (answer.kind !== 'read') {
         look.unread.add(scope);
         continue;
       }
       look.read.add(scope);
-      const onBase = failedNames(base.checks);
+      const onBase = failedNames(answer.checks);
+      // An episode told for this base head stands while that head still fails the check, whatever the pull requests do.
+      for (const key of open) {
+        const [, , , sha, ...name] = key.split('|');
+        if (sha === answer.sha && onBase.has(name.join('|'))) look.live.add(key);
+      }
       for (const check of candidates.filter(name => onBase.has(name))) {
-        const { tops, leaderless } = this.byTopLead(entries, check, look.byId);
-        // A pull request whose holder has no lead above it: nobody to tell, and never the owner. Said once, in Activity.
-        const none = `${scope}|${check}|-`;
-        if (leaderless) {
-          look.live.add(none);
-          if (!look.told.has(none)) {
-            this.ports.journal.record('fleet.warden_ci_no_lead', {
-              kind: 'base_broken',
-              repo: repoOf(first.pull),
-              check,
-            });
-            await look.remember(none);
-          }
-        }
-        for (const [top, holders] of tops) {
-          const key = `${scope}|${check}|${top}`;
-          look.live.add(key);
-          if (look.told.has(key)) continue;
-          const prs = entries.filter(entry => entry.names.has(check)).length;
-          const sessionId = holders[0] ?? top;
-          const outcome = await this.ports.lead({
-            sessionId,
-            causeKey: key,
-            cause: {
-              kind: 'ci_wait',
-              why: { code: 'base_broken', check, repo: repoOf(first.pull), base: first.pull.base, prs },
-            },
-          });
-          if (outcome === 'unsent') continue;
-          this.ports.journal.record('fleet.warden_ci_told', {
-            kind: 'base_broken',
-            repo: repoOf(first.pull),
-            check,
-            prs,
-          });
+        const key = `${scope}|${answer.sha}|${check}`;
+        look.live.add(key);
+        if (look.told.has(key)) continue;
+        const failed = answer.checks.find(each => each.name === check && each.status === 'failed');
+        const since = failed?.end ?? failed?.start ?? failed?.createdAt ?? '';
+        if (await this.tellBase(first.pull, first.pull.base, check, since, key, entries, look.byId))
           await look.remember(key);
-        }
       }
     }
   }
 
   /**
-   * The failing pull requests' holders grouped by the top lead above them: for each top lead, the ferrets under it that
-   * hold one (sorted, so the same ferret speaks for the line after a restart). `leaderless`: some holder has no lead above it.
+   * Tell the top lead the base looks broken, once. The top lead is the one above the holders of the failing pull requests (the first
+   * by id when there are several lines); the ferret that speaks for it is the lowest id under it, whatever pull requests there are
+   * now, so a restart speaks with the same one. With no lead at all it is an Activity line and nothing else. `true` once settled.
    */
-  private byTopLead(
-    entries: readonly Failing[],
+  private async tellBase(
+    pull: CiPull,
+    base: string,
     check: string,
+    since: string,
+    key: string,
+    entries: readonly Failing[],
     byId: ReadonlyMap<string, WardenSessionView>,
-  ): { readonly tops: ReadonlyMap<string, readonly string[]>; readonly leaderless: boolean } {
-    const tops = new Map<string, string[]>();
-    let leaderless = false;
-    for (const entry of entries.filter(each => each.names.has(check))) {
-      const line = topLeadOf(entry.pull.holder, byId);
-      if (line === undefined) leaderless = true;
-      else tops.set(line.top, [...(tops.get(line.top) ?? []), line.below]);
+  ): Promise<boolean> {
+    const tops = entries
+      .filter(entry => entry.names.has(check))
+      .flatMap(entry => topLeadOf(entry.pull.holder, byId)?.top ?? [])
+      .sort();
+    const top = tops[0];
+    if (top === undefined) {
+      this.ports.journal.record('fleet.warden_ci_no_lead', { kind: 'base_broken', repo: repoOf(pull), check });
+      return true;
     }
-    return { tops: new Map([...tops].map(([top, below]) => [top, [...new Set(below)].sort()])), leaderless };
+    const sessionId = [...byId.keys()].filter(id => leadOf(id, byId) === top).sort()[0] ?? top;
+    const outcome = await this.ports.lead({
+      sessionId,
+      causeKey: key,
+      still: { project: pull.project, repo: pull.repo, base, check },
+      cause: { kind: 'ci_wait', why: { code: 'base_broken', check, repo: repoOf(pull), base, since } },
+    });
+    if (outcome === 'unsent') return false;
+    this.ports.journal.record('fleet.warden_ci_told', { kind: 'base_broken', repo: repoOf(pull), check });
+    return true;
   }
 }
 

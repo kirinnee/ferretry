@@ -1,6 +1,8 @@
 import { MAX_BOARD_PAGE, UNFILED_PROJECT_ID, type BoardApi } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
+import { failsOnBase } from './lib/ci-waits.ts';
 import type { CiPull, CiWaitsPorts } from './lib/ci-waits-service.ts';
+import type { LeadStill } from './lib/lead-teller.ts';
 
 /** The most pages of cards one look reads; a board larger than that is judged on the part read (fewer pull requests, never a wrong one). */
 const MAX_PAGES = 4;
@@ -46,6 +48,17 @@ export async function openPulls(board: BoardApi | undefined): Promise<readonly C
     return undefined;
   }
 }
+
+/**
+ * Whether a base still fails the check a report was written about, read again at the moment of delivery: a complete read that
+ * says so is yes; a green one, one that did not answer and Pulls being off are no (the report is then dropped).
+ */
+export const stillFailingOnBase =
+  (pulls: () => PullsApi | undefined) =>
+  async (still: LeadStill): Promise<boolean> => {
+    const read = await pulls()?.ciRuns(still.project, still.repo, { branch: still.base });
+    return read !== undefined && failsOnBase(read, still.check);
+  };
 
 /** Pulls' own read of one head's checks (newest run per check, skipped and cancelled copies ignored); Pulls off: it did not answer. */
 export const ciRunsOf =

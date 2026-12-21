@@ -19,7 +19,7 @@
  *
  * Pure: no clock, no IO.
  */
-import type { CiCheckTiming } from '@ferretry/plugin-pulls/contract';
+import type { CiCheckTiming, CiRunsRead } from '@ferretry/plugin-pulls/contract';
 import { leadOf } from './lead.ts';
 import type { WardenSessionView } from './types.ts';
 
@@ -30,18 +30,20 @@ export const CI_WAITS_REF = 'warden:ci-waits';
 export const MIN_SAMPLES = 5;
 /** The most samples kept per check: the newest. */
 export const MAX_SAMPLES = 20;
-/** A running check is hung at this many times its usual time. */
+/** A running check is hung at this many times its usual time, by GitHub's clock. */
 const HUNG_FACTOR = 2;
 /** Open pull requests that fail one check, on top of the base failing it, before the base is called broken. */
 const BROKEN_PULLS = 3;
 /** The most told episodes remembered; the oldest go first. */
 export const MAX_TOLD = 200;
 
-/** One past successful run of a check: its id (so a run is counted once), its running time and its wait for a runner. */
+/** One past successful run of a check: its id (so a run is counted once), its running time, its wait for a runner, and when it ended. */
 export interface Sample {
   readonly id: string;
   readonly run: number;
   readonly queued: number;
+  /** When GitHub says it ended (epoch ms): the baseline is the newest by THIS, never the latest the Warden happened to see. */
+  readonly ended: number;
 }
 
 /** What is kept between looks: past samples per `<repo>` and check, and the episodes already told. */
@@ -64,11 +66,12 @@ export function decodeCiMemory(raw: Readonly<Record<string, readonly string[]>>)
     if (!key.startsWith('h|') || !Array.isArray(rows)) continue;
     const samples: Sample[] = [];
     for (const row of rows) {
-      const [id, run, queued] = typeof row === 'string' ? row.split('|') : [];
+      const [id, run, queued, ended] = typeof row === 'string' ? row.split('|') : [];
       const runMs = finiteMs(run);
       const queuedMs = finiteMs(queued);
-      if (id !== undefined && id !== '' && runMs !== undefined && queuedMs !== undefined)
-        samples.push({ id, run: runMs, queued: queuedMs });
+      const endedMs = finiteMs(ended);
+      if (id !== undefined && id !== '' && runMs !== undefined && queuedMs !== undefined && endedMs !== undefined)
+        samples.push({ id, run: runMs, queued: queuedMs, ended: endedMs });
     }
     history[key] = samples;
   }
@@ -78,7 +81,8 @@ export function decodeCiMemory(raw: Readonly<Record<string, readonly string[]>>)
 
 export function encodeCiMemory(memory: CiMemory): Readonly<Record<string, readonly string[]>> {
   const rows = Object.entries(memory.history).map(
-    ([key, samples]) => [key, samples.map(sample => `${sample.id}|${sample.run}|${sample.queued}`)] as const,
+    ([key, samples]) =>
+      [key, samples.map(sample => `${sample.id}|${sample.run}|${sample.queued}|${sample.ended}`)] as const,
   );
   return { ...Object.fromEntries(rows), told: memory.told.slice(-MAX_TOLD) };
 }
@@ -100,7 +104,8 @@ export function usualOf(samples: readonly Sample[] | undefined, measure: 'run' |
 
 /**
  * The samples after a read: every check that PASSED and has ended is added once (by its job or run id and attempt). A check
- * that failed, was cancelled or skipped, or still runs says nothing of how long a good run takes.
+ * that failed, was cancelled or skipped, or still runs says nothing of how long a good run takes. The newest
+ * {@link MAX_SAMPLES} by the time they ENDED are kept (sorted, then cut), so the order the Warden saw them in changes nothing.
  */
 export function recordSamples(
   history: CiMemory['history'],
@@ -109,12 +114,15 @@ export function recordSamples(
 ): CiMemory['history'] {
   const next: Record<string, readonly Sample[]> = { ...history };
   for (const check of checks) {
-    if (check.status !== 'passed' || check.live === true || check.end === undefined) continue;
+    const ended = check.end === undefined ? Number.NaN : Date.parse(check.end);
+    if (check.status !== 'passed' || check.live === true || !Number.isFinite(ended)) continue;
     const key = historyKey(repo, check.name);
     const held = next[key] ?? [];
     const id = `${check.jobId ?? check.runId}.${check.attempt}`;
     if (held.some(sample => sample.id === id)) continue;
-    next[key] = [...held, { id, run: check.runMs, queued: check.queuedMs }].slice(-MAX_SAMPLES);
+    next[key] = [...held, { id, run: check.runMs, queued: check.queuedMs, ended }]
+      .sort((a, b) => a.ended - b.ended)
+      .slice(-MAX_SAMPLES);
   }
   return next;
 }
@@ -128,6 +136,17 @@ export interface CiWait {
   readonly usualMs: number;
 }
 
+/**
+ * What time it is, by GitHub's own clock, as far as one read says: the newest GitHub timestamp in it (a creation, a start, or
+ * the end of a check that is no longer running; a running check's `end` is the daemon's clock and is never read). `undefined`
+ * when the read holds none: with no GitHub time there is no verdict. It never runs ahead of GitHub, so it can be late but never early.
+ */
+export function githubNow(checks: readonly CiCheckTiming[]): number | undefined {
+  const times = checks.flatMap(check => [check.createdAt, check.start, check.live === true ? undefined : check.end]);
+  const parsed = times.flatMap(text => (text === undefined ? [] : [Date.parse(text)])).filter(Number.isFinite);
+  return parsed.length === 0 ? undefined : Math.max(...parsed);
+}
+
 /** The checks of one head that are hung or queued past their usual, each with its episode key. */
 export function waitsOf(
   repo: string,
@@ -137,21 +156,29 @@ export function waitsOf(
   history: CiMemory['history'],
 ): readonly CiWait[] {
   const waits: CiWait[] = [];
+  const now = githubNow(checks);
+  if (now === undefined) return waits;
   for (const check of checks) {
     const samples = history[historyKey(repo, check.name)];
     const key = (kind: string): string => `${kind}|${repo}#${number}|${sha}|${check.name}`;
     if (check.status === 'running') {
       const usual = usualOf(samples, 'run');
-      if (usual !== undefined && usual > 0 && check.runMs >= HUNG_FACTOR * usual)
-        waits.push({ kind: 'hung', check: check.name, key: key('hung'), runMs: check.runMs, usualMs: usual });
+      const ran = now - Date.parse(check.start ?? '');
+      if (usual !== undefined && usual > 0 && ran >= HUNG_FACTOR * usual)
+        waits.push({ kind: 'hung', check: check.name, key: key('hung'), runMs: ran, usualMs: usual });
     } else if (check.status === 'queued') {
       const usual = usualOf(samples, 'queued');
-      if (usual !== undefined && check.queuedMs > usual)
-        waits.push({ kind: 'queued', check: check.name, key: key('queued'), runMs: check.queuedMs, usualMs: usual });
+      const waited = now - Date.parse(check.createdAt);
+      if (usual !== undefined && waited > usual)
+        waits.push({ kind: 'queued', check: check.name, key: key('queued'), runMs: waited, usualMs: usual });
     }
   }
   return waits;
 }
+
+/** Whether `check` fails on a base, as one complete read of it says; any other answer is no. */
+export const failsOnBase = (read: CiRunsRead, check: string): boolean =>
+  read.kind === 'read' && failedNames(read.checks).has(check);
 
 /** The names of the checks that failed: skipped, cancelled, queued and running ones are never a failure. */
 export const failedNames = (checks: readonly CiCheckTiming[]): ReadonlySet<string> =>

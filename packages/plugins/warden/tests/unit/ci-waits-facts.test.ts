@@ -2,9 +2,10 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardApi, PrLink, TaskPage, TaskView } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
-import { ciRunsOf, openPulls } from '../../daemon/ci-waits.ts';
+import { ciRunsOf, openPulls, stillFailingOnBase } from '../../daemon/ci-waits.ts';
 import type { CiPull } from '../../daemon/lib/ci-waits-service.ts';
 import { PROJECT } from '../support/board.ts';
+import { check } from '../support/ci.ts';
 import { taskView } from './board-fixtures.ts';
 
 const prLink = (number: number, more: Partial<PrLink> = {}): PrLink => ({
@@ -141,5 +142,38 @@ describe('the checks of a head, through Pulls', () => {
 
   it('should not have answered when Pulls is off', async () => {
     should(await ciRunsOf(() => undefined)(pull, { pr: 7 })).eql({ kind: 'unknown', why: 'Pulls is off' });
+  });
+});
+
+describe('whether a base still fails the check, at the moment of delivery', () => {
+  const still = { project: PROJECT, repo: { owner: 'o', name: 'r' }, base: 'main', check: 'unit' };
+  const answering = (answer: unknown): (() => PullsApi) => {
+    const calls: unknown[] = [];
+    const port = {
+      ciRuns: async (...args: unknown[]) => {
+        calls.push(args);
+        return answer;
+      },
+    } as unknown as PullsApi;
+    return Object.assign(() => port, { calls });
+  };
+
+  it('should be yes only on a complete read of the base that names the check failed', async () => {
+    const pulls = answering({ kind: 'read', sha: 'b'.repeat(40), checks: [check('unit', 'failed')] });
+
+    should(await stillFailingOnBase(pulls)(still)).be.true();
+    should((pulls as unknown as { calls: unknown[] }).calls).eql([
+      [PROJECT, { owner: 'o', name: 'r' }, { branch: 'main' }],
+    ]);
+  });
+
+  it('should be no for a green base, a read that did not answer, and Pulls being off', async () => {
+    should(
+      await stillFailingOnBase(answering({ kind: 'read', sha: 'b'.repeat(40), checks: [check('unit', 'passed')] }))(
+        still,
+      ),
+    ).be.false();
+    should(await stillFailingOnBase(answering({ kind: 'unknown', why: 'paused' }))(still)).be.false();
+    should(await stillFailingOnBase(() => undefined)(still)).be.false();
   });
 });
