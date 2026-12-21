@@ -451,6 +451,20 @@ describe('AskAhead: a Claude login’s own sign-in is kept ready', () => {
 });
 
 describe('AskAhead: trouble never stops a pass', () => {
+  it('does not join a stale durable list when ending it fails during replacement', async () => {
+    const f = fake();
+    f.logins.push(expiring('a', 20 * MIN));
+    await f.pass();
+    f.logins.push(expiring('b', 25 * MIN));
+    f.state.failEnd = true;
+    await f.pass();
+    should(f.raised).have.length(1);
+    f.state.failEnd = false;
+    await f.pass();
+    should(f.raised).have.length(2);
+    should(f.ask.asked.map(item => item.loginId)).eql(['a', 'b']);
+  });
+
   it('retries durable reconciliation without raising a list over stale or unread Requests', async () => {
     const f = fake();
     f.state.durable.push('A91');
