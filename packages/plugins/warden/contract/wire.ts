@@ -631,6 +631,8 @@ export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
   config: WardenConfigSchema,
+  /** Recorded outage history, never a probe triggered by reading status. Absent means unknown. */
+  network: z.strictObject({ offline: z.boolean(), since: InstantSchema.optional() }).optional(),
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
   flags: z.array(WardenFlagSchema),

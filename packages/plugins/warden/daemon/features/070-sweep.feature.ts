@@ -1,6 +1,6 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { boardReader } from '../board.ts';
-import { StateMachineMembers, StateWardenJevCheckLog } from '../adapters/index.ts';
+import { StateMachineMembers, StateOutageStore, StateWardenJevCheckLog } from '../adapters/index.ts';
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
 import { onceFiled } from '../lib/filed-reports.ts';
 import { conversationStuckInbox, conversationStuckInput } from '../stuck-ports.ts';
@@ -135,6 +135,7 @@ function register({
     },
     ladder: late.stuckLadder,
     offline: async () => await late.outage.offlineNow(),
+    outages: new StateOutageStore(kernel.state),
     spawner: late.spawner,
     artifacts: onceFiled(artifacts),
     state: late.stuckPorts.state,

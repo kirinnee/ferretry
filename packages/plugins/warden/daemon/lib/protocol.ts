@@ -26,6 +26,7 @@ import {
   WardenMayActAloneSchema,
   WardenRecommendationSchema,
   WardenReviveConfigSchema,
+  WardenStatusViewSchema as WireWardenStatusViewSchema,
   WardenTriageReasonSchema,
   WardenVerdictKindSchema,
   type WardenConfig,
@@ -489,6 +490,7 @@ const WardenBlessingViewSchema = z.object({
 export type WardenBlessingView = z.infer<typeof WardenBlessingViewSchema>;
 export const WardenStatusViewSchema = z.object({
   config: WardenConfigSchema,
+  network: WireWardenStatusViewSchema.shape.network,
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
   anomalies: z.array(WardenAnomalySchema),

@@ -58,6 +58,8 @@ import { recordWardenAction, wardenActionKey } from './record-action.ts';
  *   only to them.
  */
 
+import { networkStatus } from './network-status.ts';
+import type { OutageStore } from './connectivity.ts';
 import type {
   AgendaSource,
   WardenAction,
@@ -623,6 +625,8 @@ export interface WardenSweepPorts {
   readonly ladder?: WardenStuckLadder;
   /** Whether the internet is DEFINITELY down right now (`connectivity.ts`): each acting step asks it first and, if so, does nothing and changes nothing. Absent or unknown: it acts. */
   readonly offline?: () => Promise<boolean>;
+  /** Read-only outage history for status; never used to gate an act. */
+  readonly outages?: Pick<OutageStore, 'read'>;
   /** Jev's checks, one record each, kept beside the reports (`jev-checks.ts`). */
   readonly jevChecks: WardenJevCheckLog;
   /** Wall-clock milliseconds. */
@@ -958,6 +962,7 @@ export class WardenSweepService {
     return {
       config: stored.config,
       ...sweptField(state, scope),
+      ...(await networkStatus(this.ports.outages)),
       ...(nextSweepAt === undefined ? {} : { nextSweepAt }),
       ...wireFlags(state.lastAnomalies ?? []),
       fingerprint: state.lastFingerprint ?? '',

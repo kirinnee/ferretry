@@ -375,6 +375,8 @@ export type WardenDayStats = z.infer<typeof WardenDayStatsSchema>;
 /** `GET /v1/warden/status`: the contract's view with the loose parts written out. */
 export interface WardenStatusView {
   readonly config: WardenConfig;
+  /** Recorded outage history; absent from older daemons or when the ledger cannot be read. */
+  readonly network?: { readonly offline: boolean; readonly since?: string };
   readonly lastSweepAt?: string;
   readonly nextSweepAt?: string;
   readonly flags: readonly WardenFlag[];
