@@ -37,6 +37,23 @@ describe('the planning tick that acts, on board.sqlite', () => {
     should(ferrets.calls.starts).deepEqual(['work:F2:1']);
   });
 
+  it('should keep the launched helper on the task row and in the reconciler’s read for as long as it lives, and drop it once it is gone (the replacement is the one recorded)', async () => {
+    // Arrange
+    const { rig, planner, ferrets } = await world([top(), child('F2')]);
+
+    // Act
+    await planner.tick();
+    const held = await stored(rig, 'F2');
+    const read = (await rig.store.openIntents()).map(task => task.id);
+    ferrets.live.delete('h-1');
+    await planner.tick();
+
+    // Assert: the closed intent no longer puts the task in the read; the record of a live helper does
+    should(held?.work?.helpers).deepEqual(['h-1']);
+    should(read).containEql('F2');
+    should((await stored(rig, 'F2'))?.work?.helpers).deepEqual(['h-2']);
+  });
+
   /** A store whose `n`-th write to F2 (from 1) dies: the daemon was killed in the middle of the tick. */
   const dyingAt = (store: Awaited<ReturnType<typeof world>>['rig']['store'], n: number) => {
     let writes = 0;

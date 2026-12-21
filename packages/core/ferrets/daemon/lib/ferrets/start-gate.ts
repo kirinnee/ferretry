@@ -38,11 +38,11 @@ interface GatedStart {
   readonly replayed: boolean;
 }
 
-/** What a request id holds, read-only: its ferret, and whether that ferret was never recorded (`reserved`), is recorded and not stopped (`launched`) or is stopped or removed (`gone`). */
+/** What a request id holds, read-only: its ferret, and whether that ferret was never recorded (`reserved`), is recorded and not stopped (`launched`), ran and is stopped or removed (`gone`), or ended `start_failed` with no handle (`failed`: its launch never ran). */
 interface HeldStart {
   readonly requestId: string;
   readonly ferret: FerretId;
-  readonly state: 'reserved' | 'launched' | 'gone';
+  readonly state: 'reserved' | 'launched' | 'gone' | 'failed';
 }
 
 export interface StartGate {
@@ -122,7 +122,8 @@ export function createStartGate(deps: StartGateDeps): StartGate {
   const stateOf = (ferret: FerretId, spawned: boolean): HeldStart['state'] => {
     const record = deps.record(ferret);
     if (record === undefined) return spawned ? 'gone' : 'reserved';
-    return record.state === 'stopped' ? 'gone' : 'launched';
+    if (record.state !== 'stopped') return 'launched';
+    return record.cause?.kind === 'start_failed' && record.handle === undefined ? 'failed' : 'gone';
   };
 
   return {

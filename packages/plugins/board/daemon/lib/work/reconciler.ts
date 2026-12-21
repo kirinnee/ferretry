@@ -56,6 +56,9 @@ import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 /** The most steps one intent takes in one tick (a start is launch → commit): a bug cannot spin. */
 const STEP_LIMIT = 4;
 
+/** The most launched helpers one task's record keeps (the record only matters while a ferret lives). */
+const MAX_HELPERS = 16;
+
 /** The most orphans one pass stops: a plan that fits never leaves this many, so a bug cannot stop a crowd. */
 const MAX_ORPHANS_PER_PASS = 8;
 
@@ -66,7 +69,7 @@ const UNGATED: ReadonlySet<Step['step']> = new Set(['wait', 'undo', 'cancel']);
 interface KeyHeld {
   readonly requestId: string;
   readonly ferret: string;
-  readonly state: 'reserved' | 'launched' | 'gone';
+  readonly state: 'reserved' | 'launched' | 'gone' | 'failed';
 }
 
 export interface ReconcilerPorts {
@@ -75,7 +78,7 @@ export interface ReconcilerPorts {
   readonly enabled: () => boolean;
   /** The work config in force now: its digest is what an intent was decided against. */
   readonly work: () => WorkConfig;
-  /** Every Work task that holds an OPEN intent, dropped and archived ones included. */
+  /** Every Work task that holds an OPEN intent or a record of a helper the scheduler launched, dropped and archived ones included. */
   readonly intents: () => Promise<readonly Task[]>;
   /** One task, read afresh. */
   readonly task: (id: TaskId) => Promise<Task | undefined>;
@@ -193,26 +196,24 @@ export class Reconciler {
   /** One pass over every open intent, then the orphan sweep. Total: whatever one task or one port does is said in the report and never stops the others. */
   async run(): Promise<ReconcileReport> {
     const tally = new Tally();
-    let open: readonly Task[];
+    let rows: readonly Task[];
     try {
-      open = await this.ports.intents();
+      rows = await this.ports.intents();
     } catch (error) {
       this.ports.diagnostics.warn(`the dispatch could not read its open intents: ${wordsOf(error)}`);
       tally.held = `the open intents could not be read: ${wordsOf(error)}`;
       return tally.report();
     }
-    const named = new Set<string>();
-    for (const row of [...open].sort((left, right) => left.id.localeCompare(right.id))) {
+    for (const row of [...rows].sort((left, right) => left.id.localeCompare(right.id))) {
+      if (!isWorkTask(row) || !isOpen(row.work.intent)) continue;
       try {
         await this.drive(row.id, tally);
       } catch (error) {
         this.ports.diagnostics.warn(`the dispatch could not drive the intent of &${row.id}: ${wordsOf(error)}`);
       }
-      const intent = row.work?.intent;
-      if (intent !== undefined) named.add(intent.key);
     }
     try {
-      await this.sweepOrphans(named, tally);
+      await this.sweepOrphans(rows, tally);
     } catch (error) {
       this.ports.diagnostics.warn(`the orphan sweep could not finish: ${wordsOf(error)}`);
     }
@@ -242,9 +243,18 @@ export class Reconciler {
     };
     switch (intent.kind) {
       case 'start': {
-        const ferret = await this.keyed(intent.key);
+        const held = await this.keyedHeld(intent.key);
+        const ferret = this.keyedOf(held);
         const blocker = ferret === 'none' || ferret === 'reserved' ? await this.blockerOf(task) : undefined;
-        return { ...common, kind: 'start', wanted: await this.wantsReplacement(task, live), ferret, blocker };
+        // A helper that took the task itself before the commit landed already holds it: the start is committed, never undone.
+        const taken = ferret === 'live' && held !== 'unknown' && held?.ferret === task.assignee && this.readyRow(task);
+        return {
+          ...common,
+          kind: 'start',
+          wanted: taken || (await this.wantsReplacement(task, live)),
+          ferret,
+          blocker,
+        };
       }
       case 'continue': {
         const carrier = intent.ferret;
@@ -257,15 +267,27 @@ export class Reconciler {
           carrier === undefined || this.ports.handOver === undefined
             ? { fate: 'unknown' }
             : await this.ports.handOver.record(carrier, intent.key);
-        return { ...common, kind: 'continue', wanted: await this.wantsReplacement(task, live), carrier: ok, delivery };
+        const authority = delivery.fate === 'none' ? startAuthorityRefusal(task) : undefined;
+        const blocker: Blocker | undefined =
+          authority === undefined ? undefined : { code: 'no-authority', why: authority };
+        return {
+          ...common,
+          kind: 'continue',
+          wanted: await this.wantsReplacement(task, live),
+          carrier: ok,
+          delivery,
+          blocker,
+        };
       }
       case 'lead': {
         const lead = intent.ferret ?? (await this.ports.leadOf(task));
+        const authority = startAuthorityRefusal(task);
         return {
           ...common,
           kind: 'lead',
           wanted: this.wantsLead(task, lead, live),
           lead: lead === undefined ? 'none' : live.has(lead) ? 'live' : 'down',
+          blocker: authority === undefined ? undefined : { code: 'no-authority', why: authority },
         };
       }
       case 'stop': {
@@ -287,16 +309,20 @@ export class Reconciler {
     }
   }
 
-  /** What Ferrets says of the ferret a start key names. A reservation that cannot be read is `unknown`, never "none". */
-  private async keyed(key: string): Promise<KeyedFerret> {
+  /** What Ferrets holds under a start key. A reservation that cannot be read is `unknown`, never "none". */
+  private async keyedHeld(key: string): Promise<KeyHeld | undefined | 'unknown'> {
     try {
-      const held = await this.ports.ferrets.reservationOf(key);
-      if (held === undefined) return 'none';
-      return held.state === 'launched' ? 'live' : held.state;
+      return await this.ports.ferrets.reservationOf(key);
     } catch (error) {
       this.ports.diagnostics.warn(`the reservation of ${key} could not be read: ${wordsOf(error)}`);
       return 'unknown';
     }
+  }
+
+  private keyedOf(held: KeyHeld | undefined | 'unknown'): KeyedFerret {
+    if (held === 'unknown') return 'unknown';
+    if (held === undefined) return 'none';
+    return held.state === 'launched' ? 'live' : held.state;
   }
 
   /** The preflight refusal of a start: a fact it needs and the board cannot find. */
@@ -352,30 +378,32 @@ export class Reconciler {
     live: ReadonlySet<string>,
     tally: Tally,
   ): Promise<Went> {
-    // The switch is read AGAIN at the moment of the effect, after every await the facts took: a switch that went off while the roster, the ledger or
-    // the reservation was being read stops the step. Only an undo and a cancel (and a wait, which does nothing) may run with it off.
+    // Only an undo and a cancel (and a wait, which does nothing) may run with the switch off. The switch is read again, and everything else the
+    // step stands on, by `admit` right before the effect itself (after the last await its own reads take).
     if (!UNGATED.has(step.step) && !this.ports.enabled()) return 'stop';
     try {
       switch (step.step) {
         case 'wait':
           return 'stop';
         case 'launch':
-          return await this.launch(task, intent);
+          return await this.launch(task, intent, step);
         case 'commit':
           return await this.commit(task, intent, tally);
         case 'send':
-          return await this.send(task, intent, false);
+          return await this.send(task, intent, step, false);
         case 'retry':
-          return await this.send(task, intent, true);
+          return await this.send(task, intent, step, true);
         case 'resume':
-          return await this.resumeLead(task, intent, tally);
+          return await this.resumeLead(task, intent, step, tally);
         case 'stopFerret':
-          return await this.stopHolder(task, intent, live, tally);
+          return await this.stopHolder(task, intent, step, live, tally);
         case 'order':
-          return await this.order(task, intent, tally);
+          return await this.order(task, intent, step, tally, true, facts.kind === 'stop' && facts.holder === 'other');
         case 'notify':
+          if (!(await this.admit(task, intent, step))) return 'stop';
           await this.notify(task, intent);
-          return (await this.close(task, intent, { kind: 'done' }, tally)) ? 'stop' : 'stop';
+          await this.close(task, intent, { kind: 'done' }, tally);
+          return 'stop';
         case 'undo':
           return await this.undo(task, intent, tally);
         case 'cancel':
@@ -396,16 +424,36 @@ export class Reconciler {
       // The effect threw: it is one paced attempt, and the intent stays open for the next tick (nextStep gives up after MAX_ATTEMPTS).
       this.ports.diagnostics.warn(`the dispatch step ${step.step} of &${task.id} failed: ${wordsOf(error)}`);
       await this.paced(task, intent);
-      void facts;
       return 'stop';
     }
   }
 
+  /**
+   * Whether an effect may still run, decided from what the task and the world are RIGHT NOW. The facts a step was chosen from were read across
+   * several awaits, so this re-reads the task (the same open intent, still at work or failed as the step needs, no block, not past its
+   * deadline) and the carrier (live and holding nothing else), and then, with no await left, the switch and the work config. The effect is the
+   * very next thing the caller does. An undo and a cancel never come here: they only take back.
+   */
+  private async admit(task: WorkTask, intent: WorkIntent, step: Step): Promise<boolean> {
+    const fresh = await this.ports.task(task.id);
+    if (fresh === undefined || !isWorkTask(fresh)) return false;
+    const held = fresh.work.intent;
+    if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return false;
+    if (intent.kind === 'stop' ? fresh.work.stage !== 'failed' : !this.readyRow(fresh)) return false;
+    if (step.step === 'send' || step.step === 'retry') {
+      const carrier = intent.ferret;
+      if (carrier === undefined || !(await this.ports.live()).has(carrier)) return false;
+      if (!(await this.ports.idleEverywhere(carrier, task.id))) return false;
+    }
+    return this.ports.enabled() && (intent.kind === 'stop' || configDigestOf(this.ports.work()) === intent.config);
+  }
+
   /** `startHelper(key)`: idempotent by key, so a replay after a crash is the same ferret. */
-  private async launch(task: WorkTask, intent: WorkIntent): Promise<Went> {
+  private async launch(task: WorkTask, intent: WorkIntent, step: Step): Promise<Went> {
     const lead = await this.ports.leadOf(task);
     const folder = await this.ports.folderOf(task);
     if (lead === undefined || folder === undefined) return 'stop';
+    if (!(await this.admit(task, intent, step))) return 'stop';
     const started = await this.ports.ferrets.startHelper({
       folder,
       title: scheduledTitle(task),
@@ -419,7 +467,11 @@ export class Reconciler {
     return 'stop';
   }
 
-  /** Assigns the task and closes the intent in ONE write, from the row as it is read THERE. */
+  /**
+   * Assigns the task and closes the intent in ONE write, from the row as it is read THERE: the task must still be at work, open and not past its
+   * deadline, and still held as it was when the step was chosen (or already by the very ferret being given it). A row a person moved meanwhile
+   * writes nothing, and the next look undoes or cancels the intent.
+   */
   private async commit(task: WorkTask, intent: WorkIntent, tally: Tally): Promise<Went> {
     const ferret = await this.assignee(task, intent);
     if (ferret === undefined) return 'stop';
@@ -429,15 +481,21 @@ export class Reconciler {
     const wrote = await this.write(task.id, current => {
       const held = current.work.intent;
       if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return undefined;
-      if (current.dropped !== null || current.work.stage !== 'work') return undefined;
+      if (!this.readyRow(current)) return undefined;
+      if (current.assignee !== previous && current.assignee !== ferret) return undefined;
       const launched = intent.kind === 'start' ? 1 : 0;
+      const helpers =
+        intent.kind === 'start'
+          ? [...new Set([...(current.work.helpers ?? []), ferret])].slice(-MAX_HELPERS)
+          : undefined;
       const handed = withEvent(
         {
           ...current,
           assignee: ferret,
           work: {
             ...current.work,
-            launches: (current.work.launches ?? 0) + launched,
+            launches: (current.work.launches ?? 0) + launched + (intent.kind === 'lead' ? 1 : 0),
+            ...(helpers === undefined ? {} : { helpers }),
             intent: { ...held, outcome: { kind: 'done' as const } },
           },
         },
@@ -478,10 +536,11 @@ export class Reconciler {
   }
 
   /** The first send, or the Mailbox's own retry, of the hand-over under the intent's key. */
-  private async send(task: WorkTask, intent: WorkIntent, retry: boolean): Promise<Went> {
+  private async send(task: WorkTask, intent: WorkIntent, step: Step, retry: boolean): Promise<Went> {
     const carrier = intent.ferret;
     const handOver = this.ports.handOver;
     if (carrier === undefined || handOver === undefined) return 'stop';
+    if (!(await this.admit(task, intent, step))) return 'stop';
     const after = retry
       ? await handOver.retrySend(carrier, intent.key)
       : await handOver.send(carrier, unitNextStep(task), intent.key);
@@ -493,37 +552,55 @@ export class Reconciler {
     return after.fate === 'delivered' ? 'again' : 'stop';
   }
 
-  /** Resumes a stopped lead with the hand-over. */
-  private async resumeLead(task: WorkTask, intent: WorkIntent, tally: Tally): Promise<Went> {
+  /** Resumes a stopped lead with the hand-over, and paces the next look: a lead that dies again is not resumed again in the same tick. */
+  private async resumeLead(task: WorkTask, intent: WorkIntent, step: Step, tally: Tally): Promise<Went> {
     const lead = intent.ferret ?? (await this.ports.leadOf(task));
     if (lead === undefined) return 'stop';
+    if (!(await this.admit(task, intent, step))) return 'stop';
     const resumed = await this.ports.ferrets.resume(lead, leadHandOver(task));
-    if (!resumed.ok) {
+    if (!resumed.ok)
       this.ports.diagnostics.warn(`the lead ${lead} of &${task.id} could not be resumed: ${resumed.error}`);
-      await this.paced(task, intent);
-      return 'stop';
-    }
-    tally.resumed.push({ task: task.id, ferret: lead });
-    return 'again';
+    else tally.resumed.push({ task: task.id, ferret: lead });
+    await this.paced(task, intent);
+    return 'stop';
   }
 
   /** Stops a failed task's live helper, politely, and paces the next look (the stop is asynchronous). */
-  private async stopHolder(task: WorkTask, intent: WorkIntent, live: ReadonlySet<string>, tally: Tally): Promise<Went> {
+  private async stopHolder(
+    task: WorkTask,
+    intent: WorkIntent,
+    step: Step,
+    live: ReadonlySet<string>,
+    tally: Tally,
+  ): Promise<Went> {
     const holder = task.assignee;
     if (holder === null || !live.has(holder)) return 'again';
+    if (!(await this.admit(task, intent, step))) return 'stop';
     const why = `${formatTaskRef({ id: task.id })} failed: its deadline passed`;
     await this.ports.ferrets.stop(holder, 'polite', why);
     tally.stopped.push({ task: task.id, ferret: holder, why });
     tally.freed = true;
     // The stop is asynchronous, but the rounds are a different effect: they are ordered stopped NOW (the taker is idempotent by the intent's key,
     // so the order that closes the intent once the helper is gone is a no-op), and only the look at the helper is paced.
-    if (isOrderedKind(task.work.kind) && this.ports.takers().length > 0) await this.order(task, intent, tally, false);
+    if (isOrderedKind(task.work.kind) && this.ports.takers().length > 0)
+      await this.order(task, intent, step, tally, false, false);
     await this.paced(task, intent);
     return 'stop';
   }
 
-  /** Asks the takers of a failed make or watch task's rounds or timer to stop. A taker that took it, or none that could, closes the stop. */
-  private async order(task: WorkTask, intent: WorkIntent, tally: Tally, closing = true): Promise<Went> {
+  /**
+   * Asks the takers of a failed make or watch task's rounds or timer to stop. A taker that took it, or none that could, ends the order; when
+   * `finish`, the lead that holds the task (`tell`) is told once, and the stop closes.
+   */
+  private async order(
+    task: WorkTask,
+    intent: WorkIntent,
+    step: Step,
+    tally: Tally,
+    finish: boolean,
+    tell: boolean,
+  ): Promise<Went> {
+    if (!(await this.admit(task, intent, step))) return 'stop';
     const order: WorkOrder = {
       action: 'stop',
       task: task.id,
@@ -533,6 +610,12 @@ export class Reconciler {
       key: intent.key,
       why: `${formatTaskRef({ id: task.id })} failed: its deadline passed`,
     };
+    const end = async (): Promise<Went> => {
+      if (!finish) return 'stop';
+      if (tell) await this.notify(task, intent);
+      await this.close(task, intent, { kind: 'done' }, tally);
+      return 'stop';
+    };
     for (const taker of this.ports.takers()) {
       // The switch is read again before each taker: a switch that went off during an answer stops the next order.
       if (!this.ports.enabled()) return 'stop';
@@ -540,13 +623,11 @@ export class Reconciler {
       if (answer.taken) {
         tally.ordered.push({ task: task.id });
         tally.freed = true;
-        if (closing) await this.close(task, intent, { kind: 'done' }, tally);
-        return 'stop';
+        return await end();
       }
     }
     // Nobody took it: there is no active run left to stop (a taker that could not be reached threw, and was paced).
-    if (closing) await this.close(task, intent, { kind: 'done' }, tally);
-    return 'stop';
+    return await end();
   }
 
   /** Tells the failed task's lead (never stopped for one task), once. */
@@ -640,21 +721,35 @@ export class Reconciler {
   // ── the backstop ──────────────────────────────────────────────────────────────────────────────────────────────────
   /**
    * Stops a live ferret the scheduler launched that no open intent and no assignee names. The ferrets it looks at are ONLY the ones the
-   * board's own start reservations name under the `work:` prefix (see the class comment), so a ferret a person or a lead started is never in
-   * it. Allowed whether the switch is on or off: it is the undo of a launch nothing owns.
+   * board's own start reservations name under the `work:` prefix (see the class comment), plus the helpers the board itself recorded when it
+   * committed a start (`work.helpers`, kept for as long as the ferret lives, so a reservation Ferrets has swept after 7 days loses nobody), so a
+   * ferret a person or a lead started is never in it. A ferret an open intent names (its start key, or its carrier or holder) is protected.
+   * Allowed whether the switch is on or off: it is the undo of a launch nothing owns.
    */
-  private async sweepOrphans(openKeys: ReadonlySet<string>, tally: Tally): Promise<void> {
-    const held = (await this.ports.ferrets.reservationsWith(START_KEY_PREFIX)).filter(
-      each => each.state === 'launched' && !openKeys.has(each.requestId),
-    );
-    if (held.length === 0) return;
+  private async sweepOrphans(rows: readonly Task[], tally: Tally): Promise<void> {
+    const marks = namedBy(rows);
+    const held = await this.ports.ferrets.reservationsWith(START_KEY_PREFIX);
     const live = await this.ports.live();
-    const candidates = [...new Set(held.map(each => each.ferret))].filter(ferret => live.has(ferret));
+    const keysOf = new Map<string, string[]>();
+    for (const each of held) {
+      if (each.state !== 'launched') continue;
+      keysOf.set(each.ferret, [...(keysOf.get(each.ferret) ?? []), each.requestId]);
+    }
+    const recorded = rows.flatMap(row => (isWorkTask(row) ? (row.work.helpers ?? []) : []));
+    const candidates = [...new Set([...keysOf.keys(), ...recorded])].filter(
+      ferret =>
+        live.has(ferret) && !marks.ferrets.has(ferret) && !(keysOf.get(ferret) ?? []).some(key => marks.keys.has(key)),
+    );
+    await this.forgetEnded(rows, live);
     if (candidates.length === 0) return;
     const named = await this.ports.assigned(candidates);
     let stopped = 0;
     for (const ferret of candidates) {
       if (named.has(ferret) || stopped >= MAX_ORPHANS_PER_PASS) continue;
+      // Ownership is read AGAIN right before the stop: an intent written, or a task assigned, since the first read protects the ferret.
+      const now = namedBy(await this.ports.intents());
+      if (now.ferrets.has(ferret) || (keysOf.get(ferret) ?? []).some(key => now.keys.has(key))) continue;
+      if ((await this.ports.assigned([ferret])).has(ferret)) continue;
       const why = 'nothing names it: no open intent and no task is assigned to it';
       await this.ports.ferrets.stop(ferret, 'polite', why);
       tally.stopped.push({ task: null, ferret, why });
@@ -662,4 +757,30 @@ export class Reconciler {
       stopped += 1;
     }
   }
+
+  /** Drops from each task's record of launched helpers the ones that are no longer live (the record only matters while a ferret lives). */
+  private async forgetEnded(rows: readonly Task[], live: ReadonlySet<string>): Promise<void> {
+    for (const row of rows) {
+      if (!isWorkTask(row) || (row.work.helpers ?? []).every(ferret => live.has(ferret))) continue;
+      await this.write(row.id, current => {
+        const kept = (current.work.helpers ?? []).filter(ferret => live.has(ferret));
+        const { helpers: _helpers, ...rest } = current.work;
+        return { ...current, work: kept.length === 0 ? rest : { ...rest, helpers: kept } } as WorkTask;
+      });
+    }
+  }
 }
+
+/** The start keys and the ferret ids the open intents among these tasks name. */
+const namedBy = (
+  tasks: readonly Task[],
+): { readonly keys: ReadonlySet<string>; readonly ferrets: ReadonlySet<string> } => {
+  const keys = new Set<string>();
+  const ferrets = new Set<string>();
+  for (const task of tasks) {
+    if (!isWorkTask(task) || !isOpen(task.work.intent)) continue;
+    keys.add(task.work.intent.key);
+    if (task.work.intent.ferret !== undefined) ferrets.add(task.work.intent.ferret);
+  }
+  return { keys, ferrets };
+};

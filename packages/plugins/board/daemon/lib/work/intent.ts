@@ -99,8 +99,11 @@ export type Delivery =
   /** The ledger's own attempts ran out. */
   | { readonly fate: 'exhausted' };
 
-/** What Ferrets says of the ferret the start key names. `unknown`: the reservations could not be read. */
-export type KeyedFerret = 'none' | 'reserved' | 'live' | 'gone' | 'unknown';
+/**
+ * What Ferrets says of the ferret the start key names. `gone`: it ran and was stopped. `failed`: its launch never ran (a start under the same key
+ * answers that again). `unknown`: the reservations could not be read.
+ */
+export type KeyedFerret = 'none' | 'reserved' | 'live' | 'gone' | 'failed' | 'unknown';
 
 /** A preflight refusal: a fact the start needs and the board cannot find (and the code that names it). */
 export interface Blocker {
@@ -122,8 +125,19 @@ interface Common {
 
 export type Facts =
   | (Common & { readonly kind: 'start'; readonly ferret: KeyedFerret; readonly blocker?: Blocker | undefined })
-  | (Common & { readonly kind: 'continue'; readonly carrier: boolean; readonly delivery: Delivery })
-  | (Common & { readonly kind: 'lead'; readonly lead: 'live' | 'down' | 'none' })
+  | (Common & {
+      readonly kind: 'continue';
+      readonly carrier: boolean;
+      readonly delivery: Delivery;
+      /** A fact the hand-over needs (the shared start authority) and the task lacks: it is refused before anything is sent. */
+      readonly blocker?: Blocker | undefined;
+    })
+  | (Common & {
+      readonly kind: 'lead';
+      readonly lead: 'live' | 'down' | 'none';
+      /** As for a continue: the lead is not resumed for a task nobody may start work on. */
+      readonly blocker?: Blocker | undefined;
+    })
   | (Common & {
       readonly kind: 'stop';
       /** Who holds the failed task now: a live helper (stopped), a live lead or anything unclassifiable (told, never stopped), or nobody live. */
@@ -201,6 +215,9 @@ const startStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'start' }
     case 'live':
     case 'gone':
       return { step: 'commit' };
+    case 'failed':
+      // Its launch never ran: nothing was assigned and no replacement is spent. The key is dead, so the task waits on the refusal.
+      return { step: 'refuse', code: 'start-refused', why: 'the ferret was reserved but its launch never ran' };
     case 'none':
     case 'reserved':
       if (facts.blocker !== undefined) return { step: 'refuse', code: facts.blocker.code, why: facts.blocker.why };
@@ -214,13 +231,21 @@ const startStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'start' }
 };
 
 const continueStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'continue' }): Step => {
-  if (!facts.wanted || facts.config !== intent.config)
+  const { delivery } = facts;
+  // A hand-over the agent HAS is never withdrawn by a later edit of the work config: it is committed while the task still wants it.
+  if (delivery.fate === 'delivered' && facts.wanted)
+    return facts.switchOn ? { step: 'commit' } : holdOn('dispatch is off');
+  if (!facts.wanted || facts.config !== intent.config) {
+    // A message queued with the Mailbox (or one the ledger cannot be read for) may still be delivered: only once it has settled is the intent
+    // replaced, so the same hand-over is never queued twice under two keys.
+    if (delivery.fate === 'pending' || delivery.fate === 'unknown')
+      return holdOn('a queued hand-over has to settle first');
     return {
       step: 'cancel',
       why: facts.wanted ? 'the work config changed since the decision' : 'the task no longer wants it',
     };
+  }
   if (!facts.switchOn) return holdOn('dispatch is off');
-  const { delivery } = facts;
   switch (delivery.fate) {
     case 'delivered':
       return { step: 'commit' };
@@ -234,6 +259,7 @@ const continueStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'conti
       if (!facts.carrier) return { step: 'giveUp', why: 'its unit’s agent can no longer take the step' };
       return facts.now >= delivery.retryAt ? { step: 'retry' } : holdOn('the Mailbox backs off before its next retry');
     case 'none':
+      if (facts.blocker !== undefined) return { step: 'refuse', code: facts.blocker.code, why: facts.blocker.why };
       if (!facts.carrier) return { step: 'giveUp', why: 'its unit’s agent can no longer take the step' };
       return paced(
         intent,
@@ -257,6 +283,7 @@ const leadStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'lead' }):
     case 'live':
       return { step: 'commit' };
     case 'down':
+      if (facts.blocker !== undefined) return { step: 'refuse', code: facts.blocker.code, why: facts.blocker.why };
       return paced(
         intent,
         facts.now,
@@ -279,7 +306,16 @@ const stopStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'stop' }):
         { step: 'giveUp', why: `its helper could not be stopped: ${EXHAUSTED}` },
       );
     case 'other':
-      return { step: 'notify' };
+      // A lead (or anything unclassifiable) is never stopped, but the rounds or timer of its failed make or watch task still are: the order comes
+      // first (paced, as for nobody), and the lead is told once it is clear.
+      return facts.order === 'clear'
+        ? { step: 'notify' }
+        : paced(
+            intent,
+            facts.now,
+            { step: 'order' },
+            { step: 'giveUp', why: `no taker took the stop of its work: ${EXHAUSTED}` },
+          );
     case 'none':
       return facts.order === 'clear'
         ? { step: 'close' }

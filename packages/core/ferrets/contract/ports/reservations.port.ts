@@ -3,12 +3,13 @@ import type { FerretId } from '@ferretry/kernel/contract';
 /**
  * What one start request id holds, as a READ (never a reservation): the ferret it names, and where that ferret stands. `reserved`: the id
  * is kept but no record exists and none was ever made (the start never ran); `launched`: a record exists and is not stopped;
- * `gone`: the ferret was stopped or its record removed.
+ * `gone`: the ferret ran, and was stopped or its record removed; `failed`: its record ended `start_failed` with no handle (its launch
+ * never ran, and a start under the same id answers that again).
  */
 export interface StartReservation {
   readonly requestId: string;
   readonly ferret: FerretId;
-  readonly state: 'reserved' | 'launched' | 'gone';
+  readonly state: 'reserved' | 'launched' | 'gone' | 'failed';
 }
 
 /** The two READS of a consumer's own start reservations (the writes are `reserve` and `start`, in the lifecycle slice). */

@@ -1915,8 +1915,15 @@ The planning tick PLANS, and a tick (never a preview) ACTS on its plan **only wh
   own. **A fact that cannot be read is `unknown`, and unknown is a WAIT** (a reservation it cannot read, Conversation off, an unreadable ledger): it is never
   read as "none", so nothing is launched, re-sent, given up on or stopped on a guess. Launches, resumes, stops and orders are paced (30 s doubling to 10 min,
   at most 5 attempts, then `gave-up` / `refused`); a send's own attempts belong to the Mailbox's ledger alone.
-- **The commit is one write**: it assigns the task, adds one to `work.launches` (a start only) and closes the intent `done`, from the row as it is read THERE,
-  so a close that raced the launch wins (the launched ferret is then undone). A continue intent assigns only once the Mailbox says `delivered`.
+- **Every effect re-checks what it stands on.** The facts a step was chosen from are read across several awaits, so right before each effect (after its last await) the
+  reconciler re-reads the task (the same open intent, still at work, no block, not past its deadline; a failed one for a stop), the carrier (live and holding nothing
+  else) and then, with no await left, the switch and the work config. A start, send, retry, resume, stop or order never runs under a switch that went off, a cap that
+  moved or a task a person changed in the meantime.
+- **The commit is one write**: it assigns the task, adds one to `work.launches` (a start or a lead taking it) and closes the intent `done`, from the row as it is read THERE:
+  the task must still be at work, open, not past its deadline and held as it was (or already by the very ferret being given it, so a helper that claimed its own task
+  before the commit landed is committed, never undone). A row a person moved meanwhile writes nothing and the next look undoes or cancels the intent. A continue intent assigns only once the
+  Mailbox says `delivered`, **and a delivered hand-over is committed whatever the work config did since** (the agent already has it); a queued or unreadable one settles before any
+  replacement is queued, so one hand-over is never queued twice under two keys.
 - **A REFUSAL IS A FACT.** A start the board cannot make (no topic lead, no project folder here, no start authority, a runtime that refused) closes the intent
   `refused{code, why, after}` ONCE, before anything is launched. The planner reads it as a wait that **takes no place**: the task stays in the plan, stalled
   with its reason, and the tasks behind it start. It stands until the fact it names changes (a lead appears, a folder is registered, authority is granted),
@@ -1926,8 +1933,10 @@ The planning tick PLANS, and a tick (never a preview) ACTS on its plan **only wh
   and the OPEN intents (a start intent holds a place by its key before the ferret exists; a continue or lead intent holds its ferret). The plan's capacity
   count, the resume rule, a task's state and the unit steps all read this one list.
 - **The ORPHAN SWEEP** is the backstop for "no scheduler-launched ferret lives unless an intent or an assignee names it": it lists the board's own `work:` start
-  reservations (`reservationsWith`), and politely stops a live one that no open intent names and no task holds (at most 8 a pass). It only ever sees keys
-  the scheduler spelled, so it can stop nothing a person started. It runs whether dispatch is on or off.
+  reservations (`reservationsWith`) AND the helpers it recorded itself in the commit that assigned them (`work.helpers`, kept while the ferret lives, so a reservation Ferrets has swept
+  after 7 days loses nobody), and politely stops a live one that no open intent names (its start key, or the carrier or holder it concerns) and no task holds, at most 8 a pass,
+  with ownership read again right before each stop. It only ever sees keys and ferrets the scheduler launched, so it can stop nothing a person started. It runs whether dispatch is
+  on or off.
 - **What becomes of a task's holder is ONE pure decision** (`holderAction`, `daemon/lib/work/holder-action.ts`), for a start AND for a unit's next step: keep,
   replace, or hand to the lead. Its inputs are the holder (none, live — a lead or not —, ended) and `work.launches` (how many helpers the scheduler launched
   for the task); it never reads the task's rounds.
@@ -1945,13 +1954,18 @@ The planning tick PLANS, and a tick (never a preview) ACTS on its plan **only wh
 - **A helper is always started with its topic's lead as `parent`** (the lead of the topic its TOP task carries), `by: 'board'`, in the task's project folder, under
   the machine's default runtime, with a brief built from the task (`start-scheduled.ts`). The task is assigned to it and it takes its focus. A task with no lead
   or no folder is refused (a fact, above), never started.
-- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume, paced) under a lead intent; a live one takes the task and is told
-  once, best effort, after the commit. A lead session is never started anew and never stopped for one task.
+- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume, paced after every try, so a lead that dies again is not resumed twice in a tick)
+  under a lead intent; a live one takes the task and is told once, best effort, after the commit. A lead that keeps CRASHING is handed back to like a helper (`holderAction`, the
+  replacement cap). A lead session is never started anew and never stopped for one task. A lead resume and a unit hand-over are guarded by the same start authority as a start.
 - **A failed task's stop is an intent too.** A deadline-failed task that a helper holds, or a make or watch task, carries a `stop` intent from the sweep's own write,
   so a stop that throws once is retried by every later tick until it ends, a daemon exit between the fail and the stop loses nothing, and no derivation from "what is
-  still held" is needed. The reconciler stops the helper politely (only when Ferrets' lineage proves it is a helper and not the topic's lead; a lead, or a holder it
-  cannot classify, is told once and never stopped) and orders the task's rounds stopped through Board's hook `board.work-dispatch` (Board declares it, Loops contributes
-  the taker; the taker is idempotent by `key`, and Loops ends the active rounds with the board's words). The plan is made again IN THE SAME TICK once, so an emergency
+  still held" is needed. A task that fails while it holds an OPEN start, continue or lead intent has it SUPERSEDED by the stop in the same write (the next id), so the stop is never
+  lost behind the intent it replaced; the old key's ferret is then named by nothing and the orphan sweep stops it. The reconciler stops the helper politely (only when Ferrets' lineage proves it is a helper and
+  not the topic's lead; a lead, or a holder it cannot classify, is told once and never stopped) and orders the task's rounds stopped through Board's hook `board.work-dispatch`
+  (Board declares it, Loops contributes the taker, which stops the active run it finds and is idempotent by `key`, and Loops ends the active rounds with the board's words). The
+  order is made whatever holds the task: a lead-held failed make task has its rounds ordered stopped first and its lead told once the order is clear. **A ferret nobody launched is
+  never stopped, except as the holder of a failed task or a unit carrier that was given up on and released** (the holder rule above is Ferrets' lineage: a helper the lead started by hand
+  that holds an overdue task is stopped; the lead and a person's session never are). The plan is made again IN THE SAME TICK once, so an emergency
   does not wait a beat behind a failed task.
 - **EMERGENCY PREEMPTION is NOT built here (follow-up E6p).** The plan the board APPLIES pauses nothing (`ScheduleInput.preemption: false`): an emergency waits for a free slot.
 - **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the first (`kick-gate.ts`).
@@ -1979,7 +1993,10 @@ by the reconciler above, which keeps every rule it fixed and has no gate: an eff
 **Declared gaps** (E6h-v2):
 
 - A task that fails while dispatch is OFF gets no stop intent (nothing is the scheduler's then); a ferret it holds is left to its lead.
-- Ferrets sweeps start reservations older than 7 days, so a launch older than that is invisible to the orphan sweep.
+- A start whose reservation ended `start_failed` (its launch never ran) is refused (`start-refused`, a fact that stands until the task is moved or the config changes): nothing is assigned and no replacement is spent. Five transient launch failures park the task the same way.
+- The hand-over retry policy (4 attempts, doubling from a minute) lives in the Board's hand-over adapter, which writes the Mailbox's ledger; the Mailbox is the only store of the attempts.
+- A real Loops replay across the taker's two steps (the runner stops its roles, then the durable end) is not exercised by the model: its taker is a fake that stops the active run it finds.
+- Switching dispatch from on to off undoes the open starts (`stop now`) and cancels continues and leads; open stops wait for it to come back on.
 - The old "tell the lead" message of a hand-back is dropped: the task is parked with a note the lead reads on the board.
 - An unreachable carrier (the Mailbox gave up) is released only when it is idle on every other step and role.
 - The orphan sweep also stops a scheduler-launched helper whose assignee a person changed: nothing names it any more (by design).
@@ -1988,8 +2005,10 @@ by the reconciler above, which keeps every rule it fixed and has no gate: an eff
 
 **Proof.** `tests/unit/work/intent.test.ts` is the table of `nextStep`; `tests/unit/work/intent-model.test.ts` is a fault-injection MODEL test of the invariant (random
 ticks, commits, refusals, sender failures, switch flips, a crash at every call, a person reassigning a helper's task, the lead's session ending), asserting after every
-tick that no effect ran without its committed intent, that at quiescence every live `work:` ferret is named, that the cap holds, that a hand-started ferret is never stopped
-(switch on or off), and that no start or send ran twice for one intent unless a fault hid the first answer. Dispatch is proved against a real store with a fake roster; there
+tick that no effect ran without its committed intent, that at quiescence every live `work:` ferret is named and nothing is left open, that a start never takes a slot the project does not
+have (the caps come from the config), that a ferret nobody launched is never stopped (switch on or off) except as the holder of a failed task or a released carrier, that a failed make
+task's rounds are ordered stopped whatever held it, and that no start or send ran twice for one intent unless a fault hid the first answer. Its fakes stop asynchronously, stop the run a taker
+finds, fail every store read and change the world (the switch, a cap, a person taking a task) between a read and the effect that stands on it, over two projects. Dispatch is proved against a real store with a fake roster; there
 is no SIT because it needs a real harness.
 
 ### One agent per unit: the wave starter (Work wiring W1)

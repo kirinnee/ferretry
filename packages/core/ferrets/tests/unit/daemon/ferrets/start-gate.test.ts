@@ -370,6 +370,21 @@ describe('a request id whose ferret is gone or never ran', () => {
     expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('launched');
     w.records.set(reserved.value, { id: reserved.value, state: 'stopped' } as unknown as FerretRecord);
     expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('gone');
+    // it ran: a record that ended `start_failed` with a handle was past its launch
+    w.records.set(reserved.value, {
+      id: reserved.value,
+      state: 'stopped',
+      cause: { kind: 'start_failed' },
+      handle: 'pane-1',
+    } as unknown as FerretRecord);
+    expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('gone');
+    // its launch never ran: ended `start_failed` with no handle (a start under the same id answers that again)
+    w.records.set(reserved.value, {
+      id: reserved.value,
+      state: 'stopped',
+      cause: { kind: 'start_failed' },
+    } as unknown as FerretRecord);
+    expect((await w.gate.reservationOf(P, 'r9'))?.state).toBe('failed');
     expect(w.spawned).toEqual([]);
   });
 

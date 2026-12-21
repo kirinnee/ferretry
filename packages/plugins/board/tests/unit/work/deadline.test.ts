@@ -124,9 +124,21 @@ describe('the stop a failed task is owed is committed in the write that fails it
     expect(failed(task({ deadline: NOW }, { assignee: 'h-9' }), undefined).work?.intent).toBeUndefined();
   });
 
-  test('a task that already holds an OPEN intent keeps it (the reconciler undoes it); a closed one is never reused: the next id', () => {
+  test('a task that already holds an OPEN start, continue or lead intent has it SUPERSEDED by the stop it is owed (never lost behind it); an open stop is kept; a closed one is never reused: the next id', () => {
     const open = { id: 2, kind: 'start', key: 'work:F1:2', config: 'old', attempt: 1 } as const;
-    expect(failed(task({ deadline: NOW, intent: open }, { assignee: 'h-9' })).work?.intent).toEqual(open);
+    expect(failed(task({ deadline: NOW, intent: open }, { assignee: 'h-9' })).work?.intent).toMatchObject({
+      id: 3,
+      kind: 'stop',
+      key: 'work-stop:F1:3',
+      ferret: 'h-9',
+    });
+    // a make task nobody holds, with a start open: the rounds' stop is still owed
+    expect(failed(task({ deadline: NOW, kind: 'make', intent: open }, { assignee: null })).work?.intent).toMatchObject({
+      id: 3,
+      kind: 'stop',
+    });
+    const stopping = { id: 4, kind: 'stop', key: 'work-stop:F1:4', config: 'old', attempt: 1 } as const;
+    expect(failed(task({ deadline: NOW, intent: stopping }, { assignee: 'h-9' })).work?.intent).toEqual(stopping);
     const closed = { ...open, outcome: { kind: 'done' } } as const;
     expect(failed(task({ deadline: NOW, intent: closed }, { assignee: 'h-9' })).work?.intent).toMatchObject({
       id: 3,

@@ -14,11 +14,31 @@
  *   e. each task holds at most one open intent, intent ids only grow, a closed intent is never reopened;
  *   f. no effect runs twice for one intent unless a fault made its first run's answer unknown (idempotent by key: one ferret per start key, one
  *      message per send key, one execution per order key);
- *   g. a ferret nobody launched (a person's session, a lead's own helper) is never stopped, switch on or off.
+ *   g. a ferret nobody launched is never stopped, switch on or off, EXCEPT as the holder of a failed task (a lead's own helper that holds an overdue
+ *      task is stopped, as the spec says; a lead and a person's session never are) or as a unit carrier a hand-over was given up on (released);
+ *   h. a failed make task's rounds are ordered stopped whatever holds the task and whatever intent it held when it failed;
+ *   i. a start is never made while its project's live slots already fill the cap in force (caps come from the config, unclamped);
+ *   j. at quiescence with the switch on nothing is left open: every intent moved to an outcome.
+ *
+ * The fakes are as unkind as the real ports: a stop takes effect LATER (Ferrets stops asynchronously), the taker stops the run it finds and never
+ * reads the order key, every store read can fail or kill the process, and the world changes between two reads (a cap, the switch, a person taking a
+ * task). A mutation that breaks the code in one of the ways listed in the PR body fails one of these checks or a named test.
  */
 import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
-import { type Call, type FaultMode, type World, advance, buildWorld, child, top } from '../../support/intent-world.ts';
+import { OTHER_PROJECT } from '../../support/board.ts';
+import { TOPIC } from '../../support/work.ts';
+import {
+  type Call,
+  type FaultMode,
+  type World,
+  advance,
+  buildWorld,
+  child,
+  named,
+  settleStops,
+  top,
+} from '../../support/intent-world.ts';
 
 /** A small deterministic generator, so a failing seed can be replayed. */
 const generator = (seed: number): (() => number) => {
@@ -32,11 +52,12 @@ const generator = (seed: number): (() => number) => {
 };
 
 /** Ferrets nobody launched: a person's own session, and a helper the lead started by itself. */
-const HANDS = ['human-1', 'lead-helper'] as const;
+const HANDS = ['lead', 'human-1', 'round-1'] as const;
 const LIVE = {
   lead: undefined,
   'human-1': undefined,
   'lead-helper': 'lead',
+  'round-1': 'lead',
   'h-pre': 'lead',
   'h-run': 'lead',
 } as const;
@@ -53,11 +74,29 @@ const board = (): Task[] => [
   child('F7', { kind: 'make', deadline: PAST }, { files: ['d.ts'] }),
   child('F8', {}, { files: ['e.ts'], assignee: 'h-dead' }),
   child('F10', { kind: 'make' }, { files: [] }),
+  child('F15', { kind: 'make' }, { files: [] }),
   { ...child('F11', { stage: 'spec' }, { files: [] }), parent: { id: 'F10' } as never },
   child('F12', {}, { files: ['f.ts'], assignee: 'human-1' }),
+  // a failing make task its LEAD holds (its rounds are still owed a stop; the lead is told, never stopped), and a failing task a hand-started helper holds
+  child('F13', { kind: 'make', deadline: PAST }, { files: ['g.ts'], assignee: 'lead' }),
+  child('F14', { deadline: PAST }, { files: ['h.ts'], assignee: 'lead-helper' }),
+  // a second project, with its own cap
+  named('F20', { kind: 'make', stage: 'spec', topic: TOPIC }, { projectId: OTHER_PROJECT }),
+  named('F21', {}, { projectId: OTHER_PROJECT, parent: { id: 'F20' } as never, files: ['o.ts'] }),
+  named('F22', {}, { projectId: OTHER_PROJECT, parent: { id: 'F20' } as never, files: ['p.ts'] }),
 ];
 
+/** The rounds a failing make task has running (a taker stops the run it finds). */
+const ROUNDS = ['F7', 'F13'] as const;
+const fresh = (options: Parameters<typeof buildWorld>[0]): World => {
+  const world = buildWorld(options);
+  for (const task of ROUNDS) world.rounds.add(task);
+  world.roles.push({ task: 'F15', ferret: 'round-1', project: '11111111-1111-4111-8111-111111111111' });
+  return world;
+};
+
 // ── the checks ────────────────────────────────────────────────────────────────────────────────────────────────────────
+const EFFECTS = new Set(['start', 'stop', 'resume', 'order', 'send', 'retry', 'tell', 'focus']);
 const OFF_OPS = new Set(['start', 'send', 'retry', 'resume', 'order']);
 
 /** The invariants of everything that happened so far; `where` says which run, so a failure is replayable. */
@@ -78,11 +117,35 @@ const check = (world: World, where: string, checked: { calls: number }): void =>
           call.named === 'undo' || call.named === 'orphan' ? '' : `${at} was a ${call.named} stop with the switch off`,
         ).toBe('');
     }
-    // (g) a ferret nobody launched is never stopped
-    if (call.op === 'stop')
+    // (g) a lead, a person's session and a round ferret are never stopped; a lead's helper only as the holder of a failed task or a released carrier
+    if (call.op === 'stop') {
       expect(
-        (HANDS as readonly string[]).includes(call.ferret ?? '') ? `${at} stopped a hand-started ferret` : '',
+        (HANDS as readonly string[]).includes(call.ferret ?? '') ? `${at} stopped a ferret nobody may stop` : '',
       ).toBe('');
+      if (call.ferret === 'lead-helper')
+        expect(
+          call.named === 'stop' || call.named === 'release' ? '' : `${at} stopped a hand-started helper for nothing`,
+        ).toBe('');
+    }
+    // an effect is never made for a decision against a work config that has moved
+    expect(call.moved ? `${at} was made against a work config that had moved` : '').toBe('');
+    // (i) caps come from the config: a start never takes a slot the project does not have
+    expect(call.over === '' ? '' : `${at} ${call.over}`).toBe('');
+  }
+  // a ferret is stopped at most twice in a tick, unless a fault hid the answer: a place that was freed makes the plan (and so the reconciler) run a second
+  // time in the same tick, and a stop is asynchronous, so the second pass may ask again. Never more: an undo that closed before the ferret was gone would
+  // loop up to its step limit inside ONE pass.
+  const stops = new Map<string, string[]>();
+  for (const call of world.calls) {
+    if (call.op !== 'stop') continue;
+    const id = `${String(call.tick)} ${call.ferret ?? ''}`;
+    const why = [...(stops.get(id) ?? []), `${call.named}@${String(call.seq)}`];
+    stops.set(id, why);
+    expect(
+      why.length > 2 && !call.afterFault
+        ? `${where}: ${call.ferret ?? ''} was stopped three times in tick ${String(call.tick)} (${why.join(', ')})`
+        : '',
+    ).toBe('');
   }
   // (f) idempotent by key: a run is repeated only when a fault hid the answer of the one before. An ORDER is the one effect that is
   // repeated by design (a failed task's rounds are ordered stopped while its helper is still stopping, and again when it is gone): the taker is
@@ -123,7 +186,7 @@ const check = (world: World, where: string, checked: { calls: number }): void =>
 };
 
 /** The checks that hold once the world has been left alone: nothing is owed, nothing is orphaned. */
-const quiescent = (world: World, where: string, cap: number): void => {
+const quiescent = (world: World, where: string, finished: boolean): void => {
   const open = world
     .rows()
     .flatMap(task =>
@@ -139,18 +202,24 @@ const quiescent = (world: World, where: string, cap: number): void => {
       '',
     );
   }
-  // (c) within the cap
-  const launched = [...world.live].filter(ferret => keyOf.has(ferret)).length;
-  const starting = open.filter(
-    intent => intent.kind === 'start' && !world.live.has(world.minted.get(intent.key) ?? ''),
-  ).length;
-  expect(
-    launched + starting <= cap
-      ? ''
-      : `${where}: ${String(launched)} launched + ${String(starting)} starting is over the cap ${String(cap)}`,
-  ).toBe('');
-  // every open intent of a task that wants it is moving, none lingers past quiescence with the switch on
-  void where;
+  // (h) a task that failed owing a stop has had its rounds stopped
+  for (const entry of world.seen.intents.values())
+    if (
+      finished &&
+      entry.kind === 'stop' &&
+      entry.outcome === 'done' &&
+      (['F7', 'F13'] as string[]).includes(entry.task)
+    )
+      expect(
+        world.rounds.has(entry.task) ? `${where}: ${entry.task} failed owing a stop and its rounds still run` : '',
+      ).toBe('');
+  // (j) nothing is left open: with the switch on and the world quiet, every intent moved to an outcome
+  if (finished)
+    expect(
+      open.length === 0
+        ? ''
+        : `${where}: still open: ${open.map(intent => `${intent.kind} ${intent.key} attempt ${String(intent.attempt)}`).join(', ')}`,
+    ).toBe('');
 };
 
 /** Moves every pending hand-over on: delivered when its ferret is live, failed when it is not (the Mailbox's own work between ticks). */
@@ -165,6 +234,7 @@ const settle = (world: World, failRate: number, chance: () => number): void => {
 const quietly = (world: World, ticks: number, chance: () => number): Promise<void> =>
   (async () => {
     world.knobs.fault = () => 'none';
+    world.knobs.perturb = undefined;
     world.knobs.conversation = true;
     world.knobs.takerFails = false;
     world.knobs.startRefuses = undefined;
@@ -172,6 +242,7 @@ const quietly = (world: World, ticks: number, chance: () => number): Promise<voi
     world.revive();
     for (let tick = 0; tick < ticks; tick += 1) {
       advance(world, 20 * 60_000);
+      settleStops(world);
       settle(world, 0, chance);
       await world.run();
     }
@@ -190,13 +261,28 @@ const SEEDS = 120;
 describe('the invariant under random ticks, faults and crashes (model test)', () => {
   test.each(Array.from({ length: SEEDS }, (_, index) => index + 1))('seed %d', async seed => {
     const chance = generator(seed);
-    const world = buildWorld({
+    const world = fresh({
       tasks: board(),
       live: LIVE,
-      caps: { project: 1 + Math.floor(chance() * 4), machine: 8 },
+      caps: { project: Math.floor(chance() * 5), machine: 8 },
       on: chance() < 0.85,
     });
+    world.knobs.stopLag = chance() < 0.5 ? 0 : 1 + Math.floor(chance() * 2);
     const checked = { calls: 0 };
+    // the world changes in the middle of a tick, between one read and the effect that stands on it
+    world.knobs.perturb = name => {
+      // at a READ, between it and the effect that stands on it: never inside an effect call itself (a switch that flips while the very call is
+      // being made cannot be told from one that flipped just after it)
+      if (EFFECTS.has(name) || chance() > 0.012) return;
+      const roll = chance();
+      if (roll < 0.35) world.knobs.on = !world.knobs.on;
+      else if (roll < 0.7) world.knobs.caps = { project: Math.floor(chance() * 5), machine: 8 };
+      else {
+        const held = world.rows().filter(task => task.assignee !== null && task.work !== undefined);
+        const row = held[Math.floor(chance() * held.length)];
+        if (row !== undefined) world.store.cards.set(row.id, { ...row, assignee: 'human-1' });
+      }
+    };
     const rate = 0.01 + chance() * 0.05;
     world.knobs.fault = (): FaultMode => {
       const roll = chance();
@@ -227,6 +313,7 @@ describe('the invariant under random ticks, faults and crashes (model test)', ()
       if (chance() < 0.08)
         world.knobs.startRefuses = world.knobs.startRefuses === undefined ? 'a runtime refused the start' : undefined;
       if (chance() < 0.08) world.knobs.folder = !world.knobs.folder;
+      settleStops(world);
       settle(world, 0.2, chance);
       if (world.dead) world.revive();
       await world.run();
@@ -236,15 +323,11 @@ describe('the invariant under random ticks, faults and crashes (model test)', ()
     world.knobs.on = chance() < 0.5;
     await quietly(world, 5, chance);
     check(world, `seed ${String(seed)} quiet`, checked);
-    quiescent(
-      world,
-      `seed ${String(seed)} quiet (switch ${world.knobs.on ? 'on' : 'off'})`,
-      world.knobs.on ? Math.max(1, world.knobs.caps.project) : 99,
-    );
+    quiescent(world, `seed ${String(seed)} quiet (switch ${world.knobs.on ? 'on' : 'off'})`, false);
     world.knobs.on = true;
-    await quietly(world, 5, chance);
+    await quietly(world, 6, chance);
     check(world, `seed ${String(seed)} on`, checked);
-    quiescent(world, `seed ${String(seed)} on`, Math.max(1, world.knobs.caps.project));
+    quiescent(world, `seed ${String(seed)} on`, true);
     tally(world);
   });
 
@@ -266,7 +349,7 @@ describe('the invariant under random ticks, faults and crashes (model test)', ()
 
 describe('a crash at EVERY call of a tick, before it and after it, converges to the same board', () => {
   const run = async (crashAt: number | undefined, mode: FaultMode): Promise<{ world: World; calls: number }> => {
-    const world = buildWorld({ tasks: board(), live: LIVE, caps: { project: 6, machine: 8 } });
+    const world = fresh({ tasks: board(), live: LIVE, caps: { project: 6, machine: 8 } });
     const checked = { calls: 0 };
     if (crashAt !== undefined) world.knobs.fault = (_name, n) => (n === crashAt ? mode : 'none');
     await world.run();
@@ -280,7 +363,7 @@ describe('a crash at EVERY call of a tick, before it and after it, converges to 
       await world.run();
     }
     check(world, `crash ${String(crashAt)} ${mode} then quiet`, checked);
-    quiescent(world, `crash ${String(crashAt)} ${mode}`, 6);
+    quiescent(world, `crash ${String(crashAt)} ${mode}`, true);
     return { world, calls };
   };
   const shape = (world: World): string =>

@@ -432,7 +432,9 @@ export class MemoryBoardStore implements BoardStore {
 
   async openIntents(): Promise<readonly Task[]> {
     return [...this.cards.values()].filter(
-      task => task.work?.intent !== undefined && task.work.intent.outcome === undefined,
+      task =>
+        (task.work?.intent !== undefined && task.work.intent.outcome === undefined) ||
+        (task.work?.helpers?.length ?? 0) > 0,
     );
   }
 

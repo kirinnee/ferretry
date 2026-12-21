@@ -186,8 +186,14 @@ export const WorkBlockSchema = z
     milestones: WorkMilestonesSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
-    /** Successful helper launches, the one count behind the replacement cap (a continuation, a refused or cancelled start adds none). */
+    /** Successful hand-outs of the task to a ferret the scheduler chose (a helper launch or a lead taking it), the one count behind the replacement cap (a continuation, a refused or cancelled start adds none). */
     launches: NonNegativeIntegerSchema.optional(),
+    /**
+     * The helpers the scheduler launched for this task that may still be live, recorded in the write that committed each start and dropped once the
+     * ferret is gone. It is the board's own durable proof of what it launched, so the orphan sweep never depends on a reservation Ferrets has kept
+     * only seven days.
+     */
+    helpers: z.array(z.string().min(1)).max(16).optional(),
     /**
      * The dispatcher's ONE durable intent for this task: the latest it wrote. Open while it has no `outcome`. Written only by the
      * planner (in its revision-guarded chain) and the deadline sweep, and closed only by the reconciler; see {@link WorkIntentSchema}.

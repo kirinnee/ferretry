@@ -1,4 +1,4 @@
-import { type Instant } from '@ferretry/std';
+import type { Instant } from '@ferretry/std';
 import { moveTo, type Task } from '../../../contract/index.ts';
 import { withEvent } from '../board/task-actions.ts';
 import { isFinished } from './finished.ts';
@@ -43,10 +43,13 @@ export const failWrite = (task: WorkTask, now: Instant, stop?: { readonly config
   if (!move.ok) throw new Error(move.error.reason);
   const { resumeTo: _resumeTo, ...rest } = work;
   // The stop the failed task's work is owed is committed in THIS write (never derived later from what is still held): it closes only when the
-  // reconciler has stopped the helper and the takers have stopped the rounds. A task that already holds an open intent keeps it: it is no longer
-  // wanted, so the reconciler undoes it.
+  // reconciler has stopped the helper and the takers have stopped the rounds. A task that already holds an open START, CONTINUE or LEAD intent has
+  // it SUPERSEDED by the stop (the next id, so the old key is never reused): the old key's ferret is no longer named by an open intent, so the
+  // orphan sweep undoes it, and the stop it owed is never lost behind the intent it replaced. An open stop is kept as it is.
   const owed =
-    stop !== undefined && !isOpen(work.intent) && (task.assignee !== null || isOrderedKind(work.kind))
+    stop !== undefined &&
+    !(isOpen(work.intent) && work.intent.kind === 'stop') &&
+    (task.assignee !== null || isOrderedKind(work.kind))
       ? ({
           intent: {
             id: nextIntentId(work.intent),

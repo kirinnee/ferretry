@@ -174,7 +174,28 @@ describe('a CONTINUE intent: the Mailbox ledger decides, and unknown is a wait',
     );
   });
 
-  test('a step that is no longer wanted, or a moved config, cancels (a delivered message cannot be taken back); the switch off waits', () => {
+  test('a hand-over the agent HAS is committed while the task wants it, whatever the config did (r1 Opus P1); a queued or unreadable one settles before any replacement (r1 GPT 7)', () => {
+    expect(carry({ config: 'cfg-b', delivery: { fate: 'delivered' } })).toEqual({ step: 'commit' });
+    expect(carry({ config: 'cfg-b', delivery: { fate: 'delivered' }, switchOn: false }).step).toBe('wait');
+    expect(carry({ config: 'cfg-b', delivery: { fate: 'pending' } }).step).toBe('wait');
+    expect(carry({ config: 'cfg-b', delivery: { fate: 'unknown' } }).step).toBe('wait');
+    expect(carry({ wanted: false, delivery: { fate: 'pending' } }).step).toBe('wait');
+    expect(carry({ config: 'cfg-b', delivery: failedAt(NOW + 1) }).step).toBe('cancel');
+    expect(carry({ config: 'cfg-b', delivery: { fate: 'exhausted' } }).step).toBe('cancel');
+  });
+
+  test('a hand-over of a task nobody may start work on is refused before it is sent (r1 GPT 6)', () => {
+    const blocker = { code: 'no-authority', why: 'a person has to say it' } as const;
+    expect(carry({ delivery: { fate: 'none' }, blocker })).toEqual({
+      step: 'refuse',
+      code: 'no-authority',
+      why: blocker.why,
+    });
+    // a message already sent or delivered is a different fate: the blocker is only read before the first send
+    expect(carry({ delivery: { fate: 'pending' }, blocker }).step).toBe('wait');
+  });
+
+  test('a step that is no longer wanted, or a moved config, cancels (a delivered message of an unwanted step cannot be taken back); the switch off waits', () => {
     expect(carry({ wanted: false, delivery: { fate: 'delivered' } }).step).toBe('cancel');
     expect(carry({ config: 'cfg-b' }).step).toBe('cancel');
     expect(carry({ switchOn: false }).step).toBe('wait');
@@ -194,6 +215,12 @@ describe('a LEAD intent', () => {
     expect(lead({ lead: 'down' }, { attempt: 1, nextAt: new Date(NOW + 1).toISOString() }).step).toBe('wait');
   });
 
+  test('a lead is not resumed for a task nobody may start work on (r1 GPT 6)', () => {
+    const blocker = { code: 'no-authority', why: 'a person has to say it' } as const;
+    expect(lead({ lead: 'down', blocker })).toEqual({ step: 'refuse', code: 'no-authority', why: blocker.why });
+    expect(lead({ lead: 'live', blocker })).toEqual({ step: 'commit' });
+  });
+
   test('unwanted or a moved config cancels; the switch off waits', () => {
     expect(lead({ wanted: false }).step).toBe('cancel');
     expect(lead({ config: 'cfg-b' }).step).toBe('cancel');
@@ -209,7 +236,8 @@ describe('a STOP intent: what a failed task still holds', () => {
     ['helper', 'clear', { step: 'stopFerret' }],
     ['helper', 'owed', { step: 'stopFerret' }],
     ['other', 'clear', { step: 'notify' }],
-    ['other', 'owed', { step: 'notify' }],
+    // A lead is never stopped, but its failed make task's rounds still are: the order first, the lead told once it is clear (r1 Opus 1 path A).
+    ['other', 'owed', { step: 'order' }],
     ['none', 'owed', { step: 'order' }],
     ['none', 'clear', { step: 'close' }],
   ] as const)('holder %s, order %s', (holder, order, step) => {
@@ -250,7 +278,7 @@ describe('totality: every cell of every kind has exactly one step', () => {
     'close',
   ]);
   const bools = [true, false];
-  const ferrets: KeyedFerret[] = ['none', 'reserved', 'live', 'gone', 'unknown'];
+  const ferrets: KeyedFerret[] = ['none', 'reserved', 'live', 'gone', 'failed', 'unknown'];
   const deliveries: Delivery[] = [
     { fate: 'unknown' },
     { fate: 'none' },
@@ -282,23 +310,27 @@ describe('totality: every cell of every kind has exactly one step', () => {
             for (const ferret of ferrets)
               for (const blocker of [undefined, { code: 'no-folder', why: 'x' } as const])
                 check(nextStep(intent('start', pace), { ...shared, kind: 'start', ferret, blocker }));
+            const refused = { code: 'no-authority', why: 'x' } as const;
             for (const carrier of bools)
               for (const delivery of deliveries)
-                check(
-                  nextStep(intent('continue', { ferret: 'h-1', ...pace }), {
-                    ...shared,
-                    kind: 'continue',
-                    carrier,
-                    delivery,
-                  }),
-                );
+                for (const blocker of [undefined, refused])
+                  check(
+                    nextStep(intent('continue', { ferret: 'h-1', ...pace }), {
+                      ...shared,
+                      kind: 'continue',
+                      carrier,
+                      delivery,
+                      blocker,
+                    }),
+                  );
             for (const lead of ['live', 'down', 'none'] as const)
-              check(nextStep(intent('lead', pace), { ...shared, kind: 'lead', lead }));
+              for (const blocker of [undefined, refused])
+                check(nextStep(intent('lead', pace), { ...shared, kind: 'lead', lead, blocker }));
             for (const holder of ['helper', 'other', 'none'] as const)
               for (const order of ['owed', 'clear'] as const)
                 check(nextStep(intent('stop', pace), { ...shared, kind: 'stop', holder, order }));
           }
-    expect(cells).toBe(2 * 2 * 2 * 4 * (5 * 2 + 2 * 7 + 3 + 6));
+    expect(cells).toBe(2 * 2 * 2 * 4 * (6 * 2 + 2 * 7 * 2 + 3 * 2 + 6));
   });
 
   test('a closed intent, and facts of another kind, only wait', () => {

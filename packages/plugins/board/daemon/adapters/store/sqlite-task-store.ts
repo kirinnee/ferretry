@@ -572,7 +572,7 @@ export class SqliteTaskStore implements BoardStore {
     );
   }
 
-  /** Every Work task that holds an OPEN dispatcher intent, dropped and archived ones included (the reconciler's read). */
+  /** Every Work task that holds an OPEN dispatcher intent or a record of a launched helper, dropped and archived ones included (the reconciler's read). */
   async openIntents(): Promise<readonly Task[]> {
     return await readWorkAt(
       {

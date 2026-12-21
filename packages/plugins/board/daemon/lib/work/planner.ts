@@ -623,11 +623,28 @@ export class WorkPlanner {
       kind: spec.kind,
       make: (current, now) => intentWrite(current, spec, now),
     });
+    const handBack = (task: WorkTask, words: string): Pending => ({
+      task: task.id,
+      kind: 'hand-back',
+      make: (current, now) =>
+        handBackWrite(
+          current,
+          `${words}: it is handed back to its lead, nobody holds it and nothing starts on it`,
+          now,
+        ),
+    });
     for (const each of assign) {
       const task = byId.get(each.card);
       if (task === undefined || !open(each.card)) continue;
       try {
         if (each.to === 'lead') {
+          // The same ONE rule about a holder, for the one end it has a cap for: a lead that keeps CRASHING is not resumed again and again; the task
+          // is parked with a note. A lead that was stopped or finished is resumed, as before (the resume is paced by the reconciler).
+          const holder = holderAction({ holder: await this.holderOf(task, live), starts: task.work.launches ?? 0 });
+          if (holder.action === 'hand-to-lead' && holder.why === 'failed') {
+            out.push(handBack(task, handBackWords(holder.why, task.assignee, task.work.launches ?? 0)));
+            continue;
+          }
           const lead = await this.ports.leadOf?.(task);
           out.push(intent(task, { kind: 'lead', ...(lead === undefined ? {} : { ferret: lead }), config }));
           continue;
@@ -647,17 +664,7 @@ export class WorkPlanner {
             ),
           );
         } else if (decision.action === 'hand-to-lead') {
-          const words = handBackWords(decision.why, task.assignee, task.work.launches ?? 0);
-          out.push({
-            task: task.id,
-            kind: 'hand-back',
-            make: (current, now) =>
-              handBackWrite(
-                current,
-                `${words}: it is handed back to its lead, nobody holds it and nothing starts on it`,
-                now,
-              ),
-          });
+          out.push(handBack(task, handBackWords(decision.why, task.assignee, task.work.launches ?? 0)));
         }
       } catch (error) {
         say.warn(`the planner could not decide what to do for &${each.card}: ${wordsOf(error)}`);
