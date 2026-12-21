@@ -47,7 +47,24 @@ interface AskReads {
   readonly gates: readonly OpenTaskAsk[];
   readonly mentions: readonly OpenTaskAsk[];
   readonly complete: boolean;
+  /** Each open ask (by {@link askKey}) and the tasks that carry it; built once with the read. */
+  readonly tasksByAsk: ReadonlyMap<string, readonly TaskId[]>;
 }
+
+/** One ask on one ferret's ledger, as a map key. */
+export const askKey = (ref: AskRef): string => `${ref.ferret}/${ref.id}`;
+
+const tasksByAskOf = (items: readonly OpenTaskAsk[]): ReadonlyMap<string, readonly TaskId[]> => {
+  const found = new Map<string, TaskId[]>();
+  for (const item of items) {
+    if (item.notice === true) continue;
+    const key = askKey({ ferret: item.ferret, id: item.id } as AskRef);
+    const tasks = found.get(key) ?? [];
+    if (!tasks.includes(item.cardId)) tasks.push(item.cardId);
+    found.set(key, tasks);
+  }
+  return found;
+};
 
 export class TaskAskLinks implements TaskAskLinkSource {
   /** Bumped by every Asks change, so a read that began before one is never kept as the answer after it. */
@@ -89,6 +106,22 @@ export class TaskAskLinks implements TaskAskLinkSource {
     return found;
   }
 
+  /**
+   * The tasks that carry each of these asks, by {@link askKey}, from the same kept read of Asks the tasks' own asks come from.
+   * `undefined` when that read was incomplete: a partial link would count an ask and its task twice, so it is never given.
+   */
+  async tasksOf(asks: readonly AskRef[]): Promise<ReadonlyMap<string, readonly TaskId[]> | undefined> {
+    const reads = await this.reads();
+    if (!reads.complete) return undefined;
+    const wanted = new Map<string, readonly TaskId[]>();
+    for (const ask of asks) {
+      const key = askKey(ask);
+      const tasks = reads.tasksByAsk.get(key);
+      if (tasks !== undefined) wanted.set(key, tasks);
+    }
+    return wanted;
+  }
+
   /** The kept read of Asks, or a new one every derivation in flight shares. A read that failed is not kept. */
   private reads(): Promise<AskReads> {
     const generation = this.generation;
@@ -96,7 +129,12 @@ export class TaskAskLinks implements TaskAskLinkSource {
     const reads = (async (): Promise<AskReads> => {
       const gates = await this.read(() => this.asks.open());
       const mentions = await this.read(() => this.asks.mentioned());
-      return { gates: gates ?? [], mentions: mentions ?? [], complete: gates !== undefined && mentions !== undefined };
+      return {
+        gates: gates ?? [],
+        mentions: mentions ?? [],
+        complete: gates !== undefined && mentions !== undefined,
+        tasksByAsk: tasksByAskOf([...(gates ?? []), ...(mentions ?? [])]),
+      };
     })();
     this.kept = { generation, reads };
     void reads.then(done => {

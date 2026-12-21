@@ -148,6 +148,13 @@ export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
   }
 };
 
+/**
+ * The only kind of ask whose description plugins may change on screen: a notice (open or closed). Every other kind (a question,
+ * an option, a permission, a plan, a review, an input, a reply, a form, or one this app does not know) is drawn as written.
+ */
+export const descriptionTextTarget = (type: string): 'agenda-text' | undefined =>
+  type === 'notice' ? 'agenda-text' : undefined;
+
 /** Whether a body carries the owner's words: a note, or any response (an answer to a prompt is its words). */
 export const carriesWords = (body: AnswerBody): boolean =>
   (body.action === 'resolve' && (body.note !== undefined || body.response !== undefined)) ||

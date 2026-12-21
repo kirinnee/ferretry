@@ -16,7 +16,7 @@ import {
   restartWaiting,
 } from './daemon/ferret-connection.ts';
 import { type Fetcher, HttpTransport } from './daemon/http-transport.ts';
-import { DAEMON_BINARY, type LaunchPorts, launchDaemon } from './daemon/launcher.ts';
+import { ALONGSIDE_BINARIES, DAEMON_BINARY, type LaunchPorts, launchDaemon } from './daemon/launcher.ts';
 import { assertOwnLoopbackListener } from './daemon/listener-guard.ts';
 import { probeHealth } from './daemon/probe.ts';
 import { readAdminToken } from './daemon/token-file.ts';
@@ -143,6 +143,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
           clientName: identity.binary,
           daemonName: DAEMON_BINARY,
           binaries: [identity.binary, DAEMON_BINARY],
+          alongside: ALONGSIDE_BINARIES,
           selfPath: inputs.selfPath,
         },
         updateView,

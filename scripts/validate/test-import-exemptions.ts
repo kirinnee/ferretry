@@ -47,6 +47,25 @@ const ROWS: readonly Row[] = [
     to === 'daemon' &&
     toPkg.name === '@ferretry/core-vault' &&
     edge.specifier === '@ferretry/core-vault/daemon',
+  // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/tail/source-paths.test.ts' &&
+    [
+      ['@ferretry/core-vault', 'daemon/lib/secrets/read-scope.ts'],
+      ['@ferretry/kernel', 'host/hosted/lib/mask-handler.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+  // The one-gap regression needs the shipped Codex cursor decoder together with Ferrets' real tail runtime.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/tail/data-unreadable-gap.test.ts' &&
+    toPkg.name === '@ferretry/plugin-codex' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/lib/translator.ts'),
   // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
   // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
   ({ edge, from, to, toPkg }) =>

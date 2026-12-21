@@ -17,6 +17,8 @@ setDefaultTimeout(240_000);
  * `fy new` send) on the real Claude Code harness plugin with the repository's fake `claude`.
  */
 const SKILLS = ['brief', 'checklist', 'deploy-notes'];
+/** Tools gives these two to every ferret, whatever its profile names (owner decision, 16 Dec 2026). */
+const SHIPPED = ['make-a-tool', 'pack-my-tools'];
 const CLI = path.resolve(import.meta.dir, '../../../../../cli/bin/fy.ts');
 
 let daemon: FreshDaemon;
@@ -117,7 +119,7 @@ describe('a new ferret on a runtime derived from its login', () => {
 
     const home = path.join(daemon.home, 'state/claude-code/agent-homes', id, 'skills');
     const entries = (await readdir(home).catch(() => [] as string[])).sort();
-    expect(entries).toEqual(SKILLS);
+    expect(entries).toEqual([...SKILLS, ...SHIPPED].sort());
     for (const name of SKILLS) {
       expect((await lstat(path.join(home, name))).isSymbolicLink()).toBe(true);
       expect(await readlink(path.join(home, name))).toBe(path.join(daemon.home, 'state/skills/installed', name));
@@ -127,7 +129,7 @@ describe('a new ferret on a runtime derived from its login', () => {
   it('launches with the layers of the profile its pin gives it, not the shared built-in one', async () => {
     // The login's runtime was first seen on the starter model; the owner's machine had it pinned to another, so the
     // roster shows it on a GENERATED pinned profile. That profile (written as a file of the same name, which wins) names
-    // an instruction and no skill: the ferret must get none, though `ferretry-claude` names the installed ones.
+    // an instruction and no skill: the ferret must get only the shipped two, though `ferretry-claude` names the installed ones.
     const pinned = 'ferretry-claude-pinned-claude-sonnet-5-5';
     const pins = path.join(daemon.home, 'state/runtimes/starter-pins.json');
     const held = JSON.parse(await readFile(pins, 'utf8')) as { models?: Record<string, string> };
@@ -158,7 +160,7 @@ describe('a new ferret on a runtime derived from its login', () => {
     );
 
     const home = path.join(daemon.home, 'state/claude-code/agent-homes', id, 'skills');
-    expect(await readdir(home).catch(() => [] as string[])).toEqual([]);
+    expect((await readdir(home).catch(() => [] as string[])).sort()).toEqual(SHIPPED);
   });
 
   it('still starts when a profile nobody uses names a base that does not exist', async () => {

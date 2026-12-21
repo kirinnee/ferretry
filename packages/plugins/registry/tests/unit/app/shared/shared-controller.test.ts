@@ -3,7 +3,7 @@
  * refusal that marks and never deletes, and nothing shown before it verifies.
  */
 
-import { beforeAll, describe, it } from 'bun:test';
+import { beforeAll, describe, expect, it } from 'bun:test';
 import {
   RegistryShareCodeSchema,
   formatShareFragment,
@@ -48,6 +48,11 @@ import {
   skillItem,
 } from '../support/registry-files.ts';
 import { MemoryMemberKeyStore, testMemberKeys, testSubscription } from '../support/member-keys.ts';
+import { olderCopySentence, SavedCopies } from '../../../../app/lib/saved-copies.ts';
+import { MemorySavedCopyDatabase } from '../support/saved-copies.ts';
+import { signRegistryManifest } from '../../../support/registry-crypto.ts';
+import { previewRequest } from '../../../../app/features/registries/registry-install-model.ts';
+import { verifySharedRegistryFile } from '../../../../app/lib/registry-signature.ts';
 
 const NOW = new Date('2026-10-31T10:00:00.000Z');
 const ORIGIN = 'https://app.ferretry.test';
@@ -847,5 +852,249 @@ describe('leave, forget, rename, list, closeAll', () => {
     await controller.forget(sub.daemonId);
     should(keys.forgotten).deepEqual([publisher.daemonId]);
     should(await controller.list()).be.empty();
+  });
+});
+
+describe('saved copies through the member lifecycle', () => {
+  const savedRig = async () => {
+    const file = await signedFile(publisher, [item]);
+    const db = new MemorySavedCopyDatabase();
+    let clock = NOW;
+    const savedCopies = new SavedCopies(db, crypto, () => clock);
+    let failure: unknown;
+    let grant = true;
+    let manifest = file.signedManifest;
+    const answer = <T>(value: T): T => {
+      if (failure !== undefined) throw failure;
+      return value;
+    };
+    const scene = rig(
+      {
+        'GET /v1/shared/me': () =>
+          answer({ ...me(item.registryId), registries: grant ? me(item.registryId).registries : [] }),
+        [`GET /v1/shared/registries/${item.registryId}/manifest`]: () => answer(manifest),
+        [`GET /v1/shared/registries/${item.registryId}/items/${item.itemId}/1`]: () => answer(item),
+        'DELETE /v1/shared/me/keys/self': () => answer({ keyId: 'mk_AAAAAAAAAAAAAAAAAAAAAA' }),
+      },
+      { savedCopies, now: () => clock },
+    );
+    const sub = await testSubscription(publisher.daemonId);
+    await scene.keys.save(sub);
+    const browse = async () => {
+      const attempt = await scene.controller.browse(sub);
+      if (attempt.kind !== 'ok' || attempt.value.registries[0] === undefined) throw new Error('no registry');
+      return attempt.value.registries[0];
+    };
+    return {
+      ...scene,
+      sub,
+      db,
+      savedCopies,
+      file,
+      browse,
+      tick: (next: Date) => {
+        clock = next;
+      },
+      fail: (error: unknown) => {
+        failure = error;
+      },
+      deny: () => {
+        grant = false;
+      },
+      allow: () => {
+        grant = true;
+      },
+      manifest: (signed: typeof manifest) => {
+        manifest = signed;
+      },
+    };
+  };
+
+  it('reads live, saves only opened items, then opens a verified signed file while the publisher is off', async () => {
+    const scene = await savedRig();
+    const view = await scene.browse();
+    expect(scene.db.bodies.size).toBe(0);
+    const entry = scene.file.signedManifest.manifest.items[0]!;
+    expect((await scene.controller.openItem(scene.sub, view, entry)).kind).toBe('ok');
+    expect(scene.db.bodies.size).toBe(1);
+    scene.fail(new MemberUnreachableError(1));
+    const offline = await scene.browse();
+    expect(offline.offline).toBe(true);
+    expect(offline.saved?.checkedAt).toBe(NOW.toISOString());
+    const opened = await scene.controller.openItem(scene.sub, offline, entry);
+    if (opened.kind !== 'ok') throw new Error('no saved item');
+    expect((await verifySharedRegistryFile(crypto, opened.value.opened.file)).ok).toBe(true);
+    const request = previewRequest(
+      opened.value.opened,
+      item.itemId,
+      { scope: 'project', projectRoot: '/fake-project', harness: 'claude' },
+      false,
+    );
+    expect(request?.signedManifest).toEqual(scene.file.signedManifest);
+    expect(request?.item).toEqual(item);
+    scene.controller.closeItem(publisher.daemonId, item.registryId, item.itemId);
+    await scene.controller.removeSavedCopy(publisher.daemonId, item.registryId);
+    expect(scene.db.bodies.size).toBe(0);
+  });
+
+  it('a carrier 401 cannot delete a private copy; verified publisher refusal deletes it and retains the member key evidence', async () => {
+    const scene = await savedRig();
+    await scene.browse();
+    scene.fail(new DaemonCallError(401, 'unauthorized', 'carrier refused', undefined, true));
+    expect((await scene.controller.browse(scene.sub)).kind).toBe('ok');
+    expect((await scene.savedCopies.list(publisher.daemonId)).value.length).toBe(1);
+    scene.fail(new MemberRefusedError(true));
+    expect(await scene.controller.browse(scene.sub)).toEqual({ kind: 'refused' });
+    expect((await scene.savedCopies.list(publisher.daemonId)).value.length).toBe(0);
+    expect((await scene.keys.load(publisher.daemonId))?.status).toBe('refused');
+  });
+
+  it('a reachable locked member never falls back, and a successful grant list removes registries no longer granted', async () => {
+    const scene = await savedRig();
+    await scene.browse();
+    scene.fail(http('member_locked', 403));
+    expect(await scene.controller.browse(scene.sub)).toMatchObject({ kind: 'failed', problem: { kind: 'locked' } });
+    expect((await scene.savedCopies.list(publisher.daemonId)).value.length).toBe(1);
+    scene.fail(undefined);
+    scene.deny();
+    expect(await scene.controller.browse(scene.sub)).toMatchObject({ kind: 'ok', value: { registries: [] } });
+    expect((await scene.savedCopies.list(publisher.daemonId)).value).toEqual([]);
+  });
+
+  it('never presents an older live list as current and removal clears its watermark', async () => {
+    const scene = await savedRig();
+    const next = await signRegistryManifest(crypto, publisher, { ...scene.file.signedManifest.manifest, revision: 2 });
+    if (!next.ok) throw new Error(next.reason);
+    scene.manifest(next.value);
+    await scene.browse();
+    scene.manifest(scene.file.signedManifest);
+    expect(await scene.browse()).toMatchObject({ problem: olderCopySentence('Studio') });
+    await scene.controller.removeSavedCopy(publisher.daemonId, item.registryId);
+    expect((await scene.browse()).manifest?.revision).toBe(1);
+  });
+
+  it('lost membership and user leave/forget remove copies without removing installed items', async () => {
+    const missing = await savedRig();
+    const view = await missing.browse();
+    await missing.keys.forget(publisher.daemonId);
+    expect(
+      await missing.controller.openItem(missing.sub, view, missing.file.signedManifest.manifest.items[0]!),
+    ).toEqual({ kind: 'refused' });
+    expect((await missing.savedCopies.list(publisher.daemonId)).value).toEqual([]);
+    const leave = await savedRig();
+    await leave.browse();
+    expect((await leave.controller.leave(leave.sub)).kind).toBe('ok');
+    expect((await leave.savedCopies.list(publisher.daemonId)).value).toEqual([]);
+    const forget = await savedRig();
+    await forget.browse();
+    await forget.controller.forget(publisher.daemonId);
+    expect((await forget.savedCopies.list(publisher.daemonId)).value).toEqual([]);
+  });
+
+  it('unavailable storage preserves live browsing and puts a sentence on the item', async () => {
+    const scene = await savedRig();
+    scene.db.fail = true;
+    const view = await scene.browse();
+    expect(view.manifest).toBeDefined();
+    expect(view.notice).toContain('could not keep');
+    const opened = await scene.controller.openItem(scene.sub, view, scene.file.signedManifest.manifest.items[0]!);
+    expect(opened).toMatchObject({ kind: 'ok', value: { notice: expect.stringContaining('could not keep') } });
+  });
+
+  it('older versions are a declared gap and offline name the publisher they need', async () => {
+    const scene = await savedRig();
+    await scene.browse();
+    scene.fail(new MemberUnreachableError(1));
+    const offline = await scene.browse();
+    const entry = scene.file.signedManifest.manifest.items[0];
+    if (entry === undefined) throw new Error('no entry');
+    const needs = {
+      kind: 'failed',
+      problem: { kind: 'unreachable', sentence: 'Needs Studio. Older versions are not saved on this browser.' },
+    } as const;
+    expect(await scene.controller.versions(scene.sub, offline, entry.itemId)).toEqual(needs);
+    expect(await scene.controller.openVersion(scene.sub, offline, entry, 2)).toEqual(needs);
+  });
+
+  it('a plain 4403 refusal hides the copy, preserves it through list and blocked reads, and a good answer restores it', async () => {
+    const scene = await savedRig();
+    const view = await scene.browse();
+    const entry = scene.file.signedManifest.manifest.items[0];
+    if (entry === undefined) throw new Error('no entry');
+    await scene.controller.openItem(scene.sub, view, entry);
+    scene.fail(new MemberRefusedError());
+    expect(await scene.controller.browse(scene.sub)).toEqual({ kind: 'refused' });
+    await scene.controller.list();
+    expect((await scene.savedCopies.list(publisher.daemonId)).value.length).toBe(1);
+    expect(await scene.controller.openItem(scene.sub, view, entry)).toEqual({ kind: 'refused' });
+    expect(scene.db.bodies.size).toBe(1);
+    scene.fail(undefined);
+    expect((await scene.controller.tryAgain(scene.sub)).kind).toBe('ok');
+    expect((await scene.browse()).saved?.itemIds).toEqual([entry.itemId]);
+  });
+
+  it('seven days of refusal deletes copies on the next read without resetting the first refusal date', async () => {
+    const scene = await savedRig();
+    await scene.browse();
+    scene.fail(new MemberRefusedError());
+    await scene.controller.browse(scene.sub);
+    scene.tick(new Date(NOW.getTime() + 7 * 24 * 60 * 60 * 1000 - 1));
+    await scene.controller.tryAgain(scene.sub);
+    expect((await scene.keys.load(publisher.daemonId))?.refusedAt).toBe(NOW.toISOString());
+    await scene.controller.list();
+    expect((await scene.savedCopies.list(publisher.daemonId)).value.length).toBe(1);
+    scene.tick(new Date(NOW.getTime() + 7 * 24 * 60 * 60 * 1000));
+    await scene.controller.list();
+    expect((await scene.savedCopies.list(publisher.daemonId)).value).toEqual([]);
+    expect((await scene.keys.load(publisher.daemonId))?.status).toBe('refused');
+  });
+
+  it('remembers a removed grant before trying a refused cache write, including across a new controller', async () => {
+    const scene = await savedRig();
+    const view = await scene.browse();
+    const entry = scene.file.signedManifest.manifest.items[0];
+    if (entry === undefined) throw new Error('no entry');
+    await scene.controller.openItem(scene.sub, view, entry);
+    scene.db.fail = true;
+    scene.deny();
+    expect((await scene.controller.browse(scene.sub)).kind).toBe('ok');
+    expect((await scene.keys.load(publisher.daemonId))?.removedRegistryIds).toEqual([item.registryId]);
+    scene.db.fail = false;
+    const next = rig(
+      {},
+      {
+        keys: scene.keys,
+        savedCopies: scene.savedCopies,
+        openClient: async () => {
+          throw new MemberUnreachableError(1);
+        },
+      },
+    );
+    expect((await next.controller.browse(scene.sub)).kind).toBe('failed');
+    expect((await next.controller.openItem(scene.sub, { ...view, offline: true }, entry)).kind).toBe('failed');
+    scene.allow();
+    await scene.browse();
+    expect((await scene.keys.load(publisher.daemonId))?.removedRegistryIds).toEqual([]);
+  });
+
+  it('a replacement member must receive verified grants before an older saved list can be used', async () => {
+    const scene = await savedRig();
+    await scene.browse();
+    scene.db.fail = true;
+    await scene.savedCopies.remove(publisher.daemonId);
+    const replacement = await testSubscription(publisher.daemonId, { keyId: `mk_${'z'.repeat(22)}` });
+    await scene.keys.save(replacement);
+    scene.db.fail = false;
+    const next = rig(
+      {},
+      {
+        keys: scene.keys,
+        savedCopies: scene.savedCopies,
+        openClient: async () => {
+          throw new MemberUnreachableError(1);
+        },
+      },
+    );
+    expect((await next.controller.browse(replacement)).kind).toBe('failed');
   });
 });

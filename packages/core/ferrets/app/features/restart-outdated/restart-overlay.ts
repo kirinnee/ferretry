@@ -12,7 +12,7 @@
  * ferret with the same id. A view with no key (a test that draws a row alone) has no overlay and shows the daemon's word.
  */
 import { useCallback, useSyncExternalStore } from 'react';
-import type { FerretSummary, RestartResult } from '../../../contract/index.ts';
+import type { ListedFerret, RestartResult } from '../../../contract/index.ts';
 
 interface RestartOverlay {
   readonly restarted: ReadonlySet<string>;
@@ -70,5 +70,5 @@ export const useRestartOverlay = (key: object | undefined): RestartOverlayContro
 /** What the mark says for one ferret: the daemon's word, "Queued" once a restart is waiting, or nothing. */
 type OutdatedState = 'outdated' | 'queued' | 'restarted';
 
-export const outdatedState = (ferret: FerretSummary, overlay: RestartOverlay): OutdatedState =>
+export const outdatedState = (ferret: ListedFerret, overlay: RestartOverlay): OutdatedState =>
   overlay.restarted.has(ferret.id) ? 'restarted' : overlay.queued.has(ferret.id) ? 'queued' : 'outdated';

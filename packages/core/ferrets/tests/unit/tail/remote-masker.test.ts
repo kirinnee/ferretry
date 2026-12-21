@@ -284,3 +284,26 @@ describe('a text too large to mask whole never stops a tail (review of part 2)',
     expect(oak.mask('kept for one ingest')).toBe(MASKS_MISSING);
   });
 });
+
+test('releasing a ferret clears its prepared text and retires its masker', async () => {
+  const { supply } = daemon();
+  const oak = supply.forFerret('oak');
+  await oak.prepare(['invented text']);
+  supply.releaseFerret?.('oak');
+  expect(oak.mask('invented text')).toBe(MASKS_MISSING);
+  expect(supply.forFerret('oak')).not.toBe(oak);
+});
+
+test('a reply arriving after release cannot restore prepared text or mask availability', async () => {
+  const reply = Promise.withResolvers<BusResult<BusPayload>>();
+  const time = fixedClock();
+  const supply = createMaskSupply({ transport: { ask: async () => await reply.promise }, clock: time });
+  const oak = supply.forFerret('oak');
+  const preparing = oak.prepare(['invented words']);
+  supply.releaseFerret?.('oak');
+  reply.resolve({ ok: true, value: { masked: ['invented words'], partial: [''] } });
+  expect(await preparing).toBe(false);
+  expect(oak.mask('invented words')).toBe(MASKS_MISSING);
+  expect(supply.ready()).toBe(false);
+  expect(time.pending()).toBe(0);
+});

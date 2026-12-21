@@ -2014,7 +2014,7 @@ Claude ferret the renewed access token of an MCP server its own launch already h
   `permissions.revealMinted`, which only MCP and the ChatGPT sign-in may declare. The kernel enforces that at boot, from the manifest alone and before
   the plugin builds, so it holds whether the other plugin needs the Vault, only uses it (optional) or names no Vault at all:
   any such plugin is marked failed, naming the permission (the Vault builds a port only for a plugin that asks for one, so
-  it could not be the place that refuses the optional and absent cases). The getter itself reads only what MCP's own ledger entries say MCP wrote. It answers only a secret the Vault's own mint ledger says THAT plugin wrote the
+  it could not be the place that refuses the optional and absent cases). The getter itself reads only what MCP's own ledger entries say MCP wrote. It answers only a name the plugin's `mintedSecrets` covers, and only when the Vault's own mint ledger says THAT plugin wrote the
   current value of (the same word `fetchMinted` takes, [above](#a-secret-a-plugin-minted-placed-on-its-request-by-the-vault)).
   An owner's value, another plugin's, one replaced since and a name merely declared answer nothing; a plugin without the
   permission, and the core, are handed no such method. It gives MCP back a token MCP itself received from the provider and
@@ -2421,7 +2421,11 @@ could not apply. The write it gets is **create-only**, and nothing wider:
   is full, raises and writes nothing.
 - **Handed only to a core caller and to a non-core plugin whose manifest declares `permissions.createSecrets`** (Runtimes).
   Every other needer has no `putNew`. The permission does not widen `put` or `remove`, which stay the names a plugin MINTS
-  (`mintedSecrets`); Runtimes declares none, so it can add a key and never replace, remove or read one.
+  (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
+- **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
+  this caller's own, reads nothing out and records `import-take-back`. MCP uses it when a server it filed keys for is not
+  written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
+  and `fetchMinted` answer minted names only, so MCP can add and take back such a key and never read or place it.
 - **The write is recorded as the caller's** in the mint ledger (as any plugin's `put`), with ids and a write nonce, never a
   value. Runtimes declares no `network`, so a name it created is not placeable on any request; an owner's later replacement
   is another write and is not its mint either.

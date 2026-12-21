@@ -66,6 +66,18 @@ function rig(masker: Masker, ...outputs: TranslatorOutput[]) {
 }
 
 describe('a masker that asks elsewhere', () => {
+  test('prepares tool names and persists only the masked display metadata', async () => {
+    const { masker, told } = asking(() => true);
+    const { runtime, entries } = rig(
+      masker,
+      output({
+        records: [{ recordId: 'call', kind: 'tool-call', tool: { name: 'run-sk-x', id: 'call' } }],
+      }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(told.flat()).toContain('run-sk-x');
+    expect(JSON.parse(entries[0]!.body).tool).toEqual({ name: 'run-***', id: 'call' });
+  });
   test('is told every text of the input before any is masked: records, gaps, approvals, partials, cursors', async () => {
     const { masker, told } = asking(() => true);
     const { runtime, entries } = rig(
