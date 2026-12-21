@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { FAVICON_MAX_URL_CHARS } from '../../../daemon/worker/favicon.ts';
 import {
   ICON_MEMORY_MAX_ORIGINS,
+  type IconAdmission,
   IconMemory,
   type IconMemoryPorts,
   originOf,
@@ -200,15 +201,26 @@ describe('a worker reply with the memory applied', () => {
   });
 });
 
-describe('an icon the status would not show exactly as it is', () => {
+describe('a pair the status would not show exactly as it is', () => {
   const profile = { incognito: false };
   const flush = async (): Promise<void> => {
-    for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let n = 0; n < 12; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
   };
+  /** A decision that denies a pair when either text holds a string the "redaction" has learned. */
+  const learning = () => {
+    const known: string[] = [];
+    const admit: IconAdmission = async pairs =>
+      pairs.map(([origin, icon]) => known.every(secret => !origin.includes(secret) && !icon.includes(secret)));
+    return { known, admit };
+  };
+  // Another valid icon that does NOT hold the learned string: a 17-pixel-wide picture differs from ICON inside it.
+  const WIDER = `data:image/png;base64,${Buffer.concat([PNG16.subarray(0, 19), Buffer.from([17]), PNG16.subarray(20)]).toString('base64')}`;
+  const SECRET = ICON.slice(42, 54);
+  const lastSaved = (ports: { saves: unknown[] }): string => JSON.stringify(ports.saves.at(-1) ?? {});
 
   it('is never remembered, never written, and not shown from the memory either', async () => {
     const ports = fake();
-    const memory = new IconMemory(ports, async favicon => favicon !== OTHER);
+    const memory = new IconMemory(ports, async pairs => pairs.map(([, icon]) => icon !== OTHER));
     await withRememberedIcons({ pages: [{ id: '1', url: 'https://a.test/', ...profile, favicon: ICON }] }, memory);
     await withRememberedIcons({ pages: [{ id: '2', url: 'https://b.test/', ...profile, favicon: OTHER }] }, memory);
     await flush();
@@ -219,11 +231,11 @@ describe('an icon the status would not show exactly as it is', () => {
 
   it('is forgotten, and so rewritten out of the file, when the memory held it before the redaction learned it', async () => {
     const ports = fake();
-    let secret = '';
-    const memory = new IconMemory(ports, async favicon => secret === '' || !favicon.includes(secret));
+    const { known, admit } = learning();
+    const memory = new IconMemory(ports, admit);
     memory.remember('https://a.test', ICON);
     await flush();
-    secret = ICON.slice(40, 52);
+    known.push(SECRET);
     const shown = (await withRememberedIcons(
       { pages: [{ id: '1', url: 'https://a.test/x', ...profile }] },
       memory,
@@ -233,19 +245,91 @@ describe('an icon the status would not show exactly as it is', () => {
     await flush();
     expect(shown.pages[0]).not.toHaveProperty('favicon');
     expect(memory.recall('https://a.test')).toBeUndefined();
-    expect(JSON.stringify(ports.saves.at(-1))).not.toContain(secret);
+    expect(lastSaved(ports)).not.toContain(SECRET);
   });
 
-  it('fails closed when the decision itself fails', async () => {
+  it('is evicted from the file at once when the page keeps supplying the same icon after the redaction learned a value in it', async () => {
+    const ports = fake();
+    const { known, admit } = learning();
+    const memory = new IconMemory(ports, admit);
+    await withRememberedIcons({ pages: [{ id: '1', url: 'https://a.test/', ...profile, favicon: ICON }] }, memory);
+    await flush();
+    expect(lastSaved(ports)).toContain(ICON);
+    known.push(SECRET);
+    // The page still has its icon: it is shown nowhere new, and what was stored for its origin goes.
+    await withRememberedIcons({ pages: [{ id: '2', url: 'https://a.test/again', ...profile, favicon: ICON }] }, memory);
+    await flush();
+    expect(memory.recall('https://a.test')).toBeUndefined();
+    expect(lastSaved(ports)).not.toContain(SECRET);
+    expect(lastSaved(ports)).not.toContain('a.test');
+  });
+
+  it('leaves the file at the next flush whichever origin caused it, even if its own page never comes back', async () => {
+    const ports = fake();
+    const { known, admit } = learning();
+    const memory = new IconMemory(ports, admit);
+    memory.remember('https://a.test', ICON);
+    await flush();
+    known.push(SECRET);
+    // Only ANOTHER origin is remembered: the flush it causes re-checks everything it writes.
+    memory.remember('https://b.test', WIDER);
+    await flush();
+    expect(WIDER).not.toContain(SECRET);
+    expect(lastSaved(ports)).toContain('b.test');
+    expect(lastSaved(ports)).not.toContain('a.test');
+    expect(lastSaved(ports)).not.toContain(SECRET);
+    expect(memory.recall('https://a.test')).toBeUndefined();
+  });
+
+  it('is judged with its ORIGIN too: an ordinary icon under an origin the status would mask is never written, and a stored key that fails goes', async () => {
+    const ports = fake();
+    const { known, admit } = learning();
+    const memory = new IconMemory(ports, admit);
+    await withRememberedIcons({ pages: [{ id: '1', url: 'https://ok.test/', ...profile, favicon: ICON }] }, memory);
+    await withRememberedIcons(
+      { pages: [{ id: '2', url: 'https://secret-host.test/', ...profile, favicon: ICON }] },
+      memory,
+    );
+    await flush();
+    expect(lastSaved(ports)).toContain('https://ok.test');
+    expect(lastSaved(ports)).toContain('https://secret-host.test');
+    // The redaction learns the hostname after it was stored: the next flush (for anything) drops the key.
+    const stored = new IconMemory(fake(), admit);
+    known.push('secret-host');
+    expect(await stored.admits('https://secret-host.test', ICON)).toBe(false);
+    expect(await stored.admits('https://ok.test', ICON)).toBe(true);
+    await withRememberedIcons(
+      { pages: [{ id: '3', url: 'https://secret-host.test/', ...profile, favicon: ICON }] },
+      memory,
+    );
+    await withRememberedIcons({ pages: [{ id: '4', url: 'https://other.test/', ...profile, favicon: OTHER }] }, memory);
+    await flush();
+    expect(lastSaved(ports)).not.toContain('secret-host');
+    expect(lastSaved(ports)).toContain('https://other.test');
+    expect(memory.recall('https://secret-host.test')).toBeUndefined();
+  });
+
+  it('fails closed when the decision itself fails: nothing is shown, remembered or kept in the file', async () => {
     const ports = fake();
     const memory = new IconMemory(ports, async () => {
       throw new Error('vault locked');
     });
-    expect(await memory.admits(ICON)).toBe(false);
+    expect(await memory.admits('https://a.test', ICON)).toBe(false);
     await withRememberedIcons({ pages: [{ id: '1', url: 'https://a.test/', ...profile, favicon: ICON }] }, memory);
+    memory.remember('https://b.test', ICON);
     await flush();
     expect(memory.recall('https://a.test')).toBeUndefined();
-    expect(ports.saves).toEqual([]);
+    expect(memory.recall('https://b.test')).toBeUndefined();
+    expect(lastSaved(ports)).toBe(JSON.stringify({ icons: {} }));
     memory.forget('https://never-there.test');
+  });
+
+  it('is refused whole when the decision answers the wrong number of verdicts', async () => {
+    const ports = fake();
+    const memory = new IconMemory(ports, async () => []);
+    memory.remember('https://a.test', ICON);
+    await flush();
+    expect(memory.recall('https://a.test')).toBeUndefined();
+    expect(lastSaved(ports)).toBe(JSON.stringify({ icons: {} }));
   });
 });

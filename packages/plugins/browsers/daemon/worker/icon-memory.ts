@@ -17,12 +17,18 @@ import { FAVICON_MAX_URL_CHARS, faviconUrlOf } from './favicon.ts';
  * - **Profile pages only.** A page that is not attested to be in the identity's own profile (an incognito or secure ferret's page,
  *   or one whose context is unknown) neither adds to nor reads from the memory: what such a page visited is not written down.
  * - **Nothing the status would hide.** The memory is written to the ordinary identity state file, so a value that the response
- *   redaction would change (a known secret inside an icon address) is never written: {@link IconMemory.admits} asks the SAME decision
- *   the status route takes (`scope.text(icon) === icon`, `daemon/index.ts`), before an icon is remembered and again before a
- *   remembered one is shown, and one that no longer passes is forgotten (and so rewritten out of the file).
+ *   redaction would change (a known secret inside an icon address, or inside the ORIGIN it is kept under) is never written. The
+ *   decision is the status's own (`scope.text(x) === x`, `admittedBy`, `daemon/index.ts`) and is taken over the origin AND the icon
+ *   of a pair, at three places: before a pair is remembered, before a remembered one is shown, and at the persistence boundary:
+ *   EVERY flush re-checks every entry and writes only those that still pass (so a value the redaction learns later leaves the file at
+ *   the next flush, whichever origin caused it). A fresh icon that is denied also evicts the copy stored for its origin at once,
+ *   and a decision that fails refuses (the flush then writes nothing at all).
  * - **Owner-only file** (`0600`, through `kernel.state`), written whole after a change; nothing is written for a read.
  */
 export const ICON_MEMORY_MAX_ORIGINS = 500;
+
+/** The redaction decision for pairs of (origin, icon): one verdict each, true when the status would show both unchanged. */
+export type IconAdmission = (pairs: readonly (readonly [string, string])[]) => Promise<readonly boolean[]>;
 
 /** Where the memory is kept: the file adapter in production, a fake in a test. */
 export interface IconMemoryPorts {
@@ -44,11 +50,23 @@ export function originOf(address: unknown): string | undefined {
   }
 }
 
-/** The admission decision of the status itself: an icon the redaction would change is neither written nor shown (`pages/acts.ts` omits it). */
+/**
+ * The admission decision of the status itself: a text the redaction would change is neither written nor shown (`pages/acts.ts` omits
+ * it). One read for all the pairs, each text through the sliced door when the vault has one.
+ */
 export function admittedBy(redaction: {
-  read<T>(fn: (scope: { text(s: string): string }) => T | Promise<T>): Promise<T>;
-}) {
-  return async (favicon: string): Promise<boolean> => await redaction.read(scope => scope.text(favicon) === favicon);
+  read<T>(
+    fn: (scope: { text(s: string): string; textAsync?(s: string): Promise<string> }) => T | Promise<T>,
+  ): Promise<T>;
+}): IconAdmission {
+  return async pairs =>
+    await redaction.read(async scope => {
+      const same = async (text: string): Promise<boolean> =>
+        (scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text)) === text;
+      const verdicts: boolean[] = [];
+      for (const [origin, favicon] of pairs) verdicts.push((await same(origin)) && (await same(favicon)));
+      return verdicts;
+    });
 }
 
 export class IconMemory {
@@ -58,23 +76,29 @@ export class IconMemory {
   #saving = false;
 
   /**
-   * `admit` is the redaction decision for one icon: true when the status would show it exactly as it is. Absent, every checked
-   * icon is admitted (a test); it failing counts as no.
+   * `admit` is the redaction decision for origin / icon pairs: for each, true when the status would show both exactly as they
+   * are. Absent, every pair is admitted (a test). An answer that throws or is not one verdict per pair counts as no for all.
    */
   constructor(
     private readonly ports: IconMemoryPorts,
-    private readonly admit: (favicon: string) => Promise<boolean> = async () => true,
+    private readonly admit: IconAdmission = async pairs => pairs.map(() => true),
   ) {
     this.#loaded = this.#load();
   }
 
-  /** Whether `favicon` may be written to, or shown from, this memory: the redaction decision, failing closed. */
-  async admits(favicon: string): Promise<boolean> {
+  /** The verdict of the redaction decision for each pair, failing closed. */
+  async #verdicts(pairs: readonly (readonly [string, string])[]): Promise<readonly boolean[]> {
     try {
-      return (await this.admit(favicon)) === true;
+      const answer = await this.admit(pairs);
+      return answer.length === pairs.length ? answer.map(verdict => verdict === true) : pairs.map(() => false);
     } catch {
-      return false;
+      return pairs.map(() => false);
     }
+  }
+
+  /** Whether the pair may be written to, or shown from, this memory: the redaction decision over the origin AND the icon. */
+  async admits(origin: string, favicon: string): Promise<boolean> {
+    return (await this.#verdicts([[origin, favicon]]))[0] === true;
   }
 
   /** `origin` is forgotten (and so out of the file at the next save). */
@@ -125,7 +149,10 @@ export class IconMemory {
     }
   }
 
-  /** Saves the memory whole when it changed; one save at a time, so a burst of changes is one write after the one in flight. */
+  /**
+   * Saves the memory whole when it changed; one save at a time, so a burst of changes is one write after the one in flight. EVERY
+   * save first re-checks every entry (origin and icon) with the redaction decision and writes only those that pass.
+   */
   async #flush(): Promise<void> {
     await this.#loaded;
     if (this.#saving || !this.#dirty) return;
@@ -133,7 +160,14 @@ export class IconMemory {
     try {
       while (this.#dirty) {
         this.#dirty = false;
-        await this.ports.save({ icons: Object.fromEntries(this.#icons) }).catch(() => undefined);
+        const entries = [...this.#icons.entries()];
+        const verdicts = await this.#verdicts(entries);
+        entries.forEach(([origin, icon], index) => {
+          if (verdicts[index] !== true && this.#icons.get(origin) === icon) this.#icons.delete(origin);
+        });
+        await this.ports
+          .save({ icons: Object.fromEntries(entries.filter((_entry, index) => verdicts[index] === true)) })
+          .catch(() => undefined);
       }
     } finally {
       this.#saving = false;
@@ -167,12 +201,14 @@ async function withRememberedIcon(item: unknown, memory: IconMemory): Promise<un
   if (origin === undefined) return item;
   const own = faviconUrlOf(page.favicon);
   if (own !== undefined) {
-    if (await memory.admits(own)) memory.remember(origin, own);
+    // A denied fresh icon also evicts the copy stored for its origin, at once (the flush then rewrites the file without it).
+    if (await memory.admits(origin, own)) memory.remember(origin, own);
+    else memory.forget(origin);
     return item;
   }
   const remembered = memory.recall(origin);
   if (remembered === undefined) return item;
-  if (!(await memory.admits(remembered))) {
+  if (!(await memory.admits(origin, remembered))) {
     memory.forget(origin);
     return item;
   }

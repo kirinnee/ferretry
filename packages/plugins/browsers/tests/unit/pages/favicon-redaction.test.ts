@@ -139,15 +139,15 @@ describe('the durable icon memory', () => {
   const CHECKED = `data:image/png;base64,${PNG16.toString('base64')}`;
   const KNOWN = CHECKED.slice(30, 42);
   /** The same decision the daemon wires (`admittedBy(kernel.redaction)`) over the same redaction the status route uses. */
-  async function memoryAfter(secret: string, favicon: string) {
+  async function memoryAfter(secret: string, favicon: string, url = 'https://a.test/') {
     const saves: unknown[] = [];
     const memory = new IconMemory(
       { load: async () => undefined, save: async document => void saves.push(document) },
       admittedBy(withAddressRule(slicedRedaction(secret, { sync: [], sliced: [] }))),
     );
-    await withRememberedIcons({ pages: [{ id: '1', url: 'https://a.test/', incognito: false, favicon }] }, memory);
+    await withRememberedIcons({ pages: [{ id: '1', url, incognito: false, favicon }] }, memory);
     for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
-    return { saves, shown: memory.recall('https://a.test') };
+    return { saves, memory, shown: memory.recall(new URL(url).origin) };
   }
 
   it('never holds, in memory or on disk, an icon the status would leave out', async () => {
@@ -155,6 +155,37 @@ describe('the durable icon memory', () => {
     expect(hostile.shown).toBeUndefined();
     expect(JSON.stringify(hostile.saves)).not.toContain(KNOWN);
     expect(hostile.saves).toEqual([]);
+  });
+
+  it('never holds an ordinary icon under an origin the status would mask (the hostname is a known string)', async () => {
+    const hostname = await memoryAfter('secret-host', CHECKED, 'https://secret-host.test/page');
+    expect(hostname.shown).toBeUndefined();
+    expect(JSON.stringify(hostname.saves)).not.toContain('secret-host');
+    expect(hostname.saves.at(-1) ?? { icons: {} }).toEqual({ icons: {} });
+  });
+
+  it('drops a stored entry from the file at the next flush once the redaction knows a value in it, even for another origin', async () => {
+    const saves: unknown[] = [];
+    let secret = 'never-matches-anything';
+    const memory = new IconMemory(
+      { load: async () => undefined, save: async document => void saves.push(document) },
+      async pairs => await admittedBy(withAddressRule(slicedRedaction(secret, { sync: [], sliced: [] })))(pairs),
+    );
+    await withRememberedIcons(
+      { pages: [{ id: '1', url: 'https://a.test/', incognito: false, favicon: CHECKED }] },
+      memory,
+    );
+    for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(JSON.stringify(saves.at(-1))).toContain(CHECKED);
+    secret = KNOWN;
+    // The page keeps supplying the same icon: it is denied now, and what was stored for it goes at once.
+    await withRememberedIcons(
+      { pages: [{ id: '2', url: 'https://a.test/again', incognito: false, favicon: CHECKED }] },
+      memory,
+    );
+    for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(JSON.stringify(saves.at(-1))).not.toContain(KNOWN);
+    expect(JSON.stringify(saves.at(-1))).not.toContain('a.test');
   });
 
   it('still remembers an icon nothing would change', async () => {
