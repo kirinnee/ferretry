@@ -61,6 +61,15 @@ export interface LinkHostLogin {
   readonly signedIn: boolean;
 }
 
+/** A folder a linked machine's owner allowed, as that machine resolves it now. Never sent to the daemon. */
+export interface LinkAllowedFolder {
+  readonly path: string;
+  /** Changes when another folder is put at the path. */
+  readonly identity: string;
+  readonly harness: readonly string[];
+  readonly auto: boolean;
+}
+
 /** What a linked host says it offers: what its owner typed there (`fyd tails allow`) and the logins it has. */
 export interface LinkHostOffer {
   readonly folders: readonly LinkOfferedFolder[];

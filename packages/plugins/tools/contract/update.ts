@@ -50,6 +50,9 @@ export function pinLoosens(
   return Object.entries(after?.tools ?? {}).flatMap(([tool, entry]) => {
     const was = before?.tools[tool];
     return [
+      ...(entry.packageRevision === was?.packageRevision
+        ? []
+        : [`${tool} would use a different package in this project`]),
       ...(entry.pin === undefined || same(entry.pin, was?.pin)
         ? []
         : [`${tool} would run a different program in this project (${entry.pin.version})`]),

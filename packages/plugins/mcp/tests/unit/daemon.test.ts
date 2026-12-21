@@ -21,6 +21,7 @@ test('G177 the daemon refuses project preview and add when Projects answers no r
       logins: { current: () => undefined },
       projects: { current: () => undefined },
       runtimes: { current: () => undefined },
+      hostMcp: { current: () => undefined },
     },
     hooks: {} as never,
     kernel: {

@@ -12,6 +12,7 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   kept: [],
   closed: [],
   dispatchMode: 'off',
+  continues: [],
   ...over,
 });
 
@@ -24,6 +25,23 @@ describe('fy board plan', () => {
     expect(planLines(report())[0]).toContain('work.dispatch: on');
     expect(planLines(report())[0]).toContain('what the scheduler would do');
     expect(planLines(report({ dispatchMode: 'on' }))[0]).toBe('dispatch: on');
+  });
+
+  test('names a step its unit’s agent takes, and the unit code of a step that waits for another', () => {
+    const lines = body(
+      report({
+        dispatchMode: 'on',
+        continues: [{ task: 'F3', ferret: 'h-9' }],
+        plan: {
+          assign: [],
+          preempt: [],
+          failed: [],
+          stalled: [{ card: 'F4', code: 'unit', why: 'its unit’s step &F3 is built first' }],
+        },
+      }),
+    );
+    expect(lines).toContain("would continue &F3 with h-9 (its unit's agent)");
+    expect(lines).toContain('&F4 waits: its unit’s step &F3 is built first');
   });
 
   test('says there is nothing to do when the plan is empty', () => {

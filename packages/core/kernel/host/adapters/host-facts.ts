@@ -142,6 +142,16 @@ export function nodeHostFacts(
       }
     },
     launchGuard: roots.launchGuard ?? UNDECIDED_LAUNCH_GUARD,
+    diskSpace: async folder => {
+      if (!isAbsolute(folder)) throw new RangeError('diskSpace takes an absolute folder');
+      try {
+        const { bsize, blocks, bavail } = await statfs(folder);
+        return { freeBytes: bsize * bavail, totalBytes: bsize * blocks };
+      } catch (cause) {
+        if (NO_ANSWER.has((cause as NodeJS.ErrnoException).code ?? '')) return undefined;
+        throw cause;
+      }
+    },
     neutralLaunch: roots.neutralLaunch ?? UNDECIDED_NEUTRAL_LAUNCH,
   };
   return Object.freeze(port);
@@ -170,6 +180,7 @@ export function undeclaredHostFacts(plugin: string, base: HostFactsPort): HostFa
     cgroupChildren: refuse,
     blockScheduler: refuse,
     diskFreeBytes: refuse,
+    diskSpace: refuse,
     launchGuard: () => {
       throw new Error(`${plugin} did not declare permissions.hostFacts, so it reads no launch-guard fact.`);
     },

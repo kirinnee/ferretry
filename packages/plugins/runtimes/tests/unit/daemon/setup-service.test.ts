@@ -4246,17 +4246,19 @@ describe('the setup.import executor, what an owner refuses', () => {
     const { service, applied, state } = world({ overrides: { components: door.components } });
     door.bind(state);
     state.scans = settingsHost();
+    const writes: Promise<void>[] = [];
     state.commit = documents => {
       for (const document of documents) {
         if (document.remove === true) continue;
         const target = path.join(home, document.path);
-        void mkdir(path.dirname(target), { recursive: true }).then(() => writeFile(target, document.content));
+        writes.push(mkdir(path.dirname(target), { recursive: true }).then(() => writeFile(target, document.content)));
       }
     };
 
     // Act
     const { summary } = await importOnce(service);
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // `commit` answers nothing, so the writes are awaited here: a fixed sleep lost to a loaded machine.
+    await Promise.all(writes);
 
     // Assert
     should(summary).containEql('Not written: your Claude settings');

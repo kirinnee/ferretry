@@ -9,11 +9,18 @@ import { commandOverruleRoutes } from '../../daemon/adapters/command-overrule-ro
 import { StateMachineMembers } from '../../daemon/adapters/state-store.ts';
 import { fakeKernel } from '../support/kernel.ts';
 import manifest from '../../manifest.ts';
-import { SecretRedactor } from '../../../../core/vault/daemon/lib/secrets/redaction.ts';
+import { secretMask, type SecretName } from '@ferretry/core-vault/contract';
 
-/** The production scrub: the vault's own redactor over one saved secret, not a stub. */
+/**
+ * A scrub over one saved secret that writes the Vault CONTRACT's own mask (`secretMask`), the one the production scrub writes: another
+ * package is reached through its contract, never its daemon code.
+ */
 const SECRET = 's3cr3t-token-value-0123456789';
-const redactor = new SecretRedactor({ values: async () => new Map([['TOKEN', SECRET]]) });
+const mask = secretMask('TOKEN' as SecretName);
+const scrub = {
+  text: (text: string) => text.replaceAll(SECRET, mask),
+  textAsync: async (text: string) => text.replaceAll(SECRET, mask),
+};
 
 /** A prompt observed now: its launch count is read with it, as the prompt handler does. */
 const remember = (service: CommandOverrules, ferret: string, launch: string, text: string, masked = false) =>
@@ -25,7 +32,7 @@ function fixture() {
     ...f.kernel,
     redaction: {
       ...f.kernel.redaction,
-      read: async (work: (scope: never) => Promise<unknown>) => await redactor.scoped(work as never),
+      read: async (work: (scope: never) => Promise<unknown>) => await work(scrub as never),
     },
   } as typeof f.kernel;
   const sent: unknown[] = [];

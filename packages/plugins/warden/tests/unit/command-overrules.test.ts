@@ -502,3 +502,15 @@ test('one read after the Mailbox settles: stopped, expired, relaunched or still 
     expect([label, (await f.service.list())[0]?.state]).toEqual([label, listed]);
   }
 });
+
+test('a handle read that throws while the Mailbox settles is a stopped ferret, not a gone refusal', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  f.ports.tell = async () => {
+    f.ports.launch = async () => {
+      throw new Error('registry down');
+    };
+    return true;
+  };
+  expect(await f.service.allow(id)).toMatchObject({ told: true, standing: 'stopped' });
+});

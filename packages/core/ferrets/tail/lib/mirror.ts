@@ -33,7 +33,15 @@ import type { BusError, BusPeer, BusRequestId, BusResult } from '@ferretry/kerne
 import { milliseconds } from '@ferretry/std';
 import type { FerretTailView, RegisterSnapshot, TailFeed, TailRecord, Versioned } from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
-import { type HeadWire, LIVE_TOPIC, LiveSchema, type TailsApi, WireRecordSchema, fromWire } from './api.ts';
+import {
+  DetachReplySchema,
+  type HeadWire,
+  LIVE_TOPIC,
+  LiveSchema,
+  type TailsApi,
+  WireRecordSchema,
+  fromWire,
+} from './api.ts';
 import { createTailFeed } from './feed.ts';
 import { type TailWindow, type WindowLimits, WINDOW_LIMITS, createTailWindow } from './window.ts';
 import { z } from 'zod';
@@ -44,7 +52,7 @@ export const REFOLLOW_MS = 1_000;
 export const RPC_PARALLEL = 8;
 /** How many times a request that may succeed later is sent, and the first pause between them (it doubles, up to 4 s). */
 export const RPC_TRIES = 5;
-/** How many pages of a stopped ferret's last words the mirror reads: a burst longer than this is brought by the next attach's catch-up. */
+/** Pages per final catch-up pass: a longer burst continues on the next bounded retry. */
 export const LAST_WORDS_PAGES = 8;
 export const RPC_PAUSE_MS = 100;
 /** How long a ferret that could not be caught up waits before its first retry; the pause doubles up to the cap below. */
@@ -61,6 +69,8 @@ export interface TailMirrorDeps {
   readonly window?: WindowLimits;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
+  /** The file was read through its final EOF and the followed log answered empty. The consumer also proves process exit. */
+  readonly onDrained?: (ferret: string, file: string | undefined) => void;
 }
 
 export interface TailMirror {
@@ -80,6 +90,8 @@ export interface TailMirror {
   detach(ferret: string): Promise<void>;
   registers(ferret: string): RegisterSnapshot | undefined;
   linked(): boolean;
+  /** Retained state counts for lifecycle diagnostics; no transcript content. */
+  retained(): { following: number; detached: number; parked: number; lanes: number };
 }
 
 /** One link, by identity: a link that is replaced is another object even when the same peer is given again. */
@@ -91,11 +103,23 @@ interface Link {
 interface Gone {
   sealed?: number;
   told: boolean;
+  head?: HeadWire | null;
+  unread?: true;
+  readonly window: TailWindow;
+  readonly file?: string;
+  drained?: boolean;
+  notified?: boolean;
+  retry?: Cancel;
+  running?: Promise<void>;
+  failures: number;
 }
+
+type Attachment = { readonly harness: string; readonly file: string };
 
 interface Followed {
   readonly window: TailWindow;
-  attach?: { readonly harness: string; readonly file: string };
+  attach?: Attachment;
+  acknowledged?: Attachment;
   /** The link on which the host said it tails this ferret (an attach it answered, or its resume named it). */
   confirmed?: Link;
   registers?: RegisterSnapshot;
@@ -179,13 +203,26 @@ function mergeRegisters(
 export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   const limits = deps.window ?? WINDOW_LIMITS;
   const ferrets = new Map<string, Followed>();
-  /**
-   * Ferrets the daemon detached: a snapshot of the host that was asked for before the detach still names them, and must not
-   * bring them back. `sealed` is when the last detach request was over and `told` whether the host answered it. A host that did
-   * not is told again at every resume; one that did is believed once a resume asked for after that no longer names the ferret
-   * (and told again if it still does).
-   */
+  /** A detach owns the host's stop acknowledgement and its parked reader's final catch-up. Link changes cancel tries,
+   * never the duty; retirement also fences every older resume snapshot. */
   const gone = new Map<string, Gone>();
+  /** Only snapshots still in flight can name a successfully detached ferret. */
+  const snapshots = new Set<number>();
+  const quietGone = (token: Gone): void => {
+    token.retry?.();
+    token.retry = undefined;
+  };
+  const finished = (token: Gone): boolean => token.told && (token.drained === true || !token.window.followed());
+  const retireGone = (): void => {
+    for (const [ferret, token] of gone) {
+      if (!finished(token)) continue;
+      quietGone(token);
+      const sealed = token.sealed;
+      if (sealed !== undefined && ![...snapshots].some(asked => asked <= sealed)) {
+        gone.delete(ferret);
+      }
+    }
+  };
   /** Requests about one ferret's attachment, one at a time in the order they were made (an attach and a detach never cross). */
   const lanes = new Map<string, Promise<unknown>>();
   let current: Link | undefined;
@@ -313,33 +350,86 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     return true;
   };
 
-  /** Tells the host to stop tailing a ferret the daemon let go, after any earlier request about it. */
-  const sendDetach = (link: Link, ferret: string, token: Gone): Promise<void> =>
-    serial(ferret, async () => {
-      const answer = await rpc(link, 'tails.detach', { ferretId: ferret });
-      if (gone.get(ferret) !== token) return;
-      token.told = answer.ok;
-      token.sealed = ++tick;
+  const retryDetach = (link: Link, ferret: string, token: Gone): void => {
+    if (current !== link || gone.get(ferret) !== token) return;
+    quietGone(token);
+    token.failures += 1;
+    token.retry = deps.clock.after(milliseconds(backoff(token.failures)), () => {
+      token.retry = undefined;
+      void sendDetach(link, ferret, token);
     });
+  };
 
-  /**
-   * What a ferret said before the host let it go, read into the window a follower still holds: page after page until an answer is
-   * empty (at most {@link LAST_WORDS_PAGES}). Each page is taken only while the window's head is exactly the one it was read from:
-   * a revive that moved the window meanwhile (its catch-up brings everything after it) is never taken back. Never throws.
-   */
-  const lastWords = async (link: Link, ferret: string, window: TailWindow): Promise<void> => {
-    let from = window.head();
-    for (let page = 0; from !== undefined && page < LAST_WORDS_PAGES; page += 1) {
-      const read = await rpc(link, 'tails.read', { ferretId: ferret, epoch: from.epoch, after: from.seq });
+  /** The detach owns its parked reader's final catch-up, including after a lost answer or a reconnect. */
+  const sendDetach = (link: Link, ferret: string, token: Gone): Promise<void> => {
+    if (token.running !== undefined) return token.running;
+    quietGone(token);
+    const wanted = (): boolean => current === link && gone.get(ferret) === token;
+    const mine = serial(ferret, async () => {
+      if (!wanted()) return;
+      const answer = await rpc(link, 'tails.detach', { ferretId: ferret }, undefined, wanted);
+      if (!wanted()) return;
+      const parsed = answer.ok ? DetachReplySchema.safeParse(answer.value) : undefined;
+      token.told = parsed?.success === true;
+      if (parsed?.success) {
+        token.head = parsed.data.head;
+        token.unread = parsed.data.unread;
+      }
+      token.sealed = ++tick;
+      if (token.told && token.window.followed()) token.drained = await lastWords(link, ferret, token);
+      if (!wanted()) return;
+      if (
+        token.told &&
+        token.drained === true &&
+        token.unread !== true &&
+        token.file !== undefined &&
+        token.window.followed() &&
+        !token.notified
+      ) {
+        token.notified = true;
+        deps.onDrained?.(ferret, token.file);
+      }
+      if (finished(token)) {
+        token.failures = 0;
+        quietGone(token);
+        retireGone();
+      } else retryDetach(link, ferret, token);
+    }).finally(() => {
+      if (token.running === mine) token.running = undefined;
+    });
+    token.running = mine;
+    return mine;
+  };
+
+  /** A bounded pass. Only an actual empty read at or beyond the final durable head proves the drain. */
+  const lastWords = async (link: Link, ferret: string, token: Gone): Promise<boolean> => {
+    const { window, head } = token;
+    if (head === undefined) return false;
+    const wanted = (): boolean => current === link && gone.get(ferret) === token && window.followed();
+    for (let page = 0; page < LAST_WORDS_PAGES; page += 1) {
+      if (!wanted()) return false;
+      const held = window.head();
+      const from =
+        head !== null && held?.epoch !== head.epoch
+          ? { epoch: head.epoch, seq: 0 }
+          : (held ?? { epoch: head?.epoch ?? 0, seq: 0 });
+      const read = await rpc(
+        link,
+        'tails.read',
+        { ferretId: ferret, epoch: from.epoch, after: from.seq },
+        undefined,
+        wanted,
+      );
       const parsed = read.ok ? ReadShape.safeParse(read.value) : undefined;
-      if (parsed === undefined || !parsed.success || parsed.data.records.length === 0) return;
+      if (!wanted() || parsed === undefined || !parsed.success) return false;
       const now = window.head();
-      if (now?.epoch !== from.epoch || now.seq !== from.seq) return;
+      if (now?.epoch !== held?.epoch || now?.seq !== held?.seq) return false;
+      if (parsed.data.records.length === 0) return head === null || head.seq === 0 || holds(held, head);
       const records = parsed.data.records.map(fromWire);
       if (parsed.data.gapBefore) window.reset(records);
       else for (const record of records) window.push(record);
-      from = window.head();
     }
+    return false;
   };
 
   /** Brings one ferret's window up to `want` from the log; `false` when a read failed or the host had nothing more to give. */
@@ -409,11 +499,13 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     serial(ferret, async () => {
       // Detached, or attached again, while this waited its turn: the request is not this entry's any more.
       if (!alive(link, ferret, entry) || entry.attach === undefined) return undefined;
-      const attached = await rpc(link, 'tails.attach', { ferretId: ferret, ...entry.attach }, undefined, () =>
+      const selection = entry.attach;
+      const attached = await rpc(link, 'tails.attach', { ferretId: ferret, ...selection }, undefined, () =>
         alive(link, ferret, entry),
       );
       if (!attached.ok || !alive(link, ferret, entry)) return undefined;
       entry.confirmed = link;
+      entry.acknowledged = selection;
       return attached.value;
     });
 
@@ -465,41 +557,50 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   /** Asks the host what it holds and catches every ferret up to it. */
   const resyncAll = async (link: Link): Promise<boolean> => {
     const asked = ++tick;
-    const resumed = await rpc(link, 'tails.resume', null, RESUME_DEADLINE_MS);
-    if (current !== link) return false;
-    if (!resumed.ok) {
-      retryResume(link);
-      return false;
+    snapshots.add(asked);
+    try {
+      const resumed = await rpc(link, 'tails.resume', null, RESUME_DEADLINE_MS);
+      if (current !== link) return false;
+      if (!resumed.ok) {
+        retryResume(link);
+        return false;
+      }
+      // Nothing below waits until the whole answer is applied: what it says is as of when it was asked, and the checks that follow an
+      // await are made again by whatever awaits.
+      hostBoot = resumed.value.boot;
+      const heads = new Map<string, HeadWire>();
+      for (const item of resumed.value.ferrets) {
+        // The host still tails what the daemon let go (a detach that never reached it): it is told again below, never kept.
+        if (gone.has(item.ferretId)) continue;
+        const entry = entryOf(item.ferretId);
+        // Resume names no file: only an attach can confirm the desired transcript on this link.
+        if (entry.attach === undefined) entry.confirmed = link;
+        learn(item.ferretId, entry, item.registers, true);
+        heads.set(item.ferretId, { epoch: item.epoch, seq: item.seq });
+      }
+      const unreadable = resumed.value.unreadable ?? [];
+      const named = new Set([...resumed.value.ferrets.map(item => item.ferretId), ...unreadable]);
+      const skipped = new Set(unreadable);
+      const detaches: Promise<void>[] = [];
+      for (const [ferret, detached] of gone) {
+        // Retirement has one owner (retireGone); a pending parked read is still a detach duty.
+        if (!finished(detached) || named.has(ferret)) detaches.push(sendDetach(link, ferret, detached));
+      }
+      // A ferret whose log did not answer is neither empty nor lost: the link is not whole, and the resume is asked again.
+      if (unreadable.length === 0) resumeFailures = 0;
+      else retryResume(link);
+      const [whole] = await Promise.all([
+        forEach(
+          [...ferrets].filter(([ferret]) => !skipped.has(ferret)),
+          ([ferret, entry]) => converge(link, ferret, entry, heads.get(ferret)),
+        ),
+        Promise.all(detaches),
+      ]);
+      return whole && unreadable.length === 0 && current === link && [...gone.values()].every(finished);
+    } finally {
+      snapshots.delete(asked);
+      retireGone();
     }
-    // Nothing below waits until the whole answer is applied: what it says is as of when it was asked, and the checks that follow an
-    // await are made again by whatever awaits.
-    hostBoot = resumed.value.boot;
-    const heads = new Map<string, HeadWire>();
-    for (const item of resumed.value.ferrets) {
-      // The host still tails what the daemon let go (a detach that never reached it): it is told again below, never kept.
-      if (gone.has(item.ferretId)) continue;
-      const entry = entryOf(item.ferretId);
-      entry.confirmed = link;
-      learn(item.ferretId, entry, item.registers, true);
-      heads.set(item.ferretId, { epoch: item.epoch, seq: item.seq });
-    }
-    const unreadable = resumed.value.unreadable ?? [];
-    const named = new Set([...resumed.value.ferrets.map(item => item.ferretId), ...unreadable]);
-    const skipped = new Set(unreadable);
-    for (const [ferret, detached] of gone) {
-      // Over for good once the host answered it and a resume asked for after that no longer names the ferret.
-      if (detached.told && detached.sealed !== undefined && detached.sealed < asked && !named.has(ferret))
-        gone.delete(ferret);
-      else if (!detached.told || named.has(ferret)) void sendDetach(link, ferret, detached);
-    }
-    // A ferret whose log did not answer is neither empty nor lost: the link is not whole, and the resume is asked again.
-    if (unreadable.length === 0) resumeFailures = 0;
-    else retryResume(link);
-    const whole = await forEach(
-      [...ferrets].filter(([ferret]) => !skipped.has(ferret)),
-      ([ferret, entry]) => converge(link, ferret, entry, heads.get(ferret)),
-    );
-    return whole && unreadable.length === 0 && current === link;
   };
 
   /** One catch-up of everything at a time; a request that arrives while one runs is one more run after it. */
@@ -578,6 +679,13 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     // one must not be what the next link's request is joined to.
     resyncing = undefined;
     resyncAgain = false;
+    snapshots.clear();
+    for (const token of gone.values()) {
+      quietGone(token);
+      token.running = undefined;
+      token.failures = 0;
+    }
+    retireGone();
     for (const entry of ferrets.values()) {
       quiet(entry);
       entry.failures = 0;
@@ -611,6 +719,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       quietAll();
     },
     attach: async (ferret, harness, file) => {
+      const detached = gone.get(ferret);
+      if (detached !== undefined) quietGone(detached);
       gone.delete(ferret);
       const entry = entryOf(ferret);
       entry.attach = { harness, file };
@@ -633,14 +743,20 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       ferrets.delete(ferret);
       // A window somebody follows is parked at once (before any await), so a revive that comes meanwhile goes on with it.
       const { window } = entry;
+      // A desired file is not a proven selection. A new link also needs its own ACK before claiming that attachment.
+      const file =
+        entry.acknowledged === entry.attach && (current === undefined || entry.confirmed === current)
+          ? entry.acknowledged?.file
+          : undefined;
+      const token: Gone = { told: false, window, file, failures: 0 };
+      gone.set(ferret, token);
       if (window.followed()) {
         const release = window.whenUnfollowed(() => {
           if (parked.get(ferret)?.window === window) parked.delete(ferret);
+          retireGone();
         });
         parked.set(ferret, { window, release });
       }
-      const token: Gone = { told: false };
-      gone.set(ferret, token);
       const link = current;
       // Without a link nobody is told: the next link says so.
       if (link === undefined) {
@@ -648,10 +764,10 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         return;
       }
       await sendDetach(link, ferret, token);
-      // The host settled the tap and flushed before it answered: its last rows are in the log, not on the stream any more.
-      if (token.told && window.followed()) await lastWords(link, ferret, window);
+      retireGone();
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     linked: () => current !== undefined,
+    retained: () => ({ following: ferrets.size, detached: gone.size, parked: parked.size, lanes: lanes.size }),
   };
 }

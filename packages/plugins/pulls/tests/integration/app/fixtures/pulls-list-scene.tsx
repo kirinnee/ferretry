@@ -122,6 +122,24 @@ const cases: Record<string, unknown> = {
   },
 };
 
+/**
+ * PJ-4 round 2: two OLD failing PRs of mine behind 25 NEWER healthy ones (the case the reviewers named). `?case=failing` draws
+ * the PRs screen and `?case=tab-failing` the project page's PRs tab; `&filter=failing` is the red count's link.
+ */
+const crowded = [
+  ...Array.from({ length: 25 }, (_, index) =>
+    pull(200 + index, {
+      mine: true,
+      title: `Routine change ${index + 1}`,
+      updatedAt: `2026-02-03T11:${String(10 + index)}:00Z`,
+    }),
+  ),
+  pull(301, { mine: true, ci: 'failing', title: 'Old: the retry that went red', updatedAt: '2026-01-10T09:00:00Z' }),
+  pull(302, { mine: true, ci: 'failing', title: 'Old: the export that went red', updatedAt: '2026-01-09T09:00:00Z' }),
+];
+cases.failing = { projects: [watched(crowded), { ...watched([]), project: B, watch: false, repos: [] }] };
+cases['tab-failing'] = cases.failing;
+
 /** P4: one repository with a release and a few merged PRs waiting, so the section draws under every case. */
 const RELEASES = {
   project: A,
@@ -205,28 +223,38 @@ const client: ListClient = {
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('the scene page has no #root');
-createRoot(root).render(
-  <ScreenHrefProvider
-    href={(_daemon, plugin, _screen, p = {}) =>
-      plugin === 'projects' ? `/projects/${p.id ?? ''}` : `/pulls/${p.repo ?? ''}/${p.number ?? ''}`
-    }
-  >
-    <div data-scene-ready="" style={{ height: '100%' }}>
-      {kind === 'default' ? (
-        <main className="mx-auto w-full max-w-3xl p-panel" data-scene-project="">
-          <section className="kt-panel grid gap-sm p-panel">
-            <ProjectPulls
-              client={defaultClient}
-              daemon="workstation"
-              nowMs={NOW}
-              onNavigate={to => navigated.push(to)}
-              project={params.get('project') === 'B' ? B : A}
-            />
-          </section>
-        </main>
-      ) : (
-        <PullsList client={client} daemon="workstation" nowMs={NOW} onNavigate={() => undefined} />
-      )}
-    </div>
-  </ScreenHrefProvider>,
-);
+const reactRoot = createRoot(root);
+/** The shell's own navigation, small: a press that stays on this page writes the address and draws again; every press is recorded. */
+const navigate = (to: string): void => {
+  navigated.push(to);
+  if (new URL(to, window.location.href).pathname !== window.location.pathname) return;
+  window.history.pushState(null, '', to);
+  draw();
+};
+const draw = (): void =>
+  reactRoot.render(
+    <ScreenHrefProvider
+      href={(_daemon, plugin, _screen, p = {}) =>
+        plugin === 'projects' ? `/projects/${p.id ?? ''}` : `/pulls/${p.repo ?? ''}/${p.number ?? ''}`
+      }
+    >
+      <div data-scene-ready="" style={{ height: '100%' }}>
+        {kind === 'default' || kind === 'tab-failing' ? (
+          <main className="mx-auto w-full max-w-3xl p-panel" data-scene-project="">
+            <section className="kt-panel grid gap-sm p-panel">
+              <ProjectPulls
+                client={kind === 'tab-failing' ? client : defaultClient}
+                daemon="workstation"
+                nowMs={NOW}
+                onNavigate={navigate}
+                project={params.get('project') === 'B' ? B : A}
+              />
+            </section>
+          </main>
+        ) : (
+          <PullsList client={client} daemon="workstation" nowMs={NOW} onNavigate={navigate} />
+        )}
+      </div>
+    </ScreenHrefProvider>,
+  );
+draw();

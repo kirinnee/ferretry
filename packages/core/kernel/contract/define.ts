@@ -13,14 +13,23 @@ export interface PortToken<Api> {
   readonly name: string;
   /** Kernel-bound ports are provided only by the named core piece and bound by the kernel after build. */
   readonly boundBy?: CoreId;
+  /**
+   * The only plugins that may hold this port (through `needs` or `uses`): anyone else is not started. Read from the
+   * PROVIDER's token, so a look-alike token of the same name grants nothing. Absent: any plugin may ask.
+   */
+  readonly takers?: readonly string[];
   /** Phantom: carries the API type. Never read at run time. */
   readonly __api?: (api: Api) => Api;
 }
 
 export type ApiOf<T> = T extends PortToken<infer Api> ? Api : never;
 
-export function definePort<Api>(name: string): PortToken<Api> {
-  return Object.freeze({ kind: 'port', name });
+export function definePort<Api>(name: string, options?: { readonly takers: readonly string[] }): PortToken<Api> {
+  return Object.freeze({
+    kind: 'port',
+    name,
+    ...(options === undefined ? {} : { takers: Object.freeze([...options.takers]) }),
+  });
 }
 
 /** A kernel-bound port (§7.4): `Admission` (gate), `InputHolds`, `OutputGuard`, `Redaction` (vault), `WorkFolders` (ferrets). */

@@ -33,7 +33,7 @@ export async function readStoredApp(home: RootHandle, sha256: string): Promise<A
   if (bytes.byteLength > MAX_APP_BYTES) return { ok: false, refusal: 'too-large' };
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) return { ok: false, refusal: 'mismatch' };
   try {
-    return { ok: true, html: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+    return { ok: true, html: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
   } catch {
     return { ok: false, refusal: 'not-text' };
   }

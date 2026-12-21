@@ -110,3 +110,22 @@ test('a raise that fails after it landed is still cleared when the reading retur
   await notices.sync(healthy);
   expect(standing.size).toBe(0);
 });
+
+test('a known full disk does not resolve the missing CPU or memory reading notice', async () => {
+  let raised = 0,
+    resolved = 0;
+  const notice = new MachineReadingNotice({
+    raiseOrUpdate: async () => {
+      raised++;
+    },
+    resolve: async () => {
+      resolved++;
+    },
+  });
+  await notice.sync(unknown);
+  await notice.sync({ shedOptional: true, holdStarts: true, reason: 'disk', pressureMissing: true });
+  expect(raised).toBe(1);
+  expect(resolved).toBe(0);
+  await notice.sync({ shedOptional: true, holdStarts: true, reason: 'disk' });
+  expect(resolved).toBe(1);
+});

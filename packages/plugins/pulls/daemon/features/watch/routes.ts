@@ -26,6 +26,20 @@ import { hasReader } from './repos.ts';
 import type { WatchService } from './service.ts';
 
 const BODY_LIMIT = { maxBytes: 4 * 1024 } as const;
+
+/**
+ * `?passive=1`: read the status without counting as a screen that is open (the default read, no query, still does, so the PR
+ * screens keep their faster look). The only parameter the route knows, and only that value.
+ */
+const passiveRead = (call: CallContext): boolean => {
+  const query = call.request.query;
+  if (query.size === 0) return false;
+  const values = query.get('passive');
+  if (query.size !== 1 || values === undefined || values.length !== 1 || values[0] !== '1')
+    throw new ApiError(400, 'the only parameter is passive=1', 'unknown_parameter');
+  return true;
+};
+
 export interface WatchRouteDeps {
   readonly service: WatchService;
   readonly door: ConfigDoor | undefined;
@@ -44,7 +58,8 @@ export interface WatchRouteDeps {
  */
 export function watchRoutes(deps: WatchRouteDeps) {
   return {
-    'GET /v1/pulls/watch': async () => jsonResponse(WatchOverviewSchema.parse(await deps.service.overview())),
+    'GET /v1/pulls/watch': async (call: CallContext) =>
+      jsonResponse(WatchOverviewSchema.parse(await deps.service.overview({ passive: passiveRead(call) }))),
 
     // The edge: a ferret or the daemon says "I just pushed / opened / merged here", and the repository is looked at now.
     // Answered at once (202): the look itself is the watch's, and extra pokes coalesce into it.

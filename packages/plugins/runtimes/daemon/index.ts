@@ -40,6 +40,7 @@ import {
   type RuntimeId,
   type RuntimesFile,
   type ToolInstallProgress,
+  type HostMcpTable,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import type { HarnessKind } from './lib/manifest.ts';
@@ -50,6 +51,7 @@ import {
   fileAssembly,
   checkEnvironmentSource,
   hostClaudeAccountText,
+  hostMcpSource,
   launchFactsSource,
   MANIFEST_REPAIR_JOB,
   manifestUnreadableProbe,
@@ -141,6 +143,8 @@ export interface RuntimesAssembly {
   readonly launchFacts?: RuntimeLaunchFactsSource;
   /** The text of the person's own Claude account file, for the channel's default of a host-kept login. Absent: none is read. */
   readonly hostClaudeAccount?: () => Promise<string | undefined>;
+  /** The MCP server tables of the host's own setup files, read now. Absent: none is read. */
+  readonly hostMcp?: (kits: ReturnType<typeof harnessKits>) => Promise<readonly HostMcpTable[]>;
   /** What a published runtime's launch carries, for a consumer that fills `${VAR}` from it. Absent: nothing is offered. */
   readonly checkEnvironment?: (runtime: string) => Promise<RuntimeCheckEnvironment | undefined>;
   /**
@@ -309,6 +313,7 @@ export const hostAssembly: RuntimesAssembler = ctx => {
     },
     launchFacts: launchFactsSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
     hostClaudeAccount: hostClaudeAccountText(ctx.kernel),
+    hostMcp: hostMcpSource(ctx.kernel),
     checkEnvironment: checkEnvironmentSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
     manifestUnreadable: manifestUnreadableProbe(ctx.kernel, publication),
     repair,
@@ -647,6 +652,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {
+          // Read per call, inside the request that asks: nothing is kept (`contract/host-mcp.ts`).
+          runtimesHostMcp: {
+            read: async () =>
+              (await assembly.hostMcp?.(harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)))) ?? [],
+          },
           runtimes: {
             ...api,
             ...layers,

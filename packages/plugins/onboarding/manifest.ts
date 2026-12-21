@@ -114,6 +114,26 @@ export default definePlugin({
         args: [],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
+      verb('onboard mcp import', {
+        summary: 'pick which MCP servers to add, for every ferret or some profiles; keys become secrets',
+        args: [],
+        options: [],
+      }),
+      verb('onboard mcp status', {
+        summary: 'the MCP servers added, and which still need a sign-in',
+        args: [],
+        options: [],
+      }),
+      verb('onboard mcp signin', {
+        summary: 'sign in to one MCP server',
+        args: [{ name: 'server', help: 'the MCP server to sign in to' }],
+        options: [],
+      }),
+      verb('onboard mcp test', {
+        summary: 'list each added MCP server’s tools, or say why it does not work',
+        args: [{ name: 'server', help: 'one server; every added one when left out' }],
+        options: [],
+      }),
       verb('onboard reset', { summary: 'forget which steps were answered and start the first run again', args: [] }),
     ],
     // The Home stepper's buttons. Each sends the person to the place that does the job; the acts below are what those
@@ -150,6 +170,8 @@ export default definePlugin({
       // The tools this machine lacks (tmux, git, Chrome, ...): shown only when one is missing.
       panel('onboarding.step', { id: 'host-tools-step', order: 7 }),
       panel('onboarding.step', { id: 'appearance-step', order: 1 }),
+      // The MCP servers this machine already declares: pick, add, sign in and test (the page skips itself when none).
+      panel('onboarding.step', { id: 'mcp-step', order: 55 }),
     ],
   },
 
@@ -167,6 +189,8 @@ export default definePlugin({
       stepHost: true,
       informational: true,
     },
+    // After "Bring your setup over?": it holds nothing back, so a finished setup is never reopened by it.
+    { id: 'mcp', title: 'Your MCP servers', order: 55, group: 'Your setup', stepHost: true, informational: true },
     {
       id: 'appearance',
       title: 'Appearance',

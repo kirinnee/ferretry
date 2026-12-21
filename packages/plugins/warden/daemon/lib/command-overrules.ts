@@ -171,7 +171,8 @@ export class CommandOverrules {
     map: Map<string, Eligible>,
     id: string,
   ): Promise<'allowed' | 'stopped' | 'relaunched' | 'expired'> {
-    const launch = await this.ports.launch(row.ferret);
+    // A handle that cannot be read is a ferret that cannot be vouched for: stopped, like the other readers of it.
+    const launch = await this.ports.launch(row.ferret).catch(() => undefined);
     if (launch === undefined) return 'stopped';
     if (launch !== row.launch || generation !== this.launches.get(row.ferret)) return 'relaunched';
     return this.live(map, id) === undefined ? 'expired' : 'allowed';

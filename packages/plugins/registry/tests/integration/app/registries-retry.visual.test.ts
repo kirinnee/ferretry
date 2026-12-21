@@ -54,6 +54,7 @@ afterAll(async () => {
 
 const CASES = [
   { name: '390', width: 390, height: 844, scheme: 'dark', scale: 2 },
+  { name: '390', width: 390, height: 844, scheme: 'light', scale: 2 },
   { name: '768', width: 768, height: 900, scheme: 'dark', scale: 1 },
   { name: '1280', width: 1_280, height: 800, scheme: 'dark', scale: 1 },
   { name: '1280', width: 1_280, height: 800, scheme: 'light', scale: 1 },
@@ -93,6 +94,34 @@ describe('Settings › Registries when the list cannot be read', () => {
         expect(await tab.locator('[data-registry-failure]').count()).toBe(0);
         expect(await reads(tab)).toEqual([null, false]);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-loaded.png`) });
+        await tab.locator('[data-registry-open]').click();
+        for (const [kind, label] of [
+          ['skill', 'Skill'],
+          ['mcp', 'MCP server'],
+          ['tool', 'Tool'],
+        ] as const) {
+          const row = tab.locator(`[data-registry-item="${kind}-tools"]`);
+          const kindStyle = await row.getByText(label, { exact: true }).evaluate(element => {
+            const style = getComputedStyle(element);
+            return { size: style.fontSize, color: style.color };
+          });
+          const versionStyle = await row.getByText('Version 2', { exact: true }).evaluate(element => {
+            const style = getComputedStyle(element);
+            return { size: style.fontSize, color: style.color };
+          });
+          expect(kindStyle).toEqual(versionStyle);
+        }
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-kinds.png`), fullPage: true });
+        await tab.waitForSelector('[data-registry-tool-update]');
+        expect(await tab.locator('[data-registry-tool-update]').textContent()).toContain(
+          'Prepare a new source file with your ferret, then run fy registry add',
+        );
+        expect(await tab.locator('[data-registry-publish="tool-tools"]').count()).toBe(0);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-tool.png`), fullPage: true });
       } finally {
         await context.close();
       }

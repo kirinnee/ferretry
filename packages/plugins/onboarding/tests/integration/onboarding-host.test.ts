@@ -50,6 +50,7 @@ describe('onboarding daemon half', () => {
       'onboarding:host-tools',
       'claude-code:harness',
       'logins:login',
+      'onboarding:mcp',
       'shells:nix',
     ]);
     expect(view.steps.every(step => step.state === 'pending')).toBe(true);

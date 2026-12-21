@@ -21,7 +21,12 @@ const machine = (daemon: string, name: string) =>
 const names =
   scene === 'settings-one'
     ? { a: 'Work laptop' }
-    : { a: 'Work laptop', b: 'Home server with a very long machine name' };
+    : {
+        a: 'Work laptop',
+        b: 'Home server with a very long machine name',
+        c: 'The old desktop in the garage that nobody has renamed',
+        d: 'Cloud build box 04',
+      };
 const daemons = Object.entries(names).map(([id, name]) => machine(id, name));
 const home = new HomeMachine(null, () => Object.keys(names));
 if (scene !== 'settings') home.choose('a');

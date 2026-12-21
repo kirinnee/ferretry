@@ -59,6 +59,7 @@ import {
   scheduledBrief,
   scheduledTitle,
   startKeyOf,
+  unitNextStep,
 } from './start-scheduled.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
@@ -71,6 +72,8 @@ export interface Dispatchable {
   readonly problem?: string | undefined;
   readonly spendUnread?: true | undefined;
   readonly kept: readonly TaskId[];
+  /** A ready step and the idle agent of its unit that takes it (W1). Absent: none. */
+  readonly continues?: readonly { readonly task: TaskId; readonly ferret: string }[] | undefined;
   readonly closed: readonly { readonly project: string; readonly why: string }[];
 }
 
@@ -123,6 +126,8 @@ export interface DispatchReport {
   /** Why no start was made this pass (the plan was not one to start on); stops and notes still happen. */
   readonly held?: string;
   readonly started: readonly { readonly task: TaskId; readonly ferret: string }[];
+  /** The next step of a unit handed to the unit's own idle agent (W1): no new ferret. */
+  readonly continued: readonly { readonly task: TaskId; readonly ferret: string }[];
   /** A stopped lead that was resumed. */
   readonly resumed: readonly { readonly task: TaskId; readonly ferret: string }[];
   /** Orders a taker took (the work of a make or watch task, or a pause or stop of it). */
@@ -144,14 +149,16 @@ const DISPATCH_OFF = 'dispatch off';
 export const dispatchLine = (report: DispatchReport | undefined): string | undefined =>
   report?.held === DISPATCH_OFF
     ? DISPATCH_OFF
-    : report === undefined || report.started.length + report.resumed.length + report.stopped.length === 0
+    : report === undefined ||
+        report.started.length + report.continued.length + report.resumed.length + report.stopped.length === 0
       ? undefined
-      : `the work dispatch: started ${String(report.started.length)}, resumed ${String(report.resumed.length)}, stopped ${String(report.stopped.length)}`;
+      : `the work dispatch: started ${String(report.started.length)}, continued ${String(report.continued.length)}, resumed ${String(report.resumed.length)}, stopped ${String(report.stopped.length)}`;
 
 /** The one place a pass collects what it did. */
 class Tally {
   held: string | undefined;
   readonly started: { task: TaskId; ferret: string }[] = [];
+  readonly continued: { task: TaskId; ferret: string }[] = [];
   readonly resumed: { task: TaskId; ferret: string }[] = [];
   readonly ordered: { task: TaskId; action: WorkOrder['action'] }[] = [];
   readonly stopped: { task: TaskId; ferret: string }[] = [];
@@ -160,13 +167,14 @@ class Tally {
   freed = false;
 
   get acted(): number {
-    return this.started.length + this.resumed.length;
+    return this.started.length + this.resumed.length + this.continued.length;
   }
 
   report(): DispatchReport {
     return {
       ...(this.held === undefined ? {} : { held: this.held }),
       started: this.started,
+      continued: this.continued,
       resumed: this.resumed,
       ordered: this.ordered,
       stopped: this.stopped,
@@ -211,6 +219,8 @@ export class WorkDispatcher {
         return tally.report();
       }
       const made = startable.plan;
+      // A unit's next step goes to the unit's own idle agent first: it adds no ferret, so it never waits on a place.
+      for (const each of report.continues ?? []) await this.continueUnit(each, report, live, tally);
       for (const each of made.assign) {
         if (tally.acted >= MAX_STARTS_PER_PASS) {
           tally.refused.push({
@@ -252,6 +262,47 @@ export class WorkDispatcher {
     } catch (error) {
       this.ports.diagnostics.warn(`the dispatch could not stop the work of &${id}: ${wordsOf(error)}`);
       tally.refused.push({ task: id, why: `its work could not be stopped: ${wordsOf(error)}` });
+    }
+  }
+
+  /** A ready step of a unit goes to the unit's own idle agent (W1): one write, one word to it, and no new ferret. */
+  private async continueUnit(
+    each: { readonly task: TaskId; readonly ferret: string },
+    report: Dispatchable,
+    live: ReadonlySet<string>,
+    tally: Tally,
+  ): Promise<void> {
+    try {
+      const task = await this.ports.task(each.task);
+      const refusal = this.ineligible(task, report);
+      if (refusal !== undefined || task === undefined || !isWorkTask(task)) {
+        tally.refused.push({ task: each.task, why: refusal ?? 'it is gone, or no longer a Work task' });
+        return;
+      }
+      if (task.assignee !== null && live.has(task.assignee)) return;
+      if (
+        !live.has(each.ferret) ||
+        each.ferret === (await this.ports.leadOf(task)) ||
+        !(await this.ports.ferrets.isHelper(each.ferret))
+      ) {
+        tally.refused.push({
+          task: each.task,
+          why: `its unit's agent ${each.ferret} is no live helper: nothing starts on it`,
+        });
+        return;
+      }
+      if (!(await this.handOver(task, each.ferret))) {
+        tally.refused.push({ task: each.task, why: 'it changed before its unit’s agent was given it' });
+        return;
+      }
+      await this.say(each.ferret, unitNextStep(task), `work-next:${startKeyOf(task)}`);
+      await this.ports.focus(each.ferret, task).catch(error => {
+        this.ports.diagnostics.warn(`could not focus ${each.ferret} on &${task.id}: ${wordsOf(error)}`);
+      });
+      tally.continued.push({ task: task.id, ferret: each.ferret });
+    } catch (error) {
+      this.ports.diagnostics.warn(`the dispatch could not continue &${each.task}: ${wordsOf(error)}`);
+      tally.refused.push({ task: each.task, why: `it could not be continued: ${wordsOf(error)}` });
     }
   }
 

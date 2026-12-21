@@ -1,4 +1,6 @@
 import type { Log } from '../../contract/ports.ts';
+import type { ModeProof, SessionMode } from '../../contract/session.ts';
+import { SESSION_CLOSE_CODES, type SessionCloseCode } from './wire/constants.ts';
 
 /**
  * WHAT THE DAEMON SAYS ABOUT A SESSION IT TURNED AWAY.
@@ -41,6 +43,26 @@ export function whyHolder(
   if (found.transcript === undefined) return `the ${modeKey} session had no handshake transcript to sign`;
   return `the ${modeKey} signature did not verify against the holder's key`;
 }
+
+/**
+ * The code a holder refusal closes with: the one refusal, except that a link the daemon remembers revoking is told so
+ * (§18), because only that may stop the ferrets on the other machine.
+ */
+export async function closeCode(
+  modeKey: 'device' | 'member' | 'link',
+  mode: SessionMode | undefined,
+  holder: unknown,
+  proof: ModeProof,
+): Promise<SessionCloseCode> {
+  if (modeKey !== 'link' || holder !== undefined || mode?.wasRevoked === undefined)
+    return SESSION_CLOSE_CODES.authRejected;
+  const revoked = await mode.wasRevoked(proof).catch(() => false);
+  return revoked ? SESSION_CLOSE_CODES.linkRevoked : SESSION_CLOSE_CODES.authRejected;
+}
+
+/** The code a live session is ended with when its holder is revoked: a link's says so (§18). */
+export const revokedCode = (modeKey: 'device' | 'member' | 'link'): SessionCloseCode =>
+  modeKey === 'link' ? SESSION_CLOSE_CODES.linkRevoked : SESSION_CLOSE_CODES.authRejected;
 
 /** One `warn` for a renewal the holder's key did not sign. */
 export function renewalUnsigned(log: Log | undefined, carrier: string, holder: string): void {

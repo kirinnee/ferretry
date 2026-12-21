@@ -182,7 +182,7 @@ describe('Go to file in the command bar', () => {
           await tab.keyboard.press('Enter');
           await tab.waitForFunction(() => document.body.hasAttribute('data-went'), undefined, { timeout: 8_000 });
           expect(await tab.evaluate(() => document.body.getAttribute('data-went'))).toBe(
-            `${PROJECT_HERE}?find=src%2Fentry-ts`,
+            `${PROJECT_HERE}?tab=files&find=src%2Fentry-ts`,
           );
         }));
 
