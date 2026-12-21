@@ -1,4 +1,10 @@
-import { type LinkClass, type SampleCut, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
+import {
+  type LinkClass,
+  PRE_ROLL_UNITS,
+  type SampleCut,
+  STREAM_SAMPLE_RATE,
+  UNIT_SAMPLES,
+} from '../../../contract/index.ts';
 import { echoReference, type MicEcho } from './echo-reference.ts';
 import { reopenVoiceOutput } from './media-output.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
@@ -20,9 +26,6 @@ export interface MicEnvironment {
   /** Runs `run` every `ms` until the returned call is made. */
   repeat(run: () => void, ms: number): () => void;
 }
-
-/** How much real sound is kept while the microphone is LOCAL ONLY, to be sent in order the moment barge-in fires (600 ms). */
-const PRE_ROLL_UNITS = 600 / UNIT_MS;
 
 /** A hidden page whose microphone has delivered no samples for this long is paused (V-11). */
 const STALL_MS = 1_500;
@@ -316,7 +319,7 @@ export function browserMic(
           releasing = false;
           if (wanted !== generation || muted) return;
           // The kept sound goes first, in the order it was heard; live audio follows it.
-          for (const unit of burst) onUnit(unit);
+          for (const unit of burst) onUnit({ ...unit, preRoll: true });
         });
       };
       stream = granted;
