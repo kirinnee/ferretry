@@ -30,7 +30,7 @@ export interface TimeLeftDeps {
 }
 
 /** `<project id>/<tool>/<install>`: the id the sign-in list gives an install. */
-export const installId = (project: string, tool: string, install: string): string => `${project}/${tool}/${install}`;
+const installId = (project: string, tool: string, install: string): string => `${project}/${tool}/${install}`;
 
 /** A reading belongs to one install as it was added: removed and added again, an install starts with none. */
 const readingKey = (entry: WatchedInstall): string => `${entry.id}@${entry.record.addedAt}`;

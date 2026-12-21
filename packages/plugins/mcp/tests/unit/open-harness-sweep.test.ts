@@ -34,6 +34,7 @@ describe('the sessions MCP lists, over the mounted route', () => {
       needs: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: {
         usage: { enabled: () => false, current: () => undefined },
+        tools: { enabled: () => false, current: () => undefined },
         claudeCode: { enabled: () => false, current: () => undefined },
         conversation: { enabled: () => false, current: () => undefined },
         logins: { enabled: () => false, current: () => undefined },
