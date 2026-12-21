@@ -304,7 +304,7 @@ test('R3: polling a present stopped ferret retains its judged identity; only a g
   expect(shared.launches.same('f', judged!)).toBe(false);
 });
 
-test.each(['acknowledgement', 'saved-intent'] as const)(
+test.each(['acknowledgement', 'saved-intent', 'final-stop'] as const)(
   'R3: an older Warden stop cannot authorize a resume after %s',
   async phase => {
     const { w, root, late, write, ferrets } = world();
@@ -333,6 +333,23 @@ test.each(['acknowledgement', 'saved-intent'] as const)(
         recoveryRestarts: { f: [iso(w.now)] },
       };
       w.state = (await late.stuckLadder!.run([], DEFAULT_WARDEN_CONFIG, w.state, write)).state;
+    } else if (phase === 'final-stop') {
+      w.state = {
+        recoveryEpisodes: {
+          f: { at: iso(w.now), episode: iso(w.now), launch: judged!, phase: 'pressed', messaged: 'delivered' },
+        },
+      };
+      w.state = (
+        await late.stuckLadder!.run(
+          [{ sessionId: 'f', kind: 'unanswered', launch: judged }],
+          {
+            ...DEFAULT_WARDEN_CONFIG,
+            mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, restart: false, kill: true },
+          },
+          w.state,
+          write,
+        )
+      ).state;
     } else w.state = (await late.stuckLadder!.restartReviewed('f', judged, undefined, w.state, write)).state;
     expect(w.calls.filter(call => call === 'resume')).toEqual([]);
     const row = w.state.recoveryEpisodes?.f;
@@ -340,22 +357,37 @@ test.each(['acknowledgement', 'saved-intent'] as const)(
   },
 );
 
-test.each(['unavailable', 'damaged'] as const)(
-  'R3: an %s pre-intent cause ledger refuses the stop before it can happen',
-  async kind => {
-    const { w, root, late, write, ferrets } = world();
-    const read = ferrets.causes.bind(ferrets);
-    ferrets.causes = async id =>
-      (await ferrets.get(id))?.state === 'working'
-        ? kind === 'damaged'
-          ? { kind: 'damaged', causes: [], unreadable: 1 }
-          : { kind: 'unavailable' }
-        : await read(id);
-    const judged = await root.remedies.handle!('f');
-    await late.stuckLadder!.restartReviewed('f', judged, undefined, w.state, write);
-    expect(w.calls.filter(call => call === 'stop' || call === 'resume')).toEqual([]);
-  },
-);
+test.each([
+  ['unavailable', 'restart'],
+  ['damaged', 'restart'],
+  ['unavailable', 'stop'],
+  ['damaged', 'stop'],
+] as const)('R3: an %s pre-intent cause ledger refuses %s before it can happen', async (kind, act) => {
+  const { w, root, late, write, ferrets } = world();
+  const read = ferrets.causes.bind(ferrets);
+  ferrets.causes = async id =>
+    (await ferrets.get(id))?.state === 'working'
+      ? kind === 'damaged'
+        ? { kind: 'damaged', causes: [], unreadable: 1 }
+        : { kind: 'unavailable' }
+      : await read(id);
+  const judged = await root.remedies.handle!('f');
+  if (act === 'restart') await late.stuckLadder!.restartReviewed('f', judged, undefined, w.state, write);
+  else {
+    w.state = {
+      recoveryEpisodes: {
+        f: { at: iso(w.now), episode: iso(w.now), launch: judged!, phase: 'pressed', messaged: 'delivered' },
+      },
+    };
+    await late.stuckLadder!.run(
+      [{ sessionId: 'f', kind: 'unanswered', launch: judged }],
+      { ...DEFAULT_WARDEN_CONFIG, mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, restart: false, kill: true } },
+      w.state,
+      write,
+    );
+  }
+  expect(w.calls.filter(call => call === 'stop' || call === 'resume')).toEqual([]);
+});
 
 test('R3 key: a relaunch during the final evidence await receives no Escape', async () => {
   const { w, root, late, write, conversation } = world();

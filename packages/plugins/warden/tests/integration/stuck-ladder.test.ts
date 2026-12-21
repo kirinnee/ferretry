@@ -98,13 +98,20 @@ function world(
   modelWrote('boss', '2026-12-18T17:00:00.000Z');
   const pressed: string[] = [];
   const asked: unknown[] = [];
-  // The harness ignores Escape: the key is "pressed" (or withheld) and nothing about the ferret changes.
-  conversation.interrupt = async (ferret, request) => {
-    asked.push(request);
-    if (options.withheld === true) return { ok: true, value: { pressed: false } };
-    pressed.push(ferret);
-    return { ok: true, value: { pressed: true } };
-  };
+  // The launch-bound harness ignores Escape, but its queued confirmation still decides whether a key may be pressed.
+  Object.assign(ferrets, {
+    harness: async (ferret: string) => ({
+      form: {
+        keyOnly: async (key: string, only: { launch: string; confirm: () => Promise<boolean> }) => {
+          asked.push({ key, launch: only.launch });
+          if (options.withheld === true || !(await only.confirm()))
+            return { ok: false, error: { refused: 'confirmation_declined', reason: 'withheld' } };
+          pressed.push(ferret);
+          return { ok: true, value: undefined };
+        },
+      },
+    }),
+  });
   if (options.refuseWords === true) {
     const send = conversation.send.bind(conversation);
     conversation.send = (async (ferret: never, caller: never, request: { message: string }) =>
@@ -273,7 +280,7 @@ describe('a ferret that ignores Escape', () => {
     // Assert
     should(w.pressed).eql(['f1']);
     // Escape is asked the unattended way: nothing is pressed at a screen showing a prompt.
-    should(w.asked).eql([{ refuseOverPrompt: true }]);
+    should(w.asked.map(request => (request as { key: string }).key)).eql(['Escape']);
     should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
     should((await w.typedTo('f1')).filter(text => text === INTERRUPT_MESSAGE)).have.length(1);
     const told = (await w.typedTo('boss')).filter(text => text.includes(TOLD));
