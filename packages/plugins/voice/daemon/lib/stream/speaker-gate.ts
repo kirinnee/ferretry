@@ -533,13 +533,12 @@ export class SpeakerGate {
     // The voiceprint is gone: the machine says to give it a sentence (the page shows it, and speaks it when the voice is the phone's).
     const relearn = applied && frame.answer === 'me';
     if (relearn) {
-      this.short.clear(); // a short turn held against the print just thrown away joins nothing said after
       this.tap.mark(this.current !== undefined, buffer.length); // the audio that has arrived is before the tap
       this.windows = disowned(this.windows); // the open turn's windows were labelled by that print: it is judged again by what follows the tap
       if (this.verdict?.turn === this.turn) this.verdict = { turn: this.turn, verdict: 'other' };
     }
     if (relearn && this.speaks) this.say(SPEAKER_RELEARN_SENTENCE);
-    return relearn; // true: learning again, so the stream drops its held short words too
+    return relearn; // true: learning again, so the stream drops its held short words too (`expireHold` keeps them for "That was me" and clears the evidence: they join nothing said after)
   }
 
   /** `snapshot` as the key of a snapshot: nothing for a stream whose page did not ask for it. */
