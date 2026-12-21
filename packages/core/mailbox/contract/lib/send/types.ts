@@ -241,6 +241,11 @@ export interface SendTerminal {
    * refuses a clipped drawing of it (`…`): the composer must be the whole text, re-wrapped at most.
    */
   submitComposer(id: SessionId, text: string, strict?: boolean, by?: SendSenderKind): Promise<ComposerSubmitOutcome>;
+  /**
+   * Whether this ferret's harness sends a message to a BUSY pane with a send-now chord (Claude Code), so a flurry to it is
+   * held a moment and goes as one turn. Absent: it does not. Reads only.
+   */
+  sendsNow?(id: SessionId): Promise<boolean>;
 }
 
 /** Where a send's fate is decided, told each time a transport finishes so it can look. */

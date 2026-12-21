@@ -24,6 +24,7 @@ export default {
       // routes; the private orchestration grants no caller standing and is not exported through LoginsApi.
       check: id => credentials.checkForLaunch(id),
       launchStore: id => credentials.launchStore(id),
+      accountIds: id => credentials.accountIds(id),
       startSignIn: id => harnessLogin.startForLaunch({ loginId: id as LoginId }),
       signInStatus: flowId => harnessLogin.status(flowId),
       credentialProblem: id => codexCredential.problem(id),

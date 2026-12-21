@@ -89,6 +89,7 @@ import type {
   ConversationStageSource,
   LaunchSpec,
   LoginCredentialAnswer,
+  LoginAccount,
   MachineCredentialAnswer,
   FerretWorkBranch,
   ManagedWorktreeSummary,
@@ -374,6 +375,11 @@ export interface FerretsPorts {
    * signed out. Unbound: none.
    */
   loginLaunchEnv?(login: string, harness: HarnessKey): Promise<Result<Readonly<Record<string, string>>, string>>;
+  /**
+   * The two account ids the named login signs the harness in as (`LoginKind.account`), asked at a resume only so a harness can
+   * make the conversation that account's own. `undefined` (or a throw) when they cannot be read. Unbound: none.
+   */
+  loginAccount?(login: string, harness: HarnessKey): Promise<LoginAccount | undefined>;
   /**
    * The login's sign-in FILE for `harness` (`LoginKind.credential` of the kind that holds it): a kernel-shared credential
    * the harness links into its home (`LaunchSpec.credential`), `none` when the login arrives as environment, or one
@@ -2302,6 +2308,11 @@ export class FerretsService
     if (!signedIn.ok) return failed('login_unavailable', signedIn.error);
     const credential = await launchCredentials(record, this.ports);
     if (!credential.ok) return failed('login_unavailable', credential.error);
+    // Only a resume can meet a conversation another account owns; a start has none, so nothing is read for it.
+    const account =
+      conversation === undefined || record.login === undefined
+        ? undefined
+        : await this.ports.loginAccount?.(record.login, record.harness).catch(() => undefined);
     const issued = issueToken(record.id, this.ports.now());
     if (!staged) {
       this.tokens.add(issued.entry);
@@ -2330,6 +2341,7 @@ export class FerretsService
       ...(record.login === undefined ? {} : { login: record.login }),
       // Set from the login or machine sign-in only, never by a launch part.
       ...credential.value,
+      ...(account === undefined ? {} : { account }),
       ...launchOptions(options ?? this.registry.detailsOf(record.id)?.options, launchFastOf(decidedFast, liveFast)),
       ...(mode === undefined ? {} : { mode }),
       ...(ownCompactAt === undefined ? {} : { compactAt: ownCompactAt }),
