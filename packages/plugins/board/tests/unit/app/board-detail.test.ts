@@ -5,7 +5,6 @@ import {
   activityText,
   askOrigin,
   askWords,
-  type HistoryContext,
   hasLinks,
   historyRows,
   isWebLink,
@@ -17,19 +16,15 @@ import {
   testSteps,
   written,
 } from '../../../app/lib/board-detail.ts';
-import { boardTask, laneSetFor } from './board-support.ts';
+import { boardTask } from './board-support.ts';
 
-const lanes = laneSetFor();
 const AT = '2026-07-01T10:00:00.000Z';
 
 describe('lane lookups', () => {
-  it('name the category and the lane, and fall back to the id', () => {
-    expect(laneCategoryOf(lanes, 'review')).toBe('review');
-    expect(laneCategoryOf(lanes, 'gone')).toBeNull();
-    expect(laneCategoryOf(null, 'review')).toBeNull();
-    expect(laneNameOf(lanes, 'review')).toBe(lanes.lanes.find(lane => lane.id === 'review')?.name ?? '');
-    expect(laneNameOf(lanes, 'gone')).toBe('gone');
-    expect(laneNameOf(null, 'gone')).toBe('gone');
+  it('name the category and the lane of a Work lane', () => {
+    expect(laneCategoryOf('doing')).toBe('active');
+    expect(laneCategoryOf('done')).toBe('closed');
+    expect(laneNameOf('doing')).toBe('Doing');
   });
 });
 
@@ -115,10 +110,7 @@ describe('linkLabel and isWebLink', () => {
 });
 
 describe('history', () => {
-  const context: HistoryContext = {
-    names: id => `ferret ${id}`,
-    laneName: id => id.toUpperCase(),
-  };
+  const context = (id: string): string => `ferret ${id}`;
   const ferret = { kind: 'ferret', ferret: 'abc' } as const;
   const event = (seq: number, type: string, extra: Record<string, unknown> = {}, actor: unknown = ferret) =>
     ({ seq, at: AT, actor, type, ...extra }) as unknown as TaskEvent;
@@ -131,7 +123,7 @@ describe('history', () => {
   it('lists the events newest first, naming each actor', () => {
     const rows = historyRows(
       [
-        event(1, 'created', { laneId: 'todo' }, { kind: 'owner' }),
+        event(1, 'created', { laneId: 'new' }, { kind: 'owner' }),
         event(3, 'note', { text: 'hi' }, { kind: 'daemon' }),
         event(2, 'note', { text: 'yo' }),
       ],
@@ -142,7 +134,7 @@ describe('history', () => {
       [2, 'ferret abc'],
       [1, 'You'],
     ]);
-    expect(rows[2]).toMatchObject({ text: 'opened it in TODO', detail: null, minor: false, type: 'created', at: AT });
+    expect(rows[2]).toMatchObject({ text: 'opened it in New', detail: null, minor: false, type: 'created', at: AT });
   });
 
   it('names a move on the admin token as the token, never as you', () => {
@@ -156,63 +148,10 @@ describe('history', () => {
     ]);
   });
 
-  it('names a reported trigger as by its reporter, never as Ferretry, with the token said for what it is', () => {
-    const moved = { from: 'a', to: 'b', backward: false, reason: 'deployed', auto: true, trigger: 'deploy.done' };
-    const daemon = { kind: 'daemon' };
-    const rows = historyRows(
-      [
-        event(2, 'moved', { ...moved, reportedBy: { kind: 'owner', via: 'admin-token' } }, daemon),
-        event(1, 'moved', { ...moved, reportedBy: ferret }, daemon),
-      ],
-      context,
-    );
-    expect(rows.map(row => [row.actor, row.actorNote, row.text, row.detail])).toEqual([
-      [
-        'Admin token',
-        'the owner at this machine, or a ferret without its own credential',
-        'reported deploy.done → moved A → B',
-        'deployed',
-      ],
-      ['ferret abc', null, 'reported deploy.done → moved A → B', 'deployed'],
-    ]);
-    expect(rowOf('moved', { ...moved, trigger: undefined, reportedBy: ferret }).text).toBe(
-      'reported a trigger → moved A → B',
-    );
-  });
-
   it('does not reorder the history it is given', () => {
     const given = [event(1, 'note', { text: 'a' }), event(2, 'note', { text: 'b' })];
     historyRows(given, context);
     expect(given.map(entry => entry.seq)).toEqual([1, 2]);
-  });
-
-  it('says each move in words', () => {
-    expect(rowOf('moved', { from: 'a', to: 'b', backward: false, reason: null })).toMatchObject({
-      text: 'moved A → B',
-      detail: null,
-    });
-    expect(rowOf('moved', { from: 'b', to: 'a', backward: true, reason: 'broke' })).toMatchObject({
-      text: 'moved back B → A',
-      detail: 'broke',
-    });
-    expect(rowOf('moved', { from: 'a', to: 'b', backward: false, reason: null, auto: true }).text).toBe(
-      'moved automatically A → B',
-    );
-    expect(
-      rowOf('reopened', {
-        from: 'a',
-        to: 'b',
-        reason: 'see the pictures',
-        attachments: [
-          { id: `att_${'a'.repeat(64)}`, filename: 'one.png', mime: 'image/png' },
-          { id: `att_${'b'.repeat(64)}`, filename: 'two.png', mime: 'image/png' },
-        ],
-      }),
-    ).toMatchObject({ text: 'reopened A → B with 2 images', detail: 'see the pictures' });
-    expect(rowOf('reopened', { from: 'a', to: 'b', reason: 'again' })).toMatchObject({
-      text: 'reopened A → B',
-      detail: 'again',
-    });
   });
 
   it('carries the words of notes, clarifications, blocks and drops as the detail', () => {
@@ -221,11 +160,6 @@ describe('history', () => {
     expect(rowOf('blocked', { reason: 'r' })).toMatchObject({ text: 'blocked', detail: 'r' });
     expect(rowOf('unblocked', { reason: 'r' })).toMatchObject({ text: 'unblocked', detail: 'r' });
     expect(rowOf('dropped', { reason: 'r' })).toMatchObject({ text: 'dropped it', detail: 'r' });
-    expect(rowOf('snoozed', { until: '2026-08-02T13:00:00.000Z' })).toMatchObject({
-      text: 'snoozed it until 2026-08-02T13:00:00.000Z',
-      minor: true,
-    });
-    expect(rowOf('snoozed', { until: null })).toMatchObject({ text: 'woke it from snooze' });
     expect(rowOf('refiled', { reason: 'r' })).toMatchObject({ text: 'moved it to another project', detail: 'r' });
   });
 

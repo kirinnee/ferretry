@@ -34,14 +34,22 @@ const MESSAGE_MENU_WORDS = {
   copy: 'Copy message',
 } as const;
 
-export function MessageMenu({ offsets, text }: { readonly offsets: readonly number[]; readonly text: string }) {
+export function MessageMenu({
+  offsets,
+  text,
+  sourceIdentity,
+}: {
+  readonly offsets: readonly number[];
+  readonly text: string;
+  readonly sourceIdentity?: string | undefined;
+}) {
   const place = useRowSlotPlace();
   const control = useForkControl();
   const modality = useInputModality();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   // The row's offsets as they were when it was clicked, so a chat that redraws under the open form does not re-read it.
-  const [opened, setOpened] = useState<readonly number[] | null>(null);
+  const [opened, setOpened] = useState<{ readonly at: readonly number[]; readonly identity?: string } | null>(null);
   const canFork = control.shown && offsets.length > 0;
   const copyable = text.trim() !== '';
 
@@ -86,7 +94,8 @@ export function MessageMenu({ offsets, text }: { readonly offsets: readonly numb
               icon: <GitFork aria-hidden="true" size={14} />,
               disabled: !control.enabled,
               ...(control.enabled || control.note === undefined ? {} : { hint: control.note }),
-              onSelect: () => setOpened(offsets),
+              onSelect: () =>
+                setOpened({ at: offsets, ...(sourceIdentity === undefined ? {} : { identity: sourceIdentity }) }),
             },
           ]
         : []),
@@ -104,7 +113,7 @@ export function MessageMenu({ offsets, text }: { readonly offsets: readonly numb
           ]
         : []),
     ],
-    [canFork, control.enabled, control.note, copyable, offsets, text],
+    [canFork, control.enabled, control.note, copyable, offsets, text, sourceIdentity],
   );
 
   if (place === null || items.length === 0) return null;
@@ -135,7 +144,14 @@ export function MessageMenu({ offsets, text }: { readonly offsets: readonly numb
         touch={modality.touchAffected}
         triggerRef={trigger}
       />
-      {opened === null ? null : <LazyForkDialog at={opened} ferret={place.ferret} onClose={() => setOpened(null)} />}
+      {opened === null ? null : (
+        <LazyForkDialog
+          at={opened.at}
+          identity={opened.identity}
+          ferret={place.ferret}
+          onClose={() => setOpened(null)}
+        />
+      )}
     </>
   );
 }

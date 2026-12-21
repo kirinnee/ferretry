@@ -1,3 +1,4 @@
+import { withGuardedRestart } from './sweep-harness.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { MAX_AGENDA_DETAIL_LENGTH } from '../../daemon/lib/protocol.ts';
@@ -8,7 +9,6 @@ import {
   type WardenBoardRead,
   type WardenFocusTask,
 } from '../../daemon/lib/index.ts';
-import { lanes, PROJECT } from '../support/board.ts';
 import { boardOf, taskView, orphanView } from './board-fixtures.ts';
 import { enabled, harness, type JevScript, journalTypes, NOW, no, session, triageable } from './sweep-harness.ts';
 
@@ -92,7 +92,7 @@ describe('an orphaned card', () => {
 
     // Assert
     should(listed?.subject).equal('A task has nobody working on it');
-    should(listed?.context).containEql('&F1 Board store is waiting in Implement');
+    should(listed?.context).containEql('&F1 Board store is waiting in Doing');
     should(subject.orphanItem.current).be.undefined();
     should(subject.orphanItem.writes).equal(2);
     should(subject.state()).not.have.property('orphans');
@@ -489,7 +489,7 @@ describe('the orphaned cards item the Agenda refuses', () => {
 });
 
 describe('a ferret the Warden starts again', () => {
-  const task: WardenFocusTask = { task: taskView({ title: 'Ship the thing' }), laneSet: lanes(PROJECT) };
+  const task: WardenFocusTask = { task: taskView({ title: 'Ship the thing' }) };
   /**
    * Jev's answers that walk the tree to the act: a ferret parked on its quota did not finish on purpose
    * (resume); a running one, silent, waits on nothing real (restart).
@@ -542,6 +542,7 @@ describe('a ferret the Warden starts again', () => {
       board: boardPort(boardOf(), { s1: task }),
     });
 
+    withGuardedRestart(subject);
     // Act
     await subject.service.run({ force: false });
 

@@ -141,10 +141,10 @@ async function gates(stage: string): Promise<void> {
     const second = await timed(() => store.lanePage(ref, { limit: PAGE, after }));
     judge(`${stage} lane page ${name} (second page) p90`, second.samples);
   }
-  const steps = await store.lanePage({ project: PROJECT, ...lane('todo'), visibility: 'private' }, { limit: PAGE });
+  const steps = await store.lanePage({ project: PROJECT, ...lane('new'), visibility: 'private' }, { limit: PAGE });
   expect(steps.cards.length).toBeGreaterThan(0);
   const privateLane = await timed(() =>
-    store.lanePage({ project: PROJECT, ...lane('todo'), visibility: 'private' }, { limit: PAGE }),
+    store.lanePage({ project: PROJECT, ...lane('new'), visibility: 'private' }, { limit: PAGE }),
   );
   judge(`${stage} private lane page p90`, privateLane.samples);
 

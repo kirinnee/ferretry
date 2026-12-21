@@ -66,6 +66,10 @@ export function TranscriptImages({ images, initialLimit, className }: Transcript
     [images, sessionId],
   );
   if (source === null || stored.length === 0) return null;
+  if (images.some(({ marker }) => marker.handle.identity === undefined))
+    return (
+      <p className="px-3 py-1 text-meta text-muted">This picture has no proved source file in this conversation.</p>
+    );
   // The record that carries a picture holds its bytes, so its length is the best size the transcript can say.
   const bytes = images.reduce((sum, { marker }) => sum + marker.handle.recordLength, 0);
   return (

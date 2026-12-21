@@ -42,12 +42,25 @@ describe('the restart contract', () => {
         name: 'status',
         schema: restart.RestartStatusSchema,
         value: {
-          outdated: [{ id: 'ses-2', name: 'Fern', sections: ['notify', 'pack'] }],
+          outdated: [
+            {
+              id: 'ses-2',
+              name: 'Fern',
+              reasons: [
+                { kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' },
+                { kind: 'model', words: 'model changed to sonnet' },
+              ],
+            },
+          ],
           queued: [{ id: 'ses-2', since: AT, reason: 'mid-turn', onlyIfOutdated: false }],
         },
       },
       { name: 'cancel', schema: restart.RestartCancelResultSchema, value: { cancelled: 2 } },
-      { name: 'outdated on a view', schema: SessionOutdatedSchema, value: { sections: ['settings'] } },
+      {
+        name: 'outdated on a view',
+        schema: SessionOutdatedSchema,
+        value: { reasons: [{ kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }] },
+      },
     ];
     assertRoundTrips(cases);
     assertCoversEverySchema(
@@ -69,12 +82,21 @@ describe('the restart contract', () => {
       { name: 'unknown field', schema: restart.RestartRequestSchema, value: { scope: 'all', force: true } },
       { name: 'unknown scope', schema: restart.RestartRequestSchema, value: { scope: 'everything' } },
       { name: 'unknown when', schema: restart.RestartRequestSchema, value: { scope: 'all', when: 'later' } },
-      { name: 'empty outdated sections', schema: SessionOutdatedSchema, value: { sections: [] } },
-      { name: 'an unknown section', schema: SessionOutdatedSchema, value: { sections: ['telepathy'] } },
+      { name: 'empty outdated reasons', schema: SessionOutdatedSchema, value: { reasons: [] } },
+      {
+        name: 'an unknown reason kind',
+        schema: SessionOutdatedSchema,
+        value: { reasons: [{ kind: 'telepathy', words: 'x' }] },
+      },
+      { name: 'instruction sections are no reason', schema: SessionOutdatedSchema, value: { sections: ['tools'] } },
     ]);
   });
 
   it('should keep the view free of the field unless the ferret is outdated', () => {
-    should(SessionOutdatedSchema.safeParse({ sections: ['tools'] }).success).be.true();
+    should(
+      SessionOutdatedSchema.safeParse({
+        reasons: [{ kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }],
+      }).success,
+    ).be.true();
   });
 });

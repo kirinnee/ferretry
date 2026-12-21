@@ -14,7 +14,7 @@ afterEach(async () => {
   mounted = undefined;
 });
 
-const OUTDATED = { sections: ['pack', 'agenda'] };
+const OUTDATED = { reasons: [{ kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }] };
 
 const show = async (overrides: Partial<InfoOverviewProps> = {}): Promise<HTMLElement> => {
   mounted = await mount(
@@ -36,11 +36,9 @@ const restartRow = (root: HTMLElement): HTMLElement | null =>
   about(root).querySelector<HTMLElement>('[data-info-row="Restart"]');
 
 describe('S-0320 Info › Overview marks an outdated ferret beside Restart', () => {
-  it('S-0320 an outdated ferret shows the mark, with its sections in the label, next to the Restart button', async () => {
+  it('S-0320 an outdated ferret shows the mark, with the reason in the label, next to the Restart button', async () => {
     const root = await show({ about: { onRestart: async () => true } });
-    expect(mark(root)?.getAttribute('aria-label')).toBe(
-      'Outdated — restart to load new instructions (Pack mode and agenda)',
-    );
+    expect(mark(root)?.getAttribute('aria-label')).toBe('Needs a restart: Claude Code was upgraded (2.1.4 → 2.1.9)');
     const row = must(restartRow(root), 'the Restart row');
     expect(row.querySelector('[data-info-restart]')).not.toBeNull();
     expect(row.contains(mark(root))).toBe(true);

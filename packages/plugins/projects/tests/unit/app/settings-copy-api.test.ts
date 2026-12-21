@@ -19,6 +19,7 @@ const WRITE = 'PUT /v1/config/file';
 const PROPOSAL: SettingsProposal = {
   from: 'laptop',
   receivedAt: '2026-12-18T10:00:00.000Z' as SettingsProposal['receivedAt'],
+  revision: '11111111-1111-4111-8111-111111111111',
   files: [
     { collection: 'projects', text: 'consent:\n  merge: always\n' },
     { collection: 'loop-projects', text: 'review:\n  rounds: 2\n' },
@@ -80,9 +81,16 @@ describe('the held proposal', () => {
     expect(await readProposal(scripted({ [GET]: { proposal: PROPOSAL } }), ID)).toEqual(PROPOSAL);
     expect(await readProposal(scripted({ [GET]: { proposal: null } }), ID)).toBeNull();
     const calls: Call[] = [];
-    await clearProposal(scripted({ 'DELETE /v1/projects/:id/settings-proposal': { proposal: null } }, calls), ID);
-    expect(calls.map(call => [call.route, call.params])).toEqual([
-      ['DELETE /v1/projects/:id/settings-proposal', { id: ID }],
+    expect(
+      await clearProposal(
+        scripted({ 'DELETE /v1/projects/:id/settings-proposal': { proposal: null } }, calls),
+        ID,
+        PROPOSAL.revision,
+      ),
+    ).toBeNull();
+    // It names the revision that was reviewed, which is what the daemon matches before it drops anything.
+    expect(calls.map(call => [call.route, call.params, call.query])).toEqual([
+      ['DELETE /v1/projects/:id/settings-proposal', { id: ID }, { revision: PROPOSAL.revision }],
     ]);
   });
 

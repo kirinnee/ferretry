@@ -16,7 +16,6 @@ export const assembleTopics = (input: {
   readonly asks: Pick<AsksApiV2, 'find' | 'readTopic' | 'readAgenda'>;
   readonly db: Pick<BoardDb, 'read'>;
   readonly store: TopicsDeps['store'];
-  readonly lanes: TopicsDeps['lanes'];
   readonly names: TopicsDeps['names'];
   readonly changed: (event: BoardChangedEvent) => void;
   readonly clock: TopicsDeps['clock'];
@@ -27,7 +26,6 @@ export const assembleTopics = (input: {
     asks: new AsksTopics(input.asks),
     rows: new TopicTreeRows(input.db),
     store: input.store,
-    lanes: input.lanes,
     names: input.names,
     changed: input.changed,
     clock: input.clock,

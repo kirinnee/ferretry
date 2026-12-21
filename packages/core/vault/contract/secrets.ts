@@ -80,6 +80,17 @@ export const optionalSecretReference = (name: SecretName): string => `\${secret?
 /** A scoped value masks as its plain name: a mask never says which project or ferret a value belonged to. */
 export const secretMask = (name: SecretName): string => `[redacted:${parseScopedKey(name)?.name ?? name}]`;
 
+/**
+ * What every masker of this machine writes in place of a value, as the start of the marker: a saved secret `[redacted:NAME]`, a
+ * minted or mixed one `[redacted]`, a typed input `[redacted:input LABEL]`, a secure copy `[sealed:NAME]`, a cut output `…[cut]`
+ * and a typed value on a line `[hidden: …]`. A reader that must not act on text a mask touched looks for these, and for nothing of
+ * its own: a new marker is added HERE.
+ */
+export const MASK_MARKERS: readonly string[] = ['[redacted', '[sealed:', '…[cut]', '[hidden:'];
+
+/** Whether a text holds any marker of {@link MASK_MARKERS}: a value was hidden in it. */
+export const holdsMaskMarker = (text: string): boolean => MASK_MARKERS.some(marker => text.includes(marker));
+
 // ─── use ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const MAX_SECRET_USE_ARGV = 64;

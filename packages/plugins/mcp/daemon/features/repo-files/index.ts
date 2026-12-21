@@ -34,7 +34,9 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
   const subjects: RepoFilesDeps['ferrets'] = {
     get: async id => {
       const ferret = await ferrets.get(id as FerretId);
-      return ferret === undefined ? undefined : { id: ferret.id, harness: ferret.harness, folder: ferret.folder };
+      return ferret?.folder === undefined
+        ? undefined
+        : { id: ferret.id, harness: ferret.harness, folder: ferret.folder };
     },
     resume: async id =>
       (await ferrets.resume(id as FerretId, undefined, { origin: { kind: 'person' }, automatic: true })).ok,

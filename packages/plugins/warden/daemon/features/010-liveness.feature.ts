@@ -16,6 +16,7 @@ function register({
   ladderHeld,
   boundedHold,
   currentConfig,
+  launchKey,
   late,
 }: Pick<
   WardenContext,
@@ -28,6 +29,7 @@ function register({
   | 'ladderHeld'
   | 'boundedHold'
   | 'currentConfig'
+  | 'launchKey'
 > & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service'> }) {
   // ── the liveness monitor: what the Warden SEES of each working ferret between sweeps (today's) ────────────────────
   // Each tick takes Terminals' look at the ferret's own pane (masked screen, process tree) and Conversation's digest of
@@ -51,7 +53,10 @@ function register({
   };
   const liveness = new WardenLivenessMonitor(
     {
-      targets: async () => livenessTargets(await fleetNow()),
+      targets: async () =>
+        await Promise.all(
+          livenessTargets(await fleetNow()).map(async target => ({ ...target, launch: await launchKey(target.id) })),
+        ),
       sample: takeSample,
       // A nudge Mailbox only queued has landed when its send says `delivered`; anything else is not a receipt.
       receipt: async (ferret, sendId) =>

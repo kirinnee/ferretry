@@ -3,6 +3,7 @@ import {
   type AskRow,
   type AsksApiV2,
   ASK_STATES,
+  type HarnessPromptKind,
   type AskId,
   type RaiseInput,
   NOTICE_BUZZ_URGENCY,
@@ -24,6 +25,15 @@ import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
+
+/** The reason the Warden closes a notice with: one that closed any other way was the owner's own decision. */
+const WARDEN_CLOSE_REASON = 'source-gone';
+
+/** A Warden dialog notice's raise key: `f.<ferret>.warden-dialog:<dialog id>`. */
+const DIALOG_NOTICE_KEY = /^f\.([A-Za-z0-9_-]+)\.warden-dialog:(.+)$/u;
+
+/** The plugin id Asks records as the raiser of Conversation's prompt asks. */
+const CONVERSATION_RAISER = 'conversation';
 
 const ONE_LINE = /[\r\n]+/gu;
 
@@ -133,7 +143,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
 
   private async close(rows: readonly AskRow[]): Promise<void> {
     for (const ask of rows)
-      await this.asks.close(ask.id, { reason: 'source-gone' }, { requestId: requestIdOf('close', ask.id) });
+      await this.asks.close(ask.id, { reason: WARDEN_CLOSE_REASON }, { requestId: requestIdOf('close', ask.id) });
   }
 
   /** A notice buzzes the phone exactly when it says `ping`: Asks reads the buzz off the urgency, Access buzzes once per ask. */
@@ -396,6 +406,59 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         await listed.forget(ref);
       },
     };
+  }
+
+  /**
+   * Whether CONVERSATION's own ask for THIS prompt (`promptId`: the dialog's or the permission request's own id, a card of `kind`)
+   * is OPEN: then the owner already has the one Inbox item for the wait. Which asks are a harness wait's, which card and which prompt
+   * is Asks' one rule, on the row (`harnessPrompt`, `harnessPromptKind`, `harnessPromptId`); the search lists only OPEN asks, and the
+   * Warden's own notice for the same dialog carries the same flags, so the raiser is read as well. An ask that names another prompt
+   * (or none) is not it. `false` is a definite "no ask"; anything unreadable THROWS, so a caller never takes a failed read for an answer.
+   */
+  async conversationAskOpen(sessionId: string, kind: HarnessPromptKind, promptId: string): Promise<boolean> {
+    return (await this.openOn(sessionId)).some(
+      ask => ask.raiser === CONVERSATION_RAISER && ask.harnessPromptKind === kind && ask.harnessPromptId === promptId,
+    );
+  }
+
+  /**
+   * What the latest notice under `sourceRef` on a ferret's board is: `open`; `dismissed` (closed by anyone but the Warden: the owner's
+   * own decision); or `none` (never raised, or closed by the Warden itself, whose close reason is `source-gone`). THROWS when unreadable.
+   */
+  async noticeStanding(sessionId: string, sourceRef: string): Promise<'open' | 'dismissed' | 'none'> {
+    const {
+      rows: [latest],
+    } = await this.asks.find({ key: this.entries.entryOf(sourceRef, sessionId), state: [...ASK_STATES], limit: 1 });
+    if (latest === undefined) return 'none';
+    if (latest.state === 'open') return 'open';
+    const full = await this.asks.show(latest.id);
+    if (full === undefined) throw new Error('a notice could not be read back');
+    return full.closeReason === WARDEN_CLOSE_REASON ? 'none' : 'dismissed';
+  }
+
+  /**
+   * Every OPEN Warden dialog notice on the machine (key `f.<ferret>.warden-dialog:<dialog id>`), read from Asks by the key prefix and
+   * never from memory. The row's `harnessPrompt` flag (Asks' one rule) picks those out of the Warden's per-ferret notices, so only they
+   * are read back. THROWS when it cannot be read.
+   */
+  async openDialogNotices(): Promise<readonly { readonly sessionId: string; readonly dialogId: string }[]> {
+    const rows = (await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse('f.'), state: ['open'] })).filter(
+      row => row.harnessPrompt !== undefined,
+    );
+    const found: { sessionId: string; dialogId: string }[] = [];
+    for (const row of rows) {
+      const full = await this.asks.show(row.id);
+      if (full === undefined) throw new Error('an open notice could not be read back');
+      const parsed = DIALOG_NOTICE_KEY.exec(full.raiseKey ?? '');
+      if (parsed?.[1] !== undefined && parsed[2] !== undefined)
+        found.push({ sessionId: parsed[1], dialogId: parsed[2] });
+    }
+    return found;
+  }
+
+  /** Closes the notice standing under `sourceRef` on a ferret's board (none standing is fine). Unlike {@link resolveSource} it THROWS when it cannot. */
+  async closeNotice(sessionId: string, sourceRef: string): Promise<void> {
+    await this.close(await this.openByKey(this.entries.entryOf(sourceRef, sessionId)));
   }
 
   async resolveSource(sessionId: string, source: AgendaSource, sourceRef: string, _note: string): Promise<boolean> {

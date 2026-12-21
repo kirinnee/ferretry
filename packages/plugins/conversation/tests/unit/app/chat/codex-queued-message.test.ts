@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { renderTranscript } from '../../../../daemon/reader/lib/reads.ts';
 import type { TranscriptEvent } from '../../../../daemon/reader/lib/transcript/types.ts';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
-import { CODEX_QUEUED_EVENTS, CODEX_QUEUED_LOG, OWNER_BODY, TORREY_BODY } from '../../../support/codex-queued-log.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import {
+  CODEX_QUEUED_EVENTS,
+  CODEX_QUEUED_LOG,
+  CODEX_QUEUED_ROWS,
+  OWNER_BODY,
+  TORREY_BODY,
+} from '../../../support/codex-queued-log.ts';
 
 /**
  * codex-protocol-send: a message handed to Codex through `codex queue` is an ordinary user turn in the rollout, so the
@@ -14,7 +20,7 @@ describe('a Codex-queued message in the chat', () => {
     expect(renderTranscript(CODEX_QUEUED_EVENTS as readonly TranscriptEvent[])).toBe(CODEX_QUEUED_LOG);
   });
 
-  const entries = transcriptEntriesFromLog(CODEX_QUEUED_LOG, Date.parse('2026-11-16T10:05:00.000Z'));
+  const entries = conversationEntries(CODEX_QUEUED_ROWS);
 
   test('an agent send is a normal user row attributed to the ferret, its banner taken off', () => {
     const row = entries[0];

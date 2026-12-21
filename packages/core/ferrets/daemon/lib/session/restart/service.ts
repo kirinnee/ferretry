@@ -17,7 +17,7 @@
  * child made every tick read, parse and project all ~500 sessions on the box and stalled its loop.
  */
 
-import type { LaunchInstructionSectionId } from '../../protocol/session.ts';
+import type { OutdatedReason } from '../../../../contract/index.ts';
 import {
   AGENT_ORIGIN,
   type LaunchOrigin,
@@ -82,8 +82,8 @@ export interface RestartPorts {
   subjects(): Promise<readonly RestartSubject[]>;
   /** One ferret, or `undefined` when it is gone: all the drain ever reads. */
   subject(id: string): Promise<RestartSubject | undefined>;
-  /** The sections a launch now would change for this ferret, read fresh — empty when it is current. */
-  outdated(id: string): Promise<readonly LaunchInstructionSectionId[]>;
+  /** Why this ferret truly needs a restart (a harness upgrade, a launch setting the person changed), read fresh — empty when it does not. */
+  outdated(id: string): Promise<readonly OutdatedReason[]>;
   /**
    * The same-login resume move, without force. Throws {@link RestartBusy} when the inventory refuses, and
    * {@link RestartBlocked} when the runtime cannot start (checked before the old harness is stopped, which it then is not).
@@ -157,8 +157,8 @@ export class RestartService {
     const subjects = await this.ports.subjects();
     const outdated: RestartStatus['outdated'][number][] = [];
     for (const subject of subjects.filter(candidate => candidate.running)) {
-      const sections = await this.ports.outdated(subject.id).catch(() => []);
-      if (sections.length > 0) outdated.push({ id: subject.id, ...named(subject), sections: [...sections] });
+      const reasons = await this.ports.outdated(subject.id).catch(() => []);
+      if (reasons.length > 0) outdated.push({ id: subject.id, ...named(subject), reasons: [...reasons] });
     }
     return { outdated, queued: [...(await this.#entries())] };
   }

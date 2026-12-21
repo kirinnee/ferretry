@@ -55,7 +55,7 @@ describe('an archived project’s board', () => {
     // Arrange
     let archived = true;
     const ports = world({
-      store: new MemoryBoardStore([boardTask({ laneId: 'implement' })]),
+      store: new MemoryBoardStore([boardTask({ laneId: 'doing' })]),
       archived: async id => (archived && id === OTHER_PROJECT ? 'old-site' : undefined),
     });
     const service = new BoardService(ports);
@@ -69,27 +69,10 @@ describe('an archived project’s board', () => {
     should(ports.store.cards.get('F1')?.projectId).equal(OTHER_PROJECT);
   });
 
-  it('leaves an ended helper open until unarchive', async () => {
-    // Arrange
-    let archived = true;
-    const task = boardTask({ id: 'F2', parent: { id: 'F1' }, owner: 'lead', assignee: 'child', laneId: 'implement' });
-    const ports = world({
-      store: new MemoryBoardStore([task]),
-      archived: async () => (archived ? 'old-site' : undefined),
-    });
-    const service = new BoardService(ports);
-    // Act / Assert
-    await should(service.closeEndedHelper('F2', 'ended')).be.rejectedWith(/is archived.*Unarchive/u);
-    should(ports.store.writes).be.empty();
-    should(ports.store.cards.get('F2')).equal(task);
-    archived = false;
-    should(await service.closeEndedHelper('F2', 'ended')).be.true();
-  });
-
   it('leaves an ended ferret’s card with it until unarchive', async () => {
     // Arrange
     let archived = true;
-    const task = boardTask({ owner: 'lead', assignee: 'child', laneId: 'implement' });
+    const task = boardTask({ owner: 'lead', assignee: 'child', laneId: 'doing' });
     const ports = world({
       store: new MemoryBoardStore([task]),
       archived: async () => (archived ? 'old-site' : undefined),
@@ -107,32 +90,18 @@ describe('an archived project’s board', () => {
     should(ports.store.cards.get('F1')?.assignee).equal('lead');
   });
 
-  it('leaves a nothing-to-try close and lane relocation unwritten', async () => {
-    // Arrange
-    const task = boardTask({ laneId: 'tested', howToTest: 'Nothing to try: docs only' });
-    const ports = world({ store: new MemoryBoardStore([task]), archived: archivedOnly('old-site') });
-    const service = new BoardService(ports);
-    // Act / Assert
-    await should(
-      service.closeWhereNothingToTry('F1', { laneId: 'tested', entry: 0 }, 'Nothing to try: docs only'),
-    ).be.rejectedWith(/is archived.*Unarchive/u);
-    await should(service.relocate(PROJECT, { tested: 'closed' }, undefined, owner)).be.rejectedWith(
-      /is archived.*Unarchive/u,
-    );
-    should(ports.store.writes).be.empty();
-  });
   it('refuses a change to one of its tasks, leaves the task where it was, and says how to undo it', async () => {
-    const store = new MemoryBoardStore([boardTask({ laneId: 'implement' })]);
+    const store = new MemoryBoardStore([boardTask({ laneId: 'doing' })]);
     const service = new BoardService(world({ store, archived: archivedOnly('old-site') }));
 
-    await service.act('F1', { action: 'move', to: 'review', reason: 'ready' }, owner).then(
+    await service.act('F1', { action: 'note', text: 'ready' }, owner).then(
       () => should.fail(undefined, undefined, 'an archived board was written'),
       (error: unknown) =>
         should(error)
           .be.instanceOf(BoardError)
           .and.match({ code: 'forbidden', message: /old-site is archived.*read-only.*Unarchive/u }),
     );
-    should(store.cards.get('F1')?.laneId).equal('implement');
+    should(store.cards.get('F1')?.history.some(event => event.type === 'note')).be.false();
   });
 
   it('refuses a new task on it, and still lets the task be read', async () => {
@@ -158,25 +127,25 @@ describe('an archived project’s board', () => {
   });
 
   it('writes normally once the project is not archived, and where no check is wired', async () => {
-    const lifted = new MemoryBoardStore([boardTask({ laneId: 'implement' })]);
+    const lifted = new MemoryBoardStore([boardTask({ laneId: 'doing' })]);
     await new BoardService(world({ store: lifted, archived: async () => undefined })).act(
       'F1',
-      { action: 'move', to: 'review', reason: 'ready' },
+      { action: 'note', text: 'ready' },
       owner,
     );
-    should(lifted.cards.get('F1')?.laneId).equal('review');
-    const bare = new MemoryBoardStore([boardTask({ laneId: 'implement' })]);
-    await new BoardService(world({ store: bare })).act('F1', { action: 'move', to: 'review', reason: 'ready' }, owner);
-    should(bare.cards.get('F1')?.laneId).equal('review');
+    should(lifted.cards.get('F1')?.history.at(-1)?.type).equal('note');
+    const bare = new MemoryBoardStore([boardTask({ laneId: 'doing' })]);
+    await new BoardService(world({ store: bare })).act('F1', { action: 'note', text: 'ready' }, owner);
+    should(bare.cards.get('F1')?.history.at(-1)?.type).equal('note');
   });
 
   it('leaves a task on another board alone', async () => {
-    const store = new MemoryBoardStore([boardTask({ laneId: 'implement' })]);
+    const store = new MemoryBoardStore([boardTask({ laneId: 'doing' })]);
     const service = new BoardService(
       world({ store, archived: async projectId => (projectId === 'elsewhere' ? 'x' : undefined) }),
     );
-    await service.act('F1', { action: 'move', to: 'review', reason: 'ready' }, owner);
-    should(store.cards.get('F1')?.laneId).equal('review');
+    await service.act('F1', { action: 'note', text: 'ready' }, owner);
+    should(store.cards.get('F1')?.history.at(-1)?.type).equal('note');
   });
 });
 
@@ -201,24 +170,13 @@ describe('an archived project’s board, every other write', () => {
   it('refuses a ferret’s done, and leaves the card and its history as they were', async () => {
     const focus = new FakeFocus();
     focus.focused.set('lead', { id: 'F1' });
-    const ports = world({ store: new MemoryBoardStore([boardTask({ laneId: 'implement' })]), focus, archived });
+    const ports = world({ store: new MemoryBoardStore([boardTask({ laneId: 'doing' })]), focus, archived });
     should(await refused(async () => await new BoardService(ports).signalDone('lead', 'built'))).match({
       code: 'forbidden',
       message: READ_ONLY,
     });
-    should(ports.store.cards.get('F1')?.laneId).equal('implement');
+    should(ports.store.cards.get('F1')?.laneId).equal('doing');
     should(ports.store.writes).be.empty();
-  });
-
-  it('refuses a start trigger and a skip, and records neither', async () => {
-    const ports = world({ store: new MemoryBoardStore([boardTask({ laneId: 'backlog' })]), archived });
-    const service = new BoardService(ports);
-    should(await refused(async () => await service.trigger('F1', 'work.started'))).match({ message: READ_ONLY });
-    should(
-      await refused(async () => await service.skip({ reason: 'chit-chat' }, { kind: 'ferret', ferret: 'lead' })),
-    ).match({ message: READ_ONLY });
-    should(ports.store.writes).be.empty();
-    should(await ports.focus.skipOf('lead')).be.null();
   });
 
   it('refuses a spawn, a hand-over and the owner’s start, and writes nothing', async () => {
@@ -249,48 +207,14 @@ describe('an archived project’s board, every other write', () => {
 
   it('leaves a Work task’s PR update for the unarchive (the typed skip), and writes nothing', async () => {
     // Arrange
-    const task = workTask({}, { laneId: 'review' });
+    const task = workTask({}, { laneId: 'built' });
     const ports = world({ store: new MemoryBoardStore([task]), archived });
-    const update = { link: [], observed: [], releases: [], runningVersion: null };
+    const update = { link: [], observed: [], releases: [] };
     // Act
     const outcome = await new BoardService(ports).recordPullRequests('F1', update);
     // Assert
     should(outcome).deepEqual({ task: null, nudges: [] });
     should(ports.store.writes).be.empty();
     should(ports.store.cards.get('F1')).equal(task);
-  });
-
-  it('still records a merged PR the GitHub watcher saw, and moves the card forward', async () => {
-    const url = 'https://github.com/kirinnee/ferretry/pull/940';
-    const sha = 'a'.repeat(40);
-    const pr = {
-      url,
-      number: 940,
-      repo: 'kirinnee/ferretry',
-      state: 'open',
-      draft: false,
-      checks: 'passing',
-      mergedAt: null,
-      mergeSha: null,
-      releasedIn: null,
-      polledAt: null,
-    };
-    const task = boardTask({
-      laneId: 'review',
-      workflow: 'quick',
-      links: { prs: [pr], branch: null, commits: [], docs: [] },
-    } as never);
-    const ports = world({ store: new MemoryBoardStore([task]), archived });
-    const outcome = await new BoardService(ports).recordPullRequests('F1', {
-      link: [],
-      observed: [
-        { url, state: 'merged', draft: false, checks: 'passing', mergedAt: '2026-10-30T09:00:00Z', mergeSha: sha },
-      ],
-      releases: [],
-      runningVersion: null,
-    });
-    should(outcome.task?.links.prs[0]?.state).equal('merged');
-    should(ports.store.writes).have.length(1);
-    should(ports.store.cards.get('F1')?.laneId).not.equal('review');
   });
 });

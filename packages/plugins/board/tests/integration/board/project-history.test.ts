@@ -29,17 +29,17 @@ const open = async (): Promise<BoardDbRig> => {
 
 const lead = ferretActor('lead');
 const T = (minute: number) => `2026-12-19T10:${String(minute).padStart(2, '0')}:00.000Z`;
-const created = (seq: number, at: string) => ({ seq, at, actor: lead, type: 'created' as const, laneId: 'todo' });
+const created = (seq: number, at: string) => ({ seq, at, actor: lead, type: 'created' as const, laneId: 'new' });
 const note = (seq: number, at: string) => ({ seq, at, actor: lead, type: 'note' as const, text: `note ${seq}` });
 const moved = (seq: number, at: string) => ({
   seq,
   at,
   actor: lead,
-  type: 'moved' as const,
-  from: 'todo',
-  to: 'doing',
-  backward: false,
+  type: 'staged' as const,
+  from: 'triage',
+  to: 'work',
   reason: null,
+  lane: 'doing',
 });
 
 interface Put {
@@ -104,7 +104,7 @@ describe('the project-wide history on the real store', () => {
       `F1#1@${T(1)}`,
     ]);
     should(page?.entries[0]?.title).equal('title of F1');
-    should(page?.entries[0]?.event.type).equal('moved');
+    should(page?.entries[0]?.event.type).equal('staged');
     should(page?.next).equal(null);
   });
 
@@ -128,7 +128,7 @@ describe('the project-wide history on the real store', () => {
         history: [
           created(1, T(1)),
           moved(2, T(30)),
-          { ...moved(3, T(31)), from: 'doing', to: 'todo', backward: true, reason: 'again' },
+          { ...moved(3, T(31)), from: 'work', to: 'spec', reason: 'again', lane: 'spec' },
         ],
       });
     const everything = flat(await pagesOf(rig, {}, 50));

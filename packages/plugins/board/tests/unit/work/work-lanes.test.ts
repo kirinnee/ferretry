@@ -3,7 +3,6 @@ import {
   CardStageSchema,
   LANE_CATEGORIES,
   WORK_LANES,
-  workLaneOfOldLane,
   workBadges,
   workLaneCategory,
   workLaneOf,
@@ -66,10 +65,6 @@ describe('workLaneOf', () => {
 });
 
 describe('workLaneOfTask', () => {
-  test('a task with no work block has no Work lane of its own', () => {
-    expect(workLaneOfTask({ assignee: 'helper' })).toBeUndefined();
-  });
-
   test('an assignee means running: work is Doing, no assignee is Ready', () => {
     expect(workLaneOfTask({ work: workBlock(), assignee: 'helper' })).toBe('doing');
     expect(workLaneOfTask({ work: workBlock(), assignee: null })).toBe('ready');
@@ -94,34 +89,6 @@ describe('endedUnbuilt', () => {
     ['work', false],
   ] as const)('stage %s: %p', (stage, ended) => {
     expect(endedUnbuilt({ work: workBlock({ stage }) })).toBe(ended);
-  });
-
-  test('a task with no block never ended unbuilt', () => {
-    expect(endedUnbuilt({})).toBe(false);
-  });
-});
-
-describe('workLaneOfOldLane', () => {
-  const table = [
-    ['backlog', 'new'],
-    ['active', 'doing'],
-    ['review', 'doing'],
-    ['shipped', 'built'],
-    ['verify', 'proving'],
-    ['closed', 'done'],
-    [undefined, 'new'],
-  ] as const;
-
-  test.each(table)('category %p reads as %s', (category, lane) => {
-    expect(workLaneOfOldLane(category, { parked: false, dropped: false })).toBe(lane);
-  });
-
-  test('a held snooze is Parked, whatever the category', () => {
-    expect(workLaneOfOldLane('active', { parked: true, dropped: false })).toBe('parked');
-  });
-
-  test('a dropped task is Done, even when it was also snoozed', () => {
-    expect(workLaneOfOldLane('backlog', { parked: true, dropped: true })).toBe('done');
   });
 });
 
@@ -232,7 +199,6 @@ describe('the spec version a PR covers', () => {
   test('a PR is linked under the version that stands, and under none when the task has no spec', () => {
     expect(linkedUnder(stored(3))).toEqual({ specVersion: 3 });
     expect(linkedUnder(workBlock())).toEqual({});
-    expect(linkedUnder(undefined)).toEqual({});
   });
   test('it covers only that version: a link made before versions were kept reads as version 1', () => {
     expect(prCoversSpec({ specVersion: 2 }, stored(2))).toBe(true);
@@ -241,6 +207,5 @@ describe('the spec version a PR covers', () => {
     expect(prCoversSpec({}, stored(2))).toBe(false);
     // A task with no spec has no version to cover.
     expect(prCoversSpec({ specVersion: 5 }, workBlock())).toBe(true);
-    expect(prCoversSpec({}, undefined)).toBe(true);
   });
 });

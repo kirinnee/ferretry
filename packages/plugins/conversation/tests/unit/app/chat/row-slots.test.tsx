@@ -329,3 +329,27 @@ describe('the reply draft a row replaced', () => {
     expect(rowSlotEntry({ id: 'a2', kind: 'assistant', text: 'hi' })).not.toHaveProperty('speechId');
   });
 });
+
+test('a clipped eligible result offers its mounted consumer a read of that exact record', async () => {
+  const loaded: string[] = [];
+  const entry: TranscriptEntry = {
+    id: 'tools:k',
+    kind: 'tool',
+    text: 'ran a tool',
+    tools: [
+      {
+        key: 'k',
+        use: { name: 'Bash', input: { command: 'fy wait --json helper' } },
+        result: { text: '{"status":', omitted: 1200, recordId: 'result:proved' },
+      },
+    ],
+  };
+  const offered = rowSlotEntry(entry, {
+    load: async id => {
+      loaded.push(id);
+    },
+  });
+  expect(offered?.tools?.[0]?.result?.omitted).toBe(1200);
+  await offered?.tools?.[0]?.loadResult?.();
+  expect(loaded).toEqual(['result:proved']);
+});

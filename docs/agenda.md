@@ -9,9 +9,8 @@ opens one only for what the owner alone can give — information, a decision or 
 agenda passes the three-part test; otherwise it adds to the closest. It never opens one just to track or check its
 own work: no "please test X", "please verify Y" or "try it after the release". Testing a task goes through the task's own agenda — the board
 runs itself and a task never asks (the owner, 2026-11-04: _"TASK no longer have user interactivity anymore! agenda
-tracks all those and are the one request user to test so it can move it"_): a finished task reaches its Released or
-Ready to try lane, the daemon puts its task ask on the task's agenda, and the owner's **Done** or **Not good** there
-moves the task ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda)). The ferret's instruction says all of this (`AGENDA_INSTRUCTION`,
+tracks all those and are the one request user to test so it can move it"_): a spec waiting for the owner's yes is a task ask on the
+task's agenda, and the owner's answer there moves the task ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda)). The ferret's instruction says all of this (`AGENDA_INSTRUCTION`,
 [notifications.md](notifications.md#agenda-mode)).
 
 **A question the owner asks is answered on the agenda too.** The owner reads the agenda, not every reply, so an answer
@@ -262,91 +261,12 @@ plain message to its ferret — nothing here is a second path).
 ## Task asks
 
 **Tasks show progress; their asks ride the task's agenda.** A task never asks the owner itself. When a task the owner
-asked for reaches a stage that needs them — a plan to approve (**OK to build**) or a release to try (**Done / Not
-good**) — the daemon puts a **task ask** on the agenda that carries the task, and the owner answers it there
-([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda) owns the rules: which agenda, who passes, what
-each answer does to the task).
+asked for reaches a stage that needs them (a spec's yes), the daemon puts the ask on the agenda that carries the task, and
+the owner answers it there ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda) owns the rules). The ask
+carries the task and the answer reaches the board through Asks, once, by its answer id.
 
-- **`cardAsks`** (`AgendaTaskAskSchema`, oldest first, at most 16): each one carries its `gate` (`cardId`, `laneId`,
-  `laneName`, `entry` — the task history's `seq` that put it there —, `projectId`, `projectName?`, `cardTitle?`, and
-  the lane's `options`: `id`, `label`, `outcome` of `next`, `lane`, `reopen-with-agenda` or `close`), `at` (when it
-  was put on this agenda), the task's **How to test** (`howToTest`, Markdown as written), and once answered its
-  `answer` (`at`, `response`, `note?`, `receipt` — a SHA-256 of everything the answer said —, `askVersion?`). A "Not
-  yet" leaves it open with `notYet`. Only the daemon writes one; an add or edit that carries one is refused. Its name is
-  its gate's reference, `gate:<task>:<lane>:<entry>`.
-- **Which agenda.** The open agenda that carries the task (it is about the task, or carries one of its asks), else the
-  one that carries its parent task, else ONE new agenda the daemon opens on the task's ferret's home, named after the
-  task, raised on that ferret's behalf (`sourceRef` `card-agenda:<task>`), stage `test` or `plan`. That agenda's own ask
-  is only a reply; the ferret works and closes it as its own.
-- **It needs you.** A new task ask puts its agenda in Needs you, fresh — even out of a snooze, because it is a blocker
-  of its task — and it stays one entry in the unique queue, blockers first. Its stage moves to `test` (its gate can send
-  the task back with words) or `plan`. While it is open, its ferret cannot rest the agenda, and nobody but the owner
-  closes it: their bare done is refused (answer the ask, or Not needed).
-- **Swipes and labels.** → the first option that moves the task on (Done), ← the reopen-with-agenda option (Not good),
-  ↑ a third (the owner's decision !A205). A gate with one option gets a second answer, **Not yet**: the task stays, and
-  the ask stays open (`gateAskOptions`, `gateAnswers`, `gateChoice` in `@ferretry/protocol`).
-- **Answering** is `resolve` with `{kind: 'multiple-choice', choice: <label>}`, `cardAsk: <its gate reference>` and
-  the owner's words as `note`; Not good needs words (the note, or `{kind: 'other', answer}`) and may carry files. The
-  task moves FIRST; a refusal leaves the ask open (`400 invalid`, `403 forbidden`, `409 gate_moved_on`,
-  `409 gate_not_moved`). An exact repeat comes back unchanged and moves nothing; the same choice with other words or
-  files is refused. **After the answer the agenda RESTS, waiting on its ferret**, which is told; the answer never closes
-  it, and the ferret marks it done once nothing more is expected.
-- **Who.** The owner at the machine, or a paired device the `fleet` grant lets use the board (the same grant guards
-  Not needed on an agenda with an open task ask). A ferret, its lead and the daemon's other producers are refused.
-- **Leaving.** A task that leaves the gate some other way has its open ask withdrawn quietly. When no open ask
-  still waits on the owner (the last one went, or only ones they said Not yet to are left), the agenda stops being a
-  blocker: it rests waiting on its ferret, or, if it is the daemon-opened task agenda (`card-agenda:`) and holds no
-  conversation, it closes. **One rule decides whether the daemon may move a thread when it withdraws an ask: only a
-  thread exactly as the daemon left it.** The daemon seals the thread (`cardAsksSeal`): a digest of everything on it
-  but the task asks and their mirror and the Warden's nudge clock (`resting.nudgedAt`, `nudges`, `nudgeSend`: a nudge
-  of a rest nobody touched does not make it a different thread), taken of the thread **as it is stored** (after the
-  history is cut to its bound, with the seal's own room counted, so a thread with a full history still matches). Anything else written on the thread afterwards — the owner's reply,
-  answer, Needs info or snooze, the ferret's edit (its revision), hand-back, rest or new question, and the daemon's own
-  other lines — makes the digest differ. The seal is renewed only by a task-ask write (put an ask on, restate it,
-  answer it, Not yet, withdraw another) that finds the thread still matching it. **A thread that no longer matches is
-  never sealed again by a restate, a second ask, an answer or a Not yet**: the mismatch lasts for as long as asks are
-  on it. The one fresh seal is for the FIRST ask put on a thread that has no open ask, which starts a turn of its own
-  (the ask remembers the turn it woke the thread out of, `woke`; a second ask joining it keeps that turn).
-  When the last ask that waits on the owner goes from a thread that matches, it rests, as any answer rests it, if the
-  owner answered or said Not yet to ANY ask on it since the withdrawn one was put on — in whichever order the answer
-  and the withdrawal came — and otherwise goes back to the turn the ask woke it out of (the owner's, with the question
-  it had, or the park, rest or wait it was in). A thread that does not match stays as it is, in Needs you — the
-  daemon-opened task agenda too, once it is sealed (an owner's reply already rested it; a ferret's answer is in front
-  of them): a
-  leftover question the owner can read costs nothing, a ferret's answer hidden behind a "waiting on ferret" costs the
-  answer. A thread from before the seal (none is stored) is never moved, and the daemon-opened task agenda from before
-  it keeps the older rule (a conversation line, or an owner's answer on it, is talk, and it rests). The stage the ask moved the
-  agenda to is not undone: the stage is a log of what changed.
-- **It buzzes once**, when the ask is put on. An agenda is left out of a stop's push only while its sole open items are
-  task asks; a question the ferret asks on the same agenda is counted ([notifications.md](notifications.md)).
-- **Not needed.** The owner's Not needed on the task's own agenda (`card-agenda:`, or a converted gate item) means they
-  have seen the ask and want it left: it counts as asked. On any other thread that carries the ask it means "drop this
-  thread", so the ask is put on the next carrier, or on a new task agenda.
-- **An older app** reads `gateAttached`: the daemon mirrors the FIRST open task ask's gate there on every write, so an
-  app that predates task asks still draws Done / Not good on the agenda, and answers it with `gate: true` and no
-  `cardAsk`. Such an answer is to the ask the mirror shows. The app sends `cardAsk` from this version on, naming the ask it
-  drew; one that does not is guarded by the daemon: while an ask on that agenda was answered with the same receipt (the
-  choice, words and files) in the last two minutes, a no-`cardAsk` answer is never applied to another ask, whenever
-  that ask was put on — it is refused `409 gate_moved_on`. The same goes for any no-`cardAsk` answer in the two minutes
-  after the shown ask took another one's place or went (answered or withdrawn elsewhere; the item's
-  `gateAttachedChangedAt`, kept when a new ask appears after it, never set on an agenda that was never mirrored): the
-  screen that sent it may still draw the first. The refusal says to
-  answer again in two minutes. When several asks were answered in that time, the repeat is read against the one whose
-  receipt it matches, else the latest. With no ask left to show, an exact repeat of that answer
-  comes back unchanged, on an open or a closed agenda, so a retry after a lost response succeeds. A
-  daemon that puts task asks lists `agenda.card-asks.1` on `GET /v1/health`; an older one raised standalone gate items
-  (`gate`, deprecated), which no daemon raises any more.
-- **The migration** is read-time, total and idempotent, like the channel's: a thread's bare `gateAttached` becomes its
-  open task ask (a "Not yet" in its history becomes `notYet`); an open gate item whose task has an open thread here puts
-  its ask on that thread and closes, its note naming the thread (the thread takes the gate item's place in Needs you if
-  only the gate item was there); a gate item whose task ask cannot be read stays as it is, and a plain answer to it is
-  refused (it would close the item without moving the task); any other open gate item BECOMES its task's agenda in place — the same id, history,
-  snooze and turn — its gate now its task ask, raised on its ferret's behalf. Closed items stay as they were, so an
-  answered gate keeps its receipt and a replay still finds it. A thread carries asks only when the engine would let it
-  (`canCarryCardAsk`, one predicate for both: not an input, confirm, plan, 2FA, phone-approval or sign-in item).
-
-  **GAP: one ledger.** The migration folds a gate item and a thread only inside one home's ledger. A task that changed
-  hands can keep two agendas, the converted gate item and a thread on another home, until one is closed.
+There is no gate ask any more: no `gate:<task>:<lane>:<entry>` reference, no Done / Not good answer, no lane-proposal ask and
+no `gateAttached` mirror. A machine whose board state still holds one wipes it ([board.md](board.md#gaps-and-work-in-flight)).
 
 ## One ask per thing
 

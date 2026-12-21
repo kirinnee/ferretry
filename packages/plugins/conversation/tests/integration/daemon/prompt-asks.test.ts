@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AskId, AskRow } from '@ferretry/core-asks/contract/v2';
+import { type AskId, type AskRow, harnessPromptIdOfKey, harnessPromptKindOfKey } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
   PromptAsks,
@@ -26,15 +26,19 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
   const opens: string[] = [];
   const closes: { ref: { ferret: string; id: AskId }; reason: string; entry: string | undefined }[] = [];
   let next = 0;
-  const entryOf = (key: string | undefined): string => (key ?? '').replace(/^conversation\.prompt:/u, '');
+  // The entry is the key without its prefix and without the prompt id it ends in (`:<prompt id>`, read by the chat).
+  const entryOf = (key: string | undefined): string =>
+    /^conversation\.prompt:(?<entry>p:[a-z]+:[0-9a-f]{40})/u.exec(key ?? '')?.groups?.['entry'] ?? '';
   const port: PromptAsksPort = {
     raise: async (input, meta) => {
       if (options.failRaise?.() === true) throw new Error('asks is down');
       const draft: Draft = {
+        key: String(meta.raiseKey),
         entry: entryOf(meta.raiseKey),
         kind: input.kind,
         subject: input.title,
         why: input.why,
+        howToResolve: input.howToResolve,
         context: input.context,
         ferret: input.from,
         urgency: input.urgency,
@@ -72,10 +76,12 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
 
 /** What a raise carried, as these tests read it. */
 interface Draft {
+  readonly key: string;
   readonly entry: string;
   readonly kind: string;
   readonly subject: string;
   readonly why: string;
+  readonly howToResolve: string | undefined;
   readonly context: string | undefined;
   readonly ferret: string | undefined;
   readonly urgency: number | undefined;
@@ -133,7 +139,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]).toMatchObject({
       kind: 'task',
       subject: 'A ferret is waiting on a permission prompt',
-      why: 'Answer it in its console; this closes by itself when the wait ends.',
+      why: 'Answer it in its console window.',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
       urgency: 2,
@@ -160,8 +166,9 @@ describe('a ferret parked on a prompt', () => {
 
     expect(asks.raises).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
-      subject: 'zelda is waiting on a dialog',
-      why: 'Answer it in its console; this closes by itself when the wait ends.',
+      subject: 'Zelda is waiting on a dialog',
+      why: 'Answer it in its console window.',
+      howToResolve: 'Nothing to answer here; it closes by itself when the wait ends.',
       context: 'Dialog: Hooks need review',
       ferret: id,
     });
@@ -169,6 +176,60 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]?.why).not.toContain(id);
     // The kind rides in the entry, so Asks' chat panel can tell a dialog or permission card from a pane's own words.
     expect(asks.raises[0]?.entry).toMatch(/^p:dialog:[0-9a-f]{40}$/u);
+  });
+
+  test("the raise key ends in the prompt's own id, the identity the card reports, and Asks reads it back", async () => {
+    const { prompts, asks, state } = harness();
+    const dialog = { id: '0123456789abcdef', title: 'Hooks need review' };
+    state.read = () => ({ turnState: 'needs-input', dialog });
+    await prompts.sweep(idle('f1'));
+    state.read = () => parked();
+    await prompts.sweep(idle('f1'));
+
+    const [first, second] = asks.raises;
+    expect(first!.key).toBe(`conversation.prompt:${first!.entry}:${dialog.id}`);
+    expect(harnessPromptKindOfKey(first!.key)).toBe('dialog');
+    expect(harnessPromptIdOfKey(first!.key)).toBe(dialog.id);
+    // A dialog and then a permission prompt of one ferret are two waits, each named by its own prompt id.
+    expect(harnessPromptKindOfKey(second!.key)).toBe('permission');
+    expect(harnessPromptIdOfKey(second!.key)).toBe(permission.id);
+  });
+
+  test('says the display form of a callsign: "Derron", never "derron"', async () => {
+    const { prompts, asks } = harness();
+
+    await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', name: 'derron', state: 'idle' }]);
+
+    expect(asks.raises[0]?.subject).toBe('Derron is waiting on a permission prompt');
+  });
+
+  test('a ferret with no callsign and no usable title (its name is its id) is "A ferret", never the id', async () => {
+    const { prompts, asks } = harness();
+    const id = 'mxkpfrbl-1dcb94eb';
+
+    await prompts.sweep([{ id, name: id, unnamed: true, state: 'idle' }]);
+
+    expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
+    expect(JSON.stringify(asks.raises[0]?.subject)).not.toContain(id);
+  });
+
+  test('a long id (Ferrets cuts a name to 64 characters) is no name either: "A ferret", never a piece of the id', async () => {
+    for (const length of [64, 65, 120]) {
+      const { prompts, asks } = harness();
+      const id = `a${'b'.repeat(length - 1)}`;
+
+      await prompts.sweep([{ id, name: id.slice(0, 64), unnamed: true, state: 'idle' }]);
+
+      expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
+    }
+  });
+
+  test('a ferret named from its title is called by that name, even a name that looks like an id', async () => {
+    const { prompts, asks } = harness();
+
+    await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', name: 'Fix Dialog', state: 'idle' }]);
+
+    expect(asks.raises[0]?.subject).toBe('Fix Dialog is waiting on a permission prompt');
   });
 
   test('falls back to "A ferret" when the roster carries no name, never the id', async () => {

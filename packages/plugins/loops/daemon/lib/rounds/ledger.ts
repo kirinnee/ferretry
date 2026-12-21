@@ -39,6 +39,8 @@ const OutboxMessageSchema = z.discriminatedUnion('type', [
     spec: z.string().min(1),
     unverified: z.number().int().min(0),
     pr: z.string().nullable(),
+    /** How many live PRs the task held when there was none to name (absent or 0: it held none): the notice says which it is. */
+    prLinks: z.number().int().min(0).optional(),
   }),
   // A breaker trip (E11): the Board's stage move, the owner's Inbox item with the four choices, then the lead's note and wake.
   z.strictObject({
@@ -94,6 +96,12 @@ export interface StartIntent {
   readonly baseSha: string;
   /** The ferret the launch answered; `null` until it landed. */
   readonly ferret: string | null;
+}
+
+/** The judge's "another round": the commit it judged and why. */
+export interface RecordedJudgement {
+  readonly head: string;
+  readonly reasons: readonly string[];
 }
 
 /** What a guarded round write may add: a guard it loses to, and the open-needs snapshot of the CHANGES judgement it records. */
@@ -232,7 +240,13 @@ export class Ledger {
    * holds. The next round opens under the same spec digest. `outbox` is what the decision tells (the step back), stored in the same
    * transaction.
    */
-  async advance(epoch: Epoch, at: number, outbox: readonly OutboxEntry[] = [], judged?: NeedMarks): Promise<boolean> {
+  async advance(
+    epoch: Epoch,
+    at: number,
+    outbox: readonly OutboxEntry[] = [],
+    judged?: NeedMarks,
+    recorded?: RecordedJudgement,
+  ): Promise<boolean> {
     const written = await this.store.write(
       {
         caller: SELF_CALLER,
@@ -251,11 +265,44 @@ export class Ledger {
           params: [epoch.task, epoch.n + 1, at, epoch.generation, epoch.spec],
         },
         ...(judged === undefined ? [] : [this.judgedRow(epoch, judged)]),
+        ...(recorded === undefined ? [] : [this.judgementRow(epoch, recorded, at)]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, at)),
       ],
       { entity: 'round', id: epoch.task },
     );
     return written.ok;
+  }
+
+  /** The judge's last "another round" of a generation (the newest round's), or `undefined`. One bounded read. */
+  async lastJudgement(
+    task: string,
+    generation: number,
+  ): Promise<(RecordedJudgement & { readonly round: number }) | undefined> {
+    const row = unwrap(
+      await this.db.read<{ round: number; head: string; reasons: string }>(
+        `SELECT round, head_sha AS head, reasons FROM round_judgements WHERE task = ? AND generation = ? ORDER BY round DESC LIMIT 1`,
+        [task, generation],
+      ),
+    )[0];
+    return row === undefined
+      ? undefined
+      : { round: row.round, head: row.head, reasons: z.array(z.string()).parse(JSON.parse(row.reasons)) };
+  }
+
+  /**
+   * The newest decision that ENDED the run generation (a trip, a pass or an end), read directly by task, generation and kind:
+   * `outboxOf` is one bounded page of the task's oldest rows, which a long-lived task outgrows.
+   */
+  async decisionOf(task: string, generation: number): Promise<PendingEntry | undefined> {
+    const row = unwrap(
+      await this.db.read<OutboxRow>(
+        `SELECT ${OUTBOX_COLUMNS} FROM round_outbox o JOIN round_runs p ON p.task = o.task
+           WHERE o.task = ? AND o.generation = ? AND o.terminal = 1 AND (o.kind IN ('trip', 'pass') OR o.kind LIKE 'end:%')
+           ORDER BY o.seq DESC LIMIT 1`,
+        [task, generation],
+      ),
+    )[0];
+    return row === undefined ? undefined : entryOf(row);
   }
 
   /**
@@ -303,6 +350,15 @@ export class Ledger {
     );
     // A replay of this generation's ending is somebody else's ending (a stop racing a pass): not ours.
     return written.ok && !written.value.replayed;
+  }
+
+  /** What the judge decided when it sent the task to another round: the head it judged and its reasons. */
+  private judgementRow(epoch: Epoch, recorded: RecordedJudgement, at: number): Statement {
+    return {
+      sql: `INSERT INTO round_judgements (task, generation, round, head_sha, reasons, judged_at) VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT (task, generation, round) DO UPDATE SET head_sha = excluded.head_sha, reasons = excluded.reasons, judged_at = excluded.judged_at`,
+      params: [epoch.task, epoch.generation, epoch.n, recorded.head, JSON.stringify(recorded.reasons), at],
+    };
   }
 
   /** The snapshot of what the judge saw open at a CHANGES verdict, kept per round (a round judged again replaces it). */

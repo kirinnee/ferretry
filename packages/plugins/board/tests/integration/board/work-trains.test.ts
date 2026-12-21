@@ -9,7 +9,7 @@ import should from 'should';
 import { type PrLink, type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
 import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
-import { FakeLanes, MACHINE, OTHER_PROJECT } from '../../support/board.ts';
+import { MACHINE, OTHER_PROJECT, FakeProjects } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 
@@ -40,10 +40,7 @@ const task = (
   stage: 'plans' | 'work' | 'built' | 'proven' | 'spec' | 'triage',
   over: Partial<Task> = {},
 ): Task => ({
-  ...workTask(
-    { stage, triage: triage(), discovery: { outcome: null, assumptions: [] } },
-    { laneId: 'implement', ...over },
-  ),
+  ...workTask({ stage, triage: triage(), discovery: { outcome: null, assumptions: [] } }, { laneId: 'doing', ...over }),
   id,
 });
 /** Being made, with an open, finished pull request whose checks pass on a head: ready to merge. */
@@ -59,7 +56,7 @@ const trainsOf = async (tasks: readonly Task[], cap?: number) => {
   const rig = await boardDbRig();
   rigs.push(rig);
   for (const each of tasks) await rig.store.write(each.id as TaskId, async () => ({ task: each, result: null }));
-  const ports = { store: rig.store, lanes: new FakeLanes(), machineId: () => MACHINE, now: () => AT };
+  const ports = { store: rig.store, projects: new FakeProjects(), machineId: () => MACHINE, now: () => AT };
   return await new WorkTrainsRead(ports, cap).read();
 };
 const prsOn = (report: Awaited<ReturnType<typeof trainsOf>>) =>
@@ -117,13 +114,6 @@ describe('the work trains read on board.sqlite', () => {
     should(prsOn(await trainsOf([upper, lower]))).eql([['o/r#2', 'o/r#1']]);
   });
 
-  it('reads a legacy blocker through its project’s real lane set: active holds the wait, closed frees it', async () => {
-    const legacy = (laneId: string): Task => ({ ...workTask({}, { id: 'F2', laneId }), work: undefined }) as Task;
-    const waiter = ready('F1', 1, { dependsOn: [waitOn('F2')] });
-    should((await trainsOf([waiter, legacy('implement')])).held.map(held => held.why.kind)).eql(['waits']);
-    should(prsOn(await trainsOf([waiter, legacy('merged')]))).eql([['o/r#1']]);
-  });
-
   it('holds a work unit over the cap, whole: 13 tasks on one file with a cap of 12', async () => {
     const cards = Array.from({ length: 13 }, (_, at) => ready(`F${String(at + 1)}`, at + 1, { files: ['shared.ts'] }));
     const report = await trainsOf(cards, 12);
@@ -137,7 +127,7 @@ describe('the work trains read on board.sqlite', () => {
       ready(`F${String(at + 1)}`, at + 1, { files: [`f${String(at)}.ts`] }),
     );
     const bridge = task('F20', 'proven', {
-      laneId: 'closed',
+      laneId: 'done',
       files: Array.from({ length: 13 }, (_, at) => `f${String(at)}.ts`),
     });
     const report = await trainsOf([...cards, bridge], 12);

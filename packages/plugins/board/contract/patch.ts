@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { toBullets } from './workflow.ts';
+import { toBullets } from './card-vocabulary.ts';
 import { type Task, TaskEditFields, CardVisibilitySchema } from './wire.ts';
 import { PositiveIntegerSchema } from '@ferretry/std';
 

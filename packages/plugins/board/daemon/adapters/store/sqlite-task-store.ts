@@ -9,8 +9,7 @@
  *   Each events read is one `page` (256 KiB): over it the read is split by card, then the window halves; a card that
  *   still does not fit is quarantined for that read instead of failing the board.
  * - **One task write = ONE mutation**: the card row guarded on `version` (`expectChanges: 1`), one row per NEW history
- *   entry (a move is one), the link rows only when they changed, a `changes` mark, the request row and the effects the
- *   write causes (the outbox) — committed together or not at all. A write that lost a race is `version-conflict`.
+ *   entry (a move is one), the link rows only when they changed, a `changes` mark, and the request row — committed together or not at all. A write that lost a race is `version-conflict`.
  * - **Exactly once** (PLAN §4): a write that carries a {@link WriteStamp} whose caller, id and digest were already
  *   answered returns BEFORE `decide` runs, so a retry repeats no hook and no side effect. Another digest under the
  *   same id is refused. A create's stamp covers the id allocation too: the probe comes first, then the counter and the
@@ -24,7 +23,6 @@
  */
 import {
   type BoardProjectId,
-  type LaneCategory,
   type BoardQuarantinedTask,
   CardEventSchema,
   type CardStage,
@@ -54,13 +52,12 @@ import {
   type ClosedCountScope,
   type LanePageCursor,
   type LaneRef,
-  type LeasedBoardEffect,
   type TaskPage,
   type WriteGuard,
   type WriteOptions,
   type WriteStamp,
 } from '../../lib/board/index.ts';
-import type { SerialRun } from '../../lib/lanes/serial.ts';
+import type { SerialRun } from '../../lib/projects/serial.ts';
 import {
   CARD_COLUMNS,
   type CardRow,
@@ -73,7 +70,6 @@ import {
 } from './card-rows.ts';
 import { COLUMN_LIST, INSERT_TASK_SQL } from './board-db-sql.ts';
 import { gatherRows } from './gather-rows.ts';
-import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
 import { type Window, windowSql } from './card-window.ts';
@@ -83,15 +79,7 @@ import { workAtSql } from './work-at.ts';
 import { readWorkAt } from '../../lib/work/work-at.ts';
 import { WorkTree } from './work-tree.ts';
 import { MAX_COUNTER, type TaskWriteHost, writeTask } from './task-write.ts';
-import {
-  counterStatement,
-  eventStatement,
-  linkStatements,
-  outboxOf,
-  self,
-  staleError,
-  stampOf,
-} from './write-parts.ts';
+import { counterStatement, eventStatement, linkStatements, self, staleError, stampOf } from './write-parts.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
 class CardQuarantinedError extends BoardUnavailableError {}
@@ -175,8 +163,6 @@ export interface SqliteTaskStoreOptions {
   readonly db: BoardDb;
   readonly serial: SerialRun;
   readonly diagnostics: BoardDiagnostics;
-  /** The category of the lane a task sits in, or `undefined` when its board has no lanes this build knows. */
-  readonly categoryOf: (task: Task) => Promise<LaneCategory | undefined>;
   /** This daemon's id: a ref to another machine's card is not a row this store can look up. */
   readonly machineId: () => string | undefined;
   /** The time a restarted archive is stamped with (the kernel clock). */
@@ -216,10 +202,9 @@ export class SqliteTaskStore implements BoardStore {
       serial: options.serial,
       local: this.local,
       tree: this.tree,
-      categoryOf: options.categoryOf,
       load: id => this.load(id, DEFAULT_TAIL),
       nextOf: prefix => this.nextOf(prefix),
-      cardStatements: (task, loaded, category) => this.cardStatements(task, loaded, category),
+      cardStatements: (task, loaded) => this.cardStatements(task, loaded),
       unwrap: result => this.unwrap(result),
       wrote: async (task, before) => await this.topicWake.written(task, before),
     };
@@ -268,11 +253,10 @@ export class SqliteTaskStore implements BoardStore {
       // The card's facts are folded from its history here, in the same transaction that stores the history.
       const parsed = CardSchema.parse(decision.task);
       const task: Task = { ...parsed, facts: factsFromHistory(parsed.history) };
-      const category = await this.options.categoryOf(task);
       const request = stamp === undefined ? self(`create:${id}`) : stampOf(stamp, { id, version: 1 });
       const own = [
         counterStatement(prefix, next),
-        ...this.cardStatements(task, undefined, category),
+        ...this.cardStatements(task, undefined),
         ...specStatements(task, undefined),
       ];
       const tree = this.tree.statements(task, undefined, own.length);
@@ -285,7 +269,6 @@ export class SqliteTaskStore implements BoardStore {
           ...linkStatements(id, linkRows(task, this.local)).slice(1),
         ],
         changes: [{ entity: 'card', id, tombstone: false }],
-        outbox: outboxOf(decision.effects),
       });
       await this.tree.refuse(sent, task, tree.depthAt);
       if (this.unwrap(sent).replayed) throw staleError();
@@ -427,34 +410,6 @@ export class SqliteTaskStore implements BoardStore {
   /** A watch that starts on a stored card keeps its topic too, whatever lane the card is in. */
   async wakeTopicOf(id: TaskId): Promise<void> {
     await this.topicWake.ofCard(id);
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  // the outbox: effects written with a change, leased to a drainer
-  // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-  async claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]> {
-    const claimed = this.unwrap(await this.db.claim(limit, leaseMs));
-    return claimed.effects.map(effect => ({
-      effectId: effect.effectId,
-      kind: effect.kind,
-      payload: JSON.parse(effect.payload) as unknown,
-      token: effect.attempts,
-    }));
-  }
-
-  async completeEffect(effect: LeasedBoardEffect): Promise<void> {
-    const done = await this.db.complete(effect.effectId, effect.token);
-    // `lease-lost`: another holder took the effect; whichever finishes it, the receiver dedupes on the effect id.
-    if (!done.ok && done.error.kind !== 'lease-lost') this.unwrap(done);
-  }
-
-  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }> {
-    const released = await this.db.release(effect.effectId, effect.token, retryAtMs);
-    if (released.ok) return { dead: released.value.dead };
-    // `lease-lost`: another holder has it now; it is theirs to retry or to kill.
-    if (released.error.kind !== 'lease-lost') this.unwrap(released);
-    return { dead: false };
   }
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -615,9 +570,6 @@ export class SqliteTaskStore implements BoardStore {
     return Object.fromEntries(rows.map(row => [row.lane, row.n]));
   }
 
-  snoozedCounts = async (project: BoardProjectId, now: number) => this.unwrap(await readSnoozed(this.db, project, now));
-  droppedCounts = async (project: BoardProjectId) => this.unwrap(await readDropped(this.db, project));
-
   async version(): Promise<number> {
     // A cursor no change can be newer than: the answer holds no rows, only the counter.
     return this.unwrap(await this.db.changesSince(Number.MAX_SAFE_INTEGER, 1)).version;
@@ -706,8 +658,8 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** The statements that store a card's row: an insert for a new one, else the update guarded on the version it was read at. */
-  private cardStatements(task: Task, loaded: Loaded | undefined, category: LaneCategory | undefined) {
-    const row = cardRow(task, category, this.local, loaded?.closedAt ?? null);
+  private cardStatements(task: Task, loaded: Loaded | undefined) {
+    const row = cardRow(task, this.local, loaded?.closedAt ?? null);
     requireRowBudget(task, row);
     return [
       loaded === undefined

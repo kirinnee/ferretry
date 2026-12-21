@@ -14,7 +14,7 @@ import {
   type WorkBlock,
 } from '../../../contract/index.ts';
 import { workPlanner, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
-import { lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
+import { MACHINE, NOW, PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -53,8 +53,6 @@ const world = async (tasks: readonly Task[], config: unknown = {}, over: Partial
       events: { publish: (_event: unknown, payload: unknown) => published.push(payload) },
     } as never,
     store: rig.store,
-    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) } as never,
-    obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [] },
     machineId: () => MACHINE,
     config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
@@ -158,19 +156,7 @@ describe('the planning tick on board.sqlite', () => {
   it('should hang a decision on the ask the board holds for it', async () => {
     // Arrange
     const decision = { kind: 'decision', on: null, freedBy: 'owner-decision', since: NOW, note: 'which one?' } as const;
-    const { planner } = await world(
-      [named('F1', {}, { worldBlocks: [decision] }), named('F2')],
-      {},
-      {
-        obligations: {
-          openAll: async () =>
-            new Map([
-              ['F1' as TaskId, [{ entry: 'gate:F1:x:y', ask: 'A4', ferret: 'lead', cardId: 'F1' as TaskId }]],
-              ['F2' as TaskId, []],
-            ]),
-        },
-      },
-    );
+    const { planner } = await world([named('F1', {}, { worldBlocks: [decision] }), named('F2')], {}, {});
 
     // Act
     const report = await planner.preview();

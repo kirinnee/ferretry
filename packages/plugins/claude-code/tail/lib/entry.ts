@@ -90,6 +90,31 @@ function textOf(content: unknown): string | undefined {
 const blocksOf = (content: unknown): readonly Json[] =>
   Array.isArray(content) ? content.map(asObject).filter((block): block is Json => block !== undefined) : [];
 
+/** The media type of a picture block, as the log names it; a type that is not an `image/...` word is still counted, as `image/unknown`. */
+function mediaTypeOf(block: Json): string {
+  const type = asString(asObject(block.source)?.media_type);
+  return type !== undefined && /^image\/[a-z0-9][a-z0-9.+-]{0,59}$/u.test(type) ? type : 'image/unknown';
+}
+
+/** The media types of the pictures among blocks, in order (the position is the handle's ordinal within the line). */
+const picturesOf = (blocks: readonly Json[]): readonly string[] =>
+  blocks.filter(block => block.type === 'image').map(mediaTypeOf);
+
+/**
+ * What a local slash command line or its output says, as the person would read it: the command and its arguments (`/model opus`),
+ * or the output's own words. Empty when there are none.
+ */
+function localCommandWords(said: string): string {
+  const inner = (tag: string): string[] =>
+    [...said.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'gu'))]
+      .map(found => (found[1] ?? '').trim())
+      .filter(part => part !== '');
+  const command = [...inner('command-name'), ...inner('command-args')].join(' ');
+  return [command, ...inner('local-command-stdout'), ...inner('local-command-stderr')]
+    .filter(part => part !== '')
+    .join('\n');
+}
+
 /** Whether an origin is Ferretry's own channel: only the harness writes it, so only it may carry a `send_id` proof. */
 function isFerretryChannel(origin: unknown): boolean {
   const object = asObject(origin);
@@ -122,35 +147,64 @@ function userRecords(
   readonly local: boolean;
 } {
   const content = asObject(record.message)?.content;
-  const results = blocksOf(content).filter(block => block.type === 'tool_result');
-  const said = isPersonsWords(record) ? textOf(content) : undefined;
-  // A local slash command and its output are the harness writing into the user channel: no record, no proof, no turn.
+  const blocks = blocksOf(content);
+  const results = blocks.filter(block => block.type === 'tool_result');
+  const mine = isPersonsWords(record);
+  const said = mine ? textOf(content) : undefined;
+  // A local slash command and its output are the harness writing into the user channel: a note by the command, no proof, no turn.
   const local = said !== undefined && LOCAL_COMMAND.test(said);
   const words = local ? undefined : said;
-  const total = results.length + (words === undefined ? 0 : 1);
+  const pictures = mine && !local ? picturesOf(blocks) : [];
+  // A message of only pictures is still the person's message: a row with no text.
+  const sent = words !== undefined || pictures.length > 0;
+  // Whatever the harness itself injects into the user channel (a reminder, a skill's body, a compaction summary, a task notice, text meant only for the transcript) is a note by the harness, never the person's.
+  const notice = mine ? undefined : textOf(content);
+  const noted = local ? localCommandWords(said) : (notice ?? '');
+  const total = results.length + (sent ? 1 : 0) + (noted === '' ? 0 : 1);
   const idOf = idsFor(base, total);
+  const stamp = at === undefined ? {} : { at };
   const records: UnifiedRecord[] = [];
   const proofs: SendProof[] = [];
   for (const result of results) {
     const body = textOf(result.content);
+    const held = picturesOf(blocksOf(result.content));
     records.push({
       recordId: idOf(records.length),
       kind: 'tool-result',
       // The transcript names a tool only on its call: a result is matched to its call by `tool.id`.
       tool: { name: '', id: asString(result.tool_use_id) ?? '' },
       ...(body === undefined ? {} : { text: body }),
-      ...(at === undefined ? {} : { at }),
+      ...(held.length === 0 ? {} : { images: held }),
+      ...(result.is_error === true ? { failed: true as const } : {}),
+      ...stamp,
     });
   }
-  if (words !== undefined) {
+  if (sent) {
     const recordId = idOf(records.length);
     // Only a line the harness wrote as Ferretry's channel is unwrapped: a person's typed wrapper text is just words.
-    const { text, sendId } = isFerretryChannel(record.origin)
-      ? unwrapChannel(words)
-      : { text: words, sendId: undefined };
-    records.push({ recordId, kind: 'user', text, ...(at === undefined ? {} : { at }) });
+    const { text, sendId } =
+      words === undefined
+        ? { text: undefined, sendId: undefined }
+        : isFerretryChannel(record.origin)
+          ? unwrapChannel(words)
+          : { text: words, sendId: undefined };
+    records.push({
+      recordId,
+      kind: 'user',
+      ...(text === undefined ? {} : { text }),
+      ...(pictures.length === 0 ? {} : { images: pictures }),
+      ...stamp,
+    });
     proofs.push({ key: proofKey(sendId, base), recordId, via: 'transcript' });
   }
+  if (noted !== '')
+    records.push({
+      recordId: idOf(records.length),
+      kind: 'note',
+      by: local ? 'command' : 'harness',
+      text: noted,
+      ...stamp,
+    });
   return { records, proofs, local, ...(words === undefined ? {} : { text: words }) };
 }
 
@@ -178,6 +232,13 @@ function assistantRecords(record: Json, base: string, at: Instant | undefined): 
   });
   const idOf = idsFor(base, parts.length);
   return parts.map((part, index) => ({ recordId: idOf(index), ...part, ...(at === undefined ? {} : { at }) }));
+}
+
+/** The words of an error line: a plain string, or an object's `message` (or `error`); `undefined` when there are none. */
+function errorWords(value: unknown): string | undefined {
+  const words =
+    typeof value === 'string' ? value : (asString(asObject(value)?.message) ?? asString(asObject(value)?.error));
+  return words === undefined || words === '' ? undefined : words;
 }
 
 function usageOf(record: Json, at: Instant | undefined): UsageValue | undefined {
@@ -256,6 +317,16 @@ export function interpretLine(record: Json, offset: number): Interpreted | undef
       records: [{ recordId: base, kind: 'turn', text: 'compaction', ...(at === undefined ? {} : { at }) }],
       proofs: [],
       ...(manual ? { turn: { state: 'idle' as const, ...(at === undefined ? {} : { at }) } } : {}),
+      ...(at === undefined ? {} : { at }),
+    };
+  }
+  if (type === 'system' && (record.subtype === 'error' || record.subtype === 'api_error')) {
+    // The harness's own failure (a rate limit, an API error): its words, keyed by the line, and nothing about the turn.
+    const text = errorWords(record.error ?? record.message ?? record.content);
+    if (text === undefined) return undefined;
+    return {
+      records: [{ recordId: base, kind: 'error', text, ...(at === undefined ? {} : { at }) }],
+      proofs: [],
       ...(at === undefined ? {} : { at }),
     };
   }

@@ -2,7 +2,7 @@ import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResp
 import { CAPABILITIES, callerIsAgent, parseActor } from '@ferretry/core-gate/contract';
 import type { ZodType } from 'zod';
 import { BOARD_UNAVAILABLE_MESSAGE, BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
-import { BoardSwitchUnavailableError, LaneSetUnavailableError } from '../lib/lanes/index.ts';
+import { BoardSwitchUnavailableError } from '../lib/projects/index.ts';
 import type { BoardErrorCode } from '../../contract/index.ts';
 
 /** The header a retried click carries: a retry gets the first start's answer. */
@@ -14,11 +14,8 @@ const BOARD_ERROR_STATUS: Readonly<Record<BoardErrorCode, number>> = {
   'not-found': 404,
   forbidden: 403,
   'reason-required': 422,
-  'owner-gate': 403,
   'blocked-by': 409,
   cycle: 409,
-  'unknown-lane': 422,
-  'no-lane-set': 409,
   'version-conflict': 409,
 };
 
@@ -87,8 +84,7 @@ export const reraiseBoardError = (error: unknown): never => {
     );
   }
   if (error instanceof BoardUnavailableError) throw new ApiError(503, BOARD_UNAVAILABLE_MESSAGE, 'unavailable');
-  if (error instanceof LaneSetUnavailableError || error instanceof BoardSwitchUnavailableError)
-    throw new ApiError(503, error.message, error.code);
+  if (error instanceof BoardSwitchUnavailableError) throw new ApiError(503, error.message, error.code);
   throw error;
 };
 

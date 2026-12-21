@@ -16,6 +16,7 @@ import {
   queueRowOf,
   rowSend,
   waitingCountLine,
+  queueSections,
   queueGroups,
 } from '../../../../app/queue/queue-view.ts';
 import type { OutboxEntry } from '../../../../app/composer/send-outbox.ts';
@@ -402,5 +403,67 @@ describe('when a queued message goes', () => {
     expect(groupNextSend(group([later, at('soon', '2026-11-04T11:00:00.001Z')]), NOW)).toEqual({
       at: '2026-11-04T11:00:00.001Z',
     });
+  });
+});
+
+describe('queueSections (the Queue tab: exactly an Outbox and an Inbox)', () => {
+  const NOW = Date.parse('2026-10-30T10:10:00.000Z');
+  const rowsOf = (messages: readonly QueuedMessage[], entries: readonly OutboxEntry[] = []) =>
+    ferretRows('d1', 's1', 'Casen', messages, entries, NOW);
+
+  test('what this browser has not yet handed over is the Outbox; what waits on the machine is the Inbox', () => {
+    const sections = queueSections(
+      rowsOf([message({ id: 'q1' }), message({ id: 'q2', enqueuedAt: '2026-10-30T10:01:00.000Z' })], [entry()]),
+      NOW,
+    );
+    expect(sections.outbox.map(row => row.id)).toEqual(['o1']);
+    expect(sections.inbox.map(row => row.id)).toEqual(['q1', 'q2']);
+  });
+
+  test('delivered, read, typed-unconfirmed, being-typed, failed and cancelled messages are in neither (they are in the chat)', () => {
+    const sections = queueSections(
+      rowsOf(
+        (['typing', 'delivered', 'read', 'unconfirmed', 'failed', 'cancelled'] as const).map(state =>
+          message({ id: state, state }),
+        ),
+      ),
+      NOW,
+    );
+    expect(sections.outbox).toEqual([]);
+    expect(sections.inbox).toEqual([]);
+  });
+
+  test('a ferret’s and the daemon’s queued messages are in the Inbox too, in the order the ferret will meet them', () => {
+    const sections = queueSections(
+      rowsOf([
+        message({ id: 'f', sender: 'agent', enqueuedAt: '2026-10-30T10:00:00.000Z' }),
+        message({ id: 'h', sender: 'human', enqueuedAt: '2026-10-30T10:02:00.000Z' }),
+      ]),
+      NOW,
+    );
+    // The owner's own message goes first and alone: the order is the ferret's, not the clock's.
+    expect(sections.inbox.map(row => row.id)).toEqual(['h', 'f']);
+  });
+
+  test('an Outbox message stays changeable and a refused one is still listed; the Outbox is oldest first', () => {
+    const sections = queueSections(
+      rowsOf(
+        [],
+        [
+          entry({ id: 'o2', seq: 2, createdAt: '2026-10-30T10:00:09.000Z', refused: true }),
+          entry({ id: 'o1', seq: 1 }),
+        ],
+      ),
+      NOW,
+    );
+    expect(sections.outbox.map(row => row.id)).toEqual(['o1', 'o2']);
+    expect(sections.outbox.every(row => row.editable)).toBe(true);
+    expect(sections.outbox[1]?.refused).toBe(true);
+  });
+
+  test('a message the machine already holds is shown once, in the Inbox, never also in the Outbox', () => {
+    const sections = queueSections(rowsOf([message({ id: 'o1' })], [entry({ id: 'o1' })]), NOW);
+    expect(sections.outbox).toEqual([]);
+    expect(sections.inbox.map(row => row.id)).toEqual(['o1']);
   });
 });

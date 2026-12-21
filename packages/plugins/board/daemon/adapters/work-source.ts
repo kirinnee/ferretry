@@ -6,16 +6,15 @@ import type {
   WorkSourceSearch,
   WorkSourceExcerpts,
 } from '@ferretry/plugin-conversation/contract';
-import type { Task, LaneSet } from '../../contract/index.ts';
-import type { LaneSets } from '../lib/board/index.ts';
+import { type Task, workLaneCategory, workLaneName } from '../../contract/index.ts';
 import type { TaskCandidate, TaskExcerpts, TaskHit } from './store/task-search.ts';
 
-/** What Board reads of itself to hand its tasks over: every task as stored, with the lanes of each board. */
+/** What Board reads of itself to hand its tasks over: every task as stored. */
 export interface BoardTasks {
-  snapshot(): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
+  snapshot(): Promise<{ readonly cards: readonly Task[] }>;
 }
 
-/** What Board's INDEXED search reads: the candidates of one search (their rows and indexed text), then their boards' lanes. */
+/** What Board's INDEXED search reads: the candidates of one search (their rows and indexed text). */
 export interface BoardSearch {
   find(request: {
     readonly q: string;
@@ -33,7 +32,6 @@ export interface BoardSearch {
     readonly partial: boolean;
     readonly building?: true;
   }>;
-  laneSets(projects: readonly string[]): Promise<LaneSets>;
   /** Waits for the index job in flight, if one is: for an orderly shutdown and for tests (a search never waits for it). */
   settled?(): Promise<void>;
   /** The excerpts of these tasks, cut from the masked index, for an answer's page. A task not in the answer could not be read in time. */
@@ -50,16 +48,14 @@ const instantMs = (at: string): number => {
 
 /**
  * A task as work for the search (today's `cardDocument`). Old closed work is kept: the index decides what its window
- * hides, so a query can still ask for all of it. A task on a board whose lanes cannot be read stands as open under its
- * lane id: findable beats hidden.
+ * hides, so a query can still ask for all of it.
  *
  * THE FIELDS ARE A WHITELIST, as they were: the text the owner already reads on the task. Nothing is indexed by walking
  * the task, so a field added to it later is not searchable until it is named here on purpose. Conversation scrubs every
  * text before it indexes or shows it.
  */
-export const taskWork = (task: Task, laneSet: LaneSet | undefined): RawWork => {
-  const lane = laneSet?.lanes.find(candidate => candidate.id === task.laneId);
-  const state = task.dropped !== null ? 'dropped' : lane?.category === 'closed' ? 'closed' : 'open';
+export const taskWork = (task: Task): RawWork => {
+  const state = task.dropped !== null ? 'dropped' : workLaneCategory(task.laneId) === 'closed' ? 'closed' : 'open';
   const updatedAtMs = instantMs(task.dropped?.at ?? task.history.at(-1)?.at ?? task.createdAt);
   const notes = task.history.flatMap(event => (event.type === 'note' ? [event.text] : []));
   return {
@@ -73,7 +69,7 @@ export const taskWork = (task: Task, laneSet: LaneSet | undefined): RawWork => {
       ferret: task.owner,
       title: task.title,
       state,
-      standing: state === 'dropped' ? 'Dropped' : (lane?.name ?? task.laneId),
+      standing: state === 'dropped' ? 'Dropped' : workLaneName(task.laneId),
       updatedAt: instantFromEpochMs(updatedAtMs),
     },
     fields: [
@@ -99,7 +95,7 @@ export const taskWork = (task: Task, laneSet: LaneSet | undefined): RawWork => {
  * state is the row's own (`dropped`, the stored lane category: the very facts the index's `open` flag is made of), and the
  * update time is the row's `updated_at`: the one instant the search's window and its answer both use.
  */
-export const candidateWork = (row: TaskCandidate, laneSet: LaneSet | undefined): RawWork => {
+const candidateWork = (row: TaskCandidate): RawWork => {
   const state = row.dropped === 1 ? 'dropped' : row.category === 'closed' ? 'closed' : 'open';
   const updatedAtMs = instantMs(row.updated_at);
   return {
@@ -113,7 +109,7 @@ export const candidateWork = (row: TaskCandidate, laneSet: LaneSet | undefined):
       ferret: row.owner,
       title: row.title,
       state,
-      standing: state === 'dropped' ? 'Dropped' : (laneSet?.lanes.find(lane => lane.id === row.lane)?.name ?? row.lane),
+      standing: state === 'dropped' ? 'Dropped' : workLaneName(row.lane),
       updatedAt: instantFromEpochMs(updatedAtMs),
     },
     fields: [
@@ -179,11 +175,9 @@ export class BoardWorkSource implements WorkSource {
               ...(request.project === undefined ? {} : { project: request.project }),
               ...(request.topic === undefined ? {} : { topic: request.topic }),
             });
-            // The service bounds this whole store call, including the lane names that say where each task stands.
-            const laneSets = await indexed.laneSets([...new Set(hits.rows.map(row => row.project))]);
             return {
               works: hits.rows.map(row => ({
-                work: candidateWork(row, laneSets.get(row.project as never)),
+                work: candidateWork(row),
                 relevance: row.relevance,
                 ...(row.named === true ? { named: true as const } : {}),
               })),
@@ -201,10 +195,10 @@ export class BoardWorkSource implements WorkSource {
   readonly settled: () => Promise<void>;
 
   async list(): Promise<readonly RawWork[]> {
-    const { cards: tasks, laneSets } = await this.board.snapshot();
+    const { cards: tasks } = await this.board.snapshot();
     const present = new Set<string>();
     const works = tasks.map(task => {
-      const work = taskWork(task, laneSets.get(task.projectId));
+      const work = taskWork(task);
       const signature = JSON.stringify([work.identity, work.updatedAtMs, work.fields]);
       present.add(work.key);
       const before = this.kept.get(work.key);

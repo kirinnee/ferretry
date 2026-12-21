@@ -71,6 +71,7 @@ const worktreeQueries: readonly (readonly Arg[])[] = [
   ['rev-parse', '--verify', '--end-of-options', null],
   ['config', '--list', '--includes', '--name-only', '-z'],
   ['ls-files', '--stage', '-z'],
+  ['ls-files', '-v', '-z'],
   ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'],
   ['for-each-ref', '--format=%(upstream)', null],
   ['rev-list', '--count', null],

@@ -113,7 +113,6 @@ type ReadingApi = Pick<
   | 'transcriptStamp'
   | 'pendingToolUse'
   | 'transcriptLog'
-  | 'logPage'
   | 'logSearch'
   | 'addAttachment'
   | 'attachment'
@@ -333,7 +332,7 @@ export function buildReading(deps: {
     transcriptEvents: async (ferret, options) =>
       await guarded(async () => {
         await knownFerret(ferret);
-        return await reader.reads.transcriptEvents(ferret, options?.limit);
+        return await reader.reads.transcriptEvents(ferret, options?.limit, options?.strict);
       }),
     transcriptStamp: async ferret => await reader.stamp(ferret).catch(() => undefined),
     // The one shell call a ferret waits on, from the masked tail of its own transcript; any failure is "none" (Warden refuses).
@@ -352,11 +351,7 @@ export function buildReading(deps: {
         await knownFerret(ferret);
         return { v: 1 as const, ferret, log: await reader.reads.logs(ferret, options?.limit) };
       }),
-    logPage: async (ferret, options) =>
-      await guarded(async () => {
-        await knownFerret(ferret);
-        return await reader.reads.logPage(ferret, options ?? {});
-      }),
+
     logSearch: async (ferret, query, options) =>
       await guarded(async () => {
         await knownFerret(ferret);

@@ -79,15 +79,6 @@ describe('async canonical W3 projection on a no-write snapshot', () => {
     expect((await joinTrainsOf(joinBoard([], { unreadable: ['F9'] }), JOIN_AT)).unreadable).toEqual(['F9']);
     expect((await joinTrainsOf(joinBoard([]), JOIN_AT)).positions.size).toBe(0);
   });
-  test('retains stored ship waivers and reads real lane sets for legacy blockers', async () => {
-    const legacy = joinTask('F2', {}, { work: undefined, laneId: 'closed', files: [] });
-    const ready = joinGreen('F3', { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
-    expect((await joinTrainsOf(joinBoard([legacy, ready]), JOIN_AT)).positions.size).toBe(1);
-    const waived = joinGreen('F3', {
-      dependsOn: [{ task: { id: 'F9' }, until: 'shipped', override: { by: 'owner', at: JOIN_AT, reason: 'waived' } }],
-    });
-    expect((await joinTrainsOf(joinBoard([waived]), JOIN_AT)).positions.size).toBe(1);
-  });
   test('W3 owns oversize planning-unit holds and repository ordering', async () => {
     const tasks = Array.from({ length: 13 }, (_, i) => joinGreen(`F${i + 1}`));
     expect((await joinTrainsOf(joinBoard(tasks), JOIN_AT)).positions.size).toBe(0);
@@ -142,13 +133,12 @@ test.each([false, true])(
     });
     const release = { task: { id: 'F3' }, until: 'released' },
       conflict = { task: { id: 'F3' }, until: 'conflict' };
-    const index = new BoardIndex([merged], MACHINE),
-      lanes = joinBoard([merged]).laneSets;
-    expect(dependencyStatus(release, index, lanes)).toBe('open');
-    expect(dependencyStatus(conflict, index, lanes)).toBe('freed');
+    const index = new BoardIndex([merged], MACHINE);
+    expect(dependencyStatus(release, index)).toBe('open');
+    expect(dependencyStatus(conflict, index)).toBe('freed');
     const kept = reverse ? convergeWaits(conflict, release, merged) : convergeWaits(release, conflict, merged);
     expect(kept).toEqual([release]);
-    expect(dependencyStatus(kept[0]!, index, lanes)).toBe('open');
+    expect(dependencyStatus(kept[0]!, index)).toBe('open');
     const waiter = joinGreen('F2', { projectId: OTHER_PROJECT, files: ['other'], dependsOn: [...kept] });
     expect((await joinTrainsOf(joinBoard([waiter, merged]), JOIN_AT)).positions.has('example/work#2')).toBe(false);
     merged.links.prs[0]!.releasedIn = { version: '1.0.0', tag: 'v1.0.0', at: JOIN_AT };

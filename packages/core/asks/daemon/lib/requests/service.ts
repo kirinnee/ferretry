@@ -26,6 +26,7 @@ import {
   type RequestSummary,
   type StoredRequest,
   StoredRequestSchema,
+  currentAction,
   expiryOf,
   ferretExpiry,
   actorOf,
@@ -44,7 +45,8 @@ import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
 import { idNumber, idText } from '../store/rows.ts';
-import { insertAct, insertMessage } from '../store/statements.ts';
+import { insertAct, insertMessage, moveAsk } from '../store/statements.ts';
+import { pendingRefusal } from '../agenda-answers.ts';
 import { type TopicsService, whoOf } from '../topics/service.ts';
 import { type ObjectDb, planObject } from '../topics/statements.ts';
 import {
@@ -65,7 +67,7 @@ export interface RequestsServiceDeps {
   readonly store: AsksStorePort;
   readonly topics: Pick<TopicsService, 'createTopic' | 'createAgenda'>;
   /** The asks service's own queue (one act at a time per ask) and its `close`: the exactly-once path a Request ends by. */
-  readonly asks: Pick<AsksService, 'exclusive' | 'close' | 'settleOverdue'>;
+  readonly asks: Pick<AsksService, 'exclusive' | 'settleOverdue'>;
   readonly lineage: AskLineage;
   readonly clock: { now(): string };
   readonly publish: {
@@ -137,8 +139,24 @@ export class RequestsService {
     // Refused before a topic is made for it.
     const written = expiryOf(parsed.request, 'part');
     if ('problem' in written) throw new AskRefusedError(written.problem, 'invalid');
+    // A retry of a raise that already succeeded answers from its stamp, whatever the clock says now: the stored result is the answer, and
+    // the expiry it was judged by is spent. Only a NEW raise meets the round and expiry rules a new Request meets, before a topic is made
+    // or a Request joined.
+    const receipt = await this.deps.store.seen(actorOf(caller, meta.by, 'raise'), requestId);
+    const unfit =
+      receipt === undefined
+        ? requestProblem(
+            { ...parsed.request, expiresAt: written.expiresAt },
+            parsed.round.action,
+            this.deps.clock.now(),
+          )
+        : undefined;
+    if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
     return await this.#keyed(parsed.request.problemKey, async () => {
-      const topic = parsed.topic ?? (await this.#topicOf(caller, parsed, requestId));
+      const topic =
+        parsed.topic ??
+        (receipt === undefined ? undefined : await this.#topicOfReceipt(receipt.result)) ??
+        (await this.#topicOf(caller, parsed, requestId));
       const agenda = this.#agendaOf(parsed, topic);
       return (await this.#createLocked(caller, agenda, meta, undefined, parsed.waiting)) as RequestRaised;
     });
@@ -157,6 +175,13 @@ export class RequestsService {
       { requestId: `${requestId}:topic` },
     );
     return made.id;
+  }
+
+  /** The topic the Request a stamped raise answered with lives on, so a replay never makes a topic of its own: `undefined` when it names none. */
+  async #topicOfReceipt(result: string): Promise<AskId | undefined> {
+    const { id } = JSON.parse(result) as Partial<RequestRaised>;
+    const row = id === undefined ? undefined : await this.deps.store.one<ObjectDb>(planObject(idNumber(id)));
+    return row?.topic_id == null ? undefined : idText(row.topic_id);
   }
 
   #agendaOf(raise: RequestRaise, topic: AskId): AgendaCreate {
@@ -185,6 +210,13 @@ export class RequestsService {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'raise');
     const digest = digestOf('agenda.create', parsed);
+    // A retry of a create or a join answers from the first one's stamp (the digest is the same for both), whatever the clock says now:
+    // what it was judged by (the expiry it named) is spent, so the stored result is checked BEFORE anything that reads the time.
+    const seen = await this.deps.store.seen(by, requestId);
+    if (seen !== undefined) {
+      if (seen.digest !== digest) throw reused(requestId);
+      return replayed(JSON.parse(seen.result) as Partial<RequestRaised>);
+    }
     // Who may set the place is decided BEFORE a join too: a ferret cannot reach a Request by naming a problem that already has one.
     const who = whoOf(by, caller);
     const refused = raiserProblem(request.place, who, caller);
@@ -192,12 +224,14 @@ export class RequestsService {
     // How the expiry is spelled is decided BEFORE a join too: a raise that would be refused as a new Request never adds a waiter to one.
     const written = expiryOf(request, who.raisedBy === 'agent' ? 'ferret' : 'part');
     if ('problem' in written) throw new AskRefusedError(written.problem, 'invalid');
-    // A retry of a create or a join answers from the first one's stamp (the digest is the same for both).
-    const seen = await this.deps.store.seen(by, requestId);
-    if (seen !== undefined) {
-      if (seen.digest !== digest) throw reused(requestId);
-      return replayed(JSON.parse(seen.result) as Partial<RequestRaised>);
-    }
+    // The normalised Request meets the same round and expiry rules a NEW one does (the first round's action), so a raise that would
+    // be refused as a new Request is never accepted as a join of an existing one.
+    const unfit = requestProblem(
+      { ...request, expiresAt: written.expiresAt },
+      currentAction(parsed.agenda.rounds),
+      this.deps.clock.now(),
+    );
+    if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
     const found = await this.#joinable(request.problemKey, who.raisedBy === 'agent' ? 'any' : 'part', who);
     if (found === undefined) {
       const made = await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey, waiter);
@@ -347,46 +381,63 @@ export class RequestsService {
 
   /**
    * A Request ends because its cause did (a reset, a sign-in elsewhere): the raiser's or the owner's close, saying why.
-   * An end and an owner's answer may race, so what it reports is decided against the state it LEAVES: an open one is closed (the close is
-   * decided in the ask's own queue, one conditional write); if the answer got there first the close changed nothing, and the answered one's
-   * cover is ended instead, in that same queue. It never says `ended` while a yes still covers the next raise.
+   * What it reports is decided ONCE, inside the ask's own queue, from the state read THERE (never from reads made before it was its turn):
+   * an open one is closed and marked ended in one transaction; an answered one (an owner's answer got there first, or won the race)
+   * has its cover ended instead; one that is already ended says so with ITS reason, and a closed one says what it is. So two concurrent
+   * ends make exactly one change and report `ended` once, and an end that races a new agenda round reports what it found: the round
+   * reopened the Request, so the end closed it. It never says `ended` while a yes still covers the next raise.
    */
   async end(caller: string, ref: AskRef, reason: EndReason, meta: RequestMeta): Promise<RequestEnded> {
     const why = EndReasonSchema.parse(reason);
+    const { requestId } = RequestMetaSchema.parse(meta);
     const id = idNumber(ref);
     const first = await this.deps.store.one<ObjectDb>(planObject(id));
     if (first?.request_json == null) throw new AskRefusedError(`${ref} is not a Request`, 'invalid');
     const owned = (await this.deps.store.ask(id)) as NonNullable<Awaited<ReturnType<AsksStorePort['ask']>>>;
-    requireOwnerOrRaiser(actorOf(caller, meta.by, 'close'), owned.raiser);
-    let row = await this.deps.store.ask(id);
-    if (row === undefined) throw new AskNotFoundError(ref);
-    if (row.state === 'open') {
-      await this.deps.asks.close(caller, ref, { reason: 'source-gone', note: `ended: ${why}` }, meta);
-      row = await this.deps.store.ask(id);
-      if (row?.state === 'dismissed' && row.close_reason === 'source-gone') return { ended: true };
-    }
-    // An ANSWERED one is not open, but its yes still covers a late joiner until it expires: its cause ended, so it stops covering (and joining).
-    // This is also the one an owner's answer made of an open Request between the read and the close: the close changed nothing.
-    if (row?.state === 'answered') return await this.deps.asks.exclusive(ref, () => this.#endCover(ref, why));
-    // A closed or archived Request has nothing to end: say so, never a silent success.
-    return { ended: false, reason: `${ref} is already ${row?.state ?? 'gone'}: nothing was ended` };
+    const by = actorOf(caller, meta.by, 'close');
+    requireOwnerOrRaiser(by, owned.raiser);
+    return await this.deps.asks.exclusive(ref, () => this.#decideEnd(by, requestId, ref, why));
   }
 
-  /** Marks an answered Request ended: no raise joins it from now on, so a new cause with the same key makes its own and is never `covered` by the old yes. */
-  async #endCover(ref: AskRef, why: EndReason): Promise<RequestEnded> {
-    const json = (await this.deps.store.one<ObjectDb>(planObject(idNumber(ref))))?.request_json;
-    if (json == null) throw new AskRefusedError(`${ref} is not a Request`, 'invalid');
-    const stored = storedOf(json);
+  /** The end's one decision, run in the ask's queue on the state it finds there. */
+  async #decideEnd(by: string, requestId: string, ref: AskRef, why: EndReason): Promise<RequestEnded> {
+    const id = idNumber(ref);
+    const row = await this.deps.store.ask(id);
+    if (row === undefined) throw new AskNotFoundError(ref);
+    const object = await this.deps.store.one<ObjectDb>(planObject(id));
+    if (object?.request_json == null) throw new AskRefusedError(`${ref} is not a Request`, 'invalid');
+    const stored = storedOf(object.request_json);
     if (stored.ended !== undefined)
       return { ended: false, reason: `${ref} was already ended (${stored.ended.reason})` };
+    // A closed or archived Request has nothing to end: say so, never a silent success.
+    if (row.state !== 'open' && row.state !== 'answered')
+      return { ended: false, reason: `${ref} is already ${row.state}: nothing was ended` };
+    // A round whose answer is out with its raiser is not closed under it.
+    if (row.state === 'open' && object.answering !== null) throw pendingRefusal();
+    const at = this.deps.clock.now();
+    const ended = { ...stored, ended: { at: at as Instant, reason: why } };
+    // An open one is closed (its cause is gone); an ANSWERED one is not open, but its yes still covers a late joiner until it expires: its
+    // cause ended, so it stops covering (and joining). Either way the mark that says so is written in the same transaction.
+    const statements: Statement[] = [
+      ...(row.state === 'open'
+        ? [
+            moveAsk(id, row.version, { state: 'dismissed', closedAt: at, closeReason: 'source-gone' }),
+            insertMessage(id, by, `ended: ${why}`, at),
+          ]
+        : []),
+      setRequest(id, object.request_json, ended),
+    ];
     const done = await this.deps.store.commit({
-      request: { caller: SELF, requestId: `end:${ref}`, digest: digestOf('request.end', ref), result: '{}' },
-      statements: [
-        setRequest(idNumber(ref), json, { ...stored, ended: { at: this.deps.clock.now() as Instant, reason: why } }),
-      ],
-      changes: [mark(idNumber(ref))],
+      request: {
+        caller: by,
+        requestId,
+        digest: digestOf('request.end', [ref, why]),
+        result: JSON.stringify({ ended: true }),
+      },
+      statements,
+      changes: [mark(id)],
     });
-    // Somebody moved it between the read and the write (an expiry): it is read again by the next call, never half ended.
+    // Somebody moved it between the read and the write: it is read again by the next call, never half ended.
     if (!done.ok && done.error.kind === 'stale')
       throw new AskRefusedError(`${ref} changed while it was ended: try again`, 'stale');
     if (!unwrap(done).replayed) this.deps.publish.changed({ ask: ref });

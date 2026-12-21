@@ -10,7 +10,6 @@ import {
   type WardenFocusTask,
   wardenResumeMessage,
 } from '../../daemon/lib/index.ts';
-import { lanes, PROJECT } from '../support/board.ts';
 import { taskView } from './board-fixtures.ts';
 
 const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
@@ -35,7 +34,7 @@ const note = (seq: number, text: string): TaskEvent => ({
   text,
 });
 
-const focus = (task = taskView({ title: 'Ship the thing' })): WardenFocusTask => ({ task, laneSet: lanes(PROJECT) });
+const focus = (task = taskView({ title: 'Ship the thing' })): WardenFocusTask => ({ task });
 
 describe('focusCardBrief', () => {
   it('should name the card and its lane, and quote the ask verbatim with where it came from', () => {
@@ -45,7 +44,7 @@ describe('focusCardBrief', () => {
     // Assert
     should(text.split('\n').slice(0, 5)).eql([
       'Your task: &F1 — Ship the thing',
-      'Lane: Implement',
+      'Lane: Doing',
       '',
       'The ask, verbatim (owner):',
       'build the board',
@@ -134,13 +133,13 @@ describe('focusCardBrief', () => {
     ]);
   });
 
-  it('should name lanes by id when the board’s lanes are unknown', () => {
+  it('should name the lane and its history by the Work lane name', () => {
     // Act
-    const text = focusTaskBrief({ task: taskView(), laneSet: null });
+    const text = focusTaskBrief({ task: taskView() });
 
     // Assert
-    should(text).containEql('Lane: implement');
-    should(text).containEql('created in implement');
+    should(text).containEql('Lane: Doing');
+    should(text).containEql('created in Doing');
   });
 
   it('should name a ferret in its history by its session id', () => {

@@ -10,14 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { DaemonBoardStore } from '../../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../../app/lib/machine.ts';
 import { BoardPage } from '../../../../app/views/board-page.tsx';
-import {
-  boardAnswer,
-  fakeEnvironment,
-  fakePort,
-  laneSetFor,
-  PROJECT,
-  servedBoard,
-} from '../../../unit/app/board-support.ts';
+import { boardAnswer, fakeEnvironment, fakePort, PROJECT, servedBoard } from '../../../unit/app/board-support.ts';
 import { specState, specTask } from '../../../unit/app/work-detail-support.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -29,9 +22,9 @@ const refused = params.get('approve') === 'refused';
 
 const store = new DaemonBoardStore(
   fakePort({
-    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never,
-    ...servedBoard(async () => boardAnswer([task], { laneSet: laneSetFor(), projectId: PROJECT })),
-    card: async () => ({ card: task, laneSet: laneSetFor() }),
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry' }] as never,
+    ...servedBoard(async () => boardAnswer([task], { projectId: PROJECT })),
+    card: async () => ({ card: task }),
     specState: async () => specState() as never,
     approveSpec: async () =>
       refused
@@ -43,7 +36,6 @@ const store = new DaemonBoardStore(
             ok: true,
             value: {
               task,
-              laneSet: laneSetFor(),
               made: [],
               approval: { state: 'approved', approver: 'owner', reasons: [] },
               retriage: [],

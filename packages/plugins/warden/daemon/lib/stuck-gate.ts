@@ -16,8 +16,7 @@
  * Pure but for its ports.
  */
 
-import type { LadderAct } from './stuck-ladder.ts';
-import type { InterruptEpisode } from './state.ts';
+import type { LadderAct, LadderProof } from './stuck-ladder.ts';
 import { notReadyReason } from './checks.ts';
 
 /** What the gate reads of a ferret: only what it decides on. */
@@ -63,7 +62,7 @@ export async function liveGate(
   ports: StuckGatePorts,
   sessionId: string,
   act: LadderAct,
-  episode: InterruptEpisode | undefined,
+  episode: LadderProof | undefined,
 ): Promise<string | undefined> {
   const ferret = await ports.ferret(sessionId);
   if (ferret === undefined) return 'it could not be read';
@@ -84,19 +83,22 @@ export async function liveGate(
     const began = Date.parse(episode.at);
     if (!Number.isFinite(began) || ports.launchedSince(sessionId, began))
       return 'it was launched again since the episode began';
-  } else if (act !== 'interrupt') return 'there is no episode for it';
+  } else if (act !== 'interrupt' && act !== 'nudge') return 'there is no episode for it';
   const asked = await ports.prompt(sessionId);
   if (asked === undefined) return 'what its screen asks could not be read';
-  const notReady = notReadyReason({ ...asked, compacting: act !== 'message' && ports.compacting(sessionId) });
+  const physical = act !== 'message' && act !== 'nudge';
+  const notReady = notReadyReason({ ...asked, compacting: physical && ports.compacting(sessionId) });
   if (notReady !== undefined) return notReady;
   // Escape needs the turn to be worked right now: a prompt that came back is a ferret that finished, not one that is stuck.
-  if (act === 'interrupt' && (ferret.state !== 'working' || asked.turnState !== 'working'))
+  if ((act === 'interrupt' || act === 'nudge') && (ferret.state !== 'working' || asked.turnState !== 'working'))
     return 'it is not in the middle of a turn';
-  const held = await ports.ownerHold(sessionId);
+  // Courtesy nudges go through Mailbox, which waits for the person typing. Holds govern the physical recovery steps.
+  const held = act === 'nudge' ? undefined : await ports.ownerHold(sessionId);
   if (held !== undefined) return held;
   const fresh = await ports.fresh(sessionId);
   if (fresh !== undefined) return fresh;
-  const lastHold = await ports.ownerHold(sessionId);
+  const lastHold = act === 'nudge' ? undefined : await ports.ownerHold(sessionId);
   if (lastHold !== undefined) return lastHold;
-  return notReadyReason({ compacting: act !== 'message' && ports.compacting(sessionId) });
+  if ((await ports.launch(sessionId)) !== launch) return 'it was launched again during the fresh look';
+  return notReadyReason({ compacting: physical && ports.compacting(sessionId) });
 }
