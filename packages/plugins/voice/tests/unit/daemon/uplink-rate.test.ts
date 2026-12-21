@@ -146,6 +146,22 @@ describe('a pre-roll never spends the catch-up slack', () => {
   test('a barge-in every 2 s for 20 min behind a 4.8 s stall at the start', () => {
     expect(closedAt(held(phone(20 * MINUTE, { bargeEveryMs: 2_000 }), 4_800))).toBeUndefined();
   });
+
+  test('a 4.8 s stall at the start, then barge-ins at 11, 13 and 15 s that a slowdown delivers within 0.6 s of each other', () => {
+    // Round 5: what is sent from 11 s to 15 s arrives, in order, between 14.44 s and 15 s.
+    const late = (at: number): number => (at < 11_000 || at > 15_000 ? at : 14_440 + (at - 11_000) * 0.14);
+    function* units(): Generator<Arrival> {
+      for (let at = 0; at < MINUTE; at += UNIT_MS) {
+        if (at === 11_000 || at === 13_000 || at === 15_000)
+          for (let index = 0; index < PRE_ROLL_UNITS; index += 1) yield { at, preRoll: true };
+        yield { at };
+      }
+    }
+    const delivered = function* (): Generator<Arrival> {
+      for (const unit of held(units(), 4_800)) yield { ...unit, at: late(unit.at) };
+    };
+    expect(closedAt(delivered())).toBeUndefined();
+  });
 });
 
 describe('a sender that is really too fast is still closed', () => {

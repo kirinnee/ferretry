@@ -26,8 +26,8 @@ import type { KeptEntry, KeptOffer } from './kept.ts';
 const SLACK_UNITS = 5_000 / UNIT_MS;
 /** How much faster than the daemon's clock a phone's audio clock may run for ever (twice the 1,000 ppm of a poor one). */
 const DRIFT_SHARE = 0.002;
-/** What the pre-roll bucket holds: two releases, as a short stall delivers them. */
-const PRE_ROLL_CAPACITY = 2 * PRE_ROLL_UNITS;
+/** What the pre-roll bucket holds: four releases, as a stall or a slowdown delivers them close together. */
+const PRE_ROLL_CAPACITY = 4 * PRE_ROLL_UNITS;
 /** One unit of the pre-roll bucket, which counts in thousandths so that whole milliseconds refill it exactly. */
 const PRE_ROLL_CREDIT = 1_000;
 const ISSUED_KEPT = 32;
@@ -54,7 +54,7 @@ export const toInt16 = (samples: Float32Array): Int16Array => {
  * THE PRE-ROLL: what a barge-in releases, which an honest phone sends on top of real time and marks, is not counted. It has its
  * own bucket: {@link PRE_ROLL_CAPACITY} units, full at the start, refilled at {@link PRE_ROLL_UNITS} a second, so a barge-in
  * every second is always admitted. The mark is the phone's word, so at most {@link PRE_ROLL_UNITS} marked units in a row come
- * out of the bucket. Past either bound a marked unit counts like any other, so a device that lies can hold 1.6x real time and no
+ * out of the bucket. Past either bound a marked unit counts like any other, so a device that lies can hold about 1.6x real time and no
  * more.
  */
 export class UplinkRate {
