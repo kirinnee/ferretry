@@ -47,6 +47,8 @@ export interface ReaderState {
   readonly session?: string;
   /** Set by {@link decodeReader} only: a saved string that was not this reader's. Never encoded. */
   readonly unrecognised?: true;
+  /** Set by {@link decodeReader} only, on an `unrecognised` state: `incident` was read from the raw string (a safe integer) and can be built on. */
+  readonly incidentKnown?: true;
 }
 
 /** An opaque, bounded id of a text (a target): its sha256, hex. Equal texts have equal ids; the text itself is never saved. */
@@ -58,11 +60,37 @@ export const savedSession = (session: string): string => (session.length <= SESS
 export const EMPTY_READER: ReaderState = { scan: {}, incident: 0 };
 const UNRECOGNISED: ReaderState = { scan: {}, incident: 0, unrecognised: true };
 
+/** The incident number of a string this reader refused, when the raw JSON still holds one that can be built on (a safe integer). */
+function rawIncident(text: string): ReaderState {
+  try {
+    const raw: unknown = JSON.parse(text);
+    const i = typeof raw === 'object' && raw !== null ? (raw as { i?: unknown }).i : undefined;
+    return typeof i === 'number' && Number.isSafeInteger(i) && i >= 0 && i < Number.MAX_SAFE_INTEGER
+      ? { scan: {}, incident: i, unrecognised: true, incidentKnown: true }
+      : UNRECOGNISED;
+  } catch {
+    return UNRECOGNISED;
+  }
+}
+
+/**
+ * The number of the incident that follows this state's. An unrecognised string with no incident that can be read takes the clock, so
+ * the number still only goes up: a gap row's id carries it, and a number that went back to 1 would repeat an earlier row's id.
+ */
+export const nextIncident = (held: ReaderState, nowMs: number): number =>
+  held.unrecognised === true && held.incidentKnown !== true ? Math.max(1, Math.trunc(nowMs)) : held.incident + 1;
+
+/** A position the decoder accepts: what is saved is always a state that can be read back, so a position it would refuse is left out. */
+const usable = (position: Scan['messages']): position is NonNullable<Scan['messages']> =>
+  position !== undefined && key.safeParse(position).success;
+
 export const encodeReader = (state: ReaderState): string =>
   JSON.stringify({
     v: 1,
-    ...(state.scan.messages === undefined ? {} : { m: state.scan.messages }),
-    ...(state.scan.parts === undefined ? {} : { p: state.scan.parts }),
+    // A position that cannot be saved (a key too long, a NULL, a number that is not finite, too many keys) is left out: that table is
+    // read again from its first row, which is bounded, and the checkpoint is never one the next look refuses.
+    ...(usable(state.scan.messages) ? { m: state.scan.messages } : {}),
+    ...(usable(state.scan.parts) ? { p: state.scan.parts } : {}),
     i: state.incident,
     ...(state.open === undefined ? {} : { o: state.open }),
     ...(state.db === undefined ? {} : { d: state.db }),
@@ -74,7 +102,7 @@ export function decodeReader(text: string | undefined): ReaderState {
   if (text === undefined) return EMPTY_READER;
   try {
     const parsed = schema.safeParse(JSON.parse(text));
-    if (!parsed.success) return UNRECOGNISED;
+    if (!parsed.success) return rawIncident(text);
     const { m, p, i, o, d, s } = parsed.data;
     return {
       scan: { ...(m === undefined ? {} : { messages: m }), ...(p === undefined ? {} : { parts: p }) },

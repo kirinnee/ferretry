@@ -25,7 +25,7 @@ import type { TailRuntime } from '../../daemon/lib/tail/runtime.ts';
 import type { RowsHalf } from '../../contract/index.ts';
 import type { PollRead, PollRequest } from '../../daemon/lib/tail-rows/read.ts';
 import type { RowsFailure } from '../../daemon/lib/tail-rows/serve.ts';
-import { EMPTY_READER, decodeReader, encodeReader, opaque, savedSession } from './rows-state.ts';
+import { EMPTY_READER, decodeReader, encodeReader, nextIncident, opaque, savedSession } from './rows-state.ts';
 import type { Tap } from './taps.ts';
 
 /** One ferret's database, as the tap sees it. The worker behind it owns the connection, the deadline and the reopening. */
@@ -108,7 +108,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
    */
   const sayLost = async (open: string | undefined): Promise<boolean> => {
     const held = decodeReader(deps.runtime.reader('protocol'));
-    const incident = held.incident + 1;
+    const incident = nextIncident(held, deps.clock.nowMs());
     const said = await deps.runtime.ingest({
       input: {
         source: 'protocol',
@@ -126,8 +126,12 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   const reportLost = async (): Promise<void> => {
     // The marker is the opaque id of the target: a path is never saved, and any length of target fits.
     const mine = opaque(target);
-    if (decodeReader(deps.runtime.reader('protocol')).open === mine) return;
-    await sayLost(mine);
+    const held = decodeReader(deps.runtime.reader('protocol'));
+    if (held.open === mine) return;
+    // A checkpoint this reader cannot read is rotated, never kept: the gap row is the rotation's, the translator's cursor is cleared
+    // with it, and the incident stays open, so the next good read starts from the source's first row and not from an old cursor.
+    if (held.unrecognised === true) await rotate(mine);
+    else await sayLost(mine);
   };
 
   /**
@@ -135,16 +139,16 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
    * clears the translator's cursor and the position in the same step and gives the incident its number; the next read is the NEW
    * source from its first row. Without the row being taken nothing is cleared, and the next look says it again.
    */
-  const rotate = async (): Promise<boolean> => {
+  const rotate = async (open?: string): Promise<boolean> => {
     const held = decodeReader(deps.runtime.reader('protocol'));
-    const incident = held.incident + 1;
+    const incident = nextIncident(held, deps.clock.nowMs());
     const said = await deps.runtime.ingest({
       input: {
         source: 'protocol',
         events: [],
         lost: { why: 'source-unreadable' },
         incident,
-        reader: encodeReader({ scan: {}, incident, session: savedSession(deps.session(target)) }),
+        reader: encodeReader({ scan: {}, incident, open, session: savedSession(deps.session(target)) }),
       },
       cursor: '',
     });

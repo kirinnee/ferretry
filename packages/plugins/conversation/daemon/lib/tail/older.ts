@@ -75,7 +75,8 @@ async function straddles(text: string, at: number, whole: string, masks: StoredM
 
 /**
  * `text[from, to)` masked, the secrets found on the WHOLE of `text` and the slice taken afterwards: a bound that would fall inside a
- * complete secret moves away from it (outwards over the held part), so a secret is masked whole or hidden whole, never cut open.
+ * complete secret moves INWARDS (the end back, the start forward, so the slice only ever gets smaller: the safe direction), so a secret
+ * is masked whole or hidden whole, never cut open.
  */
 async function maskedWithin(text: string, from: number, to: number, masks: StoredMasks): Promise<string> {
   if (from >= to) return '';

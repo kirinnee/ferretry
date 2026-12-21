@@ -946,18 +946,19 @@ describe('a checkpoint the reader does not recognise is a rotation, never an emp
   const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
 
   test.each([
-    ['not json', 'not json'],
-    ['an earlier shape', JSON.stringify({ v: 1, o: 'ses_a\ndb', i: 2, m: [1, 'm1'] })],
-    ['a field too long', JSON.stringify({ v: 1, i: 1, s: 'x'.repeat(5_000) })],
+    ['not json', 'not json', 1],
+    ['an earlier shape', JSON.stringify({ v: 1, o: 'ses_a\ndb', i: 2, m: [1, 'm1'] }), 3],
+    ['a field too long', JSON.stringify({ v: 1, i: 1, s: 'x'.repeat(5_000) }), 2],
   ])(
     '%s: one gap row (source-rotated), the cursor cleared, and the source read from its first row',
-    async (_name, saved) => {
+    async (_name, saved, incident) => {
       const r = rig({ saved });
       r.first().state.rows = [row('m1')];
       r.tap.poke();
       await r.tap.settled();
       expect(lostOf(r)).toHaveLength(1);
-      expect(lostOf(r)[0]).toMatchObject({ events: [], lost: { why: 'source-unreadable' }, cursor: '', incident: 1 });
+      // The number goes on from the raw one when it can be read, and from the clock (at least 1) when it cannot.
+      expect(lostOf(r)[0]).toMatchObject({ events: [], lost: { why: 'source-unreadable' }, cursor: '', incident });
       expect(r.first().polls.map(poll => poll.scan)).toEqual([{}]);
       // What it saved after is a state it reads back: no second rotation at the next change.
       expect(decodeReader(r.ingests.at(-1)?.reader).unrecognised).toBeUndefined();
@@ -978,6 +979,47 @@ describe('a checkpoint the reader does not recognise is a rotation, never an emp
     await r.advance(LOOK_MS);
     expect(lostOf(r)).toHaveLength(2);
     expect(r.first().polls).toHaveLength(1);
+  });
+
+  test('R4-1b: a checkpoint with a readable incident number rotates to the NEXT number, never back to 1', async () => {
+    const r = rig({ saved: JSON.stringify({ v: 1, i: 7, x: 'unknown key' }) });
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r).map(ingest => ingest.incident)).toEqual([8]);
+    expect(decodeReader(r.ingests.at(-1)?.reader).incident).toBe(8);
+  });
+
+  test('R4-1b: a checkpoint with no readable incident number rotates to the clock, so it still only goes up', async () => {
+    const r = rig({ saved: 'not json' });
+    await r.advance(LOOK_MS);
+    expect(lostOf(r).map(ingest => ingest.incident)).toEqual([LOOK_MS]);
+    expect(decodeReader(r.ingests.at(-1)?.reader).incident).toBe(LOOK_MS);
+  });
+
+  test('R4-2: the first look on an unrecognised checkpoint that fails unreadable rotates: cursor cleared, a clean state with the incident open', async () => {
+    const r = rig({ saved: JSON.stringify({ v: 1, i: 3, x: 'unknown key' }) });
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    expect(lostOf(r)[0]).toMatchObject({ lost: { why: 'source-unreadable' }, cursor: '', incident: 4 });
+    const saved = decodeReader(r.ingests.at(-1)?.reader);
+    expect(saved.unrecognised).toBeUndefined();
+    expect(saved.open).toBe(opaque(rowsTarget('db', 'ses_a')));
+    expect(saved.session).toBe('ses_a');
+    // The incident is open, so the looks after say nothing more.
+    r.first().state.version = 2;
+    await r.advance(LOOK_MS);
+    expect(lostOf(r)).toHaveLength(1);
+  });
+
+  test('R4-2: a recognised checkpoint that fails unreadable is not rotated: the cursor stays', async () => {
+    const r = rig({ saved: encodeReader({ scan: {}, incident: 2, session: 'ses_a' }) });
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    expect(lostOf(r)[0]?.cursor).toBeUndefined();
   });
 
   test('no checkpoint at all is a first read and says nothing', async () => {

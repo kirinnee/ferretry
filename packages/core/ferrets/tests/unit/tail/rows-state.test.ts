@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { EMPTY_READER, decodeReader, encodeReader, opaque, savedSession } from '../../../tail/lib/rows-state.ts';
+import {
+  EMPTY_READER,
+  decodeReader,
+  encodeReader,
+  nextIncident,
+  opaque,
+  savedSession,
+} from '../../../tail/lib/rows-state.ts';
 
 describe('the rows tap’s saved state', () => {
   test('a state it wrote reads back as it was', () => {
@@ -46,5 +53,56 @@ describe('the rows tap’s saved state', () => {
     expect(savedSession(long)).toBe(opaque(long));
     const text = encodeReader({ scan: {}, incident: 0, session: savedSession(long) });
     expect(decodeReader(text).unrecognised).toBeUndefined();
+  });
+});
+
+describe('what it writes is always what it reads back (R4-1a)', () => {
+  const longKey = 'k'.repeat(401);
+  test.each([
+    ['a key string longer than the bound', { messages: [1, longKey] as (string | number)[] }],
+    ['a NULL time', { messages: [null, 'm1'] as unknown as (string | number)[] }],
+    ['a NULL key column', { parts: [5, null] as unknown as (string | number)[] }],
+    ['a non-finite number', { parts: [Number.NaN, 'p'] as (string | number)[] }],
+    ['an infinite number', { messages: [1, Number.POSITIVE_INFINITY] as (string | number)[] }],
+    ['more than eight keys', { messages: [1, 2, 3, 4, 5, 6, 7, 8, 9] as (string | number)[] }],
+    ['an empty key', { messages: [] as (string | number)[] }],
+  ])('%s is left out, never saved as a state the decoder refuses', (_name, scan) => {
+    const text = encodeReader({ scan, incident: 4, session: 'ses_a' });
+    const state = decodeReader(text);
+    expect(state.unrecognised).toBeUndefined();
+    expect(state.incident).toBe(4);
+    expect(state.session).toBe('ses_a');
+    expect(state.scan).toEqual({});
+  });
+
+  test('a good position is kept next to a refused one', () => {
+    const state = decodeReader(encodeReader({ scan: { messages: [1, longKey], parts: [2, 'p2'] }, incident: 1 }));
+    expect(state.unrecognised).toBeUndefined();
+    expect(state.scan).toEqual({ parts: [2, 'p2'] });
+  });
+});
+
+describe('an unrecognised string still says how many incidents it had (R4-1b)', () => {
+  test('a safe integer in the raw JSON is carried, so the next incident goes up from it', () => {
+    const state = decodeReader(JSON.stringify({ v: 1, i: 7, x: 1 }));
+    expect(state.unrecognised).toBe(true);
+    expect(nextIncident(state, 99_000)).toBe(8);
+  });
+
+  test.each([
+    ['not json', 'not json'],
+    ['no incident', JSON.stringify({ v: 2 })],
+    ['a fractional one', JSON.stringify({ v: 1, i: 1.5, x: 1 })],
+    ['a negative one', JSON.stringify({ v: 1, i: -3, x: 1 })],
+    ['a string', JSON.stringify({ v: 1, i: '4', x: 1 })],
+    ['an unsafe one', '{"v":1,"i":9007199254740993,"x":1}'],
+    ['the largest safe one', JSON.stringify({ v: 1, i: Number.MAX_SAFE_INTEGER, x: 1 })],
+  ])('%s: the clock is the number, so it only goes up', (_name, text) => {
+    expect(nextIncident(decodeReader(text), 123_456)).toBe(123_456);
+  });
+
+  test('a recognised state goes up by one, whatever the clock says', () => {
+    expect(nextIncident(decodeReader(encodeReader({ scan: {}, incident: 5 })), 123_456)).toBe(6);
+    expect(nextIncident(decodeReader(undefined), 123_456)).toBe(1);
   });
 });
