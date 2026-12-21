@@ -84,12 +84,8 @@ describe('queueMoved: whether a write moved what the queue or the gate judge', (
     should(queueMoved(claimed, claimed)).be.false();
     should(queueMoved(undefined, undefined)).be.false();
     should(queueMoved(claimed, { ...claimed, title: 'another', history: [], order: 2 })).be.false();
-    should(
-      queueMoved(claimed, { ...claimed, facts: { ...claimed.facts!, landed: { laneId: 'todo', seq: 4 } } }),
-    ).be.false();
     const reordered = Object.fromEntries(Object.entries(claimed).reverse()) as Task;
     should(queueMoved(claimed, reordered)).be.false();
-    should(queueMoved(claimed, { ...claimed, snoozed: undefined })).be.false();
   });
 
   it.each([

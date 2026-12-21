@@ -74,6 +74,8 @@ async function fixture(
     send: async () => 'handed',
     session: async () => 's',
     records: async (id, limit) => (records[id] ?? []).slice(-limit),
+    written: async () => undefined,
+    recordFile: async (ferret: string) => `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
     draft: () => undefined,
     ...(options.noRequest === true
       ? {}

@@ -6,20 +6,6 @@ import { JOIN_AT, joinBoard, joinReader, joinTask, noJoinTrains } from '../../su
 import { MACHINE } from '../../support/board.ts';
 
 describe('join readiness and trusted replacement sources', () => {
-  test('finishing fanned-out legacy children does not invent a cleared discovery outcome', async () => {
-    const base = joinTask('F3').work!.triage!;
-    const root = joinTask('F3', {
-      stage: 'spec',
-      triage: {
-        ...base,
-        discovery: ['survey'],
-        clarity: { ...base.clarity, answers: { ...base.clarity.answers, approachKnown: false } },
-      },
-      discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F4', 'F99'] } },
-    });
-    const finished = joinTask('F4', {}, { parent: { id: 'F3' }, work: undefined, laneId: 'closed' });
-    expect((await joinReader([root, finished]).read('F3')).refused[0]?.reason).toBe('unshaped');
-  });
   test('R5: a verified lead may mark disjoint work; a verified human retains owner source', async () => {
     const tasks = [joinTask('F1', {}, { files: ['old'], assignee: 'worker' }), joinTask('F3', {}, { files: ['new'] })];
     for (const [standing, source] of [

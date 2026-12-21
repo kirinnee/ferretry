@@ -58,7 +58,8 @@ describe('a browser on a worker machine', () => {
     const { instance, opened } = launcher(() => 'online');
     const browser = await instance.launch(VIEWPORT, 'work');
     expect(JSON.parse(opened[0] ?? '{}')).toMatchObject({
-      v: 1,
+      v: 2,
+      proxy: null,
       identity: 'work',
       viewport: VIEWPORT,
       mode: 'headless',

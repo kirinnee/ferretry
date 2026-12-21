@@ -462,6 +462,30 @@ describe('a saved value that is typed or kept', () => {
     for (const each of [missing, refused, down, odd]) should(each.w.writes).eql([]);
   });
 
+  it("should tell the observer which account supplied the password: the owner-typed password is not the account's", async () => {
+    const owner = await raised();
+    await owner.w.service.deliver(
+      SESSION,
+      owner.request.id,
+      owner.w.send(owner.request, {
+        entry: 'GITHUB',
+        fields: [{ field: 'pass', padded: padInputValue('owner-typed-password') }],
+      }),
+      OWNER,
+    );
+    await tick();
+    should((owner.w.delivered[0] as { accountPassword?: boolean }).accountPassword).be.false();
+    const account = await raised();
+    await account.w.service.deliver(
+      SESSION,
+      account.request.id,
+      account.w.send(account.request, { entry: 'GITHUB', fields: [{ field: 'user', padded: padInputValue('kirin') }] }),
+      OWNER,
+    );
+    await tick();
+    should((account.w.delivered[0] as { accountPassword?: boolean }).accountPassword).be.true();
+  });
+
   it('should keep the facts of a delivery from a failing observer from failing the delivery', async () => {
     const { w, request } = await raised();
     w.state.observerFails = true;
@@ -470,6 +494,58 @@ describe('a saved value that is typed or kept', () => {
     await tick();
 
     should(result.state).equal('delivered');
+  });
+
+  it('should count an account password even when the owner supplies a second secret in the same delivery', async () => {
+    const fields = [
+      pageField('user'),
+      pageField('pass'),
+      pageField('other', {}, { type: 'password', name: 'password' }),
+    ];
+    const w = world({ facts: page({}, fields), accounts: github() });
+    await w.service.raise(SESSION, {
+      ...PAGE_LOGIN,
+      fields: [
+        ...(PAGE_LOGIN.fields ?? []),
+        {
+          id: 'other',
+          label: 'Other password',
+          sensitivity: 'secret',
+          element: { kind: 'selector', selector: '#other' },
+        },
+      ],
+    });
+    const request = await w.pending();
+    const result = await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, {
+        entry: 'GITHUB',
+        fields: [{ field: 'other', padded: padInputValue('owner-other-password') }],
+      }),
+      OWNER,
+    );
+    await tick();
+    should(result.state).equal('delivered');
+    should((w.delivered[0] as { accountPassword?: boolean }).accountPassword).be.true();
+    should(w.writes[0]?.values).containEql(PASSWORD);
+    should(w.writes[0]?.values).containEql('owner-other-password');
+  });
+
+  it('should attribute an explicitly saved delivered password to the saved account', async () => {
+    const { w, request } = await raised();
+    const result = await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, {
+        fields: bothFields('kirin', 'owner-saved-password'),
+        save: keep(),
+      }),
+      OWNER,
+    );
+    await tick();
+    should(result.saved?.ok).be.true();
+    should((w.delivered[0] as { accountPassword?: boolean }).accountPassword).be.true();
   });
 });
 

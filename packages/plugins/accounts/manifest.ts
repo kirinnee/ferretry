@@ -29,6 +29,7 @@ import {
   AccountsPort,
   AUDIT,
   CONFIGURE,
+  CONFIGURE_PROMPTS_AS_USE,
   GUARD_NONE,
   NARROW,
   NARROW_CONFIGURE,
@@ -206,6 +207,24 @@ export default definePlugin({
         naturallyIdempotent:
           'the merged-away account is gone after the first call; a repeat finds it missing, is refused and changes nothing',
       }),
+      route('POST /v1/accounts/:id/password/generate', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE_PROMPTS_AS_USE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'not repeatable: each call makes a new password and keeps the old one, so a repeat is a second change the owner asked for',
+      }),
+      route('GET /v1/accounts/:id/history', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       // Archive and unarchive only ever NARROW what ferrets may do (an archived account reads as Never; unarchive returns to
       // Ask first), so neither takes a passkey; both are the owner's own acts.
       route('POST /v1/accounts/:id/archive', {
@@ -323,6 +342,14 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent:
           'links a forgotten edge back; a repeat finds it no longer forgotten, is refused as stale and changes nothing',
+      }),
+      route('GET /v1/accounts/health', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
       }),
       route('GET /v1/accounts/look-alike', {
         minimum: 'operator',
@@ -495,15 +522,39 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
-      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
-      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
-      route('GET /v1/sign-in-grants', {
+      route('GET /v1/copy-saves', {
         minimum: 'operator',
         caller: 'person',
-        capability: USE.secrets,
+        capability: USE.terminal,
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
+      }),
+      route('GET /v1/copy-saves/:saveId', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/copy-saves/:saveId/save', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a save is spent by its first answer; a repeat finds it answered and writes nothing',
+      }),
+      route('POST /v1/copy-saves/:saveId/decline', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a declined save stays declined; a repeat answers the same final save',
       }),
       route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
         minimum: 'operator',
@@ -513,6 +564,16 @@ export default definePlugin({
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
         naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
+      }),
+      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
+      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
+      route('GET /v1/sign-in-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
       }),
       route('POST /v1/sign-in-grants/:ask/answer', {
         minimum: 'operator',
@@ -640,6 +701,15 @@ export default definePlugin({
         naturallyIdempotent:
           'one stage per sign-in: a newer stage replaces the waiting one, so a repeat leaves one waiting stage of the same rule',
       }),
+      route('DELETE /v1/accounts/:id/switch/codes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
+      }),
       route('POST /v1/sign-in-rules/stages/:stage/bind', {
         minimum: 'operator',
         caller: 'person',
@@ -703,7 +773,7 @@ export default definePlugin({
         ...TOOL,
         capability: USE.terminal,
         guard: NO_VALUE,
-        summary: 'ask the owner to paste sealed:<name> into a terminal, a page field or a saved secret',
+        summary: 'ask the owner to paste sealed:<name> into a terminal, a page field, a saved secret or an account',
       }),
       // ASKING TOOL: raises one card for the owner and changes nothing the owner has not allowed. A ferret's own call
       // only (a person's route has no agenda to raise on); it parses its own call (the contract's
@@ -880,6 +950,19 @@ export default definePlugin({
           { flag: '--no-username', help: 'remove the username' },
           { flag: '--password', help: 'replace the password (typed at a hidden prompt)' },
           { flag: '--totp', help: '(moved) a 2FA seed is saved with `account factor add <id> --totp`' },
+        ],
+      }),
+      verb('account password generate', {
+        summary: 'make a new password inside the daemon and keep it as the current one (the old one is kept)',
+        args: [{ name: 'id', help: 'the account' }],
+        options: [
+          { flag: '--words', help: 'four words with a separator instead of 24 characters' },
+          { flag: '--pin', help: '8 digits' },
+          { flag: '--length <n>', help: 'characters, words or digits' },
+          { flag: '--separator <s>', help: 'between words: - . _ a space, or empty' },
+          { flag: '--maxlength <n>', help: 'the field limit of the site' },
+          { flag: '--rules <text>', help: 'the passwordrules text of the site' },
+          { flag: '-y, --yes', help: 'do not ask before replacing the current password' },
         ],
       }),
       verb('account rename', {

@@ -1055,29 +1055,15 @@ verify)
   board_rc=0
   fy5 board --project all --state open --all --json >/dev/null 2>&1 || board_rc=$?
   if [ "${board_rc}" = 69 ]; then
-    : >"${work}/cards.v4"
-    for s in open closed dropped; do jq -r '.cards[].id' "${base}/board-${s}.json" >>"${work}/cards.v4" || fail "cannot read the baseline board (${s})"; done
-    sort -o "${work}/cards.v4" "${work}/cards.v4"
-    # Each carried card is read through the schema the Board itself reads with (a file that only has an id was not kept).
-    : >"${work}/cards.v5"
-    cards_bad=""
-    # Judged by the helper's EXIT STATUS (any nonzero, signals included): stderr is only the detail, so a silent exit 1 or a SIGKILL fails too.
-    cards_rc=0
-    (cd "${CONVERTER_DIR}" && bun src/verify-cards.ts "${H}/state/board/cards") >"${work}/cards.v5" 2>"${work}/cards.err" || cards_rc=$?
-    if [ "${cards_rc}" != 0 ]; then
-      cards_bad="$(head -n 1 "${work}/cards.err")"
-      [ -n "${cards_bad}" ] || cards_bad="the card check exited ${cards_rc} without saying why"
-    fi
-    sort -o "${work}/cards.v5" "${work}/cards.v5"
-    cards_n="$(wc -l <"${work}/cards.v4" | tr -d ' ')"
-    if [ -n "${cards_bad}" ]; then
-      row "cards (Board is off in 5.0)" FAIL "a carried card cannot be read: ${cards_bad}"
-    elif cmp -s "${work}/cards.v4" "${work}/cards.v5"; then
-      cards_ok=1
-      row "cards (Board is off in 5.0)" OK "${cards_n} cards carried, same ids (id-list hash $(sha256_of "${work}/cards.v4"))"
-    else
-      row "cards (Board is off in 5.0)" FAIL "carried card ids differ from the baseline (${cards_n} in v4, $(wc -l <"${work}/cards.v5" | tr -d ' ') in v5)"
-    fi
+    # Cards: NOT carried either (owner rule 2026-12-20: 5.0 keeps no backward compatibility, so no v4 board is converted). The v4
+    # baseline cards are counted only to say what was left in v4's home.
+    cards_n=0
+    for s in open closed dropped; do
+      n="$(jq -r '[.cards[].id] | length' "${base}/board-${s}.json")" || fail "cannot read the baseline board (${s})"
+      cards_n=$((cards_n + n))
+    done
+    cards_ok=1
+    row "cards (Board is off in 5.0)" OK "not carried: the board starts empty in 5.0 (${cards_n} cards stay in v4's home)"
     # Agenda: NOT carried. Asks start empty in 5.0 (no importer), so v4's items are counted from v4's own files only to
     # say what was left in v4's home; none may appear in v5's ledgers (the converter writes none, and v5 reads none).
     agenda_n=0
@@ -1101,7 +1087,7 @@ verify)
       row "agenda items (Agenda is off in 5.0)" FAIL "${carried_n} v4 agenda items are in the v5 home, but 5.0 carries none"
     fi
     [ "${cards_ok:-0}" = 1 ] && [ "${agenda_ok:-0}" = 1 ] &&
-      board_note="Your ${cards_n} cards were kept. Your ${agenda_n} agenda items were not: Asks start empty in 5.0 (they stay in v4's home). Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you."
+      board_note="Your ${cards_n} cards and ${agenda_n} agenda items were not carried: the board and Asks start empty in 5.0 (they stay in v4's home). Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you."
   else
     # Board: ids exactly (FAIL), lanes shown to the owner (REVIEW).
     for s in open closed dropped; do

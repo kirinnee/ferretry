@@ -1,11 +1,5 @@
 import { describe, it } from 'bun:test';
-import {
-  type BoardProjectId,
-  type Task,
-  type LaneSet,
-  type PrLink,
-  UNFILED_PROJECT_ID,
-} from '../../../contract/index.ts';
+import { type BoardProjectId, type Task, type PrLink, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import should from 'should';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
 import {
@@ -16,18 +10,7 @@ import {
   UnfiledRefiler,
   type UnfiledRefilerPorts,
 } from '../../../daemon/lib/github/index.ts';
-import {
-  boardTask,
-  FakeLanes,
-  lanes,
-  MemoryBoardStore,
-  NOW,
-  OTHER_PROJECT,
-  PROJECT,
-  templateLanes,
-  withHistory,
-  world,
-} from '../board/support.ts';
+import { boardTask, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT, withHistory, world } from '../board/support.ts';
 import { prUrl, REPO } from './support.ts';
 
 const merged = (number: number, repo = REPO): PrLink => ({
@@ -44,7 +27,7 @@ const merged = (number: number, repo = REPO): PrLink => ({
 });
 
 const unfiled = (overrides: Partial<Task> = {}): Task =>
-  boardTask({ projectId: UNFILED_PROJECT_ID, laneId: 'doing', workflow: 'quick', ...overrides });
+  boardTask({ projectId: UNFILED_PROJECT_ID, laneId: 'doing', ...overrides });
 
 const withPrs = (prs: readonly PrLink[], overrides: Partial<Task> = {}): Task =>
   unfiled({ links: { prs: [...prs], branch: null, commits: [], docs: [] }, ...overrides });
@@ -56,7 +39,7 @@ const REMOTES: readonly ProjectRemote[] = [
 
 describe('archived Unfiled destinations', () => {
   it.each(['pr', 'folder'] as const)(
-    'skips a %s target before proposing lanes, then refiles after unarchive',
+    'skips a %s target while its board is archived, then refiles after unarchive',
     async source => {
       // Arrange
       let archived = true;
@@ -65,14 +48,11 @@ describe('archived Unfiled destinations', () => {
         sessions: new Boards({ lead: PROJECT }),
         archived: async () => (archived ? 'Ferretry' : undefined),
       });
-      subject.sets.delete(PROJECT);
       // Act / Assert
       should(await subject.refiler.run(REMOTES)).be.empty();
-      should(subject.proposals).be.empty();
       should(subject.store.writes).be.empty();
       archived = false;
       should(await subject.refiler.run(REMOTES)).deepEqual(['F1']);
-      should(subject.proposals).have.length(1);
     },
   );
 });
@@ -95,24 +75,11 @@ interface RigOptions {
   readonly sessions?: Boards;
   readonly board?: (service: BoardService) => UnfiledRefilerPorts['board'];
   readonly projects?: UnfiledRefilerPorts['projects'];
-  /** Whether a proposal for a project with no lanes succeeds (default) or fails, or throws. */
-  readonly propose?: 'ok' | 'refused' | 'throws';
 }
 
 const rig = (options: RigOptions) => {
   const store = new MemoryBoardStore(options.cards);
-  const sets = new Map<BoardProjectId, LaneSet>([
-    [PROJECT, lanes(PROJECT)],
-    [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
-    [UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick')],
-  ]);
-  const service = new BoardService(
-    world({
-      store,
-      lanes: new FakeLanes(sets),
-    }),
-  );
-  const proposals: { projectId: string; ferret: string }[] = [];
+  const service = new BoardService(world({ store }));
   const warnings: string[] = [];
   const clock = { ms: Date.parse(NOW) };
   const sessions = options.sessions ?? new Boards();
@@ -120,17 +87,6 @@ const rig = (options: RigOptions) => {
     archived: options.archived,
     board: options.board?.(service) ?? service,
     sessions,
-    lanes: {
-      laneSet: async projectId => sets.get(projectId) ?? null,
-      propose: async (projectId, ferret) => {
-        proposals.push({ projectId, ferret });
-        if (options.propose === 'throws') throw new Error('lane store damaged');
-        if (options.propose === 'refused') return null;
-        const proposed = { ...templateLanes(projectId, 'pr-release-verify'), confirmedBy: null };
-        sets.set(projectId, proposed);
-        return proposed;
-      },
-    },
     projects: options.projects ?? { projects: async () => [{ id: PROJECT, name: 'Ferretry', path: '/p' }] },
     copies: { repositoryOf: async path => (path === '/p' ? REPO : null) },
     clock: { now: () => new Date(clock.ms).toISOString() },
@@ -142,8 +98,6 @@ const rig = (options: RigOptions) => {
     sessions,
     warnings,
     clock,
-    proposals,
-    sets,
     stored: (id = 'F1') => store.cards.get(id) as Task,
   };
 };
@@ -158,7 +112,7 @@ describe('UnfiledRefiler: a linked PR in a project’s repository', () => {
 
     // Assert
     should(refiled).deepEqual(['F1']);
-    should(subject.stored()).match({ projectId: PROJECT, laneId: 'merged' });
+    should(subject.stored()).match({ projectId: PROJECT, laneId: 'doing' });
     should(subject.stored().history.find(event => event.type === 'refiled')).match({
       actor: { kind: 'daemon' },
       toProject: PROJECT,
@@ -192,7 +146,7 @@ describe('UnfiledRefiler: the folder the card’s ferret works in', () => {
     // Assert
     should(refiled).deepEqual(['F1', 'F2', 'F3']);
     should(sessions.asked).deepEqual(['lead']);
-    should(subject.stored('F2')).match({ projectId: OTHER_PROJECT, laneId: 'implement' });
+    should(subject.stored('F2')).match({ projectId: OTHER_PROJECT, laneId: 'doing' });
     should(subject.stored('F3').history.find(event => event.type === 'refiled')).match({
       reason: "&F3's ferret lead works in Docs, so the task belongs on its board",
     });
@@ -264,9 +218,9 @@ describe('UnfiledRefiler: what it leaves alone', () => {
     const sessions = new Boards({ lead: PROJECT });
     const subject = rig({
       cards: [
-        withPrs([merged(985)], { laneId: 'closed' }),
+        withPrs([merged(985)], { laneId: 'done' }),
         withPrs([merged(985)], { id: 'F2', dropped: { reason: 'not needed', at: NOW } }),
-        boardTask({ id: 'F3', laneId: 'implement' }),
+        boardTask({ id: 'F3', laneId: 'doing' }),
         onPurpose,
       ],
       sessions,
@@ -407,50 +361,9 @@ describe('readProjectRemotes', () => {
 });
 
 describe('UnfiledRefiler: the live audit after 4.147.0', () => {
-  const NIX_REGISTRY = '33333333-3333-4333-8333-333333333333';
   const released = (number: number, version: string): PrLink => ({
     ...merged(number),
     releasedIn: { version, tag: `v${version}`, at: '2026-10-30T14:45:03Z' },
-  });
-
-  it('should give a project with no lanes its inferred lanes as the card’s ferret, then refile, in one pass (&I26)', async () => {
-    // Arrange: nix-registry was registered before projects got lanes; its ferret's folder is in it.
-    const i26 = withPrs([merged(96, 'AtomiCloud/nix-registry')], { id: 'I26', kind: 'infra', owner: 'mvuk89us' });
-    const i1 = withPrs([merged(98, 'AtomiCloud/nix-registry')], { id: 'I1', kind: 'infra', owner: 'mvuk89us' });
-    const subject = rig({ cards: [i26, i1], sessions: new Boards({ mvuk89us: NIX_REGISTRY }) });
-
-    // Act
-    const refiled = await subject.refiler.run([...REMOTES, { id: NIX_REGISTRY, name: 'nix-registry', repo: null }]);
-
-    // Assert
-    should(refiled).deepEqual(['I26', 'I1']);
-    should(subject.proposals).deepEqual([{ projectId: NIX_REGISTRY, ferret: 'mvuk89us' }]);
-    should(subject.sets.get(NIX_REGISTRY)?.confirmedBy).be.null();
-    should(subject.stored('I26')).match({ projectId: NIX_REGISTRY, laneId: 'merged' });
-    should(subject.warnings).be.empty();
-  });
-
-  it('should leave the cards Unfiled and say so once when the proposal is refused, and report one that throws', async () => {
-    // Arrange
-    const tasks = [unfiled({ owner: 'mvuk89us' }), unfiled({ id: 'F2', owner: 'mvuk89us' })];
-    const refused = rig({ cards: tasks, sessions: new Boards({ mvuk89us: NIX_REGISTRY }), propose: 'refused' });
-    const throws = rig({ cards: tasks, sessions: new Boards({ mvuk89us: NIX_REGISTRY }), propose: 'throws' });
-
-    // Act
-    await refused.refiler.run(REMOTES);
-    refused.clock.ms += SESSION_BOARD_RETRY_MS;
-    await refused.refiler.run(REMOTES);
-    await throws.refiler.run(REMOTES);
-
-    // Assert
-    should(refused.warnings).deepEqual([
-      `Unfiled board: could not propose lanes for project ${NIX_REGISTRY}, so its tasks stay Unfiled for now`,
-    ]);
-    should(refused.stored().projectId).equal(UNFILED_PROJECT_ID);
-    should(throws.warnings).deepEqual([
-      'Unfiled board: could not refile &F1: lane store damaged',
-      'Unfiled board: could not refile &F2: lane store damaged',
-    ]);
   });
 
   it('should refile a card whose merged PRs are in a project’s repository by its PRs, at boot (&F116)', async () => {
@@ -458,7 +371,7 @@ describe('UnfiledRefiler: the live audit after 4.147.0', () => {
     const f116 = withPrs([released(990, '4.128.0'), released(1048, '4.140.0'), released(1063, '4.142.0')], {
       id: 'F116',
       owner: 'mvuzx42l',
-      laneId: 'to-test',
+      laneId: 'proving',
     });
     const subject = rig({ cards: [f116] });
 
@@ -467,7 +380,7 @@ describe('UnfiledRefiler: the live audit after 4.147.0', () => {
 
     // Assert
     should(refiled).deepEqual(['F116']);
-    should(subject.stored('F116')).match({ projectId: PROJECT, laneId: 'released' });
+    should(subject.stored('F116')).match({ projectId: PROJECT, laneId: 'proving' });
     should(subject.stored('F116').history.find(event => event.type === 'refiled')).match({
       reason: "&F116's PR #990 is in kirinnee/ferretry, which Ferretry owns",
     });

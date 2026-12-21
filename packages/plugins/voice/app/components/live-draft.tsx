@@ -10,23 +10,13 @@
  * more words join it (the draft reducer, `draft.ts`); when it sends, the chat's own message replaces it, and when it runs out it is
  * the greyed one below. Never a stack of fragments.
  *
- * A turn the SPEAKER LOCK did not send (another voice, or too short to tell) stays as a GREYED, struck-through bubble with the
- * reason under it ("Not sent — another voice"): the person sees what was ignored. It is never a message. Under it ONE button,
- * "That was me", sends those words at once as the person's own message (the machine does it, and learns the voice); it hides on the
- * tap, and when the machine no longer holds the turn a short note says so.
+ * A turn the SPEAKER LOCK did not send (another voice, or too short to tell) is not a bubble: it is the small chip on the
+ * composer's edge (`features/speaker-lock/rejected-chips.tsx`), which takes no height in the page.
  */
 import './voice-mode.css';
-import { useState } from 'react';
 import type { ConversationRowEntry } from '@ferretry/plugin-conversation/contract';
-import {
-  CLAIM_EXPIRED_SENTENCE,
-  CLAIM_FAILED_SENTENCE,
-  CLAIM_LABEL,
-  sendClaim,
-} from '../features/speaker-lock/claim.ts';
-import { HELD_LABEL, notSentLabel } from '../features/speaker-lock/speaker-view.ts';
+import { HELD_LABEL } from '../features/speaker-lock/speaker-view.ts';
 import type { LiveDraft } from '../lib/voice-mode/draft.ts';
-import { Button } from '../shell-voice.ts';
 
 /** What the bubble needs of a chat row: whether it is the send, and (to know a reply began) its id and kind. */
 type DraftRow = Pick<ConversationRowEntry, 'send'> & Partial<Pick<ConversationRowEntry, 'id' | 'kind'>>;
@@ -44,8 +34,8 @@ const pendingDrafts = (
   sends: readonly { readonly sendId: string }[],
 ): readonly LiveDraft[] =>
   drafts.filter(draft => {
-    // A not-sent turn with no words yet has nothing to grey: its label waits for them.
-    if (draft.notSent !== undefined && draft.text === '') return false;
+    // A turn that was not sent is the composer's chip, not a bubble.
+    if (draft.notSent !== undefined) return false;
     if (draft.sendId === undefined) return true;
     const { sendId } = draft;
     if (rows.some(row => row.send?.sendId === sendId) || sends.some(send => send.sendId === sendId)) return false;
@@ -57,49 +47,6 @@ export interface LiveDraftProps {
   readonly rows: readonly DraftRow[];
   /** The daemon's send ledger (`ConversationAboveComposerProps.sends`): a turn it holds is drawn by the chat, in place. */
   readonly sends?: readonly { readonly sendId: string }[];
-  /** The ferret whose stream is open: "That was me" asks that stream (`claim.ts`) to claim a turn. Without it the button is not drawn. */
-  readonly ferretId?: string;
-}
-
-/** A turn the speaker lock did not send: greyed, with the reason and, until it is tapped or too late, the one button. */
-function NotSentBubble({
-  draft,
-  onClaim,
-}: {
-  readonly draft: LiveDraft;
-  readonly onClaim: ((turn: number) => void) | undefined;
-}) {
-  const [tapped, setTapped] = useState(false);
-  const claimable = onClaim !== undefined && draft.notSent !== undefined && draft.unclaimed === undefined && !tapped;
-  return (
-    <div
-      aria-live="off"
-      className="fy-voice-draft fy-voice-draft--not-sent"
-      data-live-draft={draft.turn}
-      data-live-draft-not-sent={draft.notSent}
-    >
-      <span className="fy-voice-draft__words">{draft.text}</span>
-      <span className="fy-voice-draft__why">{draft.notSent === undefined ? '' : notSentLabel(draft.notSent)}</span>
-      {draft.unclaimed === undefined ? null : (
-        <span className="fy-voice-draft__late" data-live-draft-unclaimed={draft.unclaimed} role="status">
-          {draft.unclaimed === 'expired' ? CLAIM_EXPIRED_SENTENCE : CLAIM_FAILED_SENTENCE}
-        </span>
-      )}
-      {claimable ? (
-        <Button
-          className="fy-voice-draft__claim"
-          data-live-draft-claim={draft.turn}
-          onClick={() => {
-            setTapped(true);
-            onClaim(draft.turn);
-          }}
-          type="button"
-        >
-          {CLAIM_LABEL}
-        </Button>
-      ) : null}
-    </div>
-  );
 }
 
 /** Words the machine holds: one message that has not been sent, with the words so far and a small badge saying so. */
@@ -119,7 +66,7 @@ function HeldBubble({ draft }: { readonly draft: LiveDraft }) {
   );
 }
 
-export function LiveDraftBubbles({ drafts, rows, sends = [], ferretId }: LiveDraftProps) {
+export function LiveDraftBubbles({ drafts, rows, sends = [] }: LiveDraftProps) {
   const shown = pendingDrafts(drafts, rows, sends);
   if (shown.length === 0) return null;
   return (
@@ -127,12 +74,6 @@ export function LiveDraftBubbles({ drafts, rows, sends = [], ferretId }: LiveDra
       {shown.map(draft =>
         draft.held === true ? (
           <HeldBubble draft={draft} key={draft.turn} />
-        ) : draft.notSent !== undefined ? (
-          <NotSentBubble
-            draft={draft}
-            key={draft.turn}
-            onClaim={ferretId === undefined ? undefined : turn => sendClaim(ferretId, turn)}
-          />
         ) : (
           <p
             aria-live="off"

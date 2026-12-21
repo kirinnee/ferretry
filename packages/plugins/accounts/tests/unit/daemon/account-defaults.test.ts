@@ -274,15 +274,17 @@ describe('the switch reads the account’s rule (W1-12)', () => {
   };
 
   it('reads Use automatically from a rule in force, and Ask first with no rule', async () => {
-    should(await ruled({ kind: 'auto' }).defaults.switchOf('GITHUB')).equal('auto');
+    should(await ruled({ kind: 'auto', codes: false }).defaults.switchOf('GITHUB')).equal('auto');
     should(await ruled(undefined).defaults.switchOf('GITHUB')).equal('ask-first');
   });
 
   it('lets the owner’s own Never beat a rule, and Ask first beat it too (a file edited by hand fails closed)', async () => {
-    should(await ruled({ kind: 'auto' }, { switches: { GITHUB: 'never' } }).defaults.switchOf('GITHUB')).equal('never');
-    should(await ruled({ kind: 'auto' }, { switches: { GITHUB: 'ask-first' } }).defaults.switchOf('GITHUB')).equal(
-      'ask-first',
-    );
+    should(
+      await ruled({ kind: 'auto', codes: false }, { switches: { GITHUB: 'never' } }).defaults.switchOf('GITHUB'),
+    ).equal('never');
+    should(
+      await ruled({ kind: 'auto', codes: false }, { switches: { GITHUB: 'ask-first' } }).defaults.switchOf('GITHUB'),
+    ).equal('ask-first');
   });
 
   it('reads a paused rule as Ask first and says why, even beside an old always-use line', async () => {
@@ -297,7 +299,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
   });
 
   it('refuses a bare write of Use automatically, and ends the rule BEFORE it writes Ask first or Never', async () => {
-    const { defaults, held, ended } = ruled({ kind: 'auto' });
+    const { defaults, held, ended } = ruled({ kind: 'auto', codes: false });
     should(await defaults.setSwitch('GITHUB', 'auto').catch((error: unknown) => error)).be.instanceOf(
       AccountSwitchNeedsRule,
     );
@@ -310,7 +312,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
   it('writes nothing when the rule cannot be ended, so the switch still reads what it did', async () => {
     const { defaults, state: held } = world();
     defaults.bindRules({
-      state: () => ({ kind: 'auto' }),
+      state: () => ({ kind: 'auto', codes: false }),
       retire: async () => Promise.reject(new Error('the rules file cannot be written')),
     });
     await defaults.setSwitch('GITHUB', 'never').catch(() => undefined);
@@ -351,7 +353,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
 
   it('ends the rule of an account the file turns down, so deleting the entry later reads Ask first with no rule', async () => {
     const { defaults, state: held } = world({ file: { switches: { GITHUB: 'never' } } });
-    let rule: RuleState = { kind: 'auto' };
+    let rule: RuleState = { kind: 'auto', codes: false };
     defaults.bindRules({
       state: () => rule,
       retire: async () => {
@@ -368,7 +370,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
 
   it('keeps an account noted until its rule has ended, even if the entry is removed before the retire could write', async () => {
     const { defaults, state: held } = world({ file: { switches: { GITHUB: 'ask-first' } } });
-    let rule: RuleState = { kind: 'auto' };
+    let rule: RuleState = { kind: 'auto', codes: false };
     let broken = true;
     defaults.bindRules({
       state: () => rule,
@@ -395,7 +397,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
   });
 
   it('does not end the rule of an account the file does not turn down', async () => {
-    const { defaults, ended } = ruled({ kind: 'auto' }, { switches: { GITLAB: 'never' } });
+    const { defaults, ended } = ruled({ kind: 'auto', codes: false }, { switches: { GITLAB: 'never' } });
     await defaults.retireTurnedDown();
     should(ended).eql(['GITLAB']);
     should(await defaults.switchOf('GITHUB')).equal('auto');
@@ -411,7 +413,7 @@ describe('the switch in effect for one account (what the just-in-time matcher co
     should(await defaults.switchOf('GITLAB' as never)).equal('ask-first');
     should(await defaults.switchOf('VERCEL' as never)).equal('ask-first');
 
-    defaults.bindRules({ state: () => ({ kind: 'auto' }), retire: async () => undefined });
+    defaults.bindRules({ state: () => ({ kind: 'auto', codes: false }), retire: async () => undefined });
     should(await defaults.switchOf('GITLAB' as never)).equal('auto');
     should(await defaults.switchOf('GITHUB' as never)).equal('never');
   });
@@ -450,7 +452,8 @@ describe('whether an account rule is in force right now (the fill path reads it 
   const ruled = (kind: 'auto' | 'paused' | undefined, switches?: AccountDefaultsFile['switches']) => {
     const { defaults } = world({ file: (switches === undefined ? {} : { switches }) as AccountDefaultsFile });
     defaults.bindRules({
-      state: () => (kind === undefined ? undefined : kind === 'auto' ? { kind } : { kind, because: {} as never }),
+      state: () =>
+        kind === undefined ? undefined : kind === 'auto' ? { kind, codes: false } : { kind, because: {} as never },
       retire: async () => undefined,
     });
     return defaults;

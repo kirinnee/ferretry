@@ -16,7 +16,7 @@ describe('board manifest', () => {
     expect(keys.some(key => /import|\/sessions\//.test(key))).toBe(false);
     expect(manifest.actions.cli.some(verb => verb.verb.includes('import'))).toBe(false);
     const verbs = manifest.actions.cli.map(verb => verb.verb);
-    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(31);
+    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(28);
     expect(verbs.some(verb => /^card\b/u.test(verb))).toBe(false);
   });
   test('each task route is answered again under its former path, by the same descriptor (same guard, grant and audit)', () => {
@@ -67,7 +67,7 @@ describe('board manifest', () => {
       ['task', 'task/:id'],
       ['card', 'card/:id'],
     ]);
-    expect(manifest.actions.app.map(action => action.id)).toEqual(['task.move', 'task.start']);
+    expect(manifest.actions.app.map(action => action.id)).toEqual(['task.start']);
   });
   test('the owner’s acts are person routes: the board switch and starting a ferret; plans are Accounts’, not Board’s', () => {
     const person = new Set<string>(
@@ -77,12 +77,13 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12), ferret.done (a ferret’s signal done) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'start.decide',
       'sitrep.lines',
       'turn.ended',
       'ferret.started',
+      'ferret.done',
       'ferret.changed',
       'search.sources',
       'reference.catalog',

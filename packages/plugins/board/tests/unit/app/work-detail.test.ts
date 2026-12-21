@@ -5,6 +5,19 @@ import { CREATED, SPEC_TEXT, specState, specTask, TRIAGE } from './work-detail-s
 const NOW = Date.parse('2026-08-01T10:00:00.000Z');
 
 describe('triageView', () => {
+  it('says a quick start was begun without triage, with no questions to show', () => {
+    const work = specTask().work;
+    const view = triageView(
+      work === undefined || work.triage === undefined ? work : { ...work, triage: { ...work.triage, quick: true } },
+    );
+
+    expect(view?.facts).toEqual([
+      { label: 'Started', value: 'without triage: no spec step, and a merged pull request builds it' },
+    ]);
+    expect(view?.questions).toEqual([]);
+    expect(view?.assumptions).toEqual([]);
+  });
+
   it('words the record with the model’s own rules: bucket, depth and route are called, not copied', () => {
     const view = triageView(specTask().work);
     expect(view?.facts).toEqual([
@@ -156,7 +169,6 @@ describe('specView: where the yes stands is the daemon’s answer, the history i
   });
 
   it('is null for a task with no spec yet, and words an approved spec the history never saw', () => {
-    expect(specView({ work: undefined, history: [CREATED] as never }, null, NOW)).toBeNull();
     expect(specView({ work: { kind: 'make', stage: 'triage' }, history: [CREATED] as never }, null, NOW)).toBeNull();
     const lonely = specView(
       specTask(

@@ -1,13 +1,12 @@
 /**
- * THE DONE CHECK (Warden › Lifecycle, cases 5 and 6): a ferret that finished and never said so, and a reviewer that
- * idles after its review is in.
+ * THE DONE CHECK (Warden › Lifecycle, case 5): a ferret that finished and never said so.
  *
  * ═══ WHAT IT DOES ═══
  *
- * A ferret idles at its prompt AND its task shows it finished (a PR merged AFTER the task was last sent back, or the task is
- * closed, or — for a reviewer — the task is in Review with a document linked) → asked once "are you done?"; no reply in
- * 10 minutes → stopped (a normal stop: its session and work folder stay as they are) and its lead is told once. A REVIEWER
- * is stopped within 10 minutes of going idle: asked at 5 minutes idle, stopped at the first look at or after 9 minutes idle (one look short of ten) or 5 minutes after the question, whichever is first.
+ * A ferret idles at its prompt AND its task shows it finished (a PR of the task is merged, or the task is closed) → asked once
+ * "are you done?"; no reply in 10 minutes → stopped (a normal stop: its session and work folder stay as they are) and its lead
+ * is told once. A REVIEWER is stopped within 10 minutes of going idle: asked at 5 minutes idle, stopped at the first look at or
+ * after 9 minutes idle (one look short of ten) or 5 minutes after the question, whichever is first.
  *
  * ═══ NO PROOF MEANS NO STOP ═══
  *
@@ -15,19 +14,19 @@
  * which asks the check again inside the ferret's own queue: the same launch (the runner handle), the same idle turn, a
  * complete roster, a positive fresh idle prompt, the same task evidence and the owner's setting still on.
  *
- * The task evidence is Board's current-work reading, not "a PR once merged": a merge from before the task was sent back is
- * spent; a PR that is open, of unknown state or closed unmerged (a cached closed state cannot be proved still current)
- * refuses; a task whose lane or history cannot be read in full refuses.
+ * The task evidence is Board's current-work reading: a PR that is open, of unknown state or closed unmerged (a cached
+ * closed state cannot be proved still current) refuses.
  *
  * A BUILDER that waits for its merge (case 2, "Done, waiting for merge") takes the same ask-once, ten-minute path, once it has said
  * it is finished with the same POSITIVE signal as a reviewer (see below), here a `READY` verdict line for its PR at the head GitHub
  * names now (never `NOT READY`), and: its one open PR is, as GitHub says it NOW (a fresh read through Pulls, made again at the
  * stop), open, NOT a draft, with passing checks (every page of every source read; any page that cannot be read refuses) at that
- * head, its checkout is on that very commit with nothing unpushed (read live), and its task is in Review. The head GitHub names
+ * head, its checkout is on that very commit with nothing unpushed (read live), and its task is in the Built lane (Board no longer has a Review lane). The head GitHub names
  * is part of the episode's key, so a push by anybody after the question is another fact. GAP (declared): "ready" is a non-draft PR
  * with passing checks (no review state).
  *
- * A REVIEWER (case 6) is finished when its task is in Review with a document linked AND the PR it reviews is still open (an
+ * A REVIEWER (case 6) is finished when its task sits in a lane where work is being done or proved (Board's lanes no longer
+ * have a Review lane or a document test: the verdict below is the evidence) AND the PR it reviews is still open (an
  * unknown, closed or merged PR, or none, refuses) AND its own checkout, when it has one, is clean with nothing ahead of its
  * upstream (read live; unknown refuses). It then takes the same ask-once path with a five-minute reply window that never runs past one look short of ten minutes from idle. A reviewer that ran `signal done` is
  * not this check's: Ferrets' own `signal done` already stops its pane.
@@ -118,11 +117,10 @@ interface DonePull {
   readonly ci?: string | undefined;
 }
 
-/** What the rule reads of a task: its lane's category, its PRs and what Board last said of sending it back. */
+/** What the rule reads of a task: its lane's category, its PRs and the project it is on. */
 export interface DoneTask {
   readonly id: string;
-  /** The category of the lane it sits in; `undefined` when the lane is not known. */
-  readonly category: 'backlog' | 'active' | 'review' | 'shipped' | 'verify' | 'closed' | undefined;
+  readonly category: 'backlog' | 'active' | 'shipped' | 'verify' | 'closed';
   readonly prs: readonly {
     readonly number: number;
     readonly state: 'unknown' | 'open' | 'closed' | 'merged';
@@ -132,14 +130,8 @@ export interface DoneTask {
     readonly repo?: string | undefined;
     readonly branch?: string | undefined;
   }[];
-  /** When a person or a ferret last sent the task back (ms); `undefined` when never. */
-  readonly sentBackAtMs?: number | undefined;
   /** The project (board) the task is on: where a fresh read of its PR is made; `undefined` when not known. */
   readonly projectId?: string | undefined;
-  /** A document is linked on the task. */
-  readonly docLinked: boolean;
-  /** Whether the lane and the history were read in full: an incomplete reading refuses. */
-  readonly complete: boolean;
 }
 
 /** Everything the rule reads of one ferret, as data. */
@@ -250,7 +242,7 @@ export function verdictOf(
 }
 
 /**
- * A reviewer in Review with a document linked AND a verdict for its PR at that PR's current head, originated in its current
+ * A reviewer whose task is in a lane where a review happens AND a verdict for its PR at that PR's current head, originated in its current
  * launch: its PR is open (GitHub says so now), and its own checkout (if any) holds nothing unpushed.
  */
 function reviewVerdict(
@@ -271,16 +263,29 @@ function reviewVerdict(
   return {
     suspect: {
       key: `${task.id}:review:${pr.number}:${pull.headSha}`,
-      text: `its review of PR #${pr.number} is in: its task is in Review with a document linked`,
+      text: `its review of PR #${pr.number} is in: it sent its lead a verdict for the PR’s current head`,
       replyMs: DONE_REVIEW_REPLY_MS,
     },
   };
 }
 
 /**
+ * Whether the task sits in a lane where a review can be given: Board's lanes no longer name a Review lane, so a reviewer's task
+ * is read in any lane where work is being done, is built or is being proved. A task still to be started, or closed, is not one.
+ */
+export const reviewLane = (task: Pick<DoneTask, 'category'>): boolean =>
+  task.category === 'active' || task.category === 'shipped' || task.category === 'verify';
+
+/**
+ * Whether the task sits in the lane where a built task waits for its merge: Board's Review lane is retired and a built task is in
+ * Built (category `shipped`). Any other lane is not one: a builder still working, or a task proving a merge, is left alone.
+ */
+export const waitingLane = (task: Pick<DoneTask, 'category'>): boolean => task.category === 'shipped';
+
+/**
  * A builder that waits for its PR to be merged (Case 2): it delivered a `READY` verdict for its PR at the head GitHub names now
  * (a progress update or a `NOT READY` is not "done"); GitHub says NOW that its one PR is open, NOT a draft, with passing
- * checks at that head; its checkout is on that very commit with nothing unpushed; and its task is in Review. The head is in the key
+ * checks at that head; its checkout is on that very commit with nothing unpushed; and its task is in the Built lane (Board no longer has a Review lane). The head is in the key
  * and the facts are read again at the stop, so a push, or a conversion to draft, after the question is another fact and no stop
  * follows the old one. A reviewer's open PR is the one it reviews: never its own work.
  */
@@ -291,7 +296,7 @@ function waitingVerdict(
 ): DoneVerdict {
   const [pr] = open;
   if (ferret.reviewer || pr === undefined || open.length !== 1) return refuse('its task has an open PR');
-  if (task.category !== 'review') return refuse('its task is not in Review');
+  if (!waitingLane(task)) return refuse('its task is not in the Built lane');
   const { pull } = ferret;
   if (pull === undefined || pull.number !== pr.number || pull.state !== 'open')
     return refuse('GitHub did not say, just now, that its PR is open');
@@ -318,20 +323,16 @@ function taskVerdict(
   ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'reports' | 'launchStartMs' | 'pull'>,
 ): DoneVerdict {
   const { reviewer } = ferret;
-  if (!task.complete || task.category === undefined)
-    return refuse('its task’s lane or history could not be read in full');
-  // A reviewer's review is linked while the PR it reviews is still open: that PR is not its own work.
-  if (reviewer && task.category === 'review' && task.docLinked) return reviewVerdict(task, ferret);
+  // A reviewer's review is given while the PR it reviews is still open: that PR is not its own work.
+  if (reviewer && reviewLane(task)) return reviewVerdict(task, ferret);
   // A PR of unknown state, or a closed one whose state cannot be proved current.
   if (task.prs.some(pr => pr.state === 'unknown')) return refuse('a PR of its task is of unknown state');
   if (task.prs.some(pr => pr.state === 'closed'))
     return refuse('a PR of its task is closed and cannot be proved still closed');
   const open = task.prs.filter(pr => pr.state === 'open');
   if (open.length > 0) return waitingVerdict(task, open, ferret);
-  // Board's own rule (`mergedBefore`): a merge at or before the last send-back is spent.
   const current = task.prs
     .filter(pr => pr.state === 'merged' && pr.mergedAtMs !== undefined)
-    .filter(pr => task.sentBackAtMs === undefined || (pr.mergedAtMs ?? 0) > task.sentBackAtMs)
     .sort((a, b) => (b.mergedAtMs ?? 0) - (a.mergedAtMs ?? 0))[0];
   if (current !== undefined)
     return {

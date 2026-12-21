@@ -19,7 +19,18 @@ import {
 } from '../../contract/index.ts';
 import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../daemon/work-wiring.ts';
 import { type Delivery, type HandOver, configDigestOf } from '../../daemon/lib/work/intent.ts';
-import { lanes, MACHINE, MemoryBoardStore, OTHER_PROJECT, PROJECT } from './board.ts';
+import { MACHINE, MemoryBoardStore } from './board.ts';
+
+/** A third project, for the machine shapes that carry three. */
+export const THIRD_PROJECT = '33333333-3333-4333-8333-333333333333';
+
+/** The caps a world runs under: the default project's, the machine's, and the projects that carry a cap of their own. */
+export interface WorldCaps {
+  project: number;
+  machine: number;
+  /** `project id → maxRunning` for the projects whose entry differs from the default. */
+  by?: Readonly<Record<string, number>>;
+}
 import { TOPIC, workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
 
@@ -84,10 +95,12 @@ export interface World {
   >;
   /** Orders a taker executed, by key (a taker is idempotent by key). */
   readonly executed: Map<string, number>;
+  /** What the dispatch said it could not do (the kernel's warnings). */
+  readonly warnings: string[];
   readonly clock: { now: string };
   readonly knobs: {
     on: boolean;
-    caps: { project: number; machine: number };
+    caps: WorldCaps;
     folder: boolean;
     conversation: boolean;
     takerFails: boolean;
@@ -100,12 +113,16 @@ export interface World {
     startRefuses: string | undefined;
     /** Ferrets refuses to resume a lead: the reason it gives. */
     resumeRefuses: string | undefined;
+    /** Every stop of a ferret throws (a stop that cannot be made). */
+    stopThrows: boolean;
     /** How many `settleStops` a stop takes to end its ferret (0: it ends inside the call). Ferrets stops asynchronously. */
     stopLag: number;
     /** Decides the fault of the NEXT port call: `name` is the port call, `n` the run's call counter. */
     fault: (name: string, n: number) => FaultMode;
     /** Changes the world in the middle of a tick, at a port call: a person edits a cap, flips the switch, takes a task. */
     perturb: ((name: string, n: number) => void) | undefined;
+    /** Whether the carrier's held-tasks read (`store.ferretPage`) is a point `perturb` is told about (off: the model's random stream is unchanged). */
+    pageReads: boolean;
   };
   /** `ferret → ticks left` for the stops that have been asked and have not yet taken effect. */
   readonly stopping: Map<string, number>;
@@ -130,9 +147,42 @@ export interface World {
   rows(): readonly Task[];
 }
 
+/** The cap in force for one project. */
+export const projectCapOf = (caps: WorldCaps, project: string): number => caps.by?.[project] ?? caps.project;
+
+/**
+ * The places held right now: each ferret that holds a task (a live assignee), each live round role and each live ferret an open start named,
+ * per project and across the machine. One count for the per-start cap check and for the quiescence cap check of the model.
+ *
+ * `reserved` also counts an open start that has launched nothing live (it holds its place by its KEY before the ferret exists), once, and never
+ * on top of the live launch of the same key. The per-start check leaves them out (the start being made is itself one); the quiescence check counts them.
+ */
+export const slotsHeld = (
+  world: Pick<World, 'rows' | 'roles' | 'live' | 'minted'>,
+  reserved = false,
+): { readonly byProject: ReadonlyMap<string, ReadonlySet<string>>; readonly machine: ReadonlySet<string> } => {
+  const byProject = new Map<string, Set<string>>();
+  const machine = new Set<string>();
+  const hold = (project: string, ferret: string): void => {
+    byProject.set(project, (byProject.get(project) ?? new Set<string>()).add(ferret));
+    machine.add(ferret);
+  };
+  for (const task of world.rows()) {
+    if (task.assignee !== null && task.work !== undefined && world.live.has(task.assignee))
+      hold(task.projectId, task.assignee);
+    const intent = task.work?.intent;
+    const ferret = intent === undefined || intent.outcome !== undefined ? undefined : world.minted.get(intent.key);
+    if (ferret !== undefined && world.live.has(ferret)) hold(task.projectId, ferret);
+    else if (reserved && intent?.kind === 'start' && intent.outcome === undefined)
+      hold(task.projectId, `key:${intent.key}`);
+  }
+  for (const role of world.roles) if (world.live.has(role.ferret)) hold(role.project, role.ferret);
+  return { byProject, machine };
+};
+
 export interface WorldOptions {
   readonly tasks: readonly Task[];
-  readonly caps?: { project: number; machine: number };
+  readonly caps?: WorldCaps;
   readonly on?: boolean;
   /** Ferrets that are live before the first tick (a lead, a human's session, a lead's own helper), each with its parent. */
   readonly live?: Readonly<Record<string, string | undefined>>;
@@ -166,6 +216,7 @@ export const buildWorld = (options: WorldOptions): World => {
     ends: new Map(),
     ledger: new Map(),
     executed: new Map(),
+    warnings: [],
     clock: { now: START },
     knobs: {
       on: options.on ?? true,
@@ -178,9 +229,11 @@ export const buildWorld = (options: WorldOptions): World => {
       noHandOver: false,
       startRefuses: undefined,
       resumeRefuses: undefined,
+      stopThrows: false,
       stopLag: 0,
       fault: () => 'none',
       perturb: undefined,
+      pageReads: false,
     },
     stopping: new Map(),
     expired: new Set(),
@@ -197,7 +250,19 @@ export const buildWorld = (options: WorldOptions): World => {
     rows: () => [...store.cards.values()],
   };
   const seenEpoch = new Map<string, number>();
+  /** How many starts replayed under a key Ferrets had swept (each launches a new ferret and leaves the first alive). */
+  let reminted = 0;
   let faultEpoch = 0;
+
+  /**
+   * The world changes in the middle of a tick (a person edits a card): every card it writes is a write of the board, which moves the change counter
+   * the way every card write does, so a read that rests on one stable revision sees it.
+   */
+  const perturb = (name: string): void => {
+    const before = new Map(store.cards);
+    world.knobs.perturb?.(name, world.counter);
+    for (const [id, card] of store.cards) if (before.get(id) !== card) store.feed.push({ id, tombstone: false });
+  };
 
   /** Every port call goes through here: it can throw, die before, or die after. A dead process answers nothing and logs nothing. */
   const port = async <T>(
@@ -207,7 +272,8 @@ export const buildWorld = (options: WorldOptions): World => {
   ): Promise<T> => {
     if (world.dead) throw new Crash('the process is dead');
     world.counter += 1;
-    world.knobs.perturb?.(name, world.counter);
+    perturb(name);
+    noteDue();
     const mode = world.knobs.fault(name, world.counter);
     if (mode === 'throw') {
       faultEpoch += 1;
@@ -249,6 +315,29 @@ export const buildWorld = (options: WorldOptions): World => {
     return result;
   };
   const digestNow = (): string => configDigestOf(config().work);
+  /**
+   * Whether an open start is DUE to be undone right now: the task no longer wants it (not at work, dropped, overdue, taken by someone else, no
+   * folder), or the work config moved since the decision.
+   */
+  const dueNow = (task: Task, intent: WorkIntent): boolean =>
+    intent.config !== digestNow() ||
+    task.dropped !== null ||
+    task.work?.stage !== 'work' ||
+    (task.assignee !== null && task.assignee !== world.minted.get(intent.key)) ||
+    (task.work?.deadline !== undefined && Date.parse(task.work.deadline) <= Date.parse(world.clock.now)) ||
+    !world.knobs.folder;
+  /**
+   * An undo is decided from the facts read at one moment and made at a later one, and the world may change between them (a switch that flipped back).
+   * So a start counts as due for the whole tick once it was due at ANY port call of it.
+   */
+  const dueSeen = new Set<string>();
+  const noteDue = (): void => {
+    for (const task of store.cards.values()) {
+      const intent = task.work?.intent;
+      if (intent !== undefined && intent.outcome === undefined && intent.kind === 'start' && dueNow(task, intent))
+        dueSeen.add(`${String(world.tick)} ${intent.key}`);
+    }
+  };
   const movedFor = (key: string | undefined): boolean =>
     [...store.cards.values()].some(
       task =>
@@ -257,29 +346,19 @@ export const buildWorld = (options: WorldOptions): World => {
         task.work.intent.key === key &&
         task.work.intent.config !== digestNow(),
     );
-  /** A start made while its project's live slots already fill the cap in force (each ferret that holds a task there, each live round role, each started and not yet taken). */
+  /** A start made while its project's, or the machine's, live slots already fill the cap in force (see {@link slotsHeld}). */
   const overCap = (key: string): string => {
     const id = key.split(':')[1] ?? '';
     const project = store.cards.get(id)?.projectId;
     // a replay of a start that already minted its ferret is the same ferret, not a new slot
     if (project === undefined || world.minted.has(key)) return '';
-    const held = new Set<string>();
-    for (const task of store.cards.values())
-      if (
-        task.projectId === project &&
-        task.assignee !== null &&
-        task.work !== undefined &&
-        world.live.has(task.assignee)
-      )
-        held.add(task.assignee);
-    for (const role of world.roles) if (role.project === project && world.live.has(role.ferret)) held.add(role.ferret);
-    for (const task of store.cards.values()) {
-      const intent = task.work?.intent;
-      const ferret = intent === undefined || intent.outcome !== undefined ? undefined : world.minted.get(intent.key);
-      if (task.projectId === project && ferret !== undefined && world.live.has(ferret)) held.add(ferret);
-    }
-    const cap = world.knobs.caps.project;
-    return held.size >= cap ? `${String(held.size)} slots held in the project against a cap of ${String(cap)}` : '';
+    const held = slotsHeld(world);
+    const here = held.byProject.get(project)?.size ?? 0;
+    const cap = projectCapOf(world.knobs.caps, project);
+    if (here >= cap) return `${String(here)} slots held in the project against a cap of ${String(cap)}`;
+    return held.machine.size >= world.knobs.caps.machine
+      ? `${String(held.machine.size)} slots held on the machine against a cap of ${String(world.knobs.caps.machine)}`
+      : '';
   };
   /** What the committed board says of a call as it is made. */
   const justify = (call: Pick<Call, 'op' | 'key' | 'ferret'>): Call['named'] => {
@@ -290,19 +369,16 @@ export const buildWorld = (options: WorldOptions): World => {
     const intents = open.map(task => ({ task, intent: task.work?.intent as WorkIntent }));
     if (call.op === 'stop') {
       const ferret = call.ferret ?? '';
-      // An undo is justified only when it is DUE: the task no longer wants the start (not at work, dropped, blocked, overdue, taken by someone else), or
-      // the work config moved since the decision. A stop of a launch the task still wants and nobody has taken is not an undo.
-      const due = (task: Task, intent: WorkIntent): boolean =>
-        intent.config !== digestNow() ||
-        task.dropped !== null ||
-        task.work?.stage !== 'work' ||
-        (task.assignee !== null && task.assignee !== ferret) ||
-        (task.work?.deadline !== undefined && Date.parse(task.work.deadline) <= Date.parse(world.clock.now)) ||
-        !world.knobs.folder;
+      // An undo is justified only when it is DUE (see {@link dueNow}), now or at any read of this tick. A stop of a launch the task still wants and
+      // nobody has taken is not an undo.
       if (
         intents.some(
           each =>
-            each.intent.kind === 'start' && world.minted.get(each.intent.key) === ferret && due(each.task, each.intent),
+            each.intent.kind === 'start' &&
+            world.minted.get(each.intent.key) === ferret &&
+            // a helper that holds the task NOW is never undone: a current claim overrides an undo that was due earlier in the tick
+            each.task.assignee !== ferret &&
+            (dueNow(each.task, each.intent) || dueSeen.has(`${String(world.tick)} ${each.intent.key}`)),
         )
       )
         return 'undo';
@@ -359,7 +435,10 @@ export const buildWorld = (options: WorldOptions): World => {
           faultEpoch += 1;
           return { ok: false as const, error: { reason: world.knobs.startRefuses } };
         }
-        const ferret = world.minted.get(call.requestId) ?? `h-${String(world.minted.size + 1)}`;
+        const swept = world.expired.delete(call.requestId);
+        if (swept) world.minted.delete(call.requestId);
+        const ferret =
+          world.minted.get(call.requestId) ?? `h-${String(world.minted.size + 1 + (swept ? ++reminted : 0))}`;
         world.minted.set(call.requestId, ferret);
         if (!world.ends.has(ferret)) {
           world.live.add(ferret);
@@ -370,6 +449,7 @@ export const buildWorld = (options: WorldOptions): World => {
     stop: async (ferret: string, _how: string, reason?: string) =>
       await port('stop', { op: 'stop', ferret }, () => {
         void reason;
+        if (world.knobs.stopThrows) throw new Fault('the stop could not be made');
         // Ferrets stops asynchronously: the ferret is still live until the stop takes effect (`settleStops`).
         if (world.knobs.stopLag > 0)
           world.stopping.set(ferret, Math.min(world.stopping.get(ferret) ?? 99, world.knobs.stopLag));
@@ -453,6 +533,9 @@ export const buildWorld = (options: WorldOptions): World => {
         capacity: {
           defaultProject: { maxRunning: world.knobs.caps.project },
           machine: { maxRunning: world.knobs.caps.machine },
+          projects: Object.fromEntries(
+            Object.entries(world.knobs.caps.by ?? {}).map(([project, maxRunning]) => [project, { maxRunning }]),
+          ),
         },
       },
     });
@@ -477,25 +560,23 @@ export const buildWorld = (options: WorldOptions): World => {
             if (stored !== undefined) noteStored(stored);
             return result;
           });
+      // the carrier's held-tasks read is a point a directed test can change the world at (no fault of its own, and told only when asked)
+      if (property === 'ferretPage')
+        return (...args: unknown[]) => {
+          if (world.knobs.pageReads) perturb('store.ferretPage');
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
       return (value as (...args: unknown[]) => unknown).bind(target);
     },
   }) as unknown as MemoryBoardStore;
 
   const needs = (): WorkPlannerNeeds => ({
     kernel: {
-      log: { warn: () => undefined },
+      log: { warn: (message: string) => void world.warnings.push(message) },
       clock: { now: () => world.clock.now, nowMs: () => Date.parse(world.clock.now) },
       events: { publish: () => undefined },
     } as never,
     store: wrapped,
-    service: {
-      laneSetsFor: async () =>
-        new Map([
-          [PROJECT, lanes(PROJECT)],
-          [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-        ]),
-    } as never,
-    obligations: { openAll: async () => new Map() },
     ferrets: ferrets as never,
     machineId: () => MACHINE,
     config,

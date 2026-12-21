@@ -16,7 +16,6 @@ import {
   boardTask,
   fakeEnvironment,
   fakePort,
-  laneSetFor,
   PROJECT,
   servedBoard,
 } from '../../../unit/app/board-support.ts';
@@ -27,16 +26,16 @@ html.dataset.theme = params.get('theme') ?? 'studio-light';
 
 const LEAD = 'mvuc7tsf-0c3d50df';
 const tasks = [
-  boardTask('F3', { title: 'Rich CI cache summary', laneId: 'plan', owner: LEAD }),
-  boardTask('F4', { title: 'Release notes for 4.111', laneId: 'implement', owner: LEAD }),
-  boardTask('F5', { title: 'Fix the flaky uploader retry', laneId: 'review', owner: LEAD }),
-  boardTask('F6', { title: 'Lane editor copy', laneId: 'todo', owner: LEAD }),
+  boardTask('F3', { title: 'Rich CI cache summary', laneId: 'spec', lane: 'spec', owner: LEAD }),
+  boardTask('F4', { title: 'Release notes for 4.111', laneId: 'doing', lane: 'doing', owner: LEAD }),
+  boardTask('F5', { title: 'Fix the flaky uploader retry', laneId: 'built', lane: 'built', owner: LEAD }),
+  boardTask('F6', { title: 'Lane editor copy', laneId: 'new', lane: 'new', owner: LEAD }),
 ];
 
 const store = new DaemonBoardStore(
   fakePort({
-    ...servedBoard(async () => boardAnswer(tasks, { laneSet: null, projectId: null })),
-    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never,
+    ...servedBoard(async () => boardAnswer(tasks, { projectId: null })),
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry' }] as never,
   }),
   fakeEnvironment(),
 );

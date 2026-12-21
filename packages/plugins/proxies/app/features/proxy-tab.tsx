@@ -15,6 +15,7 @@ import {
   routeWords,
   writeProxies,
 } from '../lib/proxies-config.ts';
+import { ProxyWorkerApprovals } from './proxy-worker-approvals.tsx';
 import { ProxyMachineSection } from './proxy-machine-section.tsx';
 import { ProxyPoolSection } from './proxy-pool-section.tsx';
 import { HeldNote, type Outcome } from './outcome.tsx';
@@ -89,6 +90,7 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
         mayChange={mayChange(authority)}
         save={machine => save({ machine })}
       />
+      <ProxyWorkerApprovals client={client} document={document} mayChange={mayChange(authority)} reload={load} />
       <ProxyPoolSection client={client} document={document} mayChange={mayChange(authority)} save={save} />
     </div>
   );

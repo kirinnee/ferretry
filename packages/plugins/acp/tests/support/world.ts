@@ -1,10 +1,11 @@
+import { realClock } from './clock.ts';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AcpLaunch, AcpMcpServer, RunSpec } from '@ferretry/core-ferrets/contract';
 import { emptyChildEnvironment, fenced, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import type { ChildHandle, Clock, Log, Redaction, SpawnOptions, SpawnPort, StatePort } from '@ferretry/kernel/contract';
-import { instantFromEpochMs, ok, type Instant, type Result } from '@ferretry/std';
+import type { ChildHandle, Log, Redaction, SpawnOptions, SpawnPort, StatePort } from '@ferretry/kernel/contract';
+import { ok, type Result } from '@ferretry/std';
 import { ChildLedger, type ProcessGroups } from '../../daemon/adapters/children.ts';
 import { hostProcessGroups } from '../../daemon/adapters/process-groups.ts';
 import { PendingTurns, TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
@@ -119,6 +120,9 @@ function memoryState(): StatePort {
       if (next !== current) documents.set(key(file, name), next);
       return { ok: true, value: next };
     },
+    pathOf(file: { readonly name: string }, name?: string) {
+      return `/state/acp/${file.name}/${name}`;
+    },
     async list(file: { readonly name: string }) {
       return namesOf(file, [...files.keys(), ...documents.keys()]);
     },
@@ -130,22 +134,6 @@ function memoryState(): StatePort {
 
 /** A process table with no process in it: the children of a daemon that ended took theirs with it. */
 const NO_PROCESSES: ProcessGroups = { startOf: async () => undefined, killGroup: async () => false };
-
-const realClock: Clock = {
-  now: () => instantFromEpochMs(Date.now()) as Instant,
-  nowMs: () => Date.now(),
-  after: (delay, fn) => {
-    const timer = setTimeout(fn, delay);
-    return () => clearTimeout(timer);
-  },
-  every: (interval, fn) => {
-    const timer = setInterval(fn, interval);
-    return () => clearInterval(timer);
-  },
-  sleep: async delay => {
-    await new Promise(resolve => setTimeout(resolve, delay));
-  },
-};
 
 /** Waits (polling) until `done` holds or fails the test after `ms`. */
 export async function until(done: () => boolean | Promise<boolean>, ms = 5_000): Promise<void> {
@@ -247,7 +235,8 @@ export async function world(
     },
   };
   const state = memoryState();
-  const transcripts = new TranscriptFiles(state, redaction);
+  // Retries in a few milliseconds, so a test of a failing disk does not wait for the daemon's pauses.
+  const transcripts = new TranscriptFiles(realClock, state, redaction, { delaysMs: [10] });
   const deps = {
     spawn,
     clock: realClock,

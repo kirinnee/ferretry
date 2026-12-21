@@ -90,6 +90,16 @@ export function registryRig() {
       delete originRecords[id];
     },
   };
+  const holdRecords: Record<string, string> = {};
+  const holds = {
+    all: async () => ({ ...holdRecords }),
+    set: async (id: string, reason: string) => {
+      holdRecords[id] = reason;
+    },
+    delete: async (id: string) => {
+      delete holdRecords[id];
+    },
+  };
   const launcher = new FakeLauncher();
   const asks = new FakeAsks();
   const host = new PluginHost({
@@ -97,6 +107,7 @@ export function registryRig() {
     copies,
     approvals,
     origins,
+    holds,
     bundler: new FakeBundler(),
     asks,
     processes: new Supervisor({ launcher, clock: new TestClock(), log: quietLog as never, changed() {}, parked() {} }),
@@ -115,6 +126,7 @@ export function registryRig() {
   return {
     ...deps,
     ...registry,
+    holds: holdRecords,
     source,
     launcher,
     asks,

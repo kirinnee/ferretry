@@ -181,3 +181,11 @@ describe('useChatFleet', () => {
     should(stopped).equal(1);
   });
 });
+
+describe('chatFleetOf with a ferret on a linked machine', () => {
+  test('should name it, with no folder of its to read files from', () => {
+    const fleet = chatFleetOf([{ id: 'far', name: 'far', state: 'working', machine: 'h1', machineFolder: 'api' }]);
+    should(fleet?.candidates.map(candidate => candidate.id)).deepEqual(['far']);
+    should(fleet?.folders.size).equal(0);
+  });
+});

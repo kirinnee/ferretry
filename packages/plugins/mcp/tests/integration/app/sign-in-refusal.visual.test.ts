@@ -70,6 +70,10 @@ const VIEWS = {
     pasted: `https://ferretry.example.test/oauth/mcp-callback/1595b87d44f2e151?error=unauthorized_client&state=scene-state&error_description=${PASTED}`,
     says: 'ujasntkfphywizsdaapi.supabase.co does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through an address on this computer.',
   },
+  'local-pwa-refused': {
+    pasted: `http://localhost:4173/oauth/mcp-callback/1595b87d44f2e151?error=unauthorized_client&state=scene-state&error_description=${PASTED}`,
+    says: 'ujasntkfphywizsdaapi.supabase.co does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through an address on this computer.',
+  },
   'paste-way': {
     pasted: `https://mobbin.com/login?next=${PASTED}`,
     says: 'This is mobbin.com’s page, not the address Ferretry waits for. Finish signing in there; the page it ends on will fail to load — paste that page’s address here.',

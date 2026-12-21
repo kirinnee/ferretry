@@ -6,7 +6,7 @@
  * holds because there is nothing here that could read one.
  */
 import type { BoardProjectId, Task, TaskActionRequest, TaskId, TaskResponse } from '../../../contract/index.ts';
-import type { BoardCaller, LaneSets, PrAlertReason, PrBatch, PrUpdate, PrUpdateOutcome } from '../board/index.ts';
+import type { BoardCaller, PrAlertReason, PrBatch, PrUpdate, PrUpdateOutcome } from '../board/index.ts';
 
 /**
  * What one `gh` run came to. `missing` and `unauthenticated` say the host cannot reach GitHub at all, so
@@ -45,7 +45,7 @@ export interface ProjectFolders {
 /** The board, as the watcher reads and writes it: through `BoardService`, as the daemon. */
 export interface WatchedBoard {
   /** `open` reads the open set from its index; the watcher and the Unfiled refile need nothing else. */
-  snapshot(scope?: 'open' | 'all'): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
+  snapshot(scope?: 'open' | 'all'): Promise<{ readonly cards: readonly Task[] }>;
   /** `seen`: the revision of the task the update was built from, which names the write (the same edge twice is one write). The write settles the clash queue itself. */
   recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome>;
   /**

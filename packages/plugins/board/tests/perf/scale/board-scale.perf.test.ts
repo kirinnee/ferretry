@@ -15,13 +15,13 @@ import { testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { callProblems, holdProblems, percentileOf } from '@ferretry/std/testing/gaps';
 import { BoardDbFile } from '../../../contract/board-db.ts';
-import { CardSchema, type LaneSet, type Task } from '../../../contract/index.ts';
+import { CardSchema, type Task } from '../../../contract/index.ts';
 import { lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
-import { taskCategory } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import {} from '../../../daemon/lib/board/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import boardDaemon from '../../../daemon/index.ts';
-import { boardTask, ferretActor, PROJECT, templateLanes } from '../../support/board.ts';
+import { boardTask, ferretActor, PROJECT } from '../../support/board.ts';
 import { answer, prNode } from '../../unit/github/support.ts';
 import { CallCounter, hold, type Measured, measure, type Probe } from './loop-measure.ts';
 
@@ -286,13 +286,6 @@ function mainThreadCpuMs(): number | undefined {
   }
 }
 
-const laneOfCategory = (lanes: LaneSet, category: string, nth = 0): string => {
-  const found =
-    lanes.lanes.filter(lane => lane.category === category)[nth] ?? lanes.lanes.find(l => l.category === category);
-  if (found === undefined) throw new Error(`the lane set has no ${category} lane`);
-  return found.id;
-};
-
 /** A task's history: created, then progress notes and moves, as a worked task accrues. */
 const historyOf = (id: string, laneId: string, at: string) =>
   Array.from({ length: HISTORY }, (_, seq) =>
@@ -310,7 +303,6 @@ const historyOf = (id: string, laneId: string, at: string) =>
 /** Plants the synthetic board: `TASKS` task files and the project's lanes, written as the state port writes them. */
 async function plantBoard(
   home: string,
-  lanes: LaneSet,
   ids: World['laneIds'],
 ): Promise<{ bytes: number; open: string; closed: string; move: string }> {
   await mkdir(join(home, 'state', 'board', 'boards'), { recursive: true });
@@ -331,7 +323,6 @@ async function plantBoard(
     diagnostics: { warn: () => undefined },
     machineId: () => MACHINE_ID,
     now: () => new Date().toISOString(),
-    categoryOf: async task => taskCategory(task, new Map([[PROJECT, lanes]])),
   });
   await writeFile(
     join(home, 'state', 'board', 'boards', `${PROJECT}.json`),
@@ -340,7 +331,6 @@ async function plantBoard(
         format: 1,
         project: PROJECT,
         switch: { projectId: PROJECT, on: true, setBy: 'owner', setAt: null },
-        laneSet: lanes,
       },
       null,
       2,
@@ -373,7 +363,6 @@ async function plantBoard(
       machineId: MACHINE_ID,
       projectId: PROJECT,
       laneId,
-      workflow: 'quick',
       title: `Scale task ${id}`,
       summary: 'A synthetic task for the scale bench.',
       ask: { text: `Do synthetic work item ${id}. ${'Context the owner wrote. '.repeat(6)}`, source: 'owner' },
@@ -456,14 +445,8 @@ async function boot(): Promise<World> {
 
 async function bootIn(parent: string): Promise<World> {
   const home = join(parent, 'home');
-  const lanes = templateLanes(PROJECT, 'pr-release-verify');
-  const laneIds = {
-    backlog: laneOfCategory(lanes, 'backlog'),
-    active: laneOfCategory(lanes, 'active'),
-    shipped: laneOfCategory(lanes, 'shipped'),
-    closed: laneOfCategory(lanes, 'closed'),
-  };
-  const planted = await plantBoard(home, lanes, laneIds);
+  const laneIds = { backlog: 'new', active: 'doing', shipped: 'built', closed: 'done' } as const;
+  const planted = await plantBoard(home, laneIds);
   const ferrets = new FakeFerrets();
   for (let n = 0; n < FERRETS; n += 1)
     ferrets.add({
@@ -764,17 +747,16 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
     rows.push({ scenario: 'asks.answers — what every gate sweep reads ×20', measured: answers });
   }, 1_800_000);
 
-  test('4. a task move (open → active lane and back)', async () => {
+  test('4. a task note (the write path of one card)', async () => {
     const w = world as World;
-    const moves = await repeated(w, 'POST /v1/board/tasks/:taskId (move)', MOVES, async index => {
-      const to = index % 2 === 0 ? w.laneIds.active : w.laneIds.backlog;
+    const moves = await repeated(w, 'POST /v1/board/tasks/:taskId (note)', MOVES, async index => {
       await ok(
         w.host.request('POST', `/v1/board/tasks/${w.moveId}`, {
-          body: { action: 'move', to, ...(index % 2 === 0 ? {} : { reason: 'synthetic move back' }) },
+          body: { action: 'note', text: `synthetic note ${String(index)}` },
         }),
       );
     });
-    rows.push({ scenario: `move one task ×${String(MOVES)}`, measured: moves });
+    rows.push({ scenario: `note one task ×${String(MOVES)}`, measured: moves });
     // An agenda change on a ferret whose agenda holds the closed-history cap: a raise, then its close (the assignee's agenda,
     // which is what a move or a gate writes). Each is timed alone, with the SQLite version archives it opened.
     const before = w.fsCalls.snapshot().get('asks.sqlite.ensureDirectory') ?? 0;

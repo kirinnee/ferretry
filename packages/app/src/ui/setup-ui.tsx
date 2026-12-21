@@ -57,9 +57,9 @@ export function SetupNote({
       data-tone={tone}
       className={cn(
         'kt-panel flex min-w-0 flex-col gap-1 p-panel',
-        tone === 'ok' && 'border-ok',
-        tone === 'warn' && 'border-warn',
-        tone === 'err' && 'border-err',
+        tone === 'ok' && '!border-ok',
+        tone === 'warn' && '!border-warn',
+        tone === 'err' && '!border-err',
       )}
     >
       {title === undefined ? null : <p className="m-0 text-row font-semibold text-fg">{title}</p>}

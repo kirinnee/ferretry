@@ -69,6 +69,7 @@ export default implementCli(manifest, {
       interactive: terminal.interactive,
       cwd: workingDirectory(),
       binaryName: BINARY,
+      nowMs: () => ctx.clock?.nowMs(),
     });
     const items = new ItemController(new ClientItemGateway(ctx.client), terminal.out, BINARY);
     const sites = new SiteController({

@@ -7,15 +7,7 @@ import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import {
-  boardAnswer,
-  boardTask,
-  fakeEnvironment,
-  fakePort,
-  laneSetFor,
-  PROJECT,
-  servedBoard,
-} from './board-support.ts';
+import { boardAnswer, boardTask, fakeEnvironment, fakePort, PROJECT, servedBoard } from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -24,12 +16,12 @@ afterEach(async () => {
 });
 
 const NOW = Date.parse('2026-08-01T12:00:00.000Z');
-const projects = [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never;
+const projects = [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry' }] as never;
 
 const draw = async (tasks: ReturnType<typeof boardTask>[], searches: string[]): Promise<HTMLElement> => {
   const store = new DaemonBoardStore(
     fakePort({
-      ...servedBoard(async () => boardAnswer(tasks, { laneSet: null, projectId: null })),
+      ...servedBoard(async () => boardAnswer(tasks, { projectId: null })),
       projects: async () => projects,
     }),
     fakeEnvironment(),
@@ -66,7 +58,7 @@ describe('W-89 a focused project keeps its way back', () => {
   });
 
   it('keeps showing the project and its way back while it still has tasks', async () => {
-    const root = await draw([boardTask('F1', { laneId: 'todo', title: 'One' })], []);
+    const root = await draw([boardTask('F1', { laneId: 'new', lane: 'new', title: 'One' })], []);
     expect(root.querySelector('[data-project-focus="all"]')).not.toBeNull();
   });
 });

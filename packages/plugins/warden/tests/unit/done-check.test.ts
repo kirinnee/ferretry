@@ -35,10 +35,8 @@ const MAY: DoneMay = { ask: true, stop: true };
 
 const task = (overrides: Partial<DoneTask> = {}): DoneTask => ({
   id: 'F1',
-  category: 'review',
+  category: 'active',
   prs: [{ number: 12, state: 'merged', mergedAtMs: NOW - 60 * 60_000 }],
-  docLinked: false,
-  complete: true,
   ...overrides,
 });
 
@@ -67,7 +65,7 @@ const LIVE_PULL = { number: 12, state: 'open', headSha: READY_HEAD, draft: false
 
 /**
  * A builder whose one PR is open, GitHub says now that it is open, NOT a draft and green at READY_HEAD, its checkout on READY_HEAD,
- * pushed, its task in Review, and which delivered a READY verdict for PR 12 at that head two minutes before its turn ended.
+ * pushed, its task in the Built lane, and which delivered a READY verdict for PR 12 at that head two minutes before its turn ended.
  */
 const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'][number]> = {}): DoneFerret =>
   ferret({
@@ -76,7 +74,7 @@ const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'
     pull: LIVE_PULL,
     reports: [sent('12 r1: READY @aaaaaaaaaa')],
     launchStartMs: IDLE - 60 * 60_000,
-    task: task({ prs: [{ number: 12, state: 'open', ...pr }] }),
+    task: task({ category: 'shipped', prs: [{ number: 12, state: 'open', ...pr }] }),
     ...overrides,
   });
 
@@ -94,7 +92,7 @@ const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
     reports: [sent('13 r1: READY @d43ab89434\nhttps://github.com/o/r/pull/13')],
     launchStartMs: IDLE - 60 * 60_000,
     pull: { number: 13, state: 'open', headSha: HEAD },
-    task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }),
+    task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }] }),
     ...overrides,
   });
 
@@ -151,12 +149,12 @@ describe('doneVerdict: the task evidence', () => {
     });
   });
 
-  it('should find a reviewer whose task is in Review with a document linked', () => {
+  it('should find a reviewer whose task is in a working lane', () => {
     // Assert
     should(doneVerdict(reviewer(), NOW)).eql({
       suspect: {
         key: `F2:review:13:${HEAD}`,
-        text: 'its review of PR #13 is in: its task is in Review with a document linked',
+        text: 'its review of PR #13 is in: it sent its lead a verdict for the PR’s current head',
         // Case 6: asked at five minutes idle, stopped within ten.
         replyMs: DONE_REVIEW_REPLY_MS,
       },
@@ -288,7 +286,7 @@ describe('doneVerdict: the task evidence', () => {
     should(key('dff3977b80e766cae03b4ee0c44127c737505b20')).be.undefined();
   });
 
-  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in Review and a READY verdict of its launch', () => {
+  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in the Built lane and a READY verdict of its launch', () => {
     // Assert: the head it passed at is in the key
     should(doneVerdict(waiting(), NOW)).eql({
       suspect: {
@@ -334,20 +332,19 @@ describe('doneVerdict: the task evidence', () => {
     ['a builder whose verdict names another PR', waiting({ reports: [sent('13: READY @aaaaaaaaaa')] })],
     ['a builder whose verdict is of an earlier launch', waiting({ launchStartMs: IDLE - 60_000 })],
     ['a builder whose launch could not be dated', waiting({ launchStartMs: undefined })],
-    ['a ready PR on a task that is not in Review', waiting({ task: task({ category: 'active', prs: [readyPr] }) })],
-    ['two open PRs', waiting({ task: task({ prs: [readyPr, { number: 13, state: 'open' }] }) })],
-    ['a ready PR beside a closed one', waiting({ task: task({ prs: [readyPr, { number: 9, state: 'closed' }] }) })],
+    [
+      'a ready PR on a task that is not in the Built lane',
+      waiting({ task: task({ category: 'active', prs: [readyPr] }) }),
+    ],
+    ['a ready PR on a task that is not started', waiting({ task: task({ category: 'backlog', prs: [readyPr] }) })],
+    ['two open PRs', waiting({ task: task({ category: 'shipped', prs: [readyPr, { number: 13, state: 'open' }] }) })],
+    [
+      'a ready PR beside a closed one',
+      waiting({ task: task({ category: 'shipped', prs: [readyPr, { number: 9, state: 'closed' }] }) }),
+    ],
     [
       'a ready PR beside one of unknown state',
-      waiting({ task: task({ prs: [readyPr, { number: 9, state: 'unknown' }] }) }),
-    ],
-    [
-      'a ready PR on a task whose history was not read in full',
-      waiting({ task: task({ complete: false, prs: [readyPr] }) }),
-    ],
-    [
-      'a reviewer whose task links a ready PR and no review',
-      reviewer({ workHead: READY_HEAD, task: task({ id: 'F2', docLinked: false, prs: [readyPr] }) }),
+      waiting({ task: task({ category: 'shipped', prs: [readyPr, { number: 9, state: 'unknown' }] }) }),
     ],
   ];
   for (const [name, facts] of refusedWaiting)
@@ -391,7 +388,7 @@ describe('doneVerdict: the task evidence', () => {
 
   it('should refuse a reviewer whose PR is unknown, closed or merged, absent, or one of several that is not open', () => {
     // Assert
-    const withPrs = (prs: DoneTask['prs']) => reviewer({ task: task({ id: 'F2', docLinked: true, prs }) });
+    const withPrs = (prs: DoneTask['prs']) => reviewer({ task: task({ id: 'F2', prs }) });
     for (const prs of [
       [{ number: 13, state: 'unknown' }],
       [{ number: 13, state: 'closed' }],
@@ -415,14 +412,6 @@ describe('doneVerdict: the task evidence', () => {
   });
 
   const refused: readonly (readonly [string, DoneFerret])[] = [
-    [
-      'a merge from before the task was last sent back',
-      ferret({ task: task({ sentBackAtMs: NOW - 30 * 60_000, category: 'active' }) }),
-    ],
-    [
-      'a merge at the very instant the task was sent back',
-      ferret({ task: task({ sentBackAtMs: NOW - 60 * 60_000, category: 'active' }) }),
-    ],
     ['a merge with no date', ferret({ task: task({ prs: [{ number: 12, state: 'merged' }], category: 'active' }) })],
     [
       'an open PR beside a merge',
@@ -451,21 +440,18 @@ describe('doneVerdict: the task evidence', () => {
         }),
       }),
     ],
-    ['a lane that is not known', ferret({ task: task({ category: undefined }) })],
-    ['a task whose history was not read in full', ferret({ task: task({ complete: false }) })],
     ['a task that is still open with no PR', ferret({ task: task({ category: 'active', prs: [] }) })],
-    ['a reviewer in Review with no document linked', reviewer({ task: task({ id: 'F2', prs: [], docLinked: false }) })],
     [
-      'a reviewer whose task cannot be read in full',
-      reviewer({ task: task({ id: 'F2', docLinked: true, prs: [], complete: false }) }),
+      'a reviewer whose task is not started',
+      reviewer({ task: task({ id: 'F2', category: 'backlog', prs: [{ number: 13, state: 'open' }] }) }),
     ],
     [
-      'a reviewer whose task is in Active with a document linked',
-      reviewer({ task: task({ id: 'F2', category: 'active', prs: [{ number: 13, state: 'open' }], docLinked: true }) }),
+      'a reviewer whose task is closed',
+      reviewer({ task: task({ id: 'F2', category: 'closed', prs: [{ number: 13, state: 'open' }] }) }),
     ],
     [
-      'a ferret that is not a reviewer, in Review with a document linked',
-      ferret({ task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }) }),
+      'a ferret that is not a reviewer, in a working lane',
+      ferret({ task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }] }) }),
     ],
     ['no task', ferret({ task: undefined })],
   ];
@@ -530,7 +516,7 @@ describe('decideDone: no episode', () => {
     });
   });
 
-  it('should ask a reviewer in Review with a document linked the same way', () => {
+  it('should ask a reviewer in a working lane the same way', () => {
     // Assert
     should(decideDone(reviewer(), undefined, NOW, MAY)).containDeep({
       do: 'ask',

@@ -8,6 +8,18 @@ import type { Result } from '@ferretry/std';
 import type { TripAsk } from './breaker.ts';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
+/** One live pull request of a task, as far as picking the run's own takes it (see `pull.ts`). */
+export interface TaskPr {
+  readonly url: string;
+  /** `owner/name`, as the link names it. */
+  readonly repo: string;
+  readonly state: 'open' | 'closed' | 'merged' | 'unknown';
+  /** The branch it was opened from; absent on a link the watcher has not read yet. */
+  readonly headRef: string | undefined;
+  /** The commit the watcher last read it at (the head while open); absent when none was read. */
+  readonly revision: string | undefined;
+}
+
 /** What the runner reads of a make task: only what it decides on. */
 export interface TaskFacts {
   readonly task: string;
@@ -26,7 +38,8 @@ export interface TaskFacts {
   /** Whether the current spec carries an approval (owner, lead, or "needed none"). Commands run only when it does. */
   readonly specApproved: boolean;
   readonly deadlineMs: number | undefined;
-  readonly prUrl: string | undefined;
+  /** The PRs that speak for the spec that stands (`livePrs`), never every link ever made. */
+  readonly prs: readonly TaskPr[];
   /** The ferret holding the task (its assignee, else its owner): a lead may start rounds only on a task it holds. */
   readonly holder: string | undefined;
 }
@@ -35,23 +48,24 @@ export interface RoundBoard {
   /** The task, or `undefined` when there is none. */
   facts(task: string): Promise<TaskFacts | undefined>;
   /**
-   * The rounds passed on `sha`: move the task to built. `moved: false` says why not (the stage move is the Board's E2; until it
-   * is there the lead is told to make it), and is never a failed judgement.
+   * The JUDGE passed `sha`: the Board moves the task to built through its own stage rules (waits, deadline, spec). `moved: false`
+   * says why not (the Board refused, in words) and the lead is told to make the move; it is never a failed judgement. A port that
+   * cannot be answered (the Board is off) THROWS and the outbox row is tried again.
    */
   built(
     task: string,
     sha: string,
-    /** The digest of the approved spec the pass was judged under: the Board refuses a move for a spec that is not current. */
+    /** The digest of the approved spec the pass was judged under: its VERSION is what the Board checks, and it refuses a pass for a version that is not the one the task holds. */
     spec: string,
   ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
   /**
-   * A breaker trip moves the task to `stalled` (over its rounds) or `failed` (the deadline passed): the Board's stage move (E2).
-   * `moved: false` says why not; the lead is told, and it is never a failed judgement.
+   * A breaker trip: the Board stalls the task (over its rounds) under an OWNER HOLD that only the owner's disposition clears, or
+   * answers a deadline trip (`failed` is the Board's own deadline sweep's to write). `ask` is the key of the owner's one Inbox
+   * question. `moved: false` says why not; the lead is told, and it is never a failed judgement.
    */
   stage(
     task: string,
-    stage: 'stalled' | 'failed',
-    reason: string,
+    trip: { readonly stage: 'stalled' | 'failed'; readonly words: string; readonly ask: string },
   ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
   /** A note on the task's history, written as `by` (the lead, who holds the task). Best effort: a refused note is not a failed round. */
   note(task: string, by: string, text: string): Promise<void>;

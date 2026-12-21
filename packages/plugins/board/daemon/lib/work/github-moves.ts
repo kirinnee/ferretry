@@ -8,12 +8,14 @@
  * dependency rule the stage service applies (`waitingOn`, asked here of the task the write holds): a refusal there (the
  * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
  */
+import { createHash } from 'node:crypto';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as textOf } from 'mdast-util-to-string';
 import { livePrs, specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
+import { isQuick, quickDoneOwed, quickFinish } from './quick-path.ts';
 import { stagedWork } from './stage-rules.ts';
 
 /** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
@@ -70,6 +72,15 @@ const MAX_NESTING = 16;
  * the raw text, so such a spec is never parsed (the parser's cost on one line of them is quadratic, tens of seconds at 30 KiB).
  */
 const DEEP_CONTAINERS = new RegExp(`^(?:[ \\t]*(?:>|[-*+]|\\d{1,9}[.)])(?=[ \\t>]|$)){${MAX_NESTING + 1}}`, 'm');
+
+/**
+ * The request name of one PR update write: the edge (the task and the revision it was read at) AND a digest of what the write
+ * carries. A cache-only write keeps the task's revision, so a later poll's DIFFERENT update (open, then merged) read at the same
+ * revision must not share its name: the request store would refuse it as a reused id and the task would never move (e2e walk D2).
+ * The same update applied twice still shares one name, so a retry stays one write.
+ */
+export const prUpdateRequestName = (id: string, seen: number, update: PrUpdate): string =>
+  `pr-update:${id}:r${seen}:${createHash('sha256').update(JSON.stringify(update)).digest('hex').slice(0, 16)}`;
 
 /**
  * The automatic move is a convenience; the safe default is a human move. So it asks for a spec that TWO readers agree on, and
@@ -149,7 +160,7 @@ const readTree = (tree: Tree, source: string): boolean => {
  * is one. Green is read only with the head commit it was read for (`checksRevision`): a link that carries none (an older
  * one, or a rollup of another commit) is not green.
  */
-export const mergedGreen = (task: Pick<Task, 'links' | 'work'>): boolean => {
+const mergedGreen = (task: Pick<Task, 'links' | 'work'>): boolean => {
   // Only a PR linked under the spec that stands counts: an older version's PR is history, never the build of the version that replaced it.
   const open = livePrs(task).filter(pr => pr.state !== 'closed');
   return (
@@ -166,6 +177,9 @@ export const mergedGreen = (task: Pick<Task, 'links' | 'work'>): boolean => {
 export const mayBeBuiltByMerge = (task: Task): boolean =>
   task.work?.kind === 'make' && task.work.stage === 'work' && mergedGreen(task);
 
+/** Whether a PR event may move the task: a make task a green merge builds, or a quick task whose recorded done a PR event now finishes. */
+export const mayMoveByPr = (task: Task): boolean => mayBeBuiltByMerge(task) || quickDoneOwed(task);
+
 /**
  * The watcher's outcome with the stage move a green merge makes. `task` is the task as the write read it, `applied` what the
  * watcher already decided for it (its task is `null` when the poll changed nothing), `waiting` asks what the task waits on.
@@ -179,9 +193,27 @@ export const githubMoved = async (
   waiting: (held: Task) => Promise<readonly Waiting[]>,
 ): Promise<PrUpdateOutcome> => {
   const current = applied.task ?? task;
+  // A quick task whose helper already signalled done (while a PR was open) and that has no open PR left finishes in this write,
+  // whether its last PR merged or was closed unmerged.
+  // The same dependency rule as a stage move applies: with a dependency still open nothing is built or finished here (the done stays
+  // recorded, and it is finished when the dependency settles: `BoardService.afterWrite`, or this tick's next look).
+  if (quickDoneOwed(current)) {
+    let finished = current;
+    for (const step of quickFinish(current, context.now, true, await waiting(current)) ?? [])
+      finished = withEvent(
+        { ...finished, work: step.work, laneId: step.lane },
+        { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
+        context,
+      );
+    return finished === current ? applied : { ...applied, task: finished };
+  }
   if (!mayBeBuiltByMerge(current)) return applied;
-  if (!asksMergedGreen(current.work?.spec?.markdown)) return { ...applied, declinedBuild: true };
-  const reason = 'every pull request is merged with green checks, and the spec asks for no more';
+  // A quick task has no spec: a green merge is its whole build check.
+  const quick = isQuick(current);
+  if (!quick && !asksMergedGreen(current.work?.spec?.markdown)) return { ...applied, declinedBuild: true };
+  const reason = quick
+    ? 'every pull request is merged with green checks'
+    : 'every pull request is merged with green checks, and the spec asks for no more';
   const change = stagedWork(current, { stage: 'built', reason }, context.now, await waiting(current));
   if (!change.ok) return applied;
   const moved = { ...current, work: change.value.work };

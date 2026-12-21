@@ -1,4 +1,5 @@
 import { afterEach, describe, it } from 'bun:test';
+import {} from '../../support/board.ts';
 import should from 'should';
 import type { Task, PrLink } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
@@ -8,7 +9,7 @@ import {
   MAX_PRS_PER_QUERY,
   UnfiledRefiler,
 } from '../../../daemon/lib/github/index.ts';
-import { boardTask, FakeLanes, lanes, NOW, PROJECT, world } from '../../unit/board/support.ts';
+import { boardTask, NOW, world } from '../../unit/board/support.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { answer, askedNumbers, prNode, prUrl, REPO } from '../../unit/github/support.ts';
 import { GapTally } from '@ferretry/std/testing/gaps';
@@ -51,14 +52,12 @@ describe('GitHubWatcher: one tick on a very large board', () => {
     for (let at = 1; at <= TASKS; at += 1) {
       const seeded: Task = boardTask({
         id: `F${String(at)}`,
-        laneId: 'implement',
-        workflow: 'quick',
+        laneId: 'doing',
         links: { prs: [linked(at)], branch: null, commits: [], docs: [] },
       });
       await store.write(seeded.id, async () => ({ task: seeded, result: null }));
     }
-    const boardLanes = new FakeLanes(new Map([[PROJECT, lanes(PROJECT)]]));
-    const service = new BoardService(world({ store: store as never, lanes: boardLanes }));
+    const service = new BoardService(world({ store: store as never }));
     const board: GitHubWatcherPorts['board'] = {
       snapshot: async () => await service.snapshot(),
       act: async (...parameters) => await service.act(...parameters),
@@ -104,13 +103,11 @@ describe('GitHubWatcher: one tick on a very large board', () => {
       unfiled: new UnfiledRefiler({
         board,
         sessions: { boardOf: async () => null },
-        lanes: { laneSet: async project => await boardLanes.laneSet(project), propose: async () => null },
         projects,
         copies,
         clock: { now },
         diagnostics,
       }),
-      version: '4.114.0',
     });
 
     // Every unit file runs in ONE bun process, so by now the heap holds what thousands of earlier files left. A

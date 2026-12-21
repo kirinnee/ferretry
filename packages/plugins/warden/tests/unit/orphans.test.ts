@@ -37,7 +37,7 @@ describe('detectOrphanedCards', () => {
       task: { id: 'F1' },
       teammate: 'ada',
       status: 'stopped',
-      detail: '&F1 “Ship the thing” is in Implement, but its ferret :ada is stopped and nothing under it is alive',
+      detail: '&F1 “Ship the thing” is in Doing, but its ferret :ada is stopped and nothing under it is alive',
       since: '2026-07-31T11:00:00.000Z',
       idleMinutes: 60,
       subject: 'card:F1|assignee:worker',
@@ -143,7 +143,7 @@ describe('planOrphanEscalations', () => {
     const tell = result.tell[0];
     should(tell).containDeep({ taskId: 'F1', assignee: 'worker', sessionId: 'lead' });
     const text = tell?.message ?? '';
-    should(text).startWith('Your task &F1 "Ship the thing" has no ferret working on it. It is waiting in Implement');
+    should(text).startWith('Your task &F1 "Ship the thing" has no ferret working on it. It is waiting in Doing');
     should(text).not.containEql('[ferretry]');
     should(text).not.containEql('This notice is from Ferretry');
     should(text).containEql('its ferret worker has finished, so nothing will happen to it.');
@@ -166,7 +166,7 @@ describe('planOrphanEscalations', () => {
       {
         id: 'F1',
         assignee: 'worker',
-        line: '&F1 Ship the thing is waiting in Implement, but no ferret is assigned, so nothing will happen to it.',
+        line: '&F1 Ship the thing is waiting in Doing, but no ferret is assigned, so nothing will happen to it.',
         waitingSince: '2026-07-31T11:00:00.000Z',
       },
     ]);

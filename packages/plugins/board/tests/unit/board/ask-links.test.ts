@@ -21,14 +21,10 @@ class FakeAsks implements TaskAskReader {
   ) {}
 
   async mentioned(): Promise<readonly OpenTaskAsk[]> {
-    this.mentionReads += 1;
-    return this.mentions;
-  }
-
-  async open(): Promise<readonly OpenTaskAsk[]> {
     this.reads += 1;
+    this.mentionReads += 1;
     if (this.failing) throw new Error('the ledger is damaged');
-    return this.asks;
+    return [...this.asks, ...this.mentions];
   }
 }
 
@@ -36,7 +32,7 @@ const links = (asks: FakeAsks, warnings: string[] = []) =>
   new TaskAskLinks(asks, { warn: message => warnings.push(message) });
 
 describe("Asks' link to cards", () => {
-  it('should group the open card asks by the card each names, every one of them asking', async () => {
+  it('should group the open card asks by the card each names', async () => {
     // Arrange
     const asks = new FakeAsks([
       ask('lead', 'A1', 'F2'),
@@ -55,14 +51,9 @@ describe("Asks' link to cards", () => {
         { ferret: 'lead', id: 'A1' },
         { ferret: 'child', id: 'A1' },
       ],
-      asking: [
-        { ferret: 'lead', id: 'A1' },
-        { ferret: 'child', id: 'A1' },
-      ],
     });
     should(found.get('F1')).deepEqual({
       open: [{ ferret: 'child', id: 'A2' }],
-      asking: [{ ferret: 'child', id: 'A2' }],
     });
     should(found.has('F9')).be.false();
   });
@@ -98,7 +89,7 @@ describe("Asks' link to cards", () => {
     should(found.get('F4')?.open).eql([{ ferret: 'owner3', id: 'A1' }]);
   });
 
-  it('should list an ask a ferret raised about a card beside the gate ask, and only the gate ask is asking', async () => {
+  it('should list an ask a ferret raised about a card beside the gate ask,', async () => {
     const asks = new FakeAsks([ask('lead', 'A1', 'F1')], false, [ask('lead', 'A3', 'F1'), ask('lead', 'A4', 'F2')]);
 
     const found = await links(asks).asksFor([boardTask({ id: 'F1', owner: 'lead' })]);
@@ -108,7 +99,6 @@ describe("Asks' link to cards", () => {
         { ferret: 'lead', id: 'A1' },
         { ferret: 'lead', id: 'A3' },
       ],
-      asking: [{ ferret: 'lead', id: 'A1' }],
     });
     should(found.has('F2')).be.false();
   });
@@ -119,24 +109,7 @@ describe("Asks' link to cards", () => {
     const found = await links(asks).asksFor([boardTask({ id: 'F1' }), boardTask({ id: 'F2' })]);
 
     should(found.get('F1')?.open).eql([{ ferret: 'lead', id: 'A1' }]);
-    should(found.get('F2')).deepEqual({ open: [{ ferret: 'child', id: 'A2' }], asking: [] });
-  });
-
-  it('should keep the gate asks when the ferret-raised asks cannot be read, and say so', async () => {
-    const warnings: string[] = [];
-    const asks = new FakeAsks([ask('lead', 'A1', 'F1')]);
-    const reading: TaskAskReader = {
-      open: async () => await asks.open(),
-      mentioned: async () => Promise.reject(new Error('the boards are unreadable')),
-    };
-
-    const found = await new TaskAskLinks(reading, { warn: message => warnings.push(message) }).asksFor([
-      boardTask({ id: 'F1', owner: 'lead' }),
-    ]);
-
-    should(found.get('F1')?.asking).eql([{ ferret: 'lead', id: 'A1' }]);
-    should(warnings).have.length(1);
-    should(warnings[0]).containEql('the boards are unreadable');
+    should(found.get('F2')).deepEqual({ open: [{ ferret: 'child', id: 'A2' }] });
   });
 
   it('should cost the cards their asks, not the read, when Asks cannot be read', async () => {
@@ -154,12 +127,11 @@ describe("Asks' link to cards", () => {
     const controller = new AbortController();
     const asks = new FakeAsks([ask('lead', 'A1', 'F1')]);
     const reading: TaskAskReader = {
-      open: async () => {
-        const read = await asks.open();
+      mentioned: async () => {
+        const read = await asks.mentioned();
         controller.abort();
         return read;
       },
-      mentioned: async () => [],
     };
 
     await new TaskAskLinks(reading, { warn: () => undefined })
@@ -199,7 +171,7 @@ describe("Asks' link to cards", () => {
     open.push(ask('lead', 'A1', 'F1'));
     reading.invalidate();
 
-    should((await reading.asksFor(tasks)).get('F1')?.asking).eql([{ ferret: 'lead', id: 'A1' }]);
+    should((await reading.asksFor(tasks)).get('F1')?.open).eql([{ ferret: 'lead', id: 'A1' }]);
     should(asks.reads).equal(2);
   });
 
@@ -211,13 +183,12 @@ describe("Asks' link to cards", () => {
     let reads = 0;
     const reading = new TaskAskLinks(
       {
-        open: async () => {
+        mentioned: async () => {
           reads += 1;
           const seen = current;
           if (reads === 1) await held;
           return seen;
         },
-        mentioned: async () => [],
       },
       { warn: () => undefined },
     );
@@ -232,8 +203,8 @@ describe("Asks' link to cards", () => {
     const fresh = await reading.asksFor(tasks);
 
     // Assert
-    should(fresh.get('F1')?.asking).eql([{ ferret: 'lead', id: 'A1' }]);
     should(reads).equal(2);
+    should(fresh.get('F1')?.open).eql([{ ferret: 'lead', id: 'A1' }]);
   });
 
   it('should not keep a read that failed: the next derivation tries Asks again', async () => {
@@ -241,8 +212,7 @@ describe("Asks' link to cards", () => {
     const asks = new FakeAsks([ask('lead', 'A1', 'F1')]);
     const reading = new TaskAskLinks(
       {
-        open: async () => (failing ? Promise.reject(new Error('the ledger is damaged')) : await asks.open()),
-        mentioned: async () => [],
+        mentioned: async () => (failing ? Promise.reject(new Error('the ledger is damaged')) : await asks.mentioned()),
       },
       { warn: () => undefined },
     );
@@ -250,13 +220,12 @@ describe("Asks' link to cards", () => {
     should((await reading.asksFor(tasks)).size).equal(0);
 
     failing = false;
-
-    should((await reading.asksFor(tasks)).get('F1')?.asking).eql([{ ferret: 'lead', id: 'A1' }]);
+    should((await reading.asksFor(tasks)).get('F1')?.open).eql([{ ferret: 'lead', id: 'A1' }]);
   });
 });
 
 describe('the tasks an ask belongs to', () => {
-  it('should answer, for the asks named, the tasks that carry each: a gate ask and one raised about a task', async () => {
+  it('should answer, for the asks named, the tasks that carry each: two asks that name tasks', async () => {
     // Arrange
     const asks = new FakeAsks([ask('lead', 'A1', 'F2')], false, [ask('child', 'A2', 'F1'), ask('child', 'A2', 'F2')]);
 
@@ -276,7 +245,7 @@ describe('the tasks an ask belongs to', () => {
   });
 
   it('should answer nothing at all, never a partial link, when either read of Asks failed', async () => {
-    // Arrange: the gate asks cannot be read, the mentions can
+    // Arrange: Asks cannot be read
     const asks = new FakeAsks([], true, [ask('child', 'A2', 'F1')]);
 
     // Act

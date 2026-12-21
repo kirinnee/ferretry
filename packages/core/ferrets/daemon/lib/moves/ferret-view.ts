@@ -58,12 +58,18 @@ export function ferretStateOf(status: SessionStatus): FerretState {
   }
 }
 
-/** A name in the summary's spelling: the callsign when it already is one, else the session's name made into one. */
-function ferretNameOf(candidates: readonly (string | undefined)[], fallback: string): string {
+/**
+ * A name in the summary's spelling: the callsign when it already is one, else the session's name made into one; with
+ * neither, the id (cut to what a name may hold), and `fromId` says so, because a cut id cannot be told from a name.
+ */
+function ferretNameOf(
+  candidates: readonly (string | undefined)[],
+  fallback: string,
+): { readonly name: string; readonly fromId: boolean } {
   for (const candidate of candidates) {
     if (candidate === undefined) continue;
     const whole = FerretNameSchema.safeParse(candidate);
-    if (whole.success) return whole.data;
+    if (whole.success) return { name: whole.data, fromId: false };
     const squeezed = FerretNameSchema.safeParse(
       candidate
         .trim()
@@ -71,9 +77,9 @@ function ferretNameOf(candidates: readonly (string | undefined)[], fallback: str
         .replace(/^[^A-Za-z0-9]+/u, '')
         .slice(0, 64),
     );
-    if (squeezed.success) return squeezed.data;
+    if (squeezed.success) return { name: squeezed.data, fromId: false };
   }
-  return fallback.slice(0, 64);
+  return { name: fallback.slice(0, 64), fromId: true };
 }
 
 export function ferretSummaryOfSessionView(view: SessionView): FerretSummary {
@@ -84,9 +90,11 @@ export function ferretSummaryOfSessionView(view: SessionView): FerretSummary {
   const runtime = RuntimeNameSchema.safeParse(config.agent);
   const project = FerretProjectIdSchema.safeParse(config.projectId);
   const conversation = config.transcript?.harnessSessionId;
+  const named = ferretNameOf([config.teammate, config.name], id);
   return {
     id,
-    name: ferretNameOf([config.teammate, config.name], id),
+    name: named.name,
+    ...(named.fromId ? { unnamed: true as const } : {}),
     ...(parent.success ? { parent: parent.data } : {}),
     role: parent.success ? 'helper' : 'lead',
     mode: config.mode,

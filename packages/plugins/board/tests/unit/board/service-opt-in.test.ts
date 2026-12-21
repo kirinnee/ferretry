@@ -406,19 +406,6 @@ describe('whether a lead may put a new card under a card', () => {
     // Assert — F5's owner is the lead's own helper, so the lead is its ancestor.
     should(answers).eql([true, false, false, false, true, false]);
   });
-
-  it('should read a card on a board with no lanes as no longer work', async () => {
-    // Arrange
-    const { service } = serviceWith([
-      boardTask({ id: 'F1', owner: 'lead', projectId: '33333333-3333-4333-8333-333333333333' }),
-    ]);
-
-    // Act
-    const may = await service.mayAdoptUnder('lead', 'F1');
-
-    // Assert
-    should(may).be.false();
-  });
 });
 
 describe('the board is opt-in, unwired', () => {

@@ -40,8 +40,40 @@ describe('registry install rendering', () => {
     should(text).not.containEql('Replaces');
   });
 
+  it('says how old the item is, and that a public item still waits', () => {
+    const now = Date.parse('2026-12-21T12:00:00.000Z');
+    const published = new Date(now - 86_400_000).toISOString();
+    const waits = new Date(now + 2 * 86_400_000).toISOString();
+    const text = renderPreview(previewOf({ publishedAt: published, waitsUntil: waits }), now);
+    should(text).containEql('Published 1 day ago');
+    should(text).containEql('This public item waits. Opens in 2 days.');
+    const settled = renderPreview(previewOf({ publishedAt: published, waitsUntil: published }), now);
+    should(settled).not.containEql('waits');
+    should(renderPreview(previewOf(), now)).not.containEql(' ago');
+    // No trusted date is said out loud, never left blank.
+    should(renderPreview(previewOf(), now)).containEql('Age unknown');
+    should(renderPreview(previewOf({ waitsUntil: waits }), now)).containEql('Age unknown');
+  });
+
+  it('without a host clock, gives the date and the wait as dates, never a guessed age', () => {
+    const published = '2026-12-20T12:00:00.000Z';
+    const waits = '2026-12-23T12:00:00.000Z';
+    const text = renderPreview(previewOf({ publishedAt: published, waitsUntil: waits }));
+    should(text).containEql(`Published ${published}`);
+    should(text).containEql(`This public item waits until ${waits}.`);
+    should(text).not.containEql(' ago');
+    should(renderPreview(previewOf())).containEql('Age unknown');
+  });
+
   it('should list no installs plainly', () => {
     should(renderInstalls([])).equal('No registry items are installed.');
     should(renderInstalls([installOf()])).not.containEql('secrets:');
+  });
+
+  it('should say a withdrawn install keeps working, and how to remove it', () => {
+    should(renderInstalls([{ ...installOf(), withdrawn: true }])).containEql(
+      'withdrawn by the publisher: it keeps working but gets no updates. Remove it with `fy registry uninstall`.',
+    );
+    should(renderInstalls([installOf()])).not.containEql('withdrawn');
   });
 });

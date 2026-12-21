@@ -10,7 +10,14 @@ import { WatchRowSchema } from './watch-wire.ts';
 
 const JudgeSchema = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('pass') }),
-  z.strictObject({ outcome: z.literal('another-round'), reasons: z.array(z.string()) }),
+  // The last recorded "another round" (its round and head) while the run's current round reports its own wait state in `waiting`.
+  z.strictObject({
+    outcome: z.literal('another-round'),
+    reasons: z.array(z.string()),
+    round: z.number().int().positive(),
+    head: ShaSchema,
+    waiting: z.string(),
+  }),
   z.strictObject({ outcome: z.literal('stop'), reason: BreakerTripSchema }),
   z.strictObject({ outcome: z.literal('waiting'), reason: z.string() }),
   z.strictObject({ outcome: z.literal('stopped'), reason: z.string() }),
@@ -42,6 +49,8 @@ export const RoundDetailSchema = z.strictObject({
       choices: z.array(z.strictObject({ choice: z.enum(OWNER_CHOICES), label: z.string(), description: z.string() })),
       askKey: z.string(),
       askId: z.string().nullable(),
+      /** How the owner frees a HELD (stalled) task: the answer records the choice, this command lifts the hold. `null` when the trip holds nothing. */
+      hold: z.string().nullable().default(null),
     })
     .nullable(),
   /** The run's one design review (step back after round 3), once its reviewer answered: what the card shows beside the rounds. */

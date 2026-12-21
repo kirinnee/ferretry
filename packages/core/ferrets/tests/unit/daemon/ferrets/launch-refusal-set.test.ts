@@ -185,12 +185,12 @@ function rig(options: Options = {}) {
         log.push('launchEnvironment.write');
       },
     },
-    launchSections: {
+    launchBasis: {
       write: async () => {
-        log.push('launchSections.write');
+        log.push('launchBasis.write');
       },
       forget: async () => {
-        log.push('launchSections.forget');
+        log.push('launchBasis.forget');
       },
     },
     session: {
@@ -350,7 +350,7 @@ const ROWS: readonly Row[] = [
       f.harness.hasConversation = async () => false;
     },
     answer: { ok: true },
-    log: 'save(starting) > session.prepare > session.carry > saveTokens(1) > harness.prepareHome > vault.childEnvironment > launchEnvironment.write > bound.verify > harness.start > runner.start > lease.move(conv-fern,1001) > launchSections.write > save(working)',
+    log: 'save(starting) > session.prepare > session.carry > saveTokens(1) > harness.prepareHome > vault.childEnvironment > launchEnvironment.write > bound.verify > harness.start > runner.start > lease.move(conv-fern,1001) > launchBasis.write > save(working)',
     state: 'working',
     handleKept: true,
     holder: { conversation: 'conv-fern', session: 'fern' },

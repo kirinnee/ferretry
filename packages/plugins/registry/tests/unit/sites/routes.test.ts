@@ -24,6 +24,18 @@ function world(over: Partial<SitesSubsystem> = {}) {
       calls.push(['add', address]);
       return site;
     },
+    offers: async address => {
+      calls.push(['offers', address]);
+      return {
+        id: siteId,
+        name: 'market.example.org',
+        address: 'https://market.example.org/v0.1/servers',
+        added: false,
+        offers: [{ name: 'io.example/weather', kind: 'mcp' as const }],
+        total: 1,
+        more: false,
+      };
+    },
     remove: async id => {
       calls.push(['remove', id]);
     },
@@ -62,6 +74,34 @@ describe('marketplace site routes', () => {
       ['add', 'https://market.example.org'],
       ['remove', siteId],
     ]);
+  });
+  test('a person reads what an address offers, which keeps nothing; a ferret does not', async () => {
+    const { routes, calls } = world();
+    const answered = await callRoute(routes, 'POST', '/v1/registry-sites/offers', {
+      body: { address: 'https://market.example.org' },
+    });
+    if (answered.error !== undefined) throw answered.error;
+    expect(JSON.parse(String(answered.response.body))).toMatchObject({ total: 1, added: false });
+    expect(
+      await code(
+        callRoute(routes, 'POST', '/v1/registry-sites/offers', {
+          ferret: true,
+          body: { address: 'https://market.example.org' },
+        }),
+      ),
+    ).toBe('forbidden');
+    expect(await status(callRoute(routes, 'POST', '/v1/registry-sites/offers', { body: { address: '' } }))).toBe(400);
+    const refused = world({
+      offers: async () => {
+        throw new SiteReadFailed('There is no v0.1/servers file at this address.');
+      },
+    });
+    expect(
+      await code(
+        callRoute(refused.routes, 'POST', '/v1/registry-sites/offers', { body: { address: 'https://x.example' } }),
+      ),
+    ).toBe('site_unreadable');
+    expect(calls).toEqual([['offers', 'https://market.example.org']]);
   });
   test('a ferret never adds a site, removes one or makes one', async () => {
     const { routes, calls } = world();

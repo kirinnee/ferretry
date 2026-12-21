@@ -41,7 +41,7 @@ async function dialled(phones: number, said: string[]) {
     offers: ['android'],
     advertise: () =>
       advertise({
-        requested: ['android', 'proxy'],
+        requested: ['android'],
         androidCount: async () => ({ count: phones }),
         say: line => said.push(line),
       }),

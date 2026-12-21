@@ -6,7 +6,6 @@ import {
   taskResponse,
   DENISHA,
   FERRETRY_ID,
-  laneSet,
   listing,
   otherProject,
   project,
@@ -17,15 +16,13 @@ import { run } from '../../integration/cli/harness.ts';
 const declared = new Set<string>(manifest.actions?.cli?.map(entry => entry.verb) ?? []);
 
 const PROJECTS = listing({ projects: [project(), otherProject()], current: FERRETRY_ID as never });
-const TASK = taskResponse(boardTask({ id: 'F7' }), laneSet());
+const TASK = taskResponse(boardTask({ id: 'F7' }));
 const BASE = {
   'GET /v1/board/projects': PROJECTS,
   'GET /v1/ferrets': [{ id: DENISHA, name: 'denisha' }],
   'GET /v1/board/tasks/:taskId': TASK,
   'POST /v1/board/tasks/:taskId': TASK,
 };
-const LANES = { ...BASE, 'GET /v1/board/projects/:projectId/lanes': project() };
-const CHANGE = { 'POST /v1/board/projects/:projectId/lanes': { laneSet: laneSet({ version: 4 }), ask: 'raised' } };
 const SWITCH = (on: boolean) => ({
   'GET /v1/board/projects/:projectId/switch': { projectId: FERRETRY_ID, on, setBy: 'owner', setAt: AT },
   'PUT /v1/board/projects/:projectId/switch': { projectId: FERRETRY_ID, on, setBy: 'owner', setAt: AT },
@@ -50,26 +47,9 @@ const WRITE = 'POST /v1/board/tasks/:taskId';
 const ROWS: readonly Row[] = [
   { id: 'V-0085', verb: 'board', answers: { ...BASE, 'GET /v1/board': response() }, route: 'GET /v1/board' },
   {
-    id: 'V-0089',
-    verb: 'board lanes propose',
-    options: { template: 'pr' },
-    answers: { ...LANES, ...CHANGE },
-    route: 'POST /v1/board/projects/:projectId/lanes',
-    body: { action: 'propose', template: 'pr' },
-  },
-  { id: 'V-0090', verb: 'board lanes show', answers: LANES, route: 'GET /v1/board/projects/:projectId/lanes' },
-  {
-    id: 'V-0088',
-    verb: 'board lanes edit',
-    options: { rename: ['todo=Backlog'] },
-    answers: { ...LANES, ...CHANGE },
-    route: 'POST /v1/board/projects/:projectId/lanes',
-    body: { action: 'edit' },
-  },
-  {
     id: 'V-0091',
     verb: 'board off',
-    answers: { ...LANES, ...SWITCH(false) },
+    answers: { ...BASE, ...SWITCH(false) },
     route: 'PUT /v1/board/projects/:projectId/switch',
     body: { on: false },
     undeclared: true,
@@ -77,7 +57,7 @@ const ROWS: readonly Row[] = [
   {
     id: 'V-0092',
     verb: 'board on',
-    answers: { ...LANES, ...SWITCH(true) },
+    answers: { ...BASE, ...SWITCH(true) },
     route: 'PUT /v1/board/projects/:projectId/switch',
     body: { on: true },
     undeclared: true,
@@ -85,17 +65,8 @@ const ROWS: readonly Row[] = [
   {
     id: 'V-0093',
     verb: 'board status',
-    answers: { ...LANES, ...SWITCH(true) },
+    answers: { ...BASE, ...SWITCH(true) },
     route: 'GET /v1/board/projects/:projectId/switch',
-  },
-  { id: 'V-0096', verb: 'board workflow show', answers: LANES, route: 'GET /v1/board/projects/:projectId/lanes' },
-  {
-    id: 'V-0095',
-    verb: 'board workflow edit',
-    options: { lane: 'implement', auto: 'work.started' },
-    answers: { ...LANES, ...CHANGE },
-    route: 'POST /v1/board/projects/:projectId/lanes',
-    body: { action: 'edit' },
   },
   {
     id: 'V-0456',
@@ -181,14 +152,6 @@ const ROWS: readonly Row[] = [
     route: 'GET /v1/board/merge-gate',
   },
   {
-    id: 'V-0469',
-    verb: 'task move',
-    args: ['F7', 'implement'],
-    options: { reason: 'started' },
-    route: WRITE,
-    body: { action: 'move', to: 'implement' },
-  },
-  {
     id: 'V-0470',
     verb: 'task note',
     args: ['F7', 'a', 'note'],
@@ -213,14 +176,6 @@ const ROWS: readonly Row[] = [
     body: { action: 'refile', projectId: project().id === FERRETRY_ID ? otherProject().id : '' },
   },
   {
-    id: 'V-0474',
-    verb: 'task reopen',
-    args: ['F7'],
-    options: { to: 'todo', ask: 'it broke again' },
-    route: WRITE,
-    body: { action: 'reopen' },
-  },
-  {
     id: 'V-0475',
     verb: 'task reparent',
     args: ['F7'],
@@ -236,13 +191,6 @@ const ROWS: readonly Row[] = [
     answers: { 'POST /v1/board/skip': { ferret: DENISHA, skip: { reason: 'no card needed', at: AT } } },
     route: 'POST /v1/board/skip',
     body: { reason: 'no card needed' },
-  },
-  {
-    id: 'V-0478',
-    verb: 'task trigger',
-    args: ['F7', 'deploy.done'],
-    route: WRITE,
-    body: { action: 'trigger', event: 'deploy.done' },
   },
   {
     id: 'V-0479',
@@ -282,13 +230,9 @@ describe('board command parity', () => {
     });
   }
 
-  test('V-0087 fy board lanes is the group of propose, show and edit', () => {
-    for (const verb of ['board lanes propose', 'board lanes show', 'board lanes edit'])
-      expect(declared.has(verb)).toBe(true);
-  });
-
-  test('V-0094 fy board workflow is the group of show and edit', () => {
-    for (const verb of ['board workflow show', 'board workflow edit']) expect(declared.has(verb)).toBe(true);
+  test('the lane and workflow verbs are gone: fy board lanes and fy board workflow are neither declared nor answered', async () => {
+    expect([...declared].filter(verb => /^board (lanes|workflow)/u.test(verb))).toEqual([]);
+    await expect(run('board lanes show', { answers: BASE })).rejects.toThrow(/does not implement/u);
   });
 
   test('V-0455 fy task is the group of every task verb, one per thing fy task had; the old fy card is the shell’s hidden alias, not a verb line here', () => {

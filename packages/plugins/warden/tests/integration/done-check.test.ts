@@ -13,7 +13,7 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 /**
  * The done check through the real subsystem. A ferret idle at its prompt whose task shows it finished is asked once, and
  * stopped ten minutes later (inside fifteen) through Ferrets' conditional stop, and its lead hears of it once. A reviewer
- * whose task is in Review with a document linked takes the same path, and is stopped within ten minutes of going idle (asked at
+ * whose task sits in a working lane takes the same path, and is stopped within ten minutes of going idle (asked at
  * five minutes idle, stopped five minutes after the question). Every refusal leaves the ferret exactly as it was,
  * and every race between the question and the stop (a reply, a relaunch, a new helper, an unread notice, an incomplete
  * roster) is a stop that does not happen.
@@ -23,7 +23,7 @@ const TICK = 60_000;
 const START = '2026-12-20T20:00:00.000Z';
 const IDLE_SINCE = '2026-12-20T19:50:00.000Z';
 const HEAD = 'd43ab8943405d590fd7b2f618f77a28ddb559392';
-const CREATED = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:00:00.000Z', actor: { kind: 'owner' } };
+const CREATED = { seq: 1, type: 'created', laneId: 'new', at: '2026-12-19T10:00:00.000Z', actor: { kind: 'owner' } };
 
 interface Options {
   readonly pr?: 'merged' | 'open' | 'none';
@@ -53,8 +53,6 @@ interface Options {
   readonly helper?: boolean;
   readonly working?: { readonly until: string };
   readonly config?: unknown;
-  /** The task was sent back by a person after the PR merged. */
-  readonly sentBack?: boolean;
 }
 
 function world(options: Options = {}) {
@@ -223,35 +221,15 @@ function world(options: Options = {}) {
             ? { number: 77, state: 'open', repo: 'o/r', headRefName: 'work/x' }
             : { number: 77, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' },
         ];
-  const history =
-    options.sentBack === true
-      ? [
-          CREATED,
-          {
-            seq: 2,
-            type: 'moved',
-            from: 'review',
-            to: 'plan',
-            backward: true,
-            at: '2026-12-20T11:00:00.000Z',
-            actor: { kind: 'owner' },
-          },
-        ]
-      : [CREATED];
+  const history = [CREATED];
   const board = {
     focusOf: async () => ({
       card: {
         id: 'F11',
         projectId: 'proj-1',
-        laneId: options.sentBack === true ? 'plan' : 'review',
+        lane: options.reviewer === true ? 'doing' : 'built',
         history,
-        links: { prs, docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
-      },
-      laneSet: {
-        lanes: [
-          { id: 'review', category: 'review' },
-          { id: 'plan', category: 'active' },
-        ],
+        links: { prs, docs: [] },
       },
     }),
   };
@@ -392,7 +370,6 @@ describe('a ferret that finished and never said so', () => {
 
   const never: readonly (readonly [string, Options])[] = [
     ['a PR that is still open', { pr: 'open' }],
-    ['a task sent back after the merge', { sentBack: true }],
     ['a task with no PR that is not closed', { pr: 'none' }],
     ['a ferret the owner started', { mode: 'interactive' }],
     ['a screen a person holds', { held: true }],
@@ -567,7 +544,7 @@ describe('a builder that waits for its merge', () => {
 });
 
 describe('a reviewer that never stops', () => {
-  it('should be asked, then stopped, when its task is in Review with a document linked, its PR is open and it idles; the lead told once', async () => {
+  it('should be asked, then stopped, when its task is in a working lane, its PR is open and it idles; the lead told once', async () => {
     // Arrange
     const w = world({ reviewer: true, pr: 'open' });
     await w.attach();
@@ -581,9 +558,9 @@ describe('a reviewer that never stops', () => {
     should(await questions(w)).have.length(1);
     should(stoppedEarly).eql([]);
     should(w.ferrets.stops).have.length(1);
-    should(w.ferrets.stops[0]?.reason).containEql('its task is in Review with a document linked');
+    should(w.ferrets.stops[0]?.reason).containEql('it sent its lead a verdict for the PR’s current head');
     should(
-      (await w.typedTo('boss')).filter(text => text.includes('its task is in Review with a document linked')),
+      (await w.typedTo('boss')).filter(text => text.includes('it sent its lead a verdict for the PR’s current head')),
     ).have.length(1);
   });
 

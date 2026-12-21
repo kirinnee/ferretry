@@ -1117,6 +1117,17 @@ export class FakeSealedDocuments implements SealedDocumentsApi {
         return bytes === undefined ? undefined : new TextDecoder().decode(bytes);
       },
       getBytes: async name => entries().get(named(name))?.slice(),
+      snapshot: async (names, changed) => {
+        const held = entries();
+        const identity = `names:${[...held.keys()].sort().join(', ')}`;
+        if (!changed(identity)) return { identity };
+        const values = new Map<SealedName, string>();
+        for (const name of names) {
+          const bytes = held.get(named(name));
+          if (bytes !== undefined) values.set(name, new TextDecoder().decode(bytes));
+        }
+        return { identity, values };
+      },
       delete: async name => entries().delete(named(name)),
     };
   }

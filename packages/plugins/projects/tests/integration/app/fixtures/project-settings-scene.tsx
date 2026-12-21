@@ -112,6 +112,8 @@ const client = scripted({
     return scanJob('done');
   },
   'GET /v1/ferrets': [],
+  // The folder is there: Start waits for it to be confirmed.
+  'GET /v1/projects/:id/folder': { present: true },
   // Tools' project-filtered read: names only (a slot's pointer is never drawn).
   'GET /v1/tools': {
     packages: [],

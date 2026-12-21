@@ -123,7 +123,8 @@ export function sessionDocument(seed: SessionDocumentSeed, now: string): Session
     mode: launchMode(record.mode),
     remoteControl: false,
     harnessFlags: [...(options?.harnessFlags ?? [])],
-    cwd: record.folder,
+    // Only a launch on this machine makes a document, so a folder is here.
+    cwd: record.folder as string,
     createdAt: record.createdAt,
     updatedAt: now,
     turn: seed.turn,

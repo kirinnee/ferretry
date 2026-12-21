@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   WORK_KINDS,
   requiredSections,
-  specSectionLines,
   specSection,
+  specSectionScan,
   specSectionList,
   specTemplate,
   validateSpec,
@@ -211,21 +211,42 @@ describe('validateSpec', () => {
   });
 });
 
-describe('specSectionLines', () => {
+describe('specSectionScan', () => {
+  const sources = (spec: string, name: string) => specSectionScan(spec, name)?.map(line => line.source);
+
   test('keeps every source line, including comments, indentation and fence delimiters', () => {
     const lines = ['', '<!-- hint -->', '   merged green  ', '    example', '\tmore', bt(3), '## Goal', bt(3), ''];
     const spec = '## Built check\n' + lines.join('\n') + '\n## Rollback\nundo';
-    expect(specSectionLines(spec, 'built CHECK')).toEqual(lines);
-    expect(specSectionLines(spec, 'Goal')).toBeUndefined();
-    expect(specSectionLines(spec, 'Rollback')).toEqual(['undo']);
+    expect(sources(spec, 'built CHECK')).toEqual(lines);
+    expect(sources(spec, 'Goal')).toBeUndefined();
+    expect(sources(spec, 'Rollback')).toEqual(['undo']);
   });
 
   test('distinguishes an absent section from an empty one and joins repeated sections', () => {
-    expect(specSectionLines('## Goal\nx', 'Built check')).toBeUndefined();
-    expect(specSectionLines('## Built check', 'Built check')).toEqual([]);
-    expect(specSectionLines('## Built check\none\n# Next title\nnot here\n## Built check\ntwo', 'Built check')).toEqual(
-      ['one', 'two'],
-    );
+    expect(sources('## Goal\nx', 'Built check')).toBeUndefined();
+    expect(sources('## Built check', 'Built check')).toEqual([]);
+    expect(sources('## Built check\none\n# Next title\nnot here\n## Built check\ntwo', 'Built check')).toEqual([
+      'one',
+      'two',
+    ]);
+  });
+
+  test('classifies each line: words outside comments, inside a fence, a fence delimiter (also after a comment)', () => {
+    const spec = [
+      '## Bound',
+      '<!-- note -->',
+      'Time: 5 minutes <!-- x -->',
+      '<!-- c --> ' + bt(3) + 'text',
+      'inside',
+      bt(3),
+    ].join('\n');
+    expect(specSectionScan(spec, 'Bound')).toEqual([
+      { source: '<!-- note -->', text: '', fenced: false, delimiter: false },
+      { source: 'Time: 5 minutes <!-- x -->', text: 'Time: 5 minutes ', fenced: false, delimiter: false },
+      { source: '<!-- c --> ' + bt(3) + 'text', text: ' ' + bt(3) + 'text', fenced: true, delimiter: true },
+      { source: 'inside', text: 'inside', fenced: true, delimiter: false },
+      { source: bt(3), text: bt(3), fenced: true, delimiter: true },
+    ]);
   });
 
   test('leaves what the list and words readers read unchanged: an indented line is still a detail and still words', () => {

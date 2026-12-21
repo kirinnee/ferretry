@@ -8,15 +8,13 @@
  * that still works, and nothing in it changed inside the wait. A link is listed but never followed or removed (counted
  * as a failure rather than risked).
  *
- * KERNEL GAP: this needs `RootHandle.lstat` (the leaf not followed), which `rebuild/port-kernel` adds and `rebuild/5.0`
- * does not carry yet. `stat` and `remove` follow a link, so without `lstat` a link to another worktree could be deleted
- * through this one. Until it lands the collector plans and sweeps nothing.
  */
+import { hasLocalFolder } from '@ferretry/core-ferrets/contract';
 import type { FerretSummary, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FolderRefusal, RootHandle } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
 import type { ScratchEntry, ScratchPlanView, ScratchSweepView } from '../../contract/index.ts';
-import { scratchEligibility } from './scratch-policy.ts';
+import { quarantinedScratchPath, scratchEligibility } from './scratch-policy.ts';
 
 /** What is AT a name, the leaf not followed (the kernel's `RootLstat`). */
 export interface ScratchLstat {
@@ -25,12 +23,12 @@ export interface ScratchLstat {
   readonly modified: Instant;
 }
 
-/** The part of a root handle the collector uses; `lstat` is optional until the kernel carries it (see the header). */
+/** The current root operations the collector uses; every read observes the leaf without following it. */
 export interface ScratchFolders {
   resolve(relative: string): Result<FencedPath, FolderRefusal>;
   list(path: FencedPath): Promise<readonly string[]>;
   remove(path: FencedPath): Promise<void>;
-  lstat?(path: FencedPath): Promise<ScratchLstat | undefined>;
+  lstat(path: FencedPath): Promise<ScratchLstat | undefined>;
 }
 // A real root handle must stay assignable to the port.
 export const rootAsFolders = (root: RootHandle): ScratchFolders => root as ScratchFolders;
@@ -64,11 +62,11 @@ export class ScratchCollector {
 
   async plan(limit = this.ports.config().perSweep): Promise<readonly ScratchPlanView[]> {
     const { ferrets, worktrees } = this.ports;
-    if (worktrees.lstat === undefined) return [];
     const all = await ferrets.list();
     const liveFolders = new Set(all.filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.folder));
     const stopped = all
       .filter(ferret => ferret.state === 'stopped')
+      .filter(hasLocalFolder)
       .sort((left, right) => Date.parse(left.stateAt) - Date.parse(right.stateAt));
     const root = worktrees.resolve('');
     const plans: ScratchPlanView[] = [];
@@ -76,7 +74,7 @@ export class ScratchCollector {
     for (const ferret of stopped) {
       if (plans.filter(plan => plan.eligible).length >= limit) break;
       const folder = worktrees.resolve(ferret.folder);
-      if (!folder.ok || (root.ok && folder.value === root.value)) continue;
+      if (!folder.ok || (root.ok && folder.value === root.value) || quarantinedScratchPath(folder.value)) continue;
       const scan = await this.scan(folder.value, worktrees.lstat.bind(worktrees));
       if (scan === undefined || scan.entries.length === 0) continue;
       const verdict = scratchEligibility({
@@ -111,7 +109,7 @@ export class ScratchCollector {
   }
 
   /** Lists the direct children with their sizes; `undefined` when the folder cannot be read at all. */
-  private async scan(directory: FencedPath, lstat: NonNullable<ScratchFolders['lstat']>): Promise<Scan | undefined> {
+  private async scan(directory: FencedPath, lstat: ScratchFolders['lstat']): Promise<Scan | undefined> {
     const { worktrees } = this.ports;
     let names: readonly string[];
     try {
@@ -122,30 +120,32 @@ export class ScratchCollector {
     const entries: ScratchEntry[] = [];
     let bytes = 0;
     let newest: number | undefined;
+    let gitWorktree = names.some(name => name === GIT || name.startsWith('.fy-remove-'));
     for (const name of names) {
       const child = worktrees.resolve(`${directory}/${name}`);
       if (!child.ok) continue;
       const measured = await this.measure(child.value, lstat);
+      gitWorktree ||= measured.gitWorktree === true;
       newest = newest === undefined ? measured.newestMtimeMs : Math.max(newest, measured.newestMtimeMs ?? 0);
       entries.push({ name, bytes: measured.bytes, kind: measured.kind });
       bytes += measured.bytes;
     }
     entries.sort((left, right) => right.bytes - left.bytes);
-    return { entries, bytes, newestMtimeMs: newest, gitWorktree: names.includes(GIT) };
+    return { entries, bytes, newestMtimeMs: newest, gitWorktree };
   }
 
   private async measure(
     path: FencedPath,
     lstat: NonNullable<ScratchFolders['lstat']>,
-  ): Promise<{ bytes: number; newestMtimeMs: number | undefined; kind: ScratchEntry['kind'] }> {
+  ): Promise<{ bytes: number; newestMtimeMs: number | undefined; kind: ScratchEntry['kind']; gitWorktree?: boolean }> {
     const { worktrees } = this.ports;
     let info: ScratchLstat | undefined;
     try {
       info = await lstat(path);
     } catch {
-      return { bytes: 0, newestMtimeMs: undefined, kind: 'file' };
+      return { bytes: 0, newestMtimeMs: undefined, kind: 'file', gitWorktree: true };
     }
-    if (info === undefined) return { bytes: 0, newestMtimeMs: undefined, kind: 'file' };
+    if (info === undefined) return { bytes: 0, newestMtimeMs: undefined, kind: 'file', gitWorktree: true };
     const modified = Date.parse(info.modified);
     // A link counts as itself: never followed, so a loop or a link out of the root costs nothing.
     if (info.kind === 'symlink') return { bytes: 0, newestMtimeMs: modified, kind: 'symlink' };
@@ -156,16 +156,18 @@ export class ScratchCollector {
     try {
       names = await worktrees.list(path);
     } catch {
-      /* unreadable: its own size and time stand */
+      return { bytes: 0, newestMtimeMs: undefined, kind: 'directory', gitWorktree: true };
     }
+    let gitWorktree = names.some(name => name === GIT || name.startsWith('.fy-remove-'));
     for (const name of names) {
       const child = worktrees.resolve(`${path}/${name}`);
       if (!child.ok) continue;
       const inner = await this.measure(child.value, lstat);
+      gitWorktree ||= inner.gitWorktree === true;
       bytes += inner.bytes;
       newest = newest === undefined ? inner.newestMtimeMs : Math.max(newest, inner.newestMtimeMs ?? 0);
     }
-    return { bytes, newestMtimeMs: newest, kind: 'directory' };
+    return { bytes, newestMtimeMs: newest, kind: 'directory', gitWorktree };
   }
 
   /** Removes direct children only; containment is checked again by the root handle at deletion. */
@@ -177,13 +179,14 @@ export class ScratchCollector {
     let removed = 0;
     let bytes = 0;
     let failures = 0;
+    if (quarantinedScratchPath(directory)) return { removed, bytes, failures: entries.length };
     for (const entry of entries) {
       if (entry.kind === 'symlink' || entry.name === GIT || entry.name.includes('/')) {
         failures += 1;
         continue;
       }
       const path = worktrees.resolve(`${directory}/${entry.name}`);
-      if (!path.ok) {
+      if (!path.ok || quarantinedScratchPath(path.value)) {
         failures += 1;
         continue;
       }

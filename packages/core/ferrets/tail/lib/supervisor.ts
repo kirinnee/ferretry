@@ -12,7 +12,8 @@
  * so an outgoing file that takes time to drain holds only its own ferret. Link catch-up is tracked independently too.
  */
 import type { BusPeer, ProcessState } from '@ferretry/kernel/contract/bus';
-import type { Cancel } from '@ferretry/kernel/contract';
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { TailsApi } from './api.ts';
 import type { TailMirror } from './mirror.ts';
 
@@ -21,7 +22,16 @@ export interface RosterItem {
   readonly ferretId: string;
   readonly harness: string;
   readonly file: string;
+  /** What the file is, when it is not the harness's own transcript. */
+  readonly format?: string;
+  /** The session of the database `file` is, when it is one. */
+  readonly session?: string;
+  /** See `TailFile.settled`: asked when this file is left for another. */
+  readonly settled?: () => Promise<void>;
 }
+
+/** How long a ferret's switch to another file waits for the old file to be said written to its end. */
+export const SETTLE_WAIT_MS = 15_000;
 
 /** Which ferrets have a tail and which file each one writes: the daemon's answer, however it reads its registry. */
 interface TailRoster {
@@ -32,6 +42,7 @@ interface TailRoster {
 
 export interface TailSupervisorDeps {
   readonly mirror: TailMirror;
+  readonly clock: Pick<Clock, 'after'>;
   readonly roster: TailRoster;
   /** The host end of the bus to the process that is up now (`HostedSupervisor.peer`). */
   readonly peer: () => BusPeer<TailsApi>;
@@ -48,6 +59,8 @@ export interface TailSupervisor {
 export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
   /** The mirror's desired set, kept even while the host is down. The mirror replays it on each link. */
   const told = new Map<string, string>();
+  /** The item each ferret was last told, for the end of the file it is leaving. */
+  const lastItem = new Map<string, RosterItem>();
   const lanes = new Map<string, Promise<void>>();
   const linking = new Set<Promise<void>>();
   let stopped = false;
@@ -69,20 +82,49 @@ export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
     });
   };
 
+  /** The file being left is written to its end, or (`false`) the bound ran out first: its last words may still be coming. */
+  const ended = async (leaving: RosterItem): Promise<boolean> => {
+    if (leaving.settled === undefined) return true;
+    let cancel: Cancel | undefined;
+    const bound = new Promise<false>(resolve => {
+      cancel = deps.clock.after(milliseconds(SETTLE_WAIT_MS), () => resolve(false));
+    });
+    const done = await Promise.race([
+      leaving.settled().then(
+        () => true as const,
+        () => false as const,
+      ),
+      bound,
+    ]);
+    cancel?.();
+    return done;
+  };
+
   const reconcile = (): void => {
     const wanted = new Map(deps.roster.list().map(item => [item.ferretId, item]));
     for (const ferret of [...told.keys()].filter(held => !wanted.has(held))) {
       if (stopped) return;
       told.delete(ferret);
+      lastItem.delete(ferret);
       serial(ferret, () => deps.mirror.detach(ferret));
     }
     for (const item of wanted.values()) {
       if (stopped) return;
-      const signature = `${item.harness}\0${item.file}`;
+      const signature = `${item.harness}\0${item.file}\0${item.format ?? ''}\0${item.session ?? ''}`;
       if (told.get(item.ferretId) === signature) continue;
       // Marked first: a later wish queues behind this ferret's operation, independently of the other lanes.
       told.set(item.ferretId, signature);
-      serial(item.ferretId, () => deps.mirror.attach(item.ferretId, item.harness, item.file));
+      const leaving = lastItem.get(item.ferretId);
+      lastItem.set(item.ferretId, item);
+      const tell = (unsettled: boolean) =>
+        deps.mirror.attach(item.ferretId, item.harness, item.file, {
+          format: item.format,
+          session: item.session,
+          ...(unsettled ? { unsettled: true as const } : {}),
+        });
+      // A file nobody asked about the end of is left at once: the attach is not made to wait a turn.
+      if (leaving?.settled === undefined || leaving.file === item.file) serial(item.ferretId, () => tell(false));
+      else serial(item.ferretId, async () => await tell(!(await ended(leaving))));
     }
   };
 
@@ -118,6 +160,7 @@ export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
       stopListening();
       deps.mirror.unlink();
       told.clear();
+      lastItem.clear();
     },
   };
 }

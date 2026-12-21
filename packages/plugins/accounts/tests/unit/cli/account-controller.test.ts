@@ -397,3 +397,49 @@ describe('AccountController and a damaged store', () => {
     );
   });
 });
+
+describe('AccountController generate (W4-1a)', () => {
+  it('should ask before replacing a password, send the style, and print only a length', async () => {
+    const { controller, gateway, said, asked } = rig({ typed: ['yes'] });
+    await controller.generate('GITHUB_WORK', { words: true, separator: '.', length: '5' });
+    should(asked).eql(['Replace the current password of GITHUB_WORK? The old one stays in history. Type yes: ']);
+    should(gateway.calls.at(-1)).eql([
+      'generatePassword',
+      'GITHUB_WORK',
+      { style: 'words', length: 5, separator: '.' },
+    ]);
+    should(said[0]).equal(
+      'New password made and saved for GITHUB_WORK (24 characters). The old one is kept in history.',
+    );
+  });
+
+  it('should keep the password when the answer is not yes, and ask nothing with --yes', async () => {
+    const no = rig({ typed: ['no'] });
+    await no.controller.generate('GITHUB_WORK', {});
+    should(no.gateway.calls.map(call => call[0])).eql(['list']);
+    should(no.said).eql(['Kept the password of GITHUB_WORK.']);
+    const yes = rig();
+    await yes.controller.generate('GITHUB_WORK', { pin: true, yes: true, maxlength: '8', rules: 'required: digit' });
+    should(yes.asked).eql([]);
+    should(yes.gateway.calls.at(-1)).eql([
+      'generatePassword',
+      'GITHUB_WORK',
+      { style: 'pin', maxlength: 8, rules: 'required: digit' },
+    ]);
+    should(yes.said[0]).containEql('6 digits, shaped by the site rules');
+  });
+
+  it('should not ask when the account has no password yet, and refuse two styles or a bad number', async () => {
+    const list = { ...LIST, accounts: [{ ...LIST.accounts[0], fields: { password: false } }] } as typeof LIST;
+    const bare = rig({ list });
+    await bare.controller.generate('GITHUB_WORK', {});
+    should(bare.asked).eql([]);
+    await should(rig().controller.generate('GITHUB_WORK', { words: true, pin: true })).be.rejectedWith(
+      /pick one style/u,
+    );
+    await should(rig().controller.generate('GITHUB_WORK', { length: 'many', yes: true })).be.rejectedWith(
+      /--length is a whole number/u,
+    );
+    await should(rig().controller.generate('NOPE', { yes: true })).be.rejectedWith(/no account NOPE/u);
+  });
+});
