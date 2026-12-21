@@ -60,19 +60,34 @@ gates)
 build) ./scripts/ci/build-checks.sh ;;
 # The repository tooling's own tests: the registry generator and the 5.0 checks' planted-violation tests
 # (scripts/gen/tests, scripts/gen/today). They live outside packages/, so no unit group collects them.
-scripts)
-  # The JUnit report is where `bun scripts/gen/check.ts guarantees` reads whether a guarantee test in scripts/ passed.
+scripts-*)
+  # The repository tooling's own tests are dealt over the `scripts` parts of config/test-groups.json (scripts-1 .. scripts-N), each
+  # a share of the files by measured seconds (scripts/ci/test-seconds.ts partition: longest first, the lightest part next), so no
+  # one bun process holds the whole 620 s. Every part computes the same deal from the same list and table.
+  # The JUnit report is where `bun scripts/gen/check.ts guarantees` reads whether a guarantee test in scripts/ passed: one report
+  # per part under coverage/scripts/<part>/ (the guarantee proof reads every junit.xml below coverage/scripts).
   # Every scripts test except the whole-tree checkers Static runs (`guards`). Both lists are read status-checked:
   # a failed find or a bad static list fails the part, never shrinks it.
-  static_list="$(mktemp)" && all_list="$(mktemp)"
-  trap 'rm -f "${static_list}" "${all_list}"' EXIT
+  static_list="$(mktemp)" && all_list="$(mktemp)" && kept_list="$(mktemp)"
+  trap 'rm -f "${static_list}" "${all_list}" "${kept_list}"' EXIT
   static_tests >"${static_list}"
   scripts_tests >"${all_list}"
-  mapfile -t files < <(grep -vxF -f "${static_list}" "${all_list}" | sed 's|^|./|')
-  [[ ${#files[@]} -gt 0 ]] || { echo "❌ no scripts test left to run" >&2 && exit 1; }
+  grep -vxF -f "${static_list}" "${all_list}" >"${kept_list}" || true
+  [[ -s ${kept_list} ]] || { echo "❌ no scripts test left to run" >&2 && exit 1; }
+  count="$(jq -r '.scripts // [] | length' config/test-groups.json)"
+  jq -e --arg part "${part}" '.scripts // [] | any(.name == $part)' config/test-groups.json >/dev/null ||
+    { echo "❌ config/test-groups.json has no scripts part ${part}" >&2 && exit 2; }
+  index="$(jq -r --arg part "${part}" '.scripts | map(.name) | index($part) + 1' config/test-groups.json)"
+  share="$(mktemp)" && trap 'rm -f "${static_list}" "${all_list}" "${kept_list}" "${share}"' EXIT
+  bun scripts/ci/test-seconds.ts partition scripts "${count}" "${index}" <"${kept_list}" >"${share}" ||
+    { echo "❌ could not deal the scripts tests (scripts/ci/test-seconds.ts partition)" >&2 && exit 1; }
+  # A part over the measured budget (780 s) fails by name, the same bound group-files.sh holds a unit or int group to.
+  bun scripts/ci/test-seconds.ts check scripts "${part}" <"${share}" || exit 1
+  mapfile -t files < <(sed 's|^|./|' "${share}")
+  [[ ${#files[@]} -gt 0 ]] || { echo "❌ scripts part ${part} holds no test" >&2 && exit 1; }
   [[ ${FY_QUICK_PART_LIST:-} == 1 ]] && printf '%s\n' "${files[@]#./}" && exit 0
-  mkdir -p coverage/scripts
-  ./scripts/test/swept.sh bun test "${files[@]}" --reporter=junit --reporter-outfile=coverage/scripts/junit.xml
+  mkdir -p "coverage/scripts/${part}"
+  ./scripts/test/swept.sh bun test "${files[@]}" --reporter=junit --reporter-outfile="coverage/scripts/${part}/junit.xml"
   ;;
 # The whole-tree checkers among the scripts tests (config/static-tests.txt), run by Static Checks: they open the real
 # repository's TypeScript program, which starved beside the six unit groups in Quick.

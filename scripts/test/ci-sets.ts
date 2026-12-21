@@ -134,14 +134,29 @@ const event = (
 const readyJobs = ['local-proof', 'ready-drop', 'ready-pending', 'ready', 'train-verdict'];
 const fullJobs = Object.keys(ci.jobs).filter(
   name =>
-    !['quick', 'static', 'counters', 'perf-scope', 'perf', 'full-pending', 'full', 'proof', ...readyJobs].includes(
-      name,
-    ),
+    ![
+      'quick',
+      'quick-shards',
+      'static',
+      'counters',
+      'perf-scope',
+      'perf',
+      'full-pending',
+      'full',
+      'proof',
+      ...readyJobs,
+    ].includes(name),
 );
 // Static Checks is half of the quick set (`quick.sh --static`): it runs on EXACTLY Quick's events, never scoped, and is
 // skipped by a sealed proof exactly when Quick is. The perf tier runs on Quick's events too but is NEVER skipped by a
 // proof (see "Perf is never reused" below).
 assert.equal(conditionOf(ci, 'static'), conditionOf(ci, 'quick'), 'Static Checks must run whenever Quick runs');
+// The quick set is two shard jobs and a judge (`Quick Checks`): the shards run on exactly the judge's events.
+assert.equal(
+  conditionOf(ci, 'quick-shards'),
+  conditionOf(ci, 'quick'),
+  'the Quick shards must run whenever Quick runs',
+);
 // The counter gates are counts, never timings, so unlike the perf tier they BLOCK a pull request: their own job (a step
 // of the perf job would not count on a PR), on exactly Quick's events, in Full CI's needs.
 assert.equal(conditionOf(ci, 'counters'), conditionOf(ci, 'quick'), 'the counter gates must run whenever Quick runs');
@@ -297,19 +312,21 @@ assert.deepEqual(
 );
 assert.ok(conditionOf(ci, 'full').includes('always()'), 'full verdict must run after failed or skipped dependencies');
 assert.ok(
-  evaluate(runsOnExpression('quick'), event('pull_request', 'synchronize')).includes(
+  evaluate(runsOnExpression('quick-shards'), event('pull_request', 'synchronize')).includes(
     'nscloud-ubuntu-24.04-amd64-8x16-with-cache',
   ),
 );
 // Main runs Quick on the pull-request shape: the unit groups do not fit a 4x8 (dispatch run 43825305638).
-assert.ok(evaluate(runsOnExpression('quick'), event('push')).includes('nscloud-ubuntu-24.04-amd64-8x16-with-cache'));
+assert.ok(
+  evaluate(runsOnExpression('quick-shards'), event('push')).includes('nscloud-ubuntu-24.04-amd64-8x16-with-cache'),
+);
 // A dispatch picks Quick's shape so another one can be measured on a branch; the input never moves a PR or main.
 for (const [shape, pushShape] of [
   ['8x16', '8x16'],
   ['4x8', '8x16'],
 ] as const) {
   const quickShape = (github: object, input: string) =>
-    evaluate(runsOnExpression('quick'), github, {}, {}, { quick_shape: input });
+    evaluate(runsOnExpression('quick-shards'), github, {}, {}, { quick_shape: input });
   assert.ok(quickShape(event('workflow_dispatch'), '4x8').includes('nscloud-ubuntu-24.04-amd64-4x8-with-cache'));
   assert.ok(quickShape(event('workflow_dispatch'), shape).includes(`nscloud-ubuntu-24.04-amd64-${shape}-with-cache`));
   assert.ok(quickShape(event('push'), shape).includes(`nscloud-ubuntu-24.04-amd64-${pushShape}-with-cache`));
@@ -321,7 +338,9 @@ const dispatchShape = (input: string) => ({
   FY_CI_QUICK_PARALLEL: evaluate(
     need(
       need(
-        need(jobOf(ci, 'quick').steps, "'steps' of job 'quick'").find(step => step.name === 'Run the quick set'),
+        need(jobOf(ci, 'quick-shards').steps, "'steps' of job 'quick-shards'").find(
+          step => step.name === 'Run the quick set',
+        ),
         "step 'Run the quick set'",
       ).env?.FY_CI_QUICK_PARALLEL,
       'FY_CI_QUICK_PARALLEL of the quick set',
@@ -344,7 +363,6 @@ assert.ok(
 );
 const prRunner = (name: string) =>
   evaluate(runsOnExpression(name), event('pull_request', 'synchronize', ['full-ci']), {}, {});
-assert.ok(prRunner('full-gates').includes('nscloud-ubuntu-24.04-amd64-4x8-with-cache'), 'Knip needs the 4x8');
 assert.ok(prRunner('compile').includes('nscloud-ubuntu-24.04-amd64-2x4-with-cache'), 'compile stays a 2x4');
 // SIT is steps of compile, not a job: it runs on the files compile wrote, after the manifest is written and
 // the upload steps, never a rebuild and never a download.
@@ -361,7 +379,10 @@ assert.equal(ci.jobs.sit, undefined, 'SIT is a step of compile, not a job of its
   assert.ok(at('Check the binaries against their manifest') < at('Run SIT'), 'SIT runs on checked, shipped bytes');
   assert.equal(stepNames.includes('Download compiled binaries'), false, 'SIT must not download the artifact again');
 }
-assert.equal(evaluate(runsOnExpression('full-gates'), event('push'), {}, {}), 'ubuntu-latest');
+// The two small gates (Counter Gates 0.6 min, Full Gates 0.8 min) are GitHub-hosted whatever the event: the root's 64 Namespace
+// cores are the integration parts' and the quick shards' (docs/standards/ci-cd, "Where the 64 Namespace cores go").
+assert.equal(runsOnOf('counters'), 'ubuntu-latest', 'Counter Gates take no Namespace core');
+assert.equal(runsOnOf('full-gates'), 'ubuntu-latest', 'Full Gates take no Namespace core');
 assert.ok(
   jobOf(ci, 'full').permissions?.['pull-requests'] === 'write',
   'the verdict reads the PR head and removes the full-ci label from a pull request: it needs pull-requests: write',
@@ -459,7 +480,8 @@ const A =
 const guard =
   "(github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)";
 const legacy: Record<string, { needs: string[]; if: string }> = {
-  quick: { needs: [], if: guard },
+  'quick-shards': { needs: [], if: guard },
+  quick: { needs: ['quick-shards'], if: `!cancelled() && ${guard}` },
   'int-shards': { needs: [], if: A },
   int: { needs: ['int-shards'], if: `!cancelled() && ${A}` },
   'strict-guarantees': { needs: ['quick', 'int'], if: `!cancelled() && ${A}` },
@@ -836,7 +858,7 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
   const mainPr = (action: string, labels: string[] = [], label = '', head = 'feature/y') =>
     event('pull_request', action, labels, label, {}, 'main', head);
   const retargeted = { base: { ref: { from: 'main' } } };
-  const readyRun = ['counters', 'local-proof', 'proof', 'quick', 'ready', 'ready-pending', 'static'];
+  const readyRun = ['counters', 'local-proof', 'proof', 'quick', 'quick-shards', 'ready', 'ready-pending', 'static'];
   const fullRun = Object.keys(ci.jobs)
     .filter(name => !readyJobs.includes(name))
     .sort();
@@ -901,7 +923,7 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
     'and cancels no running full set',
   );
   // `ready` on a pull request into main (or any other base) has NO effect; main keeps today's graph exactly.
-  const mainToday = ['counters', 'full-pending', 'perf', 'perf-scope', 'proof', 'quick', 'static'];
+  const mainToday = ['counters', 'full-pending', 'perf', 'perf-scope', 'proof', 'quick', 'quick-shards', 'static'];
   assert.deepEqual(jobsThatStart(mainPr('labeled', ['ready'], 'ready')), none, 'ready on a main PR has no effect');
   assert.equal(evaluate(groupOf(ci), mainPr('labeled', ['ready'], 'ready')), 123, 'ready on a main PR cancels nothing');
   assert.deepEqual(jobsThatStart(mainPr('opened')), mainToday, 'a main pull request runs what it always ran');
@@ -932,7 +954,7 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
   );
   assert.equal(evaluate(groupOf(ci), pr('labeled', ['full-ci'], 'full-ci')), 'pr-42');
   // Quick, Static and the counters start only after a local proof was found, or when it did not apply.
-  for (const name of ['quick', 'static', 'counters'])
+  for (const name of ['quick', 'quick-shards', 'static', 'counters'])
     for (const [result, expected] of [
       ['success', true],
       ['skipped', true],
@@ -1594,3 +1616,41 @@ esac
 }
 
 console.log('✅ CI sets: label events, concurrency, complete verdict, optional skips and run-all failures hold');
+
+// ─── The test jobs are the jobs config/test-groups.json names ──────────────────────────────────────
+// A group names the CI job (`"job": "a"`) that runs it, and a workflow's matrix lists the jobs it starts: a job letter in the
+// config that no matrix starts would be a group that never runs (its ledger share gone), and a matrix letter no group names would
+// be a runner that starts, finds nothing and fails. So the two are one list, checked here, for both workflows that run the set.
+{
+  const config = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as {
+    unit: { job?: string }[];
+    int: { job?: string }[];
+    scripts: { job?: string }[];
+  };
+  const jobsOf = (groups: { job?: string }[]) => [...new Set(groups.map(group => group.job))].sort();
+  const matrixOf = (workflow: Workflow, name: string): string[] =>
+    [
+      ...need(
+        (jobOf(workflow, name) as Job & { strategy?: { matrix?: { part?: string[] } } }).strategy?.matrix?.part,
+        `matrix.part of '${name}'`,
+      ),
+    ].sort();
+  assert.deepEqual(
+    matrixOf(ci, 'int-shards'),
+    jobsOf(config.int),
+    'ci.yaml int-shards must run exactly the jobs the int groups name',
+  );
+  assert.deepEqual(
+    matrixOf(load('int-after'), 'int-shards'),
+    jobsOf(config.int),
+    'int-after.yaml int-shards must run exactly the jobs the int groups name',
+  );
+  assert.deepEqual(
+    matrixOf(ci, 'quick-shards'),
+    jobsOf([...config.unit, ...config.scripts]),
+    'ci.yaml quick-shards must run exactly the jobs the unit groups and scripts parts name',
+  );
+  // Six streams a part is what an 8x16 holds (scripts/validate/test-tiers.sh refuses a part with more groups); four parts of six are 24 streams.
+  assert.equal(config.int.length, 24, 'the integration set is 24 groups: 4 parts x 6 streams');
+  assert.equal(config.int.filter(group => group.job === 'a').length, 6);
+}

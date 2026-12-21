@@ -53,9 +53,23 @@ test('a file outside every pin and outside the plugin and core folders has no ow
   expect(ownersOf('int', 'packages/std/tests/integration/x.test.ts', groups)).toEqual([]);
   const twice: TestGroup[] = [
     { name: 'one', prefixes: ['packages/plugins/p/'] },
-    { name: 'two', prefixes: ['packages/plugins/'] },
+    { name: 'two', prefixes: ['packages/plugins/p/'] },
   ];
   expect(ownersOf('int', 'packages/plugins/p/tests/integration/x.test.ts', twice)).toEqual(['one', 'two']);
+});
+
+test('int: the LONGEST matching prefix owns a file, so one slow file can be placed by name inside a folder pin', () => {
+  const nested: TestGroup[] = [
+    { name: 'home', prefixes: ['packages/plugins/p/'] },
+    { name: 'moved', prefixes: ['packages/plugins/p/tests/integration/app/slow.visual.test.ts'] },
+  ];
+  expect(ownersOf('int', 'packages/plugins/p/tests/integration/app/slow.visual.test.ts', nested)).toEqual(['moved']);
+  expect(ownersOf('int', 'packages/plugins/p/tests/integration/app/other.visual.test.ts', nested)).toEqual(['home']);
+  // the unit tier still nests: every claim is listed, the first wins
+  expect(ownersOf('unit', 'packages/plugins/p/tests/integration/app/slow.visual.test.ts', nested)).toEqual([
+    'home',
+    'moved',
+  ]);
 });
 
 test('the unit tier never hashes: nested groups, first owner wins, an unclaimed file stays unowned', () => {

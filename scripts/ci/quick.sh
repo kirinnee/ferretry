@@ -12,6 +12,19 @@ if [[ ${1:-} == --part ]]; then
   exec nice -n 10 ./scripts/ci/quick-part.sh "${part}"
 fi
 
+# THE TWO JOBS OF THE QUICK SET (.github/workflows/ci.yaml): `quick.sh --job <a|b>` runs the test parts config/test-groups.json gives
+# that job (its unit groups and its `scripts` parts) side by side on its own 8x16 runner and judges nothing; `quick.sh --judge` then
+# reads both jobs' uploaded coverage and runs the ledger, the guarantee proof and the parity ticks over EVERY part. With neither
+# flag (a local run) one run does all of it, as before.
+only_job=""
+judge_only=0
+if [[ ${1:-} == --job ]]; then
+  only_job=${2:?usage: quick.sh --job <a|b>}
+  [[ ${only_job} =~ ^[a-z]$ ]] || { echo "❌ quick.sh --job takes one lower-case letter, got ${only_job}" >&2 && exit 2; }
+elif [[ ${1:-} == --judge ]]; then
+  judge_only=1
+fi
+
 # FY_CI_QUICK_DRY_RUN=1 decides the scope and prints what this run WOULD run, then stops: no install, no test, no gate.
 dry_run=0
 [[ ${FY_CI_QUICK_DRY_RUN:-} == 1 ]] && dry_run=1
@@ -90,8 +103,10 @@ fi
 # the groups split it by package and the kernel group (~260 s) is the floor. The repository tooling's own tests
 # (`scripts`) are one more part in the same pool, because the guarantee proof below reads their JUnit report.
 mapfile -t groups < <(jq -r '.unit[].name | "unit-" + .' config/test-groups.json)
-test_parts=("${groups[@]}" scripts)
-rm -rf coverage/unit/groups
+# The parts THIS run runs: every unit group and every scripts part, or (--job) just that job's. The judge below always reads all of them.
+mapfile -t test_parts < <(jq -r --arg job "${only_job}" '((.unit[] | select($job == "" or .job == $job) | "unit-" + .name), (.scripts[] | select($job == "" or .job == $job) | .name))' config/test-groups.json)
+[[ ${judge_only} == 1 || ${#test_parts[@]} -gt 0 ]] || { echo "❌ config/test-groups.json gives quick job ${only_job} no part" >&2 && exit 1; }
+[[ ${judge_only} == 1 ]] || rm -rf coverage/unit/groups
 status=0
 
 # The always-run proofs: whatever the scope, these judge the whole repository. Only the PASS proof of the test-owned
@@ -119,7 +134,7 @@ if [[ ${dry_run} == 1 ]]; then
   echo "DRY RUN unit groups: ${groups[*]#unit-}"
   echo "DRY RUN unit test files: ${#planned[@]}"
   printf 'DRY RUN unit file %s\n' "${planned[@]}"
-  echo "DRY RUN always-run parts: ${static_parts[*]} guards scripts"
+  echo "DRY RUN always-run parts: ${static_parts[*]} guards $(jq -r '[.scripts[].name] | join(" ")' config/test-groups.json)"
   echo "DRY RUN ${guarantee_note}"
   echo "DRY RUN ${ledger_note}"
   echo "DRY RUN check.ts guarantees ${guarantee_args[*]}"
@@ -128,7 +143,12 @@ if [[ ${dry_run} == 1 ]]; then
 fi
 # The static parts are NOT in this pool: in CI they are their own job (above), and a test's timing budget is never raised
 # to make room for them. Locally (`quick.sh` with no flag) they run after the tests, as before.
-./scripts/ci/parallel.sh coverage/ci/quick "${limit}" ./scripts/ci/quick.sh --part -- "${test_parts[@]}" || status=1
+if [[ ${judge_only} != 1 ]]; then
+  ./scripts/ci/parallel.sh coverage/ci/quick "${limit}" ./scripts/ci/quick.sh --part -- "${test_parts[@]}" || status=1
+fi
+# A job runs its parts and stops: the judgement needs every part's report, which only the judge has.
+[[ -z ${only_job} ]] || exit "${status}"
+mkdir -p coverage/ci/quick
 bun scripts/ci/unit-timings.ts || status=1
 # Judge even a red run: a missing group or uncovered source is reported alongside test failures.
 ./scripts/ci/coverage-ledger.sh unit --groups coverage/unit/groups || status=1

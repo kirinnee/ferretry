@@ -125,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [a, b]
+        part: [a, b, c, d]
     # The runner shape of ci.yaml's `int-shards` job.
     runs-on:
       [
@@ -143,10 +143,9 @@ jobs:
       - name: Choose where the test homes live
         run: ./scripts/ci/test-tmp-base.sh
       - name: Run this part's integration groups
-        # Same stream limit as ci.yaml's shards: part b's memory-heavy chunks were OOM-killed (exit 137) here at 5e049a813b
-        # (run 50827021579) while ci.yaml, already limited, passed the same tree.
+        # Six streams in every part, as ci.yaml's shards: the ferrets package is split over three groups in three parts, so no part holds the 5.4 GB chunk that OOM-killed part b.
         env:
-          FY_INT_MAX_STREAMS: ${{ matrix.part == 'b' && '3' || '6' }}
+          FY_INT_MAX_STREAMS: '6'
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()

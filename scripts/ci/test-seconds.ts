@@ -16,9 +16,10 @@
  * WHY A COMMITTED TABLE: a group's wall time is the sum of its files' test seconds (one bun process runs its files one after
  * another), and a runner's wall time is its slowest group. The groups are balanced on these numbers; refresh the table from a
  * real run's reports (the `integration-parts` artifact or a server run's JUnit) when a batch of slow files lands. A file with
- * no row weighs the tier's median row, so a new file is counted rather than free.
+ * no row weighs the tier's mean row, so a new file is counted rather than free.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { ownersOf, type TestGroup } from './test-group-owners.ts';
 
 /** The most seconds of measured test time one group may hold: 13 minutes, the bound a 20-minute run leaves it. */
 export const LIMIT_SECONDS = 780;
@@ -82,14 +83,12 @@ export const renderTable = (header: string, table: Table): string => {
   return `${header.trimEnd()}\n${rows.join('\n')}\n`;
 };
 
-const median = (rows: ReadonlyMap<string, number> | undefined): number => {
-  const sorted = [...(rows?.values() ?? [])].sort((a, b) => a - b);
-  return sorted.length === 0 ? 0 : (sorted[Math.floor(sorted.length / 2)] ?? 0);
-};
+const mean = (rows: ReadonlyMap<string, number> | undefined): number =>
+  rows === undefined || rows.size === 0 ? 0 : [...rows.values()].reduce((a, b) => a + b, 0) / rows.size;
 
-/** Measured seconds of one file; a file with no row weighs the tier's median row. */
+/** Measured seconds of one file; a file with no row weighs the tier's MEAN row (a new file is counted at the average, never as free). */
 export const weightOf = (table: Table, tier: string, file: string): number =>
-  table.get(tier)?.get(normalize(file)) ?? median(table.get(tier));
+  table.get(tier)?.get(normalize(file)) ?? mean(table.get(tier));
 
 export const groupSeconds = (table: Table, tier: string, files: readonly string[]): number =>
   files.reduce((sum, file) => sum + weightOf(table, tier, file), 0);
@@ -115,6 +114,21 @@ export const overBudget = (tier: string, group: string, seconds: number, limit =
   seconds > limit
     ? `${tier} test group ${group} holds ${Math.round(seconds)} s of measured test time, over the ${limit} s a group may hold: split it (move files to another group in config/test-groups.json) or refresh ${TABLE_PATH} if the measurement is stale`
     : null;
+
+/** The tier's own test files: the other tiers' folders are the same exclusions group-files.sh makes. */
+const isTierFile = (tier: string, file: string): boolean =>
+  !file.includes(tier === 'unit' ? '/tests/integration/' : '/tests/unit/') &&
+  !/\/tests\/(sit|realworld|perf)\//.test(file);
+
+/** Every scripts test except the whole-tree checkers Static runs (config/static-tests.txt). */
+const scriptsFiles = (all: readonly string[]): string[] => {
+  const staticTests = new Set(
+    readFileSync('config/static-tests.txt', 'utf8')
+      .split('\n')
+      .filter(line => line.trim() !== '' && !line.startsWith('#')),
+  );
+  return all.filter(file => file.startsWith('scripts/') && !staticTests.has(file));
+};
 
 const readStdinFiles = async (): Promise<string[]> =>
   (await Bun.stdin.text())
@@ -170,45 +184,52 @@ const main = async (): Promise<number> => {
   if (command === 'budget') {
     const [tier] = args;
     if (!tier || !TIERS.includes(tier)) return usage();
-    const config = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as Record<
-      string,
-      { name: string; job?: string }[] | undefined
-    >;
-    const { ownersOf } = await import('./test-group-owners.ts');
-    const table = loadTable();
-    const listing = Bun.spawnSync([
-      'bash',
-      '-c',
-      `find packages scripts -path '*/node_modules' -prune -o -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) -print | sort`,
-    ]);
-    const files = listing.stdout.toString().split('\n').filter(Boolean);
-    const sum = new Map<string, number>();
-    for (const file of files) {
-      const isScripts = file.startsWith('scripts/');
-      if (tier === 'scripts' ? !isScripts : isScripts) continue;
-      const other = tier === 'unit' ? '/tests/integration/' : '/tests/unit/';
-      if (
-        tier !== 'scripts' &&
-        (file.includes(other) ||
-          file.includes('/tests/sit/') ||
-          file.includes('/tests/realworld/') ||
-          file.includes('/tests/perf/'))
-      )
-        continue;
-      if (tier === 'scripts') continue;
-      const owner = ownersOf(tier as 'unit' | 'int', file, (config[tier] ?? []) as never)[0];
-      if (owner) sum.set(owner, (sum.get(owner) ?? 0) + weightOf(table, tier, file));
-    }
-    let status = 0;
-    for (const [group, seconds] of [...sum].sort((a, b) => b[1] - a[1])) {
-      const job = config[tier]?.find(g => g.name === group)?.job ?? '-';
-      const bad = overBudget(tier, group, seconds);
-      console.log(`${Math.round(seconds).toString().padStart(6)} s  ${bad ? 'OVER' : 'ok  '}  job ${job}  ${group}`);
-      if (bad) status = 1;
-    }
-    return status;
+    return await budget(tier, loadTable());
   }
   return usage();
+};
+
+/** Every group of a tier with its measured seconds, longest first; 1 when one is over the limit. */
+const budget = async (tier: string, table: Table): Promise<number> => {
+  const config = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as Record<
+    string,
+    (TestGroup & { job?: string })[] | undefined
+  >;
+  const listing = Bun.spawnSync([
+    'bash',
+    '-c',
+    "find packages scripts -path '*/node_modules' -prune -o -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) -print | sort",
+  ]);
+  const all = listing.stdout.toString().split('\n').filter(Boolean);
+  const sums = new Map<string, { seconds: number; job: string }>();
+  if (tier === 'scripts') {
+    const parts = config.scripts ?? [];
+    const dealt = partition(table, tier, scriptsFiles(all), parts.length);
+    for (const [index, part] of parts.entries())
+      sums.set(part.name, { seconds: groupSeconds(table, tier, dealt[index] ?? []), job: part.job ?? '-' });
+  } else {
+    const groups = config[tier] ?? [];
+    for (const file of all) {
+      if (file.startsWith('scripts/') || !isTierFile(tier, file)) continue;
+      const owner = ownersOf(tier as 'unit' | 'int', file, groups)[0];
+      if (owner === undefined) continue;
+      const row = sums.get(owner) ?? { seconds: 0, job: groups.find(g => g.name === owner)?.job ?? '-' };
+      sums.set(owner, { ...row, seconds: row.seconds + weightOf(table, tier, file) });
+    }
+  }
+  let status = 0;
+  const perJob = new Map<string, number>();
+  for (const [group, { seconds, job }] of [...sums].sort((a, b) => b[1].seconds - a[1].seconds)) {
+    const over = overBudget(tier, group, seconds) !== null;
+    if (over) status = 1;
+    perJob.set(job, (perJob.get(job) ?? 0) + seconds);
+    console.log(`${Math.round(seconds).toString().padStart(6)} s  ${over ? 'OVER' : 'ok  '}  job ${job}  ${group}`);
+  }
+  for (const [job, seconds] of [...perJob].sort())
+    console.log(
+      `job ${job}: ${Math.round(seconds)} s of work in ${[...sums.values()].filter(r => r.job === job).length} groups`,
+    );
+  return status;
 };
 
 const usage = (): number => {
