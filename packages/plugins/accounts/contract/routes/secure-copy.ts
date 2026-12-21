@@ -793,7 +793,10 @@ export const SaveCopyRequestSchema = z.strictObject({
   account: z.union([AccountIdSchema, z.literal('new')]).optional(),
   field: boundedLine(40).optional(),
   name: boundedLine(80).optional(),
-  /** The revision of the picked existing account the card showed (`choices.accounts[].revision`): a different one is refused. */
+  /**
+   * The revision of the existing account the card showed (`choices.accounts[].revision`). An existing destination REQUIRES
+   * both `account` and `seen`: a Save without them, or with a different revision, is refused and the ask stays pending.
+   */
   seen: boundedLine(64).optional(),
 });
 export type SaveCopyRequest = z.infer<typeof SaveCopyRequestSchema>;

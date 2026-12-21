@@ -89,6 +89,7 @@ const CLOSING_WORDS: Readonly<Record<Exclude<CopyState, 'pending'>, string>> = {
   changed: 'The account changed, so nothing was written.',
   gone: 'The copy did not last.',
 };
+const STALE_WORDS = 'that account changed since the card was drawn: look at it again, then Save.';
 const WAIT_MS = 15 * 60 * 1000;
 const MAX_VALUE = 1_024;
 const MAX_PENDING_PER_FERRET = 8;
@@ -245,16 +246,28 @@ export class CopyAccountSaves {
     project: CopySaveProject | undefined,
   ): AccountSummary {
     const found = accounts.find(each => each.id === id);
-    if (found === undefined || project === undefined || !project.accounts.includes(id))
+    if (found === undefined)
+      throw new SecureCopyError('forbidden', "that is not an account this ferret's project uses.");
+    this.allowed(id, project);
+    if (found.kind === 'authenticator' || found.kind === 'recovery-codes' || found.kind === 'secure-note')
+      throw new SecureCopyError('bad_request', 'a field cannot be saved onto that kind of account.');
+    return found;
+  }
+
+  /** The project's membership and the account's switch as they stand NOW: the part of eligibility that moves without the account. */
+  private allowed(id: AccountId, project: CopySaveProject | undefined): void {
+    if (project === undefined || !project.accounts.includes(id))
       throw new SecureCopyError('forbidden', "that is not an account this ferret's project uses.");
     if (this.deps.switchOf(id) === 'auto')
       throw new SecureCopyError(
         'forbidden',
         'that account is set to Use automatically; the owner must set it to Ask first before a copy can be saved onto it.',
       );
-    if (found.kind === 'authenticator' || found.kind === 'recovery-codes' || found.kind === 'secure-note')
-      throw new SecureCopyError('bad_request', 'a field cannot be saved onto that kind of account.');
-    return found;
+  }
+
+  /** The ferret's project as it stands now, not as it stood when the ferret asked (`undefined` for an Unfiled ferret). */
+  private async liveProject(save: Pending): Promise<CopySaveProject | undefined> {
+    return save.project === undefined ? undefined : await this.deps.projectOf(save.ferret).catch(() => undefined);
   }
 
   private standing(save: Pending): string {
@@ -280,14 +293,16 @@ export class CopyAccountSaves {
     this.sweep();
     const waiting = [...this.pending.values()].filter(each => each.state === 'pending');
     const listing = await this.deps.directory.list();
-    return waiting.map(each => this.view(each, listing.accounts));
+    return await Promise.all(
+      waiting.map(async each => this.view(each, listing.accounts, await this.liveProject(each))),
+    );
   }
 
   async find(id: string): Promise<CopySaveView | undefined> {
     this.sweep();
     const save = this.pending.get(id);
     if (save === undefined) return undefined;
-    return this.view(save, (await this.deps.directory.list()).accounts);
+    return await this.shown(save);
   }
 
   private choosable(account: AccountSummary, project: CopySaveProject | undefined): boolean {
@@ -299,7 +314,7 @@ export class CopyAccountSaves {
     }
   }
 
-  private view(save: Pending, accounts: readonly AccountSummary[]): CopySaveView {
+  private view(save: Pending, accounts: readonly AccountSummary[], project: CopySaveProject | undefined): CopySaveView {
     const current = save.account.isNew ? undefined : accounts.find(each => each.id === save.account.id);
     const replaces = current?.extras?.some(each => foldedLabel(each.label) === foldedLabel(save.field)) === true;
     return {
@@ -315,10 +330,10 @@ export class CopyAccountSaves {
         isNew: save.account.isNew,
       },
       field: { label: save.field, replaces },
-      profile: save.project?.profile ?? DEFAULT_SIGN_IN_PROFILE,
+      profile: project?.profile ?? save.project?.profile ?? DEFAULT_SIGN_IN_PROFILE,
       choices: {
         accounts: accounts
-          .filter(each => this.choosable(each, save.project))
+          .filter(each => this.choosable(each, project))
           .map(each => ({
             id: each.id,
             label: each.label,
@@ -347,8 +362,8 @@ export class CopyAccountSaves {
     this.sweep();
     const save = this.pending.get(id);
     if (save === undefined) return Promise.reject(new SecureCopyError('not_found', 'there is no such save waiting.'));
-    if (save.state !== 'pending')
-      return save.deciding ?? Promise.reject(new SecureCopyError('conflict', `that save is already ${save.state}.`));
+    // A write in flight, or one already answered, keeps its answer: a later Save reports it, never overrides it.
+    if (save.state !== 'pending') return save.deciding ?? this.shown(save);
     return this.decide(save, () => this.write(save, choice));
   }
 
@@ -381,9 +396,11 @@ export class CopyAccountSaves {
             } as never;
           return;
         }
-        if (this.deps.switchOf(dest.account.id) === 'auto') throw new SaveStopped('changed');
+        // Inside the turn, against what the owner saw: a refusal here leaves the ask pending so the card can be redrawn.
+        this.allowed(dest.account.id, await this.liveProject(save));
         const existing = Object.hasOwn(draft.accounts, dest.account.id) ? draft.accounts[dest.account.id] : undefined;
-        if (existing === undefined || existing.updatedAt !== dest.drawnAt) throw new SaveStopped('changed');
+        if (existing === undefined || existing.updatedAt !== dest.drawnAt)
+          throw new SecureCopyError('conflict', STALE_WORDS);
         const held = existing.extras ?? [];
         const match = held.find(each => foldedLabel(each.label) === foldedLabel(dest.field));
         const keep = held
@@ -407,7 +424,7 @@ export class CopyAccountSaves {
     this.deps.copies.used(save.ferret, save.name);
     save.state = 'saved';
     await this.finish(save, 'saved');
-    return this.view(save, (await this.deps.directory.list()).accounts);
+    return await this.shown(save);
   }
 
   /**
@@ -422,8 +439,7 @@ export class CopyAccountSaves {
       throw new SecureCopyError('bad_request', 'a name is for a new account: pick New account first.');
     const listing = await this.deps.directory.list();
     // The project's accounts as they stand now, not as they stood when the ferret asked.
-    const project =
-      save.project === undefined ? undefined : await this.deps.projectOf(save.ferret).catch(() => undefined);
+    const project = await this.liveProject(save);
     let account = save.account;
     let drawnAt = save.drawnAt;
     let renamed = save.renamed === true;
@@ -446,14 +462,16 @@ export class CopyAccountSaves {
       const target = choice.account ?? account.id;
       if (choice.name !== undefined)
         throw new SecureCopyError('bad_request', 'a name is for a new account: leave it out with an account.');
-      const found = this.eligible(target, listing.accounts, project);
-      if (choice.seen !== undefined && choice.seen !== found.updatedAt)
+      // An existing destination is saved only as the owner saw it: the account named back, with the revision drawn.
+      if (choice.account !== target || choice.seen === undefined)
         throw new SecureCopyError(
-          'conflict',
-          'that account changed since the card was drawn: look at it again, then Save.',
+          'bad_request',
+          'an account is saved onto only as the card showed it: name the account and the revision it showed.',
         );
+      const found = this.eligible(target, listing.accounts, project);
+      if (choice.seen !== found.updatedAt) throw new SecureCopyError('conflict', STALE_WORDS);
       account = { id: found.id, label: found.label, isNew: false };
-      drawnAt = choice.seen ?? (choice.account === undefined ? save.drawnAt : found.updatedAt);
+      drawnAt = choice.seen;
       renamed = false;
     } else if (choice.name !== undefined) {
       const label = choice.name.trim();
@@ -484,7 +502,7 @@ export class CopyAccountSaves {
   }
 
   private async shown(save: Pending): Promise<CopySaveView> {
-    return this.view(save, (await this.deps.directory.list()).accounts);
+    return this.view(save, (await this.deps.directory.list()).accounts, await this.liveProject(save));
   }
 
   /** A ferret that ended takes its waiting saves with it. */

@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AuditEntry } from '../../../../daemon/lib/local-ports.ts';
+import type { CopySaveView, SaveCopyRequest } from '../../../../contract/routes/index.ts';
 import { CopyAccountSaves, freshAccountHandle } from '../../../../daemon/lib/secure-copy/account-saves.ts';
 import { SecureCopyError } from '../../../../daemon/lib/secure-copy/errors.ts';
 import { AccountDirectory, AccountVault, LoginStoreLock } from '../lib.ts';
@@ -26,8 +27,18 @@ interface Options {
   readonly writeFails?: boolean;
 }
 
+/** What the owner's card sends for the account it showed: the account named back, with the revision it was drawn at. */
+const keep = (view: CopySaveView | undefined, over: Record<string, string> = {}): SaveCopyRequest =>
+  ({
+    account: view?.account.id,
+    seen: view?.choices.accounts.find(each => each.id === view.account.id)?.revision,
+    ...over,
+  }) as SaveCopyRequest;
+
 function world(options: Options = {}) {
-  const live: { -readonly [K in keyof Options]: Options[K] } = { ...options };
+  const live: { -readonly [K in keyof Options]: Options[K] } & { beforeTransact?: () => Promise<void> } = {
+    ...options,
+  };
   const index = new MemoryLoginIndex();
   const sealed = new MemorySecretDocuments();
   const cipher = new FakeSecretCipher();
@@ -69,14 +80,17 @@ function world(options: Options = {}) {
         state.uses += 1;
       },
     },
-    directory:
-      options.writeFails === true
-        ? Object.assign(Object.create(directory) as typeof directory, {
-            transact: async () => {
-              throw new Error('the disk is full');
-            },
-          })
-        : directory,
+    directory: {
+      list: async () => await directory.list(),
+      applyAccount: async (draft, id, change) => await directory.applyAccount(draft, id, change),
+      freshSignInId: draft => directory.freshSignInId(draft),
+      transact: async work => {
+        // Whatever the account, the project or the switch does between the owner's tap and the write turn.
+        await live.beforeTransact?.();
+        if (options.writeFails === true) throw new Error('the disk is full');
+        return await directory.transact(work);
+      },
+    },
     projectOf: async () =>
       live.project === false ? undefined : { accounts: live.accounts ?? ['ACME'], profile: 'work' },
     switchOf: () => live.switchOf ?? 'ask-first',
@@ -161,7 +175,7 @@ describe('a copy saved as a field on an existing account', () => {
     await w.saves.raise(FERRET, 'key' as never, { account: 'ACME', field: 'Secret key' });
     const [view] = await w.saves.list();
     should(view?.account).eql({ id: 'ACME', label: 'Acme', isNew: false });
-    await w.saves.save(view?.id as string);
+    await w.saves.save(view?.id as string, keep(view));
     const [account] = (await w.directory.list()).accounts;
     should(account?.extras?.map(each => [each.label, each.sealed])).eql([['Secret key', true]]);
     should([...(await w.vault.values()).values()]).containEql(VALUE);
@@ -180,7 +194,7 @@ describe('a copy saved as a field on an existing account', () => {
     await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
     const [view] = await w.saves.list();
     should(view?.field).eql({ label: 'API key', replaces: true });
-    await w.saves.save(view?.id as string);
+    await w.saves.save(view?.id as string, keep(view));
     const [account] = (await w.directory.list()).accounts;
     should(account?.extras?.map(each => [each.label, each.sealed, each.text])).eql([
       ['Region', false, 'eu'],
@@ -220,7 +234,9 @@ describe('a copy saved as a field on an existing account', () => {
     await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
     const [view] = await w.saves.list();
     await w.directory.putAccount('ACME', { username: 'moved' });
-    should(await refused(w.saves.save(view?.id as string))).containEql('changed');
+    should(await refused(w.saves.save(view?.id as string, keep(view)))).containEql('changed since the card was drawn');
+    // The ask stays open, so the card is redrawn from what the account is now and can be saved again.
+    should((await w.saves.list())[0]?.state).equal('pending');
     should((await w.directory.list()).accounts[0]?.extras).equal(undefined);
     should([...(await w.vault.values()).values()]).not.containEql(VALUE);
     should(w.state.uses).equal(0);
@@ -264,7 +280,7 @@ describe('the copy and the owner', () => {
     should(declined.state).equal('declined');
     should(await w.saves.raise(FERRET, 'key' as never, {})).containEql('declined');
     should((await w.directory.list()).accounts).have.length(0);
-    should(await refused(w.saves.save(view?.id as string))).containEql('already declined');
+    should((await w.saves.save(view?.id as string)).state).equal('declined');
   });
 
   it('should tell the ferret "saved as <field> on <account>" once saved, and expire an unanswered save', async () => {
@@ -279,7 +295,7 @@ describe('the copy and the owner', () => {
     lapsing.state.now += 61_000;
     should(await lapsing.saves.list()).have.length(0);
     should(await lapsing.saves.raise(FERRET, 'key' as never, {})).containEql('did not answer in time');
-    should(await refused(lapsing.saves.save('cs_000000000000000000000001'))).containEql('already expired');
+    should((await lapsing.saves.save('cs_000000000000000000000001')).state).equal('expired');
     should(await refused(lapsing.saves.save('cs_ffffffffffffffffffffffff'))).containEql('no such save');
     should(await refused(lapsing.saves.decline('cs_ffffffffffffffffffffffff'))).containEql('no such save');
   });
@@ -379,11 +395,13 @@ describe('what the owner saw is what Save writes against', () => {
       kind: 'api-key',
       extras: [{ label: 'API key', value: 'sk-new', sealed: true }],
     });
-    should(await refused(w.saves.save(view?.id as string, { seen }))).containEql('changed since the card was drawn');
+    should(await refused(w.saves.save(view?.id as string, keep(view, { seen })))).containEql(
+      'changed since the card was drawn',
+    );
     should((await w.saves.list())[0]?.state).equal('pending');
     should([...(await w.vault.values()).values()]).not.containEql(VALUE);
     const again = (await w.saves.list())[0]?.choices.accounts[0]?.revision as string;
-    await w.saves.save(view?.id as string, { seen: again });
+    await w.saves.save(view?.id as string, keep(view, { seen: again }));
     should([...(await w.vault.values()).values()]).containEql(VALUE);
   });
 
@@ -391,15 +409,15 @@ describe('what the owner saw is what Save writes against', () => {
     const left = world();
     await plain(left);
     await left.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
-    left.live.accounts = [];
     const [a] = await left.saves.list();
-    should(await refused(left.saves.save(a?.id as string))).containEql('project uses');
+    left.live.accounts = [];
+    should(await refused(left.saves.save(a?.id as string, keep(a)))).containEql('project uses');
     const auto = world();
     await plain(auto);
     await auto.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
-    auto.live.switchOf = 'auto';
     const [b] = await auto.saves.list();
-    should(await refused(auto.saves.save(b?.id as string, {}))).containEql('Use automatically');
+    auto.live.switchOf = 'auto';
+    should(await refused(auto.saves.save(b?.id as string, keep(b)))).containEql('Use automatically');
     should([...(await auto.vault.values()).values()]).not.containEql(VALUE);
   });
 
@@ -410,8 +428,8 @@ describe('what the owner saw is what Save writes against', () => {
     const [view] = await w.saves.list();
     const id = view?.id as string;
     const [one, two, three] = await Promise.all([
-      w.saves.save(id, { field: 'First' }),
-      w.saves.save(id, { field: 'Second' }),
+      w.saves.save(id, keep(view, { field: 'First' })),
+      w.saves.save(id, keep(view, { field: 'Second' })),
       w.saves.decline(id),
     ]);
     should(one.state).equal('saved');
@@ -420,6 +438,93 @@ describe('what the owner saw is what Save writes against', () => {
     const [account] = (await w.directory.list()).accounts;
     should(account?.extras?.map(each => each.label)).eql(['Region', 'First']);
     should(w.state.uses).equal(1);
+  });
+});
+
+describe('an existing destination is saved only as the card showed it', () => {
+  const given = async (w: ReturnType<typeof world>) =>
+    await w.directory.putAccount('ACME', {
+      label: 'Acme',
+      kind: 'api-key',
+      extras: [{ label: 'Region', value: 'eu', sealed: false }],
+    });
+  const none = async (w: ReturnType<typeof world>) => {
+    should([...(await w.vault.values()).values()]).not.containEql(VALUE);
+    should((await w.saves.list())[0]?.state).equal('pending');
+    should(w.state.uses).equal(0);
+  };
+
+  it('should refuse a Save that names no account or no revision, and leave the ask pending', async () => {
+    const w = world();
+    await given(w);
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [view] = await w.saves.list();
+    const id = view?.id as string;
+    for (const choice of [{}, { account: 'ACME' }, { seen: keep(view).seen }, { field: 'Other' }] as SaveCopyRequest[])
+      should(await refused(w.saves.save(id, choice))).containEql('only as the card showed it');
+    await none(w);
+    await w.saves.save(id, keep(view));
+    should([...(await w.vault.values()).values()]).containEql(VALUE);
+  });
+
+  it('should refuse when the account gained a field between the check and the write turn, and stay pending', async () => {
+    const w = world();
+    await given(w);
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [view] = await w.saves.list();
+    w.live.beforeTransact = async () => {
+      w.live.beforeTransact = undefined;
+      await w.directory.putAccount('ACME', {
+        extras: [
+          { label: 'Region', value: 'eu', sealed: false },
+          { label: 'API key', value: 'sk-added', sealed: true },
+        ],
+      });
+    };
+    should(await refused(w.saves.save(view?.id as string, keep(view)))).containEql('changed since the card was drawn');
+    await none(w);
+    should([...(await w.vault.values()).values()]).containEql('sk-added');
+    const [again] = await w.saves.list();
+    should(again?.field.replaces).equal(true);
+    await w.saves.save(view?.id as string, keep(again));
+    should([...(await w.vault.values()).values()]).containEql(VALUE);
+    should([...(await w.vault.values()).values()]).not.containEql('sk-added');
+  });
+
+  it('should refuse inside the write turn when the project dropped the account or its switch went to Use automatically', async () => {
+    const dropped = world();
+    await given(dropped);
+    await dropped.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [one] = await dropped.saves.list();
+    dropped.live.beforeTransact = async () => {
+      dropped.live.accounts = [];
+    };
+    should(await refused(dropped.saves.save(one?.id as string, keep(one)))).containEql('project uses');
+    await none(dropped);
+    const auto = world();
+    await given(auto);
+    await auto.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [two] = await auto.saves.list();
+    auto.live.beforeTransact = async () => {
+      auto.live.switchOf = 'auto';
+    };
+    should(await refused(auto.saves.save(two?.id as string, keep(two)))).containEql('Use automatically');
+    await none(auto);
+  });
+
+  it("should redraw the card's choices from the live project, and read an unreadable project as none", async () => {
+    const w = world({ accounts: ['ACME', 'BETA'] });
+    await given(w);
+    await w.directory.putAccount('BETA', { label: 'Beta', kind: 'api-key' });
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const id = ((await w.saves.list())[0] as CopySaveView).id;
+    should((await w.saves.find(id))?.choices.accounts.map(each => each.id)).eql(['ACME', 'BETA']);
+    w.live.accounts = ['BETA'];
+    should((await w.saves.list())[0]?.choices.accounts.map(each => each.id)).eql(['BETA']);
+    should((await w.saves.find(id))?.choices.accounts.map(each => each.id)).eql(['BETA']);
+    w.live.project = false;
+    should((await w.saves.find(id))?.choices.accounts).eql([]);
+    should((await w.saves.find(id))?.profile).equal('work');
   });
 });
 
@@ -464,7 +569,8 @@ describe("the owner's choice on the card", () => {
     await two(w);
     await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
     const [view] = await w.saves.list();
-    await w.saves.save(view?.id as string, { account: 'BETA', field: 'Secret key' });
+    const beta = view?.choices.accounts.find(each => each.id === 'BETA')?.revision as string;
+    await w.saves.save(view?.id as string, { account: 'BETA', seen: beta, field: 'Secret key' } as SaveCopyRequest);
     const accounts = (await w.directory.list()).accounts;
     should(accounts.find(each => each.id === 'ACME')?.extras).equal(undefined);
     should(accounts.find(each => each.id === 'BETA')?.extras?.map(each => each.label)).eql(['API key', 'Secret key']);
@@ -488,7 +594,9 @@ describe("the owner's choice on the card", () => {
     await two(w);
     await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
     const [view] = await w.saves.list();
-    should(await refused(w.saves.save(view?.id as string, { account: 'BETA' }))).containEql('project uses');
+    should(
+      await refused(w.saves.save(view?.id as string, { account: 'BETA', seen: 'r' } as SaveCopyRequest)),
+    ).containEql('project uses');
     should(await refused(w.saves.save(view?.id as string, { account: 'ACME', name: 'x' }))).containEql('new account');
     should(await refused(w.saves.save(view?.id as string, { field: '  ' }))).containEql('field needs a name');
     should((await w.directory.list()).accounts.find(each => each.id === 'ACME')?.extras).equal(undefined);

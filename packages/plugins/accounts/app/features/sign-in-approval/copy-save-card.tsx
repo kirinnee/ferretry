@@ -17,8 +17,8 @@ export const COPY_SAVE_WORDS = {
 
 export interface CopySaveCardProps {
   readonly save: CopySaveView | undefined;
-  /** Sends the owner's answer, with what they changed on the card. Rejects with the daemon's words. */
-  readonly onDecide: (decision: 'save' | 'decline', choice?: SaveCopyRequest) => Promise<void>;
+  /** Sends the owner's answer, with what they changed on the card, and returns the save as the daemon now holds it (the FIRST committed answer wins). Rejects with the daemon's words. */
+  readonly onDecide: (decision: 'save' | 'decline', choice?: SaveCopyRequest) => Promise<CopySaveView>;
 }
 
 const NEW_ACCOUNT = 'new';
@@ -34,7 +34,7 @@ export function CopySaveCard({ save, onDecide }: CopySaveCardProps) {
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [field, setField] = useState<string | undefined>(undefined);
   const [name, setName] = useState<string | undefined>(undefined);
-  const [settled, setSettled] = useState<'save' | 'decline' | null>(null);
+  const [settled, setSettled] = useState<CopySaveView['state'] | null>(null);
   const [sending, setSending] = useState<'save' | 'decline' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -44,10 +44,14 @@ export function CopySaveCard({ save, onDecide }: CopySaveCardProps) {
         {COPY_SAVE_WORDS.gone}
       </p>
     );
-  if (settled !== null)
+  if (settled !== null && settled !== 'pending')
     return (
       <p className="m-0 min-w-0 break-words text-cell text-fg" data-copy-save-state="done">
-        {settled === 'save' ? COPY_SAVE_WORDS.saved : COPY_SAVE_WORDS.declined}
+        {settled === 'saved'
+          ? COPY_SAVE_WORDS.saved
+          : settled === 'declined'
+            ? COPY_SAVE_WORDS.declined
+            : COPY_SAVE_WORDS.gone}
       </p>
     );
 
@@ -78,8 +82,11 @@ export function CopySaveCard({ save, onDecide }: CopySaveCardProps) {
     if (fieldLabel.trim() !== save.field.label) changed.field = fieldLabel.trim();
     if (creating && ((canPick && selected !== asked) || nameLabel.trim() !== save.account.label))
       changed.name = nameLabel.trim();
-    // The revision the owner saw: Save is refused if the account has moved since.
-    if (!creating && held !== undefined) changed.seen = held.revision;
+    // An existing account is named back with the revision the owner saw: Save is refused if it has moved since.
+    if (!creating && held !== undefined) {
+      changed.account = held.id;
+      changed.seen = held.revision;
+    }
     return changed as SaveCopyRequest;
   };
 
@@ -88,8 +95,8 @@ export function CopySaveCard({ save, onDecide }: CopySaveCardProps) {
     setSending(decision);
     setFailure(null);
     try {
-      await (decision === 'save' ? onDecide(decision, choice()) : onDecide(decision));
-      setSettled(decision);
+      const outcome = await (decision === 'save' ? onDecide(decision, choice()) : onDecide(decision));
+      setSettled(outcome.state);
     } catch (cause) {
       setFailure(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -175,7 +182,12 @@ export function CopySaveCard({ save, onDecide }: CopySaveCardProps) {
           busyLabel="Saving…"
           className="min-h-[44px]"
           data-copy-save-save=""
-          disabled={sending !== null || fieldLabel.trim() === '' || (creating && nameLabel.trim() === '')}
+          disabled={
+            sending !== null ||
+            fieldLabel.trim() === '' ||
+            (creating && nameLabel.trim() === '') ||
+            (!creating && held === undefined)
+          }
           icon={<Check aria-hidden="true" size={14} />}
           onClick={() => void answer('save')}
           type="button"
