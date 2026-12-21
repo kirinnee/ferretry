@@ -136,32 +136,32 @@ for (const ending of ['fence', 'detach'] as const) {
   });
 }
 
-test('a read shorter than the size it reports is uncertain: the pass certifies nothing', async () => {
+test('a reader that keeps answering with only the lead-in ends the pass uncertified', async () => {
   const files = memoryFiles({ sourced: true });
-  let shorted = false;
+  const first = line('one');
+  let armed = false;
   const r = tailRig({
     files: {
       ...files,
       watch: () => () => {},
       read: async (file, from, max) => {
         const real = await files.read(file, from, max);
-        // Two lines are there and the size says so; the reader hands back the first only.
-        if (max > 0 && !shorted && real.ok && real.value.bytes.length > line('a').length) {
-          shorted = true;
-          return { ...real, value: { ...real.value, bytes: real.value.bytes.slice(0, line('a').length) } };
+        if (armed && max > 0 && real.ok && from < first.length) {
+          return { ...real, value: { ...real.value, bytes: real.value.bytes.slice(0, first.length - from) } };
         }
         return real;
       },
     },
     translators: () => placingTranslator,
   });
-  files.append(FILE, '');
+  files.append(FILE, first);
   await call(r.host, 'tails.attach', attach);
   await settle();
-  files.append(FILE, line('a') + line('b'));
+  expect(((await call(r.host, 'tails.fence', { ferretId: 'oak' })) as unknown as Reply).ok).toBe(true);
+  files.append(FILE, line('two'));
+  armed = true;
   const answer = (await call(r.host, 'tails.detach', { ferretId: 'oak' })) as unknown as Reply;
   await r.host.stop();
-  expect(shorted).toBe(true);
   expect(answer.value?.source).toBeUndefined();
   expect(answer.value?.unread).toBe(true);
 });

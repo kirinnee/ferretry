@@ -204,21 +204,17 @@ export function createTap(deps: TapDeps): Tap {
         continue;
       }
       const data = resultRead.value.bytes.subarray(back);
-      const asked = back + Math.max(0, end === undefined ? chunk : Math.min(chunk, end - from));
-      if (resultRead.value.bytes.length < Math.min(asked, resultRead.value.size - (from - back))) {
-        // A read shorter than the size it reported (a file cut or written over while it was read): what it saw is not one state of the
-        // file, so this pass certifies nothing.
-        rebuilt = true;
-        if (data.length === 0) {
-          // Only the lead-in came back. Read again WITH the lead-in, once: the retry verifies it in its own read. A second such read ends
-          // the pass uncertified; the rest is read by the next pass.
-          shortLead += 1;
-          if (shortLead > 1) {
-            state = 'idle';
-            return;
-          }
-          continue;
+      if (back > 0 && data.length === 0 && resultRead.value.size > from) {
+        // A short read: only the lead-in came back although the file reported more (a reader can answer short after a cut while it
+        // still reports the size from before). Read again WITH the lead-in, once: the retry verifies it in its own read, so nothing past
+        // the saved offset is ever consumed unverified. A second such read ends the pass uncertified: the next pass reads on.
+        shortLead += 1;
+        if (shortLead > 1) {
+          rebuilt = true;
+          state = 'idle';
+          return;
         }
+        continue;
       }
       shortLead = 0;
       // A read already in flight when follow began is still the old file's read. Cap it to that switch's EOF.
