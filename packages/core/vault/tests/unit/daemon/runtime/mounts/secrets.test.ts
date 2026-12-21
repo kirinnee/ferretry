@@ -19,7 +19,9 @@ import { ChildEnvironments } from '../../../../../daemon/lib/secrets/child-envir
 import { NO_REFERENCES } from '../../../../../daemon/lib/secrets/view.ts';
 import { SecretDirectory, SecretVault } from '../../../../../daemon/lib/secrets/vault.ts';
 import { SecretExportService, SecretImportService } from '../../../../../daemon/lib/secrets/clone.ts';
-import { SecretStoreError } from '../../../../../daemon/lib/secrets/types.ts';
+import { SecretStoreError, type SecretDocumentStore } from '../../../../../daemon/lib/secrets/types.ts';
+import { FileSecretDocumentStore } from '../../../../../daemon/adapters/secrets/file-secret-document-store.ts';
+import type { SealedFiles } from '../../../../../daemon/adapters/secrets/kernel-sealed-files.ts';
 import { SecretUseService } from '../../../../../daemon/lib/secrets/use.ts';
 import { ConfigSecretLimits } from '../../../../../daemon/adapters/secrets/config-secret-limits.ts';
 import { EveryTerminalMarks } from '../../../../../daemon/lib/secrets/every-terminal.ts';
@@ -64,12 +66,13 @@ const openBody = (source: DaemonIdentity | undefined, names: readonly string[] =
 });
 
 function subsystem(
-  documents = new MemorySecretDocuments(),
+  documents: SecretDocumentStore = new MemorySecretDocuments(),
   identityKey?: DaemonIdentity,
   callerFor: (ferret: string | undefined) => Promise<{ ferret?: string; project?: string }> = async () => ({}),
+  clock = CLOCK,
 ) {
   const cipher = new FakeSecretCipher();
-  const directory = new SecretDirectory(documents, cipher, CLOCK);
+  const directory = new SecretDirectory(documents, cipher, clock);
   const vault = new SecretVault(documents, cipher);
   const runner = new EchoSecretChildRunner(ENVS, env => `token=${env.TOKEN ?? ''}`);
   const crypto = CLONE_CRYPTO;
@@ -77,7 +80,7 @@ function subsystem(
   let changes = 0;
   let seals = 0;
   // Counts every seal that actually ran, so a refusal before it is visible as zero.
-  const exports = new SecretExportService({ crypto, identity, vault, clock: CLOCK });
+  const exports = new SecretExportService({ crypto, identity, vault, clock });
   const seal = exports.seal.bind(exports);
   Object.assign(exports, {
     seal: async (...args: Parameters<typeof seal>) => {
@@ -90,7 +93,7 @@ function subsystem(
     directory,
     references: NO_REFERENCES,
     uses: new SecretUseService(vault, runner, ENVS),
-    imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
+    imports: new SecretImportService({ crypto, identity, directory, clock }),
     exports,
     everyTerminal: new EveryTerminalMarks(
       new MemoryEveryTerminalStore(),
@@ -105,7 +108,7 @@ function subsystem(
     projectOf: async () => undefined,
     scopeNoted: () => () => undefined,
   });
-  return { directory, handlers, runner, changes: () => changes, seals: () => seals };
+  return { directory, vault, handlers, runner, changes: () => changes, seals: () => seals };
 }
 
 /** A call as the kernel hands one to a handler: the request, the raw path parameters, Gate's standing. */
@@ -697,6 +700,101 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
 
     should([missing.status, missing.code]).eql([404, 'unknown_secret']);
     should([sameMachine.status, sameMachine.code]).eql([400, 'same_machine']);
+  });
+});
+
+describe('source claims survive a restart and expire only with the acceptance window', () => {
+  async function setup() {
+    const [sourceIdentity, targetIdentity] = await Promise.all([makeIdentity(), makeIdentity()]);
+    let ms = Date.parse(CLOCK.now());
+    const clock = { now: () => new Date(ms).toISOString() } as unknown as Clock;
+    // Reconstruct the real document adapter on restart: merely sharing a memory store would miss a parser dropping claims.
+    const saved = new Map<string, string>([['key', 'fake-key']]);
+    const files: SealedFiles = {
+      readText: async file => saved.get(file),
+      writeText: async (file, text) => {
+        saved.set(file, text);
+      },
+    };
+    const restart = () => subsystem(new FileSecretDocumentStore(files), sourceIdentity, undefined, clock);
+    const source = restart();
+    const target = subsystem(new MemorySecretDocuments(), targetIdentity, undefined, clock);
+    await source.directory.put('API_KEY', TOKEN);
+    const open = async () =>
+      JSON.parse(
+        (await target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(sourceIdentity)))).body,
+      ) as { readonly importId: string; readonly expiresAt: string };
+    const seal = (machine: typeof source, offer: Awaited<ReturnType<typeof open>>) =>
+      machine.handlers['POST /v1/secrets/exports/:importId'](
+        call(ownerStanding(), { offer, names: ['API_KEY'] }, { importId: offer.importId }),
+      );
+    return {
+      source,
+      restart,
+      open,
+      seal,
+      advance: (delta: number) => {
+        ms += delta;
+      },
+    };
+  }
+
+  it('refuses a second acceptance of a live offer after restarting the source and changing its secrets', async () => {
+    const { source, restart, open, seal } = await setup();
+    const offer = await open();
+    should((await seal(source, offer)).status).equal(200);
+    await source.directory.put('OTHER_KEY', 'fake-other-secret');
+    await source.directory.remove('OTHER_KEY');
+
+    const again = await refusal(seal(restart(), offer));
+
+    should([again.status, again.code]).eql([409, 'import_spent']);
+    should(again.message).not.containEql(TOKEN);
+  });
+
+  it('refuses an in-flight claim after expiry even when another request has pruned its spent record', async () => {
+    const { source, restart, open, seal, advance } = await setup();
+    const offer = await open();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const values = source.vault.values.bind(source.vault);
+    let reads = 0;
+    Object.assign(source.vault, {
+      values: async () => {
+        if (reads++ === 0) {
+          entered.resolve();
+          await release.promise;
+        }
+        return await values();
+      },
+    });
+    const pending = seal(source, offer);
+    await entered.promise;
+    should((await seal(source, offer)).status).equal(200);
+    advance(6 * 60_000);
+    should((await seal(source, await open())).status).equal(200);
+    release.resolve();
+
+    const expired = await refusal(pending);
+    const afterRestart = await refusal(seal(restart(), offer));
+
+    should([expired.status, expired.code]).eql([410, 'offer_expired']);
+    should([afterRestart.status, afterRestart.code]).eql([410, 'offer_expired']);
+  });
+
+  it('keeps concurrent claims single-use and remembers the winner after restarting', async () => {
+    const { source, restart, open, seal } = await setup();
+    const offer = await open();
+
+    const answers = await Promise.allSettled([seal(source, offer), seal(source, offer)]);
+    const winners = answers.filter(answer => answer.status === 'fulfilled');
+    const losers = answers.filter(answer => answer.status === 'rejected');
+
+    should(winners.length).equal(1);
+    should(losers.length).equal(1);
+    should((losers[0] as PromiseRejectedResult).reason.code).equal('import_spent');
+    const again = await refusal(seal(restart(), offer));
+    should([again.status, again.code]).eql([409, 'import_spent']);
   });
 });
 
