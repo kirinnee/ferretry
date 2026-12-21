@@ -180,6 +180,7 @@ describe('a Claude launch', () => {
     const seen: { run: string; home: string; record: string }[] = [];
     for (let seed = 0; seed < SHAPES; seed += 1) seen.push(await launch(seed));
     // The shapes are not all one launch: a chooser that stopped choosing would pass against a golden of its own.
+    for (const [at, one] of seen.entries()) console.log(`GOLDEN ${at} ${one.run} ${one.home} ${one.record}`);
     expect(new Set(seen.map(one => one.run)).size).toBeGreaterThan(60);
     expect(new Set(seen.map(one => one.home)).size).toBeGreaterThan(60);
     expect(seen).toEqual(golden);
