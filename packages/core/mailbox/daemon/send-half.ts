@@ -99,9 +99,10 @@ import type { TailRouting } from './lib/attempts/routing.ts';
 import { mailboxActorLedger } from './lib/attempts/actor-ledger.ts';
 import { guardedSendActs } from './lib/attempts/guarded-acts.ts';
 import { retryFields } from './lib/attempts/retry-fields.ts';
+import { retryShape, retryWords } from './lib/attempts/retry-source.ts';
 import { oneSendAtATime } from './send-serial.ts';
 import { sendTiming } from './send-timing.ts';
-import type { TypedSend, UnwiredSend } from './send-request.ts';
+import type { RenderedWords, TypedSend, TypedTextRequest, UnwiredSend } from './send-request.ts';
 import { MailboxResumes, type MailboxResume } from './lib/attempts/mailbox-resume.ts';
 export type { UnwiredSend } from './send-request.ts';
 
@@ -603,14 +604,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const first = senders[0]?.name;
     return { text, ...(first === undefined ? {} : { fromName: first }) };
   };
-  const typedText = async (
-    ferret: SessionId,
-    request: Pick<UnwiredSend, 'label' | 'replyExpected'> & {
-      readonly message: string;
-      readonly senderSessionId?: string | undefined;
-      readonly parts?: QueuedSend['parts'];
-    },
-  ): Promise<{ readonly text: string; readonly fromName?: string }> => {
+  const typedText = async (ferret: SessionId, request: TypedTextRequest): Promise<RenderedWords> => {
+    if (request.retryOf !== undefined) return await retryWords(ledger, ferret, request);
     if (request.parts !== undefined && request.parts.length > 1) return await combinedText(ferret, request.parts);
     const message = payloadOf(request.message);
     const senderId = request.senderSessionId;
@@ -1003,6 +998,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
           fromName,
           {
             path: channelled(ferret, first, request) ? 'channel' : 'native-inline',
+            ...retryShape(words),
             matchText: text,
             carry,
           },
@@ -1020,6 +1016,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         fromName,
         {
           path: 'channel',
+          ...retryShape(words),
           matchText: text,
           carry,
         },
@@ -1051,6 +1048,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       fromName,
       {
         path: sent.path,
+        ...retryShape(words),
         carry,
         matchText: sent.typed,
         ...(sent.turn === undefined ? {} : { turn: sent.turn }),
@@ -1407,7 +1405,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       unnamedAgent;
     const sends = senders.pick({ ...request, unnamedAgent });
     // Refused before anything is kept, as the typing send refuses it: a message with nothing in it is no message.
-    const message = payloadOf(request.message);
+    const message = request.retryOf === undefined ? payloadOf(request.message) : request.message;
     const label = bannerLabel(request.label);
     awaiting.add(request.sendId);
     if (stopped) foundStopped.add(request.sendId);

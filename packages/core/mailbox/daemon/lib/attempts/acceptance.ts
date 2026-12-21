@@ -8,6 +8,7 @@ export interface SendAcceptanceShape {
   readonly matchText?: string;
   readonly turn?: number;
   readonly carry?: Parameters<typeof carriedFields>[0];
+  readonly retry?: LedgerRecord;
 }
 
 /** The existing acceptance metadata, kept in one place for ordinary transport and an early native offer. */
@@ -19,7 +20,7 @@ export function sendAcceptance(
   at: string,
 ): LedgerRecord {
   const by = request.by ?? ferretryAuthor(request);
-  return {
+  const row: LedgerRecord = {
     sendId: request.sendId,
     ...(request.retryOf === undefined ? {} : { retryOf: request.retryOf }),
     acceptedAt: at,
@@ -45,5 +46,19 @@ export function sendAcceptance(
       : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
     ...(request.senderSessionId === undefined ? {} : { from: request.senderSessionId }),
     ...(fromName === undefined ? {} : { fromName }),
+  };
+  const source = shape.retry;
+  if (source === undefined) return row;
+  return {
+    ...row,
+    retryOf: source.sendId,
+    message: source.message,
+    from: source.from,
+    fromName: source.fromName,
+    senderKind: source.senderKind,
+    by: source.by,
+    replyExpected: source.replyExpected,
+    attachmentIds: source.attachmentIds === undefined ? undefined : [...source.attachmentIds],
+    batch: source.batch === undefined ? undefined : source.batch.map(member => ({ ...member })),
   };
 }

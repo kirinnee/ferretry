@@ -172,3 +172,47 @@ test('a serialized Mailbox acceptance can defer before bytes and retains its exa
     await w.send.stop();
   }
 });
+
+test('a queued retry reaches native admission with its original rendered body and provenance, without another banner', async () => {
+  const w = world('take');
+  const message = 'Invented original sender banner\nInvented original words.\n';
+  w.rows.push({
+    sendId: 'invented-original',
+    owner: 'tail',
+    acceptedAt: '2026-12-20T00:00:00.000Z',
+    acceptedTurn: 0,
+    path: 'channel',
+    fate: 'unaccounted',
+    message,
+    senderKind: 'agent',
+    from: 'invented-sender',
+    fromName: 'Original Name',
+    by: { kind: 'ferret', name: 'Original Name' },
+    attachmentIds: ['invented-file'],
+    replyExpected: true,
+  });
+  try {
+    await w.send.submit(id, {
+      sendId: 'invented-child',
+      retryOf: 'invented-original',
+      message,
+      origin: AGENT_ORIGIN,
+      senderSessionId: 'invented-sender',
+      attachmentIds: ['invented-file'],
+      replyExpected: true,
+    });
+    expect(w.offered[0]).toMatchObject({
+      sendId: 'invented-child',
+      retryOf: 'invented-original',
+      message,
+      senderKind: 'agent',
+      from: 'invented-sender',
+      fromName: 'Original Name',
+      attachmentIds: ['invented-file'],
+    });
+    expect(w.documents).toEqual([]);
+    expect(w.typed).toEqual([]);
+  } finally {
+    await w.send.stop();
+  }
+});

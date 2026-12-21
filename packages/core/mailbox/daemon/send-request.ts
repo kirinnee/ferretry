@@ -1,5 +1,5 @@
 import type { LaunchOrigin } from '@ferretry/core-ferrets/contract';
-import type { QueueAuthor } from '../contract/index.ts';
+import type { LedgerRecord, QueueAuthor } from '../contract/index.ts';
 import type { QueuedSend } from './adapters/send-path-delivery.ts';
 import type { SendLaps } from './send-timing.ts';
 
@@ -51,3 +51,13 @@ export type TypedSend = UnwiredSend & {
   /** The port's own timing record of this send (log-only, owned by that request). */
   readonly timing?: SendLaps | undefined;
 };
+
+export type TypedTextRequest = Pick<
+  TypedSend,
+  'label' | 'replyExpected' | 'message' | 'senderSessionId' | 'parts' | 'retryOf'
+>;
+export interface RenderedWords {
+  readonly text: string;
+  readonly fromName?: string;
+  readonly retry?: LedgerRecord;
+}
