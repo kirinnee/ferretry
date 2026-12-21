@@ -134,14 +134,23 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
   return memory;
 }
 
-/** Recent resolved receipts, and all pending/unresolved incidents. Invalid timestamps are dropped. */
+/**
+ * A CI episode's row (the cause is a pull request's conflict, a hung check or a broken base) is the dedupe of its EPISODE: it
+ * lives exactly as long as the episode, whatever its age, and goes only when the one that owns the episode says it ended ({@link WardenLeadTeller.end}).
+ */
+const episodeRow = (record: LeadToldRecord): boolean => record.payload?.anomalyKind === 'lead_ci_wait';
+
+/** Recent resolved receipts, every CI episode's row, and all pending/unresolved incidents. Invalid timestamps are dropped. */
 export function pruneLeadTold(memory: LeadToldMemory, nowMs: number): LeadToldMemory {
   return Object.fromEntries(
     Object.entries(memory).filter(([, record]) => {
       const at = instantMs(record.at);
       return (
         at !== undefined &&
-        (record.pending === true || record.payload?.unresolved === true || nowMs - at < LEAD_TOLD_RETENTION_MS)
+        (record.pending === true ||
+          record.payload?.unresolved === true ||
+          episodeRow(record) ||
+          nowMs - at < LEAD_TOLD_RETENTION_MS)
       );
     }),
   );
@@ -455,6 +464,34 @@ export class WardenLeadTeller {
     });
     this.chain = run.catch(() => undefined);
     return await run.catch(() => false);
+  }
+
+  /**
+   * The episode of this cause is over: its rows are taken out, so the same words may be told again if it ever happens again. A row
+   * whose delivery is still pending stays (its drain settles it) and the answer is `false`: the caller asks again. Never throws.
+   */
+  async end(kind: LeadCause['kind'], causeKey: string): Promise<boolean> {
+    const sourceRef = `warden-lead-report.${kind}.${wordOf(causeKey).slice(0, 40)}`;
+    const run = this.chain.then(async () => {
+      const memory = parseLeadToldMemory(await this.ports.memory.read());
+      const rows = Object.entries(memory).filter(([, record]) => record.payload?.sourceRef === sourceRef);
+      const settled = rows.filter(([, record]) => record.pending !== true);
+      if (settled.length > 0) {
+        const gone = new Set(settled.map(([key]) => key));
+        await this.ports.memory.write(Object.fromEntries(Object.entries(memory).filter(([key]) => !gone.has(key))));
+      }
+      return settled.length === rows.length;
+    });
+    this.chain = run.catch(() => undefined);
+    return await run.catch(() => false);
+  }
+
+  /**
+   * Whether Mailbox may already hold the report stored under `sendId` for `lead` (its own record, never Warden's row): anything but a
+   * proof that it never did. Asked by whoever would tell the same episode to another recipient.
+   */
+  async holds(lead: string, sendId: string): Promise<boolean> {
+    return await this.mayHaveLanded(lead, sendId);
   }
 
   /** Drain at most eight reports; a slow recipient never holds the recording lock or a remedy. */

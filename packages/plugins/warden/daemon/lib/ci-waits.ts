@@ -37,7 +37,10 @@ export const MAX_SAMPLES = 20;
 const HUNG_FACTOR = 2;
 /** Open pull requests that fail one check, on top of the base failing it, before the base is called broken. */
 const BROKEN_PULLS = 3;
-/** The most told episodes remembered; the oldest go first. */
+/**
+ * The most OPEN told episodes remembered. A told episode lives exactly as long as its episode (same pull request, same head, still
+ * conflicting; same check), never shorter: past this many, a NEW notice is refused (said in the journal) and no old one is forgotten.
+ */
 export const MAX_TOLD = 200;
 
 /** One past successful run of a check: its id (so a run is counted once), its running time, its wait for a runner, and when it ended. */
@@ -87,7 +90,7 @@ export function encodeCiMemory(memory: CiMemory): Readonly<Record<string, readon
     ([key, samples]) =>
       [key, samples.map(sample => `${sample.id}|${sample.run}|${sample.queued}|${sample.ended}`)] as const,
   );
-  return { ...Object.fromEntries(rows), told: memory.told.slice(-MAX_TOLD) };
+  return { ...Object.fromEntries(rows), told: memory.told };
 }
 
 /** The median of at least one value, rounded down. */

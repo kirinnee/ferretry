@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { CiCheckTiming, CiRunsRead, CiRunsTarget } from '@ferretry/plugin-pulls/contract';
-import { ciSendId, encodeCiMemory, type Sample } from '../../daemon/lib/ci-waits.ts';
+import { MAX_TOLD, ciSendId, encodeCiMemory, type Sample } from '../../daemon/lib/ci-waits.ts';
 import { CI_MAX_PULLS, WardenCiWaits, type CiPull, type CiWaitsPorts } from '../../daemon/lib/ci-waits-service.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
@@ -57,6 +57,8 @@ const UNKNOWN: CiRunsRead = { kind: 'unknown', why: 'paused' };
 interface Options {
   readonly fleet?: readonly WardenSessionView[] | undefined;
   readonly pulls?: readonly CiPull[] | undefined;
+  /** The board was only part read: a pull request missing from it is not over. */
+  readonly partial?: boolean;
   readonly reads?: Readonly<Record<string, CiRunsRead | 'throws'>>;
   readonly memory?: Readonly<Record<string, readonly string[]>>;
   readonly enabled?: boolean;
@@ -65,6 +67,10 @@ interface Options {
   readonly typing?: 'sent' | 'held' | 'refused' | 'unsure';
   /** What the builder's Mailbox says of an earlier send of the episode: true / 'throws', or false; absent: the port is not wired. */
   readonly builderTold?: boolean | 'throws';
+  /** What the Mailbox of the leads above the builder says of an earlier send of the episode: by lead id (true / 'throws'), or false; absent: the port is not wired. */
+  readonly leadTold?: Readonly<Record<string, boolean | 'throws'>>;
+  /** The teller could not take an ended episode's rows out (one is still being delivered). */
+  readonly endFails?: boolean;
   readonly readFails?: boolean;
   readonly writeFails?: boolean;
 }
@@ -75,6 +81,10 @@ function world(options: Options = {}) {
   const told: LeadRequest[] = [];
   const journal: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
   const asked: string[] = [];
+  /** The episodes the teller was told are over. */
+  const ended: string[] = [];
+  /** The leads whose Mailbox was asked, in order. */
+  const leadAsked: string[] = [];
   /** The cause keys of lead reports the teller dropped at delivery. */
   const dropped = new Set<string>();
   let replaced: Readonly<Record<string, CiRunsRead | 'throws'>> | undefined;
@@ -84,7 +94,10 @@ function world(options: Options = {}) {
   const ports: CiWaitsPorts = {
     config: async () => ({ enabled: options.enabled ?? true, mayNudge: options.mayNudge ?? true }),
     fresh: async () => ('fleet' in options ? options.fleet : [view('boss'), view('worker', { parent: 'boss' })]),
-    pulls: async () => ('pulls' in options ? options.pulls : [pull(7, 'worker')]),
+    pulls: async () => {
+      const listed = 'pulls' in options ? options.pulls : [pull(7, 'worker')];
+      return listed === undefined ? undefined : { pulls: listed, complete: options.partial !== true };
+    },
     ciRuns: async (_pull: CiPull, target: CiRunsTarget) => {
       const key = 'pr' in target ? `pr:${target.pr}` : `branch:${'branch' in target ? target.branch : ''}`;
       asked.push(key);
@@ -98,6 +111,10 @@ function world(options: Options = {}) {
       return options.outcome ?? 'pending';
     },
     reopen: async (_sessionId, causeKey) => dropped.delete(causeKey),
+    end: async causeKey => {
+      ended.push(causeKey);
+      return options.endFails !== true;
+    },
     builder: async (id, message, sendId) => {
       typed.push({ id, message, sendId });
       storedWhenSent.push(stored.told ?? []);
@@ -109,6 +126,16 @@ function world(options: Options = {}) {
           builderTold: async () => {
             if (options.builderTold === 'throws') throw new Error('unreadable');
             return options.builderTold === true;
+          },
+        }),
+    ...(options.leadTold === undefined
+      ? {}
+      : {
+          leadTold: async (lead: string) => {
+            leadAsked.push(lead);
+            const answer = options.leadTold?.[lead] ?? false;
+            if (answer === 'throws') throw new Error('unreadable');
+            return answer;
           },
         }),
     memory: {
@@ -132,6 +159,8 @@ function world(options: Options = {}) {
       replaced = reads;
     },
     storedWhenSent,
+    ended,
+    leadAsked,
     journal,
     asked,
     stored: () => stored,
@@ -630,13 +659,31 @@ describe('what is not read is not judged', () => {
     should(w.stored().told).eql([kept]);
   });
 
-  it('should keep an episode of a pull request it did not look at this time', async () => {
+  it('should keep an episode of a pull request it did not look at this time, and end one that left the board', async () => {
     const elsewhere = `hung|o/r#99|${SHA}|integration`;
-    const w = world({ memory: encodeCiMemory({ history: USUAL, told: [elsewhere] }), reads: { 'pr:7': read([]) } });
+    const memory = encodeCiMemory({ history: USUAL, told: [elsewhere] });
+    const cut = world({ memory, pulls: [pull(7, 'worker'), pull(99, 'someone')], reads: { 'pr:7': read([]) } });
+    const partial = world({ memory, partial: true, reads: { 'pr:7': read([]) } });
+    const gone = world({ memory, reads: { 'pr:7': read([]) } });
 
-    await w.look();
+    for (const each of [cut, partial, gone]) await each.look();
 
-    should(w.stored().told).eql([elsewhere]);
+    should(cut.stored().told).eql([elsewhere]);
+    should(partial.stored().told).eql([elsewhere]);
+    should(gone.stored().told).eql([]);
+    should(gone.ended).eql([elsewhere]);
+    should(cut.ended).eql([]);
+  });
+
+  it('should keep an ended episode until the teller has taken its rows out, and ask again next look', async () => {
+    const elsewhere = `hung|o/r#99|${SHA}|integration`;
+    const memory = encodeCiMemory({ history: USUAL, told: [elsewhere] });
+    const stuck = world({ memory, reads: { 'pr:7': read([]) }, endFails: true });
+
+    await stuck.look();
+
+    should(stuck.stored().told).eql([elsewhere]);
+    should(stuck.ended).eql([elsewhere]);
   });
 
   it('should say a failure to write down, and not throw', async () => {
@@ -1001,5 +1048,180 @@ describe('a conflict that stops CI', () => {
 
     should(w.told).eql([]);
     should(w.journal).eql([]);
+  });
+});
+
+describe('a told episode lives as long as its episode (r11)', () => {
+  const full = (count = MAX_TOLD): string[] => Array.from({ length: count }, (_, i) => `hung|o/r#${1000 + i}|${SHA}|x`);
+  /** Pull requests of a ferret nobody watches: their episodes are open, and never read, so never over. */
+  const unwatched = (count = MAX_TOLD): CiPull[] => Array.from({ length: count }, (_, i) => pull(1000 + i, 'nobody'));
+  const conflicting = (sha = SHA): CiRunsRead => ({
+    kind: 'read',
+    sha,
+    checks: [],
+    pull: { mergeState: 'dirty', base: 'main', seen: false },
+  });
+  const stopped = [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })];
+
+  it('should refuse a NEW conflict when the open episodes fill the memory, say so once a look, and forget none', async () => {
+    const w = world({
+      pulls: [pull(7, 'worker'), pull(8, 'worker'), ...unwatched()],
+      memory: encodeCiMemory({ history: {}, told: full() }),
+      reads: { 'pr:7': conflicting(), 'pr:8': conflicting() },
+    });
+
+    await w.look();
+
+    should(w.typed).eql([]);
+    should(w.told).eql([]);
+    should(w.stored().told).eql(full());
+    should(w.journal.filter(entry => entry.type === 'fleet.warden_ci_refused')).have.length(1);
+    should(w.journal[0]?.data).eql({ kind: 'conflict', open: MAX_TOLD });
+  });
+
+  it('should refuse a NEW hung check, and a NEW broken base, the same way', async () => {
+    const hungWorld = world({
+      pulls: [pull(7, 'worker'), ...unwatched()],
+      memory: encodeCiMemory({ history: USUAL, told: full() }),
+      reads: { 'pr:7': read([running(), clock(25 * MIN)]) },
+    });
+    const five = [7, 8, 9, 10, 11];
+    const baseWorld = world({
+      fleet: [view('top'), view('lead', { parent: 'top' }), view('builder', { parent: 'lead' })],
+      pulls: [...five.map(number => pull(number, 'builder')), ...unwatched()],
+      memory: encodeCiMemory({ history: {}, told: full() }),
+      reads: {
+        ...Object.fromEntries(five.map(number => [`pr:${number}`, read([check('unit', 'failed')])])),
+        'branch:main': read([check('unit', 'failed')], BASE_SHA),
+      },
+    });
+
+    await hungWorld.look();
+    await baseWorld.look();
+
+    should(hungWorld.told).eql([]);
+    should(baseWorld.told).eql([]);
+    should(hungWorld.journal.map(entry => entry.data.kind)).eql(['hung']);
+    should(baseWorld.journal.map(entry => entry.data.kind)).eql(['base_broken']);
+    should(hungWorld.stored().told).eql(full());
+    should(baseWorld.stored().told).eql(full());
+  });
+
+  it('should tell a new episode once one has ended, and never before', async () => {
+    const memory = encodeCiMemory({ history: {}, told: full(MAX_TOLD - 1) });
+    const room = world({
+      pulls: [pull(7, 'worker'), ...unwatched(MAX_TOLD - 1)],
+      memory,
+      reads: { 'pr:7': conflicting() },
+    });
+
+    await room.look();
+
+    should(room.typed).have.length(1);
+    should(room.stored().told).have.length(MAX_TOLD);
+  });
+
+  it('should keep a hung check told while its ferret is stopped, and read nothing of its checks', async () => {
+    const key = `hung|o/r#7|${SHA}|integration`;
+    const w = world({
+      fleet: stopped,
+      memory: encodeCiMemory({ history: USUAL, told: [key, `queued|o/r#7|${SHA}|lint`] }),
+      reads: { 'pr:7': read([]) },
+    });
+
+    await w.look();
+
+    should(w.stored().told).eql([key, `queued|o/r#7|${SHA}|lint`]);
+    should(w.ended).eql([]);
+  });
+
+  it('should end a queued wait without asking the teller: nothing was told to a lead', async () => {
+    const key = `queued|o/r#7|${SHA}|lint`;
+    const w = world({ memory: encodeCiMemory({ history: USUAL, told: [key] }), reads: { 'pr:7': read([]) } });
+
+    await w.look();
+
+    should(w.stored().told).eql([]);
+    should(w.ended).eql([]);
+  });
+
+  it('should end an episode of a base through any pull request of its repository once the check is green there', async () => {
+    const key = `base|o/r|main|${BASE_SHA}|unit`;
+    const memory = encodeCiMemory({ history: {}, told: [key] });
+    const green = world({
+      memory,
+      reads: { 'pr:7': read([]), 'branch:main': read([check('unit', 'passed')], 'c'.repeat(40)) },
+    });
+    const red = world({
+      memory,
+      reads: { 'pr:7': read([]), 'branch:main': read([check('unit', 'failed')], BASE_SHA) },
+    });
+    const silent = world({ memory, reads: { 'pr:7': read([]), 'branch:main': UNKNOWN } });
+    const nobody = world({
+      memory,
+      pulls: [pull(7, 'worker', { repo: { owner: 'x', name: 'y' } })],
+      reads: { 'pr:7': read([]) },
+    });
+
+    for (const each of [green, red, silent, nobody]) await each.look();
+
+    should(green.stored().told).eql([]);
+    should(green.ended).eql([key]);
+    should(red.stored().told).eql([key]);
+    should(silent.stored().told).eql([key]);
+    should(nobody.stored().told).eql([key]);
+    should(nobody.asked).eql(['pr:7']);
+  });
+
+  it('should not type a builder that resumed an episode any lead above it may hold, and ask every one of them', async () => {
+    const fleet = [view('chief'), view('boss', { parent: 'chief' }), view('worker', { parent: 'boss' })];
+    const told = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: { chief: true } });
+    const unreadable = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: { boss: 'throws' } });
+    const never = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: {} });
+
+    for (const each of [told, unreadable, never]) await each.look();
+
+    should(told.typed).eql([]);
+    should(told.leadAsked).eql(['boss', 'chief']);
+    should(told.types()).eql(['fleet.warden_ci_unconfirmed']);
+    should(told.stored().told).eql([`conflict|o/r#7|${SHA}`]);
+    should(unreadable.typed).eql([]);
+    should(never.typed).have.length(1);
+    should(never.leadAsked).eql(['boss', 'chief']);
+  });
+
+  it('should not tell the next lead an episode ANY lead above the stopped builder may hold', async () => {
+    const fleet = [
+      view('chief'),
+      view('boss', { parent: 'chief', status: 'stopped' }),
+      view('worker', { parent: 'boss', status: 'stopped' }),
+    ];
+    const held = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: { boss: true } });
+    const open = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: {} });
+
+    await held.look();
+    await open.look();
+
+    should(held.told).eql([]);
+    should(held.types()).eql(['fleet.warden_ci_unconfirmed']);
+    should(open.told).have.length(1);
+    should(open.told[0]?.sessionId).equal('worker');
+  });
+
+  it('should walk a line with a loop or a very long line only so far', async () => {
+    const loop = [view('a', { parent: 'b' }), view('b', { parent: 'a' }), view('worker', { parent: 'a' })];
+    const ids = Array.from({ length: 30 }, (_, i) => `l${i}`);
+    const long = [
+      ...ids.map((id, i) => view(id, i === ids.length - 1 ? {} : { parent: ids[i + 1] as string })),
+      view('worker', { parent: 'l0' }),
+    ];
+    const looping = world({ fleet: loop, reads: { 'pr:7': conflicting() }, leadTold: {} });
+    const tall = world({ fleet: long, reads: { 'pr:7': conflicting() }, leadTold: {} });
+
+    await looping.look();
+    await tall.look();
+
+    should(looping.leadAsked).eql(['a', 'b']);
+    should(tall.leadAsked).have.length(16);
   });
 });

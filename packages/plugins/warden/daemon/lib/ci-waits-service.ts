@@ -9,8 +9,12 @@
  * trying for a live lead and puts nothing on the owner's list. With no lead to tell the wait is journalled (Activity) and
  * nothing else happens.
  *
- * ONE NOTICE PER EPISODE. An episode is one head commit of one pull request and one check (a base: one repository, one base
- * branch, one check, one top lead). The teller records the telling durably before it is delivered, under a stable id, so a
+ * ONE NOTICE PER EPISODE, FOR AS LONG AS THE EPISODE. An episode is one head commit of one pull request and one check (a base: one repository, one base
+ * branch, one check, one top lead). What was told of it (this memory's told list AND the teller's settled row) lives exactly as long
+ * as the episode: it is deleted only when the episode ENDS (the pull request left the board's open ones, its head moved, the conflict
+ * is gone, the check is green) and never evicted by count or age while it is open. With too many open episodes to remember a NEW
+ * notice is refused (fail toward silence, said in the journal), never an old one forgotten. Before an episode is told to anyone, every
+ * recipient it could ever have gone to (the builder and every lead above it, live or not) is asked of Mailbox itself. The teller records the telling durably before it is delivered, under a stable id, so a
  * daemon that stops anywhere neither tells twice nor loses the word: the episode is written down here only AFTER the telling
  * is recorded, and a telling retried after a stop finds the teller's own record ("already").
  *
@@ -18,6 +22,7 @@
  */
 import type { CiRunsRead, CiRunsTarget } from '@ferretry/plugin-pulls/contract';
 import {
+  MAX_TOLD,
   ciSendId,
   conflictKey,
   conflictNotice,
@@ -36,6 +41,12 @@ import type { TellLead } from './lead-teller.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 
+/** What the board's open cards link: `complete` is false when the board was only part read (a pull request missing from it is then not over). */
+export interface OpenPulls {
+  readonly pulls: readonly CiPull[];
+  readonly complete: boolean;
+}
+
 /** One open pull request a ferret holds, as the board links it. `base` is the branch it merges into, when the board knows. */
 export interface CiPull {
   readonly holder: string;
@@ -52,7 +63,7 @@ export interface CiWaitsPorts {
   /** The roster read afresh and proved COMPLETE; `undefined` when it is incomplete or cannot be read. */
   fresh(): Promise<readonly WardenSessionView[] | undefined>;
   /** The open pull requests on the board's cards; `undefined` when Pulls or Board is off or the board cannot be read. */
-  pulls(): Promise<readonly CiPull[] | undefined>;
+  pulls(): Promise<OpenPulls | undefined>;
   ciRuns(pull: CiPull, target: CiRunsTarget): Promise<CiRunsRead>;
   readonly lead: TellLead;
   /**
@@ -73,9 +84,22 @@ export interface CiWaitsPorts {
    * lead is told in the builder's place, so a builder that was typed and then stopped is not told about twice. Absent: no proof.
    */
   builderTold?(sessionId: string, sendId: string): Promise<boolean>;
+  /**
+   * Whether this LEAD's Mailbox may already hold the report of the episode (its own record, never Warden's row): anything but a proof
+   * that it never did. Asked of every lead above the builder, live or stopped, before the episode is told to anyone.
+   */
+  leadTold?(lead: string, sendId: string): Promise<boolean>;
+  /**
+   * The episode is over: the teller's rows of it are taken out. `false` when one is still being delivered or it could not be done:
+   * the episode is then kept and asked again at the next look. Never throws.
+   */
+  end(causeKey: string): Promise<boolean>;
   readonly memory: MachineMembersStore;
   readonly journal: { record(type: string, data: Readonly<Record<string, string | number | boolean>>): void };
 }
+
+/** More generations than a real line has: a loop in the records ends here. */
+const MAX_LINE = 16;
 
 /** The most pull requests one look reads: the checks of each are one read of GitHub. */
 export const CI_MAX_PULLS = 30;
@@ -108,8 +132,9 @@ export class WardenCiWaits {
       const fleet = await this.ports.fresh();
       if (fleet === undefined) return;
       const byId = new Map(fleet.map(session => [session.config.id, session]));
-      const pulls = await this.ports.pulls();
-      if (pulls === undefined) return;
+      const board = await this.ports.pulls();
+      if (board === undefined) return;
+      const { pulls } = board;
       // At the cap, the pull requests of ferrets that are working come first; those of stopped ones fill what is left.
       const mine = pulls.filter(pull => standing(byId.get(pull.holder)));
       const working = (pull: CiPull): boolean => {
@@ -125,6 +150,14 @@ export class WardenCiWaits {
       const read = new Set<string>();
       const unread = new Set<string>();
       const failing: Failing[] = [];
+      /** Room for one more open episode: past it a NEW notice is refused, said once a look, and nothing old is forgotten. */
+      let refused = false;
+      const room = (kind: string): boolean => {
+        if (told.size < MAX_TOLD) return true;
+        if (!refused) this.ports.journal.record('fleet.warden_ci_refused', { kind, open: told.size });
+        refused = true;
+        return false;
+      };
       const remember = async (key: string): Promise<void> => {
         told.add(key);
         memory = { ...memory, told: [...told] };
@@ -153,7 +186,7 @@ export class WardenCiWaits {
           live.add(conflict);
           // Told means DELIVERED: a report the teller dropped at drain leaves the episode untold, so the current conflict is told afresh.
           if (told.has(conflict) && (await this.ports.reopen(pull.holder, conflict))) await forget(conflict);
-          if (!told.has(conflict) && (!running || config.mayNudge)) {
+          if (!told.has(conflict) && (!running || config.mayNudge) && room('conflict')) {
             // Written down BEFORE a recipient is chosen or anything is sent: a restart that lost the memory after a send would
             // otherwise tell the OTHER recipient (the builder, then its lead once it stopped) of the same episode, and the
             // Mailbox's send ledger keeps one id per ferret, not per episode. If the write fails nothing is sent; an untold
@@ -166,19 +199,36 @@ export class WardenCiWaits {
           // GitHub has not said whether it conflicts (or this was not a pull request's answer): that never ends an episode.
           for (const key of told) if (key.startsWith(`conflict|${scope}|`)) live.add(key);
         }
-        // A pull request whose ferret has ended has no wait to name but the conflict: nobody is stuck on its checks.
-        if (!running) continue;
+        // A pull request whose ferret has ended has no wait to name but the conflict: nobody is stuck on its checks. A wait it was
+        // told stays open meanwhile (it is not over because its ferret stopped), so its word is not told again when it resumes.
+        if (!running) {
+          for (const key of told)
+            if (key.startsWith(`hung|${scope}|`) || key.startsWith(`queued|${scope}|`)) live.add(key);
+          continue;
+        }
         memory = { ...memory, history: recordSamples(memory.history, repoOf(pull), answer.checks) };
         failing.push({ pull, names: failedNames(answer.checks) });
         for (const wait of waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, memory.history)) {
           live.add(wait.key);
-          if (told.has(wait.key)) continue;
+          if (told.has(wait.key) || !room(wait.kind)) continue;
           if (await this.tellWait(pull, wait, byId)) await remember(wait.key);
         }
       }
-      await this.baseLook({ failing, byId, told, live, read, unread, remember });
-      // An episode that is over (or whose head moved on) is forgotten; one whose scope was not read this look is kept.
-      const kept = [...told].filter(key => live.has(key) || unread.has(scopeOf(key)) || !read.has(scopeOf(key)));
+      await this.baseLook({ failing, pulls, byId, told, live, read, unread, remember, room });
+      // An episode is forgotten only when it ENDED: its scope was read and it is no longer true, or its pull request left the board's
+      // open ones (merged, closed: only on a complete read of the board). One whose scope was not read this look is kept, and
+      // so is one whose rows the teller could not take out yet.
+      const open = new Set(pulls.map(each => `${repoOf(each)}#${each.number}`));
+      const over = (key: string): boolean => {
+        const scope = scopeOf(key);
+        if (live.has(key) || unread.has(scope)) return false;
+        return read.has(scope) || (board.complete && !scope.startsWith('base|') && !open.has(scope));
+      };
+      const kept: string[] = [];
+      for (const key of told) {
+        if (!over(key)) kept.push(key);
+        else if (!key.startsWith('queued|') && !(await this.ports.end(key).catch(() => false))) kept.push(key);
+      }
       memory = { ...memory, told: kept };
       await this.ports.memory.write(encodeCiMemory(memory));
     } catch (error) {
@@ -203,6 +253,11 @@ export class WardenCiWaits {
     const base = answer.pull?.base;
     if (running) {
       if (!mayNudge) return false;
+      // A lead may have been told this episode while the builder was stopped: a builder that resumed is not typed it again.
+      if (await this.leadsHold(pull.holder, ciSendId(key), byId)) {
+        this.ports.journal.record('fleet.warden_ci_unconfirmed', facts);
+        return true;
+      }
       const sent = await this.ports.builder(pull.holder, conflictNotice(pull.url), ciSendId(key));
       if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
       // `unsure`: it may still land and could not be taken back, so the episode stays written down and is never sent twice.
@@ -214,7 +269,10 @@ export class WardenCiWaits {
       return true;
     }
     // The builder may have been typed this very episode before it stopped: that is the notice, and the lead is not told it again.
-    if ((await this.ports.builderTold?.(pull.holder, ciSendId(key)).catch(() => true)) === true) {
+    if (
+      (await this.ports.builderTold?.(pull.holder, ciSendId(key)).catch(() => true)) === true ||
+      (await this.leadsHold(pull.holder, ciSendId(key), byId))
+    ) {
       this.ports.journal.record('fleet.warden_ci_unconfirmed', facts);
       return true;
     }
@@ -237,6 +295,21 @@ export class WardenCiWaits {
     if (outcome === 'unsent') return false;
     this.ports.journal.record('fleet.warden_ci_told', facts);
     return true;
+  }
+
+  /**
+   * Whether ANY lead above the holder (the next one to tell and every one above, live or stopped) may already hold the episode's
+   * report in its Mailbox: the one who was told is not always the one who would be told now. An answer that cannot be read counts as yes.
+   */
+  private async leadsHold(
+    holder: string,
+    sendId: string,
+    byId: ReadonlyMap<string, WardenSessionView>,
+  ): Promise<boolean> {
+    if (this.ports.leadTold === undefined) return false;
+    for (const lead of ancestorsOf(holder, byId))
+      if (await this.ports.leadTold(lead, sendId).catch(() => true)) return true;
+    return false;
   }
 
   /** Tell the lead of a hung check, or note a queued one. `true` once the episode is settled and may be written down. */
@@ -282,6 +355,8 @@ export class WardenCiWaits {
    */
   private async baseLook(look: {
     readonly failing: readonly Failing[];
+    readonly pulls: readonly CiPull[];
+    readonly room: (kind: string) => boolean;
     readonly byId: ReadonlyMap<string, WardenSessionView>;
     readonly told: ReadonlySet<string>;
     readonly live: Set<string>;
@@ -295,13 +370,19 @@ export class WardenCiWaits {
       const scope = `base|${repoOf(entry.pull)}|${entry.pull.base}`;
       groups.set(scope, [...(groups.get(scope) ?? []), entry]);
     }
-    for (const [scope, entries] of groups) {
+    // An open episode of a base none of the failing pull requests reads now is still read, through any pull request of its repository:
+    // it ends when that check is green on the base, not when the pull requests that failed on it went away.
+    const scopes = new Set([...groups.keys(), ...[...look.told].filter(key => key.startsWith('base|')).map(scopeOf)]);
+    for (const scope of scopes) {
+      const entries = groups.get(scope) ?? [];
       const candidates = widelyFailing(entries.map(entry => entry.names));
       const open = [...look.told].filter(key => key.startsWith(`${scope}|`));
-      const first = entries[0];
-      if (first?.pull.base === undefined || (candidates.length === 0 && open.length === 0)) continue;
+      const [, repo = '', ...branch] = scope.split('|');
+      const base = branch.join('|');
+      const reader = entries[0]?.pull ?? look.pulls.find(each => repoOf(each) === repo);
+      if (reader === undefined || (candidates.length === 0 && open.length === 0)) continue;
       const answer = await this.ports
-        .ciRuns(first.pull, { branch: first.pull.base })
+        .ciRuns(reader, { branch: base })
         .catch((): CiRunsRead => ({ kind: 'unknown', why: 'read failed' }));
       if (answer.kind !== 'read') {
         look.unread.add(scope);
@@ -318,10 +399,10 @@ export class WardenCiWaits {
       for (const check of candidates.filter(name => onBase.has(name))) {
         const key = `${scope}|${answer.sha}|${check}`;
         look.live.add(key);
-        if (look.told.has(key)) continue;
+        if (look.told.has(key) || !look.room('base_broken')) continue;
         const failed = answer.checks.find(each => each.name === check && each.status === 'failed');
         const since = failed?.end ?? failed?.start ?? failed?.createdAt ?? '';
-        if (await this.tellBase(first.pull, first.pull.base, check, since, answer.sha, key, entries, look.byId))
+        if (await this.tellBase(reader, base, check, since, answer.sha, key, entries, look.byId))
           await look.remember(key);
       }
     }
@@ -362,6 +443,19 @@ export class WardenCiWaits {
     this.ports.journal.record('fleet.warden_ci_told', { kind: 'base_broken', repo: repoOf(pull), check });
     return true;
   }
+}
+
+/** Every ferret above `holder` on its line, live or stopped, nearest first: all that an episode of it could ever have been told to. */
+function ancestorsOf(holder: string, byId: ReadonlyMap<string, WardenSessionView>): readonly string[] {
+  const line: string[] = [];
+  const seen = new Set<string>([holder]);
+  let current = byId.get(holder)?.config.parent;
+  while (current !== undefined && !seen.has(current) && line.length < MAX_LINE) {
+    line.push(current);
+    seen.add(current);
+    current = byId.get(current)?.config.parent;
+  }
+  return line;
 }
 
 /** The scope an episode key belongs to: `<repo>#<pr>` of a pull request's, `base|<repo>|<base>` of a base's. */

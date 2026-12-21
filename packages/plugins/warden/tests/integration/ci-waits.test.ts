@@ -6,6 +6,8 @@ import type { CiCheckTiming } from '@ferretry/plugin-pulls/contract';
 import { fakeCiRuns, type FakeCiAnswer } from '@ferretry/plugin-pulls/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
+import { StateMachineMembers } from '../../daemon/adapters/index.ts';
+import { CI_WAITS_REF } from '../../daemon/lib/ci-waits.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 import { PROJECT } from '../support/board.ts';
@@ -133,6 +135,7 @@ function world(options: Options) {
         : answer;
     },
   };
+  let open = [...(options.prs ?? [7])];
   const board = {
     cardsPage: async () => ({
       cards: [
@@ -141,7 +144,7 @@ function world(options: Options) {
           projectId: PROJECT,
           owner: 'boss',
           assignee: 'worker',
-          links: { prs: (options.prs ?? [7]).map(link), docs: [] },
+          links: { prs: open.map(link), docs: [] },
         },
       ],
       nextCursor: null,
@@ -178,6 +181,14 @@ function world(options: Options) {
     restart: () => {
       disarm?.();
       boot();
+    },
+    /** The pull requests the board's open cards link now (the others were merged or closed). */
+    setPrs: (next: readonly number[]) => {
+      open = [...next];
+    },
+    /** The Warden's CI memory is gone (a wiped state file): the Mailbox's own ledger is not. */
+    forgetCiMemory: async () => {
+      await new StateMachineMembers(fake.kernel.state, CI_WAITS_REF).write({});
     },
     /** The ferret holding the pull request stops. */
     stopWorker: () => ferrets.setState(ferretId('worker'), 'stopped'),
@@ -382,6 +393,44 @@ describe('a conflict that stops CI', () => {
 
     should(await mine(w, 'boss')).have.length(1);
     should(await mine(w, 'chief')).eql([]);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should not type a builder that resumed an episode its lead was told, when the Warden forgot it was told (r11)', async () => {
+    const w = world({ answers, ended: true });
+
+    await w.pass(3 * 60);
+    await w.forgetCiMemory();
+    w.resumeWorker();
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'boss')).have.length(1);
+    should(await mine(w, 'worker')).eql([]);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should not tell the next lead an episode the first lead was told, when the Warden forgot it was told (r11)', async () => {
+    const w = world({ answers, ended: true, chief: true });
+
+    await w.pass(3 * 60);
+    await w.forgetCiMemory();
+    w.stopBoss();
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'boss')).have.length(1);
+    should(await mine(w, 'chief')).eql([]);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should end the episode when the pull request leaves the board, and say nothing more of it', async () => {
+    const w = world({ answers, ended: true });
+
+    await w.pass(3 * 60);
+    w.setPrs([]);
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'boss')).have.length(1);
+    should(await mine(w, 'worker')).eql([]);
     should(await w.owner()).eql([]);
   });
 

@@ -106,6 +106,8 @@ function teller(
       await instance.tell({ sessionId: 'child', cause: HUNG, causeKey: 'hung|o/r#7|a|integration', ...request }),
     reconcile: async () => await instance.reconcile(),
     reopen: async (causeKey = 'hung|o/r#7|a|integration') => await instance.reopen('child', 'ci_wait', causeKey),
+    end: async (causeKey: string) => await instance.end('ci_wait', causeKey),
+    holds: async (lead: string, sendId: string) => await instance.holds(lead, sendId),
     seed: (memory: unknown) => {
       stored = memory;
     },
@@ -593,5 +595,92 @@ describe('an attempted send that Mailbox holds is told on every path (r10)', () 
     await never.reconcile();
     should(never.records()[0]).containDeep({ to: 'unsent', pending: true });
     should(never.notes).eql([]);
+  });
+});
+
+describe('a CI episode row lives as long as its episode (r11)', () => {
+  const DAY = 24 * 60 * 60_000;
+
+  it('should dedupe a told episode a day later, even once the lead that was told has stopped: the ancestor is not told it again', async () => {
+    const fleet = [view('child', 'boss'), view('boss', 'chief'), view('chief')];
+    const t = teller(fleet);
+    await t.tell();
+    await t.reconcile();
+
+    t.advance(DAY + 60_000);
+    fleet[1] = { ...fleet[1], state: { ...fleet[1]?.state, status: 'stopped' } } as WardenSessionView;
+    const again = await t.tell();
+    await t.reconcile();
+
+    should(again).equal('already');
+    should(t.nudges.map(sent => sent.lead)).eql(['boss']);
+    should(t.records()).have.length(1);
+  });
+
+  it('should still forget an ordinary receipt after a day', async () => {
+    const t = teller([view('child', 'boss'), view('boss')]);
+    await t.tell({ cause: { kind: 'finished', fact: 'its task is closed' }, causeKey: 'done' });
+    await t.reconcile();
+
+    t.advance(DAY + 60_000);
+    const again = await t.tell({ cause: { kind: 'finished', fact: 'its task is closed' }, causeKey: 'done' });
+
+    should(again).equal('pending');
+  });
+
+  it('should take the settled rows of an ended episode out, so it may be told again, and nothing else', async () => {
+    const t = teller([view('child', 'boss'), view('boss')]);
+    await t.tell();
+    await t.reconcile();
+    await t.tell({ causeKey: 'hung|o/r#8|a|integration' });
+    await t.reconcile();
+
+    const done = await t.end('hung|o/r#7|a|integration');
+    const next = await t.tell();
+    await t.reconcile();
+
+    should(done).be.true();
+    should(next).equal('pending');
+    should(t.nudges.map(sent => sent.sendId)).have.length(3);
+    should(t.records()).have.length(2);
+  });
+
+  it('should leave a row that is still being delivered, say so, and say yes when there was nothing to take out', async () => {
+    const t = teller([view('child', 'boss'), view('boss')]);
+    await t.tell();
+
+    should(await t.end('hung|o/r#7|a|integration')).be.false();
+    should(t.records()).have.length(1);
+    should(await t.end('hung|o/r#9|a|integration')).be.true();
+  });
+
+  it('should say no, and change nothing, when the memory cannot be read', async () => {
+    const t = teller([view('child', 'boss'), view('boss')]);
+    t.seed(
+      new Proxy(
+        {},
+        {
+          ownKeys: () => {
+            throw new Error('damaged');
+          },
+        },
+      ),
+    );
+
+    should(await t.end('hung|o/r#7|a|integration')).be.false();
+  });
+
+  it("should say whether Mailbox may hold a lead's report from Mailbox's own record, and unknown counts as held", async () => {
+    const never = teller([], false, 'none', 'never');
+    const received = teller([], false, 'none', 'received');
+    const unknown = teller([], false, 'none', 'unknown');
+    const throws = teller([], false, 'none', 'throws');
+    const absent = teller([], false, 'none', 'absent');
+
+    should(await never.holds('boss', 'id')).be.false();
+    should(await received.holds('boss', 'id')).be.true();
+    should(await unknown.holds('boss', 'id')).be.true();
+    should(await throws.holds('boss', 'id')).be.true();
+    should(await absent.holds('boss', 'id')).be.true();
   });
 });

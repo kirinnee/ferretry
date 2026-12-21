@@ -3,7 +3,7 @@ import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { conflictStands, failsOnBase } from './lib/ci-waits.ts';
-import type { CiPull, CiWaitsPorts } from './lib/ci-waits-service.ts';
+import type { CiPull, CiWaitsPorts, OpenPulls } from './lib/ci-waits-service.ts';
 import type { LeadStill } from './lib/lead-teller.ts';
 import { isTerminalStatus, type WardenSessionView } from './lib/types.ts';
 
@@ -13,9 +13,10 @@ const MAX_PAGES = 4;
 /**
  * The open pull requests the board's open cards link, each with the ferret that holds it (the card's assignee, else its owner).
  * A card of the Unfiled board has no project to read a repository through, and a pull request linked on two cards is one.
- * `undefined` when Board is off or a page cannot be read: nothing is judged on a half-read board.
+ * `undefined` when Board is off or a page cannot be read: nothing is judged on a half-read board. `complete` is false when the
+ * board had more pages than one look reads: a pull request missing from a part-read board is not thereby over.
  */
-export async function openPulls(board: BoardApi | undefined): Promise<readonly CiPull[] | undefined> {
+export async function openPulls(board: BoardApi | undefined): Promise<OpenPulls | undefined> {
   if (board === undefined) return undefined;
   try {
     const seen = new Set<string>();
@@ -43,10 +44,10 @@ export async function openPulls(board: BoardApi | undefined): Promise<readonly C
           });
         }
       }
-      if (answer.nextCursor === null) return pulls;
+      if (answer.nextCursor === null) return { pulls, complete: true };
       cursor = answer.nextCursor;
     }
-    return pulls;
+    return { pulls, complete: false };
   } catch {
     return undefined;
   }

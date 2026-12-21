@@ -74,7 +74,7 @@ describe('the open pull requests the board links', () => {
     const pulls = await openPulls(b.api);
 
     // Assert
-    should(pulls).eql([
+    should(pulls?.pulls).eql([
       {
         holder: 'builder',
         project: PROJECT,
@@ -109,7 +109,7 @@ describe('the open pull requests the board links', () => {
 
     const pulls = await openPulls(b.api);
 
-    should(pulls?.map(each => each.number)).eql([7]);
+    should(pulls?.pulls.map(each => each.number)).eql([7]);
   });
 
   it('should read the next page, but only so many of them', async () => {
@@ -118,7 +118,7 @@ describe('the open pull requests the board links', () => {
 
     const pulls = await openPulls(b.api);
 
-    should(pulls?.map(each => each.number)).eql([1, 2, 3, 4]);
+    should(pulls?.pulls.map(each => each.number)).eql([1, 2, 3, 4]);
     should(b.asked[1]).eql({ state: 'open', limit: 500, cursor: 'c1' });
   });
 

@@ -37,6 +37,9 @@ function register({
     // The ferret holding a conflicting pull request is typed to merge the base: never into a screen a person holds, never kept waiting.
     builder: builderSender(conversation, ladderHeld),
     builderTold: episodeTold(conversation),
+    // Every lead above the builder is asked of Mailbox itself before an episode is told to anyone.
+    leadTold: async (lead, sendId) => await late.leadTeller.holds(lead, sendId),
+    end: async causeKey => await late.leadTeller.end('ci_wait', causeKey),
     memory: new StateMachineMembers(kernel.state, CI_WAITS_REF),
     journal: { record: (type, data) => kernel.log.info(type, data) },
   });

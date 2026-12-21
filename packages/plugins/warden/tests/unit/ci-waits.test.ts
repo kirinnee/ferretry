@@ -240,7 +240,7 @@ describe('a check that fails widely', () => {
 });
 
 describe('the memory', () => {
-  it('should round-trip, drop what does not read, and keep only the newest told episodes', () => {
+  it('should round-trip, drop what does not read, and keep EVERY told episode: a count never evicts one', () => {
     // Arrange
     const told = Array.from({ length: MAX_TOLD + 2 }, (_, i) => `hung|o/r#${i}|${SHA}|x`);
     const stored = encodeCiMemory({ history: { 'h|o/r|x': samples(1, 2, 3) }, told });
@@ -259,8 +259,7 @@ describe('the memory', () => {
     should(back.history['h|o/r|bad']).eql([{ id: 'e', run: 3, queued: 4, ended: 5 }]);
     should(back.history).not.have.property('h|o/r|noRows');
     should(back.history['h|o/r|notStrings']).eql([]);
-    should(back.told).have.length(MAX_TOLD);
-    should(back.told[MAX_TOLD - 1]).equal(`hung|o/r#${MAX_TOLD + 1}|${SHA}|x`);
+    should(back.told).eql(told);
     should(decodeCiMemory({}).told).eql([]);
     should(decodeCiMemory({ told: [1 as unknown as string, 'k'] }).told).eql(['k']);
   });
