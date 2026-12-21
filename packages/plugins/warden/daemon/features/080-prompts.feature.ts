@@ -86,7 +86,7 @@ function register({
     conversation,
   );
   // A launch announced for a ferret ends every open refusal and grant of it: a launch handle can repeat across launches.
-  host.launchListeners?.push(ferret => overrules.dropFerret(ferret));
+  host.launchListeners?.push((ferret, left) => (left ? overrules.forget(ferret) : overrules.dropFerret(ferret)));
   const fingerprint = episodeFingerprint(kernel.state);
   const trashHints = new FyRmHints({
     folder: fyRmFolder(ferrets),
@@ -103,10 +103,11 @@ function register({
         read.launch !== undefined &&
         read.command !== undefined &&
         (await overrules.take(refusal, id, read.launch, read.command)),
-      remember: async (id, read, masked) => {
+      remember: async (id, read, masked, generation) => {
         if (read.launch !== undefined && read.command !== undefined)
-          await overrules.remember(id, read.launch, read.command, masked);
+          await overrules.remember(id, read.launch, read.command, masked, generation);
       },
+      generation: id => overrules.generation(id),
       pressed: async id => await overrules.pressed(id),
     },
     ...ferretCommandPrompt(ferrets, conversation),

@@ -6,6 +6,10 @@ import {
   type CommandOverrulePorts,
 } from '../../daemon/lib/command-overrules.ts';
 
+/** A prompt observed now: its launch count is read with it, as the prompt handler does. */
+const remember = (service: CommandOverrules, ferret: string, launch: string, text: string, masked = false) =>
+  service.remember(ferret, launch, text, masked, service.generation(ferret));
+
 const DAY = 86_400_000;
 function fixture() {
   let now = 1_800_000_000_000;
@@ -57,7 +61,7 @@ function fixture() {
     seed: (value: CommandRefusals) => {
       rows = value;
     },
-    remember: () => service.remember('ferret-1', 'launch-1', 'git push origin'),
+    remember: () => remember(service, 'ferret-1', 'launch-1', 'git push origin'),
   };
 }
 
@@ -87,7 +91,7 @@ test('allowing a refusal saves one permission before the masked ordinary-mailbox
   expect((await f.service.list())[0]?.state).toBe('allowed');
   expect((await f.service.list())[0]?.until).toBe(1_800_000_900_000);
   f.advance(60_000);
-  await f.service.allow(id);
+  await expect(f.service.allow(id)).rejects.toThrow('gone');
   expect((await f.service.list())[0]?.until).toBe(1_800_000_900_000);
 });
 
@@ -239,7 +243,7 @@ test('a failed permission write emits no note and a failed spend write emits no 
 
 test('a command whose text was masked is kept hidden, shown masked, and can never be allowed', async () => {
   const f = fixture();
-  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
+  const id = (await remember(f.service, 'ferret-1', 'launch-1', 'git push PRIVATE'))!;
   expect(f.rows()[id]!.state).toBe('masked');
   expect((await f.service.list())[0]).toMatchObject({ command: 'git push [masked]', state: 'masked' });
   await expect(f.service.allow(id)).rejects.toThrow('gone');
@@ -289,30 +293,22 @@ test('a grant whose deadline passes while its spend is written is spent but neve
   expect(f.rows()[id]?.state).toBe('used');
 });
 
-test('the route result is the Mailbox own: a note that failed keeps the grant and allowing again sends it under the same id', async () => {
+test('the Mailbox outcome is reported once: a note that failed keeps the grant to its end, and there is no second grant or resend', async () => {
   const f = fixture();
   const id = (await f.remember())!;
-  let fail = true;
   const sends: string[] = [];
-  const agains: boolean[] = [];
-  f.ports.tell = async (_ferret, text, refusal, again) => {
+  f.ports.tell = async (_ferret, text, refusal) => {
     sends.push(refusal);
-    agains.push(again);
     // An absolute expiry, only for this run, and a restart means ask again.
     if (!text.includes('before 2027-01-') || !text.includes('only for this run of you') || !text.includes('ask again'))
       throw new Error('note');
-    if (fail) return false;
-    return true;
+    return false;
   };
-  const before = f.writes.length;
-  expect(await f.service.allow(id)).toEqual({ told: false });
-  expect(f.writes.length).toBe(before + 1);
-  fail = false;
-  expect(await f.service.allow(id)).toEqual({ told: true });
-  expect(f.writes.length).toBe(before + 1);
-  expect(sends).toEqual([id, id]);
-  expect(agains).toEqual([false, true]);
-  expect(f.rows()[id]!.allowedAt).toBe(1_800_000_000_000);
+  const answer = await f.service.allow(id);
+  expect(answer).toEqual({ told: false, until: 1_800_000_900_000 });
+  expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
+  await expect(f.service.allow(id)).rejects.toThrow('gone');
+  expect(sends).toEqual([id]);
 });
 
 test('a spent allowance is marked pressed only once the Yes was typed', async () => {
@@ -331,7 +327,7 @@ test('a launch announced for a ferret ends its open refusals and grants at once,
   const open = (await f.remember())!;
   const granted = (await f.remember())!;
   await f.service.allow(granted);
-  const other = (await f.service.remember('ferret-2', 'launch-1', 'ls'))!;
+  const other = (await remember(f.service, 'ferret-2', 'launch-1', 'ls'))!;
   const writes = f.writes.length;
   f.service.dropFerret('ferret-1');
   expect(f.writes.length).toBe(writes);
@@ -359,20 +355,20 @@ test('a launch announced while the grant is being written leaves nothing granted
 for (const text of ['echo [redacted]', 'echo [redacted:TOKEN]', 'echo abc…[cut]', 'echo [secret:TOKEN]'])
   test(`a command holding the mask marker ${JSON.stringify(text)} is hidden and never offered, whatever the masker said`, async () => {
     const f = fixture();
-    const id = (await f.service.remember('ferret-1', 'launch-1', text))!;
+    const id = (await remember(f.service, 'ferret-1', 'launch-1', text))!;
     expect(f.rows()[id]!.state).toBe('masked');
     await expect(f.service.allow(id)).rejects.toThrow('gone');
   });
 
 test('a refusal whose pane held a marker is hidden too', async () => {
   const f = fixture();
-  const id = (await f.service.remember('ferret-1', 'launch-1', 'ls', true))!;
+  const id = (await remember(f.service, 'ferret-1', 'launch-1', 'ls', true))!;
   expect(f.rows()[id]!.state).toBe('masked');
 });
 
 test('receipts are bounded in bytes as well as in rows', async () => {
   const f = fixture();
-  expect(await f.service.remember('ferret-1', 'launch-1', 'x'.repeat(600 * 1024))).toBeUndefined();
+  expect(await remember(f.service, 'ferret-1', 'launch-1', 'x'.repeat(600 * 1024))).toBeUndefined();
   expect(f.rows()).toEqual({});
 });
 
@@ -382,7 +378,7 @@ test('a Mailbox that throws is told:false, never a thrown error and never a seco
   f.ports.tell = async () => {
     throw new Error('queue down');
   };
-  expect(await f.service.allow(id)).toEqual({ told: false });
+  expect(await f.service.allow(id)).toMatchObject({ told: false });
   expect((await f.service.list())[0]?.state).toBe('allowed');
 });
 
@@ -404,7 +400,7 @@ test('a launch announced while the refusal is being written leaves it shown and 
 test('every marker the Vault writes, from its own constants, hides a command', async () => {
   const f = fixture();
   for (const text of [`echo ${secretMask('TOKEN' as SecretName)}`, `echo ${MINTED_ECHO_MASK}`, 'echo abc…[cut]']) {
-    const id = (await f.service.remember('ferret-1', 'launch-1', text))!;
+    const id = (await remember(f.service, 'ferret-1', 'launch-1', text))!;
     expect(f.rows()[id]!.state).toBe('masked');
   }
 });
@@ -416,7 +412,7 @@ test('the secure-copy and every Vault marker hide a command and its pane', async
     'echo [hidden: part of a value typed here is on this line]',
     'echo [redacted:input !A7]',
   ]) {
-    const id = (await f.service.remember('ferret-1', 'launch-1', text))!;
+    const id = (await remember(f.service, 'ferret-1', 'launch-1', text))!;
     expect(f.rows()[id]!.state).toBe('masked');
   }
 });
@@ -435,4 +431,34 @@ test('the in-memory maps are pruned with the stored rows, and stay under the cap
     expect(open()).toBeLessThanOrEqual(2);
   }
   expect(Object.keys(f.rows()).length).toBeLessThanOrEqual(2);
+});
+
+test('a relaunch announced BEFORE the queued remember starts drops the refusal, and so does one during any step', async () => {
+  const f = fixture();
+  const observed = f.service.generation('ferret-1');
+  f.service.dropFerret('ferret-1');
+  expect(await f.service.remember('ferret-1', 'launch-1', 'git push origin', false, observed)).toBeUndefined();
+  expect(f.writes).toEqual([]);
+  for (const step of ['launch', 'digest', 'mask', 'read'] as const) {
+    const g = fixture();
+    const seen = g.service.generation('ferret-1');
+    const drop = () => g.service.dropFerret('ferret-1');
+    if (step === 'launch') g.ports.launch = async () => (drop(), 'launch-1');
+    if (step === 'digest') g.ports.digest = async command => (drop(), `digest:${command}`);
+    if (step === 'mask') g.ports.mask = async command => (drop(), command);
+    if (step === 'read') g.ports.store.read = async () => (drop(), {});
+    expect(await g.service.remember('ferret-1', 'launch-1', 'git push origin', false, seen)).toBeUndefined();
+    expect(g.writes).toEqual([]);
+  }
+});
+
+test('a ferret that left the live roster forgets its launch count, its refusals and its grants', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  await f.service.allow(id);
+  f.service.dropFerret('ferret-1');
+  expect(f.service.generation('ferret-1')).toBe(1);
+  f.service.forget('ferret-1');
+  expect(f.service.generation('ferret-1')).toBe(0);
+  expect((await f.service.list())[0]?.state).toBe('expired');
 });

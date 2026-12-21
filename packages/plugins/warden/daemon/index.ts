@@ -72,7 +72,7 @@ export default implementDaemon(manifest, {
       warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
     });
     const featureRoutes: Record<string, RouteHandler> = {};
-    const launchListeners: ((ferret: string) => void)[] = [];
+    const launchListeners: ((ferret: string, left: boolean) => void)[] = [];
     const subsystem = createWardenSubsystem({
       routes: featureRoutes,
       launchListeners,
@@ -141,8 +141,11 @@ export default implementDaemon(manifest, {
           // `stopped`): the quiet clock starts there.
           if (isLaunchChange(payload)) {
             subsystem.launched(payload.ferret);
-            for (const listener of launchListeners) listener(payload.ferret);
+            for (const listener of launchListeners) listener(payload.ferret, false);
           }
+          // Left the live roster: what is held for it, and its launch count, go.
+          if (payload.change === 'archived' || payload.change === 'removed')
+            for (const listener of launchListeners) listener(payload.ferret, true);
         },
         // A harness's own hook said so (docs/launch-settings.md): sweep now, not at the next minute.
         'ferret.signal': payload => subsystem.nudgeSweep(wardenSignalTrigger(payload.kind)),

@@ -154,7 +154,9 @@ export interface CommandPromptPorts {
   readonly overrule?: {
     matching(sessionId: string, read: CommandPromptRead): Promise<string | undefined>;
     take(id: string, sessionId: string, read: CommandPromptRead): Promise<boolean>;
-    remember(sessionId: string, read: CommandPromptRead, masked: boolean): Promise<void>;
+    remember(sessionId: string, read: CommandPromptRead, masked: boolean, generation: number): Promise<void>;
+    /** The ferret's launch count: read WITH the prompt's first observation and carried to {@link remember}. */
+    generation(sessionId: string): number;
     /** The Yes of a spent allowance was typed. */
     pressed(id: string): Promise<void>;
   };
@@ -479,6 +481,7 @@ export class WardenCommandPrompts {
     };
     // The owner's terminal (or one not known to be autonomous): a Yes on a safe command while idle, nothing else.
     const driven = isDriven(watched.mode);
+    const generation = this.ports.overrule?.generation(sessionId) ?? 0;
     const read = await this.ports.read(sessionId);
     // Not a shell prompt of this harness, or the record is of another prompt than the look saw: the notice's, or the next look's.
     if (read === undefined || read.tool !== shellToolOf(watched.harness)) {
@@ -566,6 +569,7 @@ export class WardenCommandPrompts {
       heldLooks,
       offerable,
       hidden,
+      generation,
     );
     // A person took the screen between the look and the key: what was told stays told.
     return driven && toldBefore && !answered.tell && answered.pressed === 0
@@ -620,6 +624,7 @@ export class WardenCommandPrompts {
     heldLooks: number,
     offerable: boolean,
     hidden: boolean,
+    generation: number,
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
     // A try that came to nothing (the prompt moved, a person may hold the pane) keeps the counts of the keys that did not land.
@@ -673,7 +678,7 @@ export class WardenCommandPrompts {
       this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
       if (offerable)
         await this.ports.overrule
-          ?.remember(sessionId, read, hidden)
+          ?.remember(sessionId, read, hidden, generation)
           .catch(() => this.ports.record('fleet.warden_overrule_unavailable', { sessionId }));
     }
     this.ports.acted(

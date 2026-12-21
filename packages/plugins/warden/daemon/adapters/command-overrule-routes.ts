@@ -26,9 +26,9 @@ export function commandOverruleRoutes(
     'POST /v1/warden/command-overrule': async call => {
       person(call);
       const { refusal } = await parseBody(call.request, CommandOverruleRequestSchema, { maxBytes: 256 });
-      let told: boolean;
+      let answer: { readonly told: boolean; readonly until: number };
       try {
-        told = (await service.allow(refusal)).told;
+        answer = await service.allow(refusal);
       } catch {
         throw new ApiError(
           409,
@@ -39,8 +39,12 @@ export function commandOverruleRoutes(
       return jsonResponse({
         refusal,
         state: 'allowed',
-        told,
-        ...(told ? {} : { message: 'Allowed; the ferret could not be told yet. Allow once again retries the note.' }),
+        told: answer.told,
+        ...(answer.told
+          ? {}
+          : {
+              message: `The ferret could not be told; the allowance still runs until ${new Date(answer.until).toISOString().slice(11, 16)} UTC.`,
+            }),
       });
     },
   };

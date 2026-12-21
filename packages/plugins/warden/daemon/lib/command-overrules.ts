@@ -29,11 +29,10 @@ export interface CommandOverrulePorts {
   digest(command: string): Promise<string>;
   mask(command: string): Promise<string>;
   /**
-   * Ordinary mailbox delivery under a stable send id (a busy turn keeps the note in its existing queue). `again`: the owner asked
-   * for the note once more, so a send the Mailbox definitely failed is retried by the Mailbox. Answers the Mailbox's own fate:
-   * `false` for a send that failed, timed out or could not be accounted for.
+   * Ordinary mailbox delivery under a stable send id (a busy turn keeps the note in its existing queue), asked ONCE. Answers the
+   * Mailbox's real outcome: `true` only for this send's own record, accepted or delivered and not withdrawn.
    */
-  tell(ferret: string, text: string, refusal: string, again: boolean): Promise<boolean>;
+  tell(ferret: string, text: string, refusal: string): Promise<boolean>;
 }
 
 const DAY = 24 * 60 * 60 * 1_000;
@@ -77,18 +76,30 @@ export class CommandOverrules {
     return undefined;
   }
 
-  private generation(ferret: string): number {
+  /** How many launches have been announced for a ferret: read when a prompt is first observed, handed back to {@link remember}. */
+  generation(ferret: string): number {
     return this.launches.get(ferret) ?? 0;
   }
 
   /** A refusal the owner may allow once; a masked one is kept with its reason and never offered. `undefined`: nothing kept. */
-  remember(ferret: string, launch: string, command: string, masked = false): Promise<string | undefined> {
+  /**
+   * `generation` is the ferret's launch count when the prompt was OBSERVED ({@link CommandOverrules.generation}): a launch announced
+   * since then, before this starts or at any step up to the write, drops the refusal.
+   */
+  remember(
+    ferret: string,
+    launch: string,
+    command: string,
+    masked: boolean,
+    generation: number,
+  ): Promise<string | undefined> {
     return this.queue.run(async () => {
-      const generation = this.generation(ferret);
-      if ((await this.ports.launch(ferret)) !== launch) return undefined;
+      const current = (): boolean => generation === this.generation(ferret);
+      if (!current() || (await this.ports.launch(ferret)) !== launch || !current()) return undefined;
       const digest = await this.ports.digest(command);
       const shown = await this.ports.mask(command);
       const rows = await this.ports.store.read();
+      if (!current()) return undefined;
       // History is bounded in rows and in bytes; an unavailable receipt offers no overrule, never an implicit permission.
       const retained: Record<string, CommandRefusal> = Object.fromEntries(
         Object.entries(rows).filter(([, row]) => this.ports.nowMs() - row.at < 2 * DAY),
@@ -104,13 +115,14 @@ export class CommandOverrules {
         at: this.ports.nowMs(),
         state: hidden ? 'masked' : 'refused',
       };
-      if (Object.keys(retained).length > MAX_ROWS || JSON.stringify(retained).length > MAX_BYTES) return undefined;
+      if (Object.keys(retained).length > MAX_ROWS || JSON.stringify(retained).length > MAX_BYTES || !current())
+        return undefined;
       await this.ports.store.write(retained);
       // What the rows no longer hold leaves memory with them.
       for (const map of [this.eligible, this.grants])
         for (const key of map.keys()) if (!(key in retained)) map.delete(key);
       // A launch announced while that write was pending leaves the refusal shown but never allowable.
-      if (!hidden && generation === this.generation(ferret))
+      if (!hidden && current())
         this.eligible.set(id, { ferret, launch, generation, until: this.ports.monotonicMs() + DAY });
       return id;
     });
@@ -142,35 +154,27 @@ export class CommandOverrules {
   }
 
   /**
-   * Grants once, then tells the ferret, and answers with the Mailbox's own result: a note that could not be sent leaves the grant
-   * in force, and allowing again sends the note again under the same send id, never a second grant.
+   * Grants once, then tells the ferret ONCE, and answers with the Mailbox's real outcome and the grant's end: a note that could not
+   * be sent leaves the grant running until then. Allowing a refusal again is refused: there is no second grant and no resend.
    */
-  allow(id: string): Promise<{ readonly told: boolean }> {
+  allow(id: string): Promise<{ readonly told: boolean; readonly until: number }> {
     return this.queue.run(async () => {
       const rows = await this.ports.store.read();
       const row = rows[id];
       if (row === undefined || (await this.ports.launch(row.ferret)) !== row.launch) throw new Error(REFUSED);
-      let until: number;
-      if (row.state === 'allowed') {
-        const grant = this.live(this.grants, id);
-        if (grant === undefined || grant.launch !== row.launch) throw new Error(REFUSED);
-        until = row.until ?? 0;
-      } else {
-        const entry = row.state === 'refused' ? this.live(this.eligible, id) : undefined;
-        if (entry === undefined || entry.launch !== row.launch) throw new Error(REFUSED);
-        const now = this.ports.nowMs();
-        until = now + ALLOWED_MS;
-        const granted = { ...row, state: 'allowed' as const, allowedAt: now, until };
-        await this.ports.store.write({ ...rows, [id]: granted });
-        // A launch announced during the write took the entry away: nothing is granted.
-        const kept = this.live(this.eligible, id);
-        if (kept === undefined) throw new Error(REFUSED);
-        this.eligible.delete(id);
-        this.grants.set(id, { ...kept, until: this.ports.monotonicMs() + ALLOWED_MS });
-      }
+      const entry = row.state === 'refused' ? this.live(this.eligible, id) : undefined;
+      if (entry === undefined || entry.launch !== row.launch) throw new Error(REFUSED);
+      const now = this.ports.nowMs();
+      const until = now + ALLOWED_MS;
+      await this.ports.store.write({ ...rows, [id]: { ...row, state: 'allowed' as const, allowedAt: now, until } });
+      // A launch announced during the write took the entry away: nothing is granted.
+      const kept = this.live(this.eligible, id);
+      if (kept === undefined) throw new Error(REFUSED);
+      this.eligible.delete(id);
+      this.grants.set(id, { ...kept, until: this.ports.monotonicMs() + ALLOWED_MS });
       const expiry = new Date(until).toISOString().slice(0, 16) + 'Z';
       const text = `The owner allowed this command once: ${row.masked}\nRun exactly this again, once, before ${expiry}. This holds only until then and only for this run of you; if you were restarted, ask again.`;
-      return { told: await this.ports.tell(row.ferret, text, id, row.state === 'allowed').catch(() => false) };
+      return { told: await this.ports.tell(row.ferret, text, id).catch(() => false), until };
     });
   }
 
@@ -232,5 +236,11 @@ export class CommandOverrules {
     this.launches.set(ferret, this.generation(ferret) + 1);
     for (const map of [this.eligible, this.grants])
       for (const [id, entry] of map) if (entry.ferret === ferret) map.delete(id);
+  }
+
+  /** A ferret left the live roster: what is held for it, and its launch count, go. */
+  forget(ferret: string): void {
+    this.dropFerret(ferret);
+    this.launches.delete(ferret);
   }
 }

@@ -1775,6 +1775,7 @@ describe('owner command permission bound to one live prompt', () => {
       {
         overrule: {
           pressed: async () => undefined,
+          generation: () => 0,
           matching: async () => 'receipt-1',
           take: async id => {
             taken.push(id);
@@ -1807,6 +1808,7 @@ describe('owner command permission bound to one live prompt', () => {
       {
         overrule: {
           pressed: async () => undefined,
+          generation: () => 0,
           matching: async () => (grant ? 'receipt-1' : undefined),
           take: async () => true,
           remember: async () => {},
@@ -1901,6 +1903,7 @@ describe('owner command permission bound to one live prompt', () => {
       {
         overrule: {
           pressed: async () => undefined,
+          generation: () => 0,
           matching: async () => 'receipt-1',
           take: async () => false,
           remember: async () => {},
@@ -1919,6 +1922,7 @@ describe('owner command permission bound to one live prompt', () => {
         screenState: async () => (held ? 'held' : 'idle'),
         overrule: {
           pressed: async () => undefined,
+          generation: () => 0,
           matching: async () => 'receipt-1',
           take: async () => {
             held = true;
@@ -1938,6 +1942,7 @@ describe('owner command permission bound to one live prompt', () => {
       {},
       {
         overrule: {
+          generation: () => 0,
           pressed: async id => {
             order.push(`pressed:${id}`);
           },
@@ -1972,6 +1977,27 @@ describe('owner command permission bound to one live prompt', () => {
       should(run.taken).eql(['receipt-1']);
     });
 
+  it('hands remember the launch count read WITH the first observation, not one read later', async () => {
+    let count = 7;
+    const seen: number[] = [];
+    const run = stand(
+      { command: 'rm -rf build', launch: 'launch-1', onRead: () => (count = 8) },
+      {
+        overrule: {
+          pressed: async () => undefined,
+          generation: () => count,
+          matching: async () => undefined,
+          take: async () => false,
+          remember: async (_id, _read, _masked, generation) => {
+            seen.push(generation);
+          },
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(seen).eql([7]);
+  });
+
   it('marks a refusal hidden when its pane or its command holds a mask marker, and offers a plain one', async () => {
     const remembered = async (over: Partial<Setup>): Promise<boolean[]> => {
       const masks: boolean[] = [];
@@ -1980,6 +2006,7 @@ describe('owner command permission bound to one live prompt', () => {
         {
           overrule: {
             pressed: async () => undefined,
+            generation: () => 0,
             matching: async () => undefined,
             take: async () => false,
             remember: async (_id, _read, masked) => {
@@ -2015,6 +2042,7 @@ describe('owner command permission bound to one live prompt', () => {
       {
         overrule: {
           pressed: async () => undefined,
+          generation: () => 0,
           matching: async () => 'receipt-1',
           take: async () => {
             order.push('take');
@@ -2044,6 +2072,7 @@ describe('owner command permission bound to one live prompt', () => {
         {
           overrule: {
             pressed: async () => undefined,
+            generation: () => 0,
             matching: async () => undefined,
             take: async () => false,
             remember: async (_id, read) => {
@@ -2077,6 +2106,7 @@ describe('owner command permission bound to one live prompt', () => {
       {
         overrule: {
           pressed: async () => undefined,
+          generation: () => 0,
           matching: async () => 'receipt-1',
           take: async () => {
             run.setup.paneCommand = 'rm -rf other';
@@ -2097,6 +2127,7 @@ describe('owner command permission bound to one live prompt', () => {
       {
         overrule: {
           pressed: async () => undefined,
+          generation: () => 0,
           matching: async () => undefined,
           take: async () => false,
           remember: async (_id, read) => {
@@ -2116,6 +2147,7 @@ describe('owner command permission bound to one live prompt', () => {
       {
         overrule: {
           pressed: async () => undefined,
+          generation: () => 0,
           matching: async () => {
             throw new Error('private-path');
           },

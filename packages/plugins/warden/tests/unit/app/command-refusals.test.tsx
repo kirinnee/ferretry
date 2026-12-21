@@ -37,7 +37,7 @@ test('Activity keeps the masked refusal and Allow once together, sends only its 
     await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Allow once').click());
     expect(calls).toEqual([refused.id]);
     expect(view.container.textContent).toContain('Allowed once');
-    expect(view.container.querySelector('button')?.textContent).toBe('Send the note again');
+    expect(view.container.querySelector('button')).toBeNull();
   } finally {
     await view.unmount();
   }
@@ -102,28 +102,26 @@ test('hidden text offers no act, a pressed Yes is told apart from a spent allowa
   }
 });
 
-test('when the Mailbox could not take the note the plain sentence is shown, and the note can be sent again', async () => {
-  const granted = { ...row('allowed'), until: 5 };
-  const calls: string[] = [];
+test('when the Mailbox could not take the note the plain sentence is shown and no resend is offered', async () => {
+  const refused = row();
+  let rows = [refused];
   const factory = (async () => ({
-    commandRefusals: async () => [granted],
+    commandRefusals: async () => rows,
     overruleCommand: async (id: string) => {
-      calls.push(id);
+      rows = rows.map(value => (value.id === id ? { ...value, state: 'allowed' as const } : value));
       return {
         refusal: id,
         state: 'allowed' as const,
         told: false,
-        message: 'Allowed; the ferret could not be told yet.',
+        message: 'The ferret could not be told; the allowance still runs until 10:15 UTC.',
       };
     },
   })) as unknown as WardenClientFactory;
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
-    await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Send again').click());
-    expect(calls).toEqual([granted.id]);
-    expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
-      'Allowed; the ferret could not be told yet.',
-    );
+    await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Allow once').click());
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('the allowance still runs until');
+    expect(view.container.querySelector('button')).toBeNull();
   } finally {
     await view.unmount();
   }
