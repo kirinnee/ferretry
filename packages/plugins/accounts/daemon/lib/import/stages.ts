@@ -12,6 +12,7 @@ import {
   IMPORT_TTL_MS,
   type ImportId,
   type ImportPreview,
+  ImportPreviewSchema,
   type ImportPreviewRow,
   type ImportResult,
   LOGIN_LABEL_MAX_LENGTH,
@@ -137,21 +138,36 @@ function knownFromDraft(draft: Pick<AccountDraft, 'accounts' | 'signIns'>): read
   }));
 }
 
-/** The account that already signs in at the row's host with its username (case aside), or nothing. */
+/**
+ * The account that already signs in at the row's host with its username (case aside), or nothing. When several match, the
+ * one with the lowest immutable key: the preview (label order) and the commit (storage order) list accounts differently,
+ * and both must name the same one.
+ */
 function duplicateOf(known: readonly Known[], row: ImportRow): Known | undefined {
   if (row.host === undefined) return undefined;
   const wanted = (row.username ?? '').toLowerCase();
-  return known.find(each => each.username === wanted && each.hosts.has(row.host as string));
+  return known
+    .filter(each => each.username === wanted && each.hosts.has(row.host as string))
+    .reduce<Known | undefined>(
+      (first, each) => (first === undefined || each.key < first.key ? each : first),
+      undefined,
+    );
 }
+
+/** What the store's one-line text cannot hold: control and format characters. */
+const UNREPRESENTABLE = /[\p{Cc}\p{Cf}]/u;
 
 function problemOf(row: ImportRow): ImportPreviewRow['problem'] {
   if (row.problem !== undefined) return row.problem;
   if (row.name === '') return 'name_missing';
   if (row.name.length > LOGIN_LABEL_MAX_LENGTH) return 'name_too_long';
+  // The store keeps one plain line: a joining or other hidden format character (a joined emoji) cannot be saved or shown.
+  if (UNREPRESENTABLE.test(row.name)) return 'name_unusable';
   if ((row.note?.length ?? 0) > 4_000) return 'note_too_long';
   if (row.totp !== undefined && !seedUsable(row)) return 'seed_unusable';
   if (row.password !== undefined && !LoginPasswordSchema.safeParse(row.password).success) return 'password_unusable';
   if ((row.username?.length ?? 0) > LOGIN_USERNAME_MAX_LENGTH) return 'username_too_long';
+  if (row.username !== undefined && UNREPRESENTABLE.test(row.username)) return 'username_unusable';
   return undefined;
 }
 
@@ -187,15 +203,31 @@ export class AccountImports {
       bytes: Buffer.from(text, 'utf8'),
       expiresAtMs: this.ports.clock.now() + IMPORT_TTL_MS,
     };
-    this.#held.set(held.id, held);
-    const expire = () => this.#drop(held);
+    let preview: ImportPreview;
     try {
-      this.#expiry.set(held.id, this.ports.schedule(expire, IMPORT_TTL_MS));
-      return await this.#preview(held, file);
+      preview = await this.#preview(held, file);
+      // Retained only if the answer the owner's list will carry can be sent: one unsendable row must never break the list of the other waiting imports.
+      if (!ImportPreviewSchema.safeParse(preview).success)
+        throw new ImportRefused(
+          400,
+          'malformed_import',
+          'This file has a login the preview cannot show. Fix or remove it in the export and try again.',
+        );
+    } catch (error) {
+      held.bytes.fill(0);
+      throw error;
+    }
+    this.#held.set(held.id, held);
+    try {
+      this.#expiry.set(
+        held.id,
+        this.ports.schedule(() => this.#drop(held), IMPORT_TTL_MS),
+      );
     } catch (error) {
       this.#drop(held);
       throw error;
     }
+    return preview;
   }
 
   async list(): Promise<readonly ImportPreview[]> {
@@ -371,9 +403,11 @@ export class AccountImports {
       const problem = problemOf(row);
       return {
         row: at,
-        name: oneLineOf(row.name, LOGIN_LABEL_MAX_LENGTH) || 'Untitled',
+        // Hidden format characters are left out of the DISPLAY of a name (the row is flagged), so the answer always passes its schema.
+        name: oneLineOf(row.name.replaceAll(/\p{Cf}/gu, ''), LOGIN_LABEL_MAX_LENGTH) || 'Untitled',
         ...(row.host === undefined ? {} : { host: row.host }),
-        ...(row.username === undefined ? {} : { username: oneLineOf(row.username, LOGIN_USERNAME_MAX_LENGTH) }),
+        // As supplied; only cut for display when it is too long (and flagged).
+        ...(row.username === undefined ? {} : { username: row.username.slice(0, LOGIN_USERNAME_MAX_LENGTH) }),
         hasPassword: row.password !== undefined,
         hasNote: row.note !== undefined,
         hasSeed: seedUsable(row),

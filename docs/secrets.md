@@ -1212,8 +1212,12 @@ on this machine, the owner picks which logins to keep, and a passkey saves them.
 out. **Not yet:** 1PUX and Bitwarden JSON, a passkey, a custom field, an attachment, a folder or a tag (each is dropped, not
 guessed at). KeePass 1.x CSV is not supported; export through KeePassXC instead. Broken quoting, duplicate or empty
 headers and rows with the wrong column count are refused before any mapping. Unusable code seeds, sites, passwords,
-missing or overlong names, overlong usernames and notes over 4,000 characters are flagged in the preview and cannot be
-selected. A private note is never silently cut. The browser checks the file size before reading; the CLI reads at most
+missing, overlong or hidden-character names (a joined emoji), overlong or hidden-character usernames and notes over 4,000
+characters are flagged in the preview and cannot be selected. A username is kept exactly as supplied (only the edge spaces
+the store trims go) and is never collapsed or changed; one the store cannot keep is flagged, not rewritten. A file is
+refused, holding nothing, if its preview could not be sent, so one bad import never hides the others. When two existing
+accounts share a site and username, the one with the lowest immutable key is the match, in the preview and the commit alike.
+A private note is never silently cut. The browser checks the file size before reading; the CLI reads at most
 2 MiB plus one byte, refusing an oversized export with the same sentence as the daemon.
 
 **What is kept.** Title → name; the url's host (never a path) → the one site the login signs in at (an exact-host match, the

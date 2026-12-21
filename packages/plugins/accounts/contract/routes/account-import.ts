@@ -48,8 +48,10 @@ export type ImportId = z.infer<typeof ImportIdSchema>;
 const ImportRowProblemSchema = z.enum([
   'password_unusable',
   'username_too_long',
+  'username_unusable',
   'name_missing',
   'name_too_long',
+  'name_unusable',
   'note_too_long',
   'seed_unusable',
   'site_unusable',

@@ -90,18 +90,19 @@ describe('the preview', () => {
     should(await imports.list()).eql([]);
   });
 
-  it('should drop the held bytes and cancel their expiry if the account listing fails during staging', async () => {
-    let cancelled = 0;
+  it('should retain nothing and schedule nothing if the account listing fails during staging', async () => {
+    let scheduled = 0;
     const { imports, directory } = world({
-      schedule: () => () => {
-        cancelled += 1;
+      schedule: () => {
+        scheduled += 1;
+        return () => {};
       },
     });
     directory.keyedList = async () => {
       throw new Error('the account directory is unavailable');
     };
     await should(imports.stage(FILE)).be.rejectedWith('the account directory is unavailable');
-    should(cancelled).equal(1);
+    should(scheduled).equal(0);
     should(await imports.list()).eql([]);
   });
   it('should flag every unusable field without showing its value or silently truncating a save', async () => {
@@ -136,11 +137,79 @@ describe('the preview', () => {
       should(wire).not.containEql(secret);
   });
 
-  it('should show a name or username with control characters as one clean line, never fail the preview', async () => {
+  it('should show a name with control characters as one clean line, and flag a username the store cannot keep', async () => {
     const { imports } = world();
     const odd = [HEADER, '"Bell\u0007 and\nbreak",odd.example,"us\u0000er",pw-odd-12345,,0,0,,'].join('\n');
     const preview = await imports.stage(odd);
-    should(preview.rows[0]).match({ name: 'Bell and break', username: 'us er' });
+    should(preview.rows[0]).match({ name: 'Bell and break', username: 'us\u0000er', problem: 'username_unusable' });
+  });
+
+  it('should keep a username exactly as supplied, interior spaces included, and tell two spellings apart', async () => {
+    const { imports, directory, index } = world();
+    await directory.putAccount('SINGLE', { label: 'Single', username: 'a b', password: 'pw-old-password' });
+    await directory.addSignIn('SINGLE', { place: { kind: 'site', domains: ['spaces.example'], match: [] } });
+    const preview = await imports.stage([HEADER, 'Spaces,spaces.example,"  a  b ",pw-spaces-1234,,0,0,,'].join('\n'));
+    should(preview.rows[0]?.username).equal('a  b');
+    should(preview.rows[0]?.problem).be.undefined();
+    should(preview.rows[0]?.duplicateOf).be.undefined();
+    const request = { items: [{ row: 0 }], seeds: false };
+    const { subject } = await imports.subjectOf(preview.id, request);
+    const result = await imports.commit(preview.id, request, proves(subject));
+    const handle = result.created[0]!;
+    should(index.accounts.accounts[handle]?.username).equal('a  b');
+  });
+
+  it('should flag a title with a joined emoji on its row, and still list every other waiting import', async () => {
+    const { imports } = world();
+    const first = await imports.stage(FILE);
+    const joined = await imports.stage(
+      [HEADER, '"Dev \u{1F469}\u200D\u{1F4BB}",joined.example,me,pw-joined-1234,,0,0,,'].join('\n'),
+    );
+    should(joined.rows[0]?.problem).equal('name_unusable');
+    should((await refusalOf(imports.commit(joined.id, { items: [{ row: 0 }], seeds: false }, () => true)))?.code).equal(
+      'invalid_import_selection',
+    );
+    should((await imports.list()).map(each => each.id)).eql([first.id, joined.id]);
+  });
+
+  it('should refuse, holding nothing, a file whose preview cannot be sent, so the other imports still list', async () => {
+    const { imports, directory } = world();
+    const first = await imports.stage(FILE);
+    const listing = await directory.keyedList();
+    const original = directory.keyedList.bind(directory);
+    directory.keyedList = async () =>
+      ({
+        ...listing,
+        accounts: [{ id: 'not a handle', label: 'X', username: 'octo' }],
+        signIns: [{ account: 'not a handle', place: { kind: 'site', domains: ['github.com'] } }],
+        keys: new Map([['not a handle', 'LAAAAAAAAAAAAAAAAAAAAAAAA']]),
+      }) as never;
+    const refusal = await refusalOf(imports.stage(FILE));
+    directory.keyedList = original;
+    should(refusal?.code).equal('malformed_import');
+    should((await imports.list()).map(each => each.id)).eql([first.id]);
+  });
+
+  it('should name the same existing account in the preview and the commit when two share a site and username', async () => {
+    const { imports, directory, index } = world();
+    // Storage order is A then B; label order is B ("Alpha") then A ("Zeta"): the two orders used to disagree.
+    await directory.putAccount('ZETA', { label: 'Zeta', username: 'octo', password: 'pw-old-password' });
+    await directory.addSignIn('ZETA', { place: { kind: 'site', domains: ['github.com'], match: [] } });
+    await directory.putAccount('ALPHA', { label: 'Alpha', username: 'octo', password: 'pw-old-password-2' });
+    await directory.addSignIn('ALPHA', { place: { kind: 'site', domains: ['github.com'], match: [] } });
+    const keyZeta = index.accounts.accounts.ZETA!.key;
+    const keyAlpha = index.accounts.accounts.ALPHA!.key;
+    should(keyZeta < keyAlpha).be.true();
+    const preview = await imports.stage(FILE);
+    should(preview.rows[0]).match({ duplicateOf: 'ZETA', duplicateKey: keyZeta });
+    // The old (label-first) pick is refused as stale, and a refresh does not offer it again.
+    const wrong = { items: [{ row: 0, replacePassword: true, duplicateKey: keyAlpha }], seeds: false };
+    should((await refusalOf(imports.subjectOf(preview.id, wrong)))?.code).equal('stale_import_preview');
+    should((await imports.view(preview.id)).rows[0]?.duplicateKey).equal(keyZeta);
+    const right = { items: [{ row: 0, replacePassword: true, duplicateKey: keyZeta }], seeds: false };
+    const { subject } = await imports.subjectOf(preview.id, right);
+    const result = await imports.commit(preview.id, right, proves(subject));
+    should(result.replaced).eql(['ZETA']);
   });
 
   it('should flag a login that already exists at the same host with the same username', async () => {
@@ -234,7 +303,7 @@ describe('the commit', () => {
   });
 
   it('should reject a reviewed replacement when the handle now names a different immutable account', async () => {
-    const { imports, directory, index } = world();
+    const { imports, directory, index, vault } = world();
     await directory.putAccount('GITHUB', { label: 'GitHub', username: 'octo', password: 'pw-old-password' });
     await directory.addSignIn('GITHUB', { place: { kind: 'site', domains: ['github.com'], match: [] } });
     const preview = await imports.stage(FILE);

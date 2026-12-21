@@ -69,8 +69,12 @@ export const summaryWords = (accounts: number, seeds: number): string => importS
 export const PROBLEM_WORDS: Readonly<Record<ImportRowProblem, string>> = {
   password_unusable: 'Its password is too short to save here.',
   username_too_long: 'Its username is too long to save here.',
+  username_unusable:
+    'Its username has a line break or hidden character this store cannot keep. Fix it in the export and try again.',
   name_missing: 'It has no name.',
   name_too_long: 'Its name is too long to save here. Shorten it in the export and try again.',
+  name_unusable:
+    'Its name has a hidden or joining character (such as an emoji joiner) this store cannot keep. Fix it in the export and try again.',
   note_too_long:
     'Its private note is over 4,000 characters. Shorten it in the export and try again; it will never be cut.',
   seed_unusable: 'Its code seed cannot be imported. Fix or remove that field in the export and try again.',
