@@ -96,9 +96,9 @@ export function observationKeyOf(
           provenance.digest,
         ]
       : [
-          'registry',
+          provenance.source,
           provenance.publisher,
-          provenance.registryId,
+          provenance.source === 'registry' ? provenance.registryId : provenance.linkId,
           provenance.itemId,
           provenance.kind,
           provenance.name,
