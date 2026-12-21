@@ -70,6 +70,8 @@ export interface ToolCommand {
   readonly quiet?: boolean;
   /** A renewal read must still name the selected revision and its rule; argv must be that revision's time-left command. */
   readonly renewal?: {
+    /** Absolute clock milliseconds: preparation and the child must fit before this renewal read ends. */
+    readonly deadlineMs?: number;
     readonly packageRevision?: string;
     readonly expiry: ExpiryRule;
     readonly selfMaintaining: boolean;

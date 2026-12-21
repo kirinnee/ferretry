@@ -299,7 +299,7 @@ describe('a time-left command, through the Registry’s shared runner', () => {
         argv: ['aws-time-left', '--seconds'],
         timeoutMs: TIME_LEFT_RUN_MS,
         quiet: true,
-        renewal: { expiry: { every: '12h' }, selfMaintaining: false },
+        renewal: { expiry: { every: '12h' }, selfMaintaining: false, deadlineMs: START_MS + TIME_LEFT_RUN_MS },
       },
     ]);
     should(Object.hasOwn(h.runs[0] as object, 'ferret')).be.false();
@@ -529,6 +529,7 @@ describe('a pass that cannot finish', () => {
     }
     should(h.runs).have.length(3);
     should(h.runs[2]?.timeoutMs).equal(2 * SEC);
+    should(h.runs[2]?.renewal?.deadlineMs).equal(START_MS + TOOLS_BUDGET_MS);
     await h.clock.advance(2 * SEC);
     await tick();
     should(finished).be.true();
