@@ -164,6 +164,7 @@
         "packages/app/tests/integration/p",
         "packages/plugins/updates/",
         "packages/plugins/browsers/",
+        "packages/app/tests/integration/killed",
         "packages/app/tests/integration/m",
         "packages/core/mailbox/",
         "packages/plugins/opencode/"

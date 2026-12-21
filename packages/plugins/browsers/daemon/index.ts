@@ -74,6 +74,8 @@ import type { StartWorker } from './worker/client.ts';
 import { NodeSessionBrowserLauncher, signInRefusal, type MachineState } from './worker/launcher.ts';
 import { engineFor } from './worker/engine.ts';
 import { workerCommand } from './worker/program.ts';
+import { tiedSpawn } from './worker/tied-command.ts';
+import { keepsNoPages } from './pages/ended.ts';
 
 /** Whether `browsers.yaml` holds this identity among its OWN entries: a name every object inherits (`constructor`, `toString`) is none. */
 function isConfiguredIdentity(config: BrowsersConfig | undefined, identity: string): boolean {
@@ -131,9 +133,11 @@ export function buildBrowsers(
   const config = (): BrowsersConfig | undefined =>
     kernel.config.file(manifest.data.config[0] as ConfigFileDef<BrowsersConfig>);
   const which = (name: string) => () => host.which(name);
+  // Every long-lived child (Chrome, the private display, the VNC, the worker) ends with this daemon, however it dies.
+  const spawn = tiedSpawn(kernel.spawn);
   // The sign-in window's and the private display's processes and time: kernel.spawn and the kernel clock.
   const processes = {
-    spawn: kernel.spawn,
+    spawn,
     clock: kernel.clock,
     platform: host.platform,
     environment: host.environment,
@@ -158,7 +162,7 @@ export function buildBrowsers(
   const command = workerCommand(host.workerProgram(), host.which('node'));
   const startWorker: StartWorker = (args, env) => {
     if ('refused' in command) throw new Error(command.refused);
-    return kernel.spawn.start(command.program, [...command.args, ...args], { env });
+    return spawn.start(command.program, [...command.args, ...args], { env });
   };
   // Who holds a loopback port, proved from the kernel's `/proc` reads (`kernel.hostFacts`).
   // Only closures over the five reads the prover makes, so the object it holds cannot be cast back to the whole port.
@@ -194,7 +198,7 @@ export function buildBrowsers(
     new NodeSessionBrowserLauncher(
       profile,
       startWorker,
-      { clock: kernel.clock, spawn: kernel.spawn, fetch: kernel.fetch, host },
+      { clock: kernel.clock, spawn, fetch: kernel.fetch, host },
       host.environment,
       undefined,
       {
@@ -279,7 +283,13 @@ export function buildBrowsers(
         const change = PAGE_CHANGES[type];
         const page = (data as { readonly id?: unknown }).id;
         // A person taking a page over withdraws every ferret's permission to watch it, before anything else happens.
-        if (type === 'surface.takeover' && typeof page === 'string') viewerScope.revoke(sessionId, page);
+        if (type === 'surface.takeover' && typeof page === 'string') {
+          viewerScope.revoke(sessionId, page);
+        }
+        // Only a person takes a page over or gives one to a ferret: they use this browser, for good. Handing the page back must
+        // not re-arm a close.
+        if ((type === 'surface.takeover' || type === 'surface.handed') && typeof page === 'string')
+          pages.personActedOn(sessionId, page);
         if (change !== undefined && typeof page === 'string')
           kernel.events.publish(PageChanged, { ferret: sessionId, page, change });
       },
@@ -301,7 +311,11 @@ export function buildBrowsers(
             const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
             return ferret === undefined
               ? undefined
-              : { name: ferret.name, ...(ferret.secureBrowser === true ? { secureBrowser: true } : {}) };
+              : {
+                  name: ferret.name,
+                  ...(ferret.secureBrowser === true ? { secureBrowser: true } : {}),
+                  ...(ferret.state === 'stopped' ? { ended: true } : {}),
+                };
           },
         },
         launcher,
@@ -316,6 +330,8 @@ export function buildBrowsers(
         closedPages,
         identity,
         quota,
+        // The hold journal of the ferret that owns a page, asked before the idle clock closes a browser.
+        async (owner, pageId) => (await control.takeoverOf(owner, { surface: 'browser', id: pageId })) !== undefined,
       ),
     maxRunning: () => config()?.maxRunning ?? DEFAULT_MAX_RUNNING_IDENTITIES,
     configured: identity => isConfiguredIdentity(config(), identity),
@@ -447,7 +463,8 @@ export function buildBrowsers(
   });
   const machineWindow: MachineWindowPorts = {
     allowed: async ferret => (await policy.allows(ferret, 'browser')) === true,
-    // The ferret's session, the profile's identity, opened `local`: not the ferret's page, so it never lists or drives it.
+    // The ferret's session, the profile's identity, opened `local`: not the ferret's page, so it never lists or drives it. The
+    // label is all it is: no person opened it, so it does not say `person`, and its browser is reclaimed like any other.
     open: async ({ ferret, identity, url }) => {
       const page = await pages.openPage(ferret, MACHINE_WINDOW, { url, openedBy: { by: 'local' }, identity });
       return { id: page.id, lifetime: pages.pageLifetime?.(page.id) };
@@ -525,6 +542,15 @@ export function buildBrowsers(
         reason: error instanceof Error ? error.message : 'unknown',
       }),
   });
+
+  // A Chrome the last daemon left behind is ended now, not when somebody next opens that identity.
+  if (seams.launcher === undefined)
+    void profile.clearDeadOwners().then(
+      left => {
+        for (const reason of left) kernel.log.warn('a browser left by an earlier daemon was not cleared', { reason });
+      },
+      () => kernel.log.warn('the browsers left by an earlier daemon could not be read'),
+    );
 
   // An identity that leaves its worker (its machine or proxy changed, or it was removed) has its browser closed there, so its
   // proxy sign-in does not stay in that worker's memory until the idle clock.
@@ -620,6 +646,16 @@ export function buildBrowsers(
       'input.targets:page': target.adapter,
       'reference.catalog:%browser': new BrowsersReferenceMenu(pages, kernel.redaction),
       // What a launch says about stealth: FY_BROWSER_STEALTH is 1 only while the machine switch is on in effect.
+      'ferret.changed': async payload => {
+        // A ferret's end closes no page, and its whole browser only when the close gate finds it nobody else's.
+        if (keepsNoPages(payload))
+          await pages.endSession(payload.ferret, {
+            // Asked of the journal of takeovers, not of the page list: an ended ferret's record may already be gone.
+            // Every page in the browser is asked, of the journal of the ferret that owns it (live or ended).
+            held: async (pageId, owner) =>
+              (await control.takeoverOf(owner ?? payload.ferret, { surface: 'browser', id: pageId })) !== undefined,
+          });
+      },
       'launch.parts': () => [{ id: 'browsers', item: browserLaunchPart(config) }],
     },
   };

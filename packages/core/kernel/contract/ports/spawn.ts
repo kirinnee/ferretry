@@ -71,7 +71,22 @@ export interface SpawnOptions {
    * which no longer signals it; and a descendant that calls setsid() itself leaves the group and escapes the group kill.
    */
   readonly ownGroup?: true;
+  /**
+   * `start` only: the child cannot outlive this daemon. The kernel checks `program` against the plugin's own
+   * `permissions.spawn` as for any start, starts it exactly as it would untied (its arguments, environment, stdio and
+   * `extraPipes`), and runs a watcher of its own BESIDE it (`host/tied-start.ts`) that ends it (SIGTERM,
+   * {@link TIED_GRACE_SECONDS} seconds, SIGKILL) once the daemon is no longer its parent. The watcher takes nothing from
+   * the child's options: its environment, shell and helpers are the kernel's, and a host without them refuses the start.
+   * It needs no manifest entry beyond the program itself. Refused with `run`/`runBytes` and with `detached`.
+   */
+  readonly tied?: true;
 }
+
+/**
+ * Seconds a tied child is given between SIGTERM and SIGKILL. A tied program that supervises another must finish its own
+ * escalation inside this, or the watcher's SIGKILL of the supervisor would end it before it ended what it supervises.
+ */
+export const TIED_GRACE_SECONDS = 8;
 
 /**
  * What `run` answers. A child that ended by a SIGNAL (its `timeout` ran out, its abort `signal` fired, or something

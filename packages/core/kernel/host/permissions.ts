@@ -13,6 +13,7 @@ import type { PinRegistry } from './pins.ts';
 import { type DetachedCall, detachedAsked, detachedNotOffered, detachedRefusal, plainEnvironment } from './detached.ts';
 import { PLUGIN_CHILD_FLAG } from './plugin-child.ts';
 import { gitCommandIndex, gitReadPathsAllow } from './git-read-paths.ts';
+import { tiedAsked } from './tied-start.ts';
 
 export { hostAllowed, WILDCARD };
 
@@ -345,9 +346,15 @@ export function restrictSpawn(
     program: string,
     args: readonly string[],
     options: O,
+    allowTied = false,
   ): PinnedSpawn<O> => {
     // A detached start is offered only by `allowDetachedSpawn` around this port; through this one it is refused.
     if (detachedAsked(options)) throw new PermissionError(detachedNotOffered(plugin, program));
+    // A tied start is a long-lived child: only `start` offers it (the requested program is judged below, like any other).
+    if (tiedAsked(options) && !allowTied)
+      throw new PermissionError(
+        `${plugin} may not run ${programName(program)} tied to the daemon: only a start can be.`,
+      );
     if (!spawnPermitted(declared, items, program, resolve, args))
       throw new PermissionError(`${plugin} may not run ${programName(program)}: its manifest does not declare it.`);
     return pinnedSpawn(plugin, program, args, options, pins, readOnlySpawn);
@@ -373,9 +380,11 @@ export function restrictSpawn(
     },
     start: (program, args, options) => {
       const argv = Object.freeze([...args]);
-      const { options: forwarded, readGit } = check(program, argv, options);
+      const { options: forwarded, readGit } = check(program, argv, options, true);
       // The driver preflight is asynchronous and a start cannot wait for it: a read pin starts no Git child this way.
       if (readGit) throw new PermissionError(`${plugin} may not start a long-lived git on a read-only pinned root.`);
+      // `tied` goes on to the adapter with the program it was judged for: the adapter starts that program itself and
+      // runs the kernel's watcher beside it, which the manifest never names and the plugin cannot give anything to.
       return base.start(program, argv, forwarded);
     },
   };
@@ -419,6 +428,10 @@ export function allowDetachedSpawn(
     },
     start: (program, args, options) => {
       if (!detachedAsked(options)) return restricted.start(program, args, options);
+      if (tiedAsked(options))
+        throw new PermissionError(
+          `${plugin} may not start ${programName(program)} both detached and tied to the daemon.`,
+        );
       const argv = Object.freeze([...args]);
       judge('start', program, argv, options);
       const handle = base.start(program, argv, options);

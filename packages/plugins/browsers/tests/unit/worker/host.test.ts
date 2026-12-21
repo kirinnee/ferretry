@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type HostChild, type HostPorts, startHost } from '../../../daemon/worker/host.ts';
+import { readWorkerMemory } from '../../../daemon/worker/memory.ts';
 import { REMOTE_BROWSER_LAUNCH_VERSION, type RemoteBrowserLaunch } from '../../../contract/index.ts';
 
 /** A child the test drives: what it was sent, the signals it got, what it says, and when it exits. */
@@ -130,6 +131,7 @@ describe('the browser host on a worker machine', () => {
     expect(w.passed).toEqual(['{"type":"ready"}\n']);
     host?.toWorker('{"id":1,"method":"location"}\n');
     expect(worker?.written).toEqual(['{"id":1,"method":"location"}\n']);
+    host?.toWorker('{"id":2,"method":"close"}\n');
     worker?.exit(0);
     expect(await host?.ended).toBe(0);
   });
@@ -151,7 +153,7 @@ describe('the browser host on a worker machine', () => {
     const everything = JSON.stringify([w.started, w.workers.map(worker => [worker.args, worker.env])]);
     expect(everything).not.toContain('hunter2');
     expect(everything).not.toContain('alice');
-    w.workers[0]?.child.exit(0);
+    host?.stop();
     await host?.ended;
   });
 
@@ -174,7 +176,7 @@ describe('the browser host on a worker machine', () => {
     expect(shown.started[0]?.env.LANGUAGE).toBe('de_DE');
     expect(shown.workers[0]?.env.FY_BROWSER_WORKER_STEALTH).toBe('1');
     expect(shown.workers[0]?.env.FY_BROWSER_PAGE_PREFIX).toBe('work-');
-    shown.workers[0]?.child.exit(0);
+    running?.stop();
     await running?.ended;
   });
 
@@ -216,11 +218,81 @@ describe('the browser host on a worker machine', () => {
     expect(w.workers).toEqual([]);
   });
 
-  test('the worker ending reaps Chrome with SIGTERM and frees the profile only after; a Chrome that ignores it is killed', async () => {
-    const w = world({ chromeIgnoresTerm: true });
+  test('a worker that dies leaves Chrome running and tells the daemon, which can have another one over the same Chrome', async () => {
+    const w = world();
+    const host = await startHost(w.ports, go({ pagePrefix: 'work-' }));
+    let over = false;
+    void host?.ended.then(() => (over = true));
+    w.workers[0]?.child.say('{"half":');
+    w.workers[0]?.child.exit(3);
+    await Bun.sleep(1);
+
+    expect(w.said).toEqual([{ type: 'worker-lost' }]);
+    expect(w.passed).toEqual(['{"half":', '\n']);
+    expect(w.chrome.signals).toEqual([]);
+    expect(over).toBe(false);
+
+    // A request with nobody to take it is dropped, not a crash.
+    host?.toWorker('{"id":3,"method":"location"}\n');
+    const memory = { pages: { T1: 'work-pg-1' }, serial: 1_001, secrets: false };
+    host?.toWorker(`${JSON.stringify({ id: 0, method: 'reattach', params: { memory } })}\n`);
+    await Bun.sleep(1);
+
+    expect(w.workers).toHaveLength(2);
+    expect(w.workers[1]?.args).toEqual(w.workers[0]?.args ?? []);
+    expect(w.workers[1]?.env).toEqual({
+      ...w.workers[0]?.env,
+      FY_BROWSER_WORKER_MEMORY: JSON.stringify(memory),
+    });
+    expect(w.workers[1]?.child.written).toEqual([]);
+    expect(w.started).toHaveLength(1);
+    host?.stop();
+    await host?.ended;
+  });
+
+  test('a worker still running is ended before another starts, and one handed a memory it cannot read refuses to start', async () => {
+    const w = world();
+    const host = await startHost(w.ports, go());
+    host?.toWorker('{"id":0,"method":"reattach","params":{"memory":"nonsense"}}\n');
+    await Bun.sleep(1);
+
+    expect(w.workers[0]?.child.signals).toEqual(['SIGKILL']);
+    expect(w.said).toEqual([]);
+    // It is told that there was one before it, so it can neither number its pages from the start nor show what that one hid.
+    const handed = w.workers[1]?.env.FY_BROWSER_WORKER_MEMORY;
+    expect(handed).toBeDefined();
+    expect(() => readWorkerMemory(handed)).toThrow('could not be read');
+    host?.stop();
+    await host?.ended;
+  });
+
+  test('typed text that only looks like a control line goes to the worker', async () => {
+    const w = world();
+    const host = await startHost(w.ports, go());
+    const typed = `${JSON.stringify({ id: 1, method: 'type', params: { text: 'x', method: 'close' } })}\n`;
+    host?.toWorker(typed);
+    expect(w.workers[0]?.child.written).toEqual([typed]);
+    host?.stop();
+    await host?.ended;
+  });
+
+  test.each(['close', 'stop'] as const)('the daemon’s %s ends a browser whose worker has died', async how => {
+    const w = world();
     const host = await startHost(w.ports, go());
     w.workers[0]?.child.exit(3);
-    expect(await host?.ended).toBe(3);
+    await Bun.sleep(1);
+    if (how === 'stop') host?.stop();
+    else host?.toWorker('{"id":9,"method":"close","params":{}}\n');
+    expect(await host?.ended).toBe(0);
+    expect(w.chrome.signals).toEqual(['SIGTERM']);
+    expect(w.released).toEqual(['/state/browsers/work']);
+  });
+
+  test('the daemon’s stop reaps Chrome with SIGTERM and frees the profile only after; a Chrome that ignores it is killed', async () => {
+    const w = world({ chromeIgnoresTerm: true });
+    const host = await startHost(w.ports, go());
+    host?.stop();
+    expect(await host?.ended).toBe(0);
     expect(w.chrome.signals).toEqual(['SIGTERM', 'SIGKILL']);
     expect(w.released).toEqual(['/state/browsers/work']);
   });
@@ -237,7 +309,7 @@ describe('the browser host on a worker machine', () => {
       },
     };
     const host = await startHost(w.ports, go());
-    w.workers[0]?.child.exit(0);
+    host?.stop();
     await host?.ended;
     expect(stubborn.signals).toEqual(['SIGTERM', 'SIGKILL']);
     expect(w.released).toEqual([]);

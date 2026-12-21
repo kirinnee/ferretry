@@ -132,6 +132,83 @@ describe('BrowserProfileStore orphaned Chrome', () => {
     should(alive(orphan)).be.true();
   });
 
+  it('should stop it at boot, before anybody opens the identity, and free the lease', async () => {
+    let running = true;
+    const at: { profile?: string } = {};
+    const table = simulatedTable(
+      () =>
+        running && at.profile !== undefined
+          ? { startedAt: 'boot:100', args: ['chrome', `--user-data-dir=${at.profile}`] }
+          : undefined,
+      () => {
+        running = false;
+      },
+    );
+    const subject = await store(table.orphans);
+    should(await subject.clearDeadOwners()).deepEqual([]);
+    at.profile = subject.paths('agent').profile;
+    await leftBehindByFerretry(subject, idleProcess('--anything'));
+
+    should(await subject.clearDeadOwners()).deepEqual([]);
+
+    should(table.signals).deepEqual(['SIGTERM']);
+    should(await Bun.file(subject.paths('agent').leaseFile).exists()).be.false();
+  });
+
+  it('should leave a live daemon’s browser alone at boot, and say why for one it cannot prove is ours', async () => {
+    const table = simulatedTable(() => ({ startedAt: 'boot:1', args: [] }));
+    const subject = await store(table.orphans);
+    const held = await subject.acquire('work', { sessionId: 'live' });
+    await held.updateChromePid(process.pid);
+    const unproven = idleProcess();
+    await leftBehind(subject, unproven);
+
+    should(await subject.clearDeadOwners()).deepEqual([
+      `browser profile "agent" has a live orphaned Chrome pid ${unproven}`,
+    ]);
+
+    should(table.signals).deepEqual([]);
+    should(await Bun.file(subject.paths('work').leaseFile).exists()).be.true();
+  });
+
+  it('should apply the profile directory fence at boot: a symlinked browser folder is never read, guarded or cleared', async () => {
+    // Arrange: a dead daemon's lease under a REAL folder, reached by the daemon only through a symlink.
+    const table = simulatedTable(() => ({ startedAt: 'boot:100', args: ['chrome'] }));
+    const real = await store(table.orphans);
+    await leftBehindByFerretry(real, idleProcess('--anything'));
+    const root = await mkdtemp(path.join(os.tmpdir(), 'ferretry-browser-link-'));
+    roots.push(root);
+    const link = path.join(root, 'daemon');
+    await symlink(real.browserDirectory, link);
+    const reached = new BrowserProfileStore(link, { hostname: 'test-host', orphans: table.orphans });
+
+    // Act
+    const left = await reached.clearDeadOwners();
+
+    // Assert: refused by name, nothing signalled, the target's lease and its folder untouched, no guard created.
+    should(left).deepEqual(['the browser folder contains a symlinked directory']);
+    should(table.signals).deepEqual([]);
+    should(await Bun.file(real.paths('agent').leaseFile).exists()).be.true();
+    should(await Bun.file(real.paths('agent').reclaimFile).exists()).be.false();
+  });
+
+  it('should refuse at boot an identity whose profile or data folder is a symlink, and still clear the others', async () => {
+    const table = simulatedTable(() => ({ startedAt: 'boot:100', args: ['chrome'] }));
+    const subject = await store(table.orphans);
+    await leftBehindByFerretry(subject, idleProcess('--anything'));
+    // The identity's profile folder is replaced by a link to somewhere else.
+    const elsewhere = await mkdtemp(path.join(os.tmpdir(), 'ferretry-browser-elsewhere-'));
+    roots.push(elsewhere);
+    await rm(subject.paths('agent').profile, { recursive: true, force: true });
+    await symlink(elsewhere, subject.paths('agent').profile);
+
+    const left = await subject.clearDeadOwners();
+
+    should(left).deepEqual(['browser profile "agent" contains a symlinked directory']);
+    should(table.signals).deepEqual([]);
+    should(await Bun.file(subject.paths('agent').leaseFile).exists()).be.true();
+  });
+
   it('should record the start time of the process seen at the spawn, before any awaited file work', async () => {
     // Arrange: the pid answers as the launched Chrome on the first read and as a replacement on every later one.
     let reads = 0;

@@ -251,7 +251,12 @@ describe('the daemon’s waits on the kernel clock', () => {
       await clock.advance(15 * 60_000 - 1);
       const before = (await host.request('GET', '/v1/browser/state')).json() as { state: string };
       await clock.advance(1);
-      const after = (await host.request('GET', '/v1/browser/state')).json() as { state: string };
+      // The deadline reads the hold journal before it closes (a held browser is never idle-closed): wait for that read.
+      let after = (await host.request('GET', '/v1/browser/state')).json() as { state: string };
+      for (let tries = 0; tries < 80 && after.state !== 'stopped'; tries += 1) {
+        await Bun.sleep(25);
+        after = (await host.request('GET', '/v1/browser/state')).json() as { state: string };
+      }
 
       // Assert
       expect(running.state).toBe('running');

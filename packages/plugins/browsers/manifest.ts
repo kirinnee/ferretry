@@ -1,7 +1,7 @@
 import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb } from '@ferretry/kernel/manifest';
-import { AgentControlPort, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { AgentControlPort, FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { browsersLoosens } from './contract/config-loosens.ts';
 import { InputTargets, VaultPort } from '@ferretry/core-vault/contract';
 import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
@@ -804,6 +804,8 @@ export default definePlugin({
       { hook: ReferenceCatalog, key: '%browser' },
       /** What a launch says about stealth: `FY_BROWSER_STEALTH` follows the one switch (daemon/launch-parts.ts). */
       { hook: LaunchParts },
+      /** A ferret that ended keeps no page open (`daemon/pages/ended.ts`). */
+      { hook: FerretChanged },
     ],
   },
 

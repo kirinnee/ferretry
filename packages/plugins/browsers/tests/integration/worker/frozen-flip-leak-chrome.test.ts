@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
+import { openAt } from '../../support/open-at.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
@@ -55,7 +56,7 @@ async function unmaskedAfterFlip(b64: string): Promise<boolean> {
   return white && !black;
 }
 async function open(path: string): Promise<string> {
-  const id = (await client.newPage({ url: `http://127.0.0.1:${site.port}${path}` })).actedPageId;
+  const id = (await openAt(client, `http://127.0.0.1:${site.port}${path}`)).actedPageId;
   await context
     .pages()
     .find(p => p.url().endsWith(path))

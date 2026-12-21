@@ -2,7 +2,7 @@ import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { InputTargetFactsSchema } from '@ferretry/core-vault/contract';
 import type { BrowserElementTarget } from '../../../contract/wire/target.ts';
 import type { BrowserPageSummary } from '../../../contract/wire/browser.ts';
-import { browserElementOf, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
+import { browserElementOf, CAPTURE_WITHHELD_TITLE, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
 import type { BrowserInputFacts } from '../../target/lib/contracts.ts';
 import { CaptureFields, type CaptureRect, type CaptureScan } from './fields.ts';
 import { CapturePixels } from './pixels.ts';
@@ -22,10 +22,10 @@ export function withheldPageStatus(
 ): Record<string, unknown> {
   return {
     url: 'about:blank',
-    title: '[capture withheld]',
+    title: CAPTURE_WITHHELD_TITLE,
     activePageId: id,
     actedPageId: id,
-    pages: pages.map(page => ({ ...page, url: 'about:blank', title: '[capture withheld]' })),
+    pages: pages.map(page => ({ ...page, url: 'about:blank', title: CAPTURE_WITHHELD_TITLE })),
     pageState: 'ready',
     canGoBack: false,
     canGoForward: false,
@@ -39,6 +39,8 @@ export class BrowserCapture {
   private readonly pixelTurns = new WeakMap<BrowserContext, Promise<void>>();
   private readonly writers = new WeakMap<BrowserContext, number>();
   private readonly failedContexts = new WeakSet<BrowserContext>();
+  /** Contexts another worker drove before, which held a secret there whose mask died with it ({@link forgotten}). */
+  private readonly forgottenContexts = new WeakSet<BrowserContext>();
   private readonly masksByContext = new WeakMap<BrowserContext, CaptureValues>();
   private readonly protectedContexts = new WeakSet<BrowserContext>();
   private readonly contextEpochs = new WeakMap<BrowserContext, number>();
@@ -80,6 +82,8 @@ export class BrowserCapture {
     makeCompositor: () => Promise<Page>,
     private readonly deadline: <T>(work: Promise<T>) => Promise<T>,
     private readonly now: () => number,
+    /** Told when a context is known to hold a secret: what the next worker over this Chrome must know. */
+    private readonly protectedNow: (context: BrowserContext) => void = () => undefined,
   ) {
     this.pixels = new CapturePixels(makeCompositor);
   }
@@ -90,7 +94,11 @@ export class BrowserCapture {
     if (fields === undefined) {
       const context = page.context();
       fields = new CaptureFields(page, () => this.session(page), this.masks(page), {
-        mark: () => this.protectedContexts.add(context),
+        mark: () => {
+          if (this.protectedContexts.has(context)) return;
+          this.protectedContexts.add(context);
+          this.protectedNow(context);
+        },
         held: () => this.protectedContexts.has(context),
       });
       this.fields.set(page, fields);
@@ -105,6 +113,16 @@ export class BrowserCapture {
       this.masksByContext.set(page.context(), masks);
     }
     return masks;
+  }
+
+  /**
+   * This context held a secret while another worker drove it, and nothing here can mask it: none of its text and pixels are
+   * shown again. It stays open for whoever uses its window, and can still be navigated and closed.
+   */
+  forgotten(context: BrowserContext): void {
+    this.forgottenContexts.add(context);
+    this.failedContexts.add(context);
+    this.protectedContexts.add(context);
   }
 
   rememberInput(page: Page, params: Readonly<Record<string, unknown>>): void {
@@ -146,6 +164,10 @@ export class BrowserCapture {
   }
 
   private async inspectContext(context: BrowserContext): Promise<Map<Page, CaptureScan>> {
+    if (this.forgottenContexts.has(context))
+      throw new Error(
+        "the browser's worker restarted after a sensitive value was typed; restart this identity's browser",
+      );
     this.watchContext(context);
     const epoch = this.contextEpochs.get(context);
     const scans = new Map<Page, CaptureScan>();

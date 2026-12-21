@@ -267,3 +267,30 @@ test('resolve refuses a callsign two ferrets hold, naming each by id so the send
     message: `the name zed is held by 2 sessions on this machine: ${f.id} (stopped), ${twin} (stopped); address one by its session id`,
   });
 });
+
+test('a live replacement says its stop is not an end (`replacing`), and a plain stop never does', async () => {
+  const seen: { readonly state: string; readonly change: string; readonly replacing?: true }[] = [];
+  const f = additivesFixture({
+    changed: payload => {
+      seen.push({
+        state: payload.state,
+        change: payload.change,
+        ...(payload.replacing === true ? { replacing: true } : {}),
+      });
+    },
+  });
+  await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+  seen.length = 0;
+
+  // The pane is replaced and the same ferret relaunched: the stop in between is marked, the launch after it is not.
+  const replaced = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
+  expect(replaced.ok).toBe(true);
+  const stops = seen.filter(each => each.change === 'stopped');
+  expect(stops).toEqual([{ state: 'stopped', change: 'stopped', replacing: true }]);
+  expect(seen.some(each => each.state !== 'stopped' && each.replacing === true)).toBe(false);
+
+  // A stop that ends the ferret carries no mark.
+  seen.length = 0;
+  await f.service.stop(f.id, 'now');
+  expect(seen.filter(each => each.change === 'stopped')).toEqual([{ state: 'stopped', change: 'stopped' }]);
+});

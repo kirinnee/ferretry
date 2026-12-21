@@ -35,6 +35,7 @@ import type { ListenerProverPort } from './control/adapters/listener-prover.ts';
 import type { BrowserDisplayPort } from './control/adapters/login-runtime.ts';
 import { ProxySignInRelay } from '../proxy/adapters/sign-in-relay.ts';
 import { BrowserWorkerClient, type StartWorker, type WorkerClientOptions } from './client.ts';
+import type { WorkerMemory } from './memory.ts';
 
 /** Launches ONE identity's Chrome — in the machine's Browser mode (headless by default; a real
  * window when the owner asked for one), over that identity's own profile, shared by every session that uses the
@@ -294,9 +295,8 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
         diagnostics,
         prover,
       );
-      let worker: BrowserWorkerClient;
-      try {
-        worker = await this.connectWorker({
+      const connect = async (memory?: WorkerMemory): Promise<BrowserWorkerClient> =>
+        await this.connectWorker({
           start: this.workers,
           clock: this.ports.clock,
           endpoint,
@@ -306,7 +306,11 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
           ...(identity === DEFAULT_BROWSER_IDENTITY ? {} : { pagePrefix: `${identity}-` }),
           readyTimeoutMs: WORKER_ATTACH_TIMEOUT_MS,
           ...(this.modes.stageDirectory === undefined ? {} : { stageDirectory: this.modes.stageDirectory }),
+          ...(memory === undefined ? {} : { memory }),
         });
+      let worker: BrowserWorkerClient;
+      try {
+        worker = await connect();
       } catch (error) {
         throw await attachFailure(this.ports.clock, error, chrome, diagnostics);
       }
@@ -318,9 +322,14 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
         this.modes.shutdownTimeoutMs,
         relay,
         proxy === undefined ? undefined : browserProxyStatus(proxy.setting),
-        // A window on a desktop other than Linux's private display draws on this computer's own clipboard.
+        // A window anywhere but Linux's private display is on a person's own desktop.
         mode === 'window' && platform !== 'linux',
         ownDisplay,
+        async dead => {
+          // Never two workers on one Chrome: the last one's process is confirmed gone before another starts.
+          await dead.gone();
+          return await connect(dead.memory());
+        },
       );
     } catch (error) {
       // A failed launch owns the same ordering obligation as a close: the browser it started is still
@@ -413,6 +422,7 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
         endpoint: 'remote',
         readyTimeoutMs: WORKER_ATTACH_TIMEOUT_MS,
         lostSentence: `The machine "${machine}" went offline, so its browser ended.`,
+        hosted: true,
       });
     } catch (error) {
       opened.process.close();
@@ -424,6 +434,8 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
       this.ports.clock,
       this.modes.shutdownTimeoutMs,
       proxy === undefined ? undefined : browserProxyStatus(proxy.setting),
+      // A worker machine has no private display (`host.ts`): its window is on that machine's own screen, Linux included.
+      launch.mode === 'window',
     );
   }
 
@@ -459,8 +471,12 @@ class LeasedBrowser implements BrowserAutomation {
    */
   readonly unexpectedExit: Promise<number>;
   private teardown?: Promise<void>;
+  /** Another worker being started over this Chrome: a teardown waits for it to be gone too. */
+  private attaching: Promise<void> | undefined;
+  private readonly pageClosedListeners = new Set<(pageId: string) => void>();
+  private readonly workerLostListeners = new Set<() => void>();
   constructor(
-    private readonly worker: BrowserWorkerClient,
+    private worker: BrowserWorkerClient,
     /** Absent for a remote browser: Chrome and the profile lease are the worker machine's. */
     private readonly chrome: ChromeChild | undefined,
     private readonly lease: Awaited<ReturnType<BrowserProfilePort['acquire']>> | undefined,
@@ -468,25 +484,59 @@ class LeasedBrowser implements BrowserAutomation {
     private readonly shutdownTimeoutMs: number = CHROME_SHUTDOWN_TIMEOUT_MS,
     private readonly relay?: ProxySignInRelay,
     readonly proxy?: BrowserProxyStatus,
-    private readonly clipboardShared = false,
+    /** Its windows are on a person's own desktop, this machine's or the worker machine's. */
+    readonly onDesktop: boolean = false,
     /** The identity's own X server, closed with its Chrome. */
     private readonly display?: BrowserDisplayPort,
+    /** Starts another worker over this same Chrome in place of a dead one. Absent: the machine's own host does (`hosted`). */
+    private readonly replace?: (dead: BrowserWorkerClient) => Promise<BrowserWorkerClient>,
   ) {
-    // Either child settling means the SESSION is over: the worker without Chrome drives nothing, and
-    // Chrome without its worker is a window still holding the profile that nothing drives — and is never
-    // reattached to. So both mean the same teardown, and the one that
-    // survived is what teardown exists to kill. The browser service then launches a fresh pair on the
-    // next need: a worker crash is a browser restart, never a reattach.
-    this.unexpectedExit = Promise.race([
-      worker.unexpectedExit,
-      ...(chrome === undefined ? [] : [chrome.exited.then(code => code ?? -1)]),
-    ]).then(async code => {
-      await this.stop();
-      return code;
+    // CHROME ending is the browser's end: what is left of it is torn down, and the next need launches a fresh pair. For a
+    // remote browser it is the whole channel: its host ends it with its Chrome, or the machine is out of reach.
+    // A WORKER ending is not: nothing is closed here for it. Chrome may hold what a person was doing, so its owner is told
+    // and the close gate says whether it goes or gets another worker (`../pages/worker-loss.ts`).
+    this.unexpectedExit = (chrome === undefined ? worker.unexpectedExit : chrome.exited.then(code => code ?? -1)).then(
+      async code => {
+        await this.stop();
+        return code;
+      },
+    );
+    if (chrome === undefined) worker.onLost(() => this.workerLost(worker));
+    else this.watch(worker);
+  }
+  private watch(worker: BrowserWorkerClient): void {
+    void worker.unexpectedExit.then(() => this.workerLost(worker));
+  }
+  private workerLost(worker: BrowserWorkerClient): void {
+    if (this.worker !== worker || this.teardown !== undefined) return;
+    for (const listener of this.workerLostListeners) listener();
+  }
+  onWorkerLost = (listener: () => void): void => void this.workerLostListeners.add(listener);
+  async reattach(): Promise<void> {
+    if (this.teardown !== undefined) throw new BrowserControlError('launch_failed', 'the browser is stopping');
+    this.attaching ??= this.attach().finally(() => {
+      this.attaching = undefined;
     });
+    await this.attaching;
+  }
+  private async attach(): Promise<void> {
+    const dead = this.worker;
+    if (this.replace === undefined) return await dead.reattach();
+    const next = await this.replace(dead);
+    // Stopped meanwhile: the teardown ended the worker it knew, so this one is ended here.
+    if (this.teardown !== undefined) {
+      await next.close().catch(() => undefined);
+      throw new BrowserControlError('launch_failed', 'the browser is stopping');
+    }
+    this.worker = next;
+    for (const listener of this.pageClosedListeners) next.onPageClosed(listener);
+    this.watch(next);
   }
   navigate: BrowserAutomation['navigate'] = (pageId, url) => this.worker.navigate(pageId, url);
-  onPageClosed = (listener: (pageId: string) => void): void => this.worker.onPageClosed(listener);
+  onPageClosed = (listener: (pageId: string) => void): void => {
+    this.pageClosedListeners.add(listener);
+    this.worker.onPageClosed(listener);
+  };
   click: BrowserAutomation['click'] = (pageId, target, options) => this.worker.click(pageId, target, options);
   type: BrowserAutomation['type'] = (pageId, target, text, options) => this.worker.type(pageId, target, text, options);
   pointer: BrowserAutomation['pointer'] = (pageId, act) => this.worker.pointer(pageId, act);
@@ -503,10 +553,13 @@ class LeasedBrowser implements BrowserAutomation {
   copyRead: BrowserAutomation['copyRead'] = (pageId, target, part, attribute) =>
     this.worker.copyRead(pageId, target, part, attribute);
   /** A real window on a desktop shares this computer's own clipboard: nothing is read from it. */
+  private sharesClipboard(): boolean {
+    return this.onDesktop && this.chrome !== undefined;
+  }
   copyClipboard: BrowserAutomation['copyClipboard'] = async pageId =>
-    this.clipboardShared ? { ok: false, reason: 'shared' } : await this.worker.copyClipboard(pageId);
+    this.sharesClipboard() ? { ok: false, reason: 'shared' } : await this.worker.copyClipboard(pageId);
   clearClipboard: BrowserAutomation['clearClipboard'] = async () =>
-    this.clipboardShared ? true : await this.worker.clearClipboard();
+    this.sharesClipboard() ? true : await this.worker.clearClipboard();
   inputDocument: BrowserAutomation['inputDocument'] = pageId => this.worker.inputDocument(pageId);
   pushNumberRead: NonNullable<BrowserAutomation['pushNumberRead']> = pageId => this.worker.pushNumberRead(pageId);
   captchaProbe: NonNullable<BrowserAutomation['captchaProbe']> = pageId => this.worker.captchaProbe(pageId);
@@ -538,7 +591,7 @@ class LeasedBrowser implements BrowserAutomation {
     await this.stop();
   }
   /**
-   * Single-flight: a normal close and either child's unexpected exit converge on ONE teardown. A
+   * Single-flight: a normal close and Chrome's own exit converge on ONE teardown. A
    * second attempt joins the first rather than repeating it, so no signal is ever aimed at a pid the
    * kernel has already recycled and no lease a later session now holds is released out from under it.
    */
@@ -556,6 +609,8 @@ class LeasedBrowser implements BrowserAutomation {
     // died first, is no reason to leave a browser up (and the worker's process group is not signalled: GAP).
     const chromeGone =
       this.chrome === undefined || (await reapChrome(this.clock, this.chrome, 'SIGTERM', this.shutdownTimeoutMs));
+    // Another worker that was being started finds no Chrome, or sees this teardown, and ends: the profile waits for it.
+    await this.attaching?.catch(() => undefined);
     await this.relay?.close().catch(() => undefined);
     // An X server of its own lives exactly as long as its Chrome: nothing is drawing on it once Chrome is confirmed gone.
     if (chromeGone) await this.display?.close().catch(() => undefined);
@@ -583,8 +638,9 @@ class RemoteBrowser extends LeasedBrowser {
     clock: Clock,
     shutdownTimeoutMs: number | undefined,
     proxy: BrowserProxyStatus | undefined,
+    onDesktop: boolean,
   ) {
-    super(worker, undefined, undefined, clock, shutdownTimeoutMs, undefined, proxy);
+    super(worker, undefined, undefined, clock, shutdownTimeoutMs, undefined, proxy, onDesktop);
   }
   private files(): never {
     throw new BrowserControlError(

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
+import { openAt } from '../../support/open-at.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
@@ -65,7 +66,7 @@ let echo: { readonly header: string | null; readonly body: string } | undefined;
 
 async function opened(attributes = PASSWORD, place = 'main') {
   const url = `${ORIGIN}/?attributes=${encodeURIComponent(attributes)}&place=${place}&case=${++fixtureId}`;
-  pageId = (await client.newPage({ url })).actedPageId;
+  pageId = (await openAt(client, url)).actedPageId;
   const raw = context.pages().find(page => page.url() === url);
   if (!raw) throw new Error('Chromium did not expose the fixture page');
   await raw.bringToFront();
@@ -255,7 +256,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
   it('initial metadata: discovers a native value before title/URL limits', async () => {
     const value = 'initial-native-G27-' + 'Z'.repeat(600);
     const url = `${ORIGIN}/?preset=${encodeURIComponent(value)}`;
-    const reply = await client.newPage({ url });
+    const reply = await openAt(client, url);
     pageId = reply.actedPageId;
     const raw = context.pages().find(page => page.url() === url);
     if (!raw) throw new Error('fixture missing');
@@ -650,12 +651,12 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     const { raw } = await fill();
     await client.read(pageId);
     const sourceId = pageId;
-    const fresh = await client.newPage({ url: `${ORIGIN}/fresh` });
+    const fresh = await openAt(client, `${ORIGIN}/fresh`);
     pageId = fresh.actedPageId;
     await expect(client.pdf(pageId)).rejects.toThrow(/restart this identity/u);
     await client.closePage(sourceId);
     await client.closePage(pageId);
-    const isolated = await client.newPage({ url: `${ORIGIN}/isolated`, incognito: true });
+    const isolated = await openAt(client, `${ORIGIN}/isolated`, { incognito: true });
     pageId = isolated.actedPageId;
     expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
     expect(raw.isClosed()).toBe(true);
@@ -673,7 +674,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
   });
 
   it('ordinary viewer keystrokes and Enter do not corrupt reads or taint export', async () => {
-    pageId = (await client.newPage({ url: `${ORIGIN}/?attributes=type%3D%22text%22`, incognito: true })).actedPageId;
+    pageId = (await openAt(client, `${ORIGIN}/?attributes=type%3D%22text%22`, { incognito: true })).actedPageId;
     await client.click(pageId, FIELD);
     for (const text of ['j', ' ', 'ordinary query']) await client.dispatchInput(pageId, { kind: 'insertText', text });
     await client.dispatchInput(pageId, {
@@ -750,7 +751,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     );
     expect((await client.evaluate(pageId, { source: '() => "hello hunter"' })).text).toBe('"hello hunter"');
     const source = pageId;
-    pageId = (await client.newPage({ url: `${ORIGIN}/native-isolated`, incognito: true })).actedPageId;
+    pageId = (await openAt(client, `${ORIGIN}/native-isolated`, { incognito: true })).actedPageId;
     await client.evaluate(pageId, { source: '() => { document.body.textContent = "hello hunter2"; }' });
     expect((await client.read(pageId)).text).toContain('hello hunter2');
     expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
@@ -761,7 +762,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await fill(PASSWORD, 'main', 'a');
     await client.read(pageId);
     const source = pageId;
-    pageId = (await client.newPage({ url: `${ORIGIN}/isolated-short`, incognito: true })).actedPageId;
+    pageId = (await openAt(client, `${ORIGIN}/isolated-short`, { incognito: true })).actedPageId;
     expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
     await client.closePage(source);
   });

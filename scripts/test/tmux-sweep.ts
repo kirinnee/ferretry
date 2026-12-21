@@ -19,6 +19,18 @@
  * agent on the machine runs under, and a suite is often started from inside one of those agents. A
  * refused root kills nothing and exits 2; a server on a protected socket is never swept under any root.
  *
+ * A PROCESS IS A PID AND A START TIME. One snapshot gives each process its start time, its parent and its arguments
+ * together; a server's descendants are accepted only while the server, and every process between, is still the one the
+ * snapshot saw (`provenDescendants`), and anything that changed is left alone. The identity is read again right before
+ * EACH signal (the SIGTERM, and the SIGKILL after the wait). GAP (declared): between that last read and the `kill` there
+ * is a window of microseconds; there is no `pidfd` in Node or Bun to close it.
+ *
+ * THE SOCKET IS A GLOBAL OPTION. Only a `-S` among tmux's own options, before its command, names a server's socket: a
+ * path quoted in a command a pane was asked to run names nothing. FAIL CLOSED: where there is no `/proc` (macOS) `ps`
+ * flattens the argument list with ordinary spaces, so the boundary of a `-S` value cannot be proven; a process with no
+ * native argument list names no socket and is never signalled. GAP (declared): on macOS a leaked tmux server is therefore
+ * NOT swept by this script (the run's temporary root is kept, as the process sweep keeps it).
+ *
  * Usage: `tmux-sweep.ts [--fail-on-leak] [--exit-status <status>] <root>...` — prints one line per server
  * it kills, exits 1 with `--fail-on-leak` when it killed any, and 0 otherwise. `--exit-status` is the
  * test command's own status: one that died on a signal is already red, and its leftovers are reported as
@@ -27,20 +39,47 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { constants, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve, sep } from 'node:path';
+import {
+  type Identified,
+  processTable,
+  provenDescendants,
+  signalIfSame,
+  stillRuns,
+  type TableRow,
+} from './process-identity.ts';
 
-export interface LeakedTmuxServer {
-  readonly pid: number;
+export interface LeakedTmuxServer extends Identified {
   readonly socket: string;
   readonly args: string;
 }
 
-interface ProcessRow {
-  readonly pid: number;
-  readonly ppid: number;
-  readonly args: string;
-}
+/** tmux's own options that take no value, and those that take one (`tmux(1)`). */
+const PLAIN_OPTIONS = new Set('2CDhlNuVv');
+const VALUE_OPTIONS = new Set('cfLST');
 
-const SOCKET_FLAG = /(?:^|\s)-S\s+(\S+)/u;
+/**
+ * The socket a tmux argument list names with `-S`, read the way tmux reads it: options only up to the command. Anything
+ * that cannot be read that way (an option tmux does not have) names none.
+ */
+export function socketOf(words: readonly string[]): string | undefined {
+  if (basename(words[0] ?? '') !== 'tmux') return undefined;
+  let socket: string | undefined;
+  for (let at = 1; at < words.length; at += 1) {
+    const word = words[at] ?? '';
+    if (word === '--' || word === '-' || !word.startsWith('-')) break;
+    for (let index = 1; index < word.length; index += 1) {
+      const option = word[index] ?? '';
+      if (PLAIN_OPTIONS.has(option)) continue;
+      if (!VALUE_OPTIONS.has(option)) return undefined;
+      const attached = word.slice(index + 1);
+      const value = attached === '' ? words[++at] : attached;
+      if (value === undefined) return undefined;
+      if (option === 'S') socket = value;
+      break;
+    }
+  }
+  return socket;
+}
 
 /** The system temporary roots a swept root must lie strictly inside. */
 const TEMPORARY_BASES = ['/tmp', '/private/tmp', '/var/tmp', '/var/folders'] as const;
@@ -109,20 +148,6 @@ export function rootRefusal(
 /** Thrown before a single process is signalled when any root is not disposable. */
 export class UnsafeSweepRootError extends Error {}
 
-function processTable(): readonly ProcessRow[] {
-  const listed = Bun.spawnSync(['ps', '-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'args='], {
-    stdout: 'pipe',
-    stderr: 'ignore',
-  });
-  if (!listed.success) return [];
-  return listed.stdout
-    .toString()
-    .split('\n')
-    .map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line))
-    .filter((match): match is RegExpExecArray => match !== null)
-    .map(match => ({ pid: Number(match[1]), ppid: Number(match[2]), args: match[3] ?? '' }));
-}
-
 /**
  * Every tmux process whose socket lies under one of `roots`. A socket path is compared both as
  * written and canonicalised, because `/tmp` is `/private/tmp` on macOS and a deleted root can no
@@ -131,6 +156,7 @@ function processTable(): readonly ProcessRow[] {
 export function tmuxServersUnder(
   roots: readonly string[],
   guarded: readonly string[] = protectedPaths(),
+  table?: readonly TableRow[],
 ): readonly LeakedTmuxServer[] {
   const refusals = roots.flatMap(root => {
     const refusal = rootRefusal(root, guarded);
@@ -142,42 +168,25 @@ export function tmuxServersUnder(
     .filter(root => root !== '' && resolve(root) !== sep)
     .flatMap(root => [resolve(root), canonical(root)]);
   if (owned.length === 0) return [];
-  return processTable()
-    .filter(row => row.pid !== process.pid && basename(row.args.split(/\s/u, 1)[0] ?? '') === 'tmux')
+  return (table ?? processTable())
+    .filter(row => row.pid !== process.pid)
     .flatMap(row => {
-      const socket = SOCKET_FLAG.exec(row.args)?.[1];
+      // Only a NATIVE argument list (`/proc`) can prove which word was the `-S` value: `ps` joins distinct arguments with
+      // ordinary spaces, so a row without `words` (macOS) names no socket and is left alone, never signalled.
+      const socket = row.words === undefined ? undefined : socketOf(row.words);
       if (socket === undefined) return [];
       const candidates = [resolve(socket), canonical(socket)];
       // Never a protected socket, whatever root it was reached under.
       if (shielded.some(path => candidates.some(candidate => inside(path, candidate)))) return [];
-      return owned.some(root => candidates.some(candidate => inside(root, candidate)))
-        ? [{ pid: row.pid, socket, args: row.args }]
-        : [];
+      if (!owned.some(root => candidates.some(candidate => inside(root, candidate)))) return [];
+      // Its start time came with the arguments that name the socket: a server is that process or no process.
+      return [{ pid: row.pid, start: row.start, socket, args: row.args }];
     });
 }
 
-function descendants(table: readonly ProcessRow[], pid: number): readonly number[] {
-  const children = table.filter(row => row.ppid === pid).map(row => row.pid);
-  return [...children, ...children.flatMap(child => descendants(table, child))];
-}
-
-function signal(pids: readonly number[], name: NodeJS.Signals): void {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, name);
-    } catch {
-      // Already gone.
-    }
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+/** Signals each target that is still the process it was found as, read again right before its own signal. */
+function signal(targets: readonly Identified[], name: NodeJS.Signals): void {
+  for (const target of targets) signalIfSame(target, name);
 }
 
 /**
@@ -189,14 +198,23 @@ export function sweepTmuxServers(
   roots: readonly string[],
   guarded: readonly string[] = protectedPaths(),
 ): readonly LeakedTmuxServer[] {
-  const servers = tmuxServersUnder(roots, guarded);
-  if (servers.length === 0) return servers;
+  // ONE snapshot: who each process is and whose child it is are read together.
   const table = processTable();
-  const targets = [...new Set(servers.flatMap(server => [server.pid, ...descendants(table, server.pid)]))];
+  // A server that is no longer the process the snapshot saw is left alone, and so is everything under it.
+  const servers = tmuxServersUnder(roots, guarded, table).filter(server => stillRuns(server));
+  if (servers.length === 0) return servers;
+  const known = new Map<number, Identified>(
+    servers.map(server => [server.pid, { pid: server.pid, start: server.start }]),
+  );
+  for (const server of servers) for (const child of provenDescendants(table, server)) known.set(child.pid, child);
+  const targets = [...known.values()];
   signal(targets, 'SIGTERM');
   const deadline = Date.now() + 2_000;
-  while (Date.now() < deadline && targets.some(alive)) Bun.sleepSync(50);
-  signal(targets.filter(alive), 'SIGKILL');
+  while (Date.now() < deadline && targets.some(target => stillRuns(target))) Bun.sleepSync(50);
+  signal(
+    targets.filter(target => stillRuns(target)),
+    'SIGKILL',
+  );
   return servers;
 }
 

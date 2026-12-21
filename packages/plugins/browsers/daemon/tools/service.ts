@@ -1,4 +1,5 @@
 import type { PageLifetime } from '../pages/lifetime.ts';
+import type { PageAdmission } from '../pages/open-fence.ts';
 import type { KernelPorts, Op, Picture, TargetRef } from '@ferretry/kernel/contract';
 import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import { heldOrMasked, PageHeld } from '../holds/index.ts';
@@ -104,6 +105,8 @@ interface CallScope {
   readonly agent: boolean;
   readonly ferret: string;
   covered: boolean;
+  /** Taken as the call arrived, before anything it waits for: a ferret that ended since opens no page. */
+  readonly admitted?: PageAdmission | undefined;
 }
 
 /** What the sealed gate needs to know of a page tool that does not come through `call`: its tool and every selector it names. */
@@ -180,8 +183,10 @@ export interface BrowserToolPorts {
     BrowserSubsystem,
     'status' | 'openPage' | 'actOnPage' | 'filesOnPage' | 'scriptOnPage' | 'closePage' | 'lifecycleOnPage' | 'adoptPage'
   > &
+    /** Marks the browser holding a page as used by a person (a person's tool call): a ferret's end and the idle clock leave it. */
+    Partial<Pick<BrowserSubsystem, 'personActedOn'>> &
     /** Which sites a page and its frames are on now, for a listing's metadata: without it the address alone is asked. */
-    Partial<Pick<BrowserSubsystem, 'pageHosts' | 'pageLifetime'>>;
+    Partial<Pick<BrowserSubsystem, 'pageHosts' | 'pageLifetime' | 'admission'>>;
   readonly control: SurfaceControl;
   readonly kernel: Pick<KernelPorts, 'act' | 'redaction' | 'clock'>;
   readonly policy: AgentControlPolicy;
@@ -363,7 +368,12 @@ export class BrowserTools {
   constructor(private readonly ports: BrowserToolPorts) {}
 
   async call(caller: ToolCaller, call: BrowserToolCall): Promise<BrowserToolAnswer> {
-    const scope: CallScope = { agent: caller.kind === 'agent', ferret: caller.sessionId, covered: false };
+    const scope: CallScope = {
+      agent: caller.kind === 'agent',
+      ferret: caller.sessionId,
+      covered: false,
+      admitted: this.ports.browser.admission?.(caller.sessionId),
+    };
     return await this.scope.run(scope, async () => await this.callIn(caller, call));
   }
 
@@ -784,12 +794,15 @@ export class BrowserTools {
         const held = caller.kind === 'agent' ? await this.ports.recovery?.identityFor(call, sessionId) : undefined;
         if (held?.refused !== undefined) return { summary: held.refused };
         const identity = call.identity ?? held?.identity;
+        const admitted = this.scope.getStore()?.admitted;
         // Opening is a write on the session's browser; where the new page landed is read back under its own hold.
         await writeAct(this.ports.kernel.act, browserTarget(sessionId), 'open', async () => {
           page = await this.ports.browser.openPage(sessionId, call.name, {
             ...(call.url === undefined ? {} : { url: call.url }),
             ...(opener === undefined ? {} : { openedBy: opener }),
+            ...(caller.kind === 'person' ? { person: true } : {}),
             ...(call.incognito === true ? { incognito: true } : {}),
+            ...(admitted === undefined ? {} : { admitted }),
             // No identity named is the built-in `agent`: never whichever one this session happened to use last.
             identity: identity ?? DEFAULT_BROWSER_IDENTITY,
           });
@@ -821,6 +834,9 @@ export class BrowserTools {
       default: {
         const surface = await this.resolve(sessionId, call.name);
         seen.surface = surface;
+        // A person's call on a page (every named tool, `browser.navigate` included) is a person using this browser: marked
+        // before anything runs, in this one place every such call passes through.
+        if (caller.kind === 'person') this.ports.browser.personActedOn?.(sessionId, surface.id);
         if (caller.kind === 'agent') {
           await this.assertAgentMay(sessionId, surface);
           await this.assertSealedOpen(caller, call.tool, surface, undefined, call);
@@ -888,6 +904,7 @@ export class BrowserTools {
     if (surface.name !== undefined) throw new BrowserToolError('conflict', `${reference} already has a name; use it.`);
     const name = call.as ?? '';
     const opener: SurfaceOpener | undefined = caller.kind === 'agent' ? { by: 'agent', sessionId } : caller.openedBy;
+    if (caller.kind === 'person') this.ports.browser.personActedOn?.(sessionId, surface.id);
     await writeAct(this.ports.kernel.act, pageTarget(surface.id), 'open', async () => {
       await this.ports.browser.adoptPage(sessionId, surface.id, name, opener);
     });

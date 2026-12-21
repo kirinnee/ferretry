@@ -42,6 +42,8 @@ function child(
   stream.setEncoding('utf8');
   const exited = new Promise<number | null>(resolve => run.once('close', code => resolve(code)));
   run.once('error', () => undefined);
+  // A line written as the child dies is lost with it; its exit says the rest.
+  run.stdin.on('error', () => undefined);
   return {
     output: stream as unknown as AsyncIterable<string>,
     write: text => void run.stdin.write(text),

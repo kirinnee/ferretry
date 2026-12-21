@@ -12,6 +12,7 @@ import {
   PIPE_TRANSPORT_REFUSAL,
   type SessionBrowserModeOptions,
 } from '../../../daemon/worker/launcher.ts';
+import { PAGE_SERIAL_BLOCK } from '../../../daemon/worker/memory.ts';
 import { workerCommand } from '../../../daemon/worker/program.ts';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import type { RemoteOpenOptions } from '@ferretry/plugin-remotes/contract';
@@ -134,6 +135,11 @@ function world(
     workerStarts.push({ args, env });
     // The worker exits on the close request or any signal, as today's does once it has closed its connection.
     const worker = fakeChild(5000 + workers.length, (_signal, child) => child.exit(0));
+    const { write } = worker.handle;
+    worker.handle.write = chunk => {
+      write(chunk);
+      if (String(chunk).includes('"method":"close"')) worker.exit(0);
+    };
     workers.push(worker);
     queueMicrotask(() => worker.say('{"type":"ready"}'));
     return worker.handle;
@@ -180,29 +186,112 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     await browser.close();
   });
 
-  test('reaps Chrome ITSELF and frees the profile when the worker process dies, so no Chrome is orphaned', async () => {
+  test('ends nothing when the worker process dies: it tells its owner once, and Chrome and the profile stay as they are', async () => {
     // Arrange
     const w = world();
     const browser = await w.launcher.launch(VIEWPORT);
+    let told = 0;
+    let over = false;
+    browser.onWorkerLost?.(() => {
+      told += 1;
+    });
+    void browser.unexpectedExit.then(() => (over = true));
 
-    // Act — the worker dies without a word (a crash): nothing told Chrome to quit.
+    // Act — the worker dies without a word (a crash).
     w.workers[0]?.exit(137);
-    const code = await browser.unexpectedExit;
+    await Bun.sleep(0);
 
-    // Assert — the daemon signalled the Chrome it spawned, it is gone, and only then was the lease let go.
-    expect(code).toBe(137);
+    // Assert
+    expect(told).toBe(1);
+    expect(over).toBe(false);
+    expect(w.chrome.signals).toEqual([]);
+    expect(w.released).toEqual([]);
+
+    // The owner's close then reaps the Chrome the daemon spawned, so none is orphaned, and only then frees the profile.
+    await browser.close();
     expect(w.chrome.signals).toEqual(['SIGTERM']);
+    expect(w.released).toEqual(['released']);
+    expect(told).toBe(1);
+  });
+
+  test('starts another worker over the same Chrome, told which page is which and that a secret was typed, never its value', async () => {
+    const w = world();
+    const browser = await w.launcher.launch(VIEWPORT);
+    const closed: string[] = [];
+    browser.onPageClosed?.(page => void closed.push(page));
+    w.workers[0]?.say('{"type":"page-target","pageId":"pg-1","targetId":"T1"}');
+    w.workers[0]?.say('{"type":"page-target","pageId":"pg-2","targetId":"T2"}');
+    w.workers[0]?.say('{"type":"page-closed","pageId":"pg-2"}');
+    await Bun.sleep(0);
+    void browser
+      .inputType('pg-1', { kind: 'page', fields: [] } as never, [{ field: 'f', text: 'hunter2' }] as never, false)
+      .catch(() => undefined);
+    w.workers[0]?.exit(1);
+    await Bun.sleep(0);
+
+    await browser.reattach?.();
+
+    expect(w.workerStarts).toHaveLength(2);
+    expect(w.workerStarts[1]?.args).toEqual(w.workerStarts[0]?.args ?? []);
+    const memory = w.workerStarts[1]?.env.FY_BROWSER_WORKER_MEMORY ?? '';
+    expect(JSON.parse(memory)).toEqual({ pages: { T1: 'pg-1' }, serial: PAGE_SERIAL_BLOCK, secrets: true });
+    expect(memory).not.toContain('hunter2');
+    expect(w.workerStarts[0]?.env).not.toHaveProperty('FY_BROWSER_WORKER_MEMORY');
+    expect(w.chrome.signals).toEqual([]);
+    // The new one is followed like the first: its page closes are heard, and its death is told.
+    let told = 0;
+    browser.onWorkerLost?.(() => {
+      told += 1;
+    });
+    w.workers[1]?.say('{"type":"page-closed","pageId":"pg-1"}');
+    await Bun.sleep(0);
+    w.workers[1]?.exit(1);
+    await Bun.sleep(0);
+    expect(closed).toEqual(['pg-2', 'pg-1']);
+    expect(told).toBe(1);
+    await browser.close();
+  });
+
+  test('no two workers over one Chrome are given the same page ids, one that never started included', async () => {
+    const w = world();
+    const browser = await w.launcher.launch(VIEWPORT);
+    const serials = (): number[] =>
+      w.workerStarts.slice(1).map(({ env }) => JSON.parse(env.FY_BROWSER_WORKER_MEMORY ?? '{}').serial as number);
+    for (let worker = 0; worker < 3; worker += 1) {
+      w.workers[worker]?.exit(1);
+      await Bun.sleep(0);
+      await browser.reattach?.();
+    }
+    expect(serials()).toEqual([1, 2, 3].map(block => block * PAGE_SERIAL_BLOCK));
+    await browser.close();
+  });
+
+  test('a stop while another worker is being started ends that one too, before the profile is free', async () => {
+    const w = world();
+    const browser = await w.launcher.launch(VIEWPORT);
+    w.workers[0]?.exit(1);
+    await Bun.sleep(0);
+
+    const attaching = browser.reattach?.().then(
+      () => 'attached',
+      () => 'refused',
+    );
+    const closing = browser.close();
+
+    expect(await attaching).toBe('refused');
+    await closing;
+    expect(await w.workers[1]?.handle.exited).toBe(0);
     expect(w.released).toEqual(['released']);
   });
 
-  test('escalates to SIGKILL on a Chrome that ignores SIGTERM after its worker died, and keeps no lease until it is gone', async () => {
+  test('escalates to SIGKILL on a Chrome that ignores SIGTERM, and keeps the lease until it is gone', async () => {
     // Arrange
     const w = world({ chromeIgnoresTerm: true });
     const browser = await w.launcher.launch(VIEWPORT);
 
     // Act
     w.workers[0]?.exit(1);
-    await browser.unexpectedExit;
+    await browser.close();
 
     // Assert
     expect(w.chrome.signals).toEqual(['SIGTERM', 'SIGKILL']);
@@ -367,6 +456,8 @@ describe('the agent browser launcher, with the worker as a process of its own', 
         pagePrefix: 'work-',
         proxy: { url: 'http://proxy.example:8080', bypass: ['<local>'], credentials: { username: 'u', password: 'p' } },
       });
+      // A worker machine has no private display: the window is on its own screen.
+      expect(browser.onDesktop).toBe(true);
       await browser.close();
       expect(w.closed).toEqual(['close']);
       // The proxy sign-in went only to a worker named by its id, and its record (identity and worker id, no value) came first.
@@ -564,5 +655,16 @@ describe('the agent browser’s clipboard, by where its window is drawn', () => 
     // Not one request about the clipboard reached the worker.
     expect(w.workers[0]?.written.join('')).not.toContain('clipboardRead');
     await browser.close();
+  });
+
+  test('says its windows are on a person’s desktop only where they are: what keeps Ferretry from closing it', async () => {
+    const desktop = async (mode: 'window' | 'headless', platform: NodeJS.Platform): Promise<boolean | undefined> => {
+      const browser = await world({ modes: { mode: async () => mode, platform } }).launcher.launch(VIEWPORT);
+      await browser.close();
+      return browser.onDesktop;
+    };
+    expect(await desktop('window', 'darwin')).toBe(true);
+    expect(await desktop('headless', 'darwin')).toBe(false);
+    expect(await desktop('headless', 'linux')).toBe(false);
   });
 });

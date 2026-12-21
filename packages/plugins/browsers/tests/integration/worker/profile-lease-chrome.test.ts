@@ -104,7 +104,8 @@ it('shares one profile browser with isolated windows, reaps the last close, and 
     await should(readFile(store.paths('agent').leaseFile)).be.rejectedWith({ code: 'ENOENT' });
     const recovered = await service.openPage('s2', 'recovered');
     should(await service.profileOf('s2', recovered.id)).equal('agent');
-    should(workers.started()).equal(3);
+    // One over the crashed browser's Chrome, to see what was open before it was closed, and one with the fresh Chrome.
+    should(workers.started()).equal(4);
   } finally {
     await service.closeAll();
     site.stop(true);

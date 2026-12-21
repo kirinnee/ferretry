@@ -39,10 +39,22 @@ import type { PointerAct } from './pointer-acts.ts';
  * whole page list beside it.
  */
 export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPort {
-  /** Resolves with an exit code when the driver dies on its own. Never rejects. */
+  /** Resolves with an exit code when CHROME is gone on its own (or the machine it runs on is). Never rejects. */
   readonly unexpectedExit: Promise<number>;
+  /**
+   * Told each time the program that drives Chrome dies while Chrome runs on. The driver ends nothing itself then: whether the
+   * browser is kept is the close gate's to say (`./worker-loss.ts`).
+   */
+  onWorkerLost?(listener: () => void): void;
+  /** Starts another worker over the same Chrome. Every page it still has keeps its id. */
+  reattach?(): Promise<void>;
   /** Synchronous notification when Chrome closes a page, independent of any request or snapshot. */
   onPageClosed?(listener: (pageId: string) => void): void;
+  /**
+   * Its windows are on a person's own desktop (macOS, or a remote machine's screen; never Linux's private display): they can
+   * use one with no Ferretry viewer and nothing tells the daemon, so Ferretry never reclaims it (`./close-gate.ts`).
+   */
+  readonly onDesktop?: boolean;
   /** Where this browser sends its traffic, when the owner chose a proxy: the address, never a credential. */
   readonly proxy?: BrowserProxyStatus;
   navigate(pageId: string, url: string): Promise<BrowserPageActed>;
@@ -92,12 +104,11 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
   reload(pageId: string): Promise<BrowserPageActed>;
   /** Every page, described from this one (or any page, when none is named). Acts on nothing. */
   location(pageId?: string): Promise<BrowserPageSnapshot>;
-  /** A new page in its own window — in the shared agent profile, or in a throwaway incognito context. */
-  newPage(options: {
-    readonly url?: string;
-    readonly incognito?: boolean;
-    readonly secureContext?: string;
-  }): Promise<BrowserPageActed>;
+  /**
+   * A new BLANK page in its own window — in the shared agent profile, or in a throwaway incognito context. It takes no address:
+   * the daemon must know whose a page is before it goes anywhere, or a worker that dies half way leaves one nobody owns.
+   */
+  newPage(options: { readonly incognito?: boolean; readonly secureContext?: string }): Promise<BrowserPageActed>;
   closePage(pageId: string): Promise<BrowserPageActed>;
   resize(pageId: string, viewport: BrowserViewport): Promise<BrowserPageActed>;
   /**

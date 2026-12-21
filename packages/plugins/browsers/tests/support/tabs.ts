@@ -9,6 +9,8 @@ import type {
   BrowserScreencastFrame,
 } from '../../contract/wire/browser.ts';
 
+import { NO_PAGES } from '../../daemon/worker/protocol.ts';
+
 export type Page = BrowserPageSummary & { pageState?: 'ready' | 'error' };
 
 /**
@@ -112,6 +114,9 @@ export class Tabs {
   readonly contexts: (string | undefined)[] = [];
   /** Appended to every id the browser mints, for a case that needs an id which echoes an address. */
   idSuffix = '';
+  readonly workerLost = new Set<() => void>();
+  /** Why the next reattach fails, when a case wants it to. */
+  reattachFailure: Error | undefined;
   private exited!: (code: number) => void;
   readonly exit = new Promise<number>(resolve => {
     this.exited = resolve;
@@ -127,8 +132,16 @@ export class Tabs {
     this.casts.clear();
   }
 
+  /** CHROME is gone. */
   die(): void {
     this.exited(1);
+  }
+
+  /** The worker that drives Chrome dies, and Chrome runs on: its screens' streams died with it. */
+  loseWorker(): void {
+    this.calls.push('worker lost');
+    this.casts.clear();
+    for (const listener of this.workerLost) listener();
   }
 
   private readonly closedListeners = new Set<(pageId: string) => void>();
@@ -145,7 +158,8 @@ export class Tabs {
   }
 
   private state(pageId?: string): BrowserPageSnapshot {
-    const page = this.pages.find(candidate => candidate.id === pageId) ?? (this.pages[0] as Page);
+    const page = this.pages.find(candidate => candidate.id === pageId) ?? this.pages[0];
+    if (page === undefined) return NO_PAGES;
     return {
       url: page.url,
       title: page.title,
@@ -168,6 +182,13 @@ export class Tabs {
     unexpectedExit: this.exit,
     onPageClosed: listener => {
       this.closedListeners.add(listener);
+    },
+    onWorkerLost: listener => {
+      this.workerLost.add(listener);
+    },
+    reattach: async () => {
+      this.calls.push('reattach');
+      if (this.reattachFailure !== undefined) throw this.reattachFailure;
     },
     clearClipboard: async () => this.clearAnswer,
     inputText: async pageId => {
@@ -258,7 +279,7 @@ export class Tabs {
       const id = `p${String(this.minted)}${this.idSuffix}`;
       this.pages.push({
         id,
-        url: options.url ?? 'about:blank',
+        url: 'about:blank',
         title: '',
         incognito: options.incognito === true,
       });

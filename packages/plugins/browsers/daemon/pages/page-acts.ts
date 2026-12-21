@@ -28,6 +28,9 @@ export const BROWSER_ACT_TIMEOUT_MS = 30_000;
 const BROWSER_PROBE_TIMEOUT_MS = 2_000;
 /** The most a read hands back; the daemon clips again to its own wire bound. */
 export const BROWSER_MAX_READ_CHARS = 200_000;
+
+/** The title the worker gives a page whose capture it withholds. Its address is then `about:blank` whatever the page shows. */
+export const CAPTURE_WITHHELD_TITLE = '[capture withheld]';
 /** The most matching lines a `find` hands back. */
 export const BROWSER_MAX_FIND_LINES = 200;
 

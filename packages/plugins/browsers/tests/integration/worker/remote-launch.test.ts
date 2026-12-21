@@ -64,7 +64,7 @@ describe('a browser on a worker machine', () => {
       mode: 'headless',
     });
 
-    const page = await browser.newPage({ url: 'https://example.test/' });
+    const page = await browser.newPage({});
     expect(page.actedPageId).toBe('p1');
     const picture = await browser.screenshot('p1');
     expect(picture.screenshotBase64).toBe('AAAA');
@@ -73,6 +73,86 @@ describe('a browser on a worker machine', () => {
     await browser.close();
     expect(children[0]?.pid).toBeGreaterThan(0);
     expect(await children[0]?.exited).not.toBeUndefined();
+  });
+
+  test('the far worker dying ends nothing here: its owner is told, and the same browser goes on once the machine has another', async () => {
+    const asked: string[] = [];
+    const encoder = new TextEncoder();
+    let say: (...records: readonly unknown[]) => void = () => undefined;
+    let settle: (end: { code: number; sentence: string }) => void = () => undefined;
+    let closes = 0;
+    const process: RemoteProcess = {
+      output: new ReadableStream<Uint8Array>({
+        start: controller => {
+          say = (...records) =>
+            controller.enqueue(encoder.encode(records.map(record => `${JSON.stringify(record)}\n`).join('')));
+          say({ type: 'ready' });
+        },
+      }),
+      write: text => void asked.push(text),
+      close: () => {
+        closes += 1;
+        settle({ code: 0, sentence: 'stopped' });
+      },
+      ended: new Promise(resolve => {
+        settle = resolve;
+      }),
+    };
+    const instance = new NodeSessionBrowserLauncher(
+      {} as never,
+      (() => undefined) as never,
+      launcherPorts({ clock: wallClock() }),
+      {},
+      undefined,
+      {
+        machine: () => 'mac-mini',
+        machineState: () => 'online',
+        listenerProver: { prove: async () => ({ kind: 'absent' }), holder: async () => undefined },
+        shutdownTimeoutMs: 100,
+        remote: async () => ({ ok: true, process }),
+      },
+    );
+    const browser = await instance.launch(VIEWPORT, 'work');
+    let lost = 0;
+    browser.onWorkerLost?.(() => {
+      lost += 1;
+    });
+    say({ type: 'page-target', pageId: 'work-pg-1', targetId: 'T1' });
+    const waiting = browser.read('work-pg-1').catch((error: unknown) => String(error));
+    say({ type: 'worker-lost' });
+
+    expect(await waiting).toContain('browser worker exited');
+    expect(lost).toBe(1);
+    expect(closes).toBe(0);
+    expect(await browser.location().catch((error: unknown) => String(error))).toContain('browser worker is closed');
+
+    // One that dies as it starts is an answer, not a wait; the next one takes over.
+    const failed = browser.reattach?.().catch((error: unknown) => String(error));
+    say({ type: 'worker-lost' });
+    expect(await failed).toContain('exited during launch');
+    // One that says it is ready and dies, both in one chunk, is a loss of its own: the attempt fails, its owner is told, and
+    // nothing is sent to a host that has no worker.
+    const brief = browser.reattach?.().catch((error: unknown) => String(error));
+    say({ type: 'ready' }, { type: 'worker-lost' });
+    expect(await brief).toContain('exited during launch');
+    expect(lost).toBe(2);
+    const before = asked.length;
+    expect(await browser.location().catch((error: unknown) => String(error))).toContain('browser worker is closed');
+    expect(asked).toHaveLength(before);
+    const attached = browser.reattach?.();
+    say({ type: 'ready' });
+    await attached;
+    expect(JSON.parse(asked.at(-1) ?? '{}')).toMatchObject({
+      method: 'reattach',
+      params: { memory: { pages: { T1: 'work-pg-1' }, secrets: false } },
+    });
+    const answered = browser.location();
+    const { id } = JSON.parse(asked.at(-1) ?? '{}') as { id: number };
+    say({ id, ok: true, result: { activePageId: null, pages: [] } });
+    expect((await answered).pages).toEqual([]);
+
+    await browser.close();
+    expect(closes).toBeGreaterThan(0);
   });
 
   test('the machine going offline mid-session ends the browser with a sentence; a new launch refuses, and nothing runs here', async () => {

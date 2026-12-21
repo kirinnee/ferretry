@@ -2,6 +2,7 @@ import { afterEach, describe, it } from 'bun:test';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { AgentControlKind, AgentControlReader, FerretId } from '@ferretry/kernel/contract';
+import type { FerretChangedPayload } from '@ferretry/core-ferrets/contract';
 import { implementDaemon, type Needer } from '@ferretry/kernel/manifest';
 import { ferret, type TestCaller, type TestHost, testHost } from '@ferretry/kernel/testing';
 import should from 'should';
@@ -323,6 +324,154 @@ describe('the browsers daemon half', () => {
 
     // Assert
     should(drivings).deepEqual([{ ferret: 'f1', page: 'p1', change: 'driving' }]);
+  });
+
+  it('should close the whole browser a ferret alone used when it ends, and leave it alone on any other change, a live replacement included', async () => {
+    const tabs = new Tabs();
+    let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
+    const half = implementDaemon(daemon.manifest, {
+      build: ctx => {
+        const made = buildBrowsers(ctx, { launcher: { launch: async () => tabs.automation } });
+        changed = made.hooks?.['ferret.changed'] as typeof changed;
+        return made;
+      },
+    });
+    host = await testHost({
+      plugins: [half],
+      uses: { ferrets: FERRETS, agentControl: ALL_ON },
+      fakes: { vault: new FakeVault(), gate: new FakeGate() },
+      gate: new StandInAdmission(() => ferretStanding(calling)),
+    });
+    await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f1'));
+    const closed = () =>
+      host?.published
+        .filter(entry => entry.event === 'browsers.page-changed')
+        .map(entry => entry.payload as { change: string; ferret: string })
+        .filter(change => change.change === 'closed')
+        .map(change => change.ferret);
+
+    await changed?.({ ferret: 'f1' as FerretId, state: 'idle', change: 'state' });
+    should(closed()).deepEqual([]);
+
+    // A live move stops the pane and relaunches the SAME ferret: that stop says so and is not an end.
+    await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped', replacing: true });
+    should(closed()).deepEqual([]);
+
+    await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped' });
+    should(closed()).deepEqual(['f1']);
+  });
+
+  it('should keep the whole browser, every page open, when the ferret stops after the owner used its toolbar', async () => {
+    const tabs = new Tabs();
+    let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
+    const half = implementDaemon(daemon.manifest, {
+      build: ctx => {
+        const made = buildBrowsers(ctx, { launcher: { launch: async () => tabs.automation } });
+        changed = made.hooks?.['ferret.changed'] as typeof changed;
+        return made;
+      },
+    });
+    host = await testHost({
+      plugins: [half],
+      uses: { ferrets: FERRETS, agentControl: ALL_ON },
+      fakes: { vault: new FakeVault(), gate: new FakeGate() },
+      gate: new StandInAdmission(request =>
+        request.arrival.kind === 'local' && request.arrival.privileged ? ferretStanding(calling) : ownerStanding(),
+      ),
+    });
+    await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f1'));
+    // The owner opens a tab in that ferret's browser from the toolbar (the host's own credential, no agent named).
+    const toolbar = await host.request('POST', '/v1/ferrets/f1/browser', {
+      body: { action: 'new-page', url: 'https://owner.example.test/' },
+    });
+    should(toolbar.status).equal(200);
+
+    await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped' });
+
+    const left = (await tabs.automation.location()).pages.map(page => page.url);
+    should(left).containEql('https://owner.example.test/');
+    should(left).containEql('https://example.test/');
+    should(tabs.calls).not.containEql('close');
+  });
+
+  /** The daemon half with its `ferret.changed` hook, a browser one ferret opened, and the owner's own credential. */
+  async function endedFerretWorld() {
+    const tabs = new Tabs();
+    let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
+    const half = implementDaemon(daemon.manifest, {
+      build: ctx => {
+        const made = buildBrowsers(ctx, { launcher: { launch: async () => tabs.automation } });
+        changed = made.hooks?.['ferret.changed'] as typeof changed;
+        return made;
+      },
+    });
+    host = await testHost({
+      plugins: [half],
+      uses: { ferrets: FERRETS, agentControl: ALL_ON },
+      fakes: { vault: new FakeVault(), gate: new FakeGate() },
+      gate: new StandInAdmission(request =>
+        request.arrival.kind === 'local' && request.arrival.privileged ? ferretStanding(calling) : ownerStanding(),
+      ),
+    });
+    await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f1'));
+    const end = async (): Promise<void> => {
+      await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped' });
+    };
+    return { tabs, host, end };
+  }
+
+  it('should keep the whole browser when the owner drove a ferret’s page through the browser tools route, with no viewer or take-over', async () => {
+    const { tabs, host: running, end } = await endedFerretWorld();
+    const navigated = await running.request('POST', '/v1/ferrets/f1/surfaces/browser/tools', {
+      body: { tool: 'browser.navigate', name: 'app', url: 'https://owner.example.test/' },
+    });
+    should(navigated.status).equal(200);
+
+    await end();
+
+    should(tabs.calls).not.containEql('close');
+  });
+
+  it('should keep the whole browser when the owner opened a page through the browser tools route', async () => {
+    const { tabs, host: running, end } = await endedFerretWorld();
+    const opened = await running.request('POST', '/v1/ferrets/f1/surfaces/browser/tools', {
+      body: { tool: 'browser.open', name: 'mine', url: 'https://owner.example.test/' },
+    });
+    should(opened.status).equal(200);
+
+    await end();
+
+    should(tabs.calls).not.containEql('close');
+  });
+
+  it('should keep the whole browser when a person took a page over and handed it back without driving it', async () => {
+    const { tabs, host: running, end } = await endedFerretWorld();
+    const control = '/v1/ferrets/f1/surfaces/browser/control';
+    should((await running.request('POST', control, { body: { action: 'takeover', key: 'app' } })).status).equal(200);
+    should((await running.request('POST', control, { body: { action: 'handback', key: 'app' } })).status).equal(200);
+
+    await end();
+
+    should(tabs.calls).not.containEql('close');
+  });
+
+  it('should reclaim the browser after the machine’s own sign-in window, which no person touched', async () => {
+    const { tabs, host: running, end } = await endedFerretWorld();
+    const signIn = running.provided(BrowsersPort, needer('accounts')).signIn;
+    should(signIn).not.be.undefined();
+    const answer = await signIn?.run({
+      ferret: 'f1' as FerretId,
+      profile: 'agent',
+      host: 'plain.test',
+      cleared: {} as never,
+    });
+    should(answer?.status).equal('stopped');
+    should(tabs.calls.filter(call => call.startsWith('new'))).have.length(2);
+    should(tabs.calls).not.containEql('close');
+
+    await end();
+
+    should(tabs.calls).containEql('close');
   });
 
   it('should publish PageChanged closed when a ferret closes its page, and for every page its session ends with', async () => {
