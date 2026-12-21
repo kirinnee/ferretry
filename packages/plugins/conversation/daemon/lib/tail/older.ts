@@ -9,7 +9,9 @@
  * THE ORDER IS THE POINT: stored text is MASKED first (with the secrets known now, a secret added after the row was stored
  * included), and only then projected, clipped and counted. A cut made before the mask can fall inside a secret and leave part of
  * it in view; a count made before it is wrong once a marker is longer than what it replaces. So every byte budget below is
- * measured on the FINAL answer, its envelope included, and the answer is never masked again.
+ * measured on the FINAL answer, its envelope included, and the answer is never masked again. The budget bounds the COMPLETE
+ * projected row (tool, source, app and the rest), not only its words: a row that cannot fit stands as a compact row of the
+ * same id, `shortened: true`, so a page is never empty-with-more and a cursor always rests on a row that was given.
  */
 import type {
   TailAfterView,
@@ -24,7 +26,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { maskedValue } from '../../seams/masked-body.ts';
-import { type ConversationRow, jsonBytes, pageOf, ROW_MAX_BYTES, rowOf } from './rows.ts';
+import { type ConversationRow, jsonBytes, ROW_MAX_BYTES, rowOf } from './rows.ts';
 
 /** The most a page of rows weighs as JSON, MASKED, envelope included: a share of what one frame carries once escaped again. */
 export const OLDER_PAGE_BYTES = 192 * 1024;
@@ -41,7 +43,15 @@ export const WHOLE_RECORD_BYTES = 256 * 1024;
 export interface StoredMasks {
   readonly text: (text: string) => Promise<string>;
   readonly heldBack?: (text: string) => number;
+  /**
+   * How many LEADING characters of a text could be the END of a secret whose start a cut took away (the part after a cut of the log's
+   * own head-and-tail shortening). Absent: nothing can be said, and the whole part after such a cut is not shown.
+   */
+  readonly leadingHeld?: (text: string) => number;
 }
+
+/** The log's own mark between the head and the tail of a text it shortened (the writer's format). */
+const CUT = '\n…\n';
 
 /** The longest tail of a stored text that is asked about: more than any secret is long, and under the redaction's own limit. */
 const HELD_WINDOW = 32 * 1024;
@@ -52,16 +62,60 @@ function heldOf(text: string, masks: StoredMasks): number {
   return Math.min(text.length, masks.heldBack(text.length > HELD_WINDOW ? text.slice(-HELD_WINDOW) : text));
 }
 
+/** How many leading characters of a part that follows a cut are held back: where a secret may have been cut off at its start. */
+function leadingOf(text: string, masks: StoredMasks): number {
+  if (masks.leadingHeld === undefined) return text.length;
+  return Math.min(text.length, masks.leadingHeld(text.length > HELD_WINDOW ? text.slice(0, HELD_WINDOW) : text));
+}
+
+/** Whether a complete secret lies across `at` of `text`: masking the two sides apart is not masking the whole. */
+async function straddles(text: string, at: number, whole: string, masks: StoredMasks): Promise<boolean> {
+  return (await masks.text(text.slice(0, at))) + (await masks.text(text.slice(at))) !== whole;
+}
+
 /**
- * A stored record with every word masked. The log's own cut (`clipped`) can fall inside a secret, which no mask can then match, so
- * a text it shortened loses the tail that could still be the start of one before it is masked.
+ * `text[from, to)` masked, the secrets found on the WHOLE of `text` and the slice taken afterwards: a bound that would fall inside a
+ * complete secret moves away from it (outwards over the held part), so a secret is masked whole or hidden whole, never cut open.
  */
+async function maskedWithin(text: string, from: number, to: number, masks: StoredMasks): Promise<string> {
+  if (from >= to) return '';
+  const whole = await masks.text(text);
+  let last = to;
+  for (let step = 1; last > from && (await straddles(text, last, whole, masks)); step *= 2)
+    last = Math.max(from, last - step);
+  let first = from;
+  for (let step = 1; first < last && (await straddles(text, first, whole, masks)); step *= 2)
+    first = Math.min(last, first + step);
+  return await masks.text(
+    text
+      .slice(first, last)
+      .replace(/^[\uDC00-\uDFFF]/u, '')
+      .replace(/[\uD800-\uDBFF]$/u, ''),
+  );
+}
+
+/**
+ * A stored text with every secret masked. The log's own cut (`clipped`) can fall inside a secret, which no mask can then match, so a
+ * text it shortened loses what could be the start of a secret before each cut and what could be the end of one after it: the end of
+ * every part (the held-back tail) and the start of every part that follows a cut (the head-and-tail format).
+ */
+async function maskedText(text: string, shortened: boolean, masks: StoredMasks): Promise<string> {
+  if (!shortened) return await masks.text(text);
+  const parts: string[] = [];
+  const pieces = text.split(CUT);
+  for (const [index, part] of pieces.entries()) {
+    const from = index === 0 ? 0 : leadingOf(part, masks);
+    parts.push(await maskedWithin(part, from, part.length - heldOf(part, masks), masks));
+  }
+  return parts.join(CUT);
+}
+
+/** A stored record with every word masked, the text included (see {@link maskedText}). */
 async function maskedRecord(record: TailRecord, masks: StoredMasks): Promise<TailRecord> {
   const { text, ...rest } = record;
   const words = (await maskedValue(rest, masks.text)) as Omit<TailRecord, 'text'>;
   if (text === undefined) return words as TailRecord;
-  const shown = record.clipped === undefined ? text : text.slice(0, text.length - heldOf(text, masks));
-  return { ...words, text: await masks.text(shown.replace(/[\uD800-\uDBFF]$/u, '')) };
+  return { ...words, text: await maskedText(text, record.clipped !== undefined, masks) };
 }
 
 const maskedRecords = async (records: readonly TailRecord[], masks: StoredMasks): Promise<TailRecord[]> => {
@@ -76,6 +130,39 @@ const WORST_HEAD = { epoch: Number.MAX_SAFE_INTEGER, seq: Number.MAX_SAFE_INTEGE
 
 /** What an answer weighs with no rows in it: its keys, its cursors at their longest and its brackets. */
 const envelopeBytes = (shape: { readonly [key: string]: JsonValue }): number => jsonBytes({ ...shape, rows: [] });
+
+/** What a compact row keeps of a tool's name and id: enough to tell the call apart, never the room metadata took. */
+const COMPACT_TOOL_CHARS = 80;
+/** The room a compact row leaves for the `shortened` mark. */
+const SHORTENED_MARK = '"shortened":true,'.length;
+
+/**
+ * The compact row of a record that cannot fit whole: the SAME id, kind, time and place, the words cut to what is left, the tool
+ * named in short, and `shortened: true`; the app, the pictures and the rest of the metadata are left off. It is read from the stored
+ * record, so its version (the cursor) is the record's own.
+ */
+function compactRow(record: TailRecord, cap: number): ConversationRow {
+  const { tool, app: _app, images: _images, ...bare } = record;
+  const short =
+    tool === undefined
+      ? {}
+      : { tool: { name: tool.name.slice(0, COMPACT_TOOL_CHARS), id: tool.id.slice(0, COMPACT_TOOL_CHARS) } };
+  const row = { ...rowOf({ ...bare, ...short }, cap - SHORTENED_MARK), shortened: true };
+  // Last resort (a place or an id that is itself over the cap): the row's identity and nothing else.
+  return jsonBytes(row) <= cap ? row : { id: record.recordId.slice(0, 512), kind: record.kind, shortened: true };
+}
+
+/**
+ * ONE row of the answer, the COMPLETE projection (words, tool, source, app, pictures) inside `cap` bytes of JSON: the row as the page
+ * gives it when it fits, else its compact row. So one row always fits an empty answer, and a cursor can rest on it.
+ */
+function rowFitting(record: TailRecord, cap: number): ConversationRow {
+  const row = rowOf(record, cap);
+  return jsonBytes(row) <= cap ? row : compactRow(record, cap);
+}
+
+/** The most one row of a page weighs: the row bound, and never more than an answer has room for after its envelope. */
+const roomOf = (envelope: number): number => Math.min(ROW_MAX_BYTES, OLDER_PAGE_BYTES - envelope - 1);
 
 export interface OlderDeps {
   readonly after: (ferret: string, after: TailBefore, max: number) => Promise<TailOlderResult<TailAfterView>>;
@@ -118,6 +205,30 @@ const UNKNOWN_ROW: TailOlderFailure = {
   sentence: 'The conversation log does not hold that row.',
 };
 
+/** Up to the budget of rows from the NEWEST side of `records`, oldest first, one row per record id (the first sighting keeps the place). */
+function fromNewest(
+  records: readonly TailRecord[],
+  envelope: number,
+): { readonly rows: ConversationRow[]; readonly kept: TailRecord[]; readonly whole: boolean } {
+  const seen = new Set<string>();
+  const unique = records.filter(record => {
+    if (seen.has(record.recordId)) return false;
+    seen.add(record.recordId);
+    return true;
+  });
+  const rows: ConversationRow[] = [];
+  const kept: TailRecord[] = [];
+  let bytes = envelope;
+  for (const record of unique.reverse()) {
+    const row = rowFitting(record, roomOf(envelope));
+    bytes += jsonBytes(row) + (rows.length === 0 ? 0 : 1);
+    if (bytes > OLDER_PAGE_BYTES) return { rows, kept, whole: false };
+    rows.unshift(row);
+    kept.unshift(record);
+  }
+  return { rows, kept, whole: true };
+}
+
 export async function olderOf(
   deps: OlderDeps,
   ferret: string,
@@ -130,8 +241,8 @@ export async function olderOf(
   const { below, head } = answer.value;
   const records = await maskedRecords(answer.value.records, masks);
   const envelope = envelopeBytes({ next: WORST_CURSOR, below: 'start', head: head === null ? null : WORST_HEAD });
-  const { rows, whole } = pageOf(records, OLDER_PAGE_BYTES - envelope + 2);
-  const oldest = records.find(record => record.recordId === rows[0]?.id)?.version;
+  const { rows, kept, whole } = fromNewest(records, envelope);
+  const oldest = kept[0]?.version;
   return {
     ok: true,
     value: {
@@ -178,8 +289,13 @@ export async function wholeOf(
   const { record } = answer.value;
   if (record === undefined || record === null) return UNKNOWN_ROW;
   const masked = await maskedRecord(record, masks);
-  // The row's own fields all pass (`rowOf`); only the words are not bounded by the row's bound.
-  const row = rowOf({ ...masked, text: undefined });
+  // The row's own fields all pass (`rowOf`); only the words are not bounded by the row's bound. Metadata that alone takes more than
+  // half the cap stands as the compact row (shortened), so the words always have room and the answer always fits.
+  const whole = rowOf({ ...masked, text: undefined });
+  const row =
+    jsonBytes({ row: whole }) <= WHOLE_RECORD_BYTES / 2
+      ? whole
+      : compactRow({ ...masked, text: undefined }, WHOLE_RECORD_BYTES / 2);
   return { ok: true, value: { row: masked.text === undefined ? row : fitted(row, masked.text, WHOLE_RECORD_BYTES) } };
 }
 
@@ -217,7 +333,7 @@ function fromOldest(
   for (const record of records) {
     if (seen.has(record.recordId)) continue;
     seen.add(record.recordId);
-    const row = rowOf(record, Math.min(ROW_MAX_BYTES, OLDER_PAGE_BYTES - envelope));
+    const row = rowFitting(record, roomOf(envelope));
     bytes += jsonBytes(row) + (rows.length === 0 ? 0 : 1);
     if (bytes > OLDER_PAGE_BYTES) return { rows, kept, cut: true };
     rows.push(row);
@@ -291,7 +407,6 @@ export async function aroundOf(
   const { records } = answer.value;
   const masked = await maskedRecords(records, masks);
   const hitId = await masks.text(hit);
-  const rows = masked.map(record => rowOf(record, Math.min(ROW_MAX_BYTES, OLDER_PAGE_BYTES - 2)));
   const at = Math.max(
     0,
     records.findIndex(record => record.recordId === hit),
@@ -304,6 +419,7 @@ export async function aroundOf(
     above: 'more',
     head: head === null ? null : WORST_HEAD,
   });
+  const rows = masked.map(record => rowFitting(record, roomOf(envelope)));
   let from = at;
   let to = at;
   let bytes = envelope + jsonBytes(rows[at] as ConversationRow);
