@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const RevealAccountFieldSchema = z.union([
+const RevealAccountFieldSchema = z.union([
   z.enum(['password', 'note', 'recovery-codes', 'totp-code-now']),
   z.string().regex(/^extra:[A-Za-z0-9_-]{1,64}$/u),
 ]);
