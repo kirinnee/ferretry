@@ -431,3 +431,17 @@ describe('an act step is undoable only by its own `Undo:` line (train-16 fix: th
     expect(approvalInputOf(mitigation, md).steps).toContainEqual({ undo: false });
   });
 });
+
+describe('an Undo line must hold an instruction (train-16 fix: #4096 r1 GPT blocker 1)', () => {
+  const mitigation = facts({ kind: 'act', mitigation: true });
+  const step = (undo: string) => `## Goal\n\nstop the harm\n\n## Steps\n\n1. move the marker\n   - Undo: ${undo}\n`;
+  test('"not applicable", a lone dash and "N.A." say nothing, so the owner is asked', () => {
+    for (const nothing of ['not applicable.', 'Not needed', '—', '– –', 'N.A.', '...']) {
+      expect(approvalInputOf(mitigation, step(nothing)).steps).toEqual([{ undo: false }]);
+      expect(whoApproves(approvalInputOf(mitigation, step(nothing))).approver).toBe('owner');
+    }
+  });
+  test('a real instruction still counts (control)', () => {
+    expect(approvalInputOf(mitigation, step('roll back the release.')).steps).toEqual([{ undo: true }]);
+  });
+});
