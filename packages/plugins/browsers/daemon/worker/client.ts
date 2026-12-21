@@ -712,7 +712,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
       );
       if (this.icons === undefined) return raw;
       await this.icons.ready();
-      return withRememberedIcons(raw, this.icons);
+      return await withRememberedIcons(raw, this.icons);
     } finally {
       this.pending.delete(id);
     }

@@ -159,16 +159,16 @@ describe('a worker reply with the memory applied', () => {
 
   it('remembers the icon a profile page came with and fills a later page of that origin that has none, dropping its reason', async () => {
     const memory = new IconMemory(fake());
-    withRememberedIcons({ pages: [{ id: 'p1', url: 'https://a.test/one', ...profile, favicon: ICON }] }, memory);
-    const later = withRememberedIcons(
+    await withRememberedIcons({ pages: [{ id: 'p1', url: 'https://a.test/one', ...profile, favicon: ICON }] }, memory);
+    const later = (await withRememberedIcons(
       { pages: [{ id: 'p2', url: 'https://a.test/two', ...profile, faviconWhy: 'unavailable' }], other: 1 },
       memory,
-    ) as { pages: Record<string, unknown>[]; other: number };
+    )) as { pages: Record<string, unknown>[]; other: number };
     expect(later.other).toBe(1);
     expect(later.pages[0]).toEqual({ id: 'p2', url: 'https://a.test/two', incognito: false, favicon: ICON });
   });
 
-  it('leaves a page alone when it has its own icon, no remembered one, no http(s) origin, or is not attested to be in the profile', () => {
+  it('leaves a page alone when it has its own icon, no remembered one, no http(s) origin, or is not attested to be in the profile', async () => {
     const memory = new IconMemory(fake());
     memory.remember('https://a.test', ICON);
     const reply = {
@@ -181,18 +181,71 @@ describe('a worker reply with the memory applied', () => {
         'not a page',
       ],
     };
-    const out = withRememberedIcons(reply, memory) as { pages: unknown[] };
+    const out = (await withRememberedIcons(reply, memory)) as { pages: unknown[] };
     expect(out.pages).toEqual(reply.pages);
     // A page of the profile that came with an icon of its own replaced what was remembered.
     expect(memory.recall('https://a.test')).toBe(OTHER);
     // An incognito page's icon is never written down.
-    withRememberedIcons({ pages: [{ id: '9', url: 'https://secret.test/', incognito: true, favicon: ICON }] }, memory);
+    await withRememberedIcons(
+      { pages: [{ id: '9', url: 'https://secret.test/', incognito: true, favicon: ICON }] },
+      memory,
+    );
     expect(memory.recall('https://secret.test')).toBeUndefined();
   });
 
-  it('passes a reply that is no page list straight through', () => {
+  it('passes a reply that is no page list straight through', async () => {
     const memory = new IconMemory(fake());
     for (const reply of [undefined, 'text', { pages: 'no' }, { url: 'https://a.test/' }, null])
-      expect(withRememberedIcons(reply, memory)).toBe(reply);
+      expect(await withRememberedIcons(reply, memory)).toBe(reply);
+  });
+});
+
+describe('an icon the status would not show exactly as it is', () => {
+  const profile = { incognito: false };
+  const flush = async (): Promise<void> => {
+    for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  };
+
+  it('is never remembered, never written, and not shown from the memory either', async () => {
+    const ports = fake();
+    const memory = new IconMemory(ports, async favicon => favicon !== OTHER);
+    await withRememberedIcons({ pages: [{ id: '1', url: 'https://a.test/', ...profile, favicon: ICON }] }, memory);
+    await withRememberedIcons({ pages: [{ id: '2', url: 'https://b.test/', ...profile, favicon: OTHER }] }, memory);
+    await flush();
+    expect(memory.recall('https://b.test')).toBeUndefined();
+    expect(JSON.stringify(ports.saves)).toContain(ICON);
+    expect(JSON.stringify(ports.saves)).not.toContain(OTHER);
+  });
+
+  it('is forgotten, and so rewritten out of the file, when the memory held it before the redaction learned it', async () => {
+    const ports = fake();
+    let secret = '';
+    const memory = new IconMemory(ports, async favicon => secret === '' || !favicon.includes(secret));
+    memory.remember('https://a.test', ICON);
+    await flush();
+    secret = ICON.slice(40, 52);
+    const shown = (await withRememberedIcons(
+      { pages: [{ id: '1', url: 'https://a.test/x', ...profile }] },
+      memory,
+    )) as {
+      pages: Record<string, unknown>[];
+    };
+    await flush();
+    expect(shown.pages[0]).not.toHaveProperty('favicon');
+    expect(memory.recall('https://a.test')).toBeUndefined();
+    expect(JSON.stringify(ports.saves.at(-1))).not.toContain(secret);
+  });
+
+  it('fails closed when the decision itself fails', async () => {
+    const ports = fake();
+    const memory = new IconMemory(ports, async () => {
+      throw new Error('vault locked');
+    });
+    expect(await memory.admits(ICON)).toBe(false);
+    await withRememberedIcons({ pages: [{ id: '1', url: 'https://a.test/', ...profile, favicon: ICON }] }, memory);
+    await flush();
+    expect(memory.recall('https://a.test')).toBeUndefined();
+    expect(ports.saves).toEqual([]);
+    memory.forget('https://never-there.test');
   });
 });

@@ -69,7 +69,7 @@ import { ProcListenerProver } from './worker/control/adapters/listener-prover.ts
 import { NodeBrowserLoginRuntime, XvfbDisplay } from './worker/control/adapters/login-runtime.ts';
 import { loopbackFirewallDoctor } from './proxy/firewall/doctor.ts';
 import { BrowserProfileStore } from './worker/control/adapters/profile-store.ts';
-import { IconMemory } from './worker/icon-memory.ts';
+import { IconMemory, admittedBy } from './worker/icon-memory.ts';
 import { iconMemoryState } from './worker/icon-memory-state.ts';
 import { stealthLaunchFor } from './worker/control/policy.ts';
 import type { StartWorker } from './worker/client.ts';
@@ -148,7 +148,8 @@ export function buildBrowsers(
   const iconMemoryOf = (identity: string): IconMemory => {
     let memory = iconMemories.get(identity);
     if (memory === undefined) {
-      memory = new IconMemory(iconMemoryState(kernel.state, identity));
+      // The memory writes the ordinary identity state file, so it asks the status's own redaction decision before keeping an icon.
+      memory = new IconMemory(iconMemoryState(kernel.state, identity), admittedBy(kernel.redaction));
       iconMemories.set(identity, memory);
     }
     return memory;

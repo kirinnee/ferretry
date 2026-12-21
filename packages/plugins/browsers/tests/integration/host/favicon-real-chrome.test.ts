@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import { createServer } from 'node:http';
 import { type Browser, type BrowserContext, chromium } from 'playwright-core';
-import { type IconSession, SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
+import { BUFFER_LIMITS, type IconSession, SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
 import { readFaviconVia } from '../../../daemon/worker/adapters/favicon-read.ts';
 import { FAVICON_MAX_BYTES, type FaviconReading } from '../../../daemon/worker/favicon.ts';
 
@@ -251,6 +251,48 @@ describe('the icon reader in a real Chrome', () => {
   it('cannot be steered by a page that replaces fetch, btoa, typed-array and Response methods', async () => {
     const found = await reading('/hostile');
     expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
+  });
+});
+
+describe('the icon watcher’s buffer cap, against network emulation’s bare Network.enable', () => {
+  type Raw = { send(m: string, p?: unknown): Promise<unknown>; on(e: string, h: (p: never) => void): unknown };
+  /** Loads /big (its icon is 32 KiB, over the 16 KiB cap) and says whether `reader` can still fetch that icon's body from Chrome. */
+  async function bodyAvailable(reader: 'shared' | 'own'): Promise<boolean> {
+    const page = await context.newPage();
+    const pageSession = (await context.newCDPSession(page)) as unknown as Raw;
+    const watcher = reader === 'shared' ? pageSession : ((await context.newCDPSession(page)) as unknown as Raw);
+    try {
+      let requestId: string | undefined;
+      let finished = false;
+      watcher.on('Network.requestWillBeSent', ((params: { requestId: string; request: { url: string } }) => {
+        if (params.request.url.endsWith('/icons/big.png')) requestId = params.requestId;
+      }) as never);
+      watcher.on('Network.loadingFinished', ((params: { requestId: string }) => {
+        if (params.requestId === requestId) finished = true;
+      }) as never);
+      await watcher.send('Network.enable', BUFFER_LIMITS);
+      // What the worker's network emulation sends when it applies or resets: a bare enable on the PAGE's session.
+      await pageSession.send('Network.enable');
+      await page.goto(`${origin}/big`);
+      for (let spins = 0; spins < 50 && !finished; spins += 1) await new Promise(resolve => setTimeout(resolve, 100));
+      expect(finished).toBe(true);
+      try {
+        await watcher.send('Network.getResponseBody', { requestId });
+        return true;
+      } catch {
+        return false;
+      }
+    } finally {
+      await page.close();
+    }
+  }
+
+  it('is lifted when the watcher shares the page’s session (why it has its own)', async () => {
+    expect(await bodyAvailable('shared')).toBe(true);
+  });
+
+  it('holds on the watcher’s own session: Chrome will not hand over a body over the cap', async () => {
+    expect(await bodyAvailable('own')).toBe(false);
   });
 });
 

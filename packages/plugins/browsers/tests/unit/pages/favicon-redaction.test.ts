@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { LiveWindowLedger } from '@ferretry/std/live-window';
 import { BrowserStatusSchema } from '../../../contract/wire/browser.ts';
 import { mapStrings, withAddressRule } from '../../../daemon/address-rule.ts';
+import { IconMemory, admittedBy, withRememberedIcons } from '../../../daemon/worker/icon-memory.ts';
 import { type FerretBrowserGuard, pageRoutes } from '../../../daemon/pages/routes.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import { protectionWindows } from '../../../daemon/protection/windows.ts';
@@ -125,4 +126,40 @@ describe('the status route with an icon that carries a redacted string', () => {
         // The person keeps the other page's picture; a ferret never had pictures at all.
         expect(pages.find(item => item.id === pageIds.plain)?.favicon).toBe(kind === 'host' ? ICON_PLAIN : undefined);
       });
+});
+
+describe('the durable icon memory', () => {
+  // A real, checked icon (the memory keeps nothing else) whose address carries a string the redaction knows.
+  const PNG16 = Buffer.from(
+    Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8,
+      6, 0, 0, 0, 0, 0, 0, 0,
+    ]),
+  );
+  const CHECKED = `data:image/png;base64,${PNG16.toString('base64')}`;
+  const KNOWN = CHECKED.slice(30, 42);
+  /** The same decision the daemon wires (`admittedBy(kernel.redaction)`) over the same redaction the status route uses. */
+  async function memoryAfter(secret: string, favicon: string) {
+    const saves: unknown[] = [];
+    const memory = new IconMemory(
+      { load: async () => undefined, save: async document => void saves.push(document) },
+      admittedBy(withAddressRule(slicedRedaction(secret, { sync: [], sliced: [] }))),
+    );
+    await withRememberedIcons({ pages: [{ id: '1', url: 'https://a.test/', incognito: false, favicon }] }, memory);
+    for (let n = 0; n < 8; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    return { saves, shown: memory.recall('https://a.test') };
+  }
+
+  it('never holds, in memory or on disk, an icon the status would leave out', async () => {
+    const hostile = await memoryAfter(KNOWN, CHECKED);
+    expect(hostile.shown).toBeUndefined();
+    expect(JSON.stringify(hostile.saves)).not.toContain(KNOWN);
+    expect(hostile.saves).toEqual([]);
+  });
+
+  it('still remembers an icon nothing would change', async () => {
+    const plain = await memoryAfter(SECRET, CHECKED);
+    expect(plain.shown).toBe(CHECKED);
+    expect(JSON.stringify(plain.saves)).toContain(CHECKED);
+  });
 });

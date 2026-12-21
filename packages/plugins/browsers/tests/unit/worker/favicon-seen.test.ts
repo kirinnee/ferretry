@@ -153,18 +153,41 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     expect(bodiesAsked()).toEqual([]);
   });
 
-  it('refuses a body that is over the cap although nothing was counted for it, before decoding it', async () => {
+  it('refuses a body that is over the cap although little was counted for it, before decoding it', async () => {
     const big = Buffer.alloc(FAVICON_MAX_BYTES + 1, 1);
     const { seen, fire } = await attached({
       body: async () => ({ body: big.toString('base64'), base64Encoded: true }),
     });
-    icon(fire, 'r1', 'https://site.test/a.png', { chunks: [] });
+    icon(fire, 'r1', 'https://site.test/a.png', { chunks: [3] });
     expect(await seen.read('https://site.test/a.png', 'L1')).toEqual({ bytes: new Uint8Array(), tooLarge: true });
     const text = await attached({
       body: async () => ({ body: 'x'.repeat(FAVICON_MAX_BYTES + 1), base64Encoded: false }),
     });
-    icon(text.fire, 'r2', 'https://site.test/b.svg', { chunks: [] });
+    icon(text.fire, 'r2', 'https://site.test/b.svg', { chunks: [3] });
     expect(await text.seen.read('https://site.test/b.svg', 'L1')).toEqual({ bytes: new Uint8Array(), tooLarge: true });
+  });
+
+  it('never asks for the body of a response with no decoded bytes counted, or whose completion came before a qualifying answer', async () => {
+    const { seen, fire, bodiesAsked } = await attached();
+    icon(fire, 'z', 'https://site.test/zero.png', { chunks: [] });
+    // Completion first, the answer after: nothing qualifying had been reported when it finished.
+    fire('Network.requestWillBeSent', {
+      requestId: 'early',
+      loaderId: 'L1',
+      frameId: 'MAIN',
+      type: 'Other',
+      request: { url: 'https://site.test/early.png' },
+    });
+    fire('Network.dataReceived', { requestId: 'early', dataLength: 3 });
+    fire('Network.loadingFinished', { requestId: 'early' });
+    fire('Network.responseReceived', {
+      requestId: 'early',
+      type: 'Other',
+      response: { status: 200, mimeType: 'image/png' },
+    });
+    expect(await seen.read('https://site.test/zero.png', 'L1')).toBeUndefined();
+    expect(await seen.read('https://site.test/early.png', 'L1')).toBeUndefined();
+    expect(bodiesAsked()).toEqual([]);
   });
 
   it('reads a text body too (an SVG is handed to the byte checks, which refuse it)', async () => {

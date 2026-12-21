@@ -92,7 +92,8 @@ import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
 import { CastRearm } from './cast-rearm.ts';
 import { readFaviconVia } from './adapters/favicon-read.ts';
-import { type IconSession, SeenIcons } from './adapters/favicon-seen.ts';
+import type { SeenIcons } from './adapters/favicon-seen.ts';
+import { openIconWatch } from './adapters/favicon-watch.ts';
 import { FaviconCache, type FaviconReading } from './favicon.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -364,13 +365,10 @@ function watch(page: Page, key: string): void {
     'response',
     guarded(response => logOf(networks, key, () => newNetworkLog(page)).responded(response.request(), response)),
   );
-  // What Chrome fetched for the page's own tab icon is read from its own DevTools record (favicon-seen.ts); the worker asks the network for nothing.
-  void pageSession(page)
-    .then(async session => {
-      const seen = new SeenIcons(session as unknown as IconSession);
-      seenIcons.set(page, seen);
-      await seen.attach();
-    })
+  // What Chrome fetched for the page's own tab icon is read from its own DevTools record (favicon-seen.ts) on a session of its own
+  // (favicon-watch.ts: network emulation's bare Network.enable must not lift its buffer cap); the worker asks the network for nothing.
+  void openIconWatch(page.context(), page)
+    .then(seen => void seenIcons.set(page, seen))
     .catch(() => undefined);
   page.on(
     'response',

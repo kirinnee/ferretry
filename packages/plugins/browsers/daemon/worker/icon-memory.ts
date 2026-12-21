@@ -16,6 +16,10 @@ import { FAVICON_MAX_URL_CHARS, faviconUrlOf } from './favicon.ts';
  * - **Bounded.** At most {@link ICON_MEMORY_MAX_ORIGINS} origins, the least recently used forgotten first.
  * - **Profile pages only.** A page that is not attested to be in the identity's own profile (an incognito or secure ferret's page,
  *   or one whose context is unknown) neither adds to nor reads from the memory: what such a page visited is not written down.
+ * - **Nothing the status would hide.** The memory is written to the ordinary identity state file, so a value that the response
+ *   redaction would change (a known secret inside an icon address) is never written: {@link IconMemory.admits} asks the SAME decision
+ *   the status route takes (`scope.text(icon) === icon`, `daemon/index.ts`), before an icon is remembered and again before a
+ *   remembered one is shown, and one that no longer passes is forgotten (and so rewritten out of the file).
  * - **Owner-only file** (`0600`, through `kernel.state`), written whole after a change; nothing is written for a read.
  */
 export const ICON_MEMORY_MAX_ORIGINS = 500;
@@ -40,14 +44,44 @@ export function originOf(address: unknown): string | undefined {
   }
 }
 
+/** The admission decision of the status itself: an icon the redaction would change is neither written nor shown (`pages/acts.ts` omits it). */
+export function admittedBy(redaction: {
+  read<T>(fn: (scope: { text(s: string): string }) => T | Promise<T>): Promise<T>;
+}) {
+  return async (favicon: string): Promise<boolean> => await redaction.read(scope => scope.text(favicon) === favicon);
+}
+
 export class IconMemory {
   readonly #icons = new Map<string, string>();
   readonly #loaded: Promise<void>;
   #dirty = false;
   #saving = false;
 
-  constructor(private readonly ports: IconMemoryPorts) {
+  /**
+   * `admit` is the redaction decision for one icon: true when the status would show it exactly as it is. Absent, every checked
+   * icon is admitted (a test); it failing counts as no.
+   */
+  constructor(
+    private readonly ports: IconMemoryPorts,
+    private readonly admit: (favicon: string) => Promise<boolean> = async () => true,
+  ) {
     this.#loaded = this.#load();
+  }
+
+  /** Whether `favicon` may be written to, or shown from, this memory: the redaction decision, failing closed. */
+  async admits(favicon: string): Promise<boolean> {
+    try {
+      return (await this.admit(favicon)) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** `origin` is forgotten (and so out of the file at the next save). */
+  forget(origin: string): void {
+    if (!this.#icons.delete(origin)) return;
+    this.#dirty = true;
+    void this.#flush();
   }
 
   /** Resolves once the saved memory has been read (never rejects). */
@@ -119,22 +153,29 @@ interface PageRecord {
  * its origin; a page with none gets the one remembered (and no reason). Returns the same value when it is no page list, and
  * never throws: whatever it cannot read is passed on untouched for the normaliser to judge.
  */
-export function withRememberedIcons(raw: unknown, memory: IconMemory): unknown {
+export async function withRememberedIcons(raw: unknown, memory: IconMemory): Promise<unknown> {
   if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as { pages?: unknown }).pages)) return raw;
-  const pages = (raw as { pages: unknown[] }).pages.map((item): unknown => {
-    if (typeof item !== 'object' || item === null) return item;
-    const page = item as PageRecord;
-    const origin = page.incognito === false ? originOf(page.url) : undefined;
-    if (origin === undefined) return item;
-    const own = faviconUrlOf(page.favicon);
-    if (own !== undefined) {
-      memory.remember(origin, own);
-      return item;
-    }
-    const remembered = memory.recall(origin);
-    if (remembered === undefined) return item;
-    const { faviconWhy: _why, ...rest } = item as Record<string, unknown>;
-    return { ...rest, favicon: remembered };
-  });
+  const pages: unknown[] = [];
+  for (const item of (raw as { pages: unknown[] }).pages) pages.push(await withRememberedIcon(item, memory));
   return { ...(raw as Record<string, unknown>), pages };
+}
+
+async function withRememberedIcon(item: unknown, memory: IconMemory): Promise<unknown> {
+  if (typeof item !== 'object' || item === null) return item;
+  const page = item as PageRecord;
+  const origin = page.incognito === false ? originOf(page.url) : undefined;
+  if (origin === undefined) return item;
+  const own = faviconUrlOf(page.favicon);
+  if (own !== undefined) {
+    if (await memory.admits(own)) memory.remember(origin, own);
+    return item;
+  }
+  const remembered = memory.recall(origin);
+  if (remembered === undefined) return item;
+  if (!(await memory.admits(remembered))) {
+    memory.forget(origin);
+    return item;
+  }
+  const { faviconWhy: _why, ...rest } = item as Record<string, unknown>;
+  return { ...rest, favicon: remembered };
 }

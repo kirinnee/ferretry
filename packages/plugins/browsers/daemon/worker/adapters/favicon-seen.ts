@@ -14,9 +14,11 @@ import { FAVICON_MAX_BYTES, type SeenIcon } from '../favicon.ts';
  *   fetch) made by the MAIN frame for the CURRENT committed main-frame document (its `loaderId`) is a candidate. A response of
  *   an iframe, or of a document that has since been replaced, is ignored; a navigation drops everything kept and any read still
  *   in flight is discarded when it ends.
- * - It must answer 200 with an `image/*` type. Its DECODED size is counted as it arrives (`Network.dataReceived`) and past
- *   {@link FAVICON_MAX_BYTES} it is only "too large": its body is never asked for. Chrome is also told to buffer at most
- *   {@link BUFFER_LIMITS} of any one response for this watcher, so a body it can hand over is small whatever was counted.
+ * - It must answer 200 with an `image/*` type, and its completion counts only after that answer. Its DECODED size is counted as it
+ *   arrives (`Network.dataReceived`): none counted at completion and it is dropped (a body of unknown size is never asked for), and
+ *   past {@link FAVICON_MAX_BYTES} it is only "too large": its body is never asked for. Chrome is also told to buffer at most
+ *   {@link BUFFER_LIMITS} of any one response for this watcher (on a DevTools session of its own, `./favicon-watch.ts`, so nothing
+ *   else's `Network.enable` can lift that), so a body it can hand over is small whatever was counted.
  * - A body is read only AFTER the document named that address as its icon (the caller asks for it by address), only once
  *   Chrome says the response finished, one read at a time, with at most {@link READS_MAX} waiting.
  * - Entries are keyed by the address the request chain STARTED at (the address the page named, before any redirect).
@@ -56,6 +58,8 @@ interface Candidate {
   readonly root: string;
   readonly loaderId: string;
   decoded: number;
+  /** A qualifying response (200, an image type, type Other) was reported for it. */
+  answered: boolean;
   phase: 'loading' | 'finished';
   tooLarge: boolean;
   icon?: SeenIcon;
@@ -90,8 +94,12 @@ export class SeenIcons {
     on('Network.responseReceived', params => this.#responded(params));
     on('Network.dataReceived', params => this.#data(params));
     on('Network.loadingFinished', params => {
-      const candidate = this.#candidates.get(text(params.requestId) ?? '');
-      if (candidate !== undefined) candidate.phase = 'finished';
+      const id = text(params.requestId) ?? '';
+      const candidate = this.#candidates.get(id);
+      if (candidate === undefined) return;
+      // Readable only after Chrome reported a qualifying response and counted bytes for it: a body of unknown size is never asked for.
+      if (candidate.answered && candidate.decoded > 0) candidate.phase = 'finished';
+      else this.#candidates.delete(id);
     });
     on('Network.loadingFailed', params => this.#candidates.delete(text(params.requestId) ?? ''));
     try {
@@ -130,6 +138,7 @@ export class SeenIcons {
       root,
       loaderId: this.#loaderId,
       decoded: 0,
+      answered: false,
       phase: 'loading',
       tooLarge: false,
     });
@@ -146,6 +155,7 @@ export class SeenIcons {
     const response = record(params.response);
     const mime = (text(response.mimeType) ?? '').toLowerCase();
     if (params.type !== 'Other' || response.status !== 200 || !mime.startsWith('image/')) this.#candidates.delete(id);
+    else candidate.answered = true;
   }
 
   #data(params: Record<string, unknown>): void {
