@@ -12,7 +12,7 @@ import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { MergeVerdict, PushTarget } from '../merge-consent/resolver.ts';
 import type { AccountKit } from '../launch/environment.ts';
-import { type DefaultBranchDeps, type DefaultBranchRead, defaultBranchRefs } from './default-branch.ts';
+import { type DefaultBranchDeps, defaultBranchRefs } from './default-branch.ts';
 import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
