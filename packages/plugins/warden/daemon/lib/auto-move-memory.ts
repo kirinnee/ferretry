@@ -48,6 +48,11 @@ export function settle(
       session.held !== undefined &&
       ((keepEnded && session.held.startsWith('login_ended|')) ||
         (subject !== undefined && session.held.startsWith(`${subject.trigger}|${subject.agent}|`)));
+    // The logins that failed it stand as long as it is still a candidate off the same login for the same reason.
+    const failedStill =
+      session.failedMoves !== undefined &&
+      ((keepEnded && session.failedMoves.key.startsWith('login_ended|')) ||
+        (subject !== undefined && session.failedMoves.key === `${subject.trigger}|${subject.agent}`));
     // Only a live-confirmed departure clears this cache; Asks preserves the owner's No across stays.
     const proposedStill =
       session.proposed !== undefined &&
@@ -61,6 +66,7 @@ export function settle(
     if (
       askedStill === (session.asked !== undefined) &&
       heldStill === (session.held !== undefined) &&
+      failedStill === (session.failedMoves !== undefined) &&
       proposedStill === (session.proposed !== undefined) &&
       resumedStill === (session.resumed !== undefined) &&
       waitingStill === (session.waiting !== undefined)
@@ -74,6 +80,7 @@ export function settle(
       ...(entry.vetoTold === undefined ? {} : { vetoTold: entry.vetoTold }),
       ...(askedStill && entry.asked !== undefined ? { asked: entry.asked } : {}),
       ...(heldStill && entry.held !== undefined ? { held: entry.held } : {}),
+      ...(failedStill && entry.failedMoves !== undefined ? { failedMoves: entry.failedMoves } : {}),
       ...(proposedStill && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
       ...(resumedStill && entry.resumed !== undefined ? { resumed: entry.resumed } : {}),
       ...(waitingStill && entry.waiting !== undefined ? { waiting: entry.waiting } : {}),

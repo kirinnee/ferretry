@@ -25,7 +25,6 @@ import {
   type AutoMoveSubject,
   autoMoveHoldKey,
   chooseFailoverTarget,
-  chooseMoveTarget,
   EMPTY_AUTO_MOVE_MEMORY,
   endKey,
   loginEndedSubjects,
@@ -53,7 +52,18 @@ import type { WardenSessionView } from './types.ts';
 import { type AllowedMove, allowedMove } from './auto-move-allowed.ts';
 import { type MoveProposal, proposalKey, proposalOfKey, proposedLine } from './move-proposal.ts';
 import { causeDetail, type LeadCause } from './lead-report.ts';
-import { readMoveLaunch, retryableMoveRefusal, retryLater, retryPending } from './move-retry.ts';
+import {
+  anotherLoginMayTakeIt,
+  exhaustedTold,
+  failedOnto,
+  failedTargets,
+  markExhaustedTold,
+  readMoveLaunch,
+  retryableMoveRefusal,
+  retryLater,
+  retryPending,
+  untriedFirst,
+} from './move-retry.ts';
 import {
   STICKY_REASONS,
   TRIGGER_WORDS,
@@ -718,29 +728,30 @@ export class WardenAutoMoveService {
       } else return picked;
     } else {
       facts = await this.ports.facts();
-      const choice = chooseMoveTarget({
+      const ranked = rankMoveTargets({
         source: subject,
         facts,
         targets: settings.targets,
         minHeadroomPercent: settings.minHeadroomPercent,
       });
-      if (choice.kind === 'none')
+      const [first] = untriedFirst(ranked.ready, failedTargets(memory, subject));
+      if (first === undefined)
         return await this.holdAndTell(
           subject,
           memory,
           nowMs,
           'no_target',
-          `Not moved although ${because}: no login could take it. ${triedLine(choice.tried)} ${stayPutWords(subject, config, nowMs)}`,
+          `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`,
           {
             kind: 'cannot_move',
             from: subject.agent,
             because,
-            why: { code: 'no_login', tried: triedLine(choice.tried) },
+            why: { code: 'no_login', tried: triedLine(ranked.tried) },
             ...resetFacts(subject, config, nowMs),
           },
         );
-      target = choice.runtime;
-      reading = choice.reading;
+      target = first;
+      reading = noFreshReading(first, facts);
     }
 
     // Every target is another login (never the one that ran out). Between two logins the owner marked allowed the Warden
@@ -1154,7 +1165,8 @@ export class WardenAutoMoveService {
     askId?: string,
     approved = false,
   ): Promise<Considered> {
-    if (retryPending(memory, subject, nowMs))
+    const paused = sessionMemory(memory, subject.id).retry?.to;
+    if (retryPending(memory, subject, nowMs) && (paused === undefined || paused === target.wrapper))
       return { memory, moved: false, refused: 'The move will be checked again after the normal sweep pause.' };
     // The approval path owns its one report. Carry structured refusals back instead of sending a second one here.
     const heldCause = async (reason: string, detail: string, cause: LeadCause, owner: boolean): Promise<Considered> => {
@@ -1257,13 +1269,21 @@ export class WardenAutoMoveService {
       // one of the ferret's jobs, a job that came back — still keeps the ferret where it is.
       await this.ports.move(subject.id, { agent: target.wrapper, from: subject.agent, note, keep: gate.keep });
     } catch (error) {
-      const retry = retryableMoveRefusal(error);
-      const next = retry
-        ? retryLater(memory, subject, nowMs, config)
-        : withSession(memory, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
-      const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.`;
-      await this.tell(subject, `Moving ${subject.id} failed`, detail);
-      await this.listFailed(subject.id, detail);
+      // The owner approved ONE login, so their move is never taken to another. The Warden's own move tries the next one.
+      const rotate = !approved && anotherLoginMayTakeIt(error);
+      let next = rotate
+        ? failedOnto(memory, subject, target.wrapper, nowMs, config)
+        : retryableMoveRefusal(error)
+          ? retryLater(memory, subject, nowMs, config)
+          : withSession(memory, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
+      const another = rotate && (await this.hasUntried(subject, config, failedTargets(next, subject)));
+      const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another ? ' The Warden will try another login.' : ''}`;
+      // The owner hears of it only when no other login is left to try.
+      if (!another && !exhaustedTold(next, subject)) {
+        next = markExhaustedTold(next, subject.id);
+        await this.tell(subject, `Moving ${subject.id} failed`, detail);
+        await this.listFailed(subject.id, detail);
+      }
       const failure: LeadCause = {
         kind: 'cannot_move',
         from: subject.agent,
@@ -1306,6 +1326,24 @@ export class WardenAutoMoveService {
     return { memory: moved, action: { ...base, outcome: 'done', detail }, moved: true };
   }
 
+  /** Whether a ready login has not yet failed this ferret. Facts that cannot be read prove none. */
+  private async hasUntried(
+    subject: AutoMoveSubject,
+    config: WardenConfig,
+    failed: readonly string[],
+  ): Promise<boolean> {
+    const facts = await this.ports.facts().catch(() => undefined);
+    if (facts === undefined) return false;
+    const { ready } = rankMoveTargets({
+      source: subject,
+      facts,
+      targets: config.autoMove.targets,
+      minHeadroomPercent: config.autoMove.minHeadroomPercent,
+      ...(subject.trigger === 'login_ended' ? { trigger: subject.trigger } : {}),
+    });
+    return ready.some(runtime => !failed.includes(runtime.wrapper));
+  }
+
   /**
    * The login a ferret on an ENDED login goes to: every login of its harness and provider that is ready and not
    * about to end (and the refusals every move has), the one a crashed `intent` named when it still
@@ -1332,7 +1370,11 @@ export class WardenAutoMoveService {
     const recorded = memory.ends?.[key];
     const redo =
       recorded?.phase === 'intent' ? choice.ready.find(runtime => runtime.wrapper === recorded.to) : undefined;
-    const target = redo ?? pickSpread(choice.ready, wave.facts, wave.placed);
+    const failed = failedTargets(memory, subject);
+    const untried = choice.ready.filter(runtime => !failed.includes(runtime.wrapper));
+    const target =
+      redo ??
+      (untried.length > 0 ? pickSpread(untried, wave.facts, wave.placed) : untriedFirst(choice.ready, failed)[0]);
     if (target !== undefined) return { target };
     // Nowhere to go: left where it is, and found again when its login is signed in again (`restoreParked`).
     // Parked once: its first instant stands, so a standing wait never rewrites the ledger every sweep.

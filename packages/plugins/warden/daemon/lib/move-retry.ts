@@ -16,6 +16,67 @@ export const retryableMoveRefusal = (error: unknown): boolean =>
   error instanceof MovePreflightRefusal &&
   ['keep_changed', 'unusable', 'refused', 'unavailable', 'unknown_agent'].includes(error.refusal.code);
 
+/** The typed refusals that are about the login the move was going to. Every other one keeps its own rule. */
+const ABOUT_THE_TARGET = ['failed', 'unavailable', 'unknown_agent', 'keep_changed'];
+
+/** A failed move that another login may well take: it threw, its relaunch failed, or the target could not serve it. */
+export const anotherLoginMayTakeIt = (error: unknown): boolean =>
+  !(error instanceof MovePreflightRefusal) || ABOUT_THE_TARGET.includes(error.refusal.code);
+
+const episodeKey = (subject: Pick<AutoMoveSubject, 'trigger' | 'agent'>): string =>
+  `${subject.trigger}|${subject.agent}`;
+
+/** The logins a move off this login failed onto in this episode, the oldest failure first. */
+export function failedTargets(memory: AutoMoveMemory, subject: AutoMoveSubject): readonly string[] {
+  const failed = sessionMemory(memory, subject.id).failedMoves;
+  return failed?.key === episodeKey(subject) ? failed.to : [];
+}
+
+/**
+ * The ready logins in the order to try them: one that has not failed this ferret first, in the order given; then the
+ * ones that have, the longest ago first. Nothing is ever dropped, so a passing outage is tried again.
+ */
+export function untriedFirst<T extends { readonly wrapper: string }>(
+  ready: readonly T[],
+  failed: readonly string[],
+): readonly T[] {
+  return ready.toSorted((left, right) => failed.indexOf(left.wrapper) - failed.indexOf(right.wrapper));
+}
+
+/** The longest pause between two tries of one ferret's move. */
+const MAX_PAUSE_MS = 60 * 60_000;
+
+/** Remember a failed target and pause: the sweep interval, doubled for every further failure, an hour at most. */
+export function failedOnto(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  target: string,
+  nowMs: number,
+  config: WardenConfig,
+): AutoMoveMemory {
+  const key = episodeKey(subject);
+  const previous = sessionMemory(memory, subject.id).failedMoves;
+  const same = previous?.key === key ? previous : undefined;
+  const count = (same?.count ?? 0) + 1;
+  const base = sweepIntervalMs(config);
+  const pause = Math.max(base, Math.min(MAX_PAUSE_MS, base * 2 ** Math.min(count - 1, 20)));
+  return withSession(memory, subject.id, entry => ({
+    ...entry,
+    held: autoMoveHoldKey(subject, 'retry'),
+    failedMoves: { ...same, key, to: [...(same?.to.filter(tried => tried !== target) ?? []), target], count },
+    retry: { key: autoMoveHoldKey(subject, 'retry'), after: nowMs + pause, to: target },
+  }));
+}
+
+/** Whether the owner already heard, this episode, that no login is left. */
+export const exhaustedTold = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
+  sessionMemory(memory, subject.id).failedMoves?.told === true;
+
+export const markExhaustedTold = (memory: AutoMoveMemory, sessionId: string): AutoMoveMemory =>
+  withSession(memory, sessionId, entry =>
+    entry.failedMoves === undefined ? entry : { ...entry, failedMoves: { ...entry.failedMoves, told: true } },
+  );
+
 export function retryPending(memory: AutoMoveMemory, subject: AutoMoveSubject, nowMs: number): boolean {
   const retry = sessionMemory(memory, subject.id).retry;
   return retry?.key === autoMoveHoldKey(subject, 'retry') && nowMs < retry.after;

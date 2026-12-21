@@ -1164,3 +1164,41 @@ describe('login_ended moves between logins the owner allowed', () => {
     should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
   });
 });
+
+describe('a login_ended move that fails', () => {
+  const allowed = { ...measured(20), allowAutoMove: true as const };
+  const three = facts({
+    now: new Date(NOW).toISOString(),
+    runtimes: [runtime('claude-4'), runtime('claude-2'), runtime('claude-3')],
+    credentials: [
+      login('claude-4-login', { ended: ENDED, allowAutoMove: true }),
+      login('claude-2-login', allowed),
+      login('claude-3-login', allowed),
+    ],
+    tools: [tool('claude', true)],
+  });
+
+  it('should go to the other login on the next look, and leave the owner to the one item for the dead login', async () => {
+    // Arrange: the first move throws, so the ferret is parked on the dead login.
+    let attempts = 0;
+    const r = rig(three, onDead(['f0']), {
+      move: () => {
+        if (++attempts === 1) throw new Error('the relaunch failed');
+      },
+    });
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
+    const failed = (r.ledger as AutoMoveMemory).sessions.f0?.failedMoves?.to;
+    should(failed).have.length(1);
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW + DAY / 24 });
+
+    // Assert
+    should(r.moves).have.length(1);
+    should(r.moves[0]?.agent).not.equal(failed?.[0]);
+    should(r.notices).be.empty();
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['done']);
+  });
+});

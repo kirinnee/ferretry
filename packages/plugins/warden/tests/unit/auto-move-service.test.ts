@@ -12,6 +12,7 @@ import {
   recordMove,
   waitingFerrets,
 } from '../../daemon/lib/auto-move.ts';
+import { sweepIntervalMs } from '../../daemon/lib/config.ts';
 import { moveNote, type StoppedAgentJobs, WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
 import { type MoveProposal, proposalKey, proposalWords } from '../../daemon/lib/move-proposal.ts';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
@@ -162,6 +163,7 @@ function subject(
   } = {},
 ) {
   let agentReads = 0;
+  let asked = '';
   const { approvals } = options;
   const raised: NonNullable<AutoMoveSessionMemory['proposed']>[] = [];
   const recorded: Recorded = {
@@ -192,6 +194,7 @@ function subject(
       return options.stop?.() ?? { stopped: [job], survivors: [] };
     },
     move: async (sessionId, request) => {
+      asked = request.agent;
       await options.move?.();
       const { from: _from, keep, ...moved } = request;
       recorded.keeps.push(keep);
@@ -264,7 +267,9 @@ function subject(
     if (result === 'moved' && row !== undefined) raised.splice(raised.indexOf(row), 1);
     return result;
   };
-  return { service, recorded, ledger, sweep, sweepAt, approve };
+  /** The login the move in flight was asked to go to. */
+  const nextTarget = () => asked;
+  return { service, recorded, ledger, sweep, sweepAt, approve, nextTarget };
 }
 
 describe('WardenAutoMoveService.run', () => {
@@ -2681,5 +2686,153 @@ describe('effort eligibility and recoverable move refusals', () => {
     await again.sweep(NOW + 7 * MINUTE);
     should(again.recorded.leads).have.length(1);
     should(again.recorded.leads[0]?.causeKey).not.equal(it_.recorded.leads[0]?.causeKey);
+  });
+});
+
+describe('a move that fails is tried on another login (limits, case 5)', () => {
+  /** Three logins of one harness; the marked ones may be moved between without asking. */
+  const three = (marked: readonly string[] = ['claude-a-login', 'claude-b-login', 'claude-c-login']) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map((id, index) =>
+        credential(id, {
+          ...(marked.includes(id) ? { allowAutoMove: true } : {}),
+          usage: { fiveHour: { usedPercent: 10 * index }, weekly: {} },
+        }),
+      ),
+      tools: [tool('claude', true)],
+    });
+
+  /** A mover whose moves onto the named logins throw. */
+  const failingOn = (broken: Set<string>, options: Parameters<typeof subject>[0] = {}) => {
+    const attempted: string[] = [];
+    const listed: string[] = [];
+    let target = '';
+    const it_ = subject({
+      facts: async () => three(),
+      failed: (_session, detail) => void listed.push(detail),
+      propose: proposal => {
+        target = proposal.to;
+        return 'raised';
+      },
+      ...options,
+      move: () => {
+        const to = it_.nextTarget();
+        attempted.push(to);
+        if (broken.has(to)) throw new Error('the relaunch failed');
+      },
+    });
+    return Object.assign(it_, { attempted, listed, proposedTo: () => target });
+  };
+
+  it('moves to the next login after the pause, and tells the owner nothing', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper']));
+    const first = await it_.sweep();
+    await it_.sweep(NOW + MINUTE);
+    should(it_.attempted).deepEqual(['claude-b-wrapper']);
+    should(first.actions[0]?.detail).containEql('The Warden will try another login.');
+
+    await it_.sweep(NOW + 20 * MINUTE);
+
+    should(it_.attempted).deepEqual(['claude-b-wrapper', 'claude-c-wrapper']);
+    should(it_.recorded.agents.get('s1')).equal('claude-c-wrapper');
+    should(it_.recorded.notices).be.empty();
+    should(it_.listed).be.empty();
+    should(it_.ledger().sessions.s1?.failedMoves).be.undefined();
+  });
+
+  it('tells the owner once when every login has failed, and keeps trying them in turn, ever more slowly', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
+    await it_.sweep();
+    await it_.sweep(NOW + 20 * MINUTE);
+    should(it_.recorded.notices).have.length(1);
+    should(it_.listed).have.length(1);
+
+    for (let hour = 1; hour <= 6; hour++) await it_.sweep(NOW + 20 * MINUTE + hour * 2 * HOUR);
+
+    should(it_.attempted.slice(0, 4)).deepEqual([
+      'claude-b-wrapper',
+      'claude-c-wrapper',
+      'claude-b-wrapper',
+      'claude-c-wrapper',
+    ]);
+    should(it_.recorded.notices).have.length(1);
+    should(it_.listed).have.length(1);
+  });
+
+  it('doubles the pause after each failure, up to an hour', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
+    const interval = sweepIntervalMs(config());
+    const pauses: number[] = [];
+    let at = NOW;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await it_.sweep(at);
+      const after = it_.ledger().sessions.s1?.retry?.after ?? 0;
+      pauses.push(after - at);
+      at = after;
+    }
+    const hour = Math.max(interval, HOUR);
+    should(pauses).deepEqual([0, 1, 2, 3, 4, 5].map(n => Math.max(interval, Math.min(hour, interval * 2 ** n))));
+  });
+
+  it('keeps the failed logins across a restart', async () => {
+    const before = failingOn(new Set(['claude-b-wrapper']));
+    await before.sweep();
+
+    const after = failingOn(new Set(), { ledger: before.ledger() });
+    await after.sweep(NOW + 20 * MINUTE);
+
+    should(after.attempted).deepEqual(['claude-c-wrapper']);
+  });
+
+  it('forgets the failed logins once the ferret is off its limit', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper']));
+    await it_.sweep();
+
+    await it_.sweep(NOW + 20 * MINUTE, config(), [limited('s1', 'running')]);
+
+    should(it_.ledger().sessions.s1?.failedMoves).be.undefined();
+  });
+
+  it('only PROPOSES the next login when it is not marked allowed', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper']), {
+      facts: async () => three(['claude-a-login', 'claude-b-login']),
+    });
+    await it_.sweep();
+
+    await it_.sweep(NOW + 20 * MINUTE);
+
+    should(it_.attempted).deepEqual(['claude-b-wrapper']);
+    should(it_.proposedTo()).equal('claude-c-wrapper');
+    should(it_.recorded.agents.get('s1')).equal('claude-a-wrapper');
+  });
+
+  it('retries the same login when the refusal is about the ferret, not the login', async () => {
+    let attempts = 0;
+    const it_ = subject({
+      facts: async () => three(),
+      move: () => {
+        ++attempts;
+        throw new MovePreflightRefusal({ code: 'refused', reason: 'a command is still running' });
+      },
+    });
+    await it_.sweep();
+    await it_.sweep(NOW + 20 * MINUTE);
+
+    should(attempts).equal(2);
+    should(it_.ledger().sessions.s1?.failedMoves).be.undefined();
+    should(it_.recorded.events).be.empty();
+  });
+
+  it('never takes a move the owner approved to another login, and does not hold their other Yes back', async () => {
+    // Arrange: asked first (nothing marked), and the approved move fails.
+    const it_ = failingOn(new Set(['claude-b-wrapper']), { facts: async () => three([]) });
+    await it_.sweep();
+
+    const outcome = await it_.approve();
+
+    should((outcome as { refused: string }).refused).match(/did not take/);
+    should(it_.attempted).deepEqual(['claude-b-wrapper']);
+    should(it_.ledger().sessions.s1?.failedMoves).be.undefined();
   });
 });
