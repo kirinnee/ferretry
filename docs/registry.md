@@ -1331,7 +1331,7 @@ both, and ppl who are all registered won't count against the limit."_ A **sharin
 - **Kept:** the code shown once, only its SHA-256 stored, the hourly limit of 60 exchanges per code, and the passkey step-up
   for minting.
 - **What existed before this change:** the hash-only code, expiries up to a day, single use or many, the hourly limit, the
-  passkey step-up, End code, removing one person, the Access refused card (kept, never forgotten) and the install records
+  passkey step-up, End code, removing one person, the Access refused panel (kept, never forgotten) and the install records
   that stay installed. What changed: many-use no longer means one shared member, expiries 7 and 30 days and "no time
   limit" were added, redeem by a recognised identity is free, the sweep drops empty sharing identities, and the ended-access
   sentence with **Remove** was built. Not changed: the join wire, `join-options` and the passkey window.
