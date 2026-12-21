@@ -262,6 +262,7 @@ import {
   recordJevHandoff,
   recordSweepFingerprint,
   spawnSuppressionKey,
+  strictBlessings,
   WARDEN_HISTORY_LIMIT,
   type WardenAssignmentRecord,
   type WardenJevHandoff,
@@ -912,6 +913,15 @@ export class WardenSweepService {
     this.ports.journal.record('fleet.warden_config_changed', { fields: changedFields(patch, options) });
     // Answered from a re-read of the settings in effect, never from `next`, so the answer cannot disagree with them.
     return await this.view();
+  }
+
+  /**
+   * The sessions with a blessing in force, read strictly for destructive work: a damaged blessings section (or state) throws,
+   * so a cleanup that a blessing should stop does nothing that tick instead of reading "none".
+   */
+  async blessedOwners(): Promise<ReadonlySet<string>> {
+    const store = strictBlessings(await this.ports.state.read());
+    return new Set(blessingViews(store, this.ports.nowMs()).map(blessing => blessing.sessionId));
   }
 
   /**

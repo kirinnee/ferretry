@@ -4,53 +4,75 @@ import type { TidyApi } from '@ferretry/plugin-tidy/contract';
 interface DiskGuardNeeds {
   readonly enabled: () => Promise<boolean>;
   readonly ferrets: Pick<FerretsApi, 'worktreeTrashCandidates' | 'purgeTrashed'>;
-  readonly tidy: () => Pick<TidyApi, 'trashMergedWorktree'> | undefined;
+  readonly tidy: () => Pick<TidyApi, 'trashMergedWorktree' | 'trashReady'> | undefined;
+  /** The owners with a blessing in force, read strictly: a blessing list that cannot be read throws, it is never "none". */
   readonly kept: () => Promise<ReadonlySet<string>>;
   readonly record: (folder: string, result: { readonly trashed: boolean; readonly reason: string }) => void;
 }
 
 /** Core owns managed/live/archive eligibility; Tidy owns merged and clean. This only schedules their work. */
 export class WardenDiskGuard {
-  private looking = false;
+  private running: Promise<void> | undefined;
   private after: string | undefined;
   constructor(private readonly needs: DiskGuardNeeds) {}
 
+  /** One look at a time; a look asked for while another runs is dropped. */
   async look(stopped: () => boolean = () => false): Promise<void> {
-    if (this.looking || stopped()) return;
-    this.looking = true;
-    try {
-      const tidy = this.needs.tidy();
-      const read = this.needs.ferrets.worktreeTrashCandidates!;
-      if (!(await this.needs.enabled()) || tidy === undefined || stopped()) return;
-      const [all, kept] = await Promise.all([read(), this.needs.kept()]);
+    if (this.running !== undefined || stopped()) return;
+    const run = this.pass(stopped).finally(() => {
+      this.running = undefined;
+    });
+    this.running = run;
+    await run;
+  }
+
+  /** Settles when the look in progress (if any) has ended: teardown waits for an act Core already admitted. */
+  async drain(): Promise<void> {
+    await this.running?.catch(() => undefined);
+  }
+
+  /** Authorized right now: Warden armed, cleanup on and Tidy present. Asked again before every handoff to Core. */
+  private async allowed(stopped: () => boolean) {
+    const tidy = this.needs.tidy();
+    if (tidy === undefined || stopped() || !(await this.needs.enabled()) || stopped()) return undefined;
+    return tidy;
+  }
+
+  private async pass(stopped: () => boolean): Promise<void> {
+    const tidy = await this.allowed(stopped);
+    if (tidy === undefined) return;
+    const read = this.needs.ferrets.worktreeTrashCandidates!;
+    // Existing trash is purged, and new work retained, only while everything the verdict reads is live. Off or missing: kept.
+    if (!(await tidy.trashReady().catch(() => false))) return;
+    const [all, kept] = await Promise.all([read(), this.needs.kept()]);
+    if (stopped()) return;
+    await this.needs.ferrets.purgeTrashed!().catch(() =>
+      this.needs.record('', { trashed: false, reason: 'Trash could not be read this time; kept' }),
+    );
+    const candidates = all
+      .filter(row => !kept.has(row.owner))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const next = this.after === undefined ? 0 : candidates.findIndex(row => row.path > this.after!);
+    const at = next < 0 ? 0 : next;
+    const round = [...candidates.slice(at), ...candidates.slice(0, at)].slice(0, 25);
+    for (const candidate of round) {
       if (stopped()) return;
-      await this.needs.ferrets.purgeTrashed!().catch(() =>
-        this.needs.record('', { trashed: false, reason: 'Trash could not be read this time; kept' }),
-      );
-      const candidates = all
-        .filter(row => !kept.has(row.owner))
-        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-      const next = this.after === undefined ? 0 : candidates.findIndex(row => row.path > this.after!);
-      const at = next < 0 ? 0 : next;
-      const round = [...candidates.slice(at), ...candidates.slice(0, at)].slice(0, 25);
-      for (const candidate of round) {
-        if (stopped()) return;
-        this.after = candidate.path;
-        try {
-          const safe = (await read()).some(
-            row => row.path === candidate.path && row.owner === candidate.owner && row.endedAt === candidate.endedAt,
-          );
-          if (!safe || (await this.needs.kept()).has(candidate.owner) || stopped()) continue;
-          this.needs.record(candidate.path, await tidy.trashMergedWorktree(candidate.path));
-        } catch {
-          this.needs.record(candidate.path, {
-            trashed: false,
-            reason: 'This folder could not be checked or moved; kept',
-          });
-        }
+      this.after = candidate.path;
+      try {
+        const safe = (await read()).some(
+          row => row.path === candidate.path && row.owner === candidate.owner && row.endedAt === candidate.endedAt,
+        );
+        if (!safe || (await this.needs.kept()).has(candidate.owner)) continue;
+        // The last look before the path leaves Warden's hands: still armed, still switched on, Tidy still there.
+        const live = await this.allowed(stopped);
+        if (live === undefined) return;
+        this.needs.record(candidate.path, await live.trashMergedWorktree(candidate.path));
+      } catch {
+        this.needs.record(candidate.path, {
+          trashed: false,
+          reason: 'This folder could not be checked or moved; kept',
+        });
       }
-    } finally {
-      this.looking = false;
     }
   }
 }

@@ -91,7 +91,7 @@ export default implementDaemon(manifest, {
     });
 
     // Arming reads the interval from `warden.yaml` and starts the timer: after `build`, in a job (§7.6 step 4).
-    let disarm: (() => void) | undefined;
+    let disarm: (() => void | Promise<void>) | undefined;
     kernel.lifecycle.onStop(() => disarm?.());
     kernel.jobs.add({
       id: 'warden-arm',

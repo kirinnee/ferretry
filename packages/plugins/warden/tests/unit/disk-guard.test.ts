@@ -9,6 +9,7 @@ const row = (n = 0): Candidate => ({
 function world() {
   let enabled = true,
     tidyOn = true,
+    ready = true,
     stopped = false,
     purges = 0,
     reads = 0,
@@ -24,7 +25,8 @@ function world() {
   };
   const deps: ConstructorParameters<typeof WardenDiskGuard>[0] = {
     enabled: async () => enabled,
-    tidy: () => (tidyOn ? { trashMergedWorktree: async path => await act(path) } : undefined),
+    tidy: () =>
+      tidyOn ? { trashReady: async () => ready, trashMergedWorktree: async path => await act(path) } : undefined,
     ferrets: {
       worktreeTrashCandidates: async () => {
         reads++;
@@ -55,6 +57,9 @@ function world() {
     },
     tidy: (v: boolean) => {
       tidyOn = v;
+    },
+    ready: (v: boolean) => {
+      ready = v;
     },
     stop: () => {
       stopped = true;
@@ -221,4 +226,77 @@ test('an unreadable blessing list starts nothing', async () => {
   await expect(guard.look()).rejects.toThrow('unreadable blessings');
   expect(w.actions).toEqual([]);
   expect(w.purges).toBe(0);
+});
+
+test('Tidy or Pulls not live keeps the existing trash and retains nothing new', async () => {
+  const w = world();
+  w.ready(false);
+  await w.guard.look();
+  expect(w.actions).toEqual([]);
+  expect(w.purges).toBe(0);
+  expect(w.reads).toBe(0);
+  const unreadable = new WardenDiskGuard({
+    ...w.deps,
+    tidy: () => ({
+      trashReady: async () => {
+        throw new Error('Tidy answered nothing');
+      },
+      trashMergedWorktree: async () => ({ trashed: true, reason: 'x' }),
+    }),
+  });
+  await unreadable.look();
+  expect(w.actions).toEqual([]);
+  expect(w.purges).toBe(0);
+});
+test.each(['switched-off', 'tidy-gone', 'disarmed'] as const)(
+  'authorization lost %s after the lists were read hands Core nothing',
+  async why => {
+    const w = world();
+    let reads = 0;
+    w.read(async () => {
+      // The second read is the fresh one right before the handoff.
+      if (++reads === 2) {
+        if (why === 'switched-off') w.enable(false);
+        if (why === 'tidy-gone') w.tidy(false);
+        if (why === 'disarmed') w.stop();
+      }
+      return [row()];
+    });
+    await w.guard.look(w.stopped);
+    expect(w.actions).toEqual([]);
+    expect(w.purges).toBe(1);
+  },
+);
+test('drain waits for the act Core already admitted and no later candidate starts', async () => {
+  const w = world();
+  w.rows([row(), row(1)]);
+  let release!: () => void;
+  const inFlight = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  w.act(async path => {
+    w.actions.push(path);
+    entered();
+    await inFlight;
+    return { trashed: true, reason: 'merged' };
+  });
+  const look = w.guard.look(w.stopped);
+  await started;
+  w.stop();
+  let drained = false;
+  const waiting = w.guard.drain().then(() => {
+    drained = true;
+  });
+  await Promise.resolve();
+  expect(drained).toBe(false);
+  release();
+  await waiting;
+  await look;
+  expect(drained).toBe(true);
+  expect(w.actions).toEqual([row().path]);
+  await w.guard.drain();
 });

@@ -8,6 +8,7 @@ import {
   recordJevHandoff,
   recordSweepFingerprint,
   spawnSuppressionKey,
+  strictBlessings,
   WARDEN_ANOMALY_KINDS,
   WARDEN_JEV_HANDOFF_LIMIT,
   wardenMayStop,
@@ -55,6 +56,34 @@ describe('the anomaly kinds the persisted queue accepts', () => {
       'dead_monitor',
       'provider_unavailable',
     ]);
+  });
+});
+
+describe('reading the blessings for destructive work', () => {
+  const blessing = {
+    sessionId: 's1',
+    kinds: ['sus_thinking'],
+    status: 'thinking',
+    blessedAt: AT,
+    expiresAt: '2026-08-01T12:00:00.000Z',
+  };
+  it('should read a never-written state or a state with no blessings as none', () => {
+    should(strictBlessings(undefined)).deepEqual({});
+    should(strictBlessings({ lastFingerprint: 'x' })).deepEqual({});
+  });
+  it('should read a whole valid section', () => {
+    should(Object.keys(strictBlessings({ blessings: { s1: blessing } }))).deepEqual(['s1']);
+  });
+  it.each([
+    { label: 'a string document', value: 'corrupt' },
+    { label: 'a null document', value: null },
+    { label: 'a section that is not a record', value: { blessings: 'oops' } },
+    {
+      label: 'one malformed blessing among good ones',
+      value: { blessings: { s1: blessing, s2: { sessionId: 's2' } } },
+    },
+  ])('should refuse $label instead of reading it as none (the tolerant read drops it)', ({ value }) => {
+    should(() => strictBlessings(value)).throw();
   });
 });
 

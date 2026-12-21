@@ -92,7 +92,7 @@ export interface WardenSubsystem {
   launched(ferret: string): void;
   /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
   stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
-  arm(): () => void;
+  arm(): () => void | Promise<void>;
 }
 
 /** Teaching Ferretry a screen it does not know (`dialog-learn.ts`): what it clears, and the propose-then-save flow. */

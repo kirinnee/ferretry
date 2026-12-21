@@ -43,6 +43,7 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
     },
     host: {
       tidy: () => ({
+        trashReady: async () => true,
         trashMergedWorktree: async () => {
           trashes++;
           return { trashed: true, reason: 'merged' };
@@ -51,7 +52,7 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
     },
     nowMs: () => now,
     currentConfig: async () => ({ enabled: true, mayActAlone: { closeLeftovers: true } }),
-    late: { service: { status: async () => ({ blessings: kept ? [{ sessionId: 'ended' }] : [] }) } },
+    late: { service: { blessedOwners: async () => new Set(kept ? ['ended'] : []) } },
     boundedHold: async (value: Promise<string | undefined>) => await value,
     ladderHeld: async () => {
       screenReads++;
@@ -74,6 +75,7 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
   expect(screenReads).toBe(0);
   armed.stopTick!();
   expect(stops).toBe(1);
+  await armed.drain!();
 });
 test('an older host with no Tidy does nothing on the hourly tick', async () => {
   let tick: (() => void) | undefined;
@@ -101,4 +103,56 @@ test('an older host with no Tidy does nothing on the hourly tick', async () => {
   tick!();
   await flush();
   expect(reads).toBe(0);
+});
+test('an unreadable blessing list is not an empty one: nothing moves and the tick says so', async () => {
+  let tick: (() => void) | undefined;
+  let trashes = 0;
+  let warns = 0;
+  const context = {
+    kernel: {
+      clock: {
+        every: (_duration: number, callback: () => void) => {
+          tick = callback;
+          return () => {};
+        },
+      },
+      log: {
+        info: () => {},
+        warn: () => {
+          warns++;
+        },
+      },
+    },
+    ferrets: {
+      worktreeTrashCandidates: async () => [
+        { path: '/work/tree', owner: 'ended', endedAt: '2026-12-12T12:00:00.000Z' },
+      ],
+      purgeTrashed: async () => {
+        trashes++;
+      },
+    },
+    host: {
+      tidy: () => ({
+        trashReady: async () => true,
+        trashMergedWorktree: async () => {
+          trashes++;
+          return { trashed: true, reason: 'merged' };
+        },
+      }),
+    },
+    currentConfig: async () => ({ enabled: true, mayActAlone: { closeLeftovers: true } }),
+    late: {
+      service: {
+        blessedOwners: async () => {
+          throw new Error('the blessings section is damaged');
+        },
+      },
+    },
+  } as unknown as WardenContext;
+  const armed = feature.register(context).arm!(() => false);
+  tick!();
+  await flush();
+  expect(trashes).toBe(0);
+  expect(warns).toBe(1);
+  await armed.drain!();
 });

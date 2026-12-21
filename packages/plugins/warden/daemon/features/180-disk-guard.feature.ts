@@ -12,7 +12,7 @@ export default {
         const config = await currentConfig();
         return config.enabled && config.mayActAlone.closeLeftovers;
       },
-      kept: async () => new Set((await late.service.status()).blessings.map(blessing => blessing.sessionId)),
+      kept: async () => await late.service.blessedOwners(),
       record: (folder, result) => kernel.log.info('warden.work_folder', { folder, ...result }),
     });
     return {
@@ -21,6 +21,7 @@ export default {
         stopTick: kernel.clock.every(hours(1), () => {
           void guard.look(stopped).catch(() => kernel.log.warn('warden.disk_guard_unreadable', {}));
         }),
+        drain: async () => await guard.drain(),
       }),
     };
   },
