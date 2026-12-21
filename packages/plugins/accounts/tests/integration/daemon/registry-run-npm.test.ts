@@ -213,7 +213,7 @@ beforeAll(async () => {
       };
     },
     use: async (_ferret, request, boundary) =>
-      executor.run({ ...request, env: { ...request.env, NODE_EXTRA_CA_CERTS: cert } }, boundary),
+      executor.run({ ...request, env: { ...request.env, NODE_EXTRA_CA_CERTS: cert } }, {}, undefined, boundary),
     audit: async () => {},
   });
 }, 120_000);

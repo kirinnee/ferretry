@@ -453,7 +453,7 @@ describe('constrained credential uses reuse the Vault boundary', () => {
       { read: async () => ({ NODE_OPTIONS: '--require=/untrusted' }) },
       new SecretRedactor(vault),
     );
-    const result = await service.run(request({ env: { NPM_TOKEN_0: TOKEN, PATH: '/usr/bin' } }), {
+    const result = await service.run(request({ env: { NPM_TOKEN_0: TOKEN, PATH: '/usr/bin' } }), {}, undefined, {
       verify: async () => true,
       holds: () => true,
       secretVariables: ['NPM_TOKEN_0', 'ABSENT'],
@@ -488,7 +488,7 @@ describe('constrained credential uses reuse the Vault boundary', () => {
       masks,
     );
     await service
-      .run(request({ env: { NPM_TOKEN_0: TOKEN } }), {
+      .run(request({ env: { NPM_TOKEN_0: TOKEN } }), {}, undefined, {
         verify: async () => live,
         holds: () => live,
         secretVariables: ['NPM_TOKEN_0'],

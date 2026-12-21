@@ -161,7 +161,6 @@ function ListView({
   ops,
   busy,
   error,
-  client,
   onRefresh,
   onOpen,
 }: AccountsScreenProps & { readonly onOpen: (view: AccountsView) => void }): ReactNode {

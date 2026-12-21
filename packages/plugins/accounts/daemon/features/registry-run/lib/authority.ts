@@ -22,7 +22,7 @@ export interface RegistryLease {
 export interface RegistryAuthorityDeps {
   readonly grants: Pick<JustInTimeGrants, 'need' | 'lease'>;
   readonly rules: Pick<SignInRuleService, 'fillable' | 'verified' | 'fillCheck' | 'used'>;
-  readonly switchOf: (account: SignInSummary['account']) => AccountSwitch;
+  readonly switchOf: (account: SignInSummary['account']) => AccountSwitch | Promise<AccountSwitch>;
   readonly projectOf: (ferret: string) => Promise<string | undefined>;
   readonly listing: () => Promise<Pick<AccountList, 'accounts' | 'signIns'>>;
   readonly now: () => number;
@@ -39,7 +39,9 @@ export class RegistryAuthority {
     label: string,
     registry: string,
   ): Promise<{ readonly lease: RegistryLease } | RegistryRunResult> {
-    const setting = this.deps.switchOf(signIn.account);
+    const setting = await this.deps.switchOf(signIn.account);
+    // `holds()` is synchronous (the last gate before exec), so it compares against the switch as last read by `check()`.
+    let latest: AccountSwitch | undefined = setting;
     if (setting === 'never') return { status: 'refused', why: 'This account is set to Never for ferrets.' };
     const chain: SignInChain = {
       profile: 'registry',
@@ -93,7 +95,7 @@ export class RegistryAuthority {
     const holds = (): boolean =>
       live() &&
       present &&
-      this.deps.switchOf(signIn.account) === setting &&
+      latest === setting &&
       (rule === undefined ||
         this.deps.rules
           .fillable()
@@ -122,6 +124,7 @@ export class RegistryAuthority {
       },
       check: async () => {
         project = await this.deps.projectOf(ferret).catch(() => undefined);
+        latest = await (async () => await this.deps.switchOf(signIn.account))().catch(() => undefined);
         const listing = await this.deps.listing().catch(() => undefined);
         present =
           listing?.accounts.some(account => account.id === signIn.account && account.kind === 'api-key') === true &&

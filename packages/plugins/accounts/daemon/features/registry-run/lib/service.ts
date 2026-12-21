@@ -30,7 +30,7 @@ export interface RunFolder {
 export interface RegistryRunDeps {
   readonly accounts: { listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'>> };
   readonly choice: SignInChoicePort;
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => AccountSwitch | Promise<AccountSwitch>;
   readonly authority: Pick<RegistryAuthority, 'acquire'>;
   readonly token: (account: AccountId) => Promise<string>;
   readonly program: (tool: RegistryTool) => Promise<RegistryProgram | undefined>;
@@ -176,12 +176,20 @@ export class RegistryRunService {
         each.place.kind === 'site' &&
         placeKeys(each.place).includes(registry),
     );
+    // The switch is read once per account up front; the pick itself stays pure.
+    const switches = new Map(
+      await Promise.all(
+        [...new Set(matched.map(each => each.account))].map(
+          async account => [account, await this.deps.switchOf(account)] as const,
+        ),
+      ),
+    );
     const picked = pickSignIn({
       key: registry,
       matched,
       list,
       context: await this.deps.choice.of(ferret),
-      switchOf: this.deps.switchOf,
+      switchOf: account => switches.get(account) ?? 'ask-first',
       place: registry,
     });
     if (!picked.ok) return refused(picked.why);
