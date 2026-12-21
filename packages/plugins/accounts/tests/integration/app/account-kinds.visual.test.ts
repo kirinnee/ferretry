@@ -9,6 +9,7 @@
  *   api-key       an API key's page: its sealed fields are dots only
  *   codes-replace the recovery-codes page after "Replace all…": the plain warning shows before anything is sent
  *   archived-page an archived account's page: no ferret switch, Unarchive offered
+ *   ssh-key       an SSH key's page (W3-3b): the public key, a pinned and an unpinned server, and the host key the owner is asked to compare
  *
  * Set `FY_ACCOUNT_KINDS_SHOTS_DIR` to keep `<look>-<viewport>-<scheme>-<state>.png` (they are not committed).
  */
@@ -87,7 +88,7 @@ for (const look of LOOKS)
   for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
       describe(`the accounts list and kinds: ${look.name} ${viewport.name} ${scheme}`, () => {
-        for (const state of ['list', 'archived', 'api-key', 'codes-replace', 'archived-page'] as const)
+        for (const state of ['list', 'archived', 'api-key', 'codes-replace', 'archived-page', 'ssh-key'] as const)
           it(state, async () => {
             const context = await browser.newContext({
               viewport: { width: viewport.width, height: viewport.height },
@@ -117,7 +118,7 @@ for (const look of LOOKS)
               await page.evaluate(async () => await document.fonts.ready);
               const open = async (row: string) => await page.locator(`[data-accounts-row="${row}"] button`).click();
               if (state === 'list') {
-                expect(await page.locator('[data-accounts-row]').count()).toBe(5);
+                expect(await page.locator('[data-accounts-row]').count()).toBe(6);
                 expect(await page.locator('[data-accounts-star]').count()).toBe(1);
               }
               if (state === 'archived' || state === 'archived-page')
@@ -135,6 +136,15 @@ for (const look of LOOKS)
                 expect(await page.locator('[data-accounts-replace-warning]').textContent()).toContain(
                   'forgets which ones you already used',
                 );
+              }
+              if (state === 'ssh-key') {
+                await open('DEPLOY');
+                await page.waitForSelector('[data-accounts-ssh-panel="keyed"]');
+                expect(await page.locator('[data-accounts-ssh-server]').count()).toBe(2);
+                expect(await page.locator('[data-accounts-ssh-unpinned]').count()).toBe(1);
+                await page.locator('[data-accounts-ssh-server="ss_00000002"] [data-accounts-ssh-look]').click();
+                await page.waitForSelector('[data-accounts-ssh-seen]');
+                expect(await page.locator('[data-accounts-ssh-pin]').count()).toBe(1);
               }
               if (state === 'archived-page') {
                 await open('OLD');

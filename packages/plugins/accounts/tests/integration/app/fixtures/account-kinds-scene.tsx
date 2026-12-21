@@ -66,6 +66,25 @@ let list: AccountList = AccountListSchema.parse({
         },
       ],
     }),
+    base('DEPLOY', 'Deploy key for the build boxes', {
+      kind: 'ssh-key',
+      fields: { password: false },
+      ssh: {
+        publicKey: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'A'.repeat(43)} ferretry`,
+        fingerprint: `SHA256:${'q'.repeat(43)}`,
+        servers: [
+          {
+            id: 'ss_00000001',
+            user: 'deploy',
+            host: 'build-box-long-name.internal.example.com',
+            port: 2200,
+            target: 'deploy@build-box-long-name.internal.example.com:2200',
+            pinned: [{ type: 'ssh-ed25519', fingerprint: `SHA256:${'z'.repeat(43)}` }],
+          },
+          { id: 'ss_00000002', user: 'root', host: '10.0.0.7', target: 'root@10.0.0.7', pinned: [] },
+        ],
+      },
+    }),
     base('OLD', 'Old VPN', { archived: true, tags: ['work'] }),
   ],
   signIns: [
@@ -105,6 +124,11 @@ const client = {
         ...(body.favourite === undefined ? {} : { favourite: body.favourite === true ? true : undefined }),
         ...(body.tags === undefined ? {} : { tags: body.tags ?? undefined }),
       }));
+    if (route === 'GET /v1/accounts/:id/ssh-servers/:server/host-key')
+      return {
+        server: 'ss_00000002',
+        seen: [{ type: 'ssh-ed25519', key: 'AAAAC3NzaC1lZDI1NTE5', fingerprint: `SHA256:${'m'.repeat(43)}` }],
+      };
     throw new Error(`the picture asks nothing of ${route}`);
   },
 };
