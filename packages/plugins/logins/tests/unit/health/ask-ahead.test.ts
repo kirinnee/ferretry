@@ -268,16 +268,17 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     should(f.ended).have.length(1);
   });
 
-  it('keeps one Request and one buzz across countdown estimate jitter', async () => {
+  it('keeps the first notification on a live Request across 400 ms jitter at a rounded-minute boundary', async () => {
     const f = fake();
-    f.tools.push(tool('aws', 9 * MIN + 250));
+    f.tools.push(tool('aws', 9 * MIN + 29_800));
     await f.pass();
     await f.clock.advance(MIN + 400);
-    f.tools[0] = tool('aws', 9 * MIN + 650);
+    f.tools[0] = tool('aws', 9 * MIN + 30_200);
     await f.pass();
     should(f.raised).have.length(1);
     should(f.ended).eql([]);
     should(f.pushes).have.length(1);
+    should(f.delivered).eql(['A2']);
   });
 
   it('nothing before 30 minutes; at 30 minutes ONE Request, silent, with the Request fields of an owner-only wait', async () => {

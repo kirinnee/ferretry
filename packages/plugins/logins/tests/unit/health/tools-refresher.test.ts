@@ -198,8 +198,9 @@ const tick = async (): Promise<void> => {
 };
 
 describe('countdown readings feeding renewal Requests', () => {
-  it('keeps one Request and one delivery through consecutive real tool passes with subsecond timing jitter', async () => {
+  it('keeps one live Request across consecutive countdown probes straddling a rounded-minute boundary', async () => {
     const h = build([{ tool: 'aws', timeLeft: ['aws-time-left'] }]);
+    await h.clock.advance(29_800);
     let raised = 0;
     let delivered = 0;
     const ask = new AskAhead({
