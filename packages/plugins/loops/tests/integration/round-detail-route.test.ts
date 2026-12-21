@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
+import { ok } from '@ferretry/std';
 import { RoundDetailSchema } from '../../contract/index.ts';
 import { ownerStanding, world } from '../support/world.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
@@ -75,6 +76,7 @@ test('a design reviewer answers over the real route and the detail shows the ste
     const store = new LoopsStore(w.db);
     const fakes = new Fakes();
     fakes.task = facts();
+    fakes.head = ok(HEAD_A);
     const service = new RoundDetailService({
       runs: new RunStore(store, w.db),
       rounds: new RoundStore(store, w.db),
@@ -90,6 +92,10 @@ test('a design reviewer answers over the real route and the detail shows the ste
       },
       ask: async () => null,
     });
+    // A push after the answer, before the runner has seen it: the unapplied decision is not shown.
+    fakes.head = ok('d'.repeat(40));
+    expect(RoundDetailSchema.parse(await service.show('F12')).stepBack).toBeNull();
+    fakes.head = ok(HEAD_A);
     const detail = RoundDetailSchema.parse(await service.show('F12'));
     expect(detail.round).toMatchObject({ n: 3, state: 'designing' });
     expect(detail.stepBack).toEqual({
