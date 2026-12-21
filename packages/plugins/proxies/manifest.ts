@@ -1,6 +1,6 @@
 import { LaunchParts } from '@ferretry/core-ferrets/contract';
 import { AccessPort, DevicesChanged } from '@ferretry/plugin-access/contract';
-import { cap, GatePort } from '@ferretry/core-gate/contract';
+import { cap } from '@ferretry/core-gate/contract';
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
@@ -67,7 +67,8 @@ export default definePlugin({
         capability: cap('secrets', 'configure'),
         noStore: true,
         audit: { record: PROXY_AUDIT.signInFiled },
-        naturallyIdempotent: 'filing the same sign-in again for the same proxy answers filed and changes nothing',
+        naturallyIdempotent:
+          'a retry of the original request for the same approved revision answers filed without comparing credential values',
         guard: { none: 'answers one fixed word; the username and password go in and never come back' },
       }),
     ],
@@ -80,7 +81,7 @@ export default definePlugin({
     ],
   },
   // Settings › Proxy files a proxy's sign-in through the Vault's own secret route (`POST /v1/secrets`), so the Vault is a need.
-  needs: { vault: VaultPort, gate: GatePort, sealed: SealedDocumentsPort },
+  needs: { vault: VaultPort, sealed: SealedDocumentsPort },
   uses: { access: AccessPort },
   ui: { settings: [settingsTab('proxy', { icon: 'globe', group: 'tools', label: 'Proxies', order: 56 })] },
   privacy: { private: ['worker-approvals.json'] },

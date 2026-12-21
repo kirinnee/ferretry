@@ -7,7 +7,13 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
 import { z } from 'zod';
-import { type ProxiesStatus, ProxiesStatusSchema } from '../../contract/index.ts';
+import {
+  type PoolEntry,
+  PoolEntrySchema,
+  type ProxySignInBinding,
+  type ProxiesStatus,
+  ProxiesStatusSchema,
+} from '../../contract/index.ts';
 
 export type CallClient = Pick<PluginClient, 'call'>;
 const FILE = 'proxies.yaml';
@@ -23,7 +29,7 @@ const FileView = z.looseObject({
   etag: z.string().min(1),
   state: z.enum(['ok', 'pending', 'invalid']).optional(),
 });
-const Written = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
+const Written = z.looseObject({ outcome: z.enum(['applied', 'pending']), etag: z.string().min(1) });
 const Waiting = z.looseObject({ pending: z.array(z.looseObject({ path: z.string(), changes: z.array(z.string()) })) });
 
 export interface ProxiesDocument {
@@ -100,13 +106,13 @@ export async function writeProxies(
   client: CallClient,
   current: ProxiesDocument,
   change: ProxiesChange,
-): Promise<'applied' | 'pending'> {
+): Promise<{ readonly outcome: 'applied' | 'pending'; readonly etag: string }> {
   const answer = Written.parse(
     await client.call('PUT /v1/config/file', {
       body: { path: FILE, text: editedProxiesText(current.text, change), etag: current.etag },
     }),
   );
-  return answer.outcome;
+  return { outcome: answer.outcome, etag: answer.etag };
 }
 
 /** `PROXY_US1_USER` for the pool name `us1`: the one place the secret names are made. */
@@ -119,8 +125,21 @@ export const secretNamesFor = (name: string): { readonly user: string; readonly 
  * Hands a proxy's username and password to the daemon, which files them under the names the proxy's entry names, only while
  * that proxy is in effect, and never replaces a secret that is already held. The values go in once and never come back.
  */
-export const fileSignIn = (client: CallClient, name: string, username: string, password: string): Promise<unknown> =>
-  client.call('POST /v1/proxies/:name/sign-in', { params: { name }, body: { username, password } });
+export const fileSignIn = (
+  client: CallClient,
+  name: string,
+  username: string,
+  password: string,
+  binding: ProxySignInBinding,
+): Promise<unknown> =>
+  client.call('POST /v1/proxies/:name/sign-in', { params: { name }, body: { username, password, ...binding } });
+
+/** Only the entry the caller read, with secret REFERENCES. A damaged or missing entry is never guessed. */
+export function proxyEntry(text: string, name: string): PoolEntry | undefined {
+  const pool = rawOf(text).pool;
+  const entry = isRecord(pool) && Object.hasOwn(pool, name) ? PoolEntrySchema.safeParse(pool[name]) : undefined;
+  return entry?.success === true ? entry.data : undefined;
+}
 
 /** The address the Browser tab's own proxy uses, for "copy from the Browser tab": the address only, never its sign-in. */
 export async function browserProxyAddress(client: CallClient): Promise<string | undefined> {

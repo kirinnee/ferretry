@@ -1194,6 +1194,11 @@ async function start(world: World): Promise<TestHost> {
       return { kind: 'written', etag, loosened: sentences };
     };
     return {
+      withFile: async (def, work) => {
+        assertDeclared(def);
+        const raw = world.config.get(def.file);
+        return await work(raw === undefined ? undefined : def.schema.parse(raw), etagOfValue(raw));
+      },
       file(def) {
         assertDeclared(def);
         const raw = world.config.get(def.file);

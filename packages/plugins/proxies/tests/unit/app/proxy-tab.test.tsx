@@ -38,6 +38,7 @@ const tab = async (script: Script = {}, confirmPollMs?: number) => {
   /** The owner confirmed the held add: the proxy is in the pool now. */
   let confirmed = false;
   let etag = 'e1';
+  let text = YAML;
   let staled = false;
   const recorded = recordingClient((route, init) => {
     if (route === 'GET /v1/proxies')
@@ -50,7 +51,7 @@ const tab = async (script: Script = {}, confirmPollMs?: number) => {
       return {
         path,
         exists: true,
-        text: path === 'browsers.yaml' ? (script.browserText ?? '') : YAML,
+        text: path === 'browsers.yaml' ? (script.browserText ?? '') : text,
         etag,
         state,
       };
@@ -62,9 +63,15 @@ const tab = async (script: Script = {}, confirmPollMs?: number) => {
         etag = 'e1+'; // another editor wrote first
       }
       if (sent !== etag) return new Error('the proxy file changed since it was read');
+      text = (init as { body: { text: string } }).body.text;
       etag = `${etag}+`; // a write, held or not, changes the file on disk
       if (script.put !== undefined && (script.put as { outcome: string }).outcome === 'pending') state = 'pending';
-      return script.put ?? { path: 'proxies.yaml', etag: 'e2', outcome: 'applied' };
+      if (script.put instanceof Error) return script.put;
+      return {
+        path: 'proxies.yaml',
+        outcome: (script.put as { outcome?: string } | undefined)?.outcome ?? 'applied',
+        etag,
+      };
     }
     if (route === 'GET /v1/config/status')
       return { pending: [{ path: 'proxies.yaml', etag: 'e', changes: script.pending ?? [] }] };
@@ -204,7 +211,7 @@ describe('Settings › Proxy', () => {
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
     const filed = calls.filter(call => call.route === 'POST /v1/proxies/:name/sign-in');
     expect(filed.map(call => call.params?.name)).toEqual(['us1']);
-    expect(filed[0]?.body).toEqual({ username: 'planted-user-name-value', password: PLANTED });
+    expect(filed[0]?.body).toMatchObject({ username: 'planted-user-name-value', password: PLANTED });
     expect(calls.some(call => call.route === 'POST /v1/secrets')).toBe(false);
     const text = lastPut(calls);
     expect(text).toContain('password: ${secret:PROXY_US1_PASS}');

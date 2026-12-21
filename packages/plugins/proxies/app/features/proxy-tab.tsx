@@ -55,7 +55,7 @@ export function ProxyTab({
     async (change: ProxiesChange): Promise<Outcome> => {
       if (reading.kind !== 'shown')
         return { kind: 'refused', sentence: 'This machine’s proxy settings are not loaded.' };
-      let written: 'applied' | 'pending';
+      let written: Awaited<ReturnType<typeof writeProxies>>;
       try {
         written = await writeProxies(client, reading.document, change);
       } catch (caught) {
@@ -64,7 +64,7 @@ export function ProxyTab({
         return { kind: 'refused', sentence: reasonOf(caught) };
       }
       load();
-      return written === 'pending' ? { kind: 'pending' } : { kind: 'saved' };
+      return { kind: written.outcome === 'pending' ? 'pending' : 'saved', revision: written.etag };
     },
     [client, reading, load],
   );

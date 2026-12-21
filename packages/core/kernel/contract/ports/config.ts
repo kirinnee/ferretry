@@ -78,6 +78,16 @@ export type ConfigWriteOutcome =
 /** Its declared config files and collections, parsed, live (§7.2). */
 export interface ConfigPort {
   file<Shape>(def: ConfigFileDef<Shape>): Shape | undefined;
+  /**
+   * Reads one OWN file and its effective revision while activation is paused through the awaited callback.
+   * No write authority is granted. The snapshot is a copy; no value means no effective revision (`absent`).
+   * Queue-taking config calls from the callback (including another withFile) throw rather than deadlock.
+   * Optional for hosts without this coordination: callers needing it must refuse the operation when absent.
+   */
+  withFile?<Shape, T>(
+    def: ConfigFileDef<Shape>,
+    work: (snapshot: Shape | undefined, effectiveRevision: string) => Promise<T>,
+  ): Promise<T>;
   collection<Shape>(def: ConfigCollectionDef<Shape>): ReadonlyMap<string, Shape>;
   watch(def: ConfigFileDef<any> | ConfigCollectionDef<any>, listener: () => void): Cancel;
   /**

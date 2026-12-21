@@ -22,9 +22,10 @@ export class MintLedger {
     await this.store.update(current => ({ ...current, entries: { ...current.entries, [name]: { by, write } } }));
   }
 
-  async forget(name: SecretName): Promise<void> {
+  async forget(name: SecretName, write?: string): Promise<void> {
     await this.store.update(current => {
       if (current.entries[name] === undefined) return current;
+      if (write !== undefined && current.entries[name]?.write !== write) return current;
       const { [name]: _gone, ...rest } = current.entries;
       return { ...current, entries: rest };
     });

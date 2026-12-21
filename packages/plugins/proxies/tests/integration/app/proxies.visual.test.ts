@@ -64,6 +64,31 @@ const VIEWPORTS = [
 
 describe('Settings › Proxies worker approval', () => {
   for (const viewport of VIEWPORTS)
+    it(`offers fresh input on an approved row without sideways scrolling (${viewport.name})`, async () => {
+      const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
+      try {
+        const tab = await context.newPage();
+        await tab.goto(`${server?.url.origin}/?signIn=missing`);
+        await tab.getByRole('button', { name: 'Finish sign-in', exact: true }).click();
+        expect(await tab.getByLabel('Username for home').isVisible()).toBe(true);
+        expect(await tab.getByLabel('Password for home').isVisible()).toBe(true);
+        expect(await tab.getByRole('button', { name: 'Save sign-in', exact: true }).isDisabled()).toBe(true);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '') {
+          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-sign-in.png`), fullPage: true });
+          await tab.screenshot({
+            path: join(shotsDir, `${viewport.name}-sign-in.jpg`),
+            type: 'jpeg',
+            quality: 30,
+            fullPage: true,
+          });
+        }
+      } finally {
+        await context.close();
+      }
+    });
+
+  for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
       it(`draws approval states without sideways scrolling (${viewport.name}, ${scheme})`, async () => {
         const context = await browser.newContext({

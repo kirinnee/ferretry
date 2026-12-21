@@ -193,7 +193,15 @@ describe('the sign-in of a proxy: filed once the proxy is in effect, taken back 
     });
     const held = async () => (await vault.names()).map(one => String(one.name)).sort();
     const post = async (name: string, body: unknown) =>
-      await host.request('POST', `/v1/proxies/${name}/sign-in`, { as: device('laptop'), body });
+      await host.request('POST', `/v1/proxies/${name}/sign-in`, {
+        as: device('laptop'),
+        body: {
+          ...(body as object),
+          revision: JSON.stringify(config),
+          entry: US1,
+          request: '00000000-0000-4000-8000-000000000001',
+        },
+      });
     return { host, vault, gate, held, post };
   }
   const SIGN_IN = { username: 'carol-the-user', password: 'proxy-pass-value-1' };
@@ -204,7 +212,7 @@ describe('the sign-in of a proxy: filed once the proxy is in effect, taken back 
     expect(answer.status).toBe(200);
     expect(answer.json()).toEqual({ filed: true });
     expect(await w.held()).toEqual(['PROXY_US1_PASS', 'PROXY_US1_USER']);
-    expect(JSON.stringify(w.gate.audits)).toContain('us1');
+    expect(w.gate.audits).toEqual([]); // Gate's manifest audit is the only production path.
     expect(JSON.stringify(w.gate.audits)).not.toContain('proxy-pass-value-1');
     await w.host.stop();
   });

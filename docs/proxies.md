@@ -147,16 +147,21 @@ The Proxy tab never writes a secret itself. Adding a proxy writes `proxies.yaml`
 `…_PASS`), then hands the username and password to `POST /v1/proxies/:name/sign-in` (`secrets.configure`, a person's route, audited as
 `proxy.sign-in-filed` by proxy name only). The daemon files them with the Vault's **create-only** write, and only when:
 
-- **the proxy is in effect.** A new proxy is held for the owner, so a held add files nothing: the tab keeps the typed values in its boxes
-  (never sent, never stored), looks every few seconds, files them once the proxy is in effect and drops them when the hold is gone without it
-  (declined). Leave the page and they are dropped: nothing was stored.
-- **the name is free.** A secret the Vault already holds is never replaced; the answer is a sentence naming it, and what that call had filed is
-  taken back (only that).
+- **the exact approved revision and entry are in effect.** A held add files nothing. The tab binds its draft to the returned revision,
+  address and secret references, checks that approval put that version into effect, and clears the boxes on replacement or decline.
+  Backgrounding or leaving clears the typed values too. The approved row's **Finish sign-in** accepts fresh input without removing
+  the proxy or approving it again. The daemon pins the same revision and entry through its writes.
+- **the names are free.** A secret the Vault already holds is never replaced. A conflict has one generic response, independent of whether
+  the submitted values match anything stored. Only a retry carrying the original filing request id can reuse its success receipt;
+  the daemon never asks the Vault to compare supplied and stored values.
 
-**Removing a proxy takes its sign-in back.** The daemon keeps the names it filed (`state/proxies/filed.json`, names only) and, at every start and
-every change of the file in effect, takes back each one no effective entry names. The effective file is read again at each delete, inside the one
-lane every filing and sweep runs on, so a proxy added back meanwhile keeps its secret; a delete that fails stays on the list and is tried at the
-next sweep. The Vault removes a name only while its own ledger says this plugin filed it, so a secret the owner set by hand is never deleted.
+**Removing a proxy takes its sign-in back.** Before creating credentials the daemon durably records their cleanup names in
+`state/proxies/filed.json`; successful filings also record bounded request receipts (ids and revisions, never values). A failed tracking
+write is never success. Partial rollback failures keep unresolved names for removal and retry, including after a restart.
+At every start and effective config change, a sweep takes back names no effective entry references. The kernel's config activation turn
+holds from that reference check through deletion, so a reference cannot become effective while a delete waits. The Vault checks the
+verified write identity inside its own write turn, preserving an owner's rotated replacement. A failed delete stays tracked for another sweep.
+Gate alone records the route's declared `proxy.sign-in-filed` audit; the handler adds no second row.
 
 ## Seeing it
 

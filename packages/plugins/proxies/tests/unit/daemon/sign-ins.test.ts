@@ -2,7 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { SecretName } from '@ferretry/core-vault/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { PROXIES_FILED, type ProxiesFile, ProxiesFileSchema } from '../../../contract/index.ts';
+import {
+  PROXIES_FILED,
+  type ProxySignInBinding,
+  type ProxiesFile,
+  ProxiesFileSchema,
+} from '../../../contract/index.ts';
 import { ProxySignIns } from '../../../daemon/lib/sign-ins.ts';
 import { GOOD } from '../support.ts';
 
@@ -14,18 +19,37 @@ function world(initial: object = GOOD) {
   const folder = new MemoryStateFolder(() => 1_000);
   const state = folder.port([PROXIES_FILED]);
   const warned: string[] = [];
-  const signIns = new ProxySignIns(() => file.pool, vault, state, { warn: line => void warned.push(line) });
+  let revision = 'revision-1';
+  let request = 0;
+  const binding = (name: string): ProxySignInBinding => ({
+    revision,
+    entry: file.pool[name] ?? { url: 'http://absent.test:8080' },
+    request: '00000000-0000-4000-8000-' + String(++request).padStart(12, '0'),
+  });
+  const service = new ProxySignIns(
+    { withFile: async (_def, run) => await run(structuredClone(file) as never, revision) },
+    vault,
+    state,
+    { warn: line => void warned.push(line) },
+  );
+  const signIns = {
+    file: (name: string, user: string, pass: string, target = binding(name)) => service.file(name, user, pass, target),
+    sweep: () => service.sweep(),
+  };
   const filed = async () => {
     const read = await state.read(PROXIES_FILED);
     return read.ok ? (read.value?.names ?? []) : 'damaged';
   };
   return {
+    state,
+    binding,
     vault,
     signIns,
     warned,
     filed,
     set: (next: object) => {
       file = ProxiesFileSchema.parse(next);
+      revision += '+';
     },
     held: async () => (await vault.names()).map(one => String(one.name)).sort(),
   };
@@ -37,13 +61,126 @@ const without = (name: string) => ({
   machine: { via: 'off', onDown: 'stop', scope: ['ferrets'] },
 });
 
+describe('credential lifecycle security regressions', () => {
+  test('a receipt belongs to one approved entry and revision, never just a caller-chosen request id', async () => {
+    // Arrange
+    const w = world();
+    const binding = w.binding('us1');
+    await w.state.update(PROXIES_FILED, () => ({
+      names: [],
+      receipts: [{ request: binding.request, proxy: 'another', revision: binding.revision }],
+    }));
+    // Act + Assert
+    expect(await w.signIns.file('us1', 'a', 'b', binding)).toMatchObject({ code: 'proxy_changed' });
+    expect(await w.held()).toEqual([]);
+    expect(await w.signIns.file('us1', 'a', 'b', { ...w.binding('us1'), revision: 'stale' })).toMatchObject({
+      code: 'proxy_changed',
+    });
+    expect(
+      await w.signIns.file('us1', 'a', 'b', {
+        ...w.binding('us1'),
+        entry: { ...binding.entry, url: 'http://replacement.test:8080' },
+      }),
+    ).toMatchObject({ code: 'proxy_changed' });
+  });
+
+  test('a failed success-receipt write rolls back the pair, and failed tracking cleanup stays durable', async () => {
+    // Arrange
+    const w = world();
+    const update = w.state.update.bind(w.state);
+    let updates = 0;
+    w.state.update = async (def, change, name) =>
+      ++updates === 1 ? await update(def, change, name) : ({ ok: false, error: { kind: 'damaged' } } as never);
+    // Act
+    expect(await w.signIns.file('us1', 'a', 'b')).toMatchObject({ kind: 'refused', status: 503 });
+    // Assert
+    expect(await w.held()).toEqual([]);
+    expect(await w.filed()).toEqual(US1.map(String));
+    expect(w.warned).toContain('proxy sign-in rollback tracking could not be updated; retry is required');
+    w.state.update = update;
+    w.set(without('us1'));
+    await w.signIns.sweep();
+    expect(await w.filed()).toEqual([]);
+  });
+
+  test('tracking read failures refuse filing and leave cleanup for retry', async () => {
+    // Arrange
+    const w = world();
+    w.state.read = async () => ({ ok: false, error: { kind: 'damaged' } }) as never;
+    // Act + Assert
+    expect(await w.signIns.file('us1', 'a', 'b')).toMatchObject({ kind: 'refused', status: 503 });
+    await w.signIns.sweep();
+    expect(w.warned).toContain('proxy sign-in cleanup tracking could not be read or saved; retry is required');
+  });
+
+  test('an absent effective file releases tracked names; an unavailable coordination port performs no writes', async () => {
+    // Arrange
+    const w = world();
+    await w.signIns.file('us1', 'a', 'b');
+    const absent = new ProxySignIns(
+      { withFile: async (_def, run) => await run(undefined, 'absent') },
+      w.vault,
+      w.state,
+      { warn: () => {} },
+    );
+    // Act + Assert
+    await absent.sweep();
+    expect(await w.held()).toEqual([]);
+    const unavailable = new ProxySignIns({}, w.vault, w.state, { warn: () => {} });
+    expect(await unavailable.file('us1', 'a', 'b', w.binding('us1'))).toMatchObject({ status: 503 });
+    await unavailable.sweep();
+  });
+
+  test('a failed rollback keeps the unresolved name for removal and retry', async () => {
+    // Arrange
+    const w = world();
+    w.vault.plant('PROXY_US1_PASS' as SecretName, 'owner-value');
+    const take = w.vault.takeBackNew.bind(w.vault);
+    w.vault.takeBackNew = async () => {
+      throw new Error('temporarily unavailable');
+    };
+    // Act
+    expect(await w.signIns.file('us1', 'carol', 'p1')).toMatchObject({ kind: 'refused' });
+    expect(await w.filed()).toContain('PROXY_US1_USER');
+    w.set(without('us1'));
+    w.vault.takeBackNew = take;
+    await w.signIns.sweep();
+    // Assert
+    expect(await w.held()).toEqual(['PROXY_US1_PASS']);
+    expect(await w.filed()).toEqual([]);
+  });
+
+  test('a failed durable tracking update never reports a successful filing', async () => {
+    // Arrange
+    const w = world();
+    w.state.update = async () => ({ ok: false, error: { kind: 'damaged' } }) as never;
+    // Act
+    const result = await w.signIns.file('us1', 'carol', 'p1').catch(() => ({ kind: 'refused' }));
+    // Assert
+    expect(result.kind).toBe('refused');
+    expect(await w.held()).toEqual([]);
+  });
+
+  test('a fresh filing response never depends on whether the supplied values match the stored values', async () => {
+    // Arrange
+    const w = world();
+    await w.signIns.file('us1', 'carol', 'p1');
+    // Act
+    const same = await w.signIns.file('us1', 'carol', 'p1');
+    const different = await w.signIns.file('us1', 'somebody', 'something');
+    // Assert
+    expect(same).toEqual(different);
+  });
+});
+
 describe('ProxySignIns: filing', () => {
   test('files the pair the entry names, records them as filed, and the same sign-in again is still filed', async () => {
     const w = world();
-    expect(await w.signIns.file('us1', 'carol', 'p1')).toEqual({ kind: 'filed' });
+    const target = w.binding('us1');
+    expect(await w.signIns.file('us1', 'carol', 'p1', target)).toEqual({ kind: 'filed' });
     expect(await w.held()).toEqual(US1.map(String));
     expect(await w.filed()).toEqual(US1.map(String));
-    expect(await w.signIns.file('us1', 'carol', 'p1')).toEqual({ kind: 'filed' });
+    expect(await w.signIns.file('us1', 'different', 'ignored', target)).toEqual({ kind: 'filed' });
   });
 
   test('a proxy that is not in effect (a held add, or a name that is not there) files nothing', async () => {
@@ -64,7 +201,6 @@ describe('ProxySignIns: filing', () => {
     w.vault.plant('PROXY_US1_PASS' as SecretName, 'owner-value');
     const outcome = await w.signIns.file('us1', 'carol', 'p1');
     expect(outcome).toMatchObject({ kind: 'refused', status: 409, code: 'secret_exists' });
-    expect(outcome.kind === 'refused' && outcome.sentence).toContain('PROXY_US1_PASS');
     expect(await w.held()).toEqual(['PROXY_US1_PASS']);
     expect(await w.filed()).toEqual([]);
     // The owner's secret also survives a sweep: it was never ours.
@@ -79,22 +215,20 @@ describe('ProxySignIns: filing', () => {
       if (String(name) === 'PROXY_US1_PASS') throw new Error('store full');
       return await real(name, value);
     };
-    await expect(w.signIns.file('us1', 'carol', 'p1')).rejects.toThrow('store full');
+    expect(await w.signIns.file('us1', 'carol', 'p1')).toMatchObject({ kind: 'refused', status: 503 });
     expect(await w.held()).toEqual([]);
+    expect(await w.filed()).toEqual(['PROXY_US1_PASS']); // a throwing create may have written before it failed
+    w.set(without('us1'));
+    await w.signIns.sweep();
     expect(await w.filed()).toEqual([]);
   });
 
   test('a vault without the create-only calls refuses with a sentence', async () => {
     const w = world();
-    const bare = new ProxySignIns(
-      () => ProxiesFileSchema.parse(GOOD).pool,
-      {},
-      new MemoryStateFolder().port([PROXIES_FILED]),
-      {
-        warn: () => undefined,
-      },
-    );
-    expect(await bare.file('us1', 'a', 'b')).toMatchObject({ kind: 'refused', status: 503 });
+    const bare = new ProxySignIns({}, {}, new MemoryStateFolder().port([PROXIES_FILED]), {
+      warn: () => undefined,
+    });
+    expect(await bare.file('us1', 'a', 'b', w.binding('us1'))).toMatchObject({ kind: 'refused', status: 503 });
     expect(w.warned).toEqual([]);
   });
 });
@@ -137,25 +271,6 @@ describe('ProxySignIns: taking back', () => {
     await w.signIns.sweep();
     expect(await w.held()).toEqual(US1.map(String));
     expect(await w.filed()).toEqual(US1.map(String));
-  });
-
-  test('a proxy added back while a sweep runs keeps its secret: the effective file is read again at each delete', async () => {
-    const w = world();
-    await w.signIns.file('us1', 'carol', 'p1');
-    w.set(without('us1'));
-    const taking = w.vault.takeBackNew.bind(w.vault);
-    let first = true;
-    w.vault.takeBackNew = async name => {
-      if (first) {
-        first = false;
-        // The owner confirmed the proxy again between two deletes.
-        w.set(GOOD);
-        return false;
-      }
-      return await taking(name);
-    };
-    await w.signIns.sweep();
-    expect(await w.held()).toEqual(US1.map(String));
   });
 
   test('a delete that fails stays on the list and is tried at the next sweep, across removals', async () => {

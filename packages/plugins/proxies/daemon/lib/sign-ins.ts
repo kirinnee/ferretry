@@ -1,6 +1,7 @@
 import type { SecretName, VaultApi } from '@ferretry/core-vault/contract';
-import type { Log, StatePort } from '@ferretry/kernel/contract';
-import { PROXIES_FILED, type ProxiesFile } from '../../contract/index.ts';
+import type { ConfigPort, Log, StatePort } from '@ferretry/kernel/contract';
+import { PROXIES_CONFIG, PROXIES_FILED, type PoolEntry, type ProxySignInBinding } from '../../contract/index.ts';
+import type { z } from 'zod';
 
 export type SignInOutcome =
   | { readonly kind: 'filed' }
@@ -12,125 +13,143 @@ const refused = (status: 404 | 409 | 503, code: string, sentence: string): SignI
   code,
   sentence,
 });
-
-/** `${secret:PROXY_US1_USER}` → `PROXY_US1_USER`. The file's schema already refuses any other spelling. */
 const nameOf = (reference: string | undefined): string | undefined =>
   reference === undefined ? undefined : /^\$\{secret:(PROXY_[A-Z0-9_]+)\}$/u.exec(reference)?.[1];
+const sameEntry = (left: PoolEntry, right: PoolEntry): boolean =>
+  left.url === right.url && left.username === right.username && left.password === right.password;
+type Filing = Pick<VaultApi, 'putNew' | 'takeBackNew'>;
+type Record = z.infer<NonNullable<typeof PROXIES_FILED.schema>>;
 
-type Filing = Pick<VaultApi, 'putNew' | 'filedSame' | 'takeBackNew'>;
-
-/**
- * The sign-ins of the pool's proxies: filed by THIS plugin with the Vault's create-only write, so the Vault's own ledger knows
- * which entries are ours, and taken back when no proxy in EFFECT names them any more.
- *
- * - A sign-in is filed only for a proxy that is in effect (a held add is filed once the owner confirms it, so a declined one
- *   leaves nothing), and only under the names the entry itself names.
- * - A name the Vault already holds is never replaced: the filing refuses and takes back only what THIS call filed.
- * - Removal: every filed name no effective entry names is taken back. The effective file is read again at each delete,
- *   inside the one lane every filing and every sweep runs on, so a proxy added back between two deletes keeps its secret.
- *   A delete that fails stays on the list and is tried at the next sweep (every config change and every start).
- */
+/** Filing and take-back share a lane; config activation is paused through each operation's awaited Vault writes. */
 export class ProxySignIns {
   #lane: Promise<unknown> = Promise.resolve();
 
   constructor(
-    private readonly pool: () => ProxiesFile['pool'],
+    private readonly config: Pick<ConfigPort, 'withFile'>,
     private readonly vault: Partial<Filing>,
     private readonly state: Pick<StatePort, 'read' | 'update'>,
     private readonly log: Pick<Log, 'warn'>,
   ) {}
 
-  async file(name: string, username: string, password: string): Promise<SignInOutcome> {
-    return await this.#exclusive(async () => {
-      const entry = Object.hasOwn(this.pool(), name) ? this.pool()[name] : undefined;
-      if (entry === undefined)
-        return refused(
-          404,
-          'not_in_effect',
-          `The proxy ${name} is not in effect, so its sign-in is not filed. A new proxy waits for your confirmation first.`,
-        );
-      const names = [nameOf(entry.username), nameOf(entry.password)];
-      const [userName, passName] = names;
-      if (userName === undefined || passName === undefined)
-        return refused(409, 'no_sign_in', `The proxy ${name} names no sign-in in proxies.yaml.`);
-      const vault = this.vault;
-      if (vault.putNew === undefined || vault.filedSame === undefined || vault.takeBackNew === undefined)
-        return refused(503, 'vault_cannot', 'This machine’s secret store cannot file a sign-in for a proxy.');
-      const putNew = vault.putNew.bind(vault);
-      const filedSame = vault.filedSame.bind(vault);
-      const takeBackNew = vault.takeBackNew.bind(vault);
-      const mine: string[] = [];
-      const undo = async (): Promise<void> => {
-        for (const filed of mine) await takeBackNew(filed as SecretName).catch(() => false);
-        await this.#forget(mine);
-      };
-      try {
-        for (const [index, secret] of [userName, passName].entries()) {
-          const value = index === 0 ? username : password;
-          if ((await putNew(secret as SecretName, value)) === 'stored') {
-            mine.push(secret);
-            await this.#remember(secret);
-          } else if (await filedSame(secret as SecretName, value)) await this.#remember(secret);
-          else {
-            await undo();
+  async file(name: string, username: string, password: string, binding: ProxySignInBinding): Promise<SignInOutcome> {
+    const withFile = this.config.withFile?.bind(this.config);
+    if (withFile === undefined || this.vault.putNew === undefined || this.vault.takeBackNew === undefined)
+      return refused(503, 'vault_cannot', 'This machine cannot safely file a proxy sign-in.');
+    return await this.#exclusive(
+      async () =>
+        await withFile(PROXIES_CONFIG, async (file, revision) => {
+          const entry = file !== undefined && Object.hasOwn(file.pool, name) ? file.pool[name] : undefined;
+          if (entry === undefined)
+            return refused(404, 'not_in_effect', 'This proxy is not in effect. Confirm it first.');
+          if (revision !== binding.revision || !sameEntry(entry, binding.entry))
+            return refused(409, 'proxy_changed', 'The proxy changed. Read it again and enter its sign-in afresh.');
+          const userName = nameOf(entry.username);
+          const passName = nameOf(entry.password);
+          if (userName === undefined || passName === undefined)
+            return refused(409, 'no_sign_in', 'This proxy names no sign-in in proxies.yaml.');
+          const mine: string[] = [];
+          const undo = async (): Promise<void> => {
+            const removed: string[] = [];
+            for (const secret of mine) {
+              try {
+                if (await this.vault.takeBackNew!(secret as SecretName)) removed.push(secret);
+              } catch {
+                this.log.warn(`could not take back a proxy sign-in (${secret}); it remains tracked for retry`);
+              }
+            }
+            await this.#forget(removed);
+          };
+          try {
+            const record = await this.#record();
+            const receipt = record.receipts.find(one => one.request === binding.request);
+            if (receipt !== undefined)
+              return receipt.proxy === name && receipt.revision === revision
+                ? { kind: 'filed' }
+                : refused(409, 'proxy_changed', 'That filing request belongs to a different proxy revision.');
+            // Reserve cleanup names BEFORE writing: a failed durable update can never leave a successful, untracked create.
+            await this.#update(current => ({
+              ...current,
+              names: [...new Set([...current.names, userName, passName])].sort(),
+            }));
+            const pair: readonly (readonly [string, string])[] = [
+              [userName, username],
+              [passName, password],
+            ];
+            for (const [secret, value] of pair) {
+              if ((await this.vault.putNew!(secret as SecretName, value)) !== 'stored') {
+                if (!record.names.includes(secret)) await this.#forget([secret]);
+                await undo();
+                return refused(
+                  409,
+                  'secret_exists',
+                  'A secret for this proxy is already stored. This page never replaces an existing secret.',
+                );
+              }
+              mine.push(secret);
+            }
+            await this.#update(current => ({
+              ...current,
+              receipts: [...current.receipts, { request: binding.request, revision, proxy: name }].slice(-32),
+            }));
+            return { kind: 'filed' };
+          } catch {
+            await undo().catch(() =>
+              this.log.warn('proxy sign-in rollback tracking could not be updated; retry is required'),
+            );
             return refused(
-              409,
-              'secret_exists',
-              `A secret named ${secret} is already stored, and this page never replaces one. Remove it (fy secret rm ${secret}), then add the sign-in again.`,
+              503,
+              'filing_failed',
+              'The sign-in could not be saved safely. Its cleanup is retried when the proxy is removed.',
             );
           }
-        }
-      } catch (error) {
-        await undo();
-        throw error;
-      }
-      return { kind: 'filed' };
-    });
+        }),
+    );
   }
 
-  /** Takes back every filed sign-in that no proxy in effect names. Never throws: what it could not delete waits for the next sweep. */
+  /** A failure leaves its durable names intact. The effective reference check holds through the Vault delete. */
   async sweep(): Promise<void> {
+    const withFile = this.config.withFile?.bind(this.config);
+    if (withFile === undefined || this.vault.takeBackNew === undefined) return;
     await this.#exclusive(async () => {
-      const kept: string[] = [];
-      for (const secret of await this.#filed()) {
-        if (this.#named().has(secret)) {
-          kept.push(secret);
-          continue;
-        }
-        try {
-          await this.vault.takeBackNew?.(secret as SecretName);
-        } catch {
-          this.log.warn(`could not take back a proxy sign-in (${secret}); it is tried again at the next sweep`);
-          kept.push(secret);
-        }
+      try {
+        await withFile(PROXIES_CONFIG, async file => {
+          const named = new Set(
+            Object.values(file?.pool ?? {}).flatMap(entry => [nameOf(entry.username), nameOf(entry.password)]),
+          );
+          const forgotten: string[] = [];
+          for (const secret of (await this.#record()).names) {
+            if (named.has(secret)) continue;
+            try {
+              await this.vault.takeBackNew!(secret as SecretName);
+              forgotten.push(secret);
+            } catch {
+              this.log.warn(`could not take back a proxy sign-in (${secret}); it is tried again at the next sweep`);
+            }
+          }
+          await this.#forget(forgotten);
+        });
+      } catch {
+        this.log.warn('proxy sign-in cleanup tracking could not be read or saved; retry is required');
       }
-      await this.state.update(PROXIES_FILED, () => ({ names: kept }));
     });
   }
 
-  #named(): ReadonlySet<string> {
-    const found = Object.values(this.pool()).flatMap(entry => [nameOf(entry.username), nameOf(entry.password)]);
-    return new Set(found.filter((one): one is string => one !== undefined));
-  }
-
-  async #filed(): Promise<readonly string[]> {
+  async #record(): Promise<Record> {
     const read = await this.state.read(PROXIES_FILED);
-    return read.ok ? (read.value?.names ?? []) : [];
+    if (!read.ok) throw new Error('proxy sign-in tracking is unavailable');
+    return read.value ?? { names: [], receipts: [] };
   }
 
-  async #remember(secret: string): Promise<void> {
-    await this.state.update(PROXIES_FILED, current => ({
-      names: [...new Set([...(current?.names ?? []), secret])].sort(),
-    }));
+  async #update(change: (current: Record) => Record): Promise<void> {
+    const updated = await this.state.update(PROXIES_FILED, current => change(current ?? { names: [], receipts: [] }));
+    if (!updated.ok) throw new Error('proxy sign-in tracking could not be saved');
   }
 
   async #forget(secrets: readonly string[]): Promise<void> {
-    await this.state.update(PROXIES_FILED, current => ({
-      names: (current?.names ?? []).filter(one => !secrets.includes(one)),
-    }));
+    if (secrets.length === 0) return;
+    await this.#update(current => ({ ...current, names: current.names.filter(one => !secrets.includes(one)) }));
   }
 
-  /** Every filing and every sweep runs here, one at a time. */
   #exclusive<T>(run: () => Promise<T>): Promise<T> {
     const next = this.#lane.then(run, run);
     this.#lane = next.catch(() => undefined);

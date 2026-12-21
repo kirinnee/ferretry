@@ -9,8 +9,7 @@ import manifest from '../../manifest.ts';
 const status = async (api: ReturnType<typeof fakeProxies>) =>
   ProxiesStatusSchema.parse(
     JSON.parse(
-      (await proxiesRoutes(api, { file: async () => ({ kind: 'filed' }) }, async () => undefined)['GET /v1/proxies']())
-        .body as string,
+      (await proxiesRoutes(api, { file: async () => ({ kind: 'filed' }) })['GET /v1/proxies']()).body as string,
     ),
   );
 

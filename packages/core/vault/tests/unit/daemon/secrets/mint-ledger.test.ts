@@ -72,4 +72,16 @@ describe('the mint ledger: who wrote a secret’s current value', () => {
     store.unreadable = true;
     expect(await ledger.mintedBy('plugin-a', TOKEN, 'nonce-1')).toBe(false);
   });
+
+  test('a conditional forget cannot drop the record of a replacement created after a take-back', async () => {
+    // Arrange
+    const store = new MemoryMints();
+    const ledger = new MintLedger(store);
+    await ledger.record('plugin-a', TOKEN, 'replacement');
+    // Act + Assert
+    await ledger.forget(TOKEN, 'old-write');
+    expect(await ledger.mintedBy('plugin-a', TOKEN, 'replacement')).toBe(true);
+    await ledger.forget(TOKEN, 'replacement');
+    expect(await ledger.mintedBy('plugin-a', TOKEN, 'replacement')).toBe(false);
+  });
 });

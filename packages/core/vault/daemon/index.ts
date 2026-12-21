@@ -720,10 +720,12 @@ export default implementDaemon(manifest, {
               // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
               // and grants no read of the name, which stays outside the plugin's minted names.
               takeBackNew: async (name: SecretName) => {
-                if ((await openOwnMint(needer.id, name)) === undefined) return false;
-                const removed = await full.remove(name);
-                await mints.forget(name).catch(() => undefined);
+                if (!isPlainName(name)) return false;
+                const write = await directory.writeIdentity(name);
+                if (!(await mints.mintedBy(needer.id, name, write)) || write === undefined) return false;
+                const removed = await directory.removeIf(name, write, async () => await everyTerminal.forget(name));
                 if (removed) {
+                  await mints.forget(name, write).catch(() => undefined);
                   changed();
                   await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
                 }

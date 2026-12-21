@@ -5,6 +5,7 @@ import {
   readProxies,
   reasonOf,
   fileSignIn,
+  proxyEntry,
   secretNamesFor,
   writeProxies,
 } from '../../../app/lib/proxies-config.ts';
@@ -91,23 +92,34 @@ describe('editedProxiesText', () => {
 
 describe('writeProxies', () => {
   test('writes the edited text against the etag read, and answers what the daemon decided', async () => {
-    const { client, calls } = recordingClient(() => ({ outcome: 'pending' }));
+    const { client, calls } = recordingClient(() => ({ outcome: 'pending', etag: 'e2' }));
     const current = { status: STATUS, text: YAML, etag: 'e1', waiting: [] } as unknown as Parameters<
       typeof writeProxies
     >[1];
-    expect(await writeProxies(client, current, { remove: 'eu1' })).toBe('pending');
+    expect(await writeProxies(client, current, { remove: 'eu1' })).toEqual({ outcome: 'pending', etag: 'e2' });
     expect(calls[0]).toMatchObject({ route: 'PUT /v1/config/file', body: { path: 'proxies.yaml', etag: 'e1' } });
   });
 });
 
 describe('secrets and small helpers', () => {
+  test('a filing entry is the exact valid reference entry read, and invalid or absent entries are never guessed', () => {
+    // Arrange + Act + Assert
+    expect(proxyEntry(YAML, 'eu1')).toEqual({ url: 'socks5://eu.example:1080' });
+    expect(proxyEntry(YAML, 'absent')).toBeUndefined();
+    expect(proxyEntry('pool: off\n', 'us1')).toBeUndefined();
+    expect(proxyEntry('pool:\n  us1:\n    url: bad\n', 'us1')).toBeUndefined();
+  });
   test('secret names come from the pool name, upper-cased with dashes as underscores', () => {
     expect(secretNamesFor('us-east-1')).toEqual({ user: 'PROXY_US_EAST_1_USER', pass: 'PROXY_US_EAST_1_PASS' });
   });
 
   test('a sign-in goes to the daemon by proxy name, in one body, and nowhere else', async () => {
     const { client, calls } = recordingClient(() => ({}));
-    await fileSignIn(client, 'us1', 'carol', 'v');
+    await fileSignIn(client, 'us1', 'carol', 'v', {
+      revision: 'e1',
+      entry: { url: 'http://proxy.example:8080' },
+      request: '00000000-0000-4000-8000-000000000001',
+    });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       route: 'POST /v1/proxies/:name/sign-in',

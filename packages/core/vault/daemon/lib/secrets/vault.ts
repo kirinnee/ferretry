@@ -294,6 +294,18 @@ export class SecretDirectory {
     });
   }
 
+  /** Take back exactly the verified write: an owner's queued rotation wins over a stale identity. */
+  async removeIf(name: SecretName, write: string, before?: () => Promise<void>): Promise<boolean> {
+    return await this.inTurn(async () => {
+      const document = await this.document();
+      if (document.entries[name]?.iv !== write) return false;
+      await before?.();
+      const { [name]: _removed, ...rest } = document.entries;
+      await this.store.write({ ...document, entries: rest });
+      return true;
+    });
+  }
+
   /** Runs one change after the one before it settles, whether that one succeeded or not. */
   private async inTurn<T>(work: () => Promise<T>): Promise<T> {
     const run = this.turn.then(work, work);

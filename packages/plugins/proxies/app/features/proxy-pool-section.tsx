@@ -1,11 +1,12 @@
 import { SettingField, SettingFieldset, SettingSaveBar } from '@ferretry/app';
 import { Button, SecretInput, SetupNote, SetupSection, useSecretField } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PROXY_NAME, proxyUrlProblem } from '../../contract/index.ts';
+import { PROXY_NAME, type ProxySignInBinding, proxyUrlProblem } from '../../contract/index.ts';
 import {
   browserProxyAddress,
   type CallClient,
   fileSignIn,
+  proxyEntry,
   type ProxiesChange,
   type ProxiesDocument,
   readProxies,
@@ -13,6 +14,7 @@ import {
   secretNamesFor,
 } from '../lib/proxies-config.ts';
 import { type Outcome, OutcomeNotes } from './outcome.tsx';
+import { ProxyRowSignIn } from './proxy-row-sign-in.tsx';
 
 /** Why the typed proxy cannot be added yet, or `undefined` when it can. Never repeats an address or a value. */
 function addProblem(name: string, url: string, taken: ReadonlySet<string>, half: boolean): string | undefined {
@@ -53,7 +55,7 @@ export function ProxyPoolSection({
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
   /** The proxy a held add is waiting on: its sign-in stays in the boxes (never sent, never kept) until the owner confirms it. */
-  const [awaiting, setAwaiting] = useState<string | null>(null);
+  const [awaiting, setAwaiting] = useState<({ readonly name: string } & ProxySignInBinding) | null>(null);
   const boxes = useRef({ user, pass });
   boxes.current = { user, pass };
   const taken = new Set(document.status.pool.map(one => one.name));
@@ -63,20 +65,21 @@ export function ProxyPoolSection({
   const dirty = name !== '' || url !== '' || user.filled || pass.filled;
   const edited = (): void => setOutcome(null);
 
-  /** Files what is in the boxes for a proxy that is in effect, then empties them. A refusal is said and the boxes stay for another try. */
+  /** One attempt for the approved entry. Fresh input on its row handles any refusal. */
   const fileTyped = useCallback(
-    async (proxy: string): Promise<Outcome> => {
+    async (proxy: string, binding: ProxySignInBinding): Promise<Outcome> => {
       const { user: username, pass: password } = boxes.current;
       try {
-        await fileSignIn(client, proxy, username.read(), password.read());
+        await fileSignIn(client, proxy, username.read(), password.read(), binding);
       } catch (caught) {
         return {
           kind: 'refused',
-          sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)} Remove it and add it again.`,
+          sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)} Enter it again on the approved row.`,
         };
+      } finally {
+        username.clear();
+        password.clear();
       }
-      username.clear();
-      password.clear();
       return { kind: 'saved' };
     },
     [client],
@@ -97,11 +100,17 @@ export function ProxyPoolSection({
       setName('');
       setUrl('');
       if (!signsIn) return setOutcome(result);
+      const names = secretNamesFor(proxy);
+      const binding = {
+        revision: result.revision ?? '',
+        entry: { url: url.trim(), username: `\${secret:${names.user}}`, password: `\${secret:${names.pass}}` },
+        request: crypto.randomUUID(),
+      };
       if (result.kind === 'pending') {
-        setAwaiting(proxy);
+        setAwaiting({ name: proxy, ...binding });
         return setOutcome(result);
       }
-      setOutcome(await fileTyped(proxy));
+      setOutcome(await fileTyped(proxy, binding));
     } catch (caught) {
       setOutcome({ kind: 'refused', sentence: reasonOf(caught) });
     } finally {
@@ -121,20 +130,34 @@ export function ProxyPoolSection({
       try {
         const now = await readProxies(client);
         if (!live) return;
-        if (now.status.pool.some(one => one.name === awaiting)) {
-          live = false;
-          setAwaiting(null);
-          setOutcome(await fileTyped(awaiting));
-          reload();
-        } else if (now.waiting.length === 0) {
+        const entry = proxyEntry(now.text, awaiting.name);
+        const matches =
+          now.etag === awaiting.revision &&
+          entry?.url === awaiting.entry.url &&
+          entry?.username === awaiting.entry.username &&
+          entry?.password === awaiting.entry.password;
+        if (!matches || (now.waiting.length === 0 && !now.status.pool.some(one => one.name === awaiting.name))) {
           live = false;
           setAwaiting(null);
           boxes.current.user.clear();
           boxes.current.pass.clear();
           setOutcome({
             kind: 'refused',
-            sentence: `The proxy ${awaiting} was not confirmed, so no sign-in was stored.`,
+            sentence: `The proxy ${awaiting.name} was not confirmed as saved, so no sign-in was stored.`,
           });
+          reload();
+        } else if (now.waiting.length === 0) {
+          live = false;
+          setAwaiting(null);
+          const complete = boxes.current.user.filled && boxes.current.pass.filled;
+          setOutcome(
+            complete
+              ? await fileTyped(awaiting.name, awaiting)
+              : {
+                  kind: 'refused',
+                  sentence: `The proxy ${awaiting.name} is approved. Enter its sign-in on the row below.`,
+                },
+          );
           reload();
         }
       } catch {
@@ -198,6 +221,17 @@ export function ProxyPoolSection({
                   </span>
                 )}
               </div>
+              {one.signsIn && !one.usable && document.waiting.length === 0 ? (
+                <ProxyRowSignIn
+                  key={`${one.name}@${document.etag}`}
+                  client={client}
+                  name={one.name}
+                  entry={proxyEntry(document.text, one.name)}
+                  revision={document.etag}
+                  mayChange={mayChange}
+                  reload={reload}
+                />
+              ) : null}
               <Button
                 type="button"
                 size="sm"
@@ -220,7 +254,7 @@ export function ProxyPoolSection({
           {removed}
         </SetupNote>
       )}
-      <SettingFieldset saving={busy} className="flex max-w-[28rem] flex-col gap-3">
+      <SettingFieldset saving={busy || awaiting !== null} className="flex max-w-[28rem] flex-col gap-3">
         <SettingField label="New proxy name">
           {({ id }) => (
             <input
@@ -289,8 +323,8 @@ export function ProxyPoolSection({
       </SettingFieldset>
       {awaiting === null ? null : (
         <SetupNote live tone="warn" name="proxy-add-waiting">
-          The proxy {awaiting} waits for your confirmation. Keep this page open: its sign-in is stored once you confirm
-          it, and nothing is stored if you decline.
+          The proxy {awaiting.name} waits for your confirmation. Keep this page open to finish its sign-in after
+          approval, or enter fresh input on its approved row later. Nothing is stored if you decline.
         </SetupNote>
       )}
       <OutcomeNotes outcome={outcome} name="proxy-add" />
