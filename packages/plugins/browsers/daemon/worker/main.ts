@@ -1,4 +1,4 @@
-import { OriginFence, type FenceSession } from './origin-fence.ts';
+import { PasswordWindows } from './password-windows.ts';
 import { cdpOf, pageSession } from './adapters/page-cdp.ts';
 import { ThrowawayContexts } from './throwaway-contexts.ts';
 import { inputLocatorOf } from './adapters/input-locator.ts';
@@ -1084,12 +1084,12 @@ async function run(request: Request): Promise<Record<string, unknown>> {
   return await act(request);
 }
 
-const passwordFences = new WeakMap<Page, OriginFence>();
+const passwordWindows = new PasswordWindows();
 
 async function act(request: Request): Promise<Record<string, unknown>> {
   const params = request.params;
   if (typeof params.pageId === 'string' && request.method !== 'closePage')
-    passwordFences.get(targetPage(params.pageId))?.check();
+    passwordWindows.check(targetPage(params.pageId));
   // The page input seam is one copy (`../target/lib/worker-serve.ts`): it parses every parameter and answers a word.
   if (isInputMethod(request.method)) {
     const page = targetPage(params.pageId);
@@ -1328,23 +1328,16 @@ async function act(request: Request): Promise<Record<string, unknown>> {
         params.incognito === true,
         typeof params.secureContext === 'string' && params.secureContext !== '' ? params.secureContext : undefined,
       );
-      try {
-        if (params.boundOrigin !== undefined) {
-          if (params.incognito !== true || params.secureContext !== undefined || typeof params.boundOrigin !== 'string')
-            throw new Error('A password window requires its own fresh context.');
-          const fence = new OriginFence(params.boundOrigin);
-          passwordFences.set(page, fence);
-          await fence.install((await pageSession(page)) as unknown as FenceSession, page);
-        }
-        await applyViewport(page, DEFAULT_VIEWPORT);
-        if (typeof params.url === 'string' && params.url)
-          await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-        passwordFences.get(page)?.check();
-        return await acted(page);
-      } catch (error) {
-        await page.close().catch(() => undefined);
-        throw error;
-      }
+      return await passwordWindows.open(
+        page,
+        params,
+        async () => {
+          await applyViewport(page, DEFAULT_VIEWPORT);
+          if (typeof params.url === 'string' && params.url)
+            await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        },
+        async () => await acted(page),
+      );
     }
     case 'closePage': {
       const page = targetPage(params.pageId);
