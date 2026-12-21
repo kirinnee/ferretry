@@ -4,6 +4,7 @@
  * group once the two were split to keep Quick's runner under its memory.
  */
 import { describe, expect, test } from 'bun:test';
+import { FerretWorkingSchema } from '../../../contract/ids.ts';
 import { ferretId } from '../../../contract/testing/index.ts';
 import { sessionStateDocument } from '../../../daemon/lib/ferrets/session-document.ts';
 import { FerretRegistry } from '../../../daemon/lib/registry/registry.ts';
@@ -20,6 +21,8 @@ describe('the ferrets daemon group reaches its own lines', () => {
   test('declared work for a ferret the registry does not know is kept and changes no summary', () => {
     const changes: string[] = [];
     const registry = new FerretRegistry([], change => changes.push(change.ferret));
+    const working = FerretWorkingSchema.parse({ since: '2026-12-20T00:00:00.000Z', until: '2026-12-20T01:00:00.000Z' });
+    registry.putWorking(ferretId('unknown-one'), working);
     registry.putWorking(ferretId('unknown-one'), undefined);
     expect(changes).toEqual([]);
   });
