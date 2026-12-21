@@ -9,10 +9,13 @@ test('a changed conflicting row keeps its original proof and body; a refused gap
   const rig = subject(() => ({ records: [{ ...user(1), text }], proofs: [proofOf(1)] }));
   const append = rig.deps.log.append;
   let refuseGap = false;
-  rig.deps.log.append = (entry, group) =>
-    refuseGap && entry.recordId.startsWith('gap:')
+  let throwGap = false;
+  rig.deps.log.append = (entry, group) => {
+    if (throwGap && entry.recordId.startsWith('gap:')) throw new Error('gap write failed');
+    return refuseGap && entry.recordId.startsWith('gap:')
       ? Promise.resolve(err({ kind: 'failed', message: 'gap unavailable' }))
       : append(entry, group);
+  };
   const runtime = createTailRuntime<never>(rig.deps);
   const heard: SendProof[] = [];
   runtime.onProof(proof => heard.push(proof));
@@ -26,6 +29,10 @@ test('a changed conflicting row keeps its original proof and body; a refused gap
     expect(runtime.cursor('protocol')).toBeUndefined();
     expect(heard).toEqual([]);
     refuseGap = false;
+    throwGap = true;
+    expect((await runtime.ingest(input)).ok).toBe(false);
+    expect(heard).toEqual([]);
+    throwGap = false;
     rig.lose.checkpoints = 1;
     expect((await runtime.ingest(input)).ok).toBe(false);
     expect(ids(rig, 'gap:')).toHaveLength(1);

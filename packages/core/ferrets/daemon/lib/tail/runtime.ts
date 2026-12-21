@@ -5,7 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
-import { type DbFailure, requestDigest } from '@ferretry/kernel/worker-db';
+import { type DbFailure, type DbResult, requestDigest } from '@ferretry/kernel/worker-db';
 import { type Result, epochMs, err, instantFromEpochMs, milliseconds, ok } from '@ferretry/std';
 import { z } from 'zod';
 import type {
@@ -731,11 +731,15 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         JSON.stringify([key, 'rewritten', changedRows.map(entry => [entry.recordId, entry.body])]),
       );
       const entry = entryOf(record);
-      const answer = await deps.log.append(entry, group);
-      if (!answer.ok) {
-        headUnknown = true;
+      headUnknown = true;
+      let answer: DbResult<TailAppended>;
+      try {
+        answer = await deps.log.append(entry, group);
+      } catch {
         return logFailure();
       }
+      if (!answer.ok) return logFailure();
+      headUnknown = false;
       accept(answer.value, entry);
       if (signal.aborted) return timedOut();
       if (answer.value.outcome === 'appended') stored += 1;
