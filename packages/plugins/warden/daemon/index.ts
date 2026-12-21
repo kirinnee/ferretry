@@ -11,6 +11,7 @@ import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-m
 import { wardenRoutes } from './routes.ts';
 import { mergeWardenRoutes } from './lib/feature-routes.ts';
 import { kernelSecretSender } from './adapters/index.ts';
+import type { CatchUpEvent } from './lib/mcp-catch-up.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenSubsystem, stopwatch } from './subsystem.ts';
@@ -73,9 +74,11 @@ export default implementDaemon(manifest, {
     });
     const featureRoutes: Record<string, RouteHandler> = {};
     const launchListeners: ((ferret: string, left: boolean) => void)[] = [];
+    const behindListeners: ((event: CatchUpEvent) => Promise<void>)[] = [];
     const subsystem = createWardenSubsystem({
       routes: featureRoutes,
       launchListeners,
+      behindListeners,
       kernel,
       decisions,
       ferrets,
@@ -129,6 +132,11 @@ export default implementDaemon(manifest, {
             const blessing = (await subsystem.status()).blessings.find(entry => entry.sessionId === ferret);
             return blessing === undefined ? undefined : toWireBlessing(blessing);
           },
+        },
+      },
+      subscribers: {
+        'mcp.ferrets-behind': async payload => {
+          for (const listener of behindListeners) await listener(payload);
         },
       },
       hooks: {

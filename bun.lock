@@ -1290,6 +1290,7 @@
         "@ferretry/plugin-board": "workspace:*",
         "@ferretry/plugin-browsers": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-mcp": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/plugin-terminals": "workspace:*",

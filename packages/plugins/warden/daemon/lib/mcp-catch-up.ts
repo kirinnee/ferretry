@@ -12,7 +12,11 @@
  * kept in the Warden's state, so a daemon restart forgets nothing.
  */
 import type { MachineMembersStore } from './machine-notices.ts';
+import type { PayloadOf } from '@ferretry/kernel/contract';
+import type { McpFerretsBehind } from '@ferretry/plugin-mcp/contract';
 import { SerialQueue } from './serial-queue.ts';
+
+export type CatchUpEvent = PayloadOf<typeof McpFerretsBehind>;
 
 /** A (ferret, server) pair is queued at most once in this long: a repeated event adds nothing. */
 export const MCP_CATCH_UP_WINDOW_MS = 10 * 60_000;
@@ -110,7 +114,7 @@ export interface McpCatchUpPorts {
   lane<T>(work: () => Promise<T>): Promise<T>;
   /** Lists a restart made under the Warden's recent actions. */
   restarted(ferret: string, servers: readonly string[]): Promise<void>;
-  /** What is waiting: one row per ferret, `[refused since (ms, 0: never), ...servers]`. */
+  /** What is waiting: one row per ferret, `[v2, refused since, refusals, not before, ...servers]`. */
   readonly store: MachineMembersStore;
   now(): number;
   log(event: string, data: Readonly<Record<string, string>>): void;
@@ -139,7 +143,7 @@ export class McpCatchUp {
   constructor(private readonly ports: McpCatchUpPorts) {}
 
   /** MCP says these ferrets cannot call this server until they restart. */
-  async behind(event: { readonly server: string; readonly ferrets: readonly string[] }): Promise<void> {
+  async behind(event: CatchUpEvent): Promise<void> {
     if (this.ports.restart === undefined) {
       this.#unable();
       return;
@@ -190,13 +194,15 @@ export class McpCatchUp {
   async #restore(): Promise<void> {
     try {
       const rows = await this.ports.store.read();
-      for (const [ferret, [since, ...servers]] of Object.entries(rows)) {
+      for (const [ferret, row] of Object.entries(rows)) {
+        const [since, refusals, notBefore, ...servers] =
+          row[0] === 'v2' ? row.slice(1) : [row[0], '0', '0', ...row.slice(1)];
         if (this.#launchedEarly.has(ferret) || servers.length === 0) continue;
         this.#pending.set(ferret, {
           servers: new Set(servers),
           refusedSince: Number(since) || 0,
-          refusals: 0,
-          notBefore: this.ports.now(),
+          refusals: Number(refusals) || 0,
+          notBefore: Number(notBefore) || 0,
         });
       }
       this.#loaded = true;
@@ -213,7 +219,10 @@ export class McpCatchUp {
     if (!this.#loaded) return;
     await this.#writes.run(async () => {
       const rows = Object.fromEntries(
-        [...this.#pending].map(([ferret, entry]) => [ferret, [String(entry.refusedSince), ...entry.servers]]),
+        [...this.#pending].map(([ferret, entry]) => [
+          ferret,
+          ['v2', String(entry.refusedSince), String(entry.refusals), String(entry.notBefore), ...entry.servers],
+        ]),
       );
       await this.ports.store.write(rows).catch(() => {
         this.ports.log('warden.mcp_catch_up_unsaved', { why: 'what is waiting could not be written' });

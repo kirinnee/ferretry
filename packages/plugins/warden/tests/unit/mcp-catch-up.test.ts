@@ -72,7 +72,7 @@ function world(overrides: Partial<McpCatchUpPorts> = {}, saved: Rows = {}) {
 }
 
 const behind = async (catchUp: McpCatchUp, server = 'linear', ferrets: readonly string[] = ['a']): Promise<void> =>
-  await catchUp.behind({ server, ferrets });
+  await catchUp.behind({ server, reason: 'signed-in', ferrets: [...ferrets] });
 
 const count = (logs: readonly string[], event: string): number => logs.filter(entry => entry === event).length;
 
@@ -338,9 +338,10 @@ describe('McpCatchUp', () => {
     before.state.outcome = { ok: false, code: 'refused' };
     await behind(before.catchUp);
     await before.catchUp.look();
-    should(before.state.rows).eql({ a: ['1000', 'linear'] });
+    should(before.state.rows).eql({ a: ['v2', '1000', '1', '61000', 'linear'] });
 
     const after = world({}, before.state.rows);
+    after.state.now += MCP_CATCH_UP_RETRY_MS;
     await after.catchUp.look();
     should(after.state.listed).eql(['a:linear']);
 
@@ -348,6 +349,24 @@ describe('McpCatchUp', () => {
     old.state.now += MCP_CATCH_UP_GIVE_UP_MS;
     await old.catchUp.look();
     should(old.state.restarts).eql([]);
+  });
+
+  it('should preserve the refusal wait and growing backoff across a daemon restart', async () => {
+    const before = world();
+    before.state.outcome = { ok: false, code: 'refused' };
+    await behind(before.catchUp);
+    await before.catchUp.look();
+    const after = world({}, before.state.rows);
+    after.state.outcome = { ok: false, code: 'refused' };
+    after.state.now += MCP_CATCH_UP_RETRY_MS - 1;
+    await after.catchUp.look();
+    should(after.state.restarts).eql([]);
+    after.state.now += 1;
+    await after.catchUp.look();
+    should(after.state.restarts).have.length(1);
+    after.state.now += MCP_CATCH_UP_RETRY_MS;
+    await after.catchUp.look();
+    should(after.state.restarts).have.length(1);
   });
 
   it('should not bring back a saved row for a ferret that launched before the rows were read', async () => {
@@ -378,7 +397,7 @@ describe('McpCatchUp', () => {
 
     broken = false;
     await behind(catchUp, 'linear', ['c']);
-    should(writes.at(-1)).eql({ b: ['0', 'sentry'], c: ['0', 'linear'] });
+    should(writes.at(-1)).eql({ b: ['v2', '0', '0', '0', 'sentry'], c: ['v2', '0', '0', '1000', 'linear'] });
   });
 
   it('should keep acting from memory when the rows cannot be written', async () => {

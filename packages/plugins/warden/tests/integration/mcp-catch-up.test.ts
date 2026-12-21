@@ -6,6 +6,7 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { ok } from '@ferretry/std';
+import type { CatchUpEvent } from '../../daemon/lib/mcp-catch-up.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
@@ -51,7 +52,7 @@ function world(options: Options = {}) {
   const { asks } = wardenAsks();
   const hold = { held: options.held ?? false };
   let disarm: (() => void) | undefined;
-  let behindListeners: ((event: { server: string; ferrets: readonly string[] }) => void)[] = [];
+  let behindListeners: ((event: CatchUpEvent) => Promise<void>)[] = [];
   const boot = () => {
     behindListeners = [];
     const subsystem = createWardenSubsystem({
@@ -81,7 +82,8 @@ function world(options: Options = {}) {
     asks,
     conversation,
     behind: async (): Promise<void> => {
-      for (const listener of behindListeners) listener({ server: 'linear', ferrets: ['f1'] });
+      for (const listener of behindListeners)
+        await listener({ server: 'linear', reason: 'signed-in', ferrets: ['f1'] });
       await settle();
     },
     tick: async (): Promise<void> => {

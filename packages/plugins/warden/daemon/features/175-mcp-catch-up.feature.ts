@@ -75,7 +75,7 @@ function register({
     log: (event, data) => kernel.log.info(event, data),
   });
   const failed = (): void => kernel.log.warn('warden.mcp_catch_up_failed', {});
-  host.behindListeners?.push(event => void catchUp.behind(event).catch(failed));
+  host.behindListeners?.push(async event => await catchUp.behind(event).catch(failed));
   host.launchListeners?.push(ferret => void catchUp.launched(ferret).catch(failed));
 
   return {

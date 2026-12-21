@@ -32,7 +32,7 @@ export interface WardenHost {
   /** Called by the daemon index when a launch is announced for a ferret (`ferret.changed`); a feature adds its own. */
   readonly launchListeners?: ((ferret: string, left: boolean) => void)[];
   /** Called by the daemon index when MCP says running ferrets cannot call a server (`mcp.ferrets-behind`); a feature adds its own. */
-  readonly behindListeners?: ((event: { readonly server: string; readonly ferrets: readonly string[] }) => void)[];
+  readonly behindListeners?: ((event: import('./lib/mcp-catch-up.ts').CatchUpEvent) => Promise<void>)[];
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
