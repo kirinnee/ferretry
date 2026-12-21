@@ -33,6 +33,8 @@ const client = scripted({
   ...projectPageRoutes(PROJECT),
   'GET /v1/projects': () => [held],
   'GET /v1/ferrets': [],
+  // The folder is there: Start waits for it to be confirmed.
+  'GET /v1/projects/:id/folder': { present: true },
   'GET /v1/board/projects/:projectId/switch': { projectId: PROJECT.id, on: false, setBy: 'default', setAt: null },
   [FILES]: (call: { query?: Readonly<Record<string, string>> }) =>
     answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
