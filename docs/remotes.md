@@ -201,6 +201,7 @@ asks for `sudo` or a password.
 
 `fyw` ships with the daemon: the release archives, the Linux packages, the Homebrew cask and the Nix package carry it (named from the
 Remotes package's `bin`, like `fyd-browser-worker`).
+A standalone `fy update` swaps `fyw` (and the browser program) too when they are installed beside `fy`, and never puts a worker where there was none ([updating.md](updating.md)).
 
 ## The worker capability channel
 
@@ -312,8 +313,6 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
 
 ## Declared gaps
 
-- **A standalone `fy` update does not replace `fyw`.** The updater swaps `fy` and `fyd` today; a worker is updated by installing the new
-  release (its service picks up the new binary on its next start).
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
 - **`fyw run` reads the `processes` lane only.** The worker's browser driver serves the `processes` lane; the `phones` lane's bytes are dropped by the worker until its android and Apple drivers read them (a lane nobody listens on drops its bytes, which is not a fault). When FT-4 puts the bus on the link, a lane becomes one of its methods rather than a second reader of the same bytes.
