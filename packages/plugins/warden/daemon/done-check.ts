@@ -19,7 +19,7 @@ import { readSends } from './stuck-ports.ts';
 export interface DoneFactsDeps {
   readonly ferrets: Pick<
     FerretsApi,
-    'get' | 'prompt' | 'handle' | 'harness' | 'workFolder' | 'managedWorktrees' | 'repoWorktrees'
+    'get' | 'prompt' | 'handle' | 'harness' | 'workFolder' | 'managedWorktrees' | 'repoWorktrees' | 'causes'
   >;
   readonly conversation: Pick<ConversationApi, 'queue' | 'sends' | 'passiveRead'>;
   /** The ferret's focus task with its lanes; `undefined` when Board is off, it has none or it could not be read. */
@@ -109,17 +109,11 @@ export async function composerEmptyOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: 
 }
 
 /**
- * The instant Mailbox DELIVERED a send (ms): the transcript record that proves it, as the ledger cites it (the record's own
- * instant, else the one it was observed). Never the acceptance, and never the instant the fate was written. `undefined` when
- * the send is not delivered or cites no instant.
- */
-const deliveredAtOf = (send: Awaited<ReturnType<typeof readSends>>[number]): number | undefined =>
-  send.fate !== 'delivered' ? undefined : instantMs(send.evidence?.originatedAt ?? send.evidence?.observedAt);
-
-/**
  * What the ferret sent its lead that Mailbox delivered, read from the LEAD's own ledger (a send names its sender session),
- * whole: its words and when each was accepted and delivered. A ferret with no lead, a ledger that cannot be read in full, or a
- * delivered message that cites no delivery instant is `undefined`.
+ * whole: its words and when each ORIGINATED, which is the earlier of when Mailbox accepted it and the instant its delivery
+ * record cites as the origin (`originatedAt`). When the lead's transcript took it is never read: a verdict counts however late it
+ * was delivered. A ferret with no lead, a ledger that cannot be read in full, or a delivered message with an instant that does
+ * not read is `undefined`.
  */
 export async function reportsOf(
   conversation: DoneFactsDeps['conversation'],
@@ -133,9 +127,10 @@ export async function reportsOf(
     for (const send of sends) {
       if (send.from !== id || send.senderKind !== 'agent' || send.fate !== 'delivered') continue;
       const acceptedAtMs = instantMs(send.acceptedAt);
-      const deliveredAtMs = deliveredAtOf(send);
-      if (acceptedAtMs === undefined || deliveredAtMs === undefined) return undefined;
-      reports.push({ text: send.message, acceptedAtMs, deliveredAtMs });
+      const cited = send.evidence?.originatedAt;
+      const citedAtMs = cited === undefined ? undefined : instantMs(cited);
+      if (acceptedAtMs === undefined || (cited !== undefined && citedAtMs === undefined)) return undefined;
+      reports.push({ text: send.message, originatedAtMs: Math.min(acceptedAtMs, citedAtMs ?? acceptedAtMs) });
     }
     return reports;
   } catch {
@@ -147,18 +142,16 @@ export async function reportsOf(
 type Ledger = Awaited<ReturnType<typeof readSends>> | undefined;
 
 /**
- * When the ferret's current turn began (ms), as far as its ledger shows: the later of its launch and the last message a person
- * or a ferret had DELIVERED to it (the Warden's own notices start no turn of theirs and do not count). A turn a person starts
- * by typing in its pane leaves no send and is not seen. `undefined` when its launch or its ledger could not be read in full.
+ * When the ferret's CURRENT launch began (ms): the `at` of the last line of its cause record when that line is a `start` or a
+ * `revive` and the whole record was read. Never the session's creation (a relaunch is a new launch), and never a guess: a
+ * damaged, absent or unavailable record, a last line that is a stop, or an instant that does not read is `undefined`.
  */
-export function turnStartOf(sends: Ledger, launchedAt: string | undefined): number | undefined {
-  const launched = instantMs(launchedAt);
-  if (launched === undefined || sends === undefined) return undefined;
-  const delivered = sends
-    .filter(send => send.senderKind === 'agent' || send.senderKind === 'human')
-    .map(deliveredAtOf)
-    .filter((at): at is number => at !== undefined);
-  return Math.max(launched, ...delivered);
+export function launchStartOf(
+  read: Awaited<ReturnType<NonNullable<FerretsApi['causes']>>> | undefined,
+): number | undefined {
+  if (read?.kind !== 'read') return undefined;
+  const last = read.causes.at(-1);
+  return last !== undefined && (last.act === 'start' || last.act === 'revive') ? instantMs(last.at) : undefined;
 }
 
 /**
@@ -310,19 +303,19 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     if (found === undefined || asked === undefined || handle === undefined) return undefined;
     const idleSince =
       found.state === 'idle' && session.state.turnState === 'your-turn' ? idleSinceOf(asked) : undefined;
-    // Its own ledger, read once: the pending look and the turn's start both read it.
+    // Its own ledger, read once.
     const ledger: Promise<Ledger> = readSends(deps.conversation as ConversationApi, id as FerretId, true).catch(
       () => undefined,
     );
-    const [pending, held, focus, work, reports, sends] = await Promise.all([
+    const [pending, held, focus, work, reports, causes] = await Promise.all([
       pendingOf(deps.conversation, id as FerretId, ledger),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
       workOf(deps, id as FerretId),
       reportsOf(deps.conversation, id, session.config.parent),
-      ledger,
+      Promise.resolve(deps.ferrets.causes?.(id as FerretId)).catch((): undefined => undefined),
     ]);
-    const turnStartMs = turnStartOf(sends, session.config.createdAt);
+    const launchStartMs = launchStartOf(causes);
     const task = focus === undefined ? undefined : doneTaskOf(focus);
     // Asked of GitHub only for a reviewer that is otherwise a candidate: its review linked, and something sent to its lead.
     const pull =
@@ -345,7 +338,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       finished: found.finishedAt !== undefined,
       work,
       reports,
-      turnStartMs,
+      launchStartMs,
       ...(pull === undefined ? {} : { pull }),
       ...(idleSince === undefined ? {} : { idleSince }),
       liveHelpers: liveHelpersOf(id, fleet),

@@ -414,8 +414,8 @@ describe('a reviewer that never stops', () => {
     const w = world({ reviewer: true, pr: 'open' });
     await w.attach();
 
-    // Act
-    await w.pass(8 * 60);
+    // Act: it has idled ten minutes when the clock starts: asked at once, with five minutes to answer
+    await w.pass(3 * 60);
     const stoppedEarly = [...w.ferrets.stops];
     await w.pass(40 * 60);
 
@@ -547,11 +547,11 @@ describe('a reviewer that never stops', () => {
 });
 
 describe('the races between the question and the stop', () => {
-  /** A world asked once (the question is out, ten minutes still to wait). */
+  /** A world asked once (the question is out, its reply window still to wait: ten minutes, a reviewer's five). */
   const askedWorld = async (options: Options = {}) => {
     const w = world(options);
     await w.attach();
-    await w.pass(8 * 60);
+    await w.pass(options.reviewer === true ? 3 * 60 : 8 * 60);
     should(await questions(w)).have.length(1);
     return w;
   };
