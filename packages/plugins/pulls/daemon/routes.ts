@@ -20,7 +20,7 @@ import type { PullsCache } from './lib/cache/store.ts';
 /** What every later unit's routes and jobs are built from: the one GitHub client (one budget) and the one cache. */
 export interface PullsServices {
   /** P12: a ferret's folder, to find its own branch's PR. */
-  readonly ferret: Pick<FerretPullDeps, 'ferrets' | 'projects' | 'home'>;
+  readonly ferret: Pick<FerretPullDeps, 'ferrets' | 'projects'>;
   readonly github: GithubClient;
   readonly cache: PullsCache;
   /** The project a route names, and the accounts that still exist. */

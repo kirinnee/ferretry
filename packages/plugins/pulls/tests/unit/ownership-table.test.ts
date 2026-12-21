@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { OWNERSHIP_TABLE, TABLE_HOME } from '@ferretry/plugin-projects/contract/testing';
+import { prFlowLaunchParts } from '../../daemon/features/ferret/index.ts';
 import { scopeOfFolder } from '../../daemon/features/ferret/scope.ts';
 
 const slug = (text: string): string => text.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'root';
@@ -45,4 +46,25 @@ describe('the PR a ferret reads is the ownership table’s project and account, 
         else expect(verdict.scope).toMatchObject({ project: row.owner, account });
       }
     });
+});
+
+describe('Pulls judges the home project by the home folder Projects read', () => {
+  // Table line 4 with the listing project unlinked: by the home folder it owns the work tree, so there is no account; without the
+  // home folder the home project's main checkout would win and lend its account.
+  const row = OWNERSHIP_TABLE.find(each => each.line === '4');
+  const accounts = { list: async () => [{ id: 'acc-h' }, { id: 'acc-w' }] as never };
+  test('the launch hook takes the home folder from ownershipOfFolder', async () => {
+    if (row === undefined) throw new Error('the table has a line 4');
+    const projects = row.projects.map(each => (each.id === 'w' ? { ...each, accounts: [] } : withRemotes(each)));
+    const port = (home: string | undefined) => ({
+      list: async () => projects,
+      ownershipOfFolder: async () => ({ project: undefined, commonDirectory: row.commonDirectory, home }),
+    });
+    expect(
+      await prFlowLaunchParts({ projects: port(TABLE_HOME), accounts }).parts({ folder: row.folder } as never),
+    ).toEqual([]);
+    expect(
+      await prFlowLaunchParts({ projects: port(undefined), accounts }).parts({ folder: row.folder } as never),
+    ).toHaveLength(1);
+  });
 });

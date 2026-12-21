@@ -4,6 +4,7 @@ import { ok } from '@ferretry/std';
 import { PROJECT_SETTINGS_CONFIG, type ProjectId, type ProjectSettings } from '../../../contract/index.ts';
 import type { ProjectRegistry } from '../../../daemon/lib/registry.ts';
 import { projectsPort } from '../../../daemon/projects-port.ts';
+import { OWNERSHIP_TABLE, TABLE_HOME } from '../../../contract/testing/index.ts';
 
 const WORK = '11111111-1111-4111-8111-111111111111' as ProjectId;
 const BARE = '22222222-2222-4222-8222-222222222222' as ProjectId;
@@ -11,7 +12,7 @@ const BARE = '22222222-2222-4222-8222-222222222222' as ProjectId;
 const settings = { browser: { homeProfile: 'work' } } as unknown as ProjectSettings;
 
 /** Records which registry member the port called, and with what. */
-const harness = (commons = new Map<string, string>(), listed?: readonly unknown[]) => {
+const harness = (commons = new Map<string, string>(), listed?: readonly unknown[], home?: string) => {
   const calls: unknown[][] = [];
   const stub =
     (name: string) =>
@@ -32,7 +33,15 @@ const harness = (commons = new Map<string, string>(), listed?: readonly unknown[
       return new Map<string, ProjectSettings>([[WORK, settings]]);
     },
   } as unknown as KernelPorts['config'];
-  return { calls, port: projectsPort(registry, config, async folder => commons.get(folder)) };
+  return {
+    calls,
+    port: projectsPort(
+      registry,
+      config,
+      async folder => commons.get(folder),
+      home === undefined ? undefined : async () => home,
+    ),
+  };
 };
 
 describe('projectsPort', () => {
@@ -73,6 +82,18 @@ describe('projectsPort', () => {
     expect((await port.ownershipOfFolder('/home/k/docs')).project?.id).toBe(broad.id);
     expect((await port.ownershipOfFolder('/home/k/docs')).commonDirectory).toBeUndefined();
     expect(await port.ownershipOfFolder('/nowhere')).toEqual({ project: undefined, commonDirectory: undefined });
+  });
+
+  test('ownershipOfFolder judges the home project by the home folder it reads, and says it (Pulls reads it from here)', async () => {
+    // Table line 4: a non-home scan listing only a work tree beats the home scan holding the main checkout.
+    const row = OWNERSHIP_TABLE.find(each => each.line === '4');
+    if (row === undefined) throw new Error('the table has a line 4');
+    const commons = new Map([[row.folder, row.commonDirectory ?? '']]);
+    const withHome = await harness(commons, row.projects, TABLE_HOME).port.ownershipOfFolder(row.folder);
+    expect(withHome.project?.id).toBe(row.owner as never);
+    expect(withHome.home).toBe(TABLE_HOME);
+    // Without the home folder no project is the home project, and its main checkout wins.
+    expect((await harness(commons, row.projects).port.ownershipOfFolder(row.folder)).project?.id).toBe('home' as never);
   });
 
   test('settings, mergeConsent and homeProfileOf read the project file through the kernel config', async () => {

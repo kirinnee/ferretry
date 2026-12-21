@@ -2,7 +2,6 @@ import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
-import { resolvedHome } from '@ferretry/plugin-projects/contract';
 import { PullsChanged, PullsConfigDef } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { GithubClient } from './adapters/github/client.ts';
@@ -149,11 +148,7 @@ export default implementDaemon(manifest, {
             logs: jobLogs,
             projects: needs.projects,
             accounts: needs.gitAccounts,
-            ferret: {
-              ferrets: () => uses.ferrets.current(),
-              projects: needs.projects,
-              home: () => resolvedHome(kernel.paths),
-            },
+            ferret: { ferrets: () => uses.ferrets.current(), projects: needs.projects },
             nowMs: () => kernel.clock.nowMs(),
             ferrets: () => uses.ferrets.current(),
             board: () => uses.board.current(),
@@ -180,11 +175,7 @@ export default implementDaemon(manifest, {
         'launch.parts': () => [
           {
             id: 'pulls-pr-flow',
-            item: prFlowLaunchParts({
-              projects: needs.projects,
-              accounts: needs.gitAccounts,
-              home: () => resolvedHome(kernel.paths),
-            }),
+            item: prFlowLaunchParts({ projects: needs.projects, accounts: needs.gitAccounts }),
           },
         ],
       },

@@ -24,7 +24,7 @@ export const projectsPort = (
     const projects = await registry.list();
     const commonDirectory = await commonDirectoryOf(folder).catch(() => undefined);
     const at = await home?.().catch(() => undefined);
-    return { project: projectOwningFolder(projects, folder, commonDirectory, at), commonDirectory };
+    return { project: projectOwningFolder(projects, folder, commonDirectory, at), commonDirectory, home: at };
   },
   register: request => registry.register(request),
   remove: id => registry.remove(id),

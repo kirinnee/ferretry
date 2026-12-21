@@ -23,8 +23,6 @@ export interface FerretPullDeps {
   /** Ferrets, when it is there: a ferret's own work folder and the managed worktrees. */
   readonly ferrets: () => Pick<FerretsApi, 'workFolder' | 'workBranch' | 'managedWorktrees'> | undefined;
   readonly nowMs: () => number;
-  /** The owner's home folder: a project there or above is the home project, whose scan ranks last (the ownership table). */
-  readonly home?: () => Promise<string>;
 }
 
 const unavailable = (why: keyof typeof FERRET_PULL_WORDS) =>
@@ -50,13 +48,14 @@ export const ferretPullRoutes = (deps: FerretPullDeps): Readonly<Record<typeof F
     const accounts = await deps.accounts.list();
     const trees = ((await ferrets?.managedWorktrees?.()) ?? []).filter(tree => tree.removedAt === undefined);
     // The folder's own Git identity travels with the question: a work tree made by hand under a broad project is its repository's.
-    const common = commonDirectoryFor(folder, (await deps.projects.ownershipOfFolder(folder)).commonDirectory, trees);
+    const ownership = await deps.projects.ownershipOfFolder(folder);
+    const common = commonDirectoryFor(folder, ownership.commonDirectory, trees);
     const verdict = scopeOfFolder(
       folder,
       await deps.projects.list(),
       id => accounts.some(account => account.id === id),
       common,
-      await deps.home?.(),
+      ownership.home,
     );
     if (!verdict.ok) return unavailable(verdict.why);
     const tree = trees.find(each => folder === each.path || folder.startsWith(`${each.path}/`));
@@ -79,15 +78,16 @@ export const ferretPullRoutes = (deps: FerretPullDeps): Readonly<Record<typeof F
  * GitHub account that still exists. A ferret anywhere else is given nothing new. Never required: a failure here leaves
  * the launch as it was.
  */
-export const prFlowLaunchParts = (deps: Pick<FerretPullDeps, 'projects' | 'accounts' | 'home'>): LaunchPartSource => ({
+export const prFlowLaunchParts = (deps: Pick<FerretPullDeps, 'projects' | 'accounts'>): LaunchPartSource => ({
   async parts(spec): Promise<readonly LaunchPart[]> {
     const accounts = await deps.accounts.list();
+    const ownership = await deps.projects.ownershipOfFolder(spec.folder);
     const verdict = scopeOfFolder(
       spec.folder,
       await deps.projects.list(),
       id => accounts.some(account => account.id === id),
-      (await deps.projects.ownershipOfFolder(spec.folder)).commonDirectory,
-      await deps.home?.(),
+      ownership.commonDirectory,
+      ownership.home,
     );
     // `no-repo` is reached only after the account check, so it still means "linked".
     const linked = verdict.ok || verdict.why === 'no-repo';

@@ -10,6 +10,8 @@ import type { MergeConsentSetting } from './settings.ts';
 export interface FolderOwnership {
   readonly project: ProjectInfo | undefined;
   readonly commonDirectory: string | undefined;
+  /** The link-resolved home folder the ownership table judged the home project by; `undefined` when it was not read. */
+  readonly home?: string | undefined;
 }
 
 /**
