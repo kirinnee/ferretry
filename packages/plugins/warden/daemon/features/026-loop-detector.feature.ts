@@ -8,9 +8,21 @@ import type { WardenFeature } from './types.ts';
 
 export default {
   id: 'loop-detector',
-  register: ({ kernel, conversation, fleetNow, ladderHeld, boundedHold, late, nowMs, ferrets, launchKey }) => ({
+  register: ({
+    kernel,
+    conversation,
+    fleetNow,
+    ladderHeld,
+    boundedHold,
+    late,
+    nowMs,
+    ferrets,
+    launchKey,
+    launches,
+  }) => ({
     lifecycleOrder: 1,
     arm: stopped => {
+      let judgmentLaunches = 0;
       // Construct after the shared state and durable lead outbox are registered.
       const detector = new WardenLoopDetector({
         state: late.stuckPorts.state,
@@ -33,7 +45,10 @@ export default {
           kernel.loop?.machineHold?.().shedOptional === true ||
           late.liveness.inGrace(id) ||
           (await boundedHold(ladderHeld(id))) !== undefined,
-        same: async target => (await launchKey(target.id)) === target.launch,
+        same: async target =>
+          (await launchKey(target.id)) === target.launch &&
+          (await conversation.currentTurn(target.id as FerretId)) === target.turnId &&
+          judgmentLaunches === launches.announcements,
         read: async (target, previous) =>
           await readToolLoop(conversation, target.id, Date.parse(target.turnStartedAt ?? ''), nowMs(), previous),
         nowMs,
@@ -43,7 +58,10 @@ export default {
         if (looking || stopped()) return;
         looking = true;
         try {
-          await late.loop.exclusive(async () => await detector.tick());
+          await late.loop.exclusive(async () => {
+            judgmentLaunches = launches.announcements;
+            await detector.tick();
+          });
         } catch (error) {
           kernel.log.warn('warden: a loop check could not be completed', { error: String(error) });
         } finally {

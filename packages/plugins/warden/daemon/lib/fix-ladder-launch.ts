@@ -2,6 +2,11 @@
 export class LadderLaunches {
   private readonly run = crypto.randomUUID();
   private serial = 0;
+  private announced = 0;
+  /** A scan spanning an announcement waits for its queued durable generation write before judging again. */
+  get announcements(): number {
+    return this.announced;
+  }
   private readonly live = new Map<string, { count: number; pane?: string }>();
   private current(id: string) {
     let current = this.live.get(id);
@@ -12,6 +17,7 @@ export class LadderLaunches {
     return current;
   }
   launched(id: string): void {
+    this.announced++;
     this.live.set(id, { count: ++this.serial });
   }
   retain(ids: readonly string[]): void {
