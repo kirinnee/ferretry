@@ -30,6 +30,9 @@ export class NativeSession {
   private readonly typed: TypedSession | undefined;
   private readonly store: NativeStore;
   private readonly stopDrained: (() => void) | undefined;
+  private active = 0;
+  private generation = 0;
+  private stopped = false;
 
   constructor(deps: {
     readonly view: FerretTailView;
@@ -54,6 +57,7 @@ export class NativeSession {
       clock: deps.clock,
       store: deps.store,
       apply: deps.project,
+      idle: async () => await this.unfollowIdle(),
       warn: () => deps.warn('a Tail publication could not finish; its queued work will retry'),
     });
     const alias =
@@ -114,17 +118,19 @@ export class NativeSession {
     readonly channel: 'mcp-channel' | 'app-server' | 'typed';
     readonly matchWords?: string;
   }): Promise<SendStatus> {
-    return this.ledger.send({ ...request, order: [request.channel] });
+    return this.followWork(async () => await this.ledger.send({ ...request, order: [request.channel] }));
   }
 
   /** Stored receipts were replayed into the ledger before this can turn a handed attempt into uncertainty. */
   async recover(): Promise<void> {
-    await this.ledger.recover();
-    this.changed();
+    await this.followWork(async () => {
+      await this.ledger.recover();
+      this.changed();
+    });
   }
 
   release(): Promise<void> {
-    return this.ledger.release();
+    return this.followWork(async () => await this.ledger.release());
   }
 
   /** Only a different known process's whole-empty positive look can clear the overflow word barrier. */
@@ -136,7 +142,28 @@ export class NativeSession {
 
   /** Connected to this ferret's store by its one owner; a missed wake still leaves durable projection debt. */
   changed(): void {
+    this.generation += 1;
     this.projection.wake();
+  }
+
+  private async followWork<T>(work: () => Promise<T>): Promise<T> {
+    if (this.stopped) throw new Error('the Tail send session is stopped');
+    this.active += 1;
+    this.generation += 1;
+    this.proofs.follow();
+    try {
+      return await work();
+    } finally {
+      this.active -= 1;
+      this.changed();
+    }
+  }
+
+  private async unfollowIdle(): Promise<void> {
+    if (this.stopped || this.active > 0) return;
+    const generation = this.generation;
+    if ((await this.store.pending()).length > 0 || (await this.store.pendingProjections()).length > 0) return;
+    if (!this.stopped && this.active === 0 && this.generation === generation) this.proofs.unfollow();
   }
 
   aliases(recordId: string): readonly string[] {
@@ -144,6 +171,8 @@ export class NativeSession {
   }
 
   dispose(): void {
+    this.stopped = true;
+    this.generation += 1;
     this.stopDrained?.();
     this.ledger.dispose();
     this.proofs.dispose();

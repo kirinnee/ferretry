@@ -21,9 +21,11 @@ export class AttemptProjection {
       /** False means an ordered ownership return must wait for an older send; never retry physical delivery here. */
       readonly apply: (entry: SendEntry) => Promise<boolean>;
       readonly warn: () => void;
+      /** The retry queue, durable public effects and projection acknowledgements have drained. */
+      readonly idle?: () => Promise<void>;
     },
   ) {
-    this.events = new EventRetry(deps.clock, deps.warn, this.flush.bind(this));
+    this.events = new EventRetry(deps.clock, deps.warn, this.flush.bind(this), deps.idle);
   }
 
   /** Coalesce any number of wakeups. The durable store owns the work even when every wakeup was lost at a crash. */

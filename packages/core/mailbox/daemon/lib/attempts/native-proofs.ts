@@ -10,24 +10,14 @@ export class NativeProofs implements AttemptEvidence {
   private readonly listeners = new Set<(proof: SendProof) => void>();
   private readonly stops = new Set<() => void>();
   private stopped = false;
+  private stopView: (() => void) | undefined;
 
   constructor(
-    view: FerretTailView,
+    private readonly view: FerretTailView,
     upstream: SendPort,
     private readonly alias?: (proof: SendProof) => void,
   ) {
-    const remember = (record: TailRecord): void => {
-      if (record.sent !== undefined) this.remember({ ...record.sent, recordId: record.recordId });
-    };
-    // Follow before reading the snapshot, without an await: detach can now drain this exact window, and no receipt falls
-    // between the initial rows and live delivery. The runtime, rather than this reader, decided which key belongs to a row.
-    this.stops.add(
-      view.subscribe(event => {
-        if (event.type === 'reset') this.proofs.clear();
-        else remember(event.record);
-      }),
-    );
-    for (const record of view.all()) remember(record);
+    this.follow();
     this.stops.add(upstream.onProof(proof => this.remember(proof)));
     this.port = {
       deliver: async request => {
@@ -66,8 +56,28 @@ export class NativeProofs implements AttemptEvidence {
     return [...new Set([...this.proofs.values()].filter(proof => proof.recordId === recordId).map(proof => proof.key))];
   }
 
+  /** Stop only the window subscription; late live exact keys still repair aliases. */
+  unfollow(): void {
+    this.stopView?.();
+    this.stopView = undefined;
+  }
+
+  follow(): void {
+    if (this.stopped || this.stopView !== undefined) return;
+    const remember = (record: TailRecord): void => {
+      if (record.sent !== undefined) this.remember({ ...record.sent, recordId: record.recordId });
+    };
+    // Subscribe before the snapshot so no committed receipt falls between them.
+    this.stopView = this.view.subscribe(event => {
+      if (event.type === 'reset') this.proofs.clear();
+      else remember(event.record);
+    });
+    for (const record of this.view.all()) remember(record);
+  }
+
   dispose(): void {
     this.stopped = true;
+    this.unfollow();
     for (const stop of this.stops) stop();
     this.stops.clear();
     this.listeners.clear();

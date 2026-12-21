@@ -27,7 +27,7 @@ export class TypedProofs implements RecordTexts, AttemptEvidence {
   readonly port: SendPort;
   readonly native: NativeProofs;
   private readonly listeners = new Set<(proof: SendProof) => void>();
-  private readonly stop: () => void;
+  private stop: (() => void) | undefined;
   private stopped = false;
 
   constructor(
@@ -37,14 +37,7 @@ export class TypedProofs implements RecordTexts, AttemptEvidence {
     private readonly gap?: () => void,
   ) {
     this.native = new NativeProofs(view, upstream, alias);
-    this.stop = view.subscribe(event => {
-      if (event.type === 'reset') this.gap?.();
-      else if (event.record.kind === 'turn' && event.record.recordId.startsWith('gap:')) this.gap?.();
-      else if (complete(event.record)) {
-        for (const listener of this.listeners) this.tell(listener, event.record);
-      }
-    });
-    if (view.all().some(record => record.kind === 'turn' && record.recordId.startsWith('gap:'))) this.gap?.();
+    this.follow();
     this.port = {
       deliver: this.native.port.deliver,
       onSettled: this.native.port.onSettled,
@@ -92,9 +85,30 @@ export class TypedProofs implements RecordTexts, AttemptEvidence {
         };
   }
 
+  unfollow(): void {
+    this.stop?.();
+    this.stop = undefined;
+    this.native.unfollow();
+  }
+
+  follow(): void {
+    if (this.stopped || this.stop !== undefined) return;
+    this.native.follow();
+    this.stop = this.view.subscribe(event => {
+      if (event.type === 'reset') this.gap?.();
+      else this.hear(event.record);
+    });
+    for (const record of this.view.all()) this.hear(record);
+  }
+
+  private hear(record: TailRecord): void {
+    if (record.kind === 'turn' && record.recordId.startsWith('gap:')) this.gap?.();
+    else if (complete(record)) for (const listener of this.listeners) this.tell(listener, record);
+  }
+
   dispose(): void {
     this.stopped = true;
-    this.stop();
+    this.unfollow();
     this.native.dispose();
     this.listeners.clear();
   }
