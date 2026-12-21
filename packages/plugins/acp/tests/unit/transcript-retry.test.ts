@@ -137,6 +137,33 @@ const idle = async (): Promise<void> => {
 };
 
 describe('one retry timer per file, and a gap that cannot be written is not forgotten', () => {
+  test('an append queued during a held failing write joins that drain and waits for its retry', async () => {
+    const { state } = disk();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let tries = 0;
+    const held = {
+      ...state,
+      append: async () => {
+        tries += 1;
+        entered.resolve();
+        await release.promise;
+        throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+      },
+    } as unknown as StatePort;
+    const clock = timers();
+    const files = new TranscriptFiles(held, plain, { after: clock.after });
+    const first = files.append('f', [said('one')]);
+    await entered.promise;
+    const second = files.append('f', [said('two')]);
+    release.resolve();
+    await Promise.all([first, second]);
+    expect(tries).toBe(1);
+    expect(clock.asked).toHaveLength(1);
+    expect(clock.live()).toBe(1);
+    files.stop();
+  });
+
   test('ordinary appends while a retry waits start no second timer and make no extra try', async () => {
     const { written, control, state } = disk();
     let tries = 0;

@@ -82,6 +82,7 @@ function split(record: Said): readonly AcpRecord[] {
  */
 export class TranscriptFiles {
   readonly #chains = new Map<string, Promise<void>>();
+  readonly #draining = new Map<string, Promise<void>>();
   readonly #held = new Map<string, Held>();
   #stopped = false;
   /** Records already masked whole (and cut): a try again writes them as they are. */
@@ -171,15 +172,20 @@ export class TranscriptFiles {
   }
 
   #flush(name: string): Promise<void> {
-    const next = (this.#chains.get(name) ?? Promise.resolve()).then(() => this.#drain(name));
+    const running = this.#draining.get(name);
+    if (running !== undefined) return running;
+    const next = Promise.resolve()
+      .then(() => this.#drain(name))
+      .finally(() => {
+        this.#draining.delete(name);
+      });
+    this.#draining.set(name, next);
     this.#chains.set(name, next);
     return next;
   }
 
   async #drain(name: string): Promise<void> {
     const held = this.#holdOf(name);
-    held.retry?.();
-    held.retry = undefined;
     while (held.records.length > 0 && !this.#stopped) {
       const first = held.records[0] as AcpRecord;
       // The gap says how much was missing when it is written, not when it was queued.
@@ -213,7 +219,10 @@ export class TranscriptFiles {
         }
         const delays = this.retry.delaysMs ?? RETRY_DELAYS_MS;
         const pause = delays[Math.min(held.tries - 1, delays.length - 1)] ?? 1_000;
-        const run = (): void => void this.#flush(name);
+        const run = (): void => {
+          held.retry = undefined;
+          void this.#flush(name);
+        };
         if (this.retry.after !== undefined) held.retry = this.retry.after(pause, run);
         else {
           const timer = setTimeout(run, pause);
