@@ -97,6 +97,7 @@ describe('a job log', () => {
     blob('step one\nstep two\n');
     expect(await ask()).toEqual({
       status: 200,
+      apiStatus: 302,
       log: { text: 'step one\nstep two\n', truncated: false, totalBytes: 18, endMissing: false },
     });
     expect(seen.map(each => each.host)).toEqual([API, BLOB_HOST]);
@@ -152,9 +153,9 @@ describe('a job log', () => {
 
   test('answers GitHub’s own status when there is no redirect or the blob says no, and refuses a log sent in the open', async () => {
     world({ [API]: () => new Response('{}', { status: 404 }) });
-    expect(await ask()).toEqual({ status: 404 });
+    expect(await ask()).toEqual({ status: 404, apiStatus: 404 });
     world({ [API]: () => redirect(BLOB), [BLOB_HOST]: () => new Response('expired', { status: 403 }) });
-    expect(await ask()).toEqual({ status: 403 });
+    expect(await ask()).toEqual({ status: 403, apiStatus: 302 });
     world({ [API]: () => new Response('text', { status: 200 }) });
     expect((await refusal(ask())).status).toBe(502);
   });
@@ -193,6 +194,7 @@ describe('a job log', () => {
     replaced = { [BLOB_HOST]: () => ({ status: 200, body: null, headers: new Headers() }) as Response };
     expect(await ask()).toEqual({
       status: 200,
+      apiStatus: 302,
       log: { text: '', truncated: false, totalBytes: 0, endMissing: false },
     });
   });

@@ -42,9 +42,27 @@ function memoryBook(initial: readonly GitAccount[] = [account()]) {
   return Object.assign(book, { accounts: () => file.accounts });
 }
 
-function world(options: { asks?: 'absent'; broken?: { value: boolean } } = {}) {
+function world(
+  options: { asks?: 'absent'; broken?: { value: boolean }; failing?: { raise: number; close: number } } = {},
+) {
   const store = new StubAsksV2Store();
-  const view = store.view('git-accounts');
+  const real = store.view('git-accounts');
+  const failing = options.failing ?? { raise: 0, close: 0 };
+  /** The real view, except that `raise` / `close` reject while their counter is above zero. */
+  const view = new Proxy(real, {
+    get(target, name) {
+      const value = Reflect.get(target, name, target) as unknown;
+      if ((name === 'raise' || name === 'close') && typeof value === 'function')
+        return async (...args: unknown[]) => {
+          if (failing[name] > 0) {
+            failing[name] -= 1;
+            throw new Error(`Asks ${name} failed`);
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+    },
+  });
   const book = memoryBook();
   const warnings: string[] = [];
   let minute = 0;
@@ -154,6 +172,31 @@ describe('a notice that did not get written', () => {
     expect(await it.open()).toEqual([]);
   });
 
+  test('a close that Asks itself rejected stays pending: the next good answer closes it', async () => {
+    const failing = { raise: 0, close: 0 };
+    const it = world({ failing });
+    const notices = it.notices();
+    await notices.changed(ID, true);
+    failing.close = 1;
+    await notices.changed(ID, false);
+    expect(await it.open()).toHaveLength(1);
+    await notices.changed(ID, false);
+    expect(await it.open()).toEqual([]);
+  });
+
+  test('a raise that Asks rejected after a good answer is not forgotten when GitHub accepts the account again', async () => {
+    const failing = { raise: 0, close: 0 };
+    const it = world({ failing });
+    const notices = it.notices();
+    await notices.changed(ID, false);
+    failing.raise = 1;
+    await notices.changed(ID, true);
+    expect(it.book.accounts()[0]?.signedOut).toBeDefined();
+    await notices.changed(ID, false);
+    expect(it.book.accounts()[0]).not.toHaveProperty('signedOut');
+    expect(await it.open()).toEqual([]);
+  });
+
   test('once settled, the same answer again looks nothing up', async () => {
     const it = world();
     const notices = it.notices();
@@ -203,6 +246,7 @@ describe('what counts as signed out', () => {
     const heard: boolean[] = [];
     let status = 200;
     let logStatus = 200;
+    let logApi: number | undefined;
     let hold: Promise<void> | undefined;
     const http = {
       request: async () => {
@@ -210,7 +254,7 @@ describe('what counts as signed out', () => {
         await hold;
         return { status: answer, body: {}, headers: {} };
       },
-      logText: async () => ({ status: logStatus }),
+      logText: async () => ({ status: logStatus, apiStatus: logApi ?? logStatus }),
     };
     const service = new GitAccountsService(
       book,
@@ -236,7 +280,10 @@ describe('what counts as signed out', () => {
       };
     };
     const setStatus = (answer: number) => (status = answer);
-    const setLogStatus = (answer: number) => (logStatus = answer);
+    const setLogStatus = (answer: number, api?: number) => {
+      logStatus = answer;
+      logApi = api;
+    };
     return { service, heard, call, holdNext, setStatus, setLogStatus };
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -319,13 +366,17 @@ describe('what counts as signed out', () => {
     expect(it.heard).toEqual([true, false, true]);
   });
 
-  test('a job log says nothing about the sign-in, whatever the log host answers', async () => {
+  test('a job log: the 401 the API host answers is a sign-out; a 401 from the blob host after the redirect is not', async () => {
     const it = rig();
-    for (const answer of [401, 200, 403]) {
-      it.setLogStatus(answer);
-      await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
-    }
-    expect(it.heard).toEqual([]);
+    it.setLogStatus(401, 302);
+    await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
+    it.setLogStatus(403, 302);
+    await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
+    expect(it.heard).toEqual([false, false]);
     expect((await it.service.list())[0]).not.toHaveProperty('needsReconnect');
+    it.setLogStatus(401, 401);
+    await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
+    expect(it.heard).toEqual([false, false, true]);
+    expect((await it.service.list())[0]?.needsReconnect).toBe(true);
   });
 });

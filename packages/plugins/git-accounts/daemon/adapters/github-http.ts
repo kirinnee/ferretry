@@ -178,7 +178,7 @@ export class FetchGithubHttp implements GithubHttp {
     if (first.status < 300 || first.status >= 400) {
       if (first.status >= 200 && first.status < 300)
         throw new ApiError(502, 'GitHub did not answer with a log address', GIT_ACCOUNT_CODES.providerRefused);
-      return { status: first.status };
+      return { status: first.status, apiStatus: first.status };
     }
     const target = first.status === 302 ? logTarget(first.headers.get('location')) : undefined;
     if (target === undefined)
@@ -209,7 +209,7 @@ export class FetchGithubHttp implements GithubHttp {
     }
     if (second.status !== 200) {
       await second.body?.cancel();
-      return { status: second.status };
+      return { status: second.status, apiStatus: first.status };
     }
     let tail: Awaited<ReturnType<typeof tailOf>>;
     try {
@@ -228,6 +228,7 @@ export class FetchGithubHttp implements GithubHttp {
     const around = echoMask([request.bearer, `Bearer ${request.bearer}`], REDACTED);
     return {
       status: 200,
+      apiStatus: first.status,
       log: { text: maskLog(text, around), truncated: tail.cut, totalBytes: tail.read, endMissing: tail.endMissing },
     };
   }

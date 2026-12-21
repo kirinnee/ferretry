@@ -50,6 +50,7 @@ describe('a job log', () => {
     const answer = await ask(http);
     expect(answer).toEqual({
       status: 200,
+      apiStatus: 302,
       log: { text: 'step one\nstep two\n', truncated: false, totalBytes: 18, endMissing: false },
     });
     expect(seen.map(each => new URL(each.url).host)).toEqual([
@@ -101,12 +102,12 @@ describe('a job log', () => {
 
   test('answers GitHub’s own status when there is no redirect or the blob says no', async () => {
     const gone = world({ 'api.github.com': () => new Response('{}', { status: 404 }) });
-    expect(await ask(gone.http)).toEqual({ status: 404 });
+    expect(await ask(gone.http)).toEqual({ status: 404, apiStatus: 404 });
     const expired = world({
       'api.github.com': () => redirect(BLOB),
       'productionresultssa7.blob.core.windows.net': () => new Response('expired', { status: 403 }),
     });
-    expect(await ask(expired.http)).toEqual({ status: 403 });
+    expect(await ask(expired.http)).toEqual({ status: 403, apiStatus: 302 });
     const direct = world({ 'api.github.com': () => new Response('text', { status: 200 }) });
     expect((await refusal(ask(direct.http))).status).toBe(502);
   });

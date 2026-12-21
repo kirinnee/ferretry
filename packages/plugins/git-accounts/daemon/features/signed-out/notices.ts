@@ -33,7 +33,8 @@ export class SignedOutNotices {
   #waiting = 0;
   /**
    * What the last COMPLETE pass left for an account: `true` refused and told, `false` accepted with nothing open. The
-   * same answer again then costs nothing; a pass that failed (or had no Asks) leaves it unset, so the next answer retries.
+   * same answer again then costs nothing; a pass that failed (or had no Asks) leaves it unset, and ANY failure forgets
+   * every account's entry, so the next answer retries whatever it is.
    */
   readonly #settled = new Map<GitAccountId, boolean>();
 
@@ -71,7 +72,11 @@ export class SignedOutNotices {
     this.#waiting += 1;
     this.#tail = this.#tail
       .then(work)
-      .catch(() => this.deps.warn('git-accounts: the sign-in notice was not written'))
+      .catch(() => {
+        // A failed step leaves the books and Asks apart: nothing remembered as "settled" can be trusted any more.
+        this.#settled.clear();
+        this.deps.warn('git-accounts: the sign-in notice was not written');
+      })
       .finally(() => {
         this.#waiting -= 1;
       });
@@ -93,9 +98,12 @@ export class SignedOutNotices {
       await this.#raise(asks, account, key);
       await this.deps.book.markSignedOutTold(account.id);
     }
-    for (const open of await openRequests(asks, PREFIX, ['notice']))
-      if (!live.has(open.key))
-        await closeRequest(asks, open.key, { reason: 'withdrawn' }, `git-accounts.close:${open.id}`);
+    const stale = (await openRequests(asks, PREFIX, ['notice'])).filter(open => !live.has(open.key));
+    for (const open of stale)
+      await closeRequest(asks, open.key, { reason: 'withdrawn' }, `git-accounts.close:${open.id}`);
+    // `closeRequest` swallows a close Asks rejected: only looking again tells a close that happened from one that did not.
+    if (stale.length > 0 && (await openRequests(asks, PREFIX, ['notice'])).some(open => !live.has(open.key)))
+      throw new Error('git-accounts: a sign-in notice is still open');
     return standing;
   }
 

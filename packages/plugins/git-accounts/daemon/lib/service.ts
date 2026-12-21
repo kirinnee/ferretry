@@ -180,13 +180,15 @@ export class GitAccountsService {
       Math.max(Math.floor(Number.isFinite(asked) ? asked : GIT_JOB_LOG_DEFAULT_BYTES), 1024),
       GIT_JOB_LOG_MAX_BYTES,
     );
+    const epoch = this.#epochOf(id);
     const token = await this.#tokenOf(id);
     const answer = await this.http.logText({
       url: `https://api.github.com/repos/${job.owner}/${job.repo}/actions/jobs/${job.jobId}/logs`,
       bearer: token,
       maxBytes,
     });
-    // Not a word about the sign-in: the log is fetched from a blob host after a redirect, and only `api.github.com` JSON calls count.
+    // Only what `api.github.com` answered counts (its 401 is a refusal, its 302 a good answer): the blob host's status after the redirect never does.
+    this.#noteStatus(id, answer.apiStatus, epoch);
     if (answer.status === 200 && answer.log !== undefined) return answer.log;
     if (answer.status === 404 || answer.status === 410)
       throw new ApiError(
