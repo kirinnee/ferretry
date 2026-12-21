@@ -1,0 +1,167 @@
+/**
+ * A ferret's governed `gh pr merge` against the REAL Board gate (E2E blocker 2): the stack wait a stacked task holds on the task
+ * below it is read through Pulls' one merge-order reader into the runner, and refuses the merge until the lower PR has merged.
+ * The same wait, made after consent was given but before the merge was dispatched, refuses at dispatch.
+ */
+import { describe, expect, test } from 'bun:test';
+import { type PrLink, PrLinkSchema } from '../../../../board/contract/index.ts';
+import { BoardService } from '../../../../board/daemon/lib/board/service.ts';
+import { boardTask, MemoryBoardStore, NOW, world } from '../../../../board/tests/support/board.ts';
+import { readMergeOrder } from '../../../../pulls/daemon/features/merge/order.ts';
+import { GhRunner } from '../../../daemon/features/gh-run/gh-runner.ts';
+import type { MergeConsentSource } from '../../../daemon/features/merge-consent/resolver.ts';
+import { fakeCheckouts } from '../../unit/fake-checkouts.ts';
+
+const ACCOUNT = 'github-4242';
+const PROJECT = '00000000-0000-4000-8000-000000000001';
+const HEAD = 'a'.repeat(40);
+const SOURCE: MergeConsentSource = { kind: 'topic-grant', tasks: ['F1'], topics: ['A1'] };
+
+const prLink = (number: number, state: PrLink['state'] = 'open'): PrLink =>
+  PrLinkSchema.parse({
+    url: `https://github.com/acme/app/pull/${String(number)}`,
+    number,
+    repo: 'acme/app',
+    state,
+    draft: false,
+    checks: 'passing',
+    checksRevision: HEAD,
+    mergedAt: state === 'merged' ? NOW : null,
+    mergeSha: state === 'merged' ? 'b'.repeat(40) : null,
+    polledAt: NOW,
+    releasedIn: null,
+  });
+
+const lowerTask = (state: PrLink['state'] = 'open') => {
+  const task = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work' } });
+  return { ...task, links: { ...task.links, prs: [prLink(1, state)] } };
+};
+const stackedTask = () => {
+  const task = boardTask({
+    id: 'F2',
+    work: { kind: 'make', stage: 'work' },
+    dependsOn: [{ task: { id: 'F1' }, until: 'stack-after', freedBy: 'merged', since: NOW }],
+  });
+  return { ...task, links: { ...task.links, prs: [prLink(2)] } };
+};
+
+/** The runner with the REAL gate behind `mergeOrder`: Board's service, through Pulls' reader, exactly as the daemon wires it. */
+function rig(store: MemoryBoardStore) {
+  const service = new BoardService(world({ store }));
+  const ran: string[][] = [];
+  const dispatched: string[] = [];
+  const reads: string[] = [];
+  const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
+  const free = { allowed: true as const, source: SOURCE };
+  const runner = new GhRunner({
+    commonDirectory: fakeCheckouts([{ path: '/w', repos: [{ path: '.' }] }] as never),
+    help: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    accounts: {
+      list: async () =>
+        [
+          {
+            id: ACCOUNT,
+            provider: 'github',
+            host: 'github.com',
+            hostUserId: '4242',
+            login: 'octo',
+            scopes: [],
+            keys: {},
+          },
+        ] as never,
+      api: async (_account, call) => {
+        const number = /\/pulls\/(\d+)$/u.exec(call.path)?.[1];
+        if (number === undefined) return { status: 404, body: {}, headers: {} };
+        return { status: 200, body: { state: 'open', title: `PR ${number}`, head: { sha: HEAD } }, headers: {} };
+      },
+      run: async (_account, spec) => {
+        ran.push([...spec.args]);
+        return { exitCode: 0, stdout: 'merged', stderr: '' };
+      },
+    },
+    consent: {
+      refusal: async () => undefined,
+      decide: async () => free,
+      dispatch: async () => {
+        dispatched.push('dispatch');
+        return free;
+      },
+      verify: async () => free,
+    },
+    mergeOrder: async (repo, number) => {
+      reads.push(`${repo.owner}/${repo.name}#${String(number)}`);
+      return (
+        await readMergeOrder({ mergeGate: pr => service.mergeGate(pr) }, repo, number, { refuseUnreadable: true })
+      )?.words;
+    },
+    projects: async () =>
+      [
+        {
+          id: PROJECT,
+          name: 'app',
+          path: '/w',
+          source: 'existing-folder',
+          createdAt: '2026-11-19T00:00:00.000Z',
+          accounts: [ACCOUNT],
+          repos: [{ path: '.', remote: 'https://github.com/acme/app', provider: 'github' }],
+        },
+      ] as never,
+    workFolder: async () => '/w',
+    audit: async draft => {
+      audits.push({ outcome: draft.outcome, detail: draft.detail as Record<string, unknown> });
+    },
+  });
+  const merge = async (number: number) =>
+    await runner.run(
+      { actor: { kind: 'host' }, ferret: 'ferret-1' },
+      { argv: ['pr', 'merge', String(number), '--squash'], cwd: '/w' },
+    );
+  return { merge, ran, dispatched, reads, audits, service };
+}
+
+describe('a ferret merge reads the board gate’s task waits through the one reader', () => {
+  test('the stacked top PR is refused, naming the task it waits on; nothing is dispatched or run', async () => {
+    const store = new MemoryBoardStore([lowerTask(), stackedTask()]);
+    const w = rig(store);
+    expect((await w.service.mergeGate(prLink(2).url)).waits).toMatchObject([
+      { card: { id: 'F2' }, on: { id: 'F1' }, until: 'stack-after' },
+    ]);
+
+    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('F2 waits on F1 (stack-after)') });
+    expect(w.dispatched).toEqual([]);
+    expect(w.ran).toEqual([]);
+    expect(w.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+  });
+
+  test('the lower PR is not held by the stack and merges; then the top is admitted', async () => {
+    const store = new MemoryBoardStore([lowerTask(), stackedTask()]);
+    const w = rig(store);
+    expect(await w.merge(1)).toMatchObject({ exitCode: 0 });
+    expect(w.ran).toHaveLength(1);
+
+    store.cards.set('F1', lowerTask('merged') as never);
+    expect(await w.merge(2)).toMatchObject({ exitCode: 0 });
+    expect(w.ran).toHaveLength(2);
+  });
+
+  test('a stack made after the first read, during consent, refuses at dispatch', async () => {
+    const store = new MemoryBoardStore([lowerTask(), { ...stackedTask(), dependsOn: [] }]);
+    const w = rig(store);
+    // The first read finds the PR free; the stack is stored right after it, before the dispatch boundary reads again.
+    const original = store.read.bind(store);
+    let stacked = false;
+    store.read = async scope => {
+      const answer = await original(scope);
+      if (!stacked) {
+        stacked = true;
+        store.cards.set('F2', stackedTask() as never);
+      }
+      return answer;
+    };
+
+    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('F2 waits on F1 (stack-after)') });
+    expect(w.reads).toHaveLength(2);
+    expect(w.dispatched).toEqual([]);
+    expect(w.ran).toEqual([]);
+  });
+});

@@ -210,7 +210,14 @@ export class GhRunner {
 
     return this.#limited(caller, verdict.command, account.id, async () => {
       try {
+        // The board's merge gate is read AGAIN at the dispatch boundary, before consent is spent: a stack, a dependency or a repo
+        // order can be made while consent was being asked for, and the first read was before all of that. It is the same reader
+        // as the first (`mergeOrder`), so no second reading of the waits exists, and it comes BEFORE the dispatch so a refusal
+        // never uses up the owner's one yes.
         if (merged !== undefined && consent !== undefined) {
+          const held = await this.#heldAtDispatch(merged);
+          if (held !== undefined)
+            return refused(held, { account: account.id, ...consentDetail(consent), reason: 'repo-order' });
           const live = await this.deps.consent.dispatch(merged, consent);
           if (!live.allowed)
             return refused(live.sentence, {
@@ -428,6 +435,20 @@ export class GhRunner {
       // An answer that could not be read is no consent, never a yes. Said plainly, with no GitHub text.
       if (error instanceof ApiError && error.status === 404) return no('That account cannot reach this repository.');
       return no('Ferretry could not check consent to merge just now, so it was not merged. Try again in a moment.');
+    }
+  }
+
+  /**
+   * The board's waits on this merge, read once more right before it runs (`mergeOrder`, the same reader the first check used):
+   * the sentence that says what holds it, or `undefined` when nothing does. A board that cannot be read holds it too, since a
+   * merge that cannot be shown to be free is not made.
+   */
+  async #heldAtDispatch(target: MergeTarget): Promise<string | undefined> {
+    const [owner, name] = target.repo.split('/') as [string, string];
+    try {
+      return await this.deps.mergeOrder?.({ owner, name }, target.number);
+    } catch {
+      return "Ferretry could not check the board's waits on this pull request just now, so it was not merged. Try again in a moment.";
     }
   }
 

@@ -915,6 +915,53 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     expect(gh.ran).toHaveLength(1);
   });
 
+  test('a wait the board gains between consent and dispatch refuses at dispatch, saying which, and nothing runs', async () => {
+    const w = world();
+    await w.grant();
+    // Free when first read (before consent); held when read again at the dispatch boundary (a stack made meanwhile).
+    const reads: unknown[] = [];
+    const gh = ferretRunner(w, {
+      order: async (repo, number) => {
+        reads.push([repo, number]);
+        return reads.length === 1
+          ? undefined
+          : 'Not yet: the board holds this pull request: F2 waits on F1 (stack-after). It merges once that wait is freed.';
+      },
+    });
+    expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toEqual({
+      refused: expect.stringContaining('F2 waits on F1 (stack-after)'),
+    });
+    expect(reads).toHaveLength(2);
+    expect(gh.ran).toEqual([]);
+    expect(gh.poked).toEqual([]);
+    expect(gh.audits.at(-1)).toMatchObject({
+      outcome: 'refused',
+      detail: { reason: 'repo-order', consent: 'topic-grant' },
+    });
+    // The wait freed, the same merge goes out: the refusal spent nothing.
+    reads.length = 0;
+    const free = ferretRunner(w, { order: async () => undefined });
+    expect(await free.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
+  });
+
+  test('a board that cannot be read at dispatch is no yes either: the merge is refused and nothing runs', async () => {
+    const w = world();
+    await w.grant();
+    let reads = 0;
+    const gh = ferretRunner(w, {
+      order: async () => {
+        reads += 1;
+        if (reads > 1) throw new Error('board down');
+        return undefined;
+      },
+    });
+    expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({
+      refused: expect.stringContaining("board's waits"),
+    });
+    expect(gh.ran).toEqual([]);
+    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+  });
+
   test('a merge the tool ran pokes the repository (P10); a refused one pokes nothing', async () => {
     const refused = ferretRunner(world());
     await refused.ferret(['pr', 'merge', '12']);
