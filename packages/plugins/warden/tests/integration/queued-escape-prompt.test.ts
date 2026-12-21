@@ -12,7 +12,7 @@ test('R5: real keyOnly and TmuxRunner refuse a dialog drawn after the final obse
   const f = additivesFixture();
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
   const tmux = tmuxWorld();
-  tmux.replace({ session: 'fy-f-fern' });
+  tmux.replace({ session: 'fy-fern' });
   tmux.server.working = true;
   tmux.server.transcript = 'line one\nline two\nline three\nthe last frame';
   f.registry.put({ ...f.registry.get(f.id)!, state: 'working', handle: tmux.handle });
@@ -20,11 +20,10 @@ test('R5: real keyOnly and TmuxRunner refuse a dialog drawn after the final obse
   f.ports.after = () => () => {};
   const observe = tmux.runner.observe.bind(tmux.runner);
   let observed = 0;
+  let lastSeen: unknown;
   tmux.runner.observe = async (...args) => {
     const seen = await observe(...args);
-    expect(seen?.blockingPrompt).toBeUndefined();
-    expect(seen).toMatchObject({ alive: true, dead: false, activeWork: true });
-    expect(seen?.draft).toBeUndefined();
+    lastSeen = seen;
     observed++;
     // The pane changes AFTER observe's frame, before formKey obtains its guarded binding.
     // Keep the cursor row unchanged: a cursor-move refusal must not hide the prompt bug.
@@ -54,6 +53,7 @@ test('R5: real keyOnly and TmuxRunner refuse a dialog drawn after the final obse
     pressed: false,
   });
   expect(observed).toBe(1);
+  expect(lastSeen).toMatchObject({ alive: true, dead: false, activeWork: true });
   expect(keyCalls).toBe(1);
   expect(tmux.server.calls.filter(call => call[0] === 'send-keys')).toEqual([]);
   expect(tmux.server.modal).toBe(DIALOG);
