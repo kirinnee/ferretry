@@ -3,11 +3,15 @@ import { z } from 'zod';
 
 /**
  * One internet outage: from the first offline connectivity test to the first online one (epoch ms); `since` is also its id.
- * It is HISTORY: the words the daily line says and the silence floor. It never allows or blocks an act (`connectivity.ts`).
+ * History supplies the daily line and silence floor; pick-up marks prevent duplicate sends. Only connectivity proves online/offline.
  */
 export const OutageSchema = z.strictObject({
   since: z.number().int().nonnegative(),
   until: z.number().int().nonnegative().optional(),
+  /** Accepted pick-ups, committed after each send. Absent in older history. */
+  pickedUp: z.array(z.string().min(1)).optional(),
+  /** Last accepted pick-up: the wave gap survives a daemon restart. */
+  pickupAt: z.number().int().nonnegative().optional(),
 });
 export type Outage = z.infer<typeof OutageSchema>;
 

@@ -36,6 +36,7 @@ import { type CutCommand, cutCommandNote } from './cut-command.ts';
 import { focusTaskBrief, type WardenFocusTask } from './focus-task.ts';
 import { type ReviveStreak, reviveStep } from './revive-backoff.ts';
 import { instantMs, pacificOf } from './time.ts';
+import { fleetWaves } from './fleet-waves.ts';
 
 /** One journal event, as the revive reads it. */
 export interface ReviveEvent {
@@ -505,37 +506,16 @@ export function planRevives(
     }
   }
 
-  const leads = new Set(accepted.flatMap(subject => (subject.parent === undefined ? [] : [subject.parent])));
-  const rank = (subject: ReviveSubject): readonly [number, number, number, string] => [
-    subject.mode === 'interactive' ? 0 : 1,
-    leads.has(subject.id) ? 0 : 1,
-    instantMs(subject.diedAt) ?? 0,
-    subject.id,
-  ];
-  const compare = (left: ReviveSubject, right: ReviveSubject): number => {
-    const a = rank(left);
-    const b = rank(right);
-    return a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3].localeCompare(b[3]);
-  };
-
-  const waves: PlannedRevive[][] = [];
-  const waiting = [...accepted];
-  while (waiting.length > 0) {
-    const ready = waiting
-      .filter(subject => subject.parent === undefined || !waiting.some(other => other.id === subject.parent))
-      .toSorted(compare)
-      .slice(0, config.waveSize);
-    // A parent cycle leaves nobody ready; the earliest is released rather than wedging the rest.
-    const wave = ready.length > 0 ? ready : [waiting.toSorted(compare)[0] as ReviveSubject];
-    waves.push(
-      wave.map(subject => ({
-        ...subject,
-        wave: waves.length + 1,
-        ...(steps.get(subject.id) ?? { crash: 1, move: false }),
-      })),
-    );
-    for (const placed of wave) waiting.splice(waiting.indexOf(placed), 1);
-  }
+  const waves: readonly (readonly PlannedRevive[])[] = fleetWaves(
+    accepted.map(subject => ({ ...subject, at: instantMs(subject.diedAt) ?? 0 })),
+    config.waveSize,
+  ).map((wave, index) =>
+    wave.map(({ at: _at, ...subject }) => ({
+      ...subject,
+      wave: index + 1,
+      ...(steps.get(subject.id) ?? { crash: 1, move: false }),
+    })),
+  );
   // A restart takes every terminal at once, so it waits for the terminal server like any fleet-wide death.
   return {
     waves,
