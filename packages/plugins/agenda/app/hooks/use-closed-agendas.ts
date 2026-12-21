@@ -2,7 +2,8 @@
  * THE ENDED AGENDAS OF A TOPIC, A PAGE AT A TIME (Work E16): the topic read lists the newest closed ones and says where the rest go on from
  * (`moreClosed`: a PLACE in the order the Log shows them, when each ended and then its id). Earlier reads the next page from the place the
  * last page ended at. The live first page keeps moving (an agenda closes, an old one closes late, one is brought back), and a row that falls
- * off its end, or one that lands inside what was already read, must never leave a hole or vanish. So whenever the first page changes after
+ * off its end, or one that lands inside what was already read, must never leave a hole or vanish. An agenda BELOW the first page can also end
+ * another way (an outcome written, one brought back) while the first page does not move at all. So every time the topic is read again after
  * Earlier was pressed, the WHOLE loaded interval, from the new end of the first page down to the place Earlier had reached, is read again
  * from Asks: what is shown is what Asks holds, in one order, with no row read twice and none missing.
  *
@@ -67,15 +68,6 @@ const reconciled = async (
   }
 };
 
-/** What changes in the first page's closed agendas is a change of its closed list: who ended, when, how, and where it goes on from. */
-const signatureOf = (agendas: readonly AgendaSummaryRead[], moreClosed: ClosedCursor | undefined): string =>
-  JSON.stringify([
-    moreClosed ?? null,
-    agendas
-      .filter(agenda => agenda.state !== 'open')
-      .map(agenda => [agenda.id, agenda.state, agenda.closedAt ?? null, agenda.closeReason ?? null]),
-  ]);
-
 export function useClosedAgendas(
   runtime: AgendaRuntime,
   topic: string,
@@ -94,7 +86,7 @@ export function useClosedAgendas(
   const [reading, setReading] = useState(false);
   const [failed, setFailed] = useState(false);
   const busy = useRef(false);
-  /** The interval is owed a re-read: the first page changed since it was last read (or the re-read failed). */
+  /** The interval is owed a re-read: the topic was read again since the interval was last read (or the re-read failed). */
   const owed = useRef(false);
   // What the next read starts from: the latest render's (an async step reads it after the awaits before it).
   const view = useRef({ moreClosed, paged });
@@ -102,7 +94,7 @@ export function useClosedAgendas(
 
   const sync = useCallback(
     async (press: boolean): Promise<void> => {
-      // A change of the first page is owed a re-read; one that comes while a read is out is taken up when it ends. A press meanwhile is
+      // A new topic read is owed a re-read; one that comes while a read is out is taken up when it ends. A press meanwhile is
       // already being served.
       if (!press) owed.current = true;
       if (busy.current) return;
@@ -135,12 +127,14 @@ export function useClosedAgendas(
     [runtime, topic],
   );
 
-  const signature = useMemo(() => signatureOf(live, moreClosed), [live, moreClosed]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` is the change signal; `sync` reads the latest render through `view`
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a topic read (`live`) is the change signal; `sync` reads the latest render through `view`
   useEffect(() => {
-    // Nothing is read yet to be out of date, unless the first press is still out: its page was asked from the old first page.
+    // Every topic read after Asks said something moved owes the loaded interval a re-read, whether or not the first page changed: the
+    // read lists the first page only, and an agenda BELOW it may have ended another way (an outcome written, one brought back) without
+    // moving a row of the first page. Nothing is read yet to be out of date, unless the first press is still out: its page was asked
+    // from the old first page.
     if (view.current.paged !== null || busy.current) void sync(false);
-  }, [signature]);
+  }, [live, moreClosed]);
 
   const agendas = useMemo(() => {
     const known = new Set(live.map(agenda => agenda.id));
