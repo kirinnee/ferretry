@@ -487,7 +487,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     },
     defaultSessionSendSettings,
   );
-  const sendActs = guardedSendActs(actorService, deps.tail?.acts);
+  const sendActs = guardedSendActs(actorService, deps.tail?.acts, lane);
   /**
    * Stops the ferret's turn and answers its view, with the status the stop really left (`interrupted`, or
    * `awaiting_user` for an interactive pane handed back to its person). A closed gate answers before anything is read.
@@ -1457,6 +1457,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     roster,
     tracker,
     failureNotifier,
+    retryOwned: deps.tail?.retry,
     sendActs,
     interruptFerret,
     interruptOutcome,

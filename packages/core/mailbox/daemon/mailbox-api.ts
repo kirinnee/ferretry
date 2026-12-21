@@ -148,10 +148,12 @@ export function sendApi({
     },
     retrySend: async (ferret, sendId, force) => {
       try {
+        const owned = await send.retryOwned?.(ferret, sendId, force === true).catch(sendActRefusal);
         return ok(
-          sendRecordView(
-            await sendActs.reattempt(ferret, sendId, { by: 'person', force: force === true }).catch(sendActRefusal),
-          ),
+          owned ??
+            sendRecordView(
+              await sendActs.reattempt(ferret, sendId, { by: 'person', force: force === true }).catch(sendActRefusal),
+            ),
         );
       } catch (error) {
         return err(actRefusal(error));
@@ -240,6 +242,7 @@ export function sendRoutes(
         await queue.edit(parseSessionId(id), messageId, text).catch(queueFailure),
       cancelQueued: async (id, messageId) => await queue.cancel(parseSessionId(id), messageId).catch(queueFailure),
       retry: async (id, sendId, force) =>
+        (await send.retryOwned?.(parseSessionId(id), sendId, force).catch(sendActRefusal)) ??
         sendRecordView(
           await sendActs.reattempt(parseSessionId(id), sendId, { by: 'person', force }).catch(sendActRefusal),
         ),

@@ -1,15 +1,20 @@
 import type { SessionSendService } from '../delivery/service.ts';
+import type { SerialExecutor } from '../../../contract/index.ts';
 
 type GuardedAct = 'reattempt' | 'cancel' | 'submit' | 'resubmit' | 'resubmitStuck';
 type SendActs = Pick<SessionSendService, keyof SessionSendService>;
 export type TailActGate = {
   readonly [K in GuardedAct]: (
-    ...args: [...Parameters<SessionSendService[K]>, ordinary: () => ReturnType<SessionSendService[K]>]
+    ...args: [
+      ...Parameters<SessionSendService[K]>,
+      ordinary: () => ReturnType<SessionSendService[K]>,
+      lane: SerialExecutor,
+    ]
   ) => ReturnType<SessionSendService[K]>;
 };
 
 /** No delegate preserves the existing object. Owned acts decide before an ordinary pane method can run. */
-export function guardedSendActs(base: SendActs, tail: TailActGate | undefined): SendActs {
+export function guardedSendActs(base: SendActs, tail: TailActGate | undefined, lane: SerialExecutor): SendActs {
   if (tail === undefined) return base;
   return {
     send: base.send.bind(base),
@@ -19,11 +24,11 @@ export function guardedSendActs(base: SendActs, tail: TailActGate | undefined): 
     resolveDraft: base.resolveDraft.bind(base),
     retractedDraft: base.retractedDraft.bind(base),
     reattempt: async (id, sendId, options) =>
-      await tail.reattempt(id, sendId, options, async () => await base.reattempt(id, sendId, options)),
-    cancel: async (id, sendId) => await tail.cancel(id, sendId, async () => await base.cancel(id, sendId)),
-    submit: async (id, sendId) => await tail.submit(id, sendId, async () => await base.submit(id, sendId)),
-    resubmit: async (id, sendId) => await tail.resubmit(id, sendId, async () => await base.resubmit(id, sendId)),
+      await tail.reattempt(id, sendId, options, async () => await base.reattempt(id, sendId, options), lane),
+    cancel: async (id, sendId) => await tail.cancel(id, sendId, async () => await base.cancel(id, sendId), lane),
+    submit: async (id, sendId) => await tail.submit(id, sendId, async () => await base.submit(id, sendId), lane),
+    resubmit: async (id, sendId) => await tail.resubmit(id, sendId, async () => await base.resubmit(id, sendId), lane),
     resubmitStuck: async (id, sendId) =>
-      await tail.resubmitStuck(id, sendId, async () => await base.resubmitStuck(id, sendId)),
+      await tail.resubmitStuck(id, sendId, async () => await base.resubmitStuck(id, sendId), lane),
   };
 }

@@ -1,4 +1,4 @@
-import type { LedgerRecord, SendLedger, SendResult, SessionId } from '../../../contract/index.ts';
+import type { LedgerRecord, SendLedger, SendRecord, SendResult, SessionId } from '../../../contract/index.ts';
 import type { SendProofGate } from './proof-gate.ts';
 import type { TailActGate } from './guarded-acts.ts';
 
@@ -14,4 +14,5 @@ export interface TailRouting {
   trackerRows(ferret: SessionId, rows: readonly LedgerRecord[]): Promise<readonly LedgerRecord[]>;
   readonly proofs: SendProofGate;
   readonly acts?: TailActGate;
+  readonly retry?: (ferret: SessionId, sendId: string, force: boolean) => Promise<SendRecord | undefined>;
 }

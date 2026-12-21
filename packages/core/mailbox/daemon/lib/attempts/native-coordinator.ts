@@ -3,6 +3,7 @@ import type { Clock, Cancel } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   KeyedSerialExecutor,
+  SendRefused,
   type LedgerRecord,
   type SendLedger,
   type SendResult,
@@ -18,6 +19,7 @@ import { orderedTrackerRows } from './ordered-view.ts';
 import { lastAttempt, type SendEntry } from './rules.ts';
 import type { TailRouting } from './routing.ts';
 import type { ClaudeChannel } from '../../../contract/index.ts';
+import type { OwnedSnapshot } from './owned-acts.ts';
 
 const open = (row: LedgerRecord): boolean => row.fate === 'accepted' || row.fate === 'queued';
 const queued = (ferret: SessionId, sendId: string): SendResult => ({
@@ -176,6 +178,41 @@ export class NativeCoordinator implements TailRouting {
     cell.timer = this.deps.clock.after(milliseconds(0), () => {
       cell.timer = undefined;
       this.start(ferret, cell);
+    });
+  }
+
+  /** Public owned acts share the attempt's metadata lane; this callback performs no physical transport. */
+  async inspect<T>(ferret: SessionId, sendId: string, work: (snapshot: OwnedSnapshot) => Promise<T>): Promise<T> {
+    let store: NativeStore | undefined;
+    try {
+      store = await this.deps.open(ferret);
+    } catch {
+      /* No absent/prepared claim from an unreadable store. */
+    }
+    const cell = this.cell(ferret);
+    return await cell.serial.runExclusive(async () => {
+      const rows = await this.deps.ledger.list(ferret);
+      this.remember(cell, rows);
+      let entry: SendEntry | undefined;
+      let checked = store !== undefined;
+      try {
+        entry = await store?.get(sendId);
+      } catch {
+        checked = false;
+      }
+      return await work({ row: rows.find(row => row.sendId === sendId), entry, checked });
+    });
+  }
+
+  async admitRetry(ferret: SessionId, sendId: string): Promise<LedgerRecord> {
+    return await this.inspect(ferret, sendId, async ({ row, entry }) => {
+      if (
+        row?.owner !== 'tail' ||
+        row.fate !== 'unaccounted' ||
+        (entry !== undefined && lastAttempt(entry)?.phase === 'proven')
+      )
+        throw new SendRefused('this send no longer grants an explicit new-id Retry');
+      return row;
     });
   }
 
