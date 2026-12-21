@@ -111,7 +111,7 @@ it to zero, and a file per open line (`ports-pending/<slug>.txt`, closed by `git
 deleting adjacent lines of one list still conflict. Prefer that shape: when a shared list keeps growing, give each item
 its own file and let one reader compose them.
 
-Enforced on every pull request into `rebuild/5.0-after` by `scripts/ci/one-folder.ts` (the `One Folder` workflow, `.github/workflows/one-folder.yaml`):
+Checked by `scripts/ci/one-folder.ts` in the tree-train node proof, on the test servers (`scripts/ci/node-proof-folder.sh`, [CI/CD](../ci-cd/index.md); there is no GitHub workflow for it):
 
 - The PR's own diff (merge-base, so a merge from the base never counts) is split into the home package, which is the one
   with the most changed lines, or the ones on a `Home: <package>[, <package>]` line of the body, and everything else.
@@ -163,11 +163,11 @@ ordinary code, so the easy path was to edit them anywhere.
 **What enforces it.**
 
 1. **Registry tests** prove each registry takes two independent adds without a conflict.
-2. **One Folder** (CI): a PR names its home package folder; files outside it must be explained under `## Outside files`.
-3. **Composition guard** (CI, U9): every package declares its composition files (registries and the few hand-written
+2. **One Folder** (node proof, `scripts/ci/node-proof-folder.sh`): a PR names its home package folder; files outside it must be explained under `## Outside files`.
+3. **Composition guard** (node proof, U9): every package declares its composition files (registries and the few hand-written
    seams that remain). A PR that edits one fails unless its body has a `## Contract change` section that names each
    file and says why. Exempt: a pure one-line ADD to a registry. The pending ledger needs no exemption: closing a line is deleting its own file.
-4. **Size and churn check** (CI, H6, `scripts/ci/size-churn.ts`, in the One Folder job): a source file (`.ts`/`.tsx`,
+4. **Size and churn check** (node proof, H6, `scripts/ci/size-churn.ts`, run by the same `node-proof-folder.sh`): a source file (`.ts`/`.tsx`,
    not a test or generated) that the PR changes fails if it has more than 1,500 lines, or if 6 or more of the last 80
    merges edited it (one merge is one PR). The way out is a split, or an `oversize` row (limit, expiry date, reason) in
    the package's `composition.tsv`: the file may not grow past the limit, and once the date passes, any PR touching it

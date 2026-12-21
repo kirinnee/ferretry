@@ -355,17 +355,13 @@ suite('run: git, a window of real merges and a declaration in the PR', () => {
 
 // ─── the workflow wiring ─────────────────────────────────────────────────────────────────────────────────────────
 
-test('one-folder.yaml runs the check after a deeper fetch of the base, even when an earlier step failed', () => {
-  type Step = { name?: string; run?: string; if?: string };
-  const workflow = Bun.YAML.parse(
-    readFileSync(join(import.meta.dir, '../../.github/workflows/one-folder.yaml'), 'utf8'),
-  ) as { jobs: Record<string, { steps: Step[] }> };
-  const steps = workflow.jobs['one-folder']?.steps ?? [];
-  const fetchAt = steps.findIndex(step => String(step.run ?? '').includes('--depth=2000'));
-  const checkAt = steps.findIndex(step => String(step.run ?? '').includes('size-churn.ts'));
-  expect(fetchAt).toBeGreaterThan(-1);
-  expect(checkAt).toBe(fetchAt + 1);
-  expect(steps[checkAt]?.if).toBe('${{ !cancelled() }}');
-  // the deeper fetch must not interpolate event data into the script
-  expect(String(steps[fetchAt]?.run)).not.toContain('github.event');
+test('the node proof runs the size/churn check, after the one-folder and composition rules, whatever they ended as', () => {
+  const script = readFileSync(join(import.meta.dir, 'node-proof-folder.sh'), 'utf8');
+  const order = ['one-folder', 'composition-guard', 'size-churn'];
+  const at = script.indexOf(`for script in ${order.join(' ')}`);
+  expect(at).toBeGreaterThan(-1);
+  // a failing rule sets the status and the loop goes on to the next
+  expect(script).toContain('|| status=1');
+  // the base SHA it hands the check is the node's own (the churn window ends there)
+  expect(script).toContain('FY_ONE_FOLDER_BASE_SHA="${base_sha}"');
 });
