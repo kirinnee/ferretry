@@ -132,6 +132,25 @@ describe('the transcript routes', () => {
     expect(changed).toMatchObject({ status: 409, code: 'message_cursor_stale' });
   });
 
+  test('R266 pages meet at the cursor with whole rows, and a cursor from another transcript is a 409 message_cursor_stale', async () => {
+    const first = JSON.parse((await routes['GET /v1/ferrets/:ferretId/messages'](call({ limit: '2' }))).body) as {
+      messages: { text: string }[];
+      nextCursor: string;
+    };
+    const second = JSON.parse(
+      (await routes['GET /v1/ferrets/:ferretId/messages'](call({ cursor: first.nextCursor }))).body,
+    ) as { messages: { text: string }[] };
+    const all = JSON.parse((await routes['GET /v1/ferrets/:ferretId/messages'](call({ limit: '10' }))).body) as {
+      messages: { text: string }[];
+    };
+    expect([...first.messages, ...second.messages].map(row => row.text)).toEqual(all.messages.map(row => row.text));
+    const other = reader(() => entries('another transcript')).routes;
+    const stale = await refusal(
+      Promise.resolve(other['GET /v1/ferrets/:ferretId/messages'](call({ cursor: first.nextCursor }))),
+    );
+    expect(stale).toMatchObject({ status: 409, code: 'message_cursor_stale' });
+  });
+
   test('G164 a search snippet is cut from the masked text', async () => {
     const found = JSON.parse((await routes['GET /v1/ferrets/:ferretId/log-search'](call({ q: 'key was' }))).body) as {
       matches: { snippet: string }[];

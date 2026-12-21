@@ -172,7 +172,7 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
     const open = lane.open;
     if (open !== undefined && open.process === before && fenced.head !== null)
       confirm(lane, open, before, fenced.head, source, attachment, generation);
-    // Whatever was open is now confirmed, or could not be: the next span starts at this fence for this process.
+    // Whatever was open is now confirmed, or could not be: the next span starts at this fence for this one.
     const stillOpen =
       fenced.head === null &&
       open?.process === before &&
