@@ -51,6 +51,9 @@ export const boot = async (
   options: {
     uses?: Record<string, unknown>;
     spawn?: Parameters<typeof testHost>[0]['spawn'];
+    /** The owner's home as the kernel names it, and the directories `kernel.paths.checkDirectory` accepts (path asked → real path). */
+    ownerHome?: string;
+    directories?: Readonly<Record<string, string>>;
     /** The machine's asks (one store shared by every view); a fresh in-memory one when omitted. */
     store?: StubAsksV2Store;
     /** Wraps the board's own view of Asks (to count or fail calls); the plain view when omitted. */
@@ -150,6 +153,8 @@ export const boot = async (
     gate,
     ...(options.uses === undefined ? {} : { uses: options.uses }),
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
+    ...(options.ownerHome === undefined ? {} : { ownerHome: options.ownerHome }),
+    ...(options.directories === undefined ? {} : { directories: options.directories }),
   });
   /** The Agenda's view: the transport that speaks for the owner (`by: 'host'`), like the app's answer route. */
   const agenda = asks.view('agenda');

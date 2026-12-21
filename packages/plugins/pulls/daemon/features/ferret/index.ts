@@ -14,11 +14,11 @@ import {
 } from '../../../contract/index.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
 import { readFerretPull } from './read.ts';
-import { scopeOfFolder } from './scope.ts';
+import { commonDirectoryFor, scopeOfFolder } from './scope.ts';
 
 export interface FerretPullDeps {
   readonly github: Pick<GithubClient, 'get' | 'getAll'>;
-  readonly projects: Pick<ProjectsApi, 'list'>;
+  readonly projects: Pick<ProjectsApi, 'list' | 'ownershipOfFolder'>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   /** Ferrets, when it is there: a ferret's own work folder and the managed worktrees. */
   readonly ferrets: () => Pick<FerretsApi, 'workFolder' | 'workBranch' | 'managedWorktrees'> | undefined;
@@ -47,11 +47,15 @@ export const ferretPullRoutes = (deps: FerretPullDeps): Readonly<Record<typeof F
     if (folder === undefined) return unavailable('no-folder');
     const accounts = await deps.accounts.list();
     const trees = ((await ferrets?.managedWorktrees?.()) ?? []).filter(tree => tree.removedAt === undefined);
+    // The folder's own Git identity travels with the question: a work tree made by hand under a broad project is its repository's.
+    const ownership = await deps.projects.ownershipOfFolder(folder);
+    const common = commonDirectoryFor(folder, ownership.commonDirectory, trees);
     const verdict = scopeOfFolder(
       folder,
       await deps.projects.list(),
       id => accounts.some(account => account.id === id),
-      trees,
+      common,
+      ownership.home,
     );
     if (!verdict.ok) return unavailable(verdict.why);
     const tree = trees.find(each => folder === each.path || folder.startsWith(`${each.path}/`));
@@ -77,8 +81,13 @@ export const ferretPullRoutes = (deps: FerretPullDeps): Readonly<Record<typeof F
 export const prFlowLaunchParts = (deps: Pick<FerretPullDeps, 'projects' | 'accounts'>): LaunchPartSource => ({
   async parts(spec): Promise<readonly LaunchPart[]> {
     const accounts = await deps.accounts.list();
-    const verdict = scopeOfFolder(spec.folder, await deps.projects.list(), id =>
-      accounts.some(account => account.id === id),
+    const ownership = await deps.projects.ownershipOfFolder(spec.folder);
+    const verdict = scopeOfFolder(
+      spec.folder,
+      await deps.projects.list(),
+      id => accounts.some(account => account.id === id),
+      ownership.commonDirectory,
+      ownership.home,
     );
     // `no-repo` is reached only after the account check, so it still means "linked".
     const linked = verdict.ok || verdict.why === 'no-repo';
