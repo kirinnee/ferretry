@@ -503,6 +503,20 @@ describe('tmux pane queue with a send-now chord (Claude Code: C-x C-s)', () => {
     should(pane.composer).equal('read the queued brief');
   });
 
+  it('says so when tmux could not press the chord', async () => {
+    const pane = new (class extends ChordPane {
+      override async execute(argv: readonly string[]): Promise<TmuxCommandResult> {
+        if (argv[0] === 'send-keys' && argv[3] === 'C-x') return ok('', 1);
+        return await super.execute(argv);
+      }
+    })(true);
+    const { subject } = queue(pane);
+
+    const failure = await subject.queue(SESSION, 'one', CHORD).catch((error: unknown) => error);
+
+    should((failure as Error).message).match(/could not submit/u);
+  });
+
   it('presses nothing when a person typed beside the message after it landed', async () => {
     const pane = new ChordPane(true);
     pane.joinsAfterLooks = { looks: 1, text: ' and my draft' };
