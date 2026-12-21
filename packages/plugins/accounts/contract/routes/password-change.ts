@@ -81,7 +81,6 @@ export type PasswordChangeResult = z.infer<typeof PasswordChangeResultSchema>;
 
 /** `PUT /v1/accounts/:id/change-url`: where the site's change page is, or `null` to forget it. */
 export const SetChangeUrlRequestSchema = z.strictObject({ changeUrl: ChangeUrlSchema.nullable() });
-type SetChangeUrlRequest = z.infer<typeof SetChangeUrlRequestSchema>;
 
 /** What `POST …/password/pending/promote|discard` says: whether there was a pending password to act on. */
 export const PendingActedSchema = z.strictObject({ acted: z.boolean() });
