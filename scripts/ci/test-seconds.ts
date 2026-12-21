@@ -1,0 +1,221 @@
+#!/usr/bin/env bun
+/**
+ * MEASURED TEST SECONDS PER FILE (config/test-seconds.tsv) and the three answers CI takes from them:
+ *
+ *   check <unit|int|scripts> <group>            stdin: the group's files. Fails, naming the group, when their measured seconds
+ *                                               add up to more than LIMIT_SECONDS (780). `group-files.sh` runs it, so a group
+ *                                               that drifts past the budget is a red with a name, never a slow train.
+ *   budget <unit|int|scripts>                   every group of the tier with its measured seconds, longest first; exits 1 when
+ *                                               any is over the limit (the table the layout is judged by).
+ *   partition scripts <parts> <part>            stdin: every scripts test. The files of part `<part>` (1-based), dealt
+ *                                               longest-first to the lightest part. The same input gives every job the same
+ *                                               answer, so no list of files lives in a config file.
+ *   refresh <table> <tier> <junit.xml...>       rewrite the tier's rows of the table from JUnit reports (per-file sum of the
+ *                                               tests' own seconds, the number a CI log's `[123ms]` lines add up to).
+ *
+ * WHY A COMMITTED TABLE: a group's wall time is the sum of its files' test seconds (one bun process runs its files one after
+ * another), and a runner's wall time is its slowest group. The groups are balanced on these numbers; refresh the table from a
+ * real run's reports (the `integration-parts` artifact or a server run's JUnit) when a batch of slow files lands. A file with
+ * no row weighs the tier's median row, so a new file is counted rather than free.
+ */
+import { readFileSync, writeFileSync } from 'node:fs';
+
+/** The most seconds of measured test time one group may hold: 13 minutes, the bound a 20-minute run leaves it. */
+export const LIMIT_SECONDS = 780;
+export const TABLE_PATH = 'config/test-seconds.tsv';
+
+export type Tier = 'unit' | 'int' | 'scripts';
+const TIERS: readonly string[] = ['unit', 'int', 'scripts'];
+
+export type Table = ReadonlyMap<string, ReadonlyMap<string, number>>;
+
+const decode = (value: string): string =>
+  value.replace(
+    /&(?:quot|apos|lt|gt|amp);/g,
+    e => ({ '&quot;': '"', '&apos;': "'", '&lt;': '<', '&gt;': '>', '&amp;': '&' })[e]!,
+  );
+
+/** `./a/b.ts` and `/abs/cwd/a/b.ts` -> `a/b.ts`. */
+export const normalize = (file: string, cwd = process.cwd()): string => {
+  let out = file.startsWith(`${cwd}/`) ? file.slice(cwd.length + 1) : file;
+  while (out.startsWith('./')) out = out.slice(2);
+  return out;
+};
+
+/** Seconds per test file from one JUnit report: the sum of its `<testcase time>` values, keyed by the case's `file`. */
+export const junitSeconds = (xml: string, cwd = process.cwd()): Map<string, number> => {
+  const out = new Map<string, number>();
+  for (const match of xml.matchAll(/<testcase\b([^>]*?)\/?>/g)) {
+    const attrs = Object.fromEntries(
+      [...(match[1] ?? '').matchAll(/([a-z]+)="([^"]*)"/g)].map(attr => [attr[1] ?? '', decode(attr[2] ?? '')]),
+    );
+    const seconds = Number(attrs.time);
+    if (!attrs.file || !Number.isFinite(seconds)) continue;
+    const file = normalize(attrs.file, cwd);
+    out.set(file, (out.get(file) ?? 0) + seconds);
+  }
+  return out;
+};
+
+/** The table: tier -> file -> seconds. Blank lines and `#` lines are ignored; a bad row throws. */
+export const parseTable = (text: string): Table => {
+  const out = new Map<string, Map<string, number>>();
+  for (const [index, line] of text.split('\n').entries()) {
+    if (line.trim() === '' || line.startsWith('#')) continue;
+    const [tier, seconds, file] = line.split('\t');
+    if (!tier || !TIERS.includes(tier) || !file || !Number.isFinite(Number(seconds)))
+      throw new Error(
+        `${TABLE_PATH}:${index + 1}: expected "<unit|int|scripts><TAB><seconds><TAB><file>", got "${line}"`,
+      );
+    const rows = out.get(tier) ?? new Map<string, number>();
+    rows.set(file, Number(seconds));
+    out.set(tier, rows);
+  }
+  return out;
+};
+
+export const renderTable = (header: string, table: Table): string => {
+  const rows: string[] = [];
+  for (const tier of TIERS)
+    for (const [file, seconds] of [...(table.get(tier) ?? [])].sort((a, b) => a[0].localeCompare(b[0])))
+      rows.push(`${tier}\t${seconds.toFixed(1)}\t${file}`);
+  return `${header.trimEnd()}\n${rows.join('\n')}\n`;
+};
+
+const median = (rows: ReadonlyMap<string, number> | undefined): number => {
+  const sorted = [...(rows?.values() ?? [])].sort((a, b) => a - b);
+  return sorted.length === 0 ? 0 : (sorted[Math.floor(sorted.length / 2)] ?? 0);
+};
+
+/** Measured seconds of one file; a file with no row weighs the tier's median row. */
+export const weightOf = (table: Table, tier: string, file: string): number =>
+  table.get(tier)?.get(normalize(file)) ?? median(table.get(tier));
+
+export const groupSeconds = (table: Table, tier: string, files: readonly string[]): number =>
+  files.reduce((sum, file) => sum + weightOf(table, tier, file), 0);
+
+/** Longest-first deal of `files` onto `parts` parts, each file to the lightest part (ties: the lowest part); path order inside a part. */
+export const partition = (table: Table, tier: string, files: readonly string[], parts: number): string[][] => {
+  const dealt: string[][] = Array.from({ length: parts }, () => []);
+  const load = new Array<number>(parts).fill(0);
+  const ordered = files
+    .map(file => ({ file, weight: weightOf(table, tier, file) }))
+    .sort((a, b) => b.weight - a.weight || a.file.localeCompare(b.file));
+  for (const { file, weight } of ordered) {
+    let lightest = 0;
+    for (let i = 1; i < parts; i++) if ((load[i] ?? 0) < (load[lightest] ?? 0)) lightest = i;
+    dealt[lightest]?.push(file);
+    load[lightest] = (load[lightest] ?? 0) + weight;
+  }
+  return dealt.map(part => part.sort());
+};
+
+/** The sentence a group over the limit fails with; null when it fits. */
+export const overBudget = (tier: string, group: string, seconds: number, limit = LIMIT_SECONDS): string | null =>
+  seconds > limit
+    ? `${tier} test group ${group} holds ${Math.round(seconds)} s of measured test time, over the ${limit} s a group may hold: split it (move files to another group in config/test-groups.json) or refresh ${TABLE_PATH} if the measurement is stale`
+    : null;
+
+const readStdinFiles = async (): Promise<string[]> =>
+  (await Bun.stdin.text())
+    .split('\n')
+    .filter(line => line !== '')
+    .map(line => normalize(line));
+
+const loadTable = (): Table => parseTable(readFileSync(TABLE_PATH, 'utf8'));
+
+const main = async (): Promise<number> => {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === 'check') {
+    const [tier, group] = args;
+    if (!tier || !group || !TIERS.includes(tier)) return usage();
+    const message = overBudget(tier, group, groupSeconds(loadTable(), tier, await readStdinFiles()));
+    if (message === null) return 0;
+    console.error(`❌ ${message}`);
+    return 1;
+  }
+  if (command === 'partition') {
+    const [tier, parts, part] = args;
+    if (
+      tier !== 'scripts' ||
+      !/^[1-9]\d*$/.test(parts ?? '') ||
+      !/^[1-9]\d*$/.test(part ?? '') ||
+      Number(part) > Number(parts)
+    )
+      return usage();
+    const files = await readStdinFiles();
+    const mine = partition(loadTable(), tier, files, Number(parts))[Number(part) - 1] ?? [];
+    if (mine.length > 0) process.stdout.write(`${mine.join('\n')}\n`);
+    return 0;
+  }
+  if (command === 'refresh') {
+    const [path, tier, ...reports] = args;
+    if (!path || !tier || !TIERS.includes(tier) || reports.length === 0) return usage();
+    const fresh = new Map<string, number>();
+    for (const report of reports)
+      for (const [file, seconds] of junitSeconds(readFileSync(report, 'utf8')))
+        fresh.set(file, (fresh.get(file) ?? 0) + seconds);
+    const text = readFileSync(path, 'utf8');
+    const header = text
+      .split('\n')
+      .filter(line => line.startsWith('#'))
+      .join('\n');
+    const table = new Map(parseTable(text));
+    writeFileSync(path, renderTable(header, new Map([...table, [tier, fresh]])));
+    console.log(
+      `${path}: ${tier} now has ${fresh.size} rows, ${[...fresh.values()].reduce((a, b) => a + b, 0).toFixed(0)} s`,
+    );
+    return 0;
+  }
+  if (command === 'budget') {
+    const [tier] = args;
+    if (!tier || !TIERS.includes(tier)) return usage();
+    const config = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as Record<
+      string,
+      { name: string; job?: string }[] | undefined
+    >;
+    const { ownersOf } = await import('./test-group-owners.ts');
+    const table = loadTable();
+    const listing = Bun.spawnSync([
+      'bash',
+      '-c',
+      `find packages scripts -path '*/node_modules' -prune -o -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) -print | sort`,
+    ]);
+    const files = listing.stdout.toString().split('\n').filter(Boolean);
+    const sum = new Map<string, number>();
+    for (const file of files) {
+      const isScripts = file.startsWith('scripts/');
+      if (tier === 'scripts' ? !isScripts : isScripts) continue;
+      const other = tier === 'unit' ? '/tests/integration/' : '/tests/unit/';
+      if (
+        tier !== 'scripts' &&
+        (file.includes(other) ||
+          file.includes('/tests/sit/') ||
+          file.includes('/tests/realworld/') ||
+          file.includes('/tests/perf/'))
+      )
+        continue;
+      if (tier === 'scripts') continue;
+      const owner = ownersOf(tier as 'unit' | 'int', file, (config[tier] ?? []) as never)[0];
+      if (owner) sum.set(owner, (sum.get(owner) ?? 0) + weightOf(table, tier, file));
+    }
+    let status = 0;
+    for (const [group, seconds] of [...sum].sort((a, b) => b[1] - a[1])) {
+      const job = config[tier]?.find(g => g.name === group)?.job ?? '-';
+      const bad = overBudget(tier, group, seconds);
+      console.log(`${Math.round(seconds).toString().padStart(6)} s  ${bad ? 'OVER' : 'ok  '}  job ${job}  ${group}`);
+      if (bad) status = 1;
+    }
+    return status;
+  }
+  return usage();
+};
+
+const usage = (): number => {
+  console.error(
+    'usage: test-seconds.ts check <tier> <group> | partition scripts <parts> <part> | refresh <table> <tier> <junit...> | budget <tier>',
+  );
+  return 2;
+};
+
+if (import.meta.main) process.exit(await main());
