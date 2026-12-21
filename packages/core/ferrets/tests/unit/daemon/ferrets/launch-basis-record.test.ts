@@ -125,18 +125,25 @@ describe('R-0128 the launch record of what a ferret ran on', () => {
     expect(f.kept.has(ferretId('old'))).toBe(false);
   });
 
-  test('R-0128 a record that cannot be forgotten either does not fail the launch', async () => {
-    const f = fixture(
-      [stopped],
-      () => true,
-      async () => '3.1.4',
-      () => true,
-    );
-    f.kept.set(ferretId('old'), { harnessVersion: '0.0.1' });
-    const resumed = await f.service.resume(ferretId('old'), undefined, { origin: PERSON_ORIGIN });
-    if (!resumed.ok) throw new Error(resumed.error.reason);
-    await settle();
-    expect(f.forgotten).toEqual([]);
+  test('R-0128 a version write that fails after the launch record landed forgets that record; one that cannot be forgotten either fails nothing', async () => {
+    for (const failForget of [false, true]) {
+      let writes = 0;
+      const f = fixture(
+        [stopped],
+        // The launch record lands; the later write that adds the version is the one that fails.
+        () => {
+          writes += 1;
+          return writes > 1;
+        },
+        async () => '3.1.4',
+        () => failForget,
+      );
+      const resumed = await f.service.resume(ferretId('old'), undefined, { origin: PERSON_ORIGIN });
+      if (!resumed.ok) throw new Error(resumed.error.reason);
+      await settle();
+      expect(f.forgotten).toEqual(failForget ? [] : [ferretId('old')]);
+      expect(f.kept.has(ferretId('old'))).toBe(failForget);
+    }
   });
 
   test('R-0128 a launch does NOT wait for a slow harness probe: the record is there at once and gets the version when the read resolves', async () => {
