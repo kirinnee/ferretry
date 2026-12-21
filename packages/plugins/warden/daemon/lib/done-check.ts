@@ -230,6 +230,11 @@ export function verdictOf(
 /**
  * A reviewer whose task is in a lane where a review happens AND a verdict for its PR at that PR's current head, originated in its current
  * launch: its PR is open (GitHub says so now), and its own checkout (if any) holds nothing unpushed.
+ *
+ * DESIGN (lead decision): that verdict line IS the reviewer's done signal. The fleet convention is that the verdict is sent LAST, so a
+ * report is not also required to be linked. A reviewer still awaiting a background result is protected by the ask, not by a second
+ * proof: Warden asks once, and a ferret that is waiting answers it (any activity after the ask ends the episode), so nothing is stopped.
+ * The PR is read from `task.prs`, which is only the task's CURRENT PRs (`doneTaskOf`: Board's `livePrs`); an older spec's PR is never it.
  */
 function reviewVerdict(
   task: DoneTask,

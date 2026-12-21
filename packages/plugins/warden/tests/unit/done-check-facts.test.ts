@@ -39,6 +39,7 @@ const focus = (overrides: Record<string, unknown> = {}, history: readonly unknow
     task: {
       id: 'F7',
       lane: 'doing',
+      work: {},
       history,
       links: {
         prs: [{ number: 12, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' }],
@@ -92,6 +93,51 @@ describe('doneTaskOf', () => {
       ],
       projectId: undefined,
     });
+  });
+
+  /** Spec version 2 stands; the task's older links were made under version 1 (a link with no version reads as 1). */
+  const replaced = (prs: readonly Record<string, unknown>[]): WardenFocusTask =>
+    focus({ task: { ...focus().task, work: { spec: { version: 2 } }, links: { prs, docs: [] } } });
+
+  it('should read none of a replaced spec’s PRs: a merged version-1 PR on a version-2 card qualifies no builder', () => {
+    // Act
+    const task = doneTaskOf(
+      replaced([{ number: 12, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z', specVersion: 1 }]),
+    );
+
+    // Assert
+    should(task.prs).eql([]);
+  });
+
+  it('should read none of a replaced spec’s open PR: a version-1 PR with no version stored qualifies no reviewer', () => {
+    // Act
+    const task = doneTaskOf(replaced([{ number: 12, state: 'open', repo: 'org/repo', headRefName: 'work/x' }]));
+
+    // Assert
+    should(task.prs).eql([]);
+  });
+
+  it('should read the PRs linked under the spec that stands, and only those', () => {
+    // Act
+    const task = doneTaskOf(
+      replaced([
+        { number: 12, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z', specVersion: 1 },
+        { number: 13, state: 'open', specVersion: 2, repo: 'org/repo', headRefName: 'work/y' },
+      ]),
+    );
+
+    // Assert
+    should(task.prs.map(pr => pr.number)).eql([13]);
+  });
+
+  it('should read none of a PR linked again whose branch no poll has confirmed (it speaks for nothing yet)', () => {
+    // Act
+    const task = doneTaskOf(
+      replaced([{ number: 13, state: 'open', specVersion: 2, reassociatedAt: '2026-12-20T11:00:00.000Z' }]),
+    );
+
+    // Assert
+    should(task.prs).eql([]);
   });
 });
 
@@ -512,6 +558,56 @@ describe('doneFacts', () => {
     should(reported?.pull).eql({ number: 12, state: 'open', headSha: 'c'.repeat(40) });
     should(builder?.pull).be.undefined();
     should(asked).have.length(1);
+  });
+
+  it('should not ask GitHub for, nor read a verdict on, a PR that only a replaced spec linked', async () => {
+    // Arrange
+    let asked = 0;
+    const sentOne = [
+      {
+        sendId: 'v',
+        from: 'f1',
+        senderKind: 'agent',
+        fate: 'delivered',
+        message: 'x',
+        acceptedAt: '2026-12-20T19:30:00.000Z',
+        evidence: { originatedAt: '2026-12-20T19:30:05.000Z' },
+      },
+    ];
+    const v2 = () =>
+      ({
+        ...focus(),
+        task: {
+          ...focus().task,
+          projectId: 'proj-1',
+          work: { spec: { version: 2 } },
+          links: {
+            docs: ['https://example.test/review.md'],
+            prs: [{ number: 12, state: 'open', repo: 'org/repo', headRefName: 'work/x', specVersion: 1 }],
+          },
+        },
+      }) as unknown as WardenFocusTask;
+    const d = {
+      ...deps({ focus: async () => v2(), lead: sentOne }),
+      pulls: () =>
+        ({
+          branchPulls: async () => {
+            asked += 1;
+            return [
+              { branch: 'work/x', outcome: 'pull', pull: { number: 12, state: 'open', headSha: 'c'.repeat(40) } },
+            ];
+          },
+        }) as never,
+    };
+    const s = view('f1', 'lead');
+
+    // Act
+    const facts = await doneFacts(d)(s, [s, view('lead')]);
+
+    // Assert
+    should(facts?.pull).be.undefined();
+    should(facts?.task?.prs).eql([]);
+    should(asked).equal(0);
   });
 
   it('should carry where its own work stands, read live from Ferrets', async () => {
