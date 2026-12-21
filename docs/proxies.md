@@ -160,7 +160,7 @@ The Proxy tab never writes a secret itself. Adding a proxy writes `proxies.yaml`
 write is never success. Partial rollback failures keep unresolved names for removal and retry, including after a restart.
 At every start and effective config change, a sweep takes back names no effective config references, including Browser proxy references. The kernel's config activation turn
 holds from that reference check through deletion, so a reference cannot become effective while a delete waits. The Vault checks the
-verified write identity inside its own write turn, preserving an owner's rotated replacement. A failed delete stays tracked for another sweep.
+verified write identity inside its own write turn, preserving an owner's rotated replacement. The reference check is internal to Vault; plugins receive only their own config snapshot and revision. An owner-marked **In every terminal** credential is also kept, with its mark and cleanup record intact. Unmark it and the next sweep may take it back. Mark changes and the delete share one serialized turn. A failed delete stays tracked for another sweep.
 Gate alone records the route's declared `proxy.sign-in-filed` audit; the handler adds no second row.
 
 ## Seeing it

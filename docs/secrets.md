@@ -2779,10 +2779,10 @@ could not apply. The write it gets is **create-only**, and nothing wider:
 - **Handed only to a core caller and to a non-core plugin whose manifest declares `permissions.createSecrets`** (Runtimes).
   Every other needer has no `putNew`. The permission does not widen `put` or `remove`, which stay the names a plugin MINTS
   (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
-  Proxies declares it too, for `PROXY_<NAME>_USER` / `PROXY_<NAME>_PASS`: its own route files a pool proxy's sign-in only while that proxy is in
+  Proxies declares it too, for `PROXY_POOL_<NAME>_USER` / `PROXY_POOL_<NAME>_PASS`: its own route files a pool proxy's sign-in only while that proxy is in
   effect (never over a name already held), and takes the names back, by ledger, when no effective entry names them ([proxies.md](proxies.md)).
 - **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
-  this caller's own, reads nothing out and records `import-take-back`. MCP uses it when a server it filed keys for is not
+  this caller's own and no effective config or owner every-terminal mark still uses it. Vault checks those uses internally while config activation and mark changes are pinned through deletion. The answer is true for deletion, false for absent/foreign/replaced, or `kept` for live use; cleanup callers keep `kept` names tracked for a later sweep. It reads nothing out and records `import-take-back` only on deletion. MCP uses it when a server it filed keys for is not
   written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
   and `fetchMinted` answer minted names only, so MCP can add and take back such a key and never read or place it.
 - **The write is recorded as the caller's** in the mint ledger (as any plugin's `put`), with ids and a write nonce, never a
