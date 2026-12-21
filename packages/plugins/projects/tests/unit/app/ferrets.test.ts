@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { activeProjectFerrets, type FerretRow, projectFerrets } from '../../../app/lib/ferrets.ts';
+import { activeProjectFerrets, type FerretRow, projectFerrets, readFerrets } from '../../../app/lib/ferrets.ts';
 
 const row = (id: string, folder: string, stateAt: string, state: FerretRow['state'] = 'working'): FerretRow => ({
   id,
@@ -28,5 +28,14 @@ describe('project detail model', () => {
     ]);
 
     expect(activeProjectFerrets(set).map(ferret => ferret.id)).toEqual(['active']);
+  });
+});
+
+describe('a ferret on a linked machine, which has no folder here', () => {
+  test('is read with the others and filed under no project', async () => {
+    const linked = { ...row('far', '', '2026-08-01T00:00:00.000Z'), folder: undefined, machine: 'h1' };
+    const rows = await readFerrets({ call: async () => [linked] } as never);
+    expect(rows.map(each => each.id)).toEqual(['far']);
+    expect(projectFerrets('/work/registry', rows)).toEqual([]);
   });
 });

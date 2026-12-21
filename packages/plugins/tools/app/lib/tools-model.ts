@@ -45,7 +45,7 @@ export function ferretsOfProject(
 ): readonly ToolsFerret[] {
   return ferrets
     .filter(ferret => {
-      if (ferret.state === 'stopped') return false;
+      if (ferret.state === 'stopped' || ferret.folder === undefined) return false;
       return projectOwningFolder(projects, ferret.folder, undefined)?.id === project.id;
     })
     .toSorted((a, b) => (Date.parse(b.stateAt ?? '') || 0) - (Date.parse(a.stateAt ?? '') || 0));

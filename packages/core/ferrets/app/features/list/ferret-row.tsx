@@ -25,7 +25,7 @@ import { StatusMark } from '../../lib/status-mark.tsx';
 import { RouteLink } from '../../ui.ts';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { OutdatedMark } from '../restart-outdated/outdated-mark.tsx';
-import { folderSuffix, isPinned, isStopped, linkLine, QUOTA_CHIP_FROM_PERCENT } from './list-model.ts';
+import { ferretDirectory, folderSuffix, isPinned, isStopped, linkLine, QUOTA_CHIP_FROM_PERCENT } from './list-model.ts';
 import { useRowContextGesture } from './row-context-gesture.ts';
 import { RowMenuContext, type RowMenuTrigger } from './row-menu-context.ts';
 
@@ -105,7 +105,7 @@ function FerretRowView({
           data-sbar-stopped={isStopped(ferret) ? '' : undefined}
           {...gesture}
           ref={link}
-          title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
+          title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder ?? ferretDirectory(ferret)}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
           to={ferretChatHref(daemon, ferret.id)}
           {...(onNavigate === undefined ? {} : { onNavigate })}
         >

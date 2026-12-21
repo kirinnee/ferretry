@@ -12,6 +12,7 @@
  * does not carry yet. `stat` and `remove` follow a link, so without `lstat` a link to another worktree could be deleted
  * through this one. Until it lands the collector plans and sweeps nothing.
  */
+import { hasLocalFolder } from '@ferretry/core-ferrets/contract';
 import type { FerretSummary, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FolderRefusal, RootHandle } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
@@ -69,6 +70,7 @@ export class ScratchCollector {
     const liveFolders = new Set(all.filter(ferret => ferret.state !== 'stopped').map(ferret => ferret.folder));
     const stopped = all
       .filter(ferret => ferret.state === 'stopped')
+      .filter(hasLocalFolder)
       .sort((left, right) => Date.parse(left.stateAt) - Date.parse(right.stateAt));
     const root = worktrees.resolve('');
     const plans: ScratchPlanView[] = [];

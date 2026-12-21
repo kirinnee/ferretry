@@ -41,7 +41,7 @@ export const WAIT_TEXT_MAX = 80;
 export type ListedWaiting = Partial<Pick<FerretWaiting, 'peerName' | 'condition'>>;
 
 /** What the ferret list draws a ferret from: the fields of a summary it reads, and nothing a fleet row cannot be given. */
-export type ListedFerret = Pick<FerretSummary, 'id' | 'name' | 'state' | 'stateAt' | 'folder'> &
+export type ListedFerret = Pick<FerretSummary, 'id' | 'name' | 'state' | 'stateAt'> &
   Partial<
     Pick<
       FerretSummary,
@@ -56,6 +56,8 @@ export type ListedFerret = Pick<FerretSummary, 'id' | 'name' | 'state' | 'stateA
       | 'finishedAt'
       | 'outdated'
       | 'link'
+      | 'folder'
+      | 'machineFolder'
     >
   > & { readonly waiting?: ListedWaiting };
 
@@ -83,7 +85,9 @@ export const FleetRowSchema = z.object({
   name: FerretNameSchema,
   state: FerretStateSchema,
   stateAt: InstantSchema,
-  folder: z.string().min(1).max(4_096),
+  // Absent exactly when the ferret is on a linked machine, which names its folder there (`machineFolder`, never a path).
+  folder: z.string().min(1).max(4_096).optional(),
+  machineFolder: z.string().min(1).max(64).optional(),
   title: FerretTitleSchema.optional(),
   titleSource: FerretTitleSourceSchema.optional(),
   parent: FerretIdSchema.optional(),
@@ -108,14 +112,16 @@ const cut = (text: string): string => {
 
 /** The ferret as the LIST reads it: today's path (`GET /v1/ferrets`) hands each summary through this, a fleet row through {@link fromFleetRow}. */
 export function listedOf(summary: FerretSummary): ListedFerret {
-  const { id, name, state, stateAt, folder, title, titleSource, parent, mode, birth, runtime, login } = summary;
+  const { id, name, state, stateAt, folder, machineFolder, title, titleSource, parent, mode, birth, runtime, login } =
+    summary;
   const { pinnedAt, finishedAt, outdated, waiting, link } = summary;
   return {
     id,
     name,
     state,
     stateAt,
-    folder,
+    ...(folder === undefined ? {} : { folder }),
+    ...(machineFolder === undefined ? {} : { machineFolder }),
     ...(title === undefined ? {} : { title }),
     ...(titleSource === undefined ? {} : { titleSource }),
     ...(parent === undefined ? {} : { parent }),

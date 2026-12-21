@@ -23,6 +23,7 @@ import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
+  hasLocalFolder,
   type FerretId,
   type Runner,
   type RunnerHandle,
@@ -179,11 +180,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   });
 
   const tokens = new FerretTokenDirectory();
-  const relocations = new RelocationFence(kernel.state, () => registry.list());
+  const relocations = new RelocationFence(kernel.state, () => registry.list().filter(hasLocalFolder));
   const workFolders = new RegistryWorkFolders(registry);
-  // The ONE answer to "which runner is this ferret on": the `runner` its record names, never a single global.
+  // The ONE answer to "which runner is this ferret on": the `runner` its record names, never a single global. A ferret on a
+  // linked machine names this machine's runner key but runs on that machine's: it has none here, so no sweep probes the wrong socket.
   const runnerOf = (ferret: FerretId): Runner | undefined => {
-    const key = registry.get(ferret)?.runner;
+    const record = registry.get(ferret);
+    const key = record?.machine === undefined ? record?.runner : undefined;
     const found = key === undefined ? 'unavailable' : hooks.provider(Runners, key);
     return found === 'unavailable' ? undefined : found;
   };
