@@ -122,6 +122,7 @@ function machine(mailbox = new Mailbox()) {
     held: false,
     /** Runs once, right after the first GitHub read of a look: the world changes while the look is under way. */
     duringLook: undefined as (() => void) | undefined,
+    beforeLead: undefined as (() => void) | undefined,
   };
   const teller = () =>
     new WardenLeadTeller({
@@ -165,7 +166,12 @@ function machine(mailbox = new Mailbox()) {
         change?.();
         return answer;
       },
-      lead: async request => await lead.tellEpisode(request),
+      lead: async request => {
+        const change = state.beforeLead;
+        state.beforeLead = undefined;
+        change?.();
+        return await lead.tellEpisode(request);
+      },
       builder: builderSender(mailbox.port as never, async () => (state.held ? 'a person' : undefined)),
       memory: {
         read: async () => state.ciMemory,
@@ -705,5 +711,77 @@ describe('the rebuilt report also holds GitHub’s answer for each pull request 
     await m.look();
 
     should(m.mailbox.committed).eql([]);
+  });
+});
+
+describe('the rebuilt report also holds which pull requests fail and the runs the usual time comes from (r18)', () => {
+  const BASE_SHA = 'b'.repeat(40);
+  const open = { mergeState: 'clean' as const, base: 'main', open: true, seen: true };
+
+  it('should drop a broken-base report when another PR joins its failing set on the same run', async () => {
+    const m = machine();
+    const sha = (id: number) => id.toString(16).repeat(40);
+    const read = (id: number, status: 'failed' | 'running'): CiRunsRead => ({
+      kind: 'read',
+      sha: sha(id),
+      checks: [
+        check('unit', status, {
+          runId: id,
+          start: clock(0).start,
+          ...(status === 'failed' ? { end: clock(5 * MIN).end } : { live: true }),
+        }),
+      ],
+      pull: open,
+    });
+    m.state.pulls = [7, 8, 9, 10].map(id => pull(id));
+    m.state.reads = {
+      'pr:7': read(7, 'failed'),
+      'pr:8': read(8, 'failed'),
+      'pr:9': read(9, 'failed'),
+      'pr:10': read(10, 'running'),
+      'branch:main': { kind: 'read', sha: BASE_SHA, checks: [check('unit', 'failed')] },
+    };
+    m.state.beforeLead = () => {
+      m.state.reads['pr:10'] = read(10, 'failed');
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+  });
+
+  it('should drop a hung report when its required fifth passing sample comes from a different head and run', async () => {
+    const m = machine();
+    const passing = (sha: string, runId: number): CiRunsRead => ({
+      kind: 'read',
+      sha,
+      checks: [
+        check('integration', 'passed', {
+          runId,
+          start: clock(0).start,
+          end: clock(10 * MIN).end,
+          runMs: 10 * MIN,
+        }),
+      ],
+      pull: open,
+    });
+    m.state.pulls = [pull(6), pull(7)];
+    m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': samples(10 * MIN).slice(0, 4) }, told: [] });
+    m.state.reads = {
+      'pr:6': passing('c'.repeat(40), 60),
+      'pr:7': {
+        kind: 'read',
+        sha: SHA,
+        checks: [check('integration', 'running', { start: clock(0).start, live: true }), clock(25 * MIN)],
+        pull: open,
+      },
+    };
+    m.state.beforeLead = () => {
+      m.state.reads['pr:6'] = passing('d'.repeat(40), 61);
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
   });
 });

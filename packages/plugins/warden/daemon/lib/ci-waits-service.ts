@@ -32,6 +32,7 @@ import {
   decodeCiMemory,
   encodeCiMemory,
   failedNames,
+  historyKey,
   recordSamples,
   topLeadOf,
   waitsOf,
@@ -156,19 +157,30 @@ const watchedOf = (view: View): readonly CiPull[] => {
 /** Whether GitHub's own answer still calls the pull request open (an answer that does not say is not proof of closed). */
 const openOn = (answer: Extract<CiRunsRead, { kind: 'read' }>): boolean => answer.pull?.open !== false;
 
-/** The fields of a check's run that say WHICH run it is (a re-run is another), never a duration that grows. */
+/** The fields of a check's run that say WHICH run it is (a re-run is another) and where it stands, never a duration that grows. */
 const runOf = (answer: Extract<CiRunsRead, { kind: 'read' }>, check: string): unknown => {
   const run = answer.checks.find(each => each.name === check);
   return run === undefined
     ? null
-    : { runId: run.runId, jobId: run.jobId ?? null, attempt: run.attempt, runs: run.runs, start: run.start ?? null };
+    : {
+        runId: run.runId,
+        jobId: run.jobId ?? null,
+        attempt: run.attempt,
+        runs: run.runs,
+        start: run.start ?? null,
+        status: run.status,
+      };
 };
 
 /**
  * What a report rests on for one pull request: which one, who holds it, the board's base, and GitHub's whole answer for it (its
  * head, its own base, mergeability, open or not) with the run of `check`. Any of it changing is another report.
  */
-const evidenceOf = (pull: CiPull, answer: Extract<CiRunsRead, { kind: 'read' }>, check?: string): unknown => ({
+const evidenceOf = (
+  pull: CiPull,
+  answer: Extract<CiRunsRead, { kind: 'read' }>,
+  check?: string,
+): Readonly<Record<string, unknown>> => ({
   pull: identityOf(pull),
   holder: pull.holder,
   boardBase: pull.base ?? null,
@@ -375,7 +387,11 @@ export class WardenCiWaits {
           usualMin: minutes(wait.usualMs),
         },
       },
-      basis: { pull: evidenceOf(pull, answer, wait.check) },
+      // The past runs the usual time is the median of (each names its run): a different sample is another report.
+      basis: {
+        pull: evidenceOf(pull, answer, wait.check),
+        samples: history[historyKey(repoOf(pull), wait.check)] ?? [],
+      },
     };
   }
 
@@ -433,7 +449,8 @@ export class WardenCiWaits {
       const answer = await view.read(pull, { pr: pull.number });
       if (answer.kind !== 'read' || !openOn(answer)) continue;
       if (answer.pull?.base !== undefined && answer.pull.base !== base) continue;
-      entries.push({ pull, names: failedNames(answer.checks), evidence: evidenceOf(pull, answer, check) });
+      const names = failedNames(answer.checks);
+      entries.push({ pull, names, evidence: { ...evidenceOf(pull, answer, check), fails: names.has(check) } });
     }
     const reader = entries[0]?.pull;
     if (reader === undefined || !widelyFailing(entries.map(entry => entry.names)).includes(check)) return undefined;

@@ -58,7 +58,7 @@ export interface CiMemory {
   readonly told: readonly string[];
 }
 
-const historyKey = (repo: string, check: string): string => `h|${repo}|${check}`;
+export const historyKey = (repo: string, check: string): string => `h|${repo}|${check}`;
 
 const finiteMs = (text: string | undefined): number | undefined => {
   const value = Number(text);
