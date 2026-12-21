@@ -1,0 +1,188 @@
+/** An invented pack's Context answer, shaped like the daemon's: three ferrets, a compaction, a model switch, a TTL gap. */
+import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import { type ContextAnalysis, ContextAnalysisSchema } from '../../../../contract/index.ts';
+
+const START = Date.UTC(2026, 11, 20, 9, 0, 0);
+const at = (minutes: number): string => new Date(START + minutes * 60_000).toISOString();
+const est = (tokens: number) => ({ tokens, estimated: true as const });
+
+/** Parsed through the contract's own schema (the scene bundle for a browser cannot import the testing barrel). */
+const ferretId = (id: string): FerretId => FerretIdSchema.parse(id);
+
+export const IDS = { mara: ferretId('f-mara'), tobi: ferretId('f-tobi'), ines: ferretId('f-ines') } as const;
+
+const turn = (
+  ferret: FerretId,
+  n: number,
+  minutes: number,
+  patch: Partial<ContextAnalysis['turns'][number]> = {},
+): ContextAnalysis['turns'][number] => ({
+  ferret,
+  n,
+  at: at(minutes),
+  durationMs: 41_000,
+  model: 'claude-opus-4-5',
+  models: 1,
+  calls: 6,
+  inCache: 310_000,
+  inNew: 14_000,
+  out: 4_200,
+  hitPercent: 95,
+  costUsdMicros: 710_000,
+  contextAfter: 64_000,
+  contextWindow: 200_000,
+  added: 7_200,
+  items: [
+    { kind: 'file-read', label: 'Read handlers.ts', tokens: est(3_900) },
+    { kind: 'tool-result', label: 'Bash bun test log', tokens: est(2_100) },
+  ],
+  miss: null,
+  compacted: false,
+  toolCalls: 11,
+  ...patch,
+});
+
+/** `scope: 'pack'` with the three ferrets; pass `self` for one. */
+export const contextAnalysis = (
+  scope: 'pack' | 'self' = 'pack',
+  patch: Partial<ContextAnalysis> = {},
+): ContextAnalysis =>
+  ContextAnalysisSchema.parse({
+    v: 1,
+    ferret: IDS.mara,
+    scope,
+    computedAt: at(190),
+    partial: null,
+    members:
+      scope === 'pack'
+        ? [
+            { id: IDS.mara, name: 'mara', harness: 'claude-code', status: 'read', turns: 3, calls: 18 },
+            { id: IDS.tobi, name: 'tobi', harness: 'claude-code', status: 'read', turns: 2, calls: 12 },
+            { id: IDS.ines, name: 'ines', harness: 'codex', status: 'read', turns: 1, calls: 4 },
+          ]
+        : [{ id: IDS.mara, name: 'mara', harness: 'claude-code', status: 'read', turns: 3, calls: 18 }],
+    kpis: {
+      ferrets: scope === 'pack' ? 3 : 1,
+      turns: 6,
+      calls: 34,
+      cost: { usdMicros: 19_570_000, unpricedCalls: 0 },
+      tokensIn: 20_300_000,
+      tokensInNew: 1_750_000,
+      tokensOut: 209_000,
+      cacheHitPercent: 91.4,
+      inPerTurn: 700_000,
+      peak: { tokens: 168_000, window: 200_000, ferret: IDS.tobi, turn: 2 },
+      wallMs: 11_400_000,
+    },
+    growth: {
+      window: 200_000,
+      series: [
+        {
+          ferret: IDS.mara,
+          points: [
+            [START, 31_000],
+            [START + 8 * 60_000, 64_000],
+            [START + 52 * 60_000, 113_000],
+            [START + 100 * 60_000, 61_000],
+          ],
+        },
+        {
+          ferret: IDS.tobi,
+          points: [
+            [START + 12 * 60_000, 40_000],
+            [START + 40 * 60_000, 101_000],
+            [START + 61 * 60_000, 168_000],
+          ],
+        },
+        { ferret: IDS.ines, points: [[START + 58 * 60_000, 58_000]] },
+      ],
+      omittedSeries: 0,
+      misses: [{ ferret: IDS.ines, t: START + 58 * 60_000, tokens: 58_000 }],
+    },
+    compactions: [{ ferret: IDS.tobi, at: at(62), turn: 2, trigger: 'auto', before: 168_000, after: 61_000 }],
+    compactionsTotal: 1,
+    turns: [
+      turn(IDS.mara, 1, 0, {
+        hitPercent: 80,
+        miss: { reason: 'first-call', detail: 'The first call of the ferret wrote the prefix to the cache.', calls: 1 },
+      }),
+      turn(IDS.mara, 2, 8),
+      turn(IDS.tobi, 1, 12, {
+        model: 'claude-sonnet-4-5',
+        costUsdMicros: 400_000,
+        hitPercent: 78,
+        miss: {
+          reason: 'ttl-gap',
+          detail: 'Idle 6m 40s; the 5-minute cache expired and ~80k was written again.',
+          calls: 1,
+        },
+      }),
+      turn(IDS.ines, 1, 58, {
+        model: 'gpt-5-codex',
+        costUsdMicros: null,
+        costWhy: 'No price is known for gpt-5-codex; its cost is not counted.',
+        contextAfter: 58_000,
+        contextWindow: null,
+        added: null,
+        items: [],
+      }),
+      turn(IDS.tobi, 2, 61, { contextAfter: 168_000, compacted: true, added: 67_000 }),
+      turn(IDS.mara, 3, 100, { contextAfter: 61_000, added: -52_000 }),
+    ],
+    turnsTotal: 6,
+    tools: [
+      { tool: 'Read', server: null, calls: 58, errors: 0, returned: est(214_000), sharePercent: 52 },
+      { tool: 'Bash', server: null, calls: 71, errors: 3, returned: est(186_000), sharePercent: 34 },
+      { tool: 'mcp__mobbin__search', server: 'mobbin', calls: 9, errors: 0, returned: est(37_000), sharePercent: 7 },
+    ],
+    inputSources: [
+      { source: 'fixed', tokens: est(8_730_000), sharePercent: 43 },
+      { source: 'tool-results', tokens: est(4_260_000), sharePercent: 21 },
+      { source: 'file-reads', tokens: est(3_860_000), sharePercent: 19 },
+      { source: 'messages', tokens: est(3_450_000), sharePercent: 17 },
+    ],
+    estimatedFields: ['turns[].items[].tokens', 'tools[].returned', 'inputSources[].tokens'],
+    ...patch,
+  });
+
+/**
+ * A pack of 340 ferrets (40 live, 300 ended): the answer the daemon gives is bounded, so only 6 curves, the newest 6 of 90
+ * compactions and the newest 400 of 12 000 turns arrive, with every count of what was left out.
+ */
+export const bigPackAnalysis = (): ContextAnalysis => {
+  const ids = Array.from({ length: 340 }, (_, n) => FerretIdSchema.parse(`f-big-${String(n)}`));
+  const members = ids.map((id, n) => ({
+    id,
+    name: n === 0 ? 'lead' : `${n < 41 ? 'live' : 'old'}-${String(n)}`,
+    harness: n % 3 === 0 ? 'codex' : 'claude-code',
+    status: 'read' as const,
+    turns: 35,
+    calls: 210,
+  }));
+  const base = contextAnalysis('pack');
+  const series = ids.slice(0, 6).map((ferret, n) => ({
+    ferret,
+    points: [
+      [START, 20_000 + n * 3_000],
+      [START + 40 * 60_000, 60_000 + n * 20_000],
+      [START + 100 * 60_000, 90_000 + n * 15_000],
+    ] as [number, number][],
+  }));
+  return contextAnalysis('pack', {
+    ferret: ids[0] as FerretId,
+    members,
+    kpis: { ...base.kpis, ferrets: 340, turns: 12_000, calls: 71_400 },
+    growth: { window: 200_000, series, omittedSeries: 334, misses: [] },
+    compactions: Array.from({ length: 6 }, (_, n) => ({
+      ferret: ids[n % 6] as FerretId,
+      at: at(5 + n * 4),
+      turn: 3 + n,
+      trigger: 'auto' as const,
+      before: 168_000,
+      after: 61_000,
+    })),
+    compactionsTotal: 90,
+    turns: Array.from({ length: 400 }, (_, n) => turn(ids[n % 40] as FerretId, 1 + Math.floor(n / 40), n)),
+    turnsTotal: 12_000,
+  });
+};
