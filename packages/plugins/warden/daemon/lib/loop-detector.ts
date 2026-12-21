@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 import type { LoopNote } from '../../contract/loop-state.ts';
 
-export interface LoopEvidence {
+interface LoopEvidence {
   readonly firstId: string;
   readonly firstCallId: string;
   readonly cursor: string;
@@ -13,7 +13,8 @@ export interface LoopEvidence {
   readonly since: string;
 }
 export type LoopReading =
-  | { readonly kind: 'unknown' | 'clear' }
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'clear' }
   | { readonly kind: 'loop'; readonly latest: LoopEvidence; readonly continued: boolean; readonly added: number };
 interface Call {
   id: string;
@@ -66,7 +67,14 @@ export function inspectToolLoop(
         return { kind: 'unknown' };
       call.result = {
         hash: createHash('sha256')
-          .update(JSON.stringify([call.name, call.input, event.result.text, event.result.content]))
+          .update(
+            JSON.stringify({
+              tool: call.name,
+              input: call.input,
+              text: event.result.text,
+              content: event.result.content,
+            }),
+          )
           .digest('hex'),
         failed: event.result.isError,
         at: stamp,

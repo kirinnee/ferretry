@@ -74,15 +74,16 @@ test.each([
   'clipped-error',
 ] as const)('%s cannot establish a loop', kind => {
   const events = failures();
+  const call = events[0]! as Extract<TranscriptEvent, { kind: 'tool-call' }>;
   let since = LOOP_NOW - 60000,
     now = LOOP_NOW;
   if (kind === 'since') since = NaN;
   if (kind === 'now') now = NaN;
   if (kind === 'missing-time') delete events[0]!.timestamp;
   if (kind === 'future') events[0]!.timestamp = loopIso(LOOP_NOW + 1);
-  if (kind === 'missing-id') delete events[0]!.messageId;
-  if (kind === 'long-id') events[0]!.messageId = 'x'.repeat(257);
-  if (kind === 'empty-id') events[0]!.messageId = '';
+  if (kind === 'missing-id') delete call.messageId;
+  if (kind === 'long-id') call.messageId = 'x'.repeat(257);
+  if (kind === 'empty-id') call.messageId = '';
   if (kind === 'bad-call-role') events[0]!.role = 'user';
   if (kind === 'bad-result-role') events[1]!.role = 'assistant';
   if (kind === 'duplicate-call') events.splice(1, 0, events[0]!);
@@ -114,4 +115,19 @@ test('continuity preserves an original episode through a rolling tail', () => {
     continued: false,
     latest: { firstCallId: 'other0' },
   });
+});
+
+test('input whitespace, numbers and object order remain exact evidence', () => {
+  for (const input of [{ command: 'false ' }, { command: 'false', n: 1 }, { n: 1, command: 'false' }]) {
+    const events = failures();
+    const next = failures(1, 'next');
+    const call = next[0]! as Extract<TranscriptEvent, { kind: 'tool-call' }>;
+    call.call.input = input;
+    expect(inspect([...events, ...next])).toEqual({ kind: 'clear' });
+  }
+  const events = failures();
+  for (const event of events) if (event.kind === 'tool-call') event.call.input = { a: 1, b: 2 };
+  const next = failures(1, 'next');
+  (next[0]! as Extract<TranscriptEvent, { kind: 'tool-call' }>).call.input = { b: 2, a: 1 };
+  expect(inspect([...events, ...next])).toEqual({ kind: 'clear' });
 });

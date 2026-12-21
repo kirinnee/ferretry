@@ -5,6 +5,8 @@ import { inspectToolLoop } from '../../daemon/lib/loop-detector.ts';
 import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
 import { failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
+import { WardenLeadTeller, type LeadToldMemory } from '../../daemon/lib/lead-teller.ts';
+import { session } from './sweep-harness.ts';
 function world(n = 1) {
   const w = {
     state: { launches: Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${i}`, 1])) } as WardenRuntimeState,
@@ -230,4 +232,76 @@ test('N: gone ferrets lose only loop notes and preserve unrelated state', async 
   await t.tick();
   expect(t.w.state.loopNotes).toEqual({});
   expect(t.w.state.recoveryRestarts?.kept).toHaveLength(1);
+});
+
+test('N: a hold arriving during the evidence read freezes the observation', async () => {
+  const t = world();
+  const read = t.ports.read;
+  t.ports.read = async (...args) => {
+    const result = await read(...args);
+    t.w.held = true;
+    return result;
+  };
+  await t.tick();
+  expect(t.w.notices).toEqual([]);
+  expect(t.w.writes).toBe(0);
+});
+test.each(['hold', 'launch'] as const)('N: an unreadable final %s check gives no verdict', async kind => {
+  const t = world();
+  if (kind === 'hold')
+    t.ports.protected = async () => {
+      throw Error('unreadable');
+    };
+  else
+    t.ports.same = async () => {
+      throw Error('unreadable');
+    };
+  await t.tick();
+  expect(t.w.notices).toEqual([]);
+  expect(t.w.writes).toBe(0);
+});
+
+test("N: 50 real outbox acceptances are distinct from the detector's single state write", async () => {
+  const t = world(50);
+  let memory: LeadToldMemory = {},
+    outboxWrites = 0;
+  const fleet = [
+    session({ id: 'boss', status: 'running', mode: 'auto' }),
+    ...t.w.targets.map(target => {
+      const child = session({ id: target.id, status: 'running', mode: 'auto' });
+      return { ...child, config: { ...child.config, parent: 'boss' } };
+    }),
+  ];
+  const teller = new WardenLeadTeller({
+    fleet: async () => fleet,
+    memory: {
+      read: async () => memory,
+      write: async next => {
+        memory = next;
+        outboxWrites++;
+      },
+    },
+    mask: async text => text,
+    nudge: async () => {
+      throw Error('delivery belongs to the independent drain');
+    },
+    noteOwner: async () => {
+      throw Error('delivery belongs to the independent drain');
+    },
+    journal: { record: () => {} },
+    nowMs: () => LOOP_NOW,
+  });
+  t.ports.lead = request => teller.tell(request);
+  await t.tick();
+  expect(Object.keys(memory)).toHaveLength(50);
+  expect(outboxWrites).toBe(50);
+  expect(t.w.writes).toBe(1);
+  const noteBytes = Buffer.byteLength(JSON.stringify(t.w.state.loopNotes));
+  const combinedBytes = Buffer.byteLength(JSON.stringify({ ...t.w.state, leadTold: memory }));
+  await t.tick();
+  expect(outboxWrites).toBe(50);
+  expect(t.w.writes).toBe(1);
+  console.log(
+    `LOOP50_REAL notes=50 note_bytes=${noteBytes} state_with_outbox_bytes=${combinedBytes} detector_writes=1 outbox_intent_writes=50 unchanged_tick_writes=0`,
+  );
 });

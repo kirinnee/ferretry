@@ -550,6 +550,16 @@ function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { ki
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
+    case 'tool_loop': {
+      const time = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(cause.since));
+      const happened = `${ferret.name} seems to repeat the same failing step: ${cause.step}, ${cause.count} times since ${time}; Warden did nothing.`;
+      return { kind: cause.kind, ferret, happened, why: happened, options: [] };
+    }
     case 'died':
       return diedReport(ferret, cause);
     case 'move_rejected':

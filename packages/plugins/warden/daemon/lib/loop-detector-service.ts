@@ -8,7 +8,7 @@ import type { TellLead } from './lead-teller.ts';
 import { parseWardenRuntimeState } from './state.ts';
 import type { WardenStateStore } from './sweep.ts';
 
-export interface LoopTarget extends LivenessTarget {
+interface LoopTarget extends LivenessTarget {
   readonly turnStartedAt?: string;
   readonly turnId?: string;
   readonly harness?: string;
@@ -56,7 +56,12 @@ export class WardenLoopDetector {
       const saved = notes[id];
       const old = saved?.generation === generation && saved.turnId === target.turnId ? saved : undefined;
       const reading = await this.ports.read(target, old);
-      if (reading.kind === 'unknown' || !(await this.ports.same(target).catch(() => false))) continue;
+      if (
+        reading.kind === 'unknown' ||
+        !(await this.ports.same(target).catch(() => false)) ||
+        (await this.ports.protected(id).catch(() => true))
+      )
+        continue;
       if (reading.kind === 'clear') {
         delete notes[id];
         continue;

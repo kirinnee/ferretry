@@ -22,18 +22,33 @@ test('a loop word is one true sentence with Pacific time and no action commands'
   expect(causeDetail(cause)).toBe(cause.episode);
   expect(causeDetail({ ...cause, count: 10 })).toBe(cause.episode);
 });
-test("unknown or broken old loop fields leave today's settings, remembered rules and other episodes readable", () => {
+test("unknown old loop fields leave today's remembered rules and other episodes readable beside current notes", () => {
+  const read = inspectToolLoop(failures(), LOOP_NOW - 60000, LOOP_NOW);
+  if (read.kind !== 'loop') throw Error('missing loop');
+  const note = { ...read.latest, key: 'a'.repeat(64), generation: 1, turnId: 'turn', told: true };
   const today = {
-    enabled: true,
     launches: { f: 1 },
+    blessings: {
+      f: {
+        sessionId: 'f',
+        kinds: ['sus_thinking'],
+        status: 'thinking',
+        blessedAt: cause.since,
+        expiresAt: cause.since,
+        wardenId: 'w1',
+      },
+    },
     susSeen: ['f|silent'],
     recoveryRestarts: { f: ['2026-12-20T01:00:00.000Z'] },
     toolLoops: { f: { broken: true, call: 123 } },
+    loopNotes: { f: note },
   };
   const parsed = parseWardenRuntimeState(today);
   expect(parsed.launches).toEqual({ f: 1 });
   expect(parsed.susSeen).toEqual(today.susSeen);
   expect(parsed.recoveryRestarts).toEqual(today.recoveryRestarts);
+  expect(parsed.blessings).toEqual(today.blessings);
+  expect(parsed.loopNotes?.f).toEqual(note);
   expect('toolLoops' in parsed).toBe(false);
   expect(WardenStateFileSchema.safeParse({ format: 1, ...today }).success).toBe(true);
 });
