@@ -5,6 +5,7 @@ export const check = (name: string, status: CiStatus, more: Partial<CiCheckTimin
   name,
   runId: 1,
   attempt: 1,
+  runs: 1,
   status,
   createdAt: '2026-12-21T00:00:00.000Z',
   queuedMs: 0,
