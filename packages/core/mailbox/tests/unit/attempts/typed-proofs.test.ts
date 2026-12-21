@@ -128,5 +128,5 @@ test('live rows supply word proof while source gaps and resets signal doubt; dis
   expect(w.listeners.size).toBe(0);
   expect(w.upstream.port.listeners()).toBe(0);
   expect(w.proofs.sourceOf('invented-later')).toBeUndefined();
-  expect(w.proofs.port.onProof(() => {})).toBeFunction();
+  expect(typeof w.proofs.port.onProof(() => {})).toBe('function');
 });

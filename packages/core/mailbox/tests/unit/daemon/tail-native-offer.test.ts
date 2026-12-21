@@ -221,7 +221,7 @@ test('the production composition hands once through M7 and publishes only its ex
       recordId: 'invented-canonical',
       version: { epoch: 1, seq: 1 },
       kind: 'user',
-      at: w.rows[0]!.acceptedAt,
+      at: w.clock.now(),
       sent: { key: 'invented-native-key', via: 'transcript' },
     };
     w.tailRows.push(record);
