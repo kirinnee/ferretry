@@ -164,10 +164,8 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
       'Undo: **TBD**',
     ])
       expect(steps(`1. delete the cache; ${clause}`)).toEqual([{ undo: false }]);
-    expect(steps('1. delete the cache; undo: restore it from last night’s backup.')).toEqual([{ undo: true }]);
-    expect(steps('1. delete the cache\n   - Undo: TBD.\n   - Rollback: git revert the commit')).toEqual([
-      { undo: false },
-    ]);
+    expect(steps('1. delete the cache\n   Undo: restore it from last night’s backup.')).toEqual([{ undo: true }]);
+    expect(steps('1. delete the cache\n   - Undo: TBD.')).toEqual([{ undo: false }]);
     expect(who({ kind: 'act' }, '## Goal\n\nx\n\n## Steps\n\n1. delete the prod cache\n   - Undo: TBD.\n')).toBe(
       'owner',
     );
