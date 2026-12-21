@@ -146,6 +146,23 @@ describe('the Pack panel reads only while it is looked at', () => {
   });
 });
 
+describe('a hidden Pack panel is not waiting', () => {
+  it('draws no loading line while its panel is hidden, draws one while it reads, and none once it is answered', async () => {
+    setOnScreen(false);
+    const fake = held();
+    const Panel = draw(fake);
+    view = await mount(<Panel subject="f-mara" />);
+    await settle();
+    expect(view.container.textContent).not.toContain('Reading the pack…');
+    await act(async () => setOnScreen(true));
+    await settle();
+    expect(view.container.textContent).toContain('Reading the pack…');
+    await fake.release();
+    await fake.release();
+    expect(view.container.textContent).not.toContain('Reading the pack…');
+  });
+});
+
 describe('hiding and showing the panel never puts two requests out at once', () => {
   it('waits for a table read still out before it reads again, however quickly it was shown again', async () => {
     const fake = held();

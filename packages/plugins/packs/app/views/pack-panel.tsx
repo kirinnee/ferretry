@@ -159,7 +159,8 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
         data-pack-panel=""
         ref={root}
       >
-        {read.kind === 'loading' ? <Loading kind="bar" label="Reading the pack…" /> : null}
+        {/* A panel nobody is looking at reads nothing, so it is not waiting: a bar here would stay up for as long as the tab is hidden. */}
+        {read.kind === 'loading' && live ? <Loading kind="bar" label="Reading the pack…" /> : null}
         {read.kind === 'failed' ? (
           <p className="fy-pk-empty" role="alert">
             The pack could not be read: {read.message}
