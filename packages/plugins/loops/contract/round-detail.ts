@@ -49,6 +49,8 @@ export const RoundDetailSchema = z.strictObject({
       choices: z.array(z.strictObject({ choice: z.enum(OWNER_CHOICES), label: z.string(), description: z.string() })),
       askKey: z.string(),
       askId: z.string().nullable(),
+      /** How the owner frees a HELD (stalled) task: the answer records the choice, this command lifts the hold. `null` when the trip holds nothing. */
+      hold: z.string().nullable().default(null),
     })
     .nullable(),
   /** The run's one design review (step back after round 3), once its reviewer answered: what the card shows beside the rounds. */

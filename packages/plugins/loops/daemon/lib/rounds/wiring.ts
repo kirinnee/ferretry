@@ -135,5 +135,5 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board }) };
+  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
 }

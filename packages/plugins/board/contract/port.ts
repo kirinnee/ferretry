@@ -12,6 +12,7 @@ import type {
   TaskView,
   Progress,
 } from './wire.ts';
+import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
 export interface BoardRefusal {
@@ -95,6 +96,17 @@ export interface BoardApi {
    */
   readonly work?: {
     windowEnded(watch: TaskId, end: WindowEnd): Promise<Result<WindowEnded, BoardRefusal>>;
+    /**
+     * Work (the round outcome): the judge passed a make task. The board moves it work → built by its own stage rules (waits, deadline),
+     * and refuses a pass judged against a spec version that is not the one the task holds. Idempotent by the task's stage. A refusal is a
+     * permanent answer in a sentence (the lead moves the task by hand); a throw means the board is not available, and the caller asks again.
+     */
+    roundPassed(task: TaskId, pass: RoundPass): Promise<Result<RoundMoved, BoardRefusal>>;
+    /**
+     * Work (the round outcome): the breaker tripped. The board stalls the task with an OWNER HOLD that only the owner's disposition
+     * clears (a free slot or a new round start does not). Same answer and throw rules as {@link roundPassed}.
+     */
+    roundTripped(task: TaskId, trip: RoundTrip): Promise<Result<RoundMoved, BoardRefusal>>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');

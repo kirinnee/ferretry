@@ -2,6 +2,7 @@ import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../contra
 import {
   actorOf,
   type BoardCaller,
+  BoardError,
   BoardService,
   type BoardServiceDependencies,
   type HelperDirectory,
@@ -16,6 +17,7 @@ import {
   type TopicFields,
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
+import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
 import { WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
 
@@ -74,6 +76,7 @@ export const workWorld = (
     actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
   };
   const prove = new ProveService(workPorts, board);
+  const rounds = new RoundOutcomeService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
   const raised: {
     approvals: SpecApprovalDraft[];
@@ -142,7 +145,7 @@ export const workWorld = (
   );
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
   const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller));
-  return { store, ports, board, work, prove, spec, raised };
+  return { store, ports, board, work, prove, rounds, spec, raised };
 };
 
 /** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */
@@ -157,4 +160,23 @@ export const approveSpec = (world: { readonly store: MemoryBoardStore }, id: Tas
   const task = world.store.cards.get(id);
   if (task?.work === undefined) throw new Error(`no Work task ${id}`);
   world.store.cards.set(id, { ...task, work: { ...task.work, spec: APPROVED_SPEC } });
+};
+
+/** The Board port's round operations over a Work world, as `daemon/index.ts` gives them: a refusal is an answer, anything else a throw. */
+export const roundWork = (world: { readonly rounds: RoundOutcomeService }) => {
+  const settle = async <T>(work: () => Promise<T>) => {
+    try {
+      return { ok: true as const, value: await work() };
+    } catch (error) {
+      if (error instanceof BoardError)
+        return { ok: false as const, error: { code: 'refused' as const, message: error.message } };
+      throw error;
+    }
+  };
+  return {
+    roundPassed: async (task: TaskId, pass: Parameters<RoundOutcomeService['passed']>[1]) =>
+      await settle(async () => await world.rounds.passed(task, pass)),
+    roundTripped: async (task: TaskId, trip: Parameters<RoundOutcomeService['tripped']>[1]) =>
+      await settle(async () => await world.rounds.tripped(task, trip)),
+  };
 };
